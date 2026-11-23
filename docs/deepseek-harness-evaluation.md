@@ -161,6 +161,47 @@ It is worth being honest that dsh gets some things right that we built by hand:
 4. **Borrow, do not adopt.** If the single-loop collapse goes ahead, build it in Python, and take
    from dsh the overflow-compaction step and the rule that every model input is a logged event.
 
+## If we build it anyway: our pieces as dsh plugins
+
+Every piece has an extension point. The one design decision that makes it work: **dsh runs as
+an internal engine behind our Python gateway, and users never reach it.** Do not try to make dsh
+hold more than one tenant. Its access model has one *owner* per host, plus other principals who
+only receive grants on the owner's resources (`packages/api/remote-access`). It also says
+outright that the attachment store is shared within a home: *"Use separate Host instances with
+separate `DSH_HOME` directories when readers require separate image stores."* So the gateway is
+the owner, and tenancy stays in Python.
+
+| Our piece | dsh extension point | How |
+|---|---|---|
+| Python tools (`capability_registry.py`) | `ctx.tools` (TypeScript) | One generic **bridge plugin** fetches our tool catalog and registers each tool. A call forwards over HTTP to a Python tool server, with the dsh session id from `ToolExecution.agent`. `mcp-client` exports `createMcpToolDefinition`, which reuses its result and image projection. Use this bridge rather than the stock MCP client: MCP configuration is fixed at boot and carries no per-call session. |
+| Who the caller is, and what they own | none needed | The gateway keeps JWT and ownership checks. It derives the dsh session id from (owner, thread), as `thread_scope.py` does now, and registers the mapping with the tool server, so each tool still checks the owner. |
+| `map_layer`, Downloads | `tool/result` notifications, or a custom `SessionEventMap` event | The gateway lifts them from the tool's JSON and emits our SSE. The spike already shows the JSON arriving. |
+| The `execute_code` Docker sandbox | none needed | It stays a bridged tool. Remove `bash`/`write`/`edit` from the profile. A bigger option is container-backed `ctx.fs`, `ctx.subprocess` and `ctx.sandbox` providers, modelled on the shipped SSH trio, which moves every execution tool together. |
+| Checks outside the loop | `agent/turn-stopping` plus `agent.steer()` | A TypeScript listener calls a Python verifier. On a failed check it steers with the observation, and the loop runs another step. That is our one-retry-with-the-fact pattern, done natively. |
+| Conversation storage | `SessionPersistence` | Simplest: keep JSONL on a volume and have the gateway write OpenSearch snapshots and traces from notifications, as now. Optional: an out-of-tree persistence provider. |
+| Chat-only turns | agent presets | A preset without map tools, selected per session. |
+| Per-request model choice | **gap** | The SDK sets one provider/model route per runtime at `initialize`. Either run a runtime per model, or write a small plugin exposing the session's model selection, which the web UI already changes per session. |
+| Prompts | `ctx.systemPrompt` sections | The supervisor and peer prompts merge into one loop's prompt. |
+| `turn_log`, ledger, repeat-call and progress middleware | session log, compaction, `tools/pre-execute` | Partly replaced. The repeat-call answer becomes a `tools/pre-execute` listener. |
+| A slim tool surface | a custom profile | An explicit tree in the style of `sdk-minimal`: llm-pi-ai, compaction, persistence, the bridge, the verifier. |
+
+**What gets deleted:** the supervisor graph and the peer split, which is what CLAUDE.md argues
+for. **What gets written:**
+
+- in TypeScript: the bridge, the verifier listener, the profile, and possibly the model plugin
+- in Python: a tool server that calls the tool factories without the peer builders' closures,
+  and a rewrite of the streaming path in `api/server.py`
+
+**Risks:**
+
+- The team works in two languages.
+- A preview dependency (pin and vendor an exact version).
+- An unaudited core, though one with no shell or filesystem tools and nothing exposed.
+
+**Prove it before committing:** build the bridge, three tools (`admin_boundary` → `embed_zones`
+→ `add_map_layer`) and the turn-stopping map check, then run the same real turns through both
+stacks.
+
 ## Reproducing the spike
 
 This needs Python 3.10+ and network access to PyPI. No credentials are needed.
