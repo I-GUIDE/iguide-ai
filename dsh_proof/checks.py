@@ -61,7 +61,19 @@ def run_checked_turn(gw: Any, query: str, thread_id: str, *, llm: Any, emit: Emi
             calls.append({"id": cid, "name": rec["name"], "args": rec.get("arguments") or {}})
             results.append({"tool_call_id": cid, "name": rec["name"],
                             "content": rec.get("content")})
-        return {"summary": result.answer, "tool_calls": calls, "tool_results": results}
+        out = {"summary": result.answer, "tool_calls": calls, "tool_results": results}
+        # The bound tools and their one-line docs, as default_analyze_fn returns them. The number
+        # scan's producer check (_producing_tools) asks the model which bound tool could produce
+        # an unsupported figure; given no docs it skips that call and treats EVERY figure as
+        # producible, so nothing is cut and each one sends the turn back for re-grounding.
+        # Measured before this was passed: dsh 10 re-grounding passes in 18 tasks against the
+        # Python loop's 6, 28 check calls against 43, and the extra passes are where dsh lost
+        # time (T13: 3 passes, 596 s, against 1 pass, 446 s).
+        docs = gw.tool_docs() if hasattr(gw, "tool_docs") else {}
+        if docs:
+            out["bound_tools"] = sorted(docs)
+            out["bound_tool_docs"] = docs
+        return out
 
     def synthesize(_q, _evidence, ar, _cr, _history, _note) -> str:
         return str((ar or {}).get("summary") or "")

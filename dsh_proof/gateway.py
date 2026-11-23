@@ -163,6 +163,15 @@ class DshGateway:
                 self._sessions[sid] = sess
             return sess
 
+    def tool_docs(self) -> Dict[str, str]:
+        """The tools dsh is offered and their one-line docs, in the shape the analyze peer
+        reports them (``bound_tool_docs``), read once from the tool server's catalog."""
+        if getattr(self, "_tool_docs", None) is None:
+            catalog = self._ts("/tools").get("tools") or []
+            self._tool_docs = {e["name"]: str(e.get("description") or "").strip().split("\n")[0][:200]
+                               for e in catalog}
+        return self._tool_docs
+
     # -- conversations ----------------------------------------------------------------------
     def _bind(self, thread_id: str, user: Optional[Any], chat_only: bool = False) -> str:
         from agent_runtime import identity, thread_scope

@@ -327,3 +327,26 @@ def test_a_dsh_turn_that_ended_on_an_error_is_a_failed_peer_not_an_answer():
     failures = state.get("peer_failures") or []
     assert any("Upstream error" in str(f.get("error")) for f in failures)
     assert (state.get("final_answer") or "").strip() != "Let me inspect it."
+
+
+def test_the_dsh_arm_gives_the_checks_the_bound_tool_docs_the_analyze_peer_gives():
+    """Without bound_tool_docs the number scan's producer check is skipped and every unsupported
+    figure counts as producible, so the turn is sent back instead of the figure being cut.
+    Measured: 10 re-grounding passes in 18 tasks for dsh against 6 for the Python loop."""
+    from types import SimpleNamespace
+
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+    from dsh_proof.checks import run_checked_turn
+
+    class Gateway:
+        def tool_docs(self):
+            return {"admin_boundary": "Look up a US state, county or city BY NAME."}
+
+        def turn(self, text, thread_id, **kw):
+            return SimpleNamespace(answer="Done.", records=[], finish_reason="completed")
+
+    state = run_checked_turn(Gateway(), "Which county?", "sess-docs",
+                             llm=FakeListChatModel(responses=["{}"] * 20), emit=lambda *_: None)
+    assert state["analysis_results"]["bound_tool_docs"] == {
+        "admin_boundary": "Look up a US state, county or city BY NAME."}
