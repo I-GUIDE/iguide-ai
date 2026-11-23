@@ -279,6 +279,38 @@ class _CompactionStore:
 COMPACTIONS = _CompactionStore()
 
 
+class _SpillStore:
+    """Which long tool results were already saved, per THREAD, bounded.
+
+    Per thread, not per session: the loop opens a new session every turn, and a result saved again
+    gets a new file_id, so the pointer text changed each turn and broke the prompt cache at the
+    first long result. Measured (stage 103, multi-turn, no compaction): the first call of turns
+    2-6 fell from 75% to 52% cached as the conversation grew.
+    """
+
+    def __init__(self, max_items: int = 5000) -> None:
+        self._items: "OrderedDict[tuple, Dict[str, str]]" = OrderedDict()
+        self._lock = threading.Lock()
+        self.max_items = max_items
+
+    def get(self, key: tuple) -> Optional[Dict[str, str]]:
+        with self._lock:
+            return self._items.get(key)
+
+    def put(self, key: tuple, value: Dict[str, str]) -> None:
+        with self._lock:
+            self._items[key] = value
+            while len(self._items) > self.max_items:
+                self._items.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+
+SPILLS = _SpillStore()
+
+
 def _text(content: Any) -> str:
     if isinstance(content, list):
         return "".join(str(b.get("text", "")) if isinstance(b, dict) else str(b) for b in content)
@@ -412,7 +444,6 @@ class OwnPeerSession:
         self.turn_artifacts: Dict[str, List[Dict[str, Any]]] = {"tool_calls": [], "tool_results": []}
         self.steps = 0          # model calls made by this session's runs
         self.empty_retries = 0  # re-asks after an empty completion
-        self._spilled: Dict[str, Dict[str, str]] = {}   # tool_call_id -> saved full result
         self._issued: set = set()       # tool call ids the model issued in this session
         self._dispatched: set = set()   # ...and those the loop actually started
         # For the in-loop checks. ``task`` is what the user asked (the model check reads the
@@ -752,7 +783,8 @@ class OwnPeerSession:
                 or len(content) <= limit:
             return msg
         cid = str(msg.tool_call_id or uuid.uuid4())
-        saved = self._spilled.get(cid)
+        key = (self.thread_key or f"session-{id(self)}", cid)
+        saved = SPILLS.get(key)
         if saved is None:
             try:
                 from agent_runtime import file_store
@@ -764,7 +796,7 @@ class OwnPeerSession:
             except Exception:  # noqa: BLE001 - an unsaved result is sent whole
                 logger.debug("code loop: could not save a long tool result", exc_info=True)
                 return msg
-            self._spilled[cid] = saved
+            SPILLS.put(key, saved)
         head = int(limit * _HEAD_SHARE)
         tail = max(0, limit - head)
         note = TRUNCATED_NOTE.format(omitted=len(content) - head - tail, **saved)

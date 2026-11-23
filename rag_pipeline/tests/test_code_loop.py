@@ -77,8 +77,10 @@ def _reset():
     CALLS.update(geocode=0, boom=0)
     RecordingFake.seen = []
     code_loop.THREADS.clear()
+    code_loop.SPILLS.clear()
     yield
     code_loop.THREADS.clear()
+    code_loop.SPILLS.clear()
 
 
 def _call(name: str, args: Dict[str, Any], i: int) -> Dict[str, Any]:
@@ -893,3 +895,25 @@ def test_under_budget_pressure_compaction_keeps_the_prefix_the_sliding_trim_move
     assert len(stored) == 8 and all(len(m.content) > 3000 for m in stored)
     # The current run is never folded: the last request still asks the last question.
     assert any(getattr(m, "content", "") == "question 7" for m in stable[-1])
+
+
+
+def test_a_long_result_keeps_one_pointer_across_turns_of_a_thread(monkeypatch):
+    """A new session per turn re-saved each long result under a new file_id, so the request text
+    changed every turn and broke the prompt cache (stage 103, measured)."""
+    from langchain_core.messages import ToolMessage
+
+    from agent_runtime import file_store
+
+    n = {"saves": 0}
+
+    def save(name, content, overwrite=False):
+        n["saves"] += 1
+        return {"file_id": f"file_{n['saves']:012d}", "filename": name}
+
+    monkeypatch.setattr(file_store, "create_output_file", save)
+    monkeypatch.setenv(code_loop.INLINE_CHARS_ENV, "100")
+    msg = ToolMessage(content="z" * 500, tool_call_id="call_1", name="t")
+    first = OwnPeerSession(ToolAwareFake(messages=iter([])), TOOLS, "p", "thread-x")._inline(msg)
+    second = OwnPeerSession(ToolAwareFake(messages=iter([])), TOOLS, "p", "thread-x")._inline(msg)
+    assert first.content == second.content and n["saves"] == 1
