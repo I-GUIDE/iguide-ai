@@ -202,6 +202,60 @@ for. **What gets written:**
 → `add_map_layer`) and the turn-stopping map check, then run the same real turns through both
 stacks.
 
+## The proof, built and measured (2026-11-23)
+
+The plan above is built in [`dsh_proof/`](../dsh_proof/README.md) and recorded as
+[Stage 86](agent-architecture-changes.md#stage-86). dsh runs the loop. The analyze peer's real
+toolset (75 tools when files are attached), its own system prompt, the supervisor's map check,
+the caller and conversation scoping, and `api/server.py`'s HTTP and SSE surface all stay in
+Python. That is enough for `gis_harness` to score both stacks through the same API, with no
+change to the harness.
+
+**The six built-in Spatial Analysis examples**, as their harness tasks. Both stacks ran on Lumen
+`deepseek-v4-flash` with the same real tools and the same Docker code sandbox, one after the
+other on one machine, one trial each:
+
+| Task | Current: score | time | model calls | prompt tokens (cached) | dsh: score | time | model calls | prompt tokens (cached) |
+|---|---|---|---|---|---|---|---|---|
+| T01 area + distance | ✅ | 39.6 s | 8 | 70,913 (40,448) | ✅ | 11.9 s | 3 | 74,415 (70,912) |
+| T03 rates by zone | ✅ | 55.4 s | 9 | 177,679 (131,072) | ✅ | 24.4 s | 7 | 181,899 (176,640) |
+| T05 facility siting | ✅ | 115.3 s | 14 | 249,833 (160,768) | ✅ | 34.7 s | 6 | 165,509 (159,744) |
+| T11 suitability | ✅ | 112.4 s | 17 | 359,726 (248,576) | ✅ | 19.7 s | 4 | 102,419 (98,560) |
+| T12 aftershocks | ✅ | 38.9 s | 7 | 102,763 (65,792) | ❌ 64 M4+ (63) | 17.5 s | 3 | 81,237 (72,960) |
+| T13 Chicago crime | ✅ | 374.1 s | 33 | 1,521,917 (1,441,280) | ✅ | 82.1 s | 12 | 423,253 (407,040) |
+| **Total** | **6/6** | 736 s | 88 | 2,482,831 | **5/6** | 190 s | 35 | 1,028,732 |
+
+What the numbers say, and what they do not:
+
+- **dsh was 3.9× faster, made 60% fewer model calls and sent 59% fewer prompt tokens.** The calls
+  it saved are the supervisor's: routing decisions, the separate synthesis call, and the grounding
+  audit. 96% of dsh's prompt tokens were cache hits, against 84% for the current stack. Its
+  append-only session log keeps the prompt prefix stable from one step to the next.
+- **The current stack was more accurate: 6/6 against 5/6.** dsh's miss on T12 was a real error,
+  not a scoring artefact. It counted the M7.1 mainshock among its own aftershocks, so it reported
+  674 and 64 where the answers are 673 and 63. The harness accepts ±1 on the first count but
+  requires the M4+ count exactly.
+- **The calls dsh saved are also checks it does not run.**
+  - The current stack's answers carry the deterministic "Sources:" line; every dsh answer was
+    flagged `no-source`.
+  - The grounding audit and its banners do not run in dsh. In this run that cost dsh nothing:
+    the audit's one banner was a false alarm on a correct T01 answer.
+  - Porting those steps puts some of the saved calls back.
+- **On T13 the two stacks worked differently.** dsh used the dedicated tools
+  (`global_spatial_autocorrelation`, `regionalize`) and ran code 5 times. The current stack sent
+  the task to its code peer, which ran `execute_code` 19 times.
+- **One trial per task.** The harness README calls a single trial an anecdote. The direction is
+  consistent across all six tasks, but the T12 miss on one side could be noise.
+- **T13's data was re-downloaded** with `snapshot_chicago`, because the pinned snapshot is not in
+  this checkout. The crimes file's hash differs from the pinned one (the portal has revised
+  records since). The expected values are computed from the files given, and both stacks got the
+  same files.
+
+An earlier run had only the seven proof tools and a short persona, so its numbers do not compare
+to these. There, dsh failed a follow-up question for two reasons. It had no tool that reads a
+whole file. And the verifier lacked the supervisor's attached-files gate, so it steered a turn
+that should have been left alone. Both are fixed in the run above.
+
 ## Reproducing the spike
 
 This needs Python 3.10+ and network access to PyPI. No credentials are needed.

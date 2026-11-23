@@ -12123,3 +12123,69 @@ The issue was paused for discussion on 2026-09-18 and picked up for the Hawaii d
   - the supervisor asks a timed-out model once, records a fatal failure with the message, and still answers.
 - **Deployed pins.** The same tests and the neighbouring provider/peer-failure suites (87) pass inside `iguide-lockbuild:agent-api` (openai 3.14.1, langchain-openai 1.6.2, as `constraints.txt` pins).
 - **Not deployed.**
+
+## Stage 86 — A proof: our tools, identity and checks around DeepSeek Harness's loop {#stage-86}
+
+**Question.** Could DeepSeek Harness (`dsh`, TypeScript on Node, developer preview `0.2.2rc2`)
+replace the supervisor and its peers? The evaluation is `docs/deepseek-harness-evaluation.md`. It
+said not as a drop-in, but that every piece of ours maps to a dsh plugin seam, provided dsh runs
+behind our gateway and never holds more than one tenant. This stage builds that and measures it.
+Nothing in the deployed agent imports it (`dsh_proof/`).
+
+**What was built.**
+- **`tool_server.py`** runs the real `agent_runtime` tools as the user, and in the conversation,
+  that the gateway registered (`identity.set_user`, `file_store.set_session`, in a fresh
+  `contextvars.Context` per call).
+  - It holds two credentials. Only the gateway's can bind a dsh session to a user. dsh's can call
+    tools and request a verdict, for registered sessions only. Unknown sessions get 404, as files
+    and conversations do, and rebinding a session to another user is refused (409).
+  - Its `analyze` toolset mirrors `default_analyze_fn` factory by factory, including the
+    attached-files gate: 75 tools with files, 32 without.
+  - The verifier imports the supervisor's map check (`_WANTS_MAP_RE`, `_CLAIMS_MAP_RE`,
+    `_map_delivered_this_turn`, `_MAP_NOT_DELIVERED_OBSERVATION`) and gives one retry per turn.
+- **Two plain-ESM dsh plugins.**
+  - `iguide-bridge.mjs` registers the catalog on `ctx.tools` and sends `exec.agent.id` with every
+    call. dsh's own MCP client would not do: its config is fixed at boot and a call carries no
+    session.
+  - `iguide-verifier.mjs` steers the agent from `agent/turn-stopping`.
+- **Patch layers.**
+  - `slim.cordis.yml` removes dsh's 33 built-in tools, which are 32,756 characters of schema on
+    every request. It also removes its OpenTelemetry exporter, which points at
+    `dsh-otel-collector.deepseeksvc.com`, and its DeepSeek account rows.
+  - The persona is `ANALYSIS_WORKFLOW_PROMPT` with its two supervisor-only sentences rewritten.
+  - `agent-instructions` is disabled, because dsh reads `AGENTS.md` from its working directory.
+- **`gateway.py` and `http_app.py`** serve `/agent/files/upload`, `/agent/chat/stream` (same SSE
+  events) and the download route. `gis_harness --base-url` therefore scores dsh unchanged.
+
+**Measured.** Six harness tasks, the built-in Spatial Analysis examples, on Lumen
+deepseek-v4-flash, one trial each, same tools and same Docker sandbox:
+
+| | Current | dsh |
+|---|---|---|
+| Correct | 6/6 | 5/6 |
+| Time | 736 s | 190 s |
+| Model calls | 88 | 35 |
+| Prompt tokens | 2,482,831 | 1,028,732 |
+| Share of prompt tokens cached | 84% | 96% |
+
+- **dsh's miss (T12)** was a real error: it counted the mainshock among its own aftershocks
+  (64 M4+, expected 63).
+- **dsh answers carry no "Sources:" line** (flagged `no-source` on all six), and no grounding
+  audit runs. Those steps are outside the loop and were not ported. They are part of what the
+  saved calls bought.
+- **T13's crimes file** was re-downloaded, because the pinned snapshot is not in this checkout,
+  and its hash differs from the pinned one. Both stacks got the same files, and the expected
+  values come from those files. The per-task table is in the evaluation doc.
+
+**A correction along the way.** The first port of the map check dropped the supervisor's
+`input_file_ids` gate. On a follow-up with no files, whose answer mentioned an earlier turn's
+layer, it steered the model. The model then gave up on the question instead of answering it
+(dsh_proof `compare.py` run, request 4, 2026-11-23). The gate is restored and held by
+`test_like_the_supervisor_it_only_steers_a_conversation_with_attached_files`.
+
+**Not covered.**
+- The map UI over SSE in a browser.
+- Per-request model choice: the SDK fixes the route per runtime.
+- OpenSearch persistence: dsh keeps JSONL under its home.
+- The CLI code peers.
+- More than one trial per task.
