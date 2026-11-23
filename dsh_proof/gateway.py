@@ -35,6 +35,33 @@ PATCHES = (HERE / "dsh" / "lumen.cordis.yml", HERE / "dsh" / "slim.cordis.yml",
 Emit = Callable[[str, Dict[str, Any]], None]
 
 
+def analysis_persona_patch(directory: Path) -> Path:
+    """A patch layer whose persona is the analyze peer's own system prompt.
+
+    Two sentences of ``ANALYSIS_WORKFLOW_PROMPT`` describe the supervisor around the peer and are
+    false in a single loop: there is no ``request_capability`` to call, and no later step writes
+    the user's answer — the loop's last message IS the answer. Those two are rewritten; the rest
+    is used verbatim, so a difference in behaviour is the loop's, not the prompt's.
+    """
+    from agent_runtime.supervisor.graph import ANALYSIS_WORKFLOW_PROMPT
+
+    text = ANALYSIS_WORKFLOW_PROMPT
+    text = text.replace(
+        "Report the concrete results/artifacts you produced; a separate step composes the final "
+        "user-facing answer.",
+        "Your final message is the answer the user reads: report the concrete results and "
+        "artifacts you produced.")
+    marker = " If you need evidence from the knowledge base, prior results, or another capability"
+    if marker in text:
+        head, tail = text.split(marker, 1)
+        text = head + (tail.split("re-run you.", 1)[1] if "re-run you." in tail else "")
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "analysis-persona.cordis.yml"
+    # JSON is YAML: the prompt's quotes, colons and backticks need no escaping rules of our own.
+    path.write_text("- id: system-prompt\n  config:\n    personaPrefix: " + json.dumps(text) + "\n")
+    return path
+
+
 def session_id_for(thread_key: str) -> str:
     """The dsh session id for one scoped conversation key. Stable, and opaque on purpose: a key
     can carry a user digest, and a session id appears in dsh's file names and logs."""
@@ -82,10 +109,11 @@ class DshGateway:
     def __init__(self, *, tool_server: str, gateway_token: str, runtime_token: str,
                  dsh_home: str, work_root: str, provider: str = "lumen",
                  model: str = "deepseek-v4-flash", extra_env: Optional[Dict[str, str]] = None,
-                 patches=PATCHES) -> None:
+                 patches=PATCHES, persona: Optional[str] = None) -> None:
         from deepseek_harness import DeepSeekHarness
 
         self.tool_server = tool_server.rstrip("/")
+        self.model = model
         self._gateway_token = gateway_token
         self.work_root = Path(work_root)
         self.work_root.mkdir(parents=True, exist_ok=True)
@@ -96,6 +124,8 @@ class DshGateway:
                **(extra_env or {})}
         # The runtime's own cwd is an empty directory, never the repository: dsh reads
         # AGENTS.md-style instructions from where it runs.
+        if persona == "analysis":
+            patches = (*patches, analysis_persona_patch(Path(dsh_home)))
         self.harness = DeepSeekHarness(dsh_home=dsh_home, cwd=str(self.work_root),
                                        runtime_cwd=str(self.work_root), provider=provider,
                                        model=model, patches=tuple(str(p) for p in patches),
@@ -124,9 +154,8 @@ class DshGateway:
                 self._sessions[sid] = sess
             return sess
 
-    # -- one turn ---------------------------------------------------------------------------
-    def turn(self, query: str, thread_id: str, *, user: Optional[Any] = None,
-             chat_only: bool = False, emit: Optional[Emit] = None) -> TurnResult:
+    # -- conversations ----------------------------------------------------------------------
+    def _bind(self, thread_id: str, user: Optional[Any], chat_only: bool = False) -> str:
         from agent_runtime import identity, thread_scope
 
         token = identity.set_user(user)
@@ -138,6 +167,20 @@ class DshGateway:
         self._ts("/sessions", {"session_id": sid, "thread_key": thread_key,
                                "user_id": getattr(user, "id", None),
                                "role": getattr(user, "role", None), "chat_only": chat_only})
+        return sid
+
+    def upload(self, thread_id: str, filename: str, data: bytes, *, user: Optional[Any] = None) -> Dict[str, Any]:
+        """``/agent/files/upload``: the file joins the caller's conversation and its toolset."""
+        import base64
+
+        sid = self._bind(thread_id, user)
+        return self._ts(f"/sessions/{sid}/files", {
+            "filename": filename, "data_b64": base64.b64encode(data).decode()})["file"]
+
+    # -- one turn ---------------------------------------------------------------------------
+    def turn(self, query: str, thread_id: str, *, user: Optional[Any] = None,
+             chat_only: bool = False, emit: Optional[Emit] = None) -> TurnResult:
+        sid = self._bind(thread_id, user, chat_only)
         self._ts(f"/sessions/{sid}/turn", {"query": query})
 
         emit = emit or (lambda _e, _d: None)
@@ -158,18 +201,31 @@ class DshGateway:
             elif kind == "assistant/message":
                 u = data.get("usage") or {}
                 usage["requests"] += 1
-                usage["input"] += int(u.get("inputTokens") or 0) + int(u.get("cacheReadTokens") or 0)
+                prompt = int(u.get("inputTokens") or 0) + int(u.get("cacheReadTokens") or 0)
+                usage["input"] += prompt
                 usage["output"] += int(u.get("outputTokens") or 0)
+                emit("agent_trace", {"type": "llm_usage", "agent": "dsh", "label": "llm_usage",
+                                     "detail": {"kind": "llm_usage", "model": self.model,
+                                                "input_tokens": prompt,
+                                                "output_tokens": int(u.get("outputTokens") or 0),
+                                                "cached_input_tokens": int(u.get("cacheReadTokens") or 0)}})
             elif kind == "user/message" and ((data.get("source") or {}).get("kind")
                                              or (data.get("message") or {}).get("source", {}).get("kind")) == "iguide-verifier":
                 steers += 1
                 emit("status", {"status": "map not delivered; asking the model to add the layer"})
             elif kind == "tool/call":
-                emit("agent_trace", {"type": "tool_start", "tool": data.get("name"),
-                                     "arguments": data.get("arguments")})
+                try:
+                    args = json.loads(data.get("arguments") or "{}")
+                except (TypeError, ValueError):
+                    args = data.get("arguments")
+                emit("analysis", {"type": "tool_call", "agent": "dsh",
+                                  "detail": {"name": data.get("name"), "args": args}})
             elif kind == "tool/result":
                 calls = self._ts(f"/sessions/{sid}/record").get("calls") or []
                 for call in calls[seen_calls:]:
+                    emit("analysis", {"type": "tool_result", "agent": "dsh",
+                                      "detail": {"tool_name": call.get("name"),
+                                                 "content": call.get("content")}})
                     for layer in call.get("map_layers") or []:
                         layers.append(layer)
                         emit("map_layer", layer)
@@ -190,8 +246,9 @@ class DshGateway:
             steps=steps, verify_steers=max(steers, int(record.get("verify_retries") or 0)),
             llm_requests=usage["requests"], input_tokens=usage["input"], output_tokens=usage["output"],
             seconds=round(time.time() - started, 1), session_id=sid)
-        emit("result", {"answer": out.answer, "map_layers": len(layers),
-                        "downloads": out.downloads})
+        emit("result", {"answer": out.answer, "threadId": thread_id, "downloads": out.downloads,
+                        "routeTrace": {"route": "dsh", "supervisor_actions": ["dsh"],
+                                       "audit_severity": None, "verify_steers": out.verify_steers}})
         return out
 
     def close(self) -> None:

@@ -135,8 +135,9 @@ _LAYER = json.dumps({"ok": True, "file_id": "file_0123456789ab", "filename": "x.
                                    "file_id": "file_0123456789ab"}})
 
 
-def _sess(query, calls=(), chat_only=False):
-    s = ts.Session(user_id=None, role=None, thread_key="k", chat_only=chat_only)
+def _sess(query, calls=(), chat_only=False, files=("file_aaaaaaaaaaaa",)):
+    s = ts.Session(user_id=None, role=None, thread_key="k", chat_only=chat_only,
+                   input_file_ids=list(files))
     s.turn = ts.Turn(query=query, calls=[{"name": n, "content": c} for n, c in calls])
     return s
 
@@ -152,6 +153,12 @@ def test_a_map_asked_for_and_not_delivered_steers_once_then_ships():
 def test_a_claimed_map_counts_as_asked_and_a_delivered_layer_satisfies_it():
     assert "steer" in ts.verify(_sess("Describe Champaign County"), "It is on the map now.")
     assert ts.verify(_sess("Show it on the map", [("add_map_layer", _LAYER)]), "Done.")["ok"]
+
+
+def test_like_the_supervisor_it_only_steers_a_conversation_with_attached_files():
+    # graph.py retries on `input_file_ids and wants_map and not on_map`. Without the first term
+    # the port steered a follow-up whose answer mentioned an earlier turn's layer (cmp1, #4).
+    assert ts.verify(_sess("Show it on the map", files=()), "It is on the map.")["ok"]
 
 
 def test_a_failed_tool_delivers_nothing_and_chat_only_turns_are_never_steered():
@@ -197,6 +204,7 @@ def test_the_verifier_turns_a_claimed_map_into_a_delivered_layer(tmp_path, monke
                            patches=patches)
     try:
         events = []
+        gw.upload("sess-offline", "county.geojson", b'{"type": "FeatureCollection", "features": []}')
         result = gw.turn("Show Champaign County on the map.", "sess-offline",
                          emit=lambda e, d: events.append(e))
     finally:

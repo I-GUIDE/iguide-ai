@@ -116,6 +116,117 @@ def dsh_schema(node: Any, defs: Optional[Dict[str, Any]] = None) -> Dict[str, An
     return out
 
 
+def analyze_tools(input_file_ids: Optional[List[str]], thread_key: Optional[str]) -> Dict[str, Any]:
+    """The analyze peer's toolset, built the way ``default_analyze_fn`` builds it.
+
+    Mirrors ``supervisor/graph.py`` factory by factory, including the attached-files gate:
+    file, overlay, aggregate, temporal and spatial-statistics tools exist only when the
+    conversation has files. Three things are deliberately left out, each because it belongs to
+    the supervisor rather than to a tool: ``request_capability`` (there is no supervisor to
+    fulfil it), the MCP spatial tools (a separate server process, not running here), and the
+    unified-peer extras. A factory that fails is skipped, as the peer skips it.
+    """
+    from agent_runtime.executor_factory import child_thread_id
+    from agent_runtime.supervisor.graph import (
+        _MAP_DELIVERY_TOOLS,
+        _VECTOR_FILE_TOOLS,
+        _dedup_tools,
+        _peer_kb_tools,
+        _uploads_are_tabular_only,
+    )
+
+    files = list(input_file_ids or [])
+    tools: List[Any] = []
+
+    def add(build) -> None:
+        try:
+            tools.extend(build())
+        except Exception:  # noqa: BLE001 - one optional toolset must not break the rest
+            logger.exception("toolset failed to build; skipped")
+
+    from agent_runtime.langchain_granular_tools import (
+        make_langchain_geocode_tools,
+        make_langchain_granular_tools,
+        make_langchain_osm_tools,
+        make_langchain_qgis_tools,
+    )
+
+    add(lambda: make_langchain_qgis_tools(session_id=child_thread_id(thread_key, "analysis_qgis")))
+    kb = _peer_kb_tools()
+    add(lambda: [t for t in make_langchain_granular_tools(enabled_search_methods=sorted(kb))
+                 if getattr(t, "name", "") in kb])
+    from extractors.geo_handles import make_geo_analysis_tools
+
+    add(make_geo_analysis_tools)
+    add(make_langchain_geocode_tools)
+    add(make_langchain_osm_tools)
+    from agent_runtime.admin_boundary_tools import make_admin_boundary_tools
+    from agent_runtime.langchain_geo_tools import make_langchain_geo_tools
+
+    add(make_admin_boundary_tools)
+    if not files:
+        add(lambda: [t for t in make_langchain_geo_tools(default_input_file_ids=None)
+                     if str(getattr(t, "name", "")) in _MAP_DELIVERY_TOOLS])
+        from agent_runtime.langchain_file_tools import make_conversation_file_tools
+
+        add(make_conversation_file_tools)
+    else:
+        from agent_runtime.analysis_aggregate_tools import make_aggregate_tools
+        from agent_runtime.analysis_overlay_tools import make_overlay_tools
+        from agent_runtime.analysis_spatial_stats_tools import make_spatial_stats_tools
+        from agent_runtime.analysis_temporal_tools import make_temporal_tools
+        from agent_runtime.langchain_file_tools import make_langchain_file_tools
+
+        add(make_langchain_file_tools)
+
+        def geo():
+            built = make_langchain_geo_tools(default_input_file_ids=files)
+            if _uploads_are_tabular_only(files):
+                built = [t for t in built if str(getattr(t, "name", "")) not in _VECTOR_FILE_TOOLS]
+            return built
+
+        add(geo)
+        add(lambda: make_overlay_tools(default_input_file_ids=files))
+        add(lambda: make_aggregate_tools(default_input_file_ids=files))
+        add(lambda: make_temporal_tools(default_input_file_ids=files))
+        add(lambda: make_spatial_stats_tools(default_input_file_ids=files))
+    from agent_runtime.rs_embed_tools import make_rs_embed_tools, make_rs_embed_zonal_tools
+    from agent_runtime.terrain_tools import make_terrain_tools
+
+    add(lambda: make_rs_embed_tools(default_input_file_ids=files or None))
+    add(lambda: make_terrain_tools(default_input_file_ids=files or None))
+    add(lambda: make_rs_embed_zonal_tools(default_input_file_ids=files or None))
+    from agent_runtime.code_execution import is_code_exec_enabled
+
+    if is_code_exec_enabled():
+        from agent_runtime.langchain_exec_tools import make_code_execution_tools
+
+        add(lambda: make_code_execution_tools(default_input_file_ids=files or None,
+                                              session_id=child_thread_id(thread_key, "codeexec")))
+    from agent_runtime.capability_registry import flag_on
+
+    if flag_on("AGENT_PUBLIC_FETCH"):
+        from agent_runtime.public_data_tools import make_public_data_tools
+
+        add(make_public_data_tools)
+    if files:
+        add(lambda: make_langchain_granular_tools(include_file_tools=False, session_id=thread_key))
+    return {t.name: t for t in _dedup_tools(tools)}
+
+
+def analyze_catalog_tools() -> Dict[str, Any]:
+    """Every tool any conversation can be offered: the toolsets with and without files.
+
+    dsh registers tools once, at boot, so the catalog is the union. A conversation with no files
+    that calls a files-only tool is told so (``run_tool``), which is the one difference from the
+    current peer, whose list changes per turn.
+    """
+    union = dict(analyze_tools(None, "catalog"))
+    for name, tool in analyze_tools(["file_000000000000"], "catalog").items():
+        union.setdefault(name, tool)
+    return union
+
+
 def build_tools() -> Dict[str, Any]:
     """The real tools, built by their own factories (no attached files in this proof)."""
     from agent_runtime.admin_boundary_tools import make_admin_boundary_tools
@@ -159,6 +270,18 @@ class Session:
     thread_key: str               # what file_store.set_session sees; derived by the gateway
     chat_only: bool = False
     turn: Optional[Turn] = None
+    input_file_ids: List[str] = field(default_factory=list)
+    _tools: Optional[Dict[str, Any]] = None
+    _tools_for: Tuple[str, ...] = ()
+
+    def tools(self, toolset: str, fixed: Dict[str, Any]) -> Dict[str, Any]:
+        """This conversation's tools: the fixed proof set, or the analyze set for its files."""
+        if toolset != "analyze":
+            return fixed
+        key = tuple(self.input_file_ids)
+        if self._tools is None or key != self._tools_for:
+            self._tools, self._tools_for = analyze_tools(list(key), self.thread_key), key
+        return self._tools
 
 
 class Registry:
@@ -187,6 +310,15 @@ def run_tool(tools: Dict[str, Any], sess: Session, name: str, args: Dict[str, An
     """Run one real tool as the session's user, in the session's conversation."""
     from agent_runtime import client_profile, file_store, identity
     from agent_runtime.map_layers import build_map_layers
+
+    if name not in tools:
+        record = {"name": name, "arguments": args, "ok": False, "map_layers": [], "seconds": 0.0,
+                  "content": json.dumps({"ok": False, "error": f"{name} is not available in this "
+                                         "conversation: it works on attached files, and none are "
+                                         "attached", "available": sorted(tools)[:40]})}
+        if sess.turn is not None:
+            sess.turn.calls.append(record)
+        return record
 
     def _call() -> Tuple[str, List[Dict[str, Any]]]:
         if sess.user_id:
@@ -220,6 +352,26 @@ def run_tool(tools: Dict[str, Any], sess: Session, name: str, args: Dict[str, An
     return record
 
 
+def save_upload(sess: Session, filename: str, data: bytes) -> Dict[str, Any]:
+    """Store an upload in the session's conversation, as ``/agent/files/upload`` does."""
+    import io
+
+    from werkzeug.datastructures import FileStorage
+
+    from agent_runtime import file_store, identity
+
+    def _save() -> Dict[str, Any]:
+        if sess.user_id:
+            identity.set_user(identity.User(id=sess.user_id, role=int(sess.role or 0)))
+        file_store.set_session(sess.thread_key)
+        return file_store.save_uploaded_file(FileStorage(stream=io.BytesIO(data), filename=filename))
+
+    record = contextvars.Context().run(_save)
+    if record["file_id"] not in sess.input_file_ids:
+        sess.input_file_ids.append(record["file_id"])
+    return record
+
+
 def verify(sess: Session, answer: str) -> Dict[str, Any]:
     """The supervisor's map check, on this turn's record. Returns a steer at most once a turn."""
     from agent_runtime.client_profile import chat_only  # noqa: F401 - see below
@@ -236,7 +388,10 @@ def verify(sess: Session, answer: str) -> Dict[str, Any]:
     artifacts = {"tool_results": [{"name": c["name"], "content": c["content"]} for c in turn.calls]}
     on_map = _map_delivered_this_turn(artifacts)
     wants_map = bool(_WANTS_MAP_RE.search(turn.query or "") or _CLAIMS_MAP_RE.search(answer or ""))
-    if sess.chat_only or not wants_map or on_map:
+    # The supervisor's retry is gated on attached files (`if input_file_ids and wants_map and not
+    # on_map ...`): without them the analyse peer is not the one expected to draw. Dropping that
+    # gate steered a follow-up whose answer mentioned an earlier turn's layer (measured, cmp1 #4).
+    if sess.chat_only or not sess.input_file_ids or not wants_map or on_map:
         return {"ok": True, "wants_map": wants_map, "on_map": on_map}
     if turn.verify_retries >= 1:
         # Same budget as the supervisor: one corrective retry, then the answer ships as it is.
@@ -251,8 +406,12 @@ def verify(sess: Session, answer: str) -> Dict[str, Any]:
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, addr, tools, gateway_token: str, runtime_token: str):
+    def __init__(self, addr, tools, gateway_token: str, runtime_token: str,
+                 toolset: str = "proof"):
         super().__init__(addr, Handler)
+        # "proof": the fixed seven tools. "analyze": the analyze peer's toolset, built per
+        # conversation for its attached files; `tools` is then the catalog union.
+        self.toolset = toolset
         self.tools = tools
         self.catalog = catalog(tools)
         self.registry = Registry()
@@ -336,6 +495,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             if parts[2] == "verify":
                 return self._send(200, verify(sess, str(body.get("answer") or "")))
+            if parts[2] == "files":
+                if role != "gateway":
+                    return self._send(403, {"error": "only the gateway uploads"})
+                import base64
+
+                rec = save_upload(sess, str(body.get("filename") or "upload.bin"),
+                                  base64.b64decode(body.get("data_b64") or b""))
+                return self._send(200, {"file": rec, "input_file_ids": sess.input_file_ids})
         if len(parts) == 2 and parts[0] == "call":
             name = parts[1]
             if name not in self.server.tools:
@@ -345,12 +512,14 @@ class Handler(BaseHTTPRequestHandler):
             if sess is None:
                 return None
             args = body.get("arguments") if isinstance(body.get("arguments"), dict) else {}
-            return self._send(200, run_tool(self.server.tools, sess, name, args))
+            return self._send(200, run_tool(sess.tools(self.server.toolset, self.server.tools),
+                                            sess, name, args))
         return self._send(404, {"error": "no such route"})
 
 
-def serve(port: int, gateway_token: str, runtime_token: str) -> Server:
-    srv = Server(("127.0.0.1", port), build_tools(), gateway_token, runtime_token)
+def serve(port: int, gateway_token: str, runtime_token: str, toolset: str = "proof") -> Server:
+    tools = analyze_catalog_tools() if toolset == "analyze" else build_tools()
+    srv = Server(("127.0.0.1", port), tools, gateway_token, runtime_token, toolset=toolset)
     threading.Thread(target=srv.serve_forever, daemon=True, name="dsh-tool-server").start()
     return srv
 
