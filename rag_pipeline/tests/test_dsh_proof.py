@@ -348,5 +348,7 @@ def test_the_dsh_arm_gives_the_checks_the_bound_tool_docs_the_analyze_peer_gives
 
     state = run_checked_turn(Gateway(), "Which county?", "sess-docs",
                              llm=FakeListChatModel(responses=["{}"] * 20), emit=lambda *_: None)
-    assert state["analysis_results"]["bound_tool_docs"] == {
+    # analysis_node lifts them out of the peer result into the state key the producer check
+    # reads (state["bound_tool_docs"]).
+    assert state["bound_tool_docs"] == {
         "admin_boundary": "Look up a US state, county or city BY NAME."}
