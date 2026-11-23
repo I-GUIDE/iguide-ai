@@ -12189,3 +12189,53 @@ layer, it steered the model. The model then gave up on the question instead of a
 - OpenSearch persistence: dsh keeps JSONL under its home.
 - The CLI code peers.
 - More than one trial per task.
+
+## Stage 87 — One loop with the checks around it: dsh and a Python loop against the peers {#stage-87}
+
+**Question.** Stage 86 measured dsh without the current stack's answer checks. With the checks
+ported, does a single loop keep its savings? And is dsh the loop to use, or is a single Python
+loop as good?
+
+**Change** (`dsh_proof/`, not imported by the deployed agent).
+- **`checks.py`** runs `build_supervisor_graph` with three workers replaced:
+  - decide routes to analyze once, then done; a re-grounding need still routes back;
+  - the loop is the analyze peer, and its calls are ingested into the turn log as a CLI peer's
+    are;
+  - synthesize passes the loop's answer through.
+  Every check after `do_synthesize` therefore runs unchanged.
+- **`python_loop.py`** is the analyze peer's executor, with the same tools, persona and map retry
+  as the dsh arm.
+- **dsh fixes after the first run:**
+  - a one-retry policy on the Lumen route that covers `PI_AI_ERROR`, matching
+    `AGENT_LLM_MAX_RETRIES`;
+  - an errored dsh turn now raises as a peer failure, instead of its half-streamed text being
+    shipped as the answer.
+
+**Measured.** Three trials of the six Spatial Analysis examples per arm, on Lumen
+deepseek-v4-flash. Per-task tables are in `docs/deepseek-harness-evaluation.md`.
+
+| Arm | Correct | Total time | Model calls | Prompt tokens | Cached |
+|---|---|---|---|---|---|
+| Current | 18/18 | 2,115 s | 250 | 5.88M | 77% |
+| dsh + checks, retry fixed | 18/18 | 1,366 s | 179 | 5.48M | 92% |
+| Python loop + checks | 18/18 | 1,252 s | 190 | 5.93M | 90% |
+
+- **The single loop is the gain:** 35–41% less time and 24–28% fewer model calls, at the same
+  accuracy.
+- **dsh and the Python loop are within run-to-run noise of each other.** dsh's two runs were
+  997 s and 1,366 s.
+- **The re-grounding pass replaces the second chance routing gave:** 6–10 of 18 tasks went back
+  to the loop once. The current stack sent 9 on to its code peer.
+
+**Why the first dsh run is kept.** It is evidence, not an outlier. Its two T13 misses were Lumen
+mid-stream "Upstream error" responses that dsh's defaults do not retry: pi-ai files an in-band
+error with no HTTP status as non-retryable. The current stack never streams, so it receives a 500
+and retries. A dsh deployment would have to own that configuration. The rerun saw no provider
+errors, so the retry is validated as configuration but has not yet been exercised live.
+
+**Not covered.**
+- The analyze peer's other in-peer retries: a tool failing repeatedly, an embedding-model
+  mismatch, code shown but not run. Both single loops leave them out, for symmetry.
+- Conversations longer than one turn, and compaction.
+- More models than one.
+- More than three trials.

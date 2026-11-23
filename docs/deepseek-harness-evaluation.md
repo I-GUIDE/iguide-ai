@@ -256,6 +256,73 @@ to these. There, dsh failed a follow-up question for two reasons. It had no tool
 whole file. And the verifier lacked the supervisor's attached-files gate, so it steered a turn
 that should have been left alone. Both are fixed in the run above.
 
+## Three loops, three trials, the same checks (2026-11-23)
+
+The one-trial run above compared dsh, which had no Sources line and no audit, with the full
+current stack. That was not a fair test, so it was rerun.
+- **Same checks for both single loops.** dsh and a new **single Python loop**
+  (`dsh_proof/python_loop.py`) now carry the current stack's synthesis checks. They run the
+  supervisor graph with a fixed decide and pass-through synthesis, so the number scan, the
+  re-grounding pass, the grounding audit, the verdict banner and the Sources line are the same
+  code (`dsh_proof/checks.py`).
+- **The loop is the only difference between the two.** The Python loop is the analyze peer's own
+  executor and middleware. It has the same 75 tools, the same persona and the same single map
+  retry as the dsh arm.
+- **The run.** Three trials of the six Spatial Analysis examples per arm, on Lumen
+  `deepseek-v4-flash`. All arms used the same Docker sandbox and ran one after another, scored by
+  `gis_harness` through the same HTTP API.
+
+| Arm | Correct | Median time per task | Total time | Model calls | Prompt tokens | Cached | Re-grounding passes |
+|---|---|---|---|---|---|---|---|
+| Current (multi-agent) | 18/18 | 93 s | 2,115 s | 250 | 5,883,067 | 77% | 9 tasks routed on to the code peer |
+| dsh + checks, run 1 | 16/18 | 46 s | 997 s | 153 | 4,037,294 | 91% | 6/18 |
+| dsh + checks, retry fixed | 18/18 | 48 s | 1,366 s | 179 | 5,482,173 | 92% | 10/18 |
+| Python loop + checks | 18/18 | 58 s | 1,252 s | 190 | 5,932,669 | 90% | 6/18 |
+
+Per task (correct · median time · median model calls):
+
+| Task | Current | dsh, retry fixed | Python loop |
+|---|---|---|---|
+| T01 | 3/3 · 35 s · 7 | 3/3 · 46 s · 8 | 3/3 · 24 s · 4 |
+| T03 | 3/3 · 153 s · 11 | 3/3 · 40 s · 8 | 3/3 · 52 s · 9 |
+| T05 | 3/3 · 91 s · 14 | 3/3 · 59 s · 8 | 3/3 · 103 s · 15 |
+| T11 | 3/3 · 115 s · 16 | 3/3 · 46 s · 7 | 3/3 · 65 s · 11 |
+| T12 | 3/3 · 38 s · 7 | 3/3 · 27 s · 4 | 3/3 · 31 s · 6 |
+| T13 | 3/3 · 278 s · 25 | 3/3 · 202 s · 21 | 3/3 · 124 s · 17 |
+
+**What it shows.**
+- **With the same checks, all three are equally accurate: 18/18 each.** Every answer names its
+  sources. Each arm drew one or two audit banners, and all of them were false alarms on correct
+  answers.
+- **A single loop is the win, whichever loop it is.** Against the current stack:
+  - the Python loop took 41% less time and made 24% fewer model calls;
+  - dsh took 35% less time and made 28% fewer calls.
+  The re-grounding pass does the second-chance work that routing to another peer used to do: 6
+  to 10 tasks of 18 went back to the loop once.
+- **dsh does not measurably beat the Python loop.**
+  - It made 6% fewer calls and sent 8% fewer prompt tokens.
+  - The Python loop finished 8% sooner overall, and T13 in 124 s against 202 s.
+  - dsh's own two runs differ more than either does from the Python loop (997 s against
+    1,366 s), so the dsh–Python gap is inside the run-to-run noise.
+- **dsh's first run lost both T13 trials to provider errors, not reasoning.** Lumen returned
+  "Upstream error. Please try again." in the middle of a streamed reply. pi-ai cannot classify an
+  in-band error that has no HTTP status, so it filed it as non-retryable `PI_AI_ERROR`, and dsh
+  ended the turn. The current stack's model calls are not streamed: the same failure arrives as
+  an HTTP 500, and the OpenAI client retries it once. The proof's gateway also shipped the cut-off
+  text as the answer.
+  - Both are fixed. The route now has a one-retry policy covering `PI_AI_ERROR`, and an errored
+    turn takes the supervisor's peer-failure path.
+  - The rerun saw no provider errors (0 failed attempts in 28 turns), so the retry has been
+    validated as configuration but not yet exercised live.
+  - The lesson stands either way: dsh's defaults leave this failure open, and we would have to
+    keep it closed.
+
+**Recommendation, updated.** Collapse the peers into one loop and keep the checks around it. The
+Python loop gets the measured benefit without a second language, a subprocess boundary or a
+preview dependency. dsh's real strengths here are a cache-friendly append-only log (which the
+Python loop matches, 90% against 92%) and built-in compaction (which these tasks never needed).
+Neither is worth adopting dsh for. Copy the ideas instead.
+
 ## Reproducing the spike
 
 This needs Python 3.10+ and network access to PyPI. No credentials are needed.
