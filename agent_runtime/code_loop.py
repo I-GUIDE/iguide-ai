@@ -102,6 +102,21 @@ DEFAULT_EMPTY_RETRIES = 2
 INLINE_CHARS_ENV = "AGENT_TOOL_RESULT_INLINE_CHARS"   # a longer tool result is sent head + tail
 DEFAULT_INLINE_CHARS = 16000
 _HEAD_SHARE = 0.75                                     # of the inline budget; the tail gets the rest
+# How the history is fitted to the context budget (stage 103).
+#   trim (default): the sliding trim, and the turn's brief inside the system message, as before.
+#   stable: a fixed system message, the brief as a reminder stored once per change, and
+#           compaction in one-time steps, so the request prefix changes only when it must.
+CONTEXT_ENV = "AGENT_CODE_LOOP_CONTEXT"
+REMINDER_KEY = "iguide_reminder"
+DIGEST_KEY = "iguide_compacted"
+REMINDER_HEADER = ("[Context for this run. It replaces any earlier context note in this "
+                   "conversation.]")
+DIGEST_HEADER = ("[Earlier turns of this conversation, compacted to keep within the context "
+                 "budget. The full record is kept; a file named here can still be used by its "
+                 "file_id.]")
+PRUNE_OVER_CHARS = 8192        # an older tool result longer than this is pruned at compaction...
+PRUNE_HEAD, PRUNE_TAIL = 4096, 1024   # ...to its start and end (DeepSeek Harness's numbers)
+COMPACT_TARGET = 0.6           # after a compaction the view fits in this share of the budget
 
 # The checks run where the model ends, and what each one is called in ``checks_handled``.
 CHECK_CODE_NOT_RUN = "code_not_run"
@@ -219,6 +234,108 @@ def fill_unanswered_tool_calls(messages: List[BaseMessage], *, issued: Optional[
     return out
 
 
+def stable_context() -> bool:
+    return (os.getenv(CONTEXT_ENV) or "trim").strip().lower() == "stable"
+
+
+class Compaction:
+    """One thread's compaction: what is sent instead of the record, changed only at a compaction.
+
+    ``replaced`` maps a message id to the content sent in its place (a pruned tool result);
+    ``elided`` lists the ids folded into ``digest``, which is sent once, where the first of them
+    stood. The stored history is never rewritten.
+    """
+
+    def __init__(self) -> None:
+        self.replaced: Dict[str, str] = {}
+        self.elided: List[str] = []
+        self.digest = ""
+        self.events = 0
+
+
+class _CompactionStore:
+    def __init__(self, max_threads: int = 500) -> None:
+        self._items: "OrderedDict[str, Compaction]" = OrderedDict()
+        self._lock = threading.Lock()
+        self.max_threads = max_threads
+
+    def get(self, key: Optional[str]) -> Compaction:
+        if not key:
+            return Compaction()
+        with self._lock:
+            item = self._items.get(key)
+            if item is None:
+                item = self._items[key] = Compaction()
+            self._items.move_to_end(key)
+            while len(self._items) > self.max_threads:
+                self._items.popitem(last=False)
+            return item
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+
+COMPACTIONS = _CompactionStore()
+
+
+def _text(content: Any) -> str:
+    if isinstance(content, list):
+        return "".join(str(b.get("text", "")) if isinstance(b, dict) else str(b) for b in content)
+    return str(content or "")
+
+
+def _is_marked(msg: Any, key: str) -> bool:
+    return bool((getattr(msg, "additional_kwargs", None) or {}).get(key))
+
+
+def _turn_segments(messages: List[BaseMessage]) -> List[List[BaseMessage]]:
+    """Whole turns, oldest first: a turn starts at a user message that follows the model or a
+    tool, so a reminder and its question stay together and no tool call is split from its
+    result."""
+    segments: List[List[BaseMessage]] = []
+    for msg in messages:
+        starts = isinstance(msg, HumanMessage) and (not segments or not isinstance(segments[-1][-1], HumanMessage))
+        if starts or not segments:
+            segments.append([msg])
+        else:
+            segments[-1].append(msg)
+    return segments
+
+
+def _digest_lines(segment: List[BaseMessage]) -> List[str]:
+    """One compacted turn, deterministically: what was asked, what ran (with the files it made),
+    what was answered. No model call: it costs nothing and reads the same on every request."""
+    asked = next((_text(m.content) for m in segment
+                  if isinstance(m, HumanMessage) and not _is_marked(m, REMINDER_KEY)
+                  and not _is_marked(m, DIGEST_KEY)), "")
+    lines = [f"- Asked: {asked.strip()[:300]!r}"] if asked else []
+    ran = []
+    results = {getattr(m, "tool_call_id", None): m for m in segment if isinstance(m, ToolMessage)}
+    for m in segment:
+        for call in (getattr(m, "tool_calls", None) or []) if isinstance(m, AIMessage) else []:
+            args = ", ".join(f"{k}={str(v)[:40]!r}" for k, v in list((call.get("args") or {}).items())[:3])
+            made = ""
+            res = results.get(call.get("id"))
+            if res is not None:
+                body = _text(res.content)
+                ids = re.findall(r'"file_id":\s*"(file_[0-9a-f]{12})"', body)
+                names = re.findall(r'"filename":\s*"([^"]{1,80})"', body)
+                if ids:
+                    made = " -> " + ", ".join(f"{i}" + (f" ({n})" if n else "")
+                                              for i, n in zip(ids[:3], (names + [""] * 3)[:3]))
+                elif '"ok": false' in body:
+                    made = " -> failed"
+            ran.append(f"{call.get('name')}({args}){made}")
+    if ran:
+        lines.append("  Ran: " + "; ".join(ran[:12]) + (" ..." if len(ran) > 12 else ""))
+    answer = next((_text(m.content) for m in reversed(segment)
+                   if isinstance(m, AIMessage) and _text(m.content).strip()), "")
+    if answer:
+        lines.append(f"  Answered: {answer.strip()[:600]!r}")
+    return lines
+
+
 def checks_enabled() -> bool:
     return (os.getenv(CHECKS_ENV) or "").strip().lower() not in ("0", "false", "no", "off")
 
@@ -315,7 +432,21 @@ class OwnPeerSession:
 
         history = THREADS.get(self.thread_key) if self.thread_key else []
         start = len(history)
+        self._run_ids = set()
+        if stable_context():
+            # The brief rides in the history, stored once per change, so the system message
+            # stays the same on every request of the thread (dsh's runtime-context reminder).
+            from agent_runtime.executor_factory import _BRIEF_HEADER
+
+            brief = turn_log.active_brief()
+            if brief:
+                note = REMINDER_HEADER + _BRIEF_HEADER + brief
+                last = next((m for m in reversed(history) if _is_marked(m, REMINDER_KEY)), None)
+                if last is None or _text(last.content) != note:
+                    history.append(_with_id(HumanMessage(content=note,
+                                                         additional_kwargs={REMINDER_KEY: True})))
         history.append(_with_id(HumanMessage(content=query)))
+        self._run_ids = {getattr(m, "id", None) for m in history[start:]}
         try:
             self._loop(history, start)
         finally:
@@ -501,6 +632,8 @@ class OwnPeerSession:
     def _system_message(self) -> SystemMessage:
         from agent_runtime.executor_factory import _BRIEF_HEADER
 
+        if stable_context():
+            return SystemMessage(content=self.system_prompt)
         brief = turn_log.active_brief()
         content = self.system_prompt + (_BRIEF_HEADER + brief if brief else "")
         return SystemMessage(content=content)
@@ -513,6 +646,8 @@ class OwnPeerSession:
 
         messages, _ = repair_tool_call_sequence(fill_unanswered_tool_calls(
             list(history), issued=self._issued, started=self._dispatched))
+        if stable_context() and ef._context_budget() >= 0:
+            return self._stable_request(system, history, messages)
         messages = [self._inline(m) for m in messages]
         if ef._context_budget() < 0:              # explicitly disabled
             return messages
@@ -524,6 +659,82 @@ class OwnPeerSession:
             logger.debug("code loop: budget trim skipped", exc_info=True)
             return messages
         return trimmed if trimmed is not None else messages
+
+    def _stable_request(self, system: SystemMessage, history: List[BaseMessage],
+                        messages: List[BaseMessage]) -> List[BaseMessage]:
+        """The history as sent under compaction in one-time steps (stage 103).
+
+        The view is the record with this thread's compaction applied. Only when it no longer fits
+        the budget is the compaction extended, once: older tool results pruned to their start and
+        end, then, if that is not enough, the oldest whole turns folded into a digest until the
+        view fits in COMPACT_TARGET of the budget, leaving room to grow before the next one.
+        Between compactions every request starts with the same messages, so the provider's prompt
+        cache keeps them; the sliding trim moved its cut every step once a thread was over budget.
+        The current run is never pruned or folded; if it alone exceeds the budget, the sliding
+        trim is the fallback.
+        """
+        from agent_runtime import executor_factory as ef
+
+        state = COMPACTIONS.get(self.thread_key)
+        current = getattr(self, "_run_ids", set()) or set()
+
+        def view() -> List[BaseMessage]:
+            out: List[BaseMessage] = []
+            placed = False
+            elided = set(state.elided)
+            for m in messages:
+                mid = getattr(m, "id", None)
+                if mid in elided:
+                    if not placed and state.digest:
+                        out.append(HumanMessage(content=state.digest, id=f"digest-{state.events}",
+                                                additional_kwargs={DIGEST_KEY: True}))
+                        placed = True
+                    continue
+                if mid in state.replaced and isinstance(m, ToolMessage):
+                    m = m.model_copy(update={"content": state.replaced[mid]})
+                out.append(self._inline(m))
+            return out
+
+        try:
+            budget = ef._derive_budget(SimpleNamespace(model=self.llm, system_message=system,
+                                                       tools=self.tools, messages=messages))
+            cost = ef.payload_cost
+            sent = view()
+            if cost(sent) <= budget:
+                return sent
+            state.events += 1
+            older = [m for m in messages if getattr(m, "id", None) not in current]
+            for m in older:
+                mid, body = getattr(m, "id", None), _text(getattr(m, "content", ""))
+                if isinstance(m, ToolMessage) and mid and mid not in state.replaced \
+                        and len(body) > PRUNE_OVER_CHARS:
+                    state.replaced[mid] = (body[:PRUNE_HEAD]
+                                           + f"\n[... {len(body) - PRUNE_HEAD - PRUNE_TAIL:,} "
+                                             "characters pruned at compaction ...]\n"
+                                           + body[-PRUNE_TAIL:])
+            sent = view()
+            target = int(budget * COMPACT_TARGET)
+            if cost(sent) > target:
+                remaining = [m for m in older if getattr(m, "id", None) not in set(state.elided)]
+                lines = state.digest.split("\n")[1:] if state.digest else []
+                for segment in _turn_segments(remaining):
+                    state.elided.extend(getattr(m, "id", None) for m in segment
+                                        if getattr(m, "id", None))
+                    lines.extend(_digest_lines(segment))
+                    state.digest = DIGEST_HEADER + "\n" + "\n".join(lines)
+                    sent = view()
+                    if cost(sent) <= target:
+                        break
+            logger.info("code loop: compaction %d on %s: %d result(s) pruned, %d message(s) "
+                        "folded; view %d of budget %d", state.events, self.thread_key,
+                        len(state.replaced), len(state.elided), cost(sent), budget)
+            if cost(sent) > budget:
+                trimmed = ef.trim_to_budget(sent, budget)
+                return trimmed if trimmed is not None else sent
+            return sent
+        except Exception:  # noqa: BLE001 - fitting the context must never break a call
+            logger.debug("code loop: stable context fell back to the record", exc_info=True)
+            return [self._inline(m) for m in messages]
 
     def _inline(self, msg: BaseMessage) -> BaseMessage:
         """A tool result as sent: whole up to inline_chars(), else its start and end with a

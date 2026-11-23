@@ -821,3 +821,75 @@ def test_the_stored_history_keeps_the_whole_result(monkeypatch):
     assert "A" * 200 in stored.content                                   # the record is whole
     sent = [m for m in RecordingFake.seen[1] if type(m).__name__ == "ToolMessage"][0]
     assert "A" * 200 not in sent.content and "file_0123456789ab" in sent.content
+
+
+# ------------------------------------------------------------------ stage 103: a stable prefix
+
+@tool
+def big(n: int) -> str:
+    """Returns a large result."""
+    return json.dumps({"ok": True, "n": n, "rows": "r" * 3000})
+
+
+def _key(m) -> str:
+    return f"{type(m).__name__}:{getattr(m, 'content', '')}"
+
+
+def _turns(mode: str, monkeypatch, budget: int, turns: int = 6):
+    """Run *turns* turns on one thread, each one tool call and an answer; return every request."""
+    monkeypatch.setenv(code_loop.CONTEXT_ENV, mode)
+    monkeypatch.setenv(ef.CONTEXT_BUDGET_ENV, str(budget))
+    code_loop.COMPACTIONS.clear()
+    RecordingFake.seen = []
+    for i in range(turns):
+        replies = [AIMessage(content="", tool_calls=[_call("big", {"n": i}, 100 + i)]),
+                   AIMessage(content=f"answer {i}")]
+        session = OwnPeerSession(RecordingFake(messages=iter(replies)), [big], "SYSTEM", "tc")
+        _in_turn(lambda: session.run(f"question {i}"), brief=f"plan for turn {i}")
+    return list(RecordingFake.seen)
+
+
+def _prefix_hits(requests) -> int:
+    """Requests whose messages begin with ALL of the previous request's: what a prompt cache keeps."""
+    hits = 0
+    for prev, cur in zip(requests, requests[1:]):
+        p, c = [_key(m) for m in prev], [_key(m) for m in cur]
+        hits += c[:len(p)] == p
+    return hits
+
+
+def test_stable_mode_keeps_the_system_message_fixed_and_stores_the_brief_once(monkeypatch):
+    requests = _turns("stable", monkeypatch, budget=10_000_000, turns=3)
+    assert {r[0].content for r in requests} == {"SYSTEM"}           # no brief in the system message
+    stored = code_loop.THREADS.get("tc")
+    reminders = [m for m in stored if code_loop._is_marked(m, code_loop.REMINDER_KEY)]
+    assert [r.content.endswith(f"plan for turn {i}") for i, r in enumerate(reminders)] == [True] * 3
+    # Each reminder sits just before its question.
+    for r in reminders:
+        assert stored[stored.index(r) + 1].content.startswith("question")
+    # With no budget pressure every request extends the previous one.
+    assert _prefix_hits(requests) == len(requests) - 1
+
+
+def test_trim_mode_is_unchanged_the_brief_rides_in_the_system_message(monkeypatch):
+    requests = _turns("trim", monkeypatch, budget=10_000_000, turns=2)
+    assert requests[0][0].content.endswith("plan for turn 0")
+    assert not any(code_loop._is_marked(m, code_loop.REMINDER_KEY) for m in code_loop.THREADS.get("tc"))
+
+
+def test_under_budget_pressure_compaction_keeps_the_prefix_the_sliding_trim_moves(monkeypatch):
+    trim = _turns("trim", monkeypatch, budget=4_000, turns=8)
+    code_loop.THREADS.clear()
+    stable = _turns("stable", monkeypatch, budget=4_000, turns=8)
+    assert len(trim) == len(stable) == 16
+    # The sliding trim cuts at a new point once the thread is over budget; compaction changes the
+    # prefix only at the step where it compacts.
+    assert _prefix_hits(stable) > _prefix_hits(trim)
+    state = code_loop.COMPACTIONS.get("tc")
+    assert state.events >= 1 and state.elided and code_loop.DIGEST_HEADER in state.digest
+    assert "question 0" in state.digest and "big(" in state.digest
+    # The record is whole: every tool result stored at full length.
+    stored = [m for m in code_loop.THREADS.get("tc") if type(m).__name__ == "ToolMessage"]
+    assert len(stored) == 8 and all(len(m.content) > 3000 for m in stored)
+    # The current run is never folded: the last request still asks the last question.
+    assert any(getattr(m, "content", "") == "question 7" for m in stable[-1])
