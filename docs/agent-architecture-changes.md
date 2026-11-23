@@ -99,6 +99,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 100 | [One loop with the checks around it](#stage-100) | 2026-11-23 | The supervisor's synthesis checks run around a single loop (`dsh_proof/checks.py`: fixed decide, pass-through synthesis). Three trials of six examples: current 18/18 in 2,115 s, dsh 18/18 in 1,366 s, a single Python loop 18/18 in 1,252 s; the loop engine is within noise, the single loop is the gain |
 | 101 | [The framework's own loop as the single loop](#stage-101) | 2026-11-23 | The own loop (`code_loop.OwnPeerSession`, stages 94/98) on the own client (stage 88) runs the analyze toolset as the single loop, bound to trimmed tool schemas: 18/18 in 1,187 s, 176 model calls, 4.49M prompt tokens, the leanest arm. The own client now honours `HTTPS_PROXY`/`NO_PROXY` |
 | 102 | [Three ideas from DeepSeek Harness in the own loop](#stage-102) | 2026-11-23 | An empty completion is re-asked (`AGENT_CODE_LOOP_EMPTY_RETRIES`, 2); a tool call left without a result is answered "outcome unknown" or "not started" instead of erasing its siblings; a tool result over `AGENT_TOOL_RESULT_INLINE_CHARS` (16,000) is sent as head and tail with a pointer to the full text, saved to the conversation's files. All three change what the model is sent, never the record |
+| 103 | [A stable prefix: fixed system message, one-time compaction](#stage-103) | 2026-11-23 | `AGENT_CODE_LOOP_CONTEXT=stable` (default `trim`): the brief rides in the history as a reminder stored once per change, and the context is compacted in one-time steps (older results pruned, oldest whole turns folded into a deterministic digest) instead of trimmed every step. Live 6-turn conversation: first call of each later turn 97–99% cached against 0–3% (trim) once a budget binds; uncached prompt tokens down 72–75% |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -12558,3 +12559,83 @@ the start of every turn and on every step once the budget is reached. They must 
 because the brief sits in the system message precisely so that the trim cannot drop it. They are
 to be measured on cache hits and on a multi-turn conversation, which the single-turn harness tasks
 never reach.
+
+## Stage 103 — A stable prefix: a fixed system message and compaction in one-time steps {#stage-103}
+
+**Why.** The review of DeepSeek Harness (stage 102) found two things in the own loop that its
+KV-cache notes warn against:
+- **The system message changes every run.** It is the prompt plus the turn's brief, and the brief
+  is set per run.
+- **The sliding trim moves every step.** Once a thread is over budget, `trim_to_budget` keeps "as
+  much of the recent tail as fits", so its cut point moves at every step.
+
+Either one invalidates the provider's prompt cache from the point of change. They have to change
+together, because the brief sits in the system message precisely so that the trim cannot drop it.
+
+**Change** (`agent_runtime/code_loop.py`, behind `AGENT_CODE_LOOP_CONTEXT=stable`; the default
+`trim` is unchanged).
+- **The system message is the fixed prompt.** The brief is stored in the thread history as a
+  marked reminder ("It replaces any earlier context note"), once per change, just before the
+  run's question.
+- **Compaction in one-time steps.** Each thread keeps a replacement map. Only when the view no
+  longer fits the budget is the map extended, once:
+  1. tool results older than the current run and longer than 8,192 characters are pruned to their
+     first 4,096 and last 1,024 characters (dsh's numbers);
+  2. if that is not enough, the oldest whole turns are folded into a digest until the view fits
+     in 60% of the budget.
+
+  The digest is deterministic: each turn's question, the tools it ran with the file_ids they made,
+  and its answer. There is no model call, so it reads the same on every request. Between
+  compactions every request starts with the same messages. The record is never rewritten, the
+  current run is never folded, and the sliding trim remains the fallback when the current run
+  alone exceeds the budget.
+- **Found while measuring: stage 102's long-result pointer changed every turn.** Its "already
+  saved" map was per session, and the loop opens a new session per turn, so each turn re-saved
+  every long result under a new file_id. The changed pointer text broke the cache at the first
+  long result: the first call of turns 2–6 fell from 75% to 52% cached in a run with no compaction.
+  The map is now per thread (`SPILLS`).
+
+**Measured.**
+- **Scripted, 8 turns of one tool call each** (`test_code_loop.py`). The share of requests that
+  keep the previous request as their prefix:
+  - at a 4,000-token budget, 13/15 against the sliding trim's 2/15 (2 compactions);
+  - at 8,000 tokens, 14/15 against 5/15.
+- **Live, one 6-turn conversation per configuration** on the own loop, own client and trimmed
+  schemas, Lumen deepseek-v4-flash (`dsh_proof/multiturn.py`). The conversation was the Chicago
+  crime example's three steps, then three questions about earlier results. The four
+  configurations ran side by side, after the per-thread fix:
+
+| Configuration | Prompt tokens | Cached | Uncached | First call of turns 2–6, cached | Compactions |
+|---|---|---|---|---|---|
+| trim, budget forced to 30,000 | 1,343,499 | 65.1% | 469,003 | 3%, 3%, 3%, 3%, 3% | – |
+| **stable, budget forced to 30,000** | 1,297,023 | **89.7%** | **132,991** | 78%, 97%, 97%, 97%, 97% | 3 |
+| trim, default budget | 3,386,119 | 86.2% | 467,463 | 44%, 34%, 0%, 0%, 0% | – |
+| **stable, default budget** | 1,891,896 | **93.9%** | **115,000** | 97%, 98%, 99%, 99%, 98% | 0 |
+
+- **The cache result is consistent.** Under the trim, the first call of a later turn is almost
+  entirely uncached (0–3%). Under stable it is 97–99%. Uncached prompt tokens, the ones a
+  provider bills in full and spends time on, fall by 72% at the forced budget and by 75% at the
+  default.
+- **The default budget binds too.** deepseek-v4-flash is not in the context-window table, so it
+  gets the 65,536 floor. After about 30,000 tokens of tool schemas, the trim starts on the third
+  turn, which is why the trim column drops to 0% there.
+- **Answers are not compared here.** There is one conversation per configuration, and two of the
+  four first turns failed for reasons outside this change:
+  - the trim, default-budget run hit the 30-call step limit;
+  - the stable, default-budget run hit two Lumen timeouts of 240 s on its first model call, and
+    the supervisor's failure path answered.
+  Time and call counts are dominated by those failures and by which path the model chose.
+- **The recall questions measured nothing about memory.** Every configuration re-ran the analysis
+  to answer "without recomputing anything". The server log shows why, and it is our checks, not
+  the context. The re-grounding pass flags a figure restated from an earlier turn ("The citywide
+  rate was computed and verified earlier as 30.35 per 1,000 …") as unsupported, because it is in
+  no tool result of THIS turn, and sends the turn back to recompute it. S77.1 made earlier answers
+  count for the untraceable-figures guard. The re-grounding pass and the audit do not yet read
+  them, so a follow-up about earlier results pays for the analysis again. That is a separate fix
+  in the checks, not in the loop.
+
+**Not deployed.** The default stays `trim`. Before switching:
+- three trials of the multi-turn conversation per mode;
+- the harness's single-turn tasks under `stable`, to confirm nothing regresses;
+- the checks' handling of earlier-turn figures, which caps what any context saving can buy on
+  follow-ups.
