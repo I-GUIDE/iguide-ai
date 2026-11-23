@@ -1,0 +1,31 @@
+# I-GUIDE layer for the dsh `sdk` profile: our persona, our tools, our map check.
+# Applied after slim.cordis.yml (which turns off dsh's built-in tools) and lumen.cordis.yml.
+# The tool server URL comes from the environment so one file serves any port.
+
+# A geospatial assistant, not a coding agent. Capability statements, not mandates (CLAUDE.md).
+- id: system-prompt
+  config:
+    personaPrefix: >-
+      You are the I-GUIDE geospatial assistant, powered by the {{model}} model. You answer
+      questions about places and spatial data with the tools provided. Named US states,
+      counties and cities can be fetched by name; elevation comes from USGS 3DEP. A result
+      reaches the user as a layer on their interactive map: add_map_layer for a vector file,
+      add_raster_layer for a raster. A static picture is not a map layer. Distances and areas
+      are metric.
+
+# dsh reads AGENTS.md from the session's working directory into every prompt. Our sessions run
+# in an empty directory anyway; this makes sure a stray file there can never become a brief.
+- id: agent-instructions
+  disabled: true
+
+- insert:
+    - id: iguide-bridge
+      name: ./iguide-bridge.mjs
+      config:
+        toolServer: !!js process.env.DSH_PROOF_TOOL_SERVER
+        tokenEnv: DSH_PROOF_RUNTIME_TOKEN
+    - id: iguide-verifier
+      name: ./iguide-verifier.mjs
+      config:
+        toolServer: !!js process.env.DSH_PROOF_TOOL_SERVER
+        tokenEnv: DSH_PROOF_RUNTIME_TOKEN

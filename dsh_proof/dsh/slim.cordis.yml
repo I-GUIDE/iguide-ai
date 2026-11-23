@@ -1,0 +1,58 @@
+# Slim profile layer: turn off every built-in model-facing tool row of the sdk profile, so the
+# model sees only I-GUIDE's tools (registered by iguide-bridge.mjs). Loop, compaction, session
+# persistence, retry and repeat-tool-reminder stay on.
+- id: tool-plugin-manager
+  disabled: true
+- id: tool-working-directory
+  disabled: true
+- id: tool-bash
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-fs
+  disabled: true
+- id: tool-fs-search
+  disabled: true
+- id: tool-skill
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-todo
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: tool-web
+  disabled: true
+- id: mcp-resources
+  disabled: true
+- id: tool-office
+  disabled: true
+- id: workspace-dependencies
+  disabled: true
+- id: skill-office
+  disabled: true
+- id: tool-schedule
+  disabled: true
+- id: tool-ask-user
+  disabled: true
+- id: present
+  disabled: true
+# Nothing leaves the deployment but model requests: the sdk profile's OpenTelemetry exporter
+# points at DeepSeek's collector (dsh-otel-collector.deepseeksvc.com, mode FEEDBACK_ONLY by
+# default), and the account rows talk to DeepSeek's sign-in service.
+- id: session-telemetry-otel
+  disabled: true
+- id: command-feedback
+  disabled: true
+- id: deepseek-account
+  disabled: true
+- id: llm-deepseek-account
+  disabled: true

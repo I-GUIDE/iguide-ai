@@ -1,0 +1,16 @@
+# Model route: NCSA Lumen (OpenAI-compatible) through dsh's pi-ai adapter. The key is never in
+# this file: `apiKeyEnv` names a variable, and in this proof the session's network proxy injects
+# the real credential, so the variable holds a placeholder.
+- id: llm-pi-ai
+  config:
+    providers:
+      lumen:
+        displayName: NCSA Lumen
+        api: openai-completions
+        baseURL: https://lumen.ncsa.illinois.edu/v1
+        apiKeyEnv: LUMEN_API_KEY
+        models:
+          - id: deepseek-v4-flash
+            name: DeepSeek V4 Flash (Lumen)
+            contextWindow: 1048570
+            reasoningEfforts: false

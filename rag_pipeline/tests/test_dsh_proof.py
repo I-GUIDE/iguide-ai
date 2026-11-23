@@ -1,0 +1,215 @@
+"""The dsh proof's own guarantees (dsh_proof/, docs/deepseek-harness-evaluation.md).
+
+Three are held offline everywhere: the schema translation dsh's registry accepts, the tenancy rule
+(only the gateway can say whose a session is, and a tool runs as that user in that conversation),
+and the verifier's one-retry map check. The fourth drives the whole stack — dsh, both plugins, the
+tool server, the gateway — against a scripted local model, and skips where the dsh SDK is not
+installed (it is not in requirements.txt; see dsh_proof/README.md).
+"""
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+
+import pytest
+
+from dsh_proof import tool_server as ts
+
+
+def _tool(name, fn):
+    from langchain_core.tools import StructuredTool
+
+    return StructuredTool.from_function(func=fn, name=name, description=f"{name} (test stub)")
+
+
+# --------------------------------------------------------------------------- schema
+
+
+def test_optional_becomes_a_single_type_and_stays_out_of_required():
+    schema = {
+        "type": "object",
+        "properties": {
+            "area": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None},
+            "bbox": {"anyOf": [{"type": "array", "items": {"type": "number"}}, {"type": "null"}]},
+            "size": {"type": "integer", "minimum": 1, "title": "Size"},
+            "spec": {"$ref": "#/$defs/Spec"},
+        },
+        "required": ["size"],
+        "$defs": {"Spec": {"type": "object", "properties": {"k": {"type": ["string", "null"]}}}},
+    }
+    out = ts.dsh_schema(schema)
+    assert out["properties"]["area"] == {"type": "string"}
+    assert out["properties"]["bbox"] == {"type": "array", "items": {"type": "number"}}
+    assert out["properties"]["size"] == {"type": "integer"}          # minimum, title dropped
+    assert out["properties"]["spec"] == {"type": "object", "properties": {"k": {"type": "string"}}}
+    assert out["required"] == ["size"]
+
+
+def test_every_exposed_tool_translates_into_the_subset_dsh_accepts():
+    allowed = ts._CONSTRAINT_KEYS | ts._ANNOTATION_KEYS
+
+    def walk(node):
+        assert set(node) <= allowed, set(node) - allowed
+        assert not isinstance(node.get("type"), list)
+        for child in (node.get("properties") or {}).values():
+            walk(child)
+        if isinstance(node.get("items"), dict):
+            walk(node["items"])
+
+    entries = ts.catalog(ts.build_tools())
+    assert [e["name"] for e in entries] == list(ts.EXPOSED)
+    for entry in entries:
+        walk(entry["parameters"])
+
+
+# --------------------------------------------------------------------------- tenancy
+
+
+@pytest.fixture()
+def server():
+    from agent_runtime import file_store, identity
+
+    def whoami() -> str:
+        """Report the caller and conversation this call runs as."""
+        return json.dumps({"user": identity.current_user_id(), "session": file_store.current_session()})
+
+    srv = ts.Server(("127.0.0.1", 0), {"whoami": _tool("whoami", whoami)}, "gw", "rt")
+    import threading
+
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+def _post(base, path, body, token):
+    req = urllib.request.Request(base + path, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Authorization": f"Bearer {token}",
+                                          "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req) as resp:
+            return resp.status, json.loads(resp.read())
+    except urllib.error.HTTPError as err:
+        return err.code, json.loads(err.read())
+
+
+def test_only_the_gateway_can_say_whose_a_session_is(server):
+    code, _ = _post(server, "/sessions", {"session_id": "s1", "thread_key": "t", "user_id": "mallory"}, "rt")
+    assert code == 403
+    code, _ = _post(server, "/sessions", {"session_id": "s1", "thread_key": "t", "user_id": "x"}, "nope")
+    assert code == 401
+
+
+def test_a_tool_runs_as_the_registered_user_in_the_registered_conversation(server):
+    assert _post(server, "/sessions", {"session_id": "s1", "thread_key": "sess-1@u-abc",
+                                       "user_id": "alice", "role": 8}, "gw")[0] == 200
+    code, rec = _post(server, "/call/whoami", {"session_id": "s1", "arguments": {}}, "rt")
+    assert code == 200
+    assert json.loads(rec["content"]) == {"user": "alice", "session": "sess-1@u-abc"}
+    # ...and that identity does not leak into the next call on the server's threads.
+    assert _post(server, "/sessions", {"session_id": "s2", "thread_key": "sess-2"}, "gw")[0] == 200
+    rec = _post(server, "/call/whoami", {"session_id": "s2", "arguments": {}}, "rt")[1]
+    assert json.loads(rec["content"]) == {"user": None, "session": "sess-2"}
+
+
+def test_an_unregistered_session_is_404_and_a_bound_one_cannot_be_rebound(server):
+    code, body = _post(server, "/call/whoami", {"session_id": "never", "arguments": {}}, "rt")
+    assert (code, body["error"]) == (404, "unknown session")
+    _post(server, "/sessions", {"session_id": "s1", "thread_key": "k", "user_id": "alice"}, "gw")
+    code, _ = _post(server, "/sessions", {"session_id": "s1", "thread_key": "k", "user_id": "bob"}, "gw")
+    assert code == 409
+
+
+def test_session_ids_follow_the_scoped_key_not_the_raw_thread_id():
+    from dsh_proof.gateway import session_id_for
+
+    assert session_id_for("sess-1@u-aaaa") != session_id_for("sess-1@u-bbbb")
+    assert session_id_for("sess-1") == session_id_for("sess-1")
+
+
+# --------------------------------------------------------------------------- verifier
+
+_LAYER = json.dumps({"ok": True, "file_id": "file_0123456789ab", "filename": "x.geojson",
+                     "download_url": "/agent/files/file_0123456789ab/download",
+                     "map_layer": {"render": "shapes", "url": "/agent/files/file_0123456789ab/download",
+                                   "file_id": "file_0123456789ab"}})
+
+
+def _sess(query, calls=(), chat_only=False):
+    s = ts.Session(user_id=None, role=None, thread_key="k", chat_only=chat_only)
+    s.turn = ts.Turn(query=query, calls=[{"name": n, "content": c} for n, c in calls])
+    return s
+
+
+def test_a_map_asked_for_and_not_delivered_steers_once_then_ships():
+    s = _sess("Show Champaign County on the map")
+    first = ts.verify(s, "Here it is.")
+    assert first["steer"].startswith("This turn has no add_map_layer record")
+    second = ts.verify(s, "Here it is.")
+    assert second.get("exhausted") and "steer" not in second
+
+
+def test_a_claimed_map_counts_as_asked_and_a_delivered_layer_satisfies_it():
+    assert "steer" in ts.verify(_sess("Describe Champaign County"), "It is on the map now.")
+    assert ts.verify(_sess("Show it on the map", [("add_map_layer", _LAYER)]), "Done.")["ok"]
+
+
+def test_a_failed_tool_delivers_nothing_and_chat_only_turns_are_never_steered():
+    failed = json.dumps({"ok": False, "error": "3 places named Springfield"})
+    assert "steer" in ts.verify(_sess("Show Springfield on the map", [("admin_boundary", failed)]), "")
+    assert ts.verify(_sess("Show it on the map", chat_only=True), "")["ok"]
+
+
+# --------------------------------------------------------------------------- whole stack
+
+
+def test_the_verifier_turns_a_claimed_map_into_a_delivered_layer(tmp_path, monkeypatch):
+    """dsh + both plugins + tool server + gateway, against a scripted model on localhost.
+
+    The model first claims a map without calling anything. The verifier plugin must steer it with
+    the supervisor's observation, the model then calls add_map_layer (a stub returning a real
+    descriptor), and the gateway must emit that layer. Also holds the slim profile: the model is
+    offered our tools and nothing of dsh's own.
+    """
+    pytest.importorskip("deepseek_harness")
+    from dsh_proof import gateway as gw_mod
+    from dsh_proof.tests.fake_model import FakeModel
+
+    model = FakeModel()
+    tools = {"add_map_layer": _tool("add_map_layer", lambda file_id, render="auto": _LAYER)}
+    srv = ts.Server(("127.0.0.1", 0), tools, "gw", "rt")
+    import threading
+
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    route = tmp_path / "fake-route.cordis.yml"
+    route.write_text(
+        "- id: llm-pi-ai\n  config:\n    providers:\n      fake:\n"
+        "        api: openai-completions\n"
+        f"        baseURL: http://127.0.0.1:{model.port}/v1\n"
+        "        apiKeyEnv: FAKE_MODEL_KEY\n"
+        "        models:\n          - id: fake-model\n            contextWindow: 65536\n"
+        "            reasoningEfforts: false\n")
+    monkeypatch.setenv("FAKE_MODEL_KEY", "unused")
+    patches = (route, gw_mod.HERE / "dsh" / "slim.cordis.yml", gw_mod.HERE / "dsh" / "iguide.cordis.yml")
+    gw = gw_mod.DshGateway(tool_server=f"http://127.0.0.1:{srv.server_address[1]}",
+                           gateway_token="gw", runtime_token="rt", dsh_home=str(tmp_path / "home"),
+                           work_root=str(tmp_path / "work"), provider="fake", model="fake-model",
+                           patches=patches)
+    try:
+        events = []
+        result = gw.turn("Show Champaign County on the map.", "sess-offline",
+                         emit=lambda e, d: events.append(e))
+    finally:
+        gw.close()
+        srv.shutdown()
+        model.close()
+
+    assert result.finish_reason == "completed"
+    assert result.verify_steers == 1
+    assert [c["name"] for c in result.tool_calls] == ["add_map_layer"]
+    assert len(result.map_layers) == 1 and "map_layer" in events
+    assert result.downloads == [{"file_id": "file_0123456789ab", "filename": "x.geojson",
+                                 "download_url": "/agent/files/file_0123456789ab/download"}]
+    assert result.answer == "The county outline is now a layer on your map."
+    offered = {t["function"]["name"] for t in model.requests[0].get("tools", [])}
+    assert offered == {"add_map_layer"}
