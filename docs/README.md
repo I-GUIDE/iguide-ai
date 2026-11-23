@@ -26,3 +26,7 @@ Note that the agent's full working-note set is deliberately **not** mirrored her
 repository is public, and some notes describe deployment specifics (credential file locations
 on a reachable host) that should not be published. Only notes that carry no operational detail
 are copied in.
+
+`deepseek-harness-evaluation.md` answers whether DeepSeek Harness (`dsh`) could replace the core
+agent (no; it could serve as a third CLI code peer), with a spike in `deepseek-harness-spike/` that
+drives dsh from Python against a scripted fake model and a Python MCP tool, no credentials needed.

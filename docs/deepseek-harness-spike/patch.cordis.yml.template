@@ -1,0 +1,24 @@
+# dsh overlay for the spike. Replace @SPIKE@ with this directory and @PY@ with a Python that has mcp<2.
+# 1) replaces the pi-ai adapter's routes with one hand-declared OpenAI-compatible gateway (the fake model)
+# 2) inserts an MCP client that spawns the Python stub over stdio
+- id: llm-pi-ai
+  config:
+    providers:
+      fake:
+        displayName: Fake scripted model
+        api: openai-completions
+        baseURL: http://127.0.0.1:18431/v1
+        apiKeyEnv: FAKE_LLM_KEY
+        models:
+          - id: fake-model
+            contextWindow: 65536
+            reasoningEfforts: false
+- insert:
+    - id: mcp-iguide
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: iguide
+        transport: stdio
+        command: '@PY@'
+        args: ['@SPIKE@/mcp_stub.py']
+        env: {}
