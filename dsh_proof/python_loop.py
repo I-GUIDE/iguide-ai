@@ -27,11 +27,18 @@ Emit = Callable[[str, Dict[str, Any]], None]
 
 
 class PythonLoop:
-    """Conversations, uploads and checked turns for the Python single loop."""
+    """Conversations, uploads and checked turns for the Python single loop.
 
-    kind = "python"
+    ``loop="langchain"``: the analyze peer's ``create_agent`` executor (the third arm).
+    ``loop="own"``: the agent framework's own loop (``code_loop.OwnPeerSession``, stage 94)
+    with its in-loop checks (stage 98); run it with ``AGENT_MODEL_CLIENT=own`` (stage 88) for
+    the own model client too. ``simple_schemas`` binds the model to the trimmed tool schemas the
+    dsh arm received (``tool_server.dsh_schema``) instead of LangChain's full Pydantic ones."""
 
-    def __init__(self) -> None:
+    def __init__(self, loop: str = "langchain", simple_schemas: bool = False) -> None:
+        self.loop = loop
+        self.simple_schemas = simple_schemas
+        self.kind = "own" if loop == "own" else "python"
         self._files: Dict[str, List[str]] = {}
         self._lock = threading.Lock()
 
@@ -90,7 +97,8 @@ class PythonLoop:
             state = run_supervisor(
                 query, chat_history=chat_history, llm=llm, thread_id=key,
                 decide_fn=lambda state, _d: "done" if "analyze" in (state.get("actions") or []) else "analyze",
-                analyze_fn=make_analyze_fn(llm, files),
+                analyze_fn=make_analyze_fn(llm, files, loop=self.loop,
+                                           simple_schemas=self.simple_schemas),
                 synthesize_fn=lambda _q, _e, ar, _c, _h, _n: str((ar or {}).get("summary") or ""),
                 search_fn=lambda _q, _s: [],
                 code_fn=lambda _q, _e, _s: {"answer": "", "executed": False,
@@ -102,8 +110,30 @@ class PythonLoop:
         return state
 
 
-def make_analyze_fn(llm: Any, input_file_ids: List[str]):
-    """The single loop as an ``AnalyzeFn``: the analyze peer's executor, our tools and persona."""
+def simple_tool_payload(tools: List[Any]) -> List[Dict[str, Any]]:
+    """OpenAI tool definitions with the trimmed parameter schemas the dsh arm received.
+
+    Same names and descriptions; ``anyOf: [X, null]`` becomes ``X`` and stays optional, and
+    ``title`` / ``default`` are dropped. Measured on the 75-tool analyze set: 19,215 characters
+    of parameter schema against LangChain's 34,814, about 4,000 tokens on every model call.
+    Calls are still validated by each tool's own Pydantic schema when they run.
+    """
+    from dsh_proof.tool_server import dsh_schema
+
+    out = []
+    for t in tools:
+        params = dsh_schema(t.args_schema.model_json_schema())
+        params.pop("description", None)
+        params["type"] = "object"
+        out.append({"type": "function",
+                    "function": {"name": t.name, "description": t.description or t.name,
+                                 "parameters": params}})
+    return out
+
+
+def make_analyze_fn(llm: Any, input_file_ids: List[str], *, loop: str = "langchain",
+                    simple_schemas: bool = False):
+    """The single loop as an ``AnalyzeFn``: our tools and persona, in the chosen loop."""
 
     def fn(query: str, _evidence: List[Any], state: Dict[str, Any]) -> Dict[str, Any]:
         from agent_runtime.client_profile import chat_only
@@ -127,16 +157,28 @@ def make_analyze_fn(llm: Any, input_file_ids: List[str]):
 
         thread_id = state.get("thread_id")
         tools = list(analyze_tools(input_file_ids, thread_id).values())
-        executor = build_agent_executor(llm=llm, preloaded_tools=tools,
-                                        system_prompt_override=analysis_persona_text(),
-                                        agent_name="analysis_agent")
+        executor = None if loop == "own" else build_agent_executor(
+            llm=llm, preloaded_tools=tools, system_prompt_override=analysis_persona_text(),
+            agent_name="analysis_agent")
         # The task text, as the analyze peer receives it: the query, and on a re-grounding pass
         # the note naming what was unsupported (never folded into `query` itself).
         task = query
         note = _reground_note(state) if state.get("grounding_retries") else None
         if note:
             task = f"{query}\n\n{note}"
-        session = open_peer_session(executor, agent_config(child_thread_id(thread_id, "analysis")))
+        if loop == "own":
+            from agent_runtime import code_loop
+
+            session = code_loop.open_session(
+                llm=llm, tools=tools, system_prompt_override=analysis_persona_text(),
+                thread_key=child_thread_id(thread_id, "analysis"), task=query)
+            session.agent_name = "analysis_agent"
+            if simple_schemas:
+                # The loop executes calls through session.tools (the real StructuredTools, which
+                # validate); only what the MODEL is shown changes.
+                session._bound = llm.bind_tools(simple_tool_payload(session.tools))
+        else:
+            session = open_peer_session(executor, agent_config(child_thread_id(thread_id, "analysis")))
         run = session.run(task)
         result: Dict[str, Any] = {
             "summary": extract_final_answer(run.resp) or "",
@@ -148,7 +190,12 @@ def make_analyze_fn(llm: Any, input_file_ids: List[str]):
         }
         on_map = _map_delivered_this_turn(run.artifacts)
         wants_map = bool(_WANTS_MAP_RE.search(query or "") or _CLAIMS_MAP_RE.search(result["summary"]))
-        if input_file_ids and wants_map and not on_map and not chat_only():
+        # The own loop runs the map check itself at the moment the model ends (stage 98), with
+        # the supervisor's predicates; running it again here would challenge the same ending
+        # twice. The LangChain executor has no such check, so the retry is made here.
+        loop_checks = loop == "own" and "map_not_delivered" in getattr(session, "checks_handled", set())
+        if (loop != "own" and input_file_ids and wants_map and not on_map and not chat_only()
+                and not loop_checks):
             retry = session.run(_MAP_NOT_DELIVERED_OBSERVATION)
             result["summary"] = extract_final_answer(retry.resp) or result["summary"]
             result["tool_calls"] = list(session.turn_artifacts["tool_calls"])

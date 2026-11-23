@@ -160,12 +160,40 @@ class _TrackingBackend(httpcore.SyncBackend):
                 pass
 
 
+def _env_proxy(url: str) -> Optional[str]:
+    """The proxy the environment names for *url* (``HTTPS_PROXY`` / ``HTTP_PROXY`` /
+    ``ALL_PROXY``, honouring ``NO_PROXY``), or None.
+
+    httpx reads these itself only when it builds its own transport. This module passes one
+    (``transport=``, for the abortable socket backend), and httpx then skips its environment
+    mounts, so the client went DIRECT whatever the environment said. Found in the dsh proof
+    (2026-11-23): behind an egress proxy that injects the provider credential, every call
+    answered 401 "Invalid or revoked API key" while the SDK client, which honours the proxy,
+    succeeded. Resolved once per client, for its own base URL, with the standard library's rules.
+    """
+    from urllib.parse import urlparse
+    from urllib.request import getproxies, proxy_bypass
+
+    parsed = urlparse(url or "")
+    if not parsed.hostname:
+        return None
+    try:
+        if proxy_bypass(parsed.hostname):
+            return None
+    except Exception:  # noqa: BLE001 - a malformed NO_PROXY must not stop model calls
+        pass
+    proxies = getproxies()
+    return proxies.get(parsed.scheme) or proxies.get("all") or None
+
+
 class _Lease:
     """One httpx client, lent to one attempt at a time."""
 
-    def __init__(self) -> None:
+    def __init__(self, proxy: Optional[str] = None) -> None:
         self.backend = _TrackingBackend()
-        transport = httpx.HTTPTransport(retries=0)
+        # With a proxy, httpx builds an httpcore HTTPProxy pool, a ConnectionPool subclass with
+        # the same _network_backend, so the hard abort below still applies.
+        transport = httpx.HTTPTransport(retries=0, proxy=proxy) if proxy else httpx.HTTPTransport(retries=0)
         # httpx 0.28 builds its httpcore pool in __init__ with the default backend and offers no
         # argument for another. Replaced here, and pinned by a test so an httpx that renames it
         # fails loudly instead of silently losing the hard abort (the deadline still holds).
@@ -186,15 +214,16 @@ class _Lease:
 class _Pool:
     """Idle clients for reuse, so ordinary calls keep their keep-alive connection."""
 
-    def __init__(self) -> None:
+    def __init__(self, proxy: Optional[str] = None) -> None:
         self._idle: List[_Lease] = []
         self._lock = threading.Lock()
+        self._proxy = proxy
 
     def take(self) -> _Lease:
         with self._lock:
             if self._idle:
                 return self._idle.pop()
-        return _Lease()
+        return _Lease(self._proxy)
 
     def give_back(self, lease: _Lease) -> None:
         with self._lock:
@@ -253,7 +282,7 @@ class ChatClient:
         self.max_retries = max_retries
         self.provider = provider
         self._headers = dict(headers or {})
-        self._pool = _Pool()
+        self._pool = _Pool(_env_proxy(self.base_url))
 
     # -- settings, read per call so an operator's env change applies to the next call ----------
     def _timeout(self, override: Optional[float]) -> Optional[float]:

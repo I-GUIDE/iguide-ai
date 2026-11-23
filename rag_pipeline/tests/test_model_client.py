@@ -550,3 +550,23 @@ def test_the_description_names_the_client(monkeypatch):
     assert ef.active_llm_description()["client"] == "langchain"
     monkeypatch.setenv(model_client.CLIENT_ENV, "own")
     assert ef.active_llm_description()["client"] == "own"
+
+
+def test_the_own_client_honours_the_environment_proxy_and_no_proxy(monkeypatch):
+    """httpx skips its environment proxy mounts when given a transport, so the client went
+    direct behind an egress proxy (dsh proof, 2026-11-23: 401 from the provider). It now resolves
+    the proxy for its own base URL, and NO_PROXY still bypasses it."""
+    from agent_runtime import model_client
+
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY",
+                 "all_proxy", "NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    assert model_client._env_proxy("https://lumen.example/v1") is None
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.internal:3128")
+    assert model_client._env_proxy("https://lumen.example/v1") == "http://proxy.internal:3128"
+    monkeypatch.setenv("NO_PROXY", "lumen.example,127.0.0.1")
+    assert model_client._env_proxy("https://lumen.example/v1") is None
+    assert model_client._env_proxy("http://127.0.0.1:9/v1") is None
+    lease = model_client._Lease("http://proxy.internal:3128")
+    assert lease.abortable, "the hard abort must survive the proxy pool"
+    lease.abort()

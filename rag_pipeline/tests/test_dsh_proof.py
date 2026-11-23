@@ -352,3 +352,57 @@ def test_the_dsh_arm_gives_the_checks_the_bound_tool_docs_the_analyze_peer_gives
     # reads (state["bound_tool_docs"]).
     assert state["bound_tool_docs"] == {
         "admin_boundary": "Look up a US state, county or city BY NAME."}
+
+
+def test_the_trimmed_schemas_are_the_dsh_subset_and_smaller_than_langchains():
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+
+    from dsh_proof.python_loop import simple_tool_payload
+
+    tools = list(ts.analyze_tools(["file_000000000000"], "t").values())
+    trimmed = simple_tool_payload(tools)
+    full = [convert_to_openai_tool(t) for t in tools]
+    assert [t["function"]["name"] for t in trimmed] == [t["function"]["name"] for t in full]
+    assert len(json.dumps(trimmed)) < 0.9 * len(json.dumps(full))
+    allowed = ts._CONSTRAINT_KEYS | ts._ANNOTATION_KEYS
+
+    def walk(node):
+        assert set(node) <= allowed and not isinstance(node.get("type"), list)
+        for child in (node.get("properties") or {}).values():
+            walk(child)
+        if isinstance(node.get("items"), dict):
+            walk(node["items"])
+
+    for t in trimmed:
+        walk(t["function"]["parameters"])
+
+
+def test_the_own_arm_runs_the_framework_loop_with_the_trimmed_schemas_bound(monkeypatch):
+    from types import SimpleNamespace
+
+    from agent_runtime import code_loop
+    from dsh_proof import python_loop
+
+    bound = {}
+
+    class Session:
+        def __init__(self):
+            self.tools, self.turn_artifacts, self.checks_handled = [], {"tool_calls": [], "tool_results": []}, set()
+
+        def run(self, text):
+            return SimpleNamespace(resp={"output": "ok"}, artifacts={"tool_calls": [], "tool_results": []})
+
+    class LLM:
+        def bind_tools(self, payload):
+            bound["payload"] = payload
+            return self
+
+    opened = {}
+    monkeypatch.setattr(ts, "analyze_tools", lambda files, thread: {})
+    monkeypatch.setattr(code_loop, "open_session", lambda **kw: opened.update(kw) or Session())
+    import agent_runtime.runtime_utils as ru
+    monkeypatch.setattr(ru, "extract_final_answer", lambda resp: resp["output"])
+    out = python_loop.make_analyze_fn(LLM(), [], loop="own", simple_schemas=True)(
+        "Show the county", [], {"thread_id": "t"})
+    assert opened["thread_key"] == "t::analysis" and opened["task"] == "Show the county"
+    assert bound["payload"] == [] and out["summary"] == "ok"

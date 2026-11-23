@@ -127,7 +127,7 @@ def create_app(gw, *, model: str, provider: str, checks: bool = True) -> Flask:
                     with trace_context(sink, agent_role="analysis_agent", agent_dev=True):
                         token = client_profile.set_chat_only(chat_only)
                         try:
-                            if getattr(gw, "kind", "dsh") == "python":
+                            if hasattr(gw, "checked_turn"):
                                 state = gw.checked_turn(query, thread_id, llm=llm, emit=put,
                                                         chat_only=chat_only)
                             else:
@@ -181,17 +181,20 @@ def main() -> None:
     ap.add_argument("--home", required=True, help="dsh home and work root")
     ap.add_argument("--provider", default="lumen")
     ap.add_argument("--model", default="deepseek-v4-flash")
-    ap.add_argument("--loop", default="dsh", choices=("dsh", "python"),
-                    help="dsh: the dsh agent loop; python: the single Python loop (python_loop.py)")
+    ap.add_argument("--loop", default="dsh", choices=("dsh", "python", "own"),
+                    help="dsh: the dsh agent loop; python: the single Python loop on LangChain's "
+                         "create_agent; own: the agent framework's own loop (code_loop.py) with "
+                         "trimmed tool schemas (set AGENT_MODEL_CLIENT=own for the own client)")
     ap.add_argument("--toolset", default="analyze", choices=("analyze", "proof"))
     ap.add_argument("--no-checks", action="store_true",
                     help="return the dsh loop's answer as it is (no audit, verdict or Sources line)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO)
-    if a.loop == "python":
+    if a.loop in ("python", "own"):
         from dsh_proof.python_loop import PythonLoop
 
-        create_app(PythonLoop(), model=a.model, provider=a.provider, checks=True).run(
+        backend = PythonLoop(loop="own", simple_schemas=True) if a.loop == "own" else PythonLoop()
+        create_app(backend, model=a.model, provider=a.provider, checks=True).run(
             host="127.0.0.1", port=a.port, threaded=True)
         return
     gw_token, rt_token = secrets.token_hex(16), secrets.token_hex(16)
