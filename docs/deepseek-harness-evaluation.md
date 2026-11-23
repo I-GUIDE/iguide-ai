@@ -205,7 +205,7 @@ stacks.
 ## The proof, built and measured (2026-11-23)
 
 The plan above is built in [`dsh_proof/`](../dsh_proof/README.md) and recorded as
-[Stage 86](agent-architecture-changes.md#stage-86). dsh runs the loop. The analyze peer's real
+[Stage 99](agent-architecture-changes.md#stage-99). dsh runs the loop. The analyze peer's real
 toolset (75 tools when files are attached), its own system prompt, the supervisor's map check,
 the caller and conversation scoping, and `api/server.py`'s HTTP and SSE surface all stay in
 Python. That is enough for `gis_harness` to score both stacks through the same API, with no

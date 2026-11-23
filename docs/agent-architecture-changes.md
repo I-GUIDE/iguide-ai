@@ -92,6 +92,8 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 77 | [An answer whose figures no result holds is not shipped](#stage-77) | 2026-10-17 | always on, whatever the validation setting: when at least 3 figures are stated and 60% or more resolve to nothing the turn recorded, those statements are taken out and the answer says they could not be computed, naming the failed code runs |
 | 78 | [A code run can be watched, stopped and reviewed while it runs](#stage-78) | 2026-10-17 | 180 s limit (cap 600); a heartbeat and a run bar in the UI; Stop cancels the turn on the server and kills the container; rule checks before the run; a model reviews the running code with a live stack sample and stops it on a critical verdict it can back with the code (performance stops wait for 30 s and a re-check); a timed-out run names the line it was on; inspect_vector reports vertices |
 | 85 | [Every model call has a timeout](#stage-85) | 2026-10-19 | `AGENT_LLM_TIMEOUT_SECONDS` (240 s; 280 s on AnvilGPT, under its 300 s gateway) and `AGENT_LLM_MAX_RETRIES` (1, was the client's 2) on every chat model; a timeout reads "Model call timed out after N s …" and the supervisor stops re-routing to the stalled model; still no `max_tokens` |
+| 99 | [A proof: our tools, identity and checks around DeepSeek Harness's loop](#stage-99) | 2026-11-23 | `dsh_proof/`, imported by nothing deployed: dsh runs the loop behind our gateway; the analyze toolset runs in Python as the registered user and conversation, reached through a dsh tool plugin; the supervisor's map check steers from `agent/turn-stopping`; a slim profile removes dsh's 33 built-in tools and its telemetry; `gis_harness` scores it through `api/server.py`'s HTTP surface |
+| 100 | [One loop with the checks around it](#stage-100) | 2026-11-23 | The supervisor's synthesis checks run around a single loop (`dsh_proof/checks.py`: fixed decide, pass-through synthesis). Three trials of six examples: current 18/18 in 2,115 s, dsh 18/18 in 1,366 s, a single Python loop 18/18 in 1,252 s; the loop engine is within noise, the single loop is the gain |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -12124,7 +12126,7 @@ The issue was paused for discussion on 2026-09-18 and picked up for the Hawaii d
 - **Deployed pins.** The same tests and the neighbouring provider/peer-failure suites (87) pass inside `iguide-lockbuild:agent-api` (openai 3.14.1, langchain-openai 1.6.2, as `constraints.txt` pins).
 - **Not deployed.**
 
-## Stage 86 — A proof: our tools, identity and checks around DeepSeek Harness's loop {#stage-86}
+## Stage 99 — A proof: our tools, identity and checks around DeepSeek Harness's loop {#stage-99}
 
 **Question.** Could DeepSeek Harness (`dsh`, TypeScript on Node, developer preview `0.2.2rc2`)
 replace the supervisor and its peers? The evaluation is `docs/deepseek-harness-evaluation.md`. It
@@ -12190,9 +12192,9 @@ layer, it steered the model. The model then gave up on the question instead of a
 - The CLI code peers.
 - More than one trial per task.
 
-## Stage 87 — One loop with the checks around it: dsh and a Python loop against the peers {#stage-87}
+## Stage 100 — One loop with the checks around it: dsh and a Python loop against the peers {#stage-100}
 
-**Question.** Stage 86 measured dsh without the current stack's answer checks. With the checks
+**Question.** Stage 99 measured dsh without the current stack's answer checks. With the checks
 ported, does a single loop keep its savings? And is dsh the loop to use, or is a single Python
 loop as good?
 

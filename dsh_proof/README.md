@@ -3,7 +3,7 @@
 A working proof that the I-GUIDE agent's loop can be DeepSeek Harness (`dsh`), with everything that
 makes it ours kept in Python. The evaluation, the measurements and the recommendation are in
 [`docs/deepseek-harness-evaluation.md`](../docs/deepseek-harness-evaluation.md); the architecture
-entry is Stage 86 of [`docs/agent-architecture-changes.md`](../docs/agent-architecture-changes.md#stage-86).
+entries are Stages 99 and 100 of [`docs/agent-architecture-changes.md`](../docs/agent-architecture-changes.md#stage-99).
 Nothing in the deployed agent imports this package.
 
 ```text
