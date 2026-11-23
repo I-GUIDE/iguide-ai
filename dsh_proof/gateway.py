@@ -35,13 +35,14 @@ PATCHES = (HERE / "dsh" / "lumen.cordis.yml", HERE / "dsh" / "slim.cordis.yml",
 Emit = Callable[[str, Dict[str, Any]], None]
 
 
-def analysis_persona_patch(directory: Path) -> Path:
-    """A patch layer whose persona is the analyze peer's own system prompt.
+def analysis_persona_text() -> str:
+    """The analyze peer's own system prompt, made true for a single loop.
 
     Two sentences of ``ANALYSIS_WORKFLOW_PROMPT`` describe the supervisor around the peer and are
     false in a single loop: there is no ``request_capability`` to call, and no later step writes
     the user's answer — the loop's last message IS the answer. Those two are rewritten; the rest
-    is used verbatim, so a difference in behaviour is the loop's, not the prompt's.
+    is used verbatim, so a difference in behaviour is the loop's, not the prompt's. Both single
+    loops in this proof (dsh, and python_loop.py) use exactly this text.
     """
     from agent_runtime.supervisor.graph import ANALYSIS_WORKFLOW_PROMPT
 
@@ -55,10 +56,16 @@ def analysis_persona_patch(directory: Path) -> Path:
     if marker in text:
         head, tail = text.split(marker, 1)
         text = head + (tail.split("re-run you.", 1)[1] if "re-run you." in tail else "")
+    return text
+
+
+def analysis_persona_patch(directory: Path) -> Path:
+    """A dsh patch layer whose persona is :func:`analysis_persona_text`."""
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "analysis-persona.cordis.yml"
     # JSON is YAML: the prompt's quotes, colons and backticks need no escaping rules of our own.
-    path.write_text("- id: system-prompt\n  config:\n    personaPrefix: " + json.dumps(text) + "\n")
+    path.write_text("- id: system-prompt\n  config:\n    personaPrefix: "
+                    + json.dumps(analysis_persona_text()) + "\n")
     return path
 
 

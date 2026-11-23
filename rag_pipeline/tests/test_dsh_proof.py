@@ -263,3 +263,45 @@ def test_the_supervisors_synthesis_checks_run_around_a_dsh_turn(monkeypatch):
     assert final.startswith("Champaign County (GEOID 17019)")
     assert "**Sources:**" in final and "Census" in final.split("**Sources:**", 1)[1]
     assert state.get("actions") == ["analyze", "done"]
+
+
+def test_the_python_loop_gives_the_same_single_map_retry(monkeypatch):
+    """python_loop.make_analyze_fn: the control loop's only in-loop check is the one dsh's
+    verifier gives — once, with files attached, when a map was asked for and none was drawn."""
+    from types import SimpleNamespace
+
+    from agent_runtime import executor_factory
+    from dsh_proof import python_loop
+    from dsh_proof import tool_server as ts_mod
+
+    runs = []
+
+    class Session:
+        def __init__(self):
+            self.turn_artifacts = {"tool_calls": [], "tool_results": []}
+
+        def run(self, text):
+            runs.append(text)
+            first = len(runs) == 1
+            arts = {"tool_calls": [] if first else [{"id": "c1", "name": "add_map_layer", "args": {}}],
+                    "tool_results": [] if first else [{"tool_call_id": "c1", "name": "add_map_layer",
+                                                       "content": _LAYER}]}
+            for k in arts:
+                self.turn_artifacts[k].extend(arts[k])
+            msg = "It is on the map." if first else "Added the layer."
+            return SimpleNamespace(resp={"output": msg, "messages": []}, artifacts=arts)
+
+    monkeypatch.setattr(ts_mod, "analyze_tools", lambda files, thread: {})
+    monkeypatch.setattr(executor_factory, "build_agent_executor", lambda **kw: object())
+    monkeypatch.setattr(executor_factory, "open_peer_session", lambda ex, cfg: Session())
+    import agent_runtime.runtime_utils as ru
+    monkeypatch.setattr(ru, "extract_final_answer", lambda resp: resp["output"])
+
+    fn = python_loop.make_analyze_fn(llm=None, input_file_ids=["file_aaaaaaaaaaaa"])
+    out = fn("Show the county on the map", [], {"thread_id": "t"})
+    assert len(runs) == 2 and runs[1].startswith("This turn has no add_map_layer record")
+    assert out["on_map"] is True and out["summary"] == "Added the layer."
+
+    runs.clear()
+    out = python_loop.make_analyze_fn(llm=None, input_file_ids=[])("Show it on the map", [], {"thread_id": "t"})
+    assert len(runs) == 1 and out["on_map"] is False      # no files: no retry, as in the supervisor

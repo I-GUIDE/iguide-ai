@@ -48,7 +48,8 @@ def create_app(gw, *, model: str, provider: str, checks: bool = True) -> Flask:
 
     @app.get("/agent/models")
     def models():
-        return jsonify({"default": {"provider": provider, "model": model}, "runtime": "dsh",
+        return jsonify({"default": {"provider": provider, "model": model},
+                        "runtime": getattr(gw, "kind", "dsh"),
                         "providers": [{"id": provider, "models": [{"id": model}]}]})
 
     @app.post("/agent/files/upload")
@@ -100,6 +101,11 @@ def create_app(gw, *, model: str, provider: str, checks: bool = True) -> Flask:
             role = item.get("agent_role") or data.get("role") or ""
             if name == "map_layer":
                 put("map_layer", data)
+            elif name in ("tool_call", "tool_result", "tool_error"):
+                # The Python loop's tools report through LangChain callbacks; api/server.py files
+                # them under the peer's category, which for the analysis agent is "analysis".
+                put("analysis", {"type": name, "agent": role, "node": item.get("node"),
+                                 "detail": data})
             elif name == "llm_usage":
                 put("agent_trace", {"type": "llm_usage", "agent": role, "label": "llm_usage",
                                     "detail": data})
@@ -118,11 +124,15 @@ def create_app(gw, *, model: str, provider: str, checks: bool = True) -> Flask:
 
                     from dsh_proof.checks import run_checked_turn
 
-                    with trace_context(sink, agent_role="orchestrator_agent", agent_dev=True):
+                    with trace_context(sink, agent_role="analysis_agent", agent_dev=True):
                         token = client_profile.set_chat_only(chat_only)
                         try:
-                            state = run_checked_turn(gw, query, thread_id, llm=llm, emit=put,
-                                                     chat_only=chat_only)
+                            if getattr(gw, "kind", "dsh") == "python":
+                                state = gw.checked_turn(query, thread_id, llm=llm, emit=put,
+                                                        chat_only=chat_only)
+                            else:
+                                state = run_checked_turn(gw, query, thread_id, llm=llm, emit=put,
+                                                         chat_only=chat_only)
                         finally:
                             client_profile.reset_chat_only(token)
                     audit = state.get("audit") or {}
@@ -130,7 +140,7 @@ def create_app(gw, *, model: str, provider: str, checks: bool = True) -> Flask:
                         "answer": state.get("final_answer") or state.get("answer") or "",
                         "threadId": thread_id,
                         "verdict": state.get("verdict"),
-                        "routeTrace": {"route": "dsh+checks",
+                        "routeTrace": {"route": f"{getattr(gw, 'kind', 'dsh')}+checks",
                                        "supervisor_actions": state.get("actions"),
                                        "audit_severity": audit.get("severity"),
                                        "dsh_turns": len(state.get("dsh_turns") or [])}})
@@ -171,11 +181,19 @@ def main() -> None:
     ap.add_argument("--home", required=True, help="dsh home and work root")
     ap.add_argument("--provider", default="lumen")
     ap.add_argument("--model", default="deepseek-v4-flash")
+    ap.add_argument("--loop", default="dsh", choices=("dsh", "python"),
+                    help="dsh: the dsh agent loop; python: the single Python loop (python_loop.py)")
     ap.add_argument("--toolset", default="analyze", choices=("analyze", "proof"))
     ap.add_argument("--no-checks", action="store_true",
                     help="return the dsh loop's answer as it is (no audit, verdict or Sources line)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO)
+    if a.loop == "python":
+        from dsh_proof.python_loop import PythonLoop
+
+        create_app(PythonLoop(), model=a.model, provider=a.provider, checks=True).run(
+            host="127.0.0.1", port=a.port, threaded=True)
+        return
     gw_token, rt_token = secrets.token_hex(16), secrets.token_hex(16)
     srv = tool_server.serve(a.tool_port, gw_token, rt_token, toolset=a.toolset)
     home = Path(a.home)
