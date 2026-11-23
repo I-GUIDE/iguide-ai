@@ -48,6 +48,13 @@ def run_checked_turn(gw: Any, query: str, thread_id: str, *, llm: Any, emit: Emi
                          emit_result=False)
         n = len(turns)
         turns.append(result)
+        if getattr(result, "finish_reason", None) == "error":
+            # A turn dsh ended on an error is a failed peer, not an answer: the text it leaves is
+            # whatever the model had streamed so far ("Let me inspect it."). Raising hands it to
+            # the supervisor's own peer-failure path (_run_peer -> peer_failures), which answers
+            # from what the turn did and says what failed — what the current stack does when a
+            # peer's model call fails.
+            raise RuntimeError(f"dsh turn ended with an error: {getattr(result, 'error', None) or 'unknown'}")
         calls, results = [], []
         for i, rec in enumerate(result.records):
             cid = f"dsh_{n}_{i}"

@@ -9,6 +9,16 @@
         api: openai-completions
         baseURL: https://lumen.ncsa.illinois.edu/v1
         apiKeyEnv: LUMEN_API_KEY
+        # The same retry budget as the current stack (AGENT_LLM_MAX_RETRIES, default 1).
+        # PI_AI_ERROR is added because Lumen's "Upstream error. Please try again." arrives as an
+        # in-band stream error with no HTTP status, which pi-ai cannot classify and so files as
+        # PI_AI_ERROR, non-retryable. The current stack calls without streaming, receives the same
+        # failure as an HTTP 500, and the OpenAI client retries it. Measured: 3 of 25 dsh turns
+        # in the first 3-trial run ended on it, including both of dsh's T13 misses.
+        retryPolicy:
+          mode: normal
+          maxRetries: 1
+          retryableCodes: [EMPTY_RESPONSE, RATE_LIMIT, SERVER, TIMEOUT, TRANSPORT, PI_AI_ERROR]
         models:
           - id: deepseek-v4-flash
             name: DeepSeek V4 Flash (Lumen)

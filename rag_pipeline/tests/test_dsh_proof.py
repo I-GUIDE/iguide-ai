@@ -305,3 +305,25 @@ def test_the_python_loop_gives_the_same_single_map_retry(monkeypatch):
     runs.clear()
     out = python_loop.make_analyze_fn(llm=None, input_file_ids=[])("Show it on the map", [], {"thread_id": "t"})
     assert len(runs) == 1 and out["on_map"] is False      # no files: no retry, as in the supervisor
+
+
+def test_a_dsh_turn_that_ended_on_an_error_is_a_failed_peer_not_an_answer():
+    """Measured: Lumen's mid-stream "Upstream error" ended dsh turns whose last streamed text
+    ("Let me inspect it.") was then scored as the answer. It now takes the supervisor's
+    peer-failure path, and the half-written text is not shipped as if it were complete."""
+    from types import SimpleNamespace
+
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+    from dsh_proof.checks import run_checked_turn
+
+    class Gateway:
+        def turn(self, text, thread_id, **kw):
+            return SimpleNamespace(answer="Let me inspect it.", records=[], finish_reason="error",
+                                   error="Upstream error. Please try again.")
+
+    state = run_checked_turn(Gateway(), "Count the crimes per area.", "sess-err",
+                             llm=FakeListChatModel(responses=["{}"] * 20), emit=lambda *_: None)
+    failures = state.get("peer_failures") or []
+    assert any("Upstream error" in str(f.get("error")) for f in failures)
+    assert (state.get("final_answer") or "").strip() != "Let me inspect it."

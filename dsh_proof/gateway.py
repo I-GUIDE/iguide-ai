@@ -111,6 +111,7 @@ class TurnResult:
     seconds: float = 0.0
     session_id: str = ""
     records: List[Dict[str, Any]] = field(default_factory=list)   # full calls, with content
+    error: Optional[str] = None    # why the turn ended with finish_reason "error", if it did
 
 
 class DshGateway:
@@ -201,12 +202,17 @@ class DshGateway:
         steps = 0
         steers = 0
         usage = {"requests": 0, "input": 0, "output": 0}
+        turn_error: Dict[str, str] = {}
 
         def on_note(note: Any) -> None:
             nonlocal seen_calls, steps, steers
             event = (note.payload or {}).get("event") or {}
             kind = event.get("type")
             data = event.get("data") or {}
+            if kind == "turn/end":
+                reason = data.get("reason") or {}
+                if reason.get("kind") == "error":
+                    turn_error["message"] = str((reason.get("error") or {}).get("message") or "error")
             if kind == "step/start":
                 steps += 1
             elif kind == "assistant/message":
@@ -257,7 +263,7 @@ class DshGateway:
             steps=steps, verify_steers=max(steers, int(record.get("verify_retries") or 0)),
             llm_requests=usage["requests"], input_tokens=usage["input"], output_tokens=usage["output"],
             seconds=round(time.time() - started, 1), session_id=sid,
-            records=list(record.get("calls") or []))
+            records=list(record.get("calls") or []), error=turn_error.get("message"))
         if emit_result:
             emit("result", {"answer": out.answer, "threadId": thread_id,
                             "downloads": out.downloads,
