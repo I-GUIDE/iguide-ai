@@ -103,6 +103,7 @@ class TurnResult:
     output_tokens: int = 0
     seconds: float = 0.0
     session_id: str = ""
+    records: List[Dict[str, Any]] = field(default_factory=list)   # full calls, with content
 
 
 class DshGateway:
@@ -179,7 +180,10 @@ class DshGateway:
 
     # -- one turn ---------------------------------------------------------------------------
     def turn(self, query: str, thread_id: str, *, user: Optional[Any] = None,
-             chat_only: bool = False, emit: Optional[Emit] = None) -> TurnResult:
+             chat_only: bool = False, emit: Optional[Emit] = None,
+             emit_result: bool = True) -> TurnResult:
+        """One dsh turn. ``emit_result=False`` when the caller composes and emits the final
+        answer itself, as the checked path does (dsh_proof/checks.py)."""
         sid = self._bind(thread_id, user, chat_only)
         self._ts(f"/sessions/{sid}/turn", {"query": query})
 
@@ -245,10 +249,14 @@ class DshGateway:
                          "seconds": c["seconds"]} for c in record.get("calls") or []],
             steps=steps, verify_steers=max(steers, int(record.get("verify_retries") or 0)),
             llm_requests=usage["requests"], input_tokens=usage["input"], output_tokens=usage["output"],
-            seconds=round(time.time() - started, 1), session_id=sid)
-        emit("result", {"answer": out.answer, "threadId": thread_id, "downloads": out.downloads,
-                        "routeTrace": {"route": "dsh", "supervisor_actions": ["dsh"],
-                                       "audit_severity": None, "verify_steers": out.verify_steers}})
+            seconds=round(time.time() - started, 1), session_id=sid,
+            records=list(record.get("calls") or []))
+        if emit_result:
+            emit("result", {"answer": out.answer, "threadId": thread_id,
+                            "downloads": out.downloads,
+                            "routeTrace": {"route": "dsh", "supervisor_actions": ["dsh"],
+                                           "audit_severity": None,
+                                           "verify_steers": out.verify_steers}})
         return out
 
     def close(self) -> None:

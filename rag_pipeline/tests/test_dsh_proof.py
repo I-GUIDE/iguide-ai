@@ -221,3 +221,45 @@ def test_the_verifier_turns_a_claimed_map_into_a_delivered_layer(tmp_path, monke
     assert result.answer == "The county outline is now a layer on your map."
     offered = {t["function"]["name"] for t in model.requests[0].get("tools", [])}
     assert offered == {"add_map_layer"}
+
+
+# --------------------------------------------------------------------------- the ported checks
+
+
+def test_the_supervisors_synthesis_checks_run_around_a_dsh_turn(monkeypatch):
+    """checks.run_checked_turn: the dsh turn is the analyze peer, synthesis passes its answer
+    through, and the current stack's own pipeline adds the Sources line and runs the audit.
+
+    The gateway is a stub returning one real-shaped admin_boundary record, so the Sources line
+    must name the Census (source_catalog), from the record, whatever the answer said.
+    """
+    from types import SimpleNamespace
+
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+    from dsh_proof.checks import run_checked_turn
+
+    record = {"name": "admin_boundary", "arguments": {"area": "Champaign", "state": "IL"},
+              "ok": True, "content": json.dumps({
+                  "ok": True, "level": "county", "source": "Census TIGERweb",
+                  "matched": [{"geoid": "17019", "name": "Champaign County"}],
+                  "file_id": "file_0123456789ab", "filename": "Champaign_County.geojson",
+                  "download_url": "/agent/files/file_0123456789ab/download"})}
+    seen = []
+
+    class Gateway:
+        def turn(self, text, thread_id, **kw):
+            seen.append((text, kw.get("emit_result")))
+            return SimpleNamespace(answer="Champaign County (GEOID 17019) is the county asked about.",
+                                   records=[record])
+
+    audit = json.dumps({"hallucination_detected": False, "severity": "none", "issues": [],
+                        "summary": "supported"})
+    llm = FakeListChatModel(responses=[audit] * 20)
+    state = run_checked_turn(Gateway(), "Which county is Champaign, Illinois in? Give its GEOID.",
+                             "sess-checks", llm=llm, emit=lambda *_: None)
+    final = state.get("final_answer") or ""
+    assert seen == [("Which county is Champaign, Illinois in? Give its GEOID.", False)]
+    assert final.startswith("Champaign County (GEOID 17019)")
+    assert "**Sources:**" in final and "Census" in final.split("**Sources:**", 1)[1]
+    assert state.get("actions") == ["analyze", "done"]
