@@ -97,6 +97,8 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 98 | [The code peer's own loop runs the supervisor's checks where the model ends](#stage-98) | 2026-11-18 | Under `AGENT_CODE_LOOP=own`, a reply with no tool call is checked with `supervisor.graph`'s own predicates (unrun code, a tool at a dead end, a map claimed and not delivered, a named embedding model that did not run); a failure appends the supervisor's observation and the same run continues, once per check per run, inside the step limit; the outside checks stand down for what the loop handled (`checks_handled`); `AGENT_CODE_LOOP_CHECKS=0` turns it off; the grounding audit stays outside |
 | 99 | [A proof: our tools, identity and checks around DeepSeek Harness's loop](#stage-99) | 2026-11-23 | `dsh_proof/`, imported by nothing deployed: dsh runs the loop behind our gateway; the analyze toolset runs in Python as the registered user and conversation, reached through a dsh tool plugin; the supervisor's map check steers from `agent/turn-stopping`; a slim profile removes dsh's 33 built-in tools and its telemetry; `gis_harness` scores it through `api/server.py`'s HTTP surface |
 | 100 | [One loop with the checks around it](#stage-100) | 2026-11-23 | The supervisor's synthesis checks run around a single loop (`dsh_proof/checks.py`: fixed decide, pass-through synthesis). Three trials of six examples: current 18/18 in 2,115 s, dsh 18/18 in 1,366 s, a single Python loop 18/18 in 1,252 s; the loop engine is within noise, the single loop is the gain |
+| 101 | [The framework's own loop as the single loop](#stage-101) | 2026-11-23 | The own loop (`code_loop.OwnPeerSession`, stages 94/98) on the own client (stage 88) runs the analyze toolset as the single loop, bound to trimmed tool schemas: 18/18 in 1,187 s, 176 model calls, 4.49M prompt tokens, the leanest arm. The own client now honours `HTTPS_PROXY`/`NO_PROXY` |
+| 102 | [Three ideas from DeepSeek Harness in the own loop](#stage-102) | 2026-11-23 | An empty completion is re-asked (`AGENT_CODE_LOOP_EMPTY_RETRIES`, 2); a tool call left without a result is answered "outcome unknown" or "not started" instead of erasing its siblings; a tool result over `AGENT_TOOL_RESULT_INLINE_CHARS` (16,000) is sent as head and tail with a pointer to the full text, saved to the conversation's files. All three change what the model is sent, never the record |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -12441,3 +12443,118 @@ errors, so the retry is validated as configuration but has not yet been exercise
 - Conversations longer than one turn, and compaction.
 - More models than one.
 - More than three trials.
+
+## Stage 101 — The framework's own loop as the single loop {#stage-101}
+
+**Question.** Stage 100 found a single loop with the checks around it as accurate as the peers and
+35–41% faster, whichever loop engine ran. The agent framework's own loop (stage 94, with stage
+98's in-loop checks) and own client (stage 88) were built for the code peer. Do they make a better
+single loop than LangChain's `create_agent` or dsh?
+
+**Change** (`dsh_proof/`, plus one fix in `agent_runtime/model_client.py`).
+- **`http_app --loop own`.** `code_loop.open_session` runs the analyze toolset as the single loop,
+  with the shared persona, on the conversation's `analysis` thread. Every call, including the
+  checks' audit, goes through the own client (`AGENT_MODEL_CLIENT=own`). Stage 98's in-loop checks
+  stay on, so this arm does not add the separate map retry the other single loops have.
+- **Trimmed tool schemas.** The model is bound to `python_loop.simple_tool_payload`: the same names
+  and descriptions with `anyOf: [X, null]` reduced to `X` and `title`/`default` dropped, as the dsh
+  arm received. On the 75-tool set that is 19,215 characters of parameter schema against
+  LangChain's 34,814, about 4,000 tokens per call. Calls still validate against each tool's own
+  Pydantic schema.
+- **The own client ignored the environment proxy.** `_Lease` passes httpx an explicit transport
+  (for the abortable socket backend), and httpx then skips its environment proxy mounts. Behind an
+  egress proxy that injects the provider credential, every call answered 401 "Invalid or revoked
+  API key" while the SDK client succeeded.
+  - `_env_proxy` now resolves `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` for the client's own base
+    URL, honouring `NO_PROXY`, and hands it to the transport.
+  - httpx's proxy pool keeps `_network_backend`, so the hard abort still applies. That is tested,
+    and the stub-server tests still go direct.
+
+**Measured.** Three trials of the six Spatial Analysis examples, on Lumen deepseek-v4-flash, scored
+by `gis_harness` through the same HTTP API as every other arm. The dsh arm was rerun at the same
+time with the bound-tool docs passed to its checks.
+
+| Arm | Correct | Total time | Model calls | Prompt tokens | Cached | Re-grounding passes |
+|---|---|---|---|---|---|---|
+| Current (multi-agent) | 18/18 | 2,115 s | 250 | 5,883,067 | 77% | (9 tasks routed on to the code peer) |
+| Python loop (`create_agent`) + checks | 18/18 | 1,252 s | 190 | 5,932,669 | 90% | 6/18 |
+| **Own loop + own client + trimmed schemas** | **18/18** | **1,187 s** | **176** | **4,492,915** | 89% | 6/18 |
+| dsh + checks, retry fixed | 18/18 | 1,366 s | 179 | 5,482,173 | 92% | 10/18 |
+| dsh + checks, tool docs passed | 18/18 | 1,228 s | 193 | 4,854,766 | 91% | 10/18 |
+
+- **The own arm is the leanest at the same accuracy.** Against the current stack it took 44% less
+  time, made 30% fewer model calls and sent 24% fewer prompt tokens. It sent 24% fewer prompt
+  tokens than the `create_agent` loop, which matches the schema saving. It drew no audit banners.
+- **Engine against schemas.** The own loop and `create_agent` sent byte-identical requests in
+  stage 94, so most of the token difference here is the trimmed schemas, not the loop. The two
+  were not separated by a run with only one of them changed.
+- **The dsh tool-docs fix took effect but did not explain the gap.**
+  - dsh's producer checks went from 0 to 14, and its check calls from 28 to 42.
+  - Its re-grounding passes stayed at 10/18 in both runs (20/36), against 12/36 for the two
+    Python loops. So the earlier attribution of dsh's extra passes to the missing docs (commit
+    `a989389`) was wrong, and is corrected in `checks.py`.
+  - The leading, unverified explanation: the Python loops run each tool inside the turn's
+    lineage and turn-log context. Tools reached through dsh's bridge run in the tool server's own
+    threads, without it, so the checks hold less provenance for figures that code computed.
+- **No measured turn ran without the sandbox.** The Docker daemon stopped once, after the last
+  measured run of stage 100, and every run's events were checked for its error.
+
+**Not covered.**
+- Separating the loop engine from the trimmed schemas.
+- Multi-turn conversations.
+- Models other than Lumen deepseek-v4-flash.
+
+## Stage 102 — Three ideas from DeepSeek Harness in the own loop {#stage-102}
+
+**Why.** A review of dsh's source for ideas worth porting to a Python single loop ranked seven. The
+three cheapest each fix a failure the own loop has today. The review's claims about our own code
+were checked before acting:
+- `is_empty_model_response_error` has no callers.
+- `repair_tool_call_sequence` drops an assistant message if any of its calls lacks a result.
+- `_clip` keeps only the head of long output.
+
+**Change** (`agent_runtime/code_loop.py`). All three change what the model is SENT. The stored
+history, the turn log and the supervisor's checks still read every message whole.
+- **An empty completion is re-asked.** A reply that finished `stop` with no text and no tool call
+  is a failed request, not the model's answer. dsh maps it to a retryable `EMPTY_RESPONSE` in both
+  of its adapters. The loop now re-sends the same request, appending nothing, up to
+  `AGENT_CODE_LOOP_EMPTY_RETRIES` times (default 2). Each re-ask counts as a model call. Before
+  this, the run returned `answer: ""`. A `length` finish is not re-asked, because the same request
+  would hit the same ceiling.
+- **A tool call left without a result is answered, not erased.** After a Stop between two calls,
+  `repair_tool_call_sequence` dropped the assistant message and, with it, the results of the calls
+  that did run, so the next request forgot an `embed_zones` or an `execute_code` that had already
+  written files. `fill_unanswered_tool_calls` now supplies the missing result right after the
+  message's own results, so call and result stay adjacent. The wording follows dsh's
+  `core/session/src/repair.ts`:
+  - "not started, retry it if still needed" for a call this session issued and never dispatched;
+  - "outcome unknown, check what exists before repeating it" for anything else, including a call
+    from an earlier turn that left no record.
+- **A long tool result is sent as its start and end.** Over `AGENT_TOOL_RESULT_INLINE_CHARS`
+  (default 16,000), the model gets the first 75% and the last 25% of that budget, plus a note
+  naming the full text's file, saved once per call to the conversation's files. The note says how
+  to read it: `read_text_file`, or `execute_code` by file_id. A traceback's last line therefore
+  survives a page of warnings, where `_clip` would have kept only the warnings. If the save
+  fails, the result is sent whole, as before.
+
+**Verified.**
+- Seven tests in `test_code_loop.py`:
+  - an empty completion is re-asked and never stored;
+  - a `length` finish is not re-asked;
+  - a filled sequence passes repair unchanged, where repair alone kept 2 of 4 messages;
+  - after a Stop mid-batch, the next turn's request carries the call that ran and an "outcome
+    unknown" result for the one that did not;
+  - a long result is sent head and tail, with the full text saved once;
+  - an unsaveable result is sent whole;
+  - the stored history keeps the whole result while the request carries the pointer.
+- 90 tests across the loop, the client and the proof pass.
+- **Not yet measured in the harness.** None of the six examples produces an empty completion, a
+  dangling call or an oversized result on demand, so the harness tasks would not exercise these.
+
+**Next (from the same review).** Compaction in one-time steps (a pruned or summarized span replaced
+once, not a sliding trim that moves every step), together with a stable system message whose
+changing brief rides in an appended reminder. Both aim at the cache prefix, which today changes at
+the start of every turn and on every step once the budget is reached. They must ship together,
+because the brief sits in the system message precisely so that the trim cannot drop it. They are
+to be measured on cache hits and on a multi-turn conversation, which the single-turn harness tasks
+never reach.

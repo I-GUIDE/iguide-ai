@@ -323,6 +323,26 @@ preview dependency. dsh's real strengths here are a cache-friendly append-only l
 Python loop matches, 90% against 92%) and built-in compaction (which these tasks never needed).
 Neither is worth adopting dsh for. Copy the ideas instead.
 
+## A fourth arm: the framework's own loop (2026-11-23)
+
+The agent framework branches (stages 88, 94, 98 on `claude/agent-framework*` and
+`claude/inner-checks`) already provide our own model client and our own loop. Merged into `dsh`
+and run as the single loop, with the analyze toolset and the trimmed tool schemas the dsh arm
+received ([Stage 101](agent-architecture-changes.md#stage-101)):
+
+| Arm | Correct | Total time | Model calls | Prompt tokens | Cached |
+|---|---|---|---|---|---|
+| Current (multi-agent) | 18/18 | 2,115 s | 250 | 5.88M | 77% |
+| Python loop (`create_agent`) | 18/18 | 1,252 s | 190 | 5.93M | 90% |
+| **Own loop + own client + trimmed schemas** | **18/18** | **1,187 s** | **176** | **4.49M** | 89% |
+| dsh, tool docs passed | 18/18 | 1,228 s | 193 | 4.85M | 91% |
+
+The own arm is the leanest at the same accuracy. Most of its token saving is the trimmed schemas,
+which any loop can adopt. It also keeps everything in Python, so the case for adopting dsh as the
+loop is gone. Three of dsh's ideas are ported into the own loop
+([Stage 102](agent-architecture-changes.md#stage-102)); two more, one-time compaction and a stable
+system message, are next.
+
 ## Reproducing the spike
 
 This needs Python 3.10+ and network access to PyPI. No credentials are needed.

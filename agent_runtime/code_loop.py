@@ -80,6 +80,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 import uuid
 from collections import OrderedDict
@@ -96,6 +97,11 @@ LOOP_ENV = "AGENT_CODE_LOOP"                 # own | langchain (default)
 MAX_STEPS_ENV = "AGENT_CODE_LOOP_MAX_STEPS"  # model calls per run
 CHECKS_ENV = "AGENT_CODE_LOOP_CHECKS"        # 0 turns the in-loop checks off (default on)
 DEFAULT_MAX_STEPS = 30
+EMPTY_RETRIES_ENV = "AGENT_CODE_LOOP_EMPTY_RETRIES"   # re-asks after an empty completion
+DEFAULT_EMPTY_RETRIES = 2
+INLINE_CHARS_ENV = "AGENT_TOOL_RESULT_INLINE_CHARS"   # a longer tool result is sent head + tail
+DEFAULT_INLINE_CHARS = 16000
+_HEAD_SHARE = 0.75                                     # of the inline budget; the tail gets the rest
 
 # The checks run where the model ends, and what each one is called in ``checks_handled``.
 CHECK_CODE_NOT_RUN = "code_not_run"
@@ -107,6 +113,20 @@ CHECK_MODEL_MISMATCH = "model_mismatch"
 # to the model under either loop.
 INVALID_TOOL_NAME_TEXT = "Error: {requested_tool} is not a valid tool, try one of [{available_tools}]."
 TOOL_ERROR_TEXT = "Error: {error}\n Please fix your mistakes."
+# A tool call left without a result (Stop or a crash between calls). Worded after DeepSeek
+# Harness's repair (core/session/src/repair.ts): what to do next depends on whether the call may
+# already have had its effect, and only the record can say whether it started.
+OUTCOME_UNKNOWN_TEXT = ("Error: this tool call was interrupted after it started, and its outcome "
+                        "is unknown: it may or may not have completed. Retry it only if it is "
+                        "read-only or safe to repeat; if it may have written files or started "
+                        "work, first check what exists now (list_conversation_files, "
+                        "inspect_vector) before running it again.")
+NOT_STARTED_TEXT = ("Error: this tool call was interrupted before it started, so it had no "
+                    "effect. Retry it if it is still needed.")
+TRUNCATED_NOTE = ("\n\n[... {omitted:,} characters of this result are not shown here; the start "
+                  "and the end are. The full result is saved as {filename} (file_id {file_id}). "
+                  "Read it with read_text_file(path=\"{file_id}\", max_chars=...), or open it in "
+                  "execute_code by its file_id to search or parse it. ...]\n\n")
 
 _LOGGED: List[bool] = []
 
@@ -128,6 +148,75 @@ def max_steps() -> int:
     except ValueError:
         logger.warning("%s=%r is not a number; using %d", MAX_STEPS_ENV, raw, DEFAULT_MAX_STEPS)
         return DEFAULT_MAX_STEPS
+
+
+def empty_retries() -> int:
+    try:
+        return max(0, min(5, int(os.getenv(EMPTY_RETRIES_ENV) or DEFAULT_EMPTY_RETRIES)))
+    except ValueError:
+        return DEFAULT_EMPTY_RETRIES
+
+
+def inline_chars() -> int:
+    """Longest tool result sent whole; 0 or negative sends every result whole."""
+    try:
+        return int(os.getenv(INLINE_CHARS_ENV) or DEFAULT_INLINE_CHARS)
+    except ValueError:
+        return DEFAULT_INLINE_CHARS
+
+
+def is_empty_completion(ai: Any) -> bool:
+    """A reply that ENDED (finish ``stop``) with no text and no tool call.
+
+    It is a failed request, not the model's answer: retried, the same request usually answers.
+    DeepSeek Harness maps it to a retryable EMPTY_RESPONSE in both of its adapters for the same
+    reason. Before this, the loop read it as the model ending and the run returned
+    ``answer: ""``. A ``length`` finish is not this: resending the same request would hit the same
+    ceiling, so it is left to end the run as before.
+    """
+    if getattr(ai, "tool_calls", None) or getattr(ai, "invalid_tool_calls", None):
+        return False
+    content = getattr(ai, "content", "")
+    if isinstance(content, list):
+        content = "".join(str(b.get("text", "")) if isinstance(b, dict) else str(b) for b in content)
+    if str(content or "").strip():
+        return False
+    finish = (getattr(ai, "response_metadata", None) or {}).get("finish_reason")
+    return finish in (None, "stop")
+
+
+def fill_unanswered_tool_calls(messages: List[BaseMessage], *, issued: Optional[set] = None,
+                               started: Optional[set] = None) -> List[BaseMessage]:
+    """*messages* with a result for every tool call that has none.
+
+    ``repair_tool_call_sequence`` drops an assistant message if ANY of its calls lacks a result,
+    and then drops its siblings' results as orphans, so after a Stop between two calls the next
+    request forgot the calls that DID run (an ``embed_zones`` over 1,140 tiles, an
+    ``execute_code`` that wrote files) and the model could run them again. Here each missing
+    result is supplied instead, right after the assistant message's own results, so call and
+    result stay adjacent. "Not started" only for a call this session ISSUED and never dispatched
+    (Stop between the model's reply and the call); for anything else, a call that started, or one
+    from an earlier turn that left no record here, "outcome unknown", the safe reading. Returns a
+    new list; the stored history is not touched.
+    """
+    answered = {getattr(m, "tool_call_id", None) for m in messages if isinstance(m, ToolMessage)}
+    out: List[BaseMessage] = []
+    pending: List[ToolMessage] = []
+    for msg in messages:
+        if pending and not isinstance(msg, ToolMessage):
+            out.extend(pending)
+            pending = []
+        out.append(msg)
+        if isinstance(msg, AIMessage):
+            for call in getattr(msg, "tool_calls", None) or []:
+                cid = call.get("id")
+                if cid and cid not in answered:
+                    text = (NOT_STARTED_TEXT if cid in (issued or ()) and cid not in (started or ())
+                            else OUTCOME_UNKNOWN_TEXT)
+                    pending.append(ToolMessage(content=text, tool_call_id=cid,
+                                               name=call.get("name") or "", status="error"))
+    out.extend(pending)
+    return out
 
 
 def checks_enabled() -> bool:
@@ -205,6 +294,10 @@ class OwnPeerSession:
         self._bound = llm.bind_tools(self.tools) if self.tools else llm
         self.turn_artifacts: Dict[str, List[Dict[str, Any]]] = {"tool_calls": [], "tool_results": []}
         self.steps = 0          # model calls made by this session's runs
+        self.empty_retries = 0  # re-asks after an empty completion
+        self._spilled: Dict[str, Dict[str, str]] = {}   # tool_call_id -> saved full result
+        self._issued: set = set()       # tool call ids the model issued in this session
+        self._dispatched: set = set()   # ...and those the loop actually started
         # For the in-loop checks. ``task`` is what the user asked (the model check reads the
         # model named THERE, not in the evidence appended to the peer's query); without it the
         # run's own query is read. ``map_on_screen``: a layer from an earlier turn is still on
@@ -266,6 +359,18 @@ class OwnPeerSession:
             record = self._instrumentation(system, messages)
             try:
                 reply = self._bound.invoke([system, *messages], config=config)
+                # An empty completion is re-asked with the same request, nothing appended, up
+                # to empty_retries() times; each re-ask is a model call, counted in self.steps.
+                for attempt in range(empty_retries()):
+                    candidate = reply if isinstance(reply, AIMessage) else AIMessage(content=str(reply))
+                    if not is_empty_completion(candidate):
+                        break
+                    logger.warning("code loop: empty completion on step %d; re-asking (%d/%d)",
+                                   step, attempt + 1, empty_retries())
+                    self.empty_retries += 1
+                    self.steps += 1
+                    turn_control.raise_if_cancelled()
+                    reply = self._bound.invoke([system, *messages], config=config)
             except Exception as exc:
                 finish_instrumentation(record, error=exc)
                 raise
@@ -275,6 +380,7 @@ class OwnPeerSession:
             finish_instrumentation(record, ai)
             history.append(_with_id(ai))
             calls = list(getattr(ai, "tool_calls", None) or [])
+            self._issued.update(c.get("id") for c in calls if c.get("id"))
             invalid = list(getattr(ai, "invalid_tool_calls", None) or [])
             if not calls and not invalid:
                 # The model is ending. Run the supervisor's checks on the turn so far; a failure
@@ -405,8 +511,9 @@ class OwnPeerSession:
         from agent_runtime import executor_factory as ef
         from agent_runtime.runtime_utils import repair_tool_call_sequence
 
-        messages, _ = repair_tool_call_sequence(list(history))
-        messages = list(messages)
+        messages, _ = repair_tool_call_sequence(fill_unanswered_tool_calls(
+            list(history), issued=self._issued, started=self._dispatched))
+        messages = [self._inline(m) for m in messages]
         if ef._context_budget() < 0:              # explicitly disabled
             return messages
         try:
@@ -418,6 +525,40 @@ class OwnPeerSession:
             return messages
         return trimmed if trimmed is not None else messages
 
+    def _inline(self, msg: BaseMessage) -> BaseMessage:
+        """A tool result as sent: whole up to inline_chars(), else its start and end with a
+        pointer to the full text, saved once to the conversation's files.
+
+        The cap is on what the MODEL reads, never on the record: the stored history, the turn
+        log and the supervisor's checks (the map-delivery predicate, the number scan) read the
+        whole result. ``code_execution._clip`` keeps only the first 20,000 characters of output,
+        which loses a traceback's last line behind a page of warnings; head plus tail keeps it.
+        If the full text cannot be saved, the result is sent whole, as before.
+        """
+        limit = inline_chars()
+        content = getattr(msg, "content", None)
+        if limit <= 0 or not isinstance(msg, ToolMessage) or not isinstance(content, str) \
+                or len(content) <= limit:
+            return msg
+        cid = str(msg.tool_call_id or uuid.uuid4())
+        saved = self._spilled.get(cid)
+        if saved is None:
+            try:
+                from agent_runtime import file_store
+
+                safe = re.sub(r"[^A-Za-z0-9_]+", "_", str(msg.name or "tool"))[:40]
+                rec = file_store.create_output_file(
+                    f"tool_result_{safe}_{re.sub(r'[^A-Za-z0-9]+', '', cid)[-10:]}.txt", content)
+                saved = {"file_id": str(rec.get("file_id")), "filename": str(rec.get("filename"))}
+            except Exception:  # noqa: BLE001 - an unsaved result is sent whole
+                logger.debug("code loop: could not save a long tool result", exc_info=True)
+                return msg
+            self._spilled[cid] = saved
+        head = int(limit * _HEAD_SHARE)
+        tail = max(0, limit - head)
+        note = TRUNCATED_NOTE.format(omitted=len(content) - head - tail, **saved)
+        return msg.model_copy(update={"content": content[:head] + note + content[-tail:]})
+
     def _run_call(self, call: Dict[str, Any], config: Dict[str, Any]) -> ToolMessage:
         from agent_runtime import lineage
         from agent_runtime.executor_factory import run_tool_with_memo
@@ -426,6 +567,7 @@ class OwnPeerSession:
         args = call.get("args") if isinstance(call.get("args"), dict) else {}
         call_id = call.get("id") or str(uuid.uuid4())
         turn_control.raise_if_cancelled()
+        self._dispatched.add(call_id)
         tool = self._by_name.get(name)
         if tool is None:
             return ToolMessage(

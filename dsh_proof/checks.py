@@ -64,11 +64,11 @@ def run_checked_turn(gw: Any, query: str, thread_id: str, *, llm: Any, emit: Emi
         out = {"summary": result.answer, "tool_calls": calls, "tool_results": results}
         # The bound tools and their one-line docs, as default_analyze_fn returns them. The number
         # scan's producer check (_producing_tools) asks the model which bound tool could produce
-        # an unsupported figure; given no docs it skips that call and treats EVERY figure as
-        # producible, so nothing is cut and each one sends the turn back for re-grounding.
-        # Measured before this was passed: dsh 10 re-grounding passes in 18 tasks against the
-        # Python loop's 6, 28 check calls against 43, and the extra passes are where dsh lost
-        # time (T13: 3 passes, 596 s, against 1 pass, 446 s).
+        # an unsupported figure; given no docs it skips that call and treats every figure as
+        # producible. Measured: with the docs passed, dsh's producer checks went from 0 to 14 in
+        # 18 tasks, but its re-grounding passes stayed at 10 (against 6 for both Python loops),
+        # so the missing docs were NOT the cause of that gap, as first assumed. Still passed,
+        # because the checks should see what the analyze peer gives them.
         docs = gw.tool_docs() if hasattr(gw, "tool_docs") else {}
         if docs:
             out["bound_tools"] = sorted(docs)

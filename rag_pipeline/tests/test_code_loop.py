@@ -692,3 +692,132 @@ def test_a_tool_at_a_dead_end_continues_the_run_once_and_the_outside_rule_stands
         sg._repeatedly_failed_tools(run.artifacts))
     assert [n for n, _ in events] == ["tool_dead_end"]
     assert session.checks_handled == {code_loop.CHECK_DEAD_END}
+
+
+# ------------------------------------------------------------------ ported from DeepSeek Harness
+
+def test_an_empty_completion_is_re_asked_and_never_becomes_the_answer():
+    """dsh maps a stop with no content to a retryable EMPTY_RESPONSE; the loop used to read it as
+    the model ending, and the run returned answer ''."""
+    replies = [AIMessage(content="", response_metadata={"finish_reason": "stop"}),
+               AIMessage(content="the answer")]
+    session = _session(replies)
+    run, _, _ = _in_turn(lambda: session.run("q"))
+    assert run.answer == "the answer"
+    assert session.empty_retries == 1
+    assert [type(m).__name__ for m in code_loop.THREADS.get("t1")] == ["HumanMessage", "AIMessage"]
+
+
+def test_a_length_finish_is_not_re_asked():
+    replies = [AIMessage(content="", response_metadata={"finish_reason": "length"}),
+               AIMessage(content="unused")]
+    session = _session(replies)
+    _in_turn(lambda: session.run("q"))
+    assert session.empty_retries == 0
+    assert code_loop.THREADS.get("t1")[-1].content == ""     # ended as before, not re-sent
+
+
+def test_unanswered_tool_calls_get_a_result_instead_of_erasing_the_calls_that_ran():
+    from langchain_core.messages import ToolMessage
+
+    ai = AIMessage(content="", tool_calls=[_call("geocode", {"places": ["A"]}, 1),
+                                           _call("geocode", {"places": ["B"]}, 2)])
+    history = [HumanMessage(content="q"), ai,
+               ToolMessage(content="A done", tool_call_id="call_1", name="geocode"),
+               HumanMessage(content="next")]
+    # Before: repair dropped the assistant message and, with it, call_1's real result.
+    from agent_runtime.runtime_utils import repair_tool_call_sequence
+    assert len(repair_tool_call_sequence(list(history))[0]) == 2
+    filled = code_loop.fill_unanswered_tool_calls(history)
+    assert [type(m).__name__ for m in filled] == ["HumanMessage", "AIMessage", "ToolMessage",
+                                                  "ToolMessage", "HumanMessage"]
+    assert filled[3].tool_call_id == "call_2" and filled[3].status == "error"
+    assert filled[3].content == code_loop.OUTCOME_UNKNOWN_TEXT        # no record: the safe reading
+    issued_not_started = code_loop.fill_unanswered_tool_calls(
+        history, issued={"call_1", "call_2"}, started={"call_1"})
+    assert issued_not_started[3].content == code_loop.NOT_STARTED_TEXT
+    assert repair_tool_call_sequence(filled)[0] == filled                # now a valid sequence
+
+
+def test_after_stop_the_next_run_still_sees_the_call_that_ran():
+    replies = [AIMessage(content="", tool_calls=[_call("geocode", {"places": ["A"]}, 1),
+                                                 _call("geocode", {"places": ["B"]}, 2)])]
+    handle = turn_control.begin(owner=None)
+
+    class StopAfterFirstCall(ToolAwareFake):
+        pass
+
+    real = code_loop.OwnPeerSession._run_call
+
+    def run_call(self, call, config):
+        if call["id"] == "call_2":
+            turn_control.request_cancel(handle.id, None)
+        return real(self, call, config)
+
+    import pytest as _pt
+    with _pt.MonkeyPatch.context() as mp:
+        mp.setattr(code_loop.OwnPeerSession, "_run_call", run_call)
+        with turn_control.bound(handle):
+            with _pt.raises(turn_control.TurnCancelled):
+                _in_turn(lambda: _session(replies, cls=StopAfterFirstCall).run("q"))
+    turn_control.end(handle)
+    # A new turn on the same thread: the request carries call_1's real result and an "outcome
+    # unknown" result for call_2 (this session has no record of it), not an erased exchange.
+    nxt = OwnPeerSession(RecordingFake(messages=iter([AIMessage(content="ok")])), TOOLS, "test", "t1")
+    _in_turn(lambda: nxt.run("again"))
+    sent = RecordingFake.seen[0]
+    tool_msgs = [m for m in sent if type(m).__name__ == "ToolMessage"]
+    assert [m.tool_call_id for m in tool_msgs] == ["call_1", "call_2"]
+    assert tool_msgs[1].content == code_loop.OUTCOME_UNKNOWN_TEXT
+
+
+def test_a_long_tool_result_is_sent_head_and_tail_with_a_pointer_and_stored_whole(monkeypatch):
+    from langchain_core.messages import ToolMessage
+
+    from agent_runtime import file_store
+
+    saved = {}
+    monkeypatch.setattr(file_store, "create_output_file",
+                        lambda name, content, overwrite=False: saved.update(name=name, content=content)
+                        or {"file_id": "file_0123456789ab", "filename": name})
+    monkeypatch.setenv(code_loop.INLINE_CHARS_ENV, "1000")
+    body = "HEAD" + "x" * 5000 + "Traceback: ValueError: the line that matters"
+    session = _session([])
+    sent = session._inline(ToolMessage(content=body, tool_call_id="call_9", name="execute_code"))
+    assert sent.content.startswith("HEAD") and sent.content.endswith("the line that matters")
+    assert "file_0123456789ab" in sent.content and len(sent.content) < 1600
+    assert saved["content"] == body
+    # Saved once per call, and a short result is untouched.
+    session._inline(ToolMessage(content=body, tool_call_id="call_9", name="execute_code"))
+    short = ToolMessage(content="short", tool_call_id="call_8", name="geocode")
+    assert session._inline(short) is short
+
+
+def test_a_long_tool_result_is_sent_whole_when_it_cannot_be_saved(monkeypatch):
+    from langchain_core.messages import ToolMessage
+
+    from agent_runtime import file_store
+
+    def fail(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(file_store, "create_output_file", fail)
+    monkeypatch.setenv(code_loop.INLINE_CHARS_ENV, "100")
+    msg = ToolMessage(content="y" * 500, tool_call_id="c", name="t")
+    assert _session([])._inline(msg) is msg
+
+
+def test_the_stored_history_keeps_the_whole_result(monkeypatch):
+    from agent_runtime import file_store
+
+    monkeypatch.setattr(file_store, "create_output_file",
+                        lambda name, content, overwrite=False: {"file_id": "file_0123456789ab",
+                                                                "filename": name})
+    monkeypatch.setenv(code_loop.INLINE_CHARS_ENV, "50")
+    replies = [AIMessage(content="", tool_calls=[_call("geocode", {"places": ["A" * 200]}, 1)]),
+               AIMessage(content="done")]
+    _in_turn(lambda: OwnPeerSession(RecordingFake(messages=iter(replies)), TOOLS, "test", "t1").run("q"))
+    stored = [m for m in code_loop.THREADS.get("t1") if type(m).__name__ == "ToolMessage"][0]
+    assert "A" * 200 in stored.content                                   # the record is whole
+    sent = [m for m in RecordingFake.seen[1] if type(m).__name__ == "ToolMessage"][0]
+    assert "A" * 200 not in sent.content and "file_0123456789ab" in sent.content
