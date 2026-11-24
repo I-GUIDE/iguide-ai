@@ -108,6 +108,10 @@ def main() -> None:
                          "checks": result, "ok": all(result.values()),
                          "route": turn.get("route"), "audit": turn.get("audit_severity"),
                          "error": turn.get("error"), "answer": turn.get("answer") or ""})
+            # The map UI's replay reads the question from <turn>.json beside the events, as the
+            # harness writes it; without it the screenshot says "the query was not recorded".
+            (tdir / f"turn{i}.json").write_text(json.dumps(
+                {"query": query, "answer": rows[-1]["answer"], "checks": result}, indent=1))
             print(f"{a.arm} t{trial} turn{i} {'OK ' if rows[-1]['ok'] else 'BAD'} "
                   f"{rows[-1]['seconds']}s calls={rows[-1]['calls']} tools={rows[-1]['tools']} "
                   f"checks={result}", flush=True)
