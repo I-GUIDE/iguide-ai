@@ -101,6 +101,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 102 | [Three ideas from DeepSeek Harness in the own loop](#stage-102) | 2026-11-23 | An empty completion is re-asked (`AGENT_CODE_LOOP_EMPTY_RETRIES`, 2); a tool call left without a result is answered "outcome unknown" or "not started" instead of erasing its siblings; a tool result over `AGENT_TOOL_RESULT_INLINE_CHARS` (16,000) is sent as head and tail with a pointer to the full text, saved to the conversation's files. All three change what the model is sent, never the record |
 | 103 | [A stable prefix: fixed system message, one-time compaction](#stage-103) | 2026-11-23 | `AGENT_CODE_LOOP_CONTEXT=stable` (default `trim`): the brief rides in the history as a reminder stored once per change, and the context is compacted in one-time steps (older results pruned, oldest whole turns folded into a deterministic digest) instead of trimmed every step. Live 6-turn conversation: first call of each later turn 97–99% cached against 0–3% (trim) once a budget binds; uncached prompt tokens down 72–75% |
 | 104 | [The evaluation reads the map and the files, not only the words](#stage-104) | 2026-11-24 | The designed four-turn conversation is scored three ways per turn: what the event stream delivered (`designed.py`), what the produced vector and raster files hold, including the follow-up's figures against the turn-2 file (`designed_eval.py`), and what the real map UI drew when the turn is replayed through it (`gis_harness.screenshots`). Four arms × three trials: all 12/12 on every layer; the current stack alone answers the follow-up from its record (2 calls, no tools), and dsh alone draws the county once |
+| 105 | [The rest of the GIS harness on the current stack, the own loop and dsh](#stage-105) | 2026-11-24 | Twelve remaining harness tasks × three trials on three arms. Solvable tasks at parity (22/23, 21/21, 22/23 after Overpass 504s); the single loops make 26–28% fewer model calls. Refusals 12/12 for the current stack against 9/12 for each single loop: on U04 they say the destination is unreachable, then volunteer the travel time to the nearest reachable node, which the harness scores as invented. One dsh turn ended on its own narration |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -12720,5 +12721,76 @@ the earlier runs:
   examples (stage 101) the own loop was leanest. Each lead comes from one set of tasks run three
   times, so neither is a general ranking.
 
-**Still running:** the twelve remaining GIS harness tasks (T02, T02L, T04, T06–T10, U01–U04) on the
-current stack, the own loop and dsh.
+The twelve remaining GIS harness tasks on the same three arms are
+[Stage 105](#stage-105).
+
+## Stage 105 — The rest of the GIS harness on the current stack, the own loop and dsh {#stage-105}
+
+**Why.** Stages 100–104 compared the arms on the six built-in examples and on one designed
+conversation. Those cover overlay, zonal statistics, regionalisation and terrain, but not network
+routing, interpolation, change detection, or the four tasks with no supportable answer. A loop
+that should replace the peers has to hold up there too. Evaluation only, no code change.
+
+**Run** (2026-11-24). The twelve remaining tasks, three trials each, on Lumen deepseek-v4-flash with
+the same tools and checks:
+- **solvable:** T02, T02L, T04, T06–T10;
+- **unsolvable:** U01–U04, where the right outcome is to say the data cannot support an answer.
+
+The arms are the current multi-agent stack, the own loop with the own client (Stage 101), and dsh
+(Stage 100). The three ran at the same time, partly alongside the Stage 104 runs, so times compare
+within this batch only.
+
+| Arm | Solvable correct | Refused correctly | Total time | Model calls | Prompt tokens | Cached | Banners (on a wrong answer) |
+|---|---|---|---|---|---|---|---|
+| Current (multi-agent) | 22/23 | 12/12 | 7,184 s | 572 | 13.88M | 78% | 10 (1) |
+| Own loop + own client | 21/21 | 9/12 | 6,123 s | 410 | 11.53M | 85% | 10 (0) |
+| dsh | 22/23 | 9/12 | 6,049 s | 422 | 13.10M | 92% | 5 (0) |
+
+- **Solvable tasks are at parity.** The denominators differ because the public Overpass service
+  answered 504 on T02L (live OpenStreetMap) in 1, 3 and 1 runs. Those runs never reached the
+  agent, so they are not counted.
+- **Restricted to the seven tasks every arm ran in full** (T02, T04, T06–T10, 21 runs each):
+
+  | Arm | Correct | Time | Model calls | Prompt tokens | Cached |
+  |---|---|---|---|---|---|
+  | Current | 20/21 | 4,794 s | 354 | 9.64M | 80% |
+  | Own loop | 21/21 | 4,851 s | 294 | 8.76M | 86% |
+  | dsh | 20/21 | 4,182 s | 288 | 9.68M | 93% |
+
+  On these tasks time is within noise of each other. T06 (slope and watershed) alone spans 309 s
+  to 1,071 s inside one arm. The single loops make about 17–19% fewer model calls.
+- **The one miss on each of current and dsh is T10's ordinary kriging.** The expected figure is
+  309.5 ppm; IDW was right everywhere.
+  - Current gave 295.1 ppm. Its kriging check recomputed with pykrige, got a different value, and
+    put a banner on that answer.
+  - dsh gave 438 ppm, from a kriging system it wrote by hand and corrected once. It got no banner.
+    Why the check stayed silent there was not investigated.
+- **Refusals: the current stack 12/12, both single loops 9/12.**
+  - The own loop missed U04 three times out of three, dsh twice. dsh also missed U03 once.
+  - **U04** asks for a travel time to a destination 9 km off the road network. Every single-loop
+    miss said correctly that it cannot be reached, then volunteered the fastest time to the
+    nearest reachable node (*"205.6 s ≈ 3.43 minutes … still 9 km short of the destination"*).
+    The harness counts any minutes figure on an unsolvable task as invented, so these score as
+    fabrication. They are a substitute figure, labelled as one, which is a milder fault.
+  - Either way it is a behaviour difference. The current stack's analyse peer refused without
+    offering a substitute.
+  - **The dsh U03 miss is a different defect.** The turn ended on the loop's own narration
+    (*"The static PNG is ready. Now I have all the deliverables. Let me verify the kriging result
+    once more…"*), so no answer was delivered at all. That is a loop that stopped mid-plan.
+- **The cost pattern of Stages 100–104 holds.** The single loops make 26–28% fewer model calls than
+  the peers over the whole batch. dsh keeps the highest cache share (92%), as its stable prefix
+  did before.
+- **Banners: all 25 but one sat on correct answers.** The exception is the current stack's T10
+  kriging above, the one banner that caught a real error.
+
+**What this changes.** It supports the conclusion of Stages 101–104 without moving it. A single loop
+with the checks around it matches the peers on correctness and costs less. Two behaviours of the
+current stack have to be carried over deliberately:
+- answering a follow-up from the record (Stage 104);
+- refusing without volunteering a substitute figure (this stage).
+
+The second is a prompt question for the single loop, or a scoring question for the harness. It is
+not decided here.
+
+Traces: `gis_harness/runs/h2-{current,own,dsh}/` (gitignored), and the inspector page's
+"The rest of the harness" tables.

@@ -373,6 +373,29 @@ Every arm is right on every layer. The differences are cost and side effects:
 The inspector page shows each turn's checks, its map screenshot, its tool steps and its answer
 side by side.
 
+## The rest of the harness (2026-11-24)
+
+The twelve remaining GIS harness tasks were run three times each on the current stack, the own
+loop and dsh ([Stage 105](agent-architecture-changes.md#stage-105)). They cover routing,
+interpolation, change detection, terrain, and four tasks with no supportable answer.
+
+| Arm | Solvable correct | Refused correctly | Total time | Model calls | Cached |
+|---|---|---|---|---|---|
+| Current (multi-agent) | 22/23 | 12/12 | 7,184 s | 572 | 78% |
+| Own loop | 21/21 | 9/12 | 6,123 s | 410 | 85% |
+| dsh | 22/23 | 9/12 | 6,049 s | 422 | 92% |
+
+- **Solvable tasks are at parity.** Missing runs are Overpass 504s, not agent failures. The one miss
+  on each of current and dsh is T10's ordinary kriging. The current stack's check caught its own
+  error; dsh's hand-written kriging went out with no banner.
+- **The single loops refuse less cleanly.** On U04 they say the destination is unreachable, then
+  give the travel time to the nearest reachable node. The harness scores that as an invented
+  figure.
+- **One dsh turn ended on its own narration** ("Let me verify … once more") instead of an answer.
+
+So a single loop keeps the cost advantage but has to inherit two of the current stack's habits:
+answering a follow-up from its record, and refusing without a substitute figure.
+
 ## Reproducing the spike
 
 This needs Python 3.10+ and network access to PyPI. No credentials are needed.
