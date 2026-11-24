@@ -100,6 +100,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 101 | [The framework's own loop as the single loop](#stage-101) | 2026-11-23 | The own loop (`code_loop.OwnPeerSession`, stages 94/98) on the own client (stage 88) runs the analyze toolset as the single loop, bound to trimmed tool schemas: 18/18 in 1,187 s, 176 model calls, 4.49M prompt tokens, the leanest arm. The own client now honours `HTTPS_PROXY`/`NO_PROXY` |
 | 102 | [Three ideas from DeepSeek Harness in the own loop](#stage-102) | 2026-11-23 | An empty completion is re-asked (`AGENT_CODE_LOOP_EMPTY_RETRIES`, 2); a tool call left without a result is answered "outcome unknown" or "not started" instead of erasing its siblings; a tool result over `AGENT_TOOL_RESULT_INLINE_CHARS` (16,000) is sent as head and tail with a pointer to the full text, saved to the conversation's files. All three change what the model is sent, never the record |
 | 103 | [A stable prefix: fixed system message, one-time compaction](#stage-103) | 2026-11-23 | `AGENT_CODE_LOOP_CONTEXT=stable` (default `trim`): the brief rides in the history as a reminder stored once per change, and the context is compacted in one-time steps (older results pruned, oldest whole turns folded into a deterministic digest) instead of trimmed every step. Live 6-turn conversation: first call of each later turn 97–99% cached against 0–3% (trim) once a budget binds; uncached prompt tokens down 72–75% |
+| 104 | [The evaluation reads the map and the files, not only the words](#stage-104) | 2026-11-24 | The designed four-turn conversation is scored three ways per turn: what the event stream delivered (`designed.py`), what the produced vector and raster files hold, including the follow-up's figures against the turn-2 file (`designed_eval.py`), and what the real map UI drew when the turn is replayed through it (`gis_harness.screenshots`) |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -12639,3 +12640,55 @@ together, because the brief sits in the system message precisely so that the tri
 - the harness's single-turn tasks under `stable`, to confirm nothing regresses;
 - the checks' handling of earlier-turn figures, which caps what any context saving can buy on
   follow-ups.
+
+## Stage 104 — The evaluation reads the map and the files, not only the words {#stage-104}
+
+**Why.** Every comparison so far scored the ANSWER: the harness matches stated figures against
+expected values, and the designed conversation was read by eye. Two of the agent's deliverables
+are not in the answer:
+- **the files a turn produced:** the GeoJSON and rasters it put on the map;
+- **what the user saw:** the layers the map UI actually drew.
+
+An answer can quote the right number over a layer that never drew, or a follow-up can restate a
+figure its own earlier file does not contain, and neither shows in the text.
+
+**Change** (`dsh_proof/`, evaluation only).
+- **`designed.py` runs the designed conversation** in one thread per trial, through the HTTP API
+  any arm serves. That is the four turns written for the dsh comparison: Champaign County on the
+  map, mean elevation per census tract as a choropleth, a hillshade around Urbana, then which
+  tract is highest and by how much. Every turn's raw SSE events are saved, with a
+  `turn<N>.json` beside them holding the question, as the harness writes it. Each turn is checked
+  for what the stream DELIVERED: a layer; zonal statistics and a choropleth; a hillshade and a
+  raster layer; two tract GEOIDs and a difference in metres.
+- **`designed_eval.py` checks the files.** It saves every layer while the server that made it is
+  still up (the harness's `capture_layers` layout), then opens them:
+  - **turn 1:** one polygon, GEOID 17019, with a geodesic area within 0.5% of the Census
+    AREALAND + AREAWATER (2,586.0 km², the reference T01 uses);
+  - **turn 2:** one polygon per census tract (48, counted from TIGERweb with the agent's own
+    `admin_boundary`), every tract carrying an elevation within 150–300 m;
+  - **turn 3:** a raster layer whose bounds contain Urbana and whose pixels vary;
+  - **turn 4:** the tracts the answer calls highest and lowest, and the difference it states,
+    against the argmax, argmin and spread of that trial's own turn-2 file. This is the check that
+    tells an answer which remembers its earlier result from one which invents it, without a
+    single "correct" elevation: the DEM's resolution is the agent's choice, so the reference is
+    the agent's own output.
+- **`gis_harness.screenshots` puts the real map UI in the loop.** Each recorded turn is replayed
+  through the page's own SSE client, downloads harvesting and layer drawing, so the screenshot is
+  what a user would have seen, not a reconstruction. It reports, per turn, the layers drawn out of
+  those sent and why any did not. The map UI's Node dependencies were installed with
+  `npm install --no-package-lock`, which leaves the repository unchanged.
+
+**First result** (dsh arm, trial 1). All three layers pass on all four turns:
+- the county measured 2,586.0 km²;
+- the choropleth had 48 tracts in `elev_mean`;
+- the hillshade covered Urbana;
+- the follow-up named 17019001100 (232.6 m) and 17019010701 (205.3 m), 27.3 m apart, exactly as
+  its turn-2 file holds.
+
+The map replay drew 1/1, 3/3, 2/2 and 0/0 layers. It also captured that turn's "Check this
+answer" banner (a zonal mean recomputed at 231.848 against the answer's 231.445), which no
+stream-level check surfaces.
+
+**To be added:** the four arms × three trials once the runs finish, and the twelve remaining GIS
+harness tasks (T02, T02L, T04, T06–T10, U01–U04) on the current stack, the own loop and dsh,
+running alongside.

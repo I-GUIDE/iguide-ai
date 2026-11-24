@@ -343,6 +343,21 @@ loop is gone. Three of dsh's ideas are ported into the own loop
 ([Stage 102](agent-architecture-changes.md#stage-102)); two more, one-time compaction and a stable
 system message, are next.
 
+## Scoring what the user sees and what the files hold (2026-11-24)
+
+The harness scores an answer's text against expected values. Two of the agent's deliverables are
+not in the text: the layers the map UI draws, and the vector and raster files behind them. The
+designed four-turn conversation is now scored three ways per turn
+([Stage 104](agent-architecture-changes.md#stage-104)):
+
+| Layer | What it checks | Tool |
+|---|---|---|
+| Event stream | the right tools ran, and a layer was sent | `dsh_proof/designed.py` |
+| Output files | the county polygon's geodesic area, one polygon per tract with an elevation, a hillshade covering Urbana, and the follow-up's tracts and difference against the turn-2 file | `dsh_proof/designed_eval.py` |
+| Map UI | the real page draws every layer, and a screenshot of what the user saw | `gis_harness.screenshots` |
+
+The four arms' results, three trials each, are added here when the runs finish.
+
 ## Reproducing the spike
 
 This needs Python 3.10+ and network access to PyPI. No credentials are needed.
