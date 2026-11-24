@@ -100,7 +100,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 101 | [The framework's own loop as the single loop](#stage-101) | 2026-11-23 | The own loop (`code_loop.OwnPeerSession`, stages 94/98) on the own client (stage 88) runs the analyze toolset as the single loop, bound to trimmed tool schemas: 18/18 in 1,187 s, 176 model calls, 4.49M prompt tokens, the leanest arm. The own client now honours `HTTPS_PROXY`/`NO_PROXY` |
 | 102 | [Three ideas from DeepSeek Harness in the own loop](#stage-102) | 2026-11-23 | An empty completion is re-asked (`AGENT_CODE_LOOP_EMPTY_RETRIES`, 2); a tool call left without a result is answered "outcome unknown" or "not started" instead of erasing its siblings; a tool result over `AGENT_TOOL_RESULT_INLINE_CHARS` (16,000) is sent as head and tail with a pointer to the full text, saved to the conversation's files. All three change what the model is sent, never the record |
 | 103 | [A stable prefix: fixed system message, one-time compaction](#stage-103) | 2026-11-23 | `AGENT_CODE_LOOP_CONTEXT=stable` (default `trim`): the brief rides in the history as a reminder stored once per change, and the context is compacted in one-time steps (older results pruned, oldest whole turns folded into a deterministic digest) instead of trimmed every step. Live 6-turn conversation: first call of each later turn 97–99% cached against 0–3% (trim) once a budget binds; uncached prompt tokens down 72–75% |
-| 104 | [The evaluation reads the map and the files, not only the words](#stage-104) | 2026-11-24 | The designed four-turn conversation is scored three ways per turn: what the event stream delivered (`designed.py`), what the produced vector and raster files hold, including the follow-up's figures against the turn-2 file (`designed_eval.py`), and what the real map UI drew when the turn is replayed through it (`gis_harness.screenshots`) |
+| 104 | [The evaluation reads the map and the files, not only the words](#stage-104) | 2026-11-24 | The designed four-turn conversation is scored three ways per turn: what the event stream delivered (`designed.py`), what the produced vector and raster files hold, including the follow-up's figures against the turn-2 file (`designed_eval.py`), and what the real map UI drew when the turn is replayed through it (`gis_harness.screenshots`). Four arms × three trials: all 12/12 on every layer; the current stack alone answers the follow-up from its record (2 calls, no tools), and dsh alone draws the county once |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -12689,6 +12689,36 @@ The map replay drew 1/1, 3/3, 2/2 and 0/0 layers. It also captured that turn's "
 answer" banner (a zonal mean recomputed at 231.848 against the answer's 231.445), which no
 stream-level check surfaces.
 
-**To be added:** the four arms × three trials once the runs finish, and the twelve remaining GIS
-harness tasks (T02, T02L, T04, T06–T10, U01–U04) on the current stack, the own loop and dsh,
-running alongside.
+**All four arms, three trials each** (2026-11-24). The arms ran side by side on Lumen
+deepseek-v4-flash with the same 75 tools and checks, so times compare with each other but not with
+the earlier runs:
+
+| Arm | Delivered | Files right | Map drew every layer | Total time | Model calls | Prompt tokens | Cached | Banners |
+|---|---|---|---|---|---|---|---|---|
+| Current (multi-agent) | 12/12 | 12/12 | 12/12 (30 layers) | 1,241 s | 141 | 2,000K | 69% | 3 |
+| Python loop (`create_agent`) | 12/12 | 12/12 | 12/12 (27) | 1,012 s | 88 | 1,553K | 74% | 7 |
+| Own loop + own client | 12/12 | 12/12 | 12/12 (27) | 1,021 s | 100 | 1,753K | 79% | 5 |
+| dsh | 12/12 | 12/12 | 12/12 (20) | 761 s | 75 | 1,700K | 90% | 1 |
+
+- **All four are equally right on all three layers.** Every follow-up named the same highest and
+  lowest tracts as its own turn-2 file (17019001100 and 17019010701, 27.3–27.5 m apart depending
+  on the DEM resolution chosen). Every banner sat on an answer whose files checked out, so all
+  were false alarms.
+- **The current stack answered the follow-up from its record.** Its decider routed straight to
+  `done` and synthesis read the previous turn's ledger: 2 model calls, no tools, 9 s median, and
+  correct every time.
+  - Every single loop recomputed instead: 3 to 14 calls with `execute_code`, 23 to 60 s median,
+    sometimes with a re-grounding pass.
+  - That is partly the proof's fixed decide, which always runs the loop, and partly the checks
+    forcing a recompute of earlier-turn figures (stage 103).
+  - Answering from the record is a strength of the current design that a single loop has to keep.
+- **dsh drew the county once; the other arms drew it twice.** They called `add_map_layer` on top
+  of `admin_boundary`, which already puts the county on the map. That is the duplicate-layer
+  pattern CLAUDE.md warns about (a layer delivered three times buried a density surface). Here it
+  is a second identical outline, harmless but wasted. The map replay counts it, the text does not.
+- **dsh was the leanest on this conversation** (761 s, 75 calls, 90% cached). On the six harness
+  examples (stage 101) the own loop was leanest. Each lead comes from one set of tasks run three
+  times, so neither is a general ranking.
+
+**Still running:** the twelve remaining GIS harness tasks (T02, T02L, T04, T06–T10, U01–U04) on the
+current stack, the own loop and dsh.

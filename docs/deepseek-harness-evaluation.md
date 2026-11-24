@@ -356,7 +356,22 @@ designed four-turn conversation is now scored three ways per turn
 | Output files | the county polygon's geodesic area, one polygon per tract with an elevation, a hillshade covering Urbana, and the follow-up's tracts and difference against the turn-2 file | `dsh_proof/designed_eval.py` |
 | Map UI | the real page draws every layer, and a screenshot of what the user saw | `gis_harness.screenshots` |
 
-The four arms' results, three trials each, are added here when the runs finish.
+Results, three trials of the four turns per arm, run side by side:
+
+| Arm | Delivered | Files right | Map drew every layer | Total time | Model calls | Cached |
+|---|---|---|---|---|---|---|
+| Current (multi-agent) | 12/12 | 12/12 | 12/12 | 1,241 s | 141 | 69% |
+| Python loop | 12/12 | 12/12 | 12/12 | 1,012 s | 88 | 74% |
+| Own loop | 12/12 | 12/12 | 12/12 | 1,021 s | 100 | 79% |
+| dsh | 12/12 | 12/12 | 12/12 | 761 s | 75 | 90% |
+
+Every arm is right on every layer. The differences are cost and side effects:
+- **The current stack answers a follow-up from its record** (2 calls, no tools), where every
+  single loop recomputes.
+- **dsh draws the county once,** where the others draw it twice.
+
+The inspector page shows each turn's checks, its map screenshot, its tool steps and its answer
+side by side.
 
 ## Reproducing the spike
 
