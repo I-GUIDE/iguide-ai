@@ -12922,6 +12922,16 @@ prompt changed, and the prompt cache is unaffected.
   for (admin_boundary outside the files gate, the shared workspace key, the KB accessor, the
   tabular refinement, map delivery with no upload).
 
+**Verified after stages 106–108 together** (2026-11-30, commit `40115ea`, a Linux container):
+- **Both offline suites:** 5,028 passed, 28 skipped, 0 failed (`rag_pipeline/tests/` and
+  `tests/`), run from a clean worktree so no edit in progress could reach it.
+- **The six built-in examples** (T01, T03, T05, T11, T12, T13) on the current multi-agent stack,
+  Lumen deepseek-v4-flash, one trial, `ask_user` off: 6/6 correct, no banner. T13 ran against a
+  Chicago crimes file re-downloaded that day, since the pinned snapshot is not in the checkout.
+- **The map UI:** `tsc -b`, the production build and the existing check scripts pass.
+
+One trial says the refactor broke nothing these tasks exercise. It is not a timing comparison.
+
 **Not done.**
 - **The search peer** still collects its tools through `tool_policy.collect_tools`.
 - **Most name sets stay where they are**: `_RETRIEVAL_TOOLS`, the ledger's keys,
@@ -12991,6 +13001,12 @@ stack, driven through the real map UI in a browser).
   ledger recorded `['admin_boundary', 'ask_user']`.
 - **Turn 2, 88 s:** clicking "Springfield, Illinois (state capital)" sent that text. The peer
   fetched GEOID 1772000 and the map drew one layer. The buttons were gone from turn 1's card.
+
+- **The join, checked on its own** over the API in a second conversation: after the same
+  question, the one-word reply "Missouri" produced the Springfield, Missouri boundary (GEOID
+  2970000). Turn 1 took 9.8 s and 3 model calls, turn 2 took 32.7 s and 7. Turn 2 sent two
+  layers of the one boundary (`admin_boundary`, then `add_map_layer`), the duplicate stage 104
+  counted; it is not new here.
 
 **Tests.** `test_ask_user.py` (34): the limits, the pending question, both loops ending on it,
 the graph run (one event, no audit, the reply joined), and the approval round (not run, approved
