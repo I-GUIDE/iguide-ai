@@ -281,7 +281,9 @@ def builtin_plugins() -> List[Plugin]:
                        "analyses",
                summary_order=170, requires_skills=True),
         Plugin(id="request_capability", peers=BOTH, order={"analyze": 70, "code": 20},
-               tools=_request_capability),
+               tools=_request_capability,
+               about="lets a peer ask the supervisor for another peer's help",
+               enabled_by="the supervisor's peers only; the single loop has no supervisor to ask"),
         Plugin(id="qgis", peers=BOTH, order={"analyze": 10, "code": 75}, tools=_qgis,
                factory="make_langchain_qgis_tools", summary="QGIS/PyQGIS processing algorithms",
                summary_order=100),
@@ -294,6 +296,8 @@ def builtin_plugins() -> List[Plugin]:
                summary_order=130),
         Plugin(id="mcp", peers=ANALYZE, order=30, tools=_mcp, yields=True,
                when=lambda ctx: bool(ctx.include_mcp_tools),
+               enabled_by="a request's includeMcpTools, else AGENT_INCLUDE_MCP_TOOLS (on by "
+                          "default); its tools are whatever the MCP server lists",
                factory="make_langchain_mcp_tools",
                summary="external MCP tools, including a live QGIS instance", summary_order=200),
         Plugin(id="geo_analysis", peers=ANALYZE, order=40, tools=_geo_analysis,
@@ -321,6 +325,8 @@ def builtin_plugins() -> List[Plugin]:
                summary_order=30),
         Plugin(id="map_delivery", peers=BOTH, order=90, tools=_map_delivery, when=_no_files,
                factory="make_langchain_geo_tools",
+               about="putting a vector or raster result on the map when no file is attached "
+                     "(with a file, the vector toolset carries these two tools)",
                flags={"add_map_layer": ToolFlags(map_only=True),
                       "add_raster_layer": ToolFlags(map_only=True)}),
         Plugin(id="conversation_files", peers=BOTH, order=100, tools=_conversation_files,
@@ -363,6 +369,7 @@ def builtin_plugins() -> List[Plugin]:
                summary="segmenting a region into look-alike zones from those embeddings",
                summary_order=120),
         Plugin(id="code_exec", peers=BOTH, order=200, tools=_code_exec, when=_code_exec_on,
+               enabled_by="AGENT_CODE_EXEC (on by default; 0 turns it off)",
                factory="make_code_execution_tools", summary="running code in a sandbox",
                summary_order=150),
         Plugin(id="public_data", peers=BOTH, order=210, tools=_public_data,
@@ -372,13 +379,24 @@ def builtin_plugins() -> List[Plugin]:
                summary_order=160, requires_flag="AGENT_PUBLIC_FETCH"),
         Plugin(id="unified_retrieval", peers=ANALYZE, order=220, tools=_unified_retrieval,
                when=lambda ctx: bool(ctx.unified), yields=True,
-               factory="make_langchain_granular_tools"),
+               factory="make_langchain_granular_tools",
+               about="the search peer's retrieval tools, folded into the one agent that also "
+                     "analyses",
+               enabled_by="turns run as a unified agent or as the single loop; under the "
+                          "default peers the search peer holds these tools"),
         # Last in both lists, so switching it on moves no other tool. Off unless AGENT_ASK_USER
         # is on: a question costs the user a turn, and a caller with no user behind it can only
         # fail on one. Never answered from the turn's log: asking is its effect.
         Plugin(id="ask_user", peers=BOTH, order=240, tools=_ask_user, when=_ask_user_on,
-               flags={"ask_user": ToolFlags(idempotent=False)}),
+               flags={"ask_user": ToolFlags(idempotent=False)},
+               about="asking the user one question, with up to four options, when only they "
+                     "can settle something",
+               enabled_by="AGENT_ASK_USER=1"),
         # A check, not a toolset: the first implementation of the `turn_end_check` hook. It
         # speaks only where the loop writes the final answer (agent_runtime/single_loop.py).
-        Plugin(id="stand_in_answer", peers=BOTH, order=900, turn_end_check=_stand_in_check),
+        Plugin(id="stand_in_answer", peers=BOTH, order=900, turn_end_check=_stand_in_check,
+               about="a check on the finished answer: when it says the request cannot be met "
+                     "and still gives a figure for a different question, the model gets one "
+                     "retry",
+               enabled_by="single-loop turns, where the loop writes the final answer"),
     ]

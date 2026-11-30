@@ -58,6 +58,12 @@ class Plugin:
     tools: Optional[Callable[[Any], Any]] = None
     #: ``when(ctx) -> bool``. The gate. Not asked for a loop outside ``peers``.
     when: Callable[[Any], bool] = _always
+    #: What the plugin is, in one line, for a person reading the plugin list. Left empty where
+    #: ``summary`` already says it.
+    about: str = ""
+    #: What switches it on, for a person reading the plugin list, when its gate depends on a
+    #: setting or on the kind of turn (``when`` is code and cannot be shown).
+    enabled_by: str = ""
     #: The ``make_*_tools`` factory behind it, for the capability registry and its drift test.
     factory: str = ""
     #: The clause the supervisor reads for this toolset; empty when it is told nothing.

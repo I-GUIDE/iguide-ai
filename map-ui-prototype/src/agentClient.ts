@@ -259,6 +259,42 @@ export async function fetchModels(cfg: AgentConfig): Promise<ModelCatalogue | nu
   }
 }
 
+/** One row of `GET /agent/plugins` (agent_runtime/plugins/catalog.py). */
+export interface PluginRow {
+  id: string;
+  /** `tools`: binds tools. `check`: reads the finished answer. `guard`: decides whether a call may run. */
+  kind: 'tools' | 'check' | 'guard';
+  about: string;
+  /** on | off (loaded, but a setting it needs is missing here) | disabled (left out by the server). */
+  state: 'on' | 'off' | 'disabled';
+  /** On which turns an `on` plugin binds: "every turn", "when a file is attached", ... */
+  when: string;
+  /** Why it is off, or a remark about an `on` plugin. */
+  note: string;
+  tools: string[];
+  loops: string[];
+}
+
+export interface PluginList {
+  plugins: PluginRow[];
+  counts: { on?: number; off?: number; disabled?: number };
+  note?: string;
+  error?: string;
+}
+
+/** Ask the agent which plugins it has loaded. Read-only: the server's settings decide. */
+export async function fetchPlugins(cfg: AgentConfig): Promise<PluginList | null> {
+  try {
+    const r = await fetch(absoluteUrl('/agent/plugins', cfg),
+                          { headers: authHeaders(cfg, false), credentials: CREDENTIALS });
+    if (!r.ok) return null;
+    const body = (await r.json()) as PluginList;
+    return Array.isArray(body?.plugins) ? body : null;
+  } catch {
+    return null;   // the settings panel simply does not show the list
+  }
+}
+
 export interface FileRecord {
   file_id: string;
   filename: string;

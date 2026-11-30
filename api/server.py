@@ -1943,6 +1943,42 @@ def agent_example_publish(example_id):
         return _example_error(exc)
 
 
+@app.route('/agent/plugins', methods=['GET'])
+def agent_plugins():
+    """
+    List the agent's plugins: what each one is, whether it is on, and the tools it binds.
+    ---
+    tags:
+      - agent
+    produces:
+      - application/json
+    responses:
+      200:
+        description: >-
+          Read-only. One row per plugin, loaded or not: `state` is `on`, `off` (loaded, but its
+          gate is closed or a setting it needs is missing here; `note` says which) or `disabled`
+          (left out by AGENT_PLUGINS_DISABLED). `when` says on which turns an `on` plugin binds,
+          `tools` are the tool names it binds, and `loops` the agents it binds to. Nothing here
+          changes what is loaded: that takes the setting and a restart.
+        schema:
+          type: object
+          properties:
+            plugins:
+              type: array
+              items:
+                type: object
+            counts:
+              type: object
+    """
+    from agent_runtime.plugins import catalog
+
+    try:
+        return jsonify(catalog.describe())
+    except Exception as exc:  # never let the list break the settings panel
+        logger.warning("plugin list unavailable: %s", exc)
+        return jsonify({"plugins": [], "counts": {}, "error": str(exc)})
+
+
 @app.route('/agent/models', methods=['GET'])
 def agent_models():
     """

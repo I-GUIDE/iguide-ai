@@ -60,6 +60,10 @@ class PluginRegistry:
                 raise PluginError(f"{name} names no plugin: {', '.join(unknown)}. "
                                   f"Known: {', '.join(sorted(known))}")
         wanted = set(known if enabled is None else enabled) - set(disabled)
+        #: Every plugin this registry was given, loaded or not, and the ids the profile left out.
+        #: For the plugin list (`plugins.catalog`); nothing binds from these.
+        self.known: Dict[str, Plugin] = dict(known)
+        self.left_out: frozenset = frozenset(set(known) - wanted)
         for plugin_id, plugin in known.items():
             if plugin_id not in wanted:
                 continue

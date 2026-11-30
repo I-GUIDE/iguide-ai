@@ -1,0 +1,125 @@
+"""The plugin list a person reads (stage 110): ``GET /agent/plugins`` and the settings panel.
+
+Read-only. It says what each plugin is, whether it is on in this deployment and on which turns,
+and the tools it binds, by asking the registry what it would bind.
+"""
+import pytest
+
+from agent_runtime import plugins
+from agent_runtime.plugins import catalog
+from agent_runtime.plugins.builtin import builtin_plugins
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    for var in ("AGENT_PLUGINS_DISABLED", "AGENT_ASK_USER", "AGENT_PUBLIC_FETCH", "AGENT_LOOP",
+                "AGENT_UNIFIED_PEER", "AGENT_INCLUDE_MCP_TOOLS"):
+        monkeypatch.delenv(var, raising=False)
+    plugins.reset_registry()
+    catalog.clear_cache()
+    yield
+    plugins.reset_registry()
+    catalog.clear_cache()
+
+
+def rows():
+    return {r["id"]: r for r in catalog.describe(fresh=True)["plugins"]}
+
+
+def test_every_plugin_has_a_row_and_a_line_saying_what_it_is():
+    listed = rows()
+    assert set(listed) == {p.id for p in builtin_plugins()}
+    for row in listed.values():
+        assert row["state"] in ("on", "off", "disabled")
+        assert row["about"].strip(), f"{row['id']} has nothing to tell a reader"
+        assert row["loops"] and set(row["loops"]) <= {"analyze", "code"}
+        if row["state"] != "on":
+            assert row["note"].strip(), f"{row['id']} is {row['state']} with no reason given"
+
+
+def test_the_gate_is_read_by_asking_the_registry():
+    listed = rows()
+    assert listed["admin_boundary"]["state"] == "on"
+    assert listed["admin_boundary"]["when"] == "every turn"
+    assert listed["admin_boundary"]["tools"] == ["admin_boundary"]
+    assert listed["overlay"]["when"] == "when a file is attached"
+    assert listed["map_delivery"]["when"] == "when no file is attached"
+    assert set(listed["map_delivery"]["tools"]) == {"add_map_layer", "add_raster_layer"}
+    # rs-embed is two plugins, both bound whether or not a file is attached.
+    assert listed["rs_embed"]["when"] == listed["rs_embed_zonal"]["when"] == "every turn"
+    assert "embed_zones" in listed["rs_embed_zonal"]["tools"]
+
+
+def test_a_plugin_waiting_on_a_setting_says_which(monkeypatch):
+    listed = rows()
+    assert listed["ask_user"]["state"] == "off" and "AGENT_ASK_USER=1" in listed["ask_user"]["note"]
+    assert listed["public_data"]["state"] == "off"
+    assert "AGENT_PUBLIC_FETCH=1" in listed["public_data"]["note"]
+    assert listed["unified_retrieval"]["state"] == "off"
+    monkeypatch.setenv("AGENT_ASK_USER", "1")
+    monkeypatch.setenv("AGENT_LOOP", "single")
+    listed = rows()
+    assert listed["ask_user"]["state"] == "on" and listed["ask_user"]["tools"] == ["ask_user"]
+    assert listed["unified_retrieval"]["state"] == "on"
+    assert "keyword_search" in listed["unified_retrieval"]["tools"]
+
+
+def test_a_plugin_left_out_by_the_profile_is_listed_as_disabled(monkeypatch):
+    monkeypatch.setenv("AGENT_PLUGINS_DISABLED", "terrain,rs_embed")
+    plugins.reset_registry()
+    listed = rows()
+    for plugin_id in ("terrain", "rs_embed"):
+        assert listed[plugin_id]["state"] == "disabled"
+        assert listed[plugin_id]["tools"] == []
+        assert "AGENT_PLUGINS_DISABLED" in listed[plugin_id]["note"]
+    assert listed["rs_embed_zonal"]["state"] == "on"
+    counts = catalog.describe()["counts"]
+    assert counts["disabled"] == 2 and sum(counts.values()) == len(listed)
+
+
+def test_a_check_is_listed_as_a_check_with_no_tools():
+    row = rows()["stand_in_answer"]
+    assert row["kind"] == "check" and row["tools"] == [] and row["state"] == "on"
+    assert "single-loop" in row["when"]
+
+
+def test_the_mcp_tools_are_not_fetched_for_a_settings_page(monkeypatch):
+    import agent_runtime.langchain_mcp_tools as mcp
+
+    def fetch(*a, **k):
+        raise AssertionError("the plugin list called the MCP server")
+
+    monkeypatch.setattr(mcp, "make_langchain_mcp_tools", fetch)
+    row = rows()["mcp"]
+    assert row["state"] == "on" and row["tools"] == [] and "MCP server" in row["note"]
+    monkeypatch.setenv("AGENT_INCLUDE_MCP_TOOLS", "0")
+    assert rows()["mcp"]["state"] == "off"
+
+
+def test_the_list_is_cached_and_reading_it_changes_nothing():
+    loaded = [p.id for p in plugins.registry().plugins()]
+    first = catalog.describe(fresh=True)
+    assert catalog.describe() is first, "built again inside the cache window"
+    assert [p.id for p in plugins.registry().plugins()] == loaded
+
+
+def test_the_endpoint_serves_the_list(monkeypatch):
+    from api import server
+
+    monkeypatch.setenv("AGENT_MODE", "dev")
+    body = server.app.test_client().get("/agent/plugins")
+    assert body.status_code == 200
+    data = body.get_json()
+    assert {r["id"] for r in data["plugins"]} == {p.id for p in builtin_plugins()}
+    assert data["disabled_setting"] == "AGENT_PLUGINS_DISABLED"
+
+
+def test_the_endpoint_answers_even_when_the_list_cannot_be_built(monkeypatch):
+    from api import server
+
+    def boom(**kwargs):
+        raise RuntimeError("registry unreadable")
+
+    monkeypatch.setattr(catalog, "describe", boom)
+    data = server.app.test_client().get("/agent/plugins").get_json()
+    assert data["plugins"] == [] and "registry unreadable" in data["error"]

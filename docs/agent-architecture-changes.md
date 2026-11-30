@@ -106,6 +106,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 107 | [The peers' toolsets are plugins, resolved from one registry](#stage-107) | 2026-11-30 | `agent_runtime/plugins/`: one manifest per toolset (id, loops, position, gate, tools, capability clause, per-tool flags), hooks checked by pluggy at registration, and a registry that owns order and failure rules. Both peer builders, the capability registry and the single loop's mirror now read it; 411 lines of hand wiring removed. Held identical to the old builders over 248 gate combinations (names, order, descriptions, schemas) |
 | 108 | [The agent can ask the user, and a plugin can demand an approval](#stage-108) | 2026-11-30 | `ask_user` (off unless `AGENT_ASK_USER=1`) and a `before_tool` hook answering *ask* both end the turn on a question, sent as the answer and a `question` SSE event; the reply is an ordinary next turn, joined to its request. An approval is bound to the exact call and used once. The map UI draws the options as buttons. Live: "Springfield" asked which of 16, and one click drew the Illinois boundary |
 | 109 | [The single loop is a runtime, behind `AGENT_LOOP=single`](#stage-109) | 2026-11-30 | `agent_runtime/single_loop.py`: one loop in place of the decider and the three peers, inside the same graph and checks; off by default, selectable per request. Six examples × 3 beside the peers: 18/18 against 17/18, 22% less time, 25% fewer model calls. A follow-up now takes 4 calls (the earlier recompute was the proof's server not passing the conversation, not the checks). Declining without a stand-in figure is open for both arms: 9/12 clean each |
+| 110 | [The plugin list can be read: `GET /agent/plugins` and the settings panel](#stage-110) | 2026-11-30 | A read-only list of every plugin, loaded or not: what it is, on / off / disabled, on which turns it binds, why it is off, and its tools. State is found by asking the registry what it would bind with and without a file. The map UI's settings panel draws it, folded. Nothing can be switched from it |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -13157,4 +13158,51 @@ alone, so its time does not compare with the other two.
 route, the persona, who writes, the loop with a scripted model (tools bound, trimmed schemas, the
 ledger note, a question ending the turn), the stand-in check and its one retry, and the stop
 notice.
+
+## Stage 110 — The plugin list can be read: `GET /agent/plugins` and the settings panel {#stage-110}
+
+**Why.** After stage 107 the only way to see which plugins a deployment had loaded was one line in
+the boot log, and the only way to see what a plugin was or why it bound nothing was to read
+`builtin.py`. The maintainer asked how to manage plugins, and the honest answer began with "you
+cannot see them".
+
+**Change.**
+- **`agent_runtime/plugins/catalog.py`** builds the list: one row per plugin, loaded or not, with
+  what it is, its state, on which turns it binds, why it is off, the tools it binds and the loops
+  it binds to.
+  - **State is found by asking the registry,** because a gate is code. The registry is asked what
+    it would bind for a turn with no file and a turn with one, on each loop, as this deployment
+    builds them when a request chooses nothing. A plugin bound in both is "every turn"; in one,
+    "when a file is attached" or "when no file is attached".
+  - **`off` always comes with the reason:** the setting a manifest declares it needs
+    (`requires_flag`, the extraction bundle, an installed skill), its new `enabled_by` line, or
+    "loaded, but it binds no tool here" for a plugin whose backend is absent (QGIS).
+  - **`disabled`** is a plugin `AGENT_PLUGINS_DISABLED` left out. The registry now keeps what it
+    was given (`known`) and what the profile removed (`left_out`), so these can be listed.
+  - **The MCP tools are not fetched.** Listing them is a call to the MCP server, and a settings
+    page must not wait on one. The row says its tools are whatever that server lists.
+  - **Cached for 60 s.** Building the list builds every toolset, as a turn does: 6.0 s cold on
+    the development container, most of it first imports.
+- **Two manifest fields for a reader:** `about` (what the plugin is, where no supervisor clause
+  says it) and `enabled_by` (what switches it on, where the gate depends on a setting or on the
+  kind of turn).
+- **`GET /agent/plugins`** returns it. Open like `/agent/models`, read-only, and it answers with
+  an empty list and the error if the list cannot be built.
+- **The map UI's settings panel shows it** (`ChatPanel.PluginListView`), folded, with the tally in
+  the header: plugin id, state, tool count (the names on hover), the one-line description and
+  the condition. Read-only on purpose: what is loaded is the server's setting and takes a
+  restart, so a switch there would be a control that does nothing.
+
+**Checked in the browser** (local mode, `AGENT_ASK_USER=1`, `AGENT_PLUGINS_DISABLED=temporal`):
+the header read "22 on · 3 off · 1 disabled", 26 rows drew, `temporal` showed as disabled,
+`public_data` as off with "needs AGENT_PUBLIC_FETCH=1", and the panel did not overflow sideways.
+
+**Tests.** `test_plugin_catalog.py` (9): a row and a description for every plugin, a reason on
+every row that is not on, the three gate phrasings, a setting switching a row on, a disabled row,
+the check row, that the MCP server is not called, the cache, and the endpoint (including when
+the list cannot be built).
+
+**Not done.** Nothing can be switched from the page or the endpoint, there is no per-user or
+per-conversation list, and a plugin whose gate depends on the request (`mcp`,
+`unified_retrieval`) is described for a request that chooses nothing.
 

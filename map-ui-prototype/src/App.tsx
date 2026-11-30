@@ -17,9 +17,9 @@ import { queryOverpass } from './overpass';
 import { bufferFC, clipToRegion, convexHull, areaKm2, stats, selectRelated, layerBBox } from './analysis';
 import { bboxToFC } from './mapFit';
 import {
-  streamChat, cancelTurn, uploadFiles, absoluteUrl, extractFeatures, newThreadId, fetchModels, fetchUiConfig,
+  streamChat, cancelTurn, uploadFiles, absoluteUrl, extractFeatures, newThreadId, fetchModels, fetchPlugins, fetchUiConfig,
   fetchAgentFile,
-  type AgentConfig, type FileRecord, type MapLayerEvent, type ModelCatalogue,
+  type AgentConfig, type FileRecord, type MapLayerEvent, type ModelCatalogue, type PluginList,
   type TraceLine } from './agentClient';
 import { AuthError, authMessage } from './auth';
 import { fetchWhoAmI, listConversations, putConversation, getConversation, deleteConversation,
@@ -139,6 +139,7 @@ export default function App() {
   // Which models this agent will accept. Fetched once so the picker offers what is actually
   // served rather than a hardcoded list that drifts; null just means "agent default only".
   const [models, setModels] = useState<ModelCatalogue | null>(null);
+  const [plugins, setPlugins] = useState<PluginList | null>(null);
   const [selected, setSelected] = useState<SelectedFeature | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     { role: 'agent', text: GREETING },
@@ -258,6 +259,8 @@ export default function App() {
     if (mode !== 'live') return;
     let live = true;
     void fetchModels(asAgentConfig()).then((m) => { if (live) setModels(m); });
+    // The plugin list rides with the model list: both describe the server this page talks to.
+    void fetchPlugins(asAgentConfig()).then((pl) => { if (live) setPlugins(pl); });
     return () => { live = false; };
   }, [mode, cfg.endpoint, cfg.apiKey]);   // re-ask when the target or credential changes
   const resolveUrl = useCallback((u: string) => absoluteUrl(u, asAgentConfig()), [asAgentConfig]);
@@ -1233,6 +1236,7 @@ export default function App() {
           messages={messages} busy={busy} tab={tab} hasRegion={!!drawnRegion} layers={layers}
           mapVisible={mapVisible} onToggleMap={() => setMapVisible((v) => !v)}
           models={models}
+          plugins={plugins}
           mode={mode} cfg={cfg} spatial={spatial} showSettings={showSettings && !demoMode && !tokenMode} resolveUrl={resolveUrl}
           onSend={runAgent}
         onStop={stopTurn}

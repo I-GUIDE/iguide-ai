@@ -1,0 +1,170 @@
+"""The plugin list, as a person reads it: what each plugin is, whether it is on, and its tools.
+
+Read-only. ``GET /agent/plugins`` returns ``describe()``, and the map UI's settings panel draws
+it. Nothing here changes what is loaded: that is ``AGENT_PLUGINS_DISABLED`` and a restart.
+
+A plugin's gate is code (``when``), so its state is found by asking, not by reading a field: the
+registry is asked what it would bind for a turn with no file and for a turn with one, on each
+loop. The tools are the names those four resolutions produce. Resolving builds the tools, as
+every turn does, so the answer is cached for a minute.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from typing import Any, Dict, List, Optional, Set
+
+from agent_runtime.plugins.context import TurnContext
+from agent_runtime.plugins.manifest import PEERS, Plugin
+
+logger = logging.getLogger(__name__)
+
+DISABLED_ENV = "AGENT_PLUGINS_DISABLED"
+CACHE_SECONDS = 60.0
+
+ON, OFF, DISABLED = "on", "off", "disabled"
+
+_LOCK = threading.Lock()
+_CACHE: Dict[str, Any] = {"at": 0.0, "value": None}
+
+
+def _flag_on(name: str) -> bool:
+    return (os.getenv(name) or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# Plugins whose tools are not built for the list, with what the list says instead. Listing the
+# MCP tools means a call to the MCP server, and a settings page must not wait on one.
+_NOT_RESOLVED = {"mcp": "its tools are whatever the MCP server lists when a turn runs"}
+
+
+def _unified_by_default() -> bool:
+    """Whether a turn with no request option runs as one retrieving-and-analysing agent."""
+    try:
+        from agent_runtime import single_loop
+        from agent_runtime.supervisor.graph import unified_peer_enabled
+
+        return bool(unified_peer_enabled(None)) or single_loop.selected()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _contexts(peer: str) -> List[TurnContext]:
+    """A turn with no file and a turn with one, as this deployment builds them when the request
+    chooses nothing."""
+    from agent_runtime.langchain_mcp_tools import mcp_tools_enabled
+
+    unified = _unified_by_default()
+    return [TurnContext(peer=peer, thread_id="plugin-catalog", input_file_ids=files,
+                        include_mcp_tools=mcp_tools_enabled(), unified=unified)
+            for files in ([], ["file_000000000000"])]
+
+
+def _kind(plugin: Plugin) -> str:
+    if getattr(plugin, "tools", None):
+        return "tools"
+    if getattr(plugin, "before_tool", None):
+        return "guard"
+    return "check"
+
+
+def _unmet(plugin: Plugin) -> Optional[str]:
+    """Why a loaded plugin binds nothing in this deployment, from what its manifest declares."""
+    if plugin.requires_flag and not _flag_on(plugin.requires_flag):
+        return f"needs {plugin.requires_flag}=1"
+    if plugin.requires_extraction:
+        from agent_runtime.extraction_flag import FLAG_ENV, extraction_enabled
+
+        if not extraction_enabled():
+            return f"needs the extraction bundle ({FLAG_ENV}=1)"
+    if plugin.requires_skills:
+        from agent_runtime.capability_registry import skills_available
+
+        if not skills_available():
+            return "no skill is installed"
+    return None
+
+
+def _when_phrase(without_files: bool, with_files: bool) -> str:
+    if without_files and with_files:
+        return "every turn"
+    if with_files:
+        return "when a file is attached"
+    if without_files:
+        return "when no file is attached"
+    return ""
+
+
+def _build() -> Dict[str, Any]:
+    from agent_runtime import plugins as _plugins
+
+    registry = _plugins.registry()
+    open_gate: Dict[str, Set[bool]] = {}          # plugin id -> {has_files...} where it binds
+    tools: Dict[str, List[str]] = {}
+    for peer in sorted(PEERS):
+        for ctx in _contexts(peer):
+            try:
+                planned = registry.plan(ctx)
+                registry.resolve_tools(ctx, exclude=tuple(_NOT_RESOLVED))
+            except Exception:  # noqa: BLE001 - the list must still be drawn
+                logger.exception("plugin catalog: could not resolve the %s tools", peer)
+                continue
+            for plugin_id in planned:
+                open_gate.setdefault(plugin_id, set()).add(ctx.has_files)
+            for name, owner in (ctx.handles.get("tool_owner") or {}).items():
+                names = tools.setdefault(owner, [])
+                if name not in names:
+                    names.append(name)
+
+    rows: List[Dict[str, Any]] = []
+    for plugin_id in sorted(registry.known):
+        plugin = registry.known[plugin_id]
+        kind = _kind(plugin)
+        row: Dict[str, Any] = {
+            "id": plugin_id, "kind": kind,
+            "about": plugin.about or plugin.summary or "",
+            "loops": sorted(plugin.peers),
+            "tools": tools.get(plugin_id, []),
+            "enabled_by": plugin.enabled_by,
+        }
+        gates = open_gate.get(plugin_id, set())
+        if plugin_id in registry.left_out:
+            row.update(state=DISABLED, when="", note=f"left out by {DISABLED_ENV}")
+        elif kind != "tools":
+            # A check or a guard binds no tool; whether it speaks is its own condition.
+            row.update(state=ON, when=plugin.enabled_by or "every turn", note="")
+        elif _unmet(plugin):
+            row.update(state=OFF, when="", note=_unmet(plugin))
+        elif not gates:
+            row.update(state=OFF, when="",
+                       note=plugin.enabled_by or "its gate is closed in this deployment")
+        elif plugin_id in _NOT_RESOLVED:
+            row.update(state=ON, when=_when_phrase(False in gates, True in gates),
+                       note=_NOT_RESOLVED[plugin_id])
+        elif not row["tools"]:
+            row.update(state=OFF, when="",
+                       note="loaded, but it binds no tool here (its backend is not installed)")
+        else:
+            row.update(state=ON, when=_when_phrase(False in gates, True in gates), note="")
+        rows.append(row)
+    counts = {state: sum(1 for r in rows if r["state"] == state) for state in (ON, OFF, DISABLED)}
+    return {"plugins": rows, "counts": counts, "disabled_setting": DISABLED_ENV,
+            "note": ("Read-only. A plugin is left out with "
+                     f"{DISABLED_ENV}=<id>,<id> and a restart of the agent.")}
+
+
+def describe(*, fresh: bool = False) -> Dict[str, Any]:
+    """The plugin list. Cached for ``CACHE_SECONDS``: building it builds every toolset."""
+    with _LOCK:
+        now = time.monotonic()
+        if not fresh and _CACHE["value"] is not None and now - _CACHE["at"] < CACHE_SECONDS:
+            return _CACHE["value"]
+        value = _build()
+        _CACHE.update(at=now, value=value)
+        return value
+
+
+def clear_cache() -> None:
+    with _LOCK:
+        _CACHE.update(at=0.0, value=None)
