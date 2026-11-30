@@ -1,0 +1,168 @@
+"""HTTP routes for users' skills (plugin-system-plan.md, "Skills"; architecture stage 115).
+
+A Flask blueprint, registered by ``api/server.py`` with one line. It is kept out of that file so
+the gateway's extraction (plan, "What moves out of the agent, route by route") can move it whole,
+and so two sessions working at once do not edit the same file (plan, "Two tracks at once").
+
+The rules (who sees what, the limits, the checks, where it is stored) live in
+``agent_runtime/user_skills.py``. These routes establish the caller and translate. The caller is
+established exactly as the examples routes do it, so the same modes identify the same people:
+token mode identifies the signed-in user; dev and demo identify nobody, so such a caller sees the
+market and is refused anything that needs an owner.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any, Callable, Optional, Tuple
+
+from flask import Blueprint, Response, jsonify, request
+
+logger = logging.getLogger(__name__)
+
+Caller = Callable[[], Tuple[Any, Optional[Any]]]
+
+
+def make_blueprint(caller: Caller) -> Blueprint:
+    """The skill routes. *caller* returns ``(user, None)`` or ``(None, response)``, as
+    ``api.server._examples_caller`` does."""
+    from agent_runtime import user_skills
+
+    bp = Blueprint("skills", __name__)
+
+    def error(exc: Exception):
+        if isinstance(exc, user_skills.SignInRequired):
+            return jsonify({"error": str(exc), "reason": "skills_need_sign_in"}), 403
+        body = {"error": str(exc)}
+        if isinstance(exc, user_skills.Invalid) and exc.issues:
+            body["issues"] = exc.issues
+        return jsonify(body), exc.status
+
+    def guarded(handler):
+        def wrapper(*args, **kwargs):
+            user, refused = caller()
+            if refused:
+                return refused
+            try:
+                return handler(user, *args, **kwargs)
+            except user_skills.SkillStoreError as exc:
+                return error(exc)
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Error on skills: %s", exc, exc_info=True)
+                return jsonify({"error": f"Internal server error: {exc}"}), 500
+        wrapper.__name__ = handler.__name__
+        return wrapper
+
+    def submitted_files():
+        """A zip under ``file``, or ``SKILL.md`` text under ``skillMd`` (JSON or form)."""
+        upload = request.files.get("file")
+        if upload is not None:
+            return user_skills.files_from_zip(upload.stream)
+        data = request.get_json(silent=True) or {}
+        text = data.get("skillMd") if isinstance(data, dict) else None
+        text = text or request.form.get("skillMd")
+        if not text:
+            raise user_skills.Invalid("send a zip of the skill's directory as `file`, or its "
+                                      "SKILL.md text as `skillMd`")
+        return user_skills.files_from_skill_md(text)
+
+    @bp.route("/agent/skills", methods=["GET", "POST"])
+    @guarded
+    def skills(user):
+        """GET: ``{mine, installed, market, canCreate, limits}``. POST: store a new skill (a zip as
+        ``file``, or ``skillMd`` text), installed for its owner; 201 with the skill."""
+        if request.method == "GET":
+            groups = user_skills.list_for(user)
+            return jsonify({**{k: [user_skills.view(r, user) for r in v] for k, v in groups.items()},
+                            "canCreate": user is not None, "limits": user_skills.limits()})
+        record = user_skills.create(user, submitted_files())
+        logger.info("Skill %s created (%s)", record["id"], record.get("name"))
+        return jsonify(user_skills.view(record, user, full=True)), 201
+
+    @bp.route("/agent/skills/check", methods=["POST"])
+    @guarded
+    def check(user):
+        """Run the host's checks on a skill without storing it: ``{ok, issues, name, ...}``."""
+        result = user_skills.check(submitted_files())
+        result.pop("frontmatter", None)
+        return jsonify(result)
+
+    @bp.route("/agent/skills/<skill_id>", methods=["GET", "PUT", "DELETE"])
+    @guarded
+    def one(user, skill_id):
+        """GET: the skill with its SKILL.md text. PUT: a new version. DELETE: remove it."""
+        if request.method == "GET":
+            return jsonify(user_skills.view(user_skills.get(user, skill_id), user, full=True))
+        if request.method == "PUT":
+            record = user_skills.update(user, skill_id, submitted_files())
+            return jsonify(user_skills.view(record, user, full=True))
+        user_skills.delete(user, skill_id)
+        return jsonify({"deleted": skill_id})
+
+    @bp.route("/agent/skills/<skill_id>/files/<path:path>", methods=["GET"])
+    @guarded
+    def file(user, skill_id, path):
+        """One file of a skill the caller can see, as text when it is text."""
+        content = user_skills.file_bytes(user, skill_id, path, request.args.get("version"))
+        try:
+            return Response(content.decode("utf-8"), mimetype="text/plain; charset=utf-8")
+        except UnicodeDecodeError:
+            return Response(content, mimetype="application/octet-stream")
+
+    @bp.route("/agent/skills/<skill_id>/export", methods=["GET"])
+    @guarded
+    def export(user, skill_id):
+        """The skill as a zip of its directory, in the layout other agents read."""
+        name, data = user_skills.export_zip(user, skill_id, request.args.get("version"))
+        return Response(data, mimetype="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @bp.route("/agent/skills/<skill_id>/install", methods=["POST", "DELETE"])
+    @guarded
+    def install(user, skill_id):
+        """POST ``{version?}``: install for the caller, pinned to that version (the latest by
+        default). DELETE: uninstall."""
+        if request.method == "DELETE":
+            user_skills.uninstall(user, skill_id)
+            return jsonify({"uninstalled": skill_id})
+        data = request.get_json(silent=True) or {}
+        record = user_skills.install(user, skill_id, (data or {}).get("version"))
+        return jsonify(user_skills.view(record, user))
+
+    @bp.route("/agent/skills/<skill_id>/share", methods=["POST", "DELETE"])
+    @guarded
+    def share(user, skill_id):
+        """POST: a share link's token (``{rotate: true}`` makes a new one). DELETE: revoke it,
+        which removes the skill from everyone it reached."""
+        if request.method == "DELETE":
+            user_skills.unshare(user, skill_id)
+            return jsonify({"shared": False})
+        data = request.get_json(silent=True) or {}
+        token = user_skills.share(user, skill_id, rotate=bool((data or {}).get("rotate")))
+        return jsonify({"shared": True, "shareToken": token})
+
+    @bp.route("/agent/skills/open", methods=["POST"])
+    @guarded
+    def open_shared(user):
+        """POST ``{token}``: add a linked skill to the caller's list, to read and install."""
+        data = request.get_json(silent=True) or {}
+        record = user_skills.open_shared(user, (data or {}).get("token"))
+        return jsonify(user_skills.view(record, user, full=True))
+
+    @bp.route("/agent/skills/<skill_id>/publish", methods=["POST", "DELETE"])
+    @guarded
+    def publish(user, skill_id):
+        """The owner lists the skill in the market (the checks run again) or unlists it."""
+        record = user_skills.set_public(user, skill_id, request.method == "POST")
+        return jsonify(user_skills.view(record, user))
+
+    @bp.route("/agent/skills/<skill_id>/takedown", methods=["POST", "DELETE"])
+    @guarded
+    def takedown(user, skill_id):
+        """A moderator removes a skill from everyone but its owner, or restores it."""
+        record = user_skills.set_taken_down(user, skill_id, request.method == "POST")
+        return jsonify({"id": record["id"], "takenDown": bool(record.get("taken_down"))})
+
+    return bp
+
+
+__all__ = ["make_blueprint"]

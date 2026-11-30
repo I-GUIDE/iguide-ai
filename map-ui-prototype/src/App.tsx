@@ -4,6 +4,7 @@ import { DemoPanel, type ExampleIdentity } from './components/DemoPanel';
 import { PluginPanel } from './components/PluginPanel';
 import { type UserExample, isUserExample, loadUserExampleFiles, shareTokenFrom,
   withoutShareToken } from './userExamples';
+import { skillTokenFrom, withoutSkillToken } from './skills';
 import type { CSSProperties } from 'react';
 import type { Feature, FeatureCollection, Polygon, Geometry } from 'geojson';
 import { AgentMap } from './components/AgentMap';
@@ -124,7 +125,9 @@ export default function App() {
   // A share link (`?example=<token>`) opens the Workflows tab on the example it names.
   // The token stays in state until the panel has opened it, then leaves the address bar too.
   const [shareToken, setShareToken] = useState<string | null>(() => shareTokenFrom());
-  const [tab, setTab] = useState<AppTab>(() => (shareTokenFrom() ? 'demos' : 'chat'));
+  // A skill's share link opens the Plugins tab, where the skill is shown to read and install.
+  const [skillToken, setSkillToken] = useState<string | null>(() => skillTokenFrom());
+  const [tab, setTab] = useState<AppTab>(() => (shareTokenFrom() ? 'demos' : skillTokenFrom() ? 'plugins' : 'chat'));
   // A demo step on its way to the composer (see ChatPanel's `seed`).
   const [demoSeed, setDemoSeed] = useState<{ text: string; n: number; send: boolean } | null>(null);
   // The Demos sidebar can fold to a rail. On a narrow window it is a drawer over the chat, so it
@@ -1198,7 +1201,12 @@ export default function App() {
                   foldIfNarrow();
                 }}
                 onRefresh={refreshPlugins}
-                onHide={() => setDemoOpen(false)} />
+                onHide={() => setDemoOpen(false)}
+                cfg={cfg} live={mode === 'live'} skillToken={skillToken}
+                onSkillTokenUsed={() => {
+                  setSkillToken(null);
+                  try { history.replaceState(history.state, '', withoutSkillToken()); } catch { /* */ }
+                }} />
             </div>
             {!demoOpen && (
               <button type="button" className="demorail" onClick={() => setDemoOpen(true)}

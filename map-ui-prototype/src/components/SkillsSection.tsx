@@ -1,0 +1,260 @@
+import { useCallback, useEffect, useState } from 'react';
+
+import type { AgentConfig } from '../agentClient';
+import {
+  type SkillIssue, type SkillListing, type SkillView, SkillRefused, createSkill, deleteSkill,
+  getSkill, installSkill, listSkills, openSharedSkill, setSkillPublic, shareSkill, skillExportUrl,
+  skillShareUrl, uninstallSkill, unshareSkill,
+} from '../skills';
+
+// Skills in the Plugins tab (architecture stage 115). Installed shows the user's own skills and
+// the ones they installed; Market shows public skills of others. Listed is not installed: a skill
+// reaches the user's agent only from Installed, pinned to the version they installed. The rules
+// are the server's (agent_runtime/user_skills.py); this draws what it says and asks it to act.
+
+type Where = 'installed' | 'market';
+
+interface Props {
+  cfg: AgentConfig;
+  live: boolean;
+  where: Where;
+  /** A share token from the page's address, opened once. */
+  sharedToken?: string | null;
+  onSharedTokenUsed?: () => void;
+}
+
+const short = (v?: string | null) => (v ? v.slice(0, 7) : '');
+
+function Issues({ issues }: { issues: SkillIssue[] }) {
+  if (!issues.length) return null;
+  return (
+    <ul className="skill-issues">
+      {issues.map((i, n) => <li key={n} className={`is-${i.level}`}>{i.level}: {i.message}</li>)}
+    </ul>
+  );
+}
+
+function SkillRow({ skill, cfg, onChanged, open, onToggle, where }: {
+  skill: SkillView; cfg: AgentConfig; onChanged: (note?: string) => void;
+  open: boolean; onToggle: () => void; where: Where;
+}) {
+  const [detail, setDetail] = useState<SkillView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+
+  useEffect(() => {
+    if (!open || detail) return;
+    getSkill(cfg, skill.id).then(setDetail).catch((e) => setNote(String(e?.message || e)));
+  }, [open, detail, cfg, skill.id]);
+
+  const act = async (run: () => Promise<unknown>, done?: string) => {
+    setBusy(true); setNote('');
+    try { await run(); onChanged(done); } catch (e: any) { setNote(String(e?.message || e)); }
+    finally { setBusy(false); }
+  };
+
+  const copyLink = async () => {
+    setBusy(true); setNote('');
+    try {
+      const url = skillShareUrl(await shareSkill(cfg, skill.id));
+      try { await navigator.clipboard.writeText(url); setNote(`Link copied: ${url}`); }
+      catch { setNote(`Share this link: ${url}`); }
+      onChanged();
+    } catch (e: any) { setNote(String(e?.message || e)); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <li className={`plugin-row skill-row${skill.takenDown ? ' is-off' : ''}`}>
+      <div className="plugin-head">
+        <code className="plugin-id">{skill.name}</code>
+        {skill.mine
+          ? <span className={`plugin-kind skill-vis is-${skill.visibility}`}>{skill.visibility}</span>
+          : <span className="plugin-kind">by {skill.author}</span>}
+        {skill.installed && <span className="plugin-state is-on">installed</span>}
+        {skill.updateAvailable && <span className="plugin-state skill-update">update</span>}
+        <span className="plugin-count" title={`version ${skill.version}`}>v{short(skill.installedVersion || skill.version)}</span>
+      </div>
+      <div className="plugin-about">{skill.description}</div>
+      {skill.takenDown && <div className="plugin-when">A moderator took this skill down. Only you can see it.</div>}
+      <div className="skill-actions">
+        <button type="button" className="demoback" aria-expanded={open} onClick={onToggle}>
+          {open ? 'Close' : 'Read it'}
+        </button>
+        {!skill.installed && (
+          <button type="button" className="demoback" disabled={busy}
+                  onClick={() => act(() => installSkill(cfg, skill.id), `Installed ${skill.name}.`)}>Install</button>
+        )}
+        {skill.updateAvailable && (
+          <button type="button" className="demoback" disabled={busy}
+                  title={`Move from version ${short(skill.installedVersion)} to ${short(skill.version)}`}
+                  onClick={() => act(() => installSkill(cfg, skill.id), `${skill.name} updated.`)}>Update</button>
+        )}
+        {skill.installed && where === 'installed' && (
+          <button type="button" className="demoback" disabled={busy}
+                  onClick={() => act(() => uninstallSkill(cfg, skill.id), `Uninstalled ${skill.name}.`)}>Uninstall</button>
+        )}
+        {skill.mine && (
+          <>
+            <button type="button" className="demoback" disabled={busy} onClick={copyLink}>Copy link</button>
+            {skill.visibility === 'link' && (
+              <button type="button" className="demoback" disabled={busy}
+                      onClick={() => act(() => unshareSkill(cfg, skill.id), 'Link revoked.')}>Revoke link</button>
+            )}
+            <button type="button" className="demoback" disabled={busy || skill.takenDown}
+                    onClick={() => act(() => setSkillPublic(cfg, skill.id, skill.visibility !== 'public'),
+                                       skill.visibility === 'public' ? 'Unlisted.' : 'Listed in the market.')}>
+              {skill.visibility === 'public' ? 'Unlist' : 'List in market'}
+            </button>
+            <a className="demoback" href={skillExportUrl(cfg, skill.id)} download>Download</a>
+            <button type="button" className="demoback danger" disabled={busy}
+                    onClick={() => {
+                      if (window.confirm(`Delete ${skill.name}? Everyone who installed it loses it.`)) {
+                        act(() => deleteSkill(cfg, skill.id), `Deleted ${skill.name}.`);
+                      }
+                    }}>Delete</button>
+          </>
+        )}
+      </div>
+      {note && <div className="plugin-when skill-note" role="status">{note}</div>}
+      {open && (
+        <div className="skill-detail">
+          {!detail ? <p className="plugin-when">Loading…</p> : (
+            <>
+              <Issues issues={detail.issues || []} />
+              <div className="plugin-when">
+                {detail.files.length} file{detail.files.length === 1 ? '' : 's'}:{' '}
+                {detail.files.map((f) => f.path).join(', ')}
+                {detail.license ? ` · licence ${detail.license}` : ''}
+                {detail.compatibility ? ` · ${detail.compatibility}` : ''}
+              </div>
+              {/* The whole SKILL.md, because it is what the model will read once this is installed. */}
+              <pre className="skill-md">{detail.skillMd}</pre>
+            </>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function AddSkill({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [issues, setIssues] = useState<SkillIssue[]>([]);
+
+  if (!open) {
+    return <button type="button" className="demoback skill-add" onClick={() => setOpen(true)}>Add a skill</button>;
+  }
+  const submit = async () => {
+    setBusy(true); setError(''); setIssues([]);
+    try {
+      const made = await createSkill(cfg, file || text);
+      setOpen(false); setText(''); setFile(null);
+      onAdded(`Added ${made.name}. It is installed for you, and private until you share it.`);
+    } catch (e: any) {
+      setError(String(e?.message || e));
+      if (e instanceof SkillRefused) setIssues(e.issues);
+    } finally { setBusy(false); }
+  };
+  return (
+    <div className="skill-form">
+      <p className="plugin-when">
+        A skill is a folder with a <code>SKILL.md</code> (the Agent Skills format other agents
+        use). Upload the folder as a zip, or paste just its <code>SKILL.md</code>.
+      </p>
+      <label className="skill-file">
+        Zip file <input type="file" accept=".zip,application/zip"
+                        onChange={(e) => setFile(e.target.files?.[0] || null)} />
+      </label>
+      <textarea rows={8} placeholder={'---\nname: my-skill\ndescription: What it does and when to use it.\n---\n\nSteps…'}
+                value={text} disabled={!!file} onChange={(e) => setText(e.target.value)} />
+      {error && <p className="skill-error" role="alert">{error}</p>}
+      <Issues issues={issues} />
+      <div className="skill-actions">
+        <button type="button" className="demoback" disabled={busy || (!file && !text.trim())} onClick={submit}>
+          {busy ? 'Checking…' : 'Add'}
+        </button>
+        <button type="button" className="demoback" onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed }: Props) {
+  const [listing, setListing] = useState<SkillListing | null | undefined>(undefined);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  const [shared, setShared] = useState<SkillView | null>(null);
+
+  const refresh = useCallback((msg?: string) => {
+    if (msg !== undefined) setNote(msg);
+    if (!live) { setListing(null); return; }
+    listSkills(cfg).then(setListing);
+  }, [cfg, live]);
+
+  useEffect(() => { refresh(); }, [refresh, where]);
+
+  useEffect(() => {
+    if (!sharedToken || !live) return;
+    openSharedSkill(cfg, sharedToken)
+      .then((s) => { setShared(s); setOpenId(s.id); refresh(); })
+      .catch((e) => setNote(`That skill link did not open: ${e?.message || e}`))
+      .finally(() => onSharedTokenUsed?.());
+  }, [sharedToken, live, cfg, refresh, onSharedTokenUsed]);
+
+  if (!live) {
+    return <p className="pluginempty">Skills are kept on the agent; connect to a live agent to see them.</p>;
+  }
+  if (listing === undefined) return <p className="pluginempty">Loading skills…</p>;
+  if (listing === null) {
+    return (
+      <p className="pluginempty">The skill list could not be read from the agent.
+        <button type="button" className="demoback" onClick={() => refresh()}>Try again</button></p>
+    );
+  }
+  const row = (s: SkillView) => (
+    <SkillRow key={s.id} skill={s} cfg={cfg} where={where} onChanged={refresh}
+              open={openId === s.id} onToggle={() => setOpenId(openId === s.id ? null : s.id)} />
+  );
+  if (where === 'market') {
+    return (
+      <>
+        {note && <p className="plugin-when skill-note" role="status">{note}</p>}
+        {listing.market.length ? <ul className="plugin-rows">{listing.market.map(row)}</ul> : (
+          <div className="pluginempty">
+            <p><strong>No shared skills yet.</strong></p>
+            <p>Skills people list publicly appear here, to read in full and install. Installing one
+              adds it to your agent only, at the version you installed.</p>
+          </div>
+        )}
+        <p className="plugin-foot">Sharing plugins that add tools comes later; skills come first.</p>
+      </>
+    );
+  }
+  const linked = shared && !shared.mine && !shared.installed
+    && !listing.installed.some((s) => s.id === shared.id) ? shared : null;
+  return (
+    <>
+      {note && <p className="plugin-when skill-note" role="status">{note}</p>}
+      {linked && (
+        <>
+          <p className="plugintally">Shared with you by link</p>
+          <ul className="plugin-rows">{row(linked)}</ul>
+        </>
+      )}
+      <p className="plugintally">
+        {listing.mine.length} of yours · {listing.installed.length} installed from others
+      </p>
+      {listing.canCreate
+        ? <AddSkill cfg={cfg} onAdded={(m) => refresh(m)} />
+        : <p className="plugin-when">Sign in to keep your own skills.</p>}
+      {(listing.mine.length + listing.installed.length) > 0 && (
+        <ul className="plugin-rows">{[...listing.mine, ...listing.installed].map(row)}</ul>
+      )}
+    </>
+  );
+}

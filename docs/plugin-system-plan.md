@@ -527,6 +527,11 @@ decides what a turn binds, never a skill.
 
 ### Making, importing and sharing
 
+**Built so far** ([stage 115](agent-architecture-changes.md#stage-115)): the store, the checks,
+upload of a zip or pasted `SKILL.md`, private/link/public visibility, pinned installs, export,
+moderator takedown, and the Plugins tab's Skills sections (Installed, Market, share links). Not yet:
+the GitHub source, create mode, reports, a moderation UI.
+
 **Five ways to get a skill:**
 
 | Source | How | Verified by |

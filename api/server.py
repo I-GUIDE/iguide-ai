@@ -1943,6 +1943,13 @@ def agent_example_publish(example_id):
         return _example_error(exc)
 
 
+# Users' skills (architecture stage 115): the routes live in api/skill_routes.py, so the gateway
+# can move them whole; the caller is established as the examples routes establish it.
+from api.skill_routes import make_blueprint as _skills_blueprint  # noqa: E402
+
+app.register_blueprint(_skills_blueprint(_examples_caller))
+
+
 @app.route('/agent/plugins', methods=['GET'])
 def agent_plugins():
     """

@@ -53,13 +53,32 @@ def _code_exec_on(ctx) -> bool:
 # --- tools ----------------------------------------------------------------------------------
 
 def _skills(ctx):
-    from agent_runtime.skills import make_skill_tools
+    from agent_runtime.skills import default_skill_roots, make_skill_tools
 
     # The same workspace execute_code runs in (role "codeexec"), so a loaded skill's scripts are
     # in /work for the next run. Only while code execution is on: with it off there is no run to
     # carry them into.
     session = ctx.child_thread("codeexec") if (ctx.thread_id and _code_exec_on(ctx)) else None
-    return make_skill_tools(skill_roots=ctx.skill_roots, workspace_session=session)
+    return make_skill_tools(skill_roots=_skill_roots_for_turn(ctx), workspace_session=session)
+
+
+def _skill_roots_for_turn(ctx):
+    """The deployment's skill roots, after the skills the signed-in caller installed (stage 115).
+
+    Installed roots go FIRST because discovery lets a later root win a name: a skill shipped with
+    the deployment must never be shadowed by one a user installed. The store refuses those names
+    already; this holds even if a shipped skill takes a name after a user installed theirs. With
+    nobody signed in (dev, demo, the plugin list) there is nothing installed."""
+    from agent_runtime import identity, user_skills
+    from agent_runtime.skills import default_skill_roots
+
+    try:
+        installed = user_skills.installed_roots(identity.current_user())
+    except Exception:  # noqa: BLE001 - a broken store must not take the shipped skills down
+        installed = []
+    if not installed:
+        return ctx.skill_roots
+    return [*installed, *default_skill_roots(ctx.skill_roots)]
 
 
 def _request_capability(ctx):

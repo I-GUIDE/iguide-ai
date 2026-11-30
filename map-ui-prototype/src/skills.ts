@@ -1,0 +1,151 @@
+// Users' skills (architecture stage 115): the client for /agent/skills.
+//
+// A skill is a SKILL.md and its files in the Agent Skills format, stored per user on the agent
+// (agent_runtime/user_skills.py). The rules live there: who may see a skill, the checks, the
+// version an install is pinned to. This module only asks and reports what it was told.
+
+import { type AgentConfig, CREDENTIALS, absoluteUrl, authHeaders } from './agentClient';
+import { authErrorFrom, isAuthStatus, withTokenRetry } from './auth';
+
+export interface SkillIssue { level: 'error' | 'warning'; message: string }
+
+export interface SkillView {
+  id: string;
+  kind: 'skill';
+  name: string;
+  description: string;
+  /** A handle derived from the owner's id; the id itself never leaves the server. */
+  author: string;
+  /** The latest version: the first 16 hex digits of a hash over the skill's files. */
+  version: string;
+  mine: boolean;
+  visibility: 'private' | 'link' | 'public';
+  installed: boolean;
+  /** The version this user installed, which an edit does not move. */
+  installedVersion?: string | null;
+  updateAvailable: boolean;
+  files: { path: string; bytes: number }[];
+  bytes: number;
+  license?: string;
+  compatibility?: string;
+  issues: SkillIssue[];
+  /** Owner only. */
+  shareToken?: string | null;
+  takenDown?: boolean;
+  /** The SKILL.md text, on a single skill's view. */
+  skillMd?: string;
+}
+
+export interface SkillListing {
+  mine: SkillView[];
+  installed: SkillView[];
+  market: SkillView[];
+  canCreate: boolean;
+  limits?: Record<string, number>;
+}
+
+/** A refusal that carries the checks' reasons, so the panel can list them. */
+export class SkillRefused extends Error {
+  constructor(message: string, readonly issues: SkillIssue[] = []) { super(message); }
+}
+
+async function call(cfg: AgentConfig, path: string, init: RequestInit = {}, json = false): Promise<any> {
+  return withTokenRetry(async () => {
+    const r = await fetch(absoluteUrl(path, cfg), {
+      ...init, credentials: CREDENTIALS, headers: authHeaders(cfg, json),
+    });
+    // "Nobody to own this with" (a mode that identifies nobody) is not an expired session; only
+    // the session refusals go to the sign-in flow.
+    if (isAuthStatus(r.status)) {
+      const body = await r.clone().json().catch(() => null);
+      if (body?.reason !== 'skills_need_sign_in') throw await authErrorFrom(r);
+    }
+    const body = await r.json().catch(() => null);
+    if (!r.ok) throw new SkillRefused(body?.error || `HTTP ${r.status}`, body?.issues || []);
+    return body;
+  });
+}
+
+const enc = encodeURIComponent;
+
+/** Null when the server could not be asked, which must not read as "you have none". */
+export async function listSkills(cfg: AgentConfig): Promise<SkillListing | null> {
+  try {
+    const body = await call(cfg, '/agent/skills');
+    return Array.isArray(body?.mine) ? (body as SkillListing) : null;
+  } catch { return null; }
+}
+
+export async function getSkill(cfg: AgentConfig, id: string): Promise<SkillView> {
+  return call(cfg, `/agent/skills/${enc(id)}`);
+}
+
+/** A new skill from a zip of its directory, or from pasted SKILL.md text. */
+export async function createSkill(cfg: AgentConfig, source: File | string): Promise<SkillView> {
+  if (typeof source === 'string') {
+    return call(cfg, '/agent/skills', { method: 'POST', body: JSON.stringify({ skillMd: source }) }, true);
+  }
+  const fd = new FormData();
+  fd.append('file', source, source.name);
+  return call(cfg, '/agent/skills', { method: 'POST', body: fd });
+}
+
+export async function deleteSkill(cfg: AgentConfig, id: string): Promise<void> {
+  await call(cfg, `/agent/skills/${enc(id)}`, { method: 'DELETE' });
+}
+
+export async function installSkill(cfg: AgentConfig, id: string, version?: string): Promise<SkillView> {
+  return call(cfg, `/agent/skills/${enc(id)}/install`,
+              { method: 'POST', body: JSON.stringify(version ? { version } : {}) }, true);
+}
+
+export async function uninstallSkill(cfg: AgentConfig, id: string): Promise<void> {
+  await call(cfg, `/agent/skills/${enc(id)}/install`, { method: 'DELETE' });
+}
+
+export async function setSkillPublic(cfg: AgentConfig, id: string, on: boolean): Promise<SkillView> {
+  return call(cfg, `/agent/skills/${enc(id)}/publish`, { method: on ? 'POST' : 'DELETE' });
+}
+
+/** The share link's token, made on first use. */
+export async function shareSkill(cfg: AgentConfig, id: string): Promise<string> {
+  const body = await call(cfg, `/agent/skills/${enc(id)}/share`, { method: 'POST', body: '{}' }, true);
+  return String(body?.shareToken || '');
+}
+
+export async function unshareSkill(cfg: AgentConfig, id: string): Promise<void> {
+  await call(cfg, `/agent/skills/${enc(id)}/share`, { method: 'DELETE' });
+}
+
+export async function openSharedSkill(cfg: AgentConfig, token: string): Promise<SkillView> {
+  return call(cfg, '/agent/skills/open', { method: 'POST', body: JSON.stringify({ token }) }, true);
+}
+
+export function skillExportUrl(cfg: AgentConfig, id: string): string {
+  return absoluteUrl(`/agent/skills/${enc(id)}/export`, cfg);
+}
+
+/** The address a link reader opens: the page with the skill's share token. */
+export const SKILL_SHARE_PARAM = 'skill';
+
+export function skillShareUrl(token: string, href: string = location.href): string {
+  const u = new URL(href);
+  u.search = '';
+  u.hash = '';
+  u.searchParams.set(SKILL_SHARE_PARAM, token);
+  return u.toString();
+}
+
+export function skillTokenFrom(href: string = location.href): string | null {
+  try {
+    const t = new URL(href).searchParams.get(SKILL_SHARE_PARAM);
+    return t && /^[A-Za-z0-9_-]{8,64}$/.test(t) ? t : null;
+  } catch { return null; }
+}
+
+/** The address without the skill's share token, so a reload does not open the link again. */
+export function withoutSkillToken(href: string = location.href): string {
+  const u = new URL(href);
+  u.searchParams.delete(SKILL_SHARE_PARAM);
+  return u.toString();
+}

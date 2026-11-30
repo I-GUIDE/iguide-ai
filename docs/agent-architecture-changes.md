@@ -111,6 +111,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 112 | [On a chat-only turn the single loop is told there is no map](#stage-112) | 2026-11-30 | First run on the prototype server: three browser tests passed. A chat-only call through the single loop withheld the map tools and still said "shown on the map", because the loop's persona lacked the note the peers' answer writer gets. It has it now |
 | 113 | [Skills in the Agent Skills format load as written](#stage-113) | 2026-11-30 | Front matter is read as YAML, with the old parser as fallback; `allowed-tools` splits on spaces; `metadata`, `license` and `compatibility` are kept; binary files are marked; the catalog names the skills it cannot fit. Five spec-shaped skills that failed now load |
 | 114 | [A loaded skill's files are in the code sandbox](#stage-114) | 2026-11-30 | `load_skill` copies the skill's directory into the conversation's workspace at `skills/<name>/`, so its scripts run as files and its binary assets are readable. Measured in the real sandbox |
+| 115 | [Users keep, install and share skills](#stage-115) | 2026-11-30 | A per-user skill store with content-hash versions, the format's checks, private/link/public visibility, moderator takedown, and installs pinned to a version. Installed skills reach only their user's turns, after the shipped ones. Routes in a blueprint |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -13341,4 +13342,88 @@ folded description, a script and a 3-byte binary asset:
 
 `rag_pipeline/tests/test_skill_format.py` holds the copy rules, the cap, the reload, the result's
 note and the plugin's choice of workspace.
+
+## Stage 115 — Users keep, install and share skills {#stage-115}
+
+**Why.** Phase 2a of [plugin-system-plan.md](plugin-system-plan.md#skills): users bring, make and
+share skills, and listed is not installed. Until now every skill came from a server directory and
+reached every user's turn alike (`skills.default_skill_roots`). A request's `skill_roots` was
+honoured only in dev and local mode (stage 106).
+
+**Change.**
+- **`agent_runtime/user_skills.py`, the store.** It follows `user_examples.py`: a record per skill
+  under `<AGENT_FILE_STORAGE_ROOT>/skills/`, owner-scoped, with 404 for anything the caller may not
+  see.
+  - **Versions are content hashes.** The first 16 hex digits of a SHA-256 over every file's path
+    and content. Each version is kept as a skill directory, so an install names exactly the bytes
+    its user approved.
+  - **The host's checks** (`check`) apply the Agent Skills format's rules:
+    - the name: lowercase, single hyphens, at most 64 characters, and not the name of a skill the
+      deployment ships;
+    - the description: required, at most 1,024 characters;
+    - `compatibility` at most 500 characters, and `metadata` a flat map;
+    - this store's caps: 200 files, 10 MB, `SKILL.md` up to 256 KB.
+
+    They warn about tools in `allowed-tools` that the deployment does not have, read from the
+    plugin list. Errors refuse the skill with the reasons. Warnings are shown and do not block.
+  - **Zips are read defensively.** Hidden files, `__MACOSX`, absolute and `..` paths are dropped.
+    Sizes are checked from the directory before reading and again while reading. A single
+    top-level folder is removed.
+  - **Visibility** is the owner's: private, link, or public. Publishing re-runs the checks on the
+    stored files. A moderator (role 3 or lower, `AGENT_SKILLS_MODERATOR_ROLE`) takes a skill down
+    from everyone but its owner.
+  - **Installs** are per user and pinned to a version. Creating a skill installs it for its owner,
+    and the owner's own install follows their edits. Anyone else keeps the version they installed
+    until they install again. Two installed skills may not share a name.
+  - **`installed_roots(user)`** gives the version directories of the skills the user installed
+    and may still see, checked at the turn. Revoking a link, unlisting, deleting or a takedown
+    therefore removes the skill from every installer's next turn.
+  - **The owner's platform id is never sent to a client.** It is a CILogon URL that names a person.
+    The author is shown as a handle derived from its digest.
+- **`api/skill_routes.py`, a Flask blueprint** registered by `api/server.py` with one line. Its
+  routes: `GET/POST /agent/skills`, `POST /agent/skills/check`, `GET/PUT/DELETE /agent/skills/<id>`,
+  `…/files/<path>`, `…/export`, `…/install`, `…/share`, `POST /agent/skills/open`, `…/publish`,
+  `…/takedown`. The caller is established by the examples routes' `_examples_caller`, so the same
+  modes identify the same people. It is kept out of `server.py` so the gateway can move it whole,
+  and so the two tracks do not edit the same lines
+  ([plugin-system-plan.md](plugin-system-plan.md#two-tracks-at-once)).
+- **The `skills` plugin** (`plugins/builtin.py`, `_skill_roots_for_turn`) puts the signed-in
+  caller's installed roots before the deployment's. Discovery lets a later root win a name, so a
+  shipped skill is never shadowed by an installed one, even one that took the name first.
+
+**Tests.** `rag_pipeline/tests/test_user_skills.py` drives the routes with locally signed tokens,
+as `test_user_examples.py` does. It holds:
+- storing a zip or pasted text, with each check's refusal;
+- listed versus installed;
+- the version pin across an edit;
+- link revocation, unlisting, deletion and takedown reaching installers;
+- the 404s;
+- an export that imports back to the same version;
+- installed skills in the owner's turn only, and a shipped skill winning a name.
+
+**The map UI** (`map-ui-prototype/src/skills.ts`, `components/SkillsSection.tsx`).
+- **Plugins > Installed** has a Skills section above the built-in plugins: the user's own skills
+  and the ones they installed. "Add a skill" takes a zip of the folder or pasted `SKILL.md`, and a
+  refusal lists the checks' reasons.
+- **Each row** shows visibility, version and an update badge. Its actions are read it (the whole
+  `SKILL.md`, the warnings, the files), install, update, uninstall; and, for the owner, copy link,
+  revoke link, list in market or unlist, download, delete.
+- **Plugins > Market** lists others' public skills.
+- **A link** (`?skill=<token>`) opens the Plugins tab on the shared skill and removes the token
+  from the address.
+
+**Checked in the browser,** in token mode with locally signed cookies for three users, against a
+store in a scratch directory (there was no `.env`, so nothing shared was reachable):
+- Alice's skill named `Flood_Depth` was refused with the name rule, and the warning that
+  `Bash(git:*)` is not a tool here.
+- The corrected skill was added as private and installed. It was read in full, then listed.
+- Bob saw it in the Market as `by u-c5acb9`, read it, and installed it. Installed then showed
+  "0 of yours · 1 installed from others".
+- After Alice unlisted it, Carol opened its link. The Plugins tab opened on "Shared with you by
+  link" with the skill, and the address lost its token.
+- No page errors, and no sideways scroll in the sidebar. `npm run check:skills` holds the link
+  helpers.
+
+**Not done.** Fetching a skill from a GitHub directory is the next source. Reports and moderation
+queues are not built. A takedown is a moderator's direct action, with no UI yet.
 
