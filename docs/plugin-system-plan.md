@@ -1,7 +1,7 @@
 # Plugins, create mode and admin mode: a plan
 
-**Status:** Phase 0 and Phase 1 are built (stages 106 to 112). Phases 2 and 3, skills and frontend
-contributions are proposed (2026-11-30). This plans three features in dependency order:
+**Status:** Phase 0 and Phase 1 are built (stages 106 to 112). Phases 2 and 3, skills, frontend
+contributions and the per-user compute environment are proposed (2026-11-30). This plans three features in dependency order:
 
 1. **Plugins.** The agent's toolsets, prompt clauses and checks become declared units a deployment
    can switch on and off.
@@ -592,6 +592,98 @@ private or link-shared until it does. No plugin restyles the app as a whole.
 - a custom view cannot read the page's cookies or storage, and the host drops a message outside
   its declared capabilities.
 
+## Per-user compute environment
+
+**Each user's code sandbox gets an environment like a Claude Code cloud environment** (proposed
+2026-11-30). That means a saved setup with a network level, allowed hosts, packages and keys,
+enforced by a proxy outside the container. Today `agent_runtime/code_execution.py` runs code with
+`--network none` and gives only the install phase network, for `pip`. It keeps a workspace and a
+package cache per conversation, deleted after 72 hours idle, and nothing per user. Sandboxed
+plugins and skill scripts (Phase 2) run in this sandbox, so they need it first.
+
+**What exists elsewhere** (read 2026-11-30):
+- **Claude.ai** offers four egress levels. They are off, package managers only, package managers
+  plus listed domains, and all domains. An organization's owner sets it for the organization, and
+  an individual user for themselves.
+- **Claude Code cloud environments** offer None, Limited (an allowlist, the default) and Full.
+  Keys are added by a proxy outside the VM, so the key stays out of the VM.
+- **Codex cloud** gives a setup phase internet and the agent phase none by default. When internet
+  is on, it can be limited to GET, HEAD and OPTIONS. Secrets are removed before the agent phase.
+
+**How each part maps:**
+
+| Claude Code cloud environment | Here |
+|---|---|
+| A saved environment | A record per user in the store, owner-scoped as `user_examples.py` is. It holds a network level, added domains, extra packages or a setup script, keys, and a memory size |
+| None, Limited, Full | Off; package managers only; **public geodata** (the default); public geodata plus the user's domains; all domains |
+| An egress proxy outside the VM | A proxy container. The run container joins an internal Docker network whose only exit is the proxy |
+| Network secrets added by the proxy | The user's keys (Census, Planetary Computer, …), stored server-side and added per host by the proxy. They are never in the container |
+| A setup script, its result cached | Runs in the install phase with package-manager network. Its result is kept as the user's package cache and rebuilt when the script's hash changes |
+| The VM reclaimed when idle | `/work` stays per conversation with its 72-hour expiry. The user's package cache outlives it |
+| The agent asks to allow a host, and the person approves on a card | The model asks with an approval ([Asking the user](#asking-the-user)), and an approved host joins that user's list. The agent never adds a host itself |
+| Organization owner sets the ceiling | The deployment sets the highest level, a blocklist and resource limits, and each user chooses within them |
+
+**The proxy** is the first thing to build, because everything else depends on it.
+- **It checks every address a host resolves to.** Each must be public, as
+  `public_data_tools.fetch` already requires (`ipaddress.is_global`). This blocks localhost, the
+  host's Docker gateway, the services beside the agent, the LAN and the cloud metadata address.
+  The VM's own services listen on loopback, but a container on Docker's default bridge can still
+  reach the host's gateway address. That is why `AGENT_CODE_EXEC_NETWORK` is refused outside dev
+  and local mode today.
+- **It answers a refused host with a message the model can act on.** The message names the host
+  and the setting that would allow it, in line with "errors name the alternatives".
+- **It logs every request with the turn's id.** Stage 49 measured that code with network named
+  the data it fetched in its Sources line 0 of 6 times, against 5 of 6 for the tool bridge. The
+  log closes that gap.
+- **It caps size, rate and requests per run,** as the tool bridge does: 30 calls, 15 fetches and
+  500 MB per run.
+- **Two steps, because HTTPS hides everything but the host name:**
+  1. Allow by host only, read from the TLS handshake, without decrypting. This is enough for the
+     levels and the log.
+  2. Decrypt in the proxy, with a certificate authority the sandbox image trusts, to add keys to
+     requests and to offer a GET-only option. This session's own proxy works this way. The cost
+     is a CA to guard, and a proxy that can read the traffic.
+
+**The default is public geodata, not all domains.** Code with network sits in one container with
+the user's uploads, untrusted text (pages, files, knowledge-base blocks the model read) and a way
+out: the lethal trifecta of Stage 49. A narrow list keeps "a way out" to hosts that publish data.
+The list is `tool_bridge.bridge_hosts()`, the hosts the Stage 49 questions needed, plus the
+package registries. All domains is offered only where the deployment allows it, with a warning on
+the setting.
+
+**The tool bridge stays on.** It needs no network interface, and it keeps where the data came
+from. Network access is for code that needs a page or a tile it could not have asked for
+beforehand.
+
+**Plugins and skills use the user's environment and never widen it.**
+- A sandboxed plugin's or a skill's packages install in that user's install phase.
+- A manifest may declare the hosts it needs. The install card shows them, and they are allowed
+  only within the user's level, never added by installing.
+- A host a plugin needs beyond the level is an approval the user grants, like any other added
+  host.
+
+**Isolation is weaker than a VM's.** Claude Code gives each session its own VM. Here the
+containers share the VM that runs the agent and holds its secrets, so a container escape reaches
+both. Once the run phase has network, the run container should use a stronger runtime. gVisor
+(`--runtime runsc`) is the candidate; its cost on the image's geospatial libraries is not measured.
+
+**Order:**
+1. The proxy, host allowlist only, and the run phase on the internal network. Admin-set levels.
+2. The per-user record, its settings panel, and the approval for a new host.
+3. The per-user setup script and package cache.
+4. Decryption in the proxy, for keys and GET-only.
+5. gVisor for networked runs.
+
+**Done when:**
+- a run container cannot reach the metadata address, the Docker gateway, `agent-api`, or a LAN
+  address, at any level;
+- an allowed host works, and a refused one returns a message naming the setting;
+- every URL a run fetched appears in the turn's record, and the Sources line names it;
+- a user's key never appears in the container (environment, files, `/proc`), and requests to its
+  host carry it;
+- one user's environment changes nothing in another user's runs;
+- a plugin declaring a host outside its user's level gets no access to it until the user approves.
+
 ## Phase 3: admin mode
 
 **Who and where.** Role 2 or lower (`_require_admin` in `api/server.py`), token mode only, plus
@@ -656,6 +748,7 @@ the core come second, after the first step has run for a while.
 |---|---|
 | Does a public listing wait for a moderator? | No. It goes live once the host's checks pass, because nothing is active for anyone until they install it. Moderators take down and verify afterwards. This differs from examples, which an admin publishes. |
 | Are skills a separate item from plugins, shipped first in Phase 2? | Yes. A skill runs no code on the host, the format is shared with other agents, and the fixes to read it are small. See [Skills](#skills). |
+| What is the default network level for a user's code? | Public geodata (the Stage 49 host list plus package registries). All domains only where the deployment allows it. See [Per-user compute environment](#per-user-compute-environment). |
 | Which frontend levels are in Phase 2? | Declared panels and host actions. Custom views wait for gallery review. See [Frontend contributions](#frontend-contributions). |
 | Which questions may the agent ask, and when must it ask? | One question per turn at most, chosen by the model; approvals are declared by tools and enforced by the host. See [Asking the user](#asking-the-user). |
 
