@@ -906,6 +906,59 @@ extraction, plus the proxies and the sandbox manager that an agent per user adds
 | **Plugin and skill store** | Manifests, content hashes, installs per user, the gallery, takedowns. Hands each sandbox the set its user installed | [the gallery](#the-plugin-gallery), `user_examples.py` |
 | **Audit and operations** | Per-user quotas, an audit log of approvals and installs, health, the watchdog | `deploy/agent-watchdog.sh` |
 
+### Where the gateway runs
+
+**It takes agent-api's place behind nginx, on the same VM, as one more compose service.** nginx
+keeps TLS and the static frontend. Its `/agent/*` upstream points at the gateway instead of
+agent-api. The agent moves behind the gateway, on an internal network with no route out except
+through the gateway's proxies.
+
+Today:
+
+```
+browser ─► nginx (TLS) ─► agent-api ─┬─► model providers, OpenSearch, platform backend
+                          holds every │   rs-embed (a service on the host), TIGERweb, OSM …
+                          secret and  ├─► embedding-server, mcp-server, agent-db
+                          the Docker  └─► Docker socket ─► one container per code run
+                          socket
+```
+
+Stage 1 (the gateway, one shared agent):
+
+```
+browser ─► nginx (TLS) ─► gateway ───────────────────────► model providers, OpenSearch,
+                          holds the secrets,               platform backend, rs-embed …
+                          the Docker socket,      ┌──────► one container per code run
+                          the records              │
+                             ▲      │ internal network only
+                             │      ▼
+                          agent (the loop, the tools; no secret, no socket, no route out
+                                 except through the gateway)
+```
+
+Stage 2 (an agent per user): the same gateway, with its sandbox manager starting one agent
+sandbox per active user on that internal network. The pool can move to another host when one VM
+is not enough. The gateway stays one per deployment.
+
+**In the repository** the gateway is a new top-level package, `gateway/`, built mostly from
+`api/server.py`, `identity.py`, `deployment_mode.py`, `client_profile.py`, `session_memory`,
+`file_store` and `code_execution.py`. It stays in Python, so that code is moved, not rewritten.
+The egress proxy is an off-the-shelf proxy that the gateway configures and reads logs from, not
+code of ours, because a forward proxy is easy to get subtly wrong. The model proxy is ours,
+because it needs this repository's model rules (`lumen_offered`, the demo pin,
+`reasoning_effort`). LiteLLM's proxy, which already sits in front of AnvilGPT, has per-key
+budgets and could take that role instead; weigh it before writing ours.
+
+**What changes on the VM in stage 1:**
+- a new `gateway` service in `docker-compose.yml`, published on `127.0.0.1` like every other
+  port of the stack;
+- nginx's upstream for `/agent/*` moves from agent-api to the gateway;
+- the secrets move from agent-api's environment to the gateway's, and the Docker socket mount
+  moves with them;
+- agent-api joins an internal network with no default route.
+
+The host-specific detail (addresses, unit names) stays out of this file, as AGENTS.md asks.
+
 **What the gateway must not contain:**
 - **The loop.** Routing, tool selection, prompt building and the model's turn stay in the agent.
   If the gateway decides which tool to call, the agent has been cut in half, not separated
