@@ -95,7 +95,7 @@ not wait on the decision to adopt the single loop.
 `ctx` is one `TurnContext`: thread id and its child ids, attached file ids, whether uploads are
 tabular-only, chat-only, flags, the caller's role, and which loop is asking.
 
-**Hooks, version 1.** Only the four that have a consumer today:
+**Hooks, version 1.** Only those with a consumer:
 
 | Hook | Returns | Rule |
 |---|---|---|
@@ -104,8 +104,9 @@ tabular-only, chat-only, flags, the caller's role, and which loop is asking.
 | `turn_end_check(turn, ctx)` | an observation, or nothing | at most one retry per check per run, counted by the host |
 | `ledger_facts(call, result)` | curated facts | read by `_ledger_rows` |
 
-`before_tool` (deny only) and `after_tool` are named for later and not built until something needs
-them.
+`before_tool` (allow, deny or ask) joins version 1 for approvals: see
+[Asking the user](#asking-the-user). `after_tool` is named for later and not built until something
+needs it.
 
 **The result contract.** A tool's result follows the conventions `turn_log.parse_result` and the
 ledger already read: `ok` or `error`, `file_id`, `map_layer`, `provenance`, `outputs`. A
@@ -133,6 +134,60 @@ at deploy. There is no hot reload: a recreate already cuts off live turns.
 
 **Done when:** the equality test passes on the full matrix, the unit suite is at baseline, and the
 six harness examples × 3 trials score the same with model calls and cached share within noise.
+
+## Asking the user
+
+Create mode needs an approval card, the gallery needs an install card, and admin mode needs a
+go-ahead before a pull request opens. So a way to stop and ask the user is a prerequisite of
+Phases 2 and 3, and it is built in Phase 1.
+
+**What exists today.**
+- **A clarification gate** (`agent_runtime/clarify_policy.py`, `AGENT_CLARIFY_POLICY=ask`, off by
+  default). One model call before any work returns one question, which becomes the turn's
+  answer. Measured once on 14 tasks (Lumen deepseek-v4-flash): 9 correct with the gate against
+  5 without, no needless question on the 4 fully specified tasks, 1.57 turns against 1.0, and
+  155 s against 91 s. The gate's decision varied between runs.
+- **Stop** (`POST /agent/chat/cancel`), and a model review that can interrupt a code run
+  (Stage 78). Neither asks the user anything.
+- **Not there:** the gate lives in the supervisor graph, so the single loop has no way to ask. A
+  question is prose, with no choices to click. Nothing can pause a turn for an approval.
+
+**What to build.** Two different things, because one is the model's judgement and the other must
+not be.
+
+| | A question | An approval |
+|---|---|---|
+| Who decides to ask | the model, when it meets a real ambiguity | the host, from a rule the tool's manifest declares |
+| Example | `admin_boundary` finds 16 places named Springfield | `embed_zones` plans 1,140 imagery requests; a plugin is about to be saved or installed |
+| Mechanism | an `ask_user` tool: a question and up to four options | the `before_tool` hook answering allow, deny or ask |
+| If no one can answer | the model states its assumption (the `assume` rule) | denied |
+
+- **Asking ends the turn; the reply resumes it.** The loop stops at the pending call and the
+  stream closes. The user's reply arrives as a normal next turn and becomes that call's result.
+  The own loop already keeps each thread's history and already repairs a tool call left
+  unanswered when a turn stops (`fill_unanswered_tool_calls`, Stage 102); here the repair text is
+  the user's answer. No request is held open, so a container recreate loses nothing.
+- **The question travels as a new `question` event,** additive as `map_layer` was. The map UI
+  draws the options as buttons. A client that ignores unknown events still gets the question as
+  the turn's text.
+- **A chat-only client cannot click,** so it gets the question as prose and answers in prose. An
+  approval it cannot give is a denial.
+- **Asking mid-work beats the gate.** The model asks at the moment a tool shows the ambiguity,
+  with that tool's candidates as the options. The gate has to guess from the request alone, and
+  its answer varied between runs.
+- **Limits the host enforces:** one question per turn, and never the same question twice in a
+  conversation (the gate already records its questions in the ledger).
+- **`before_tool` moves into hook version 1** for this. Its answers are allow, deny or ask; any
+  deny wins over ask, and ask wins over allow.
+- **The known trap.** In the gate's measurement a user who replied "use your best judgment" to a
+  question about a missing DEM got a substituted DEM and its slope. A reply that supplies nothing
+  must lead to a refusal, the same habit Stage 105 found the single loops lacking.
+
+**Done when:**
+- the gate's 14 tasks × 3 trials, run through the single loop with `ask_user`, score at least what
+  the gate scored, with no question on the fully specified tasks;
+- a tool whose manifest demands approval does not run without it, whatever the model does;
+- a turn stopped at a question resumes after a server restart.
 
 ## Phase 2: create mode
 
@@ -222,6 +277,33 @@ whenever the model picks it. So the gallery separates two things an example trea
   writing a duplicate.
 - **An example can name the plugins it needs.** Running it offers to install them.
 
+**A GitHub repository holds the public gallery** (decided 2026-11-30). Private and link-shared
+plugins stay in the server's store. A public plugin lives in a separate public repository, one
+directory per plugin (`author/name/`: manifest, code, tests, `SKILL.md`).
+
+| Gallery action | In the repository |
+|---|---|
+| Share publicly | the server opens a pull request as a bot, crediting the author |
+| The host's checks | the repository's CI: manifest validation, and the plugin's tests in the sandbox image |
+| Listing | the gallery page reads the default branch |
+| A version | a commit; an install pins the commit hash |
+| An update | a new pull request; installers see its diff |
+| A report | an issue |
+| A takedown | a revert, which the server applies to every installer |
+| The verified badge | a moderator's review on the pull request |
+
+- **Users need no GitHub account.** The server acts for them through a GitHub App scoped to that
+  one repository. That App's key is a new credential on the server.
+- **The checks run from the default branch's copy of the workflow,** not the pull request's, so a
+  submission cannot edit the check that judges it.
+- **Import works the other way too.** A user gives the URL of a repository holding a plugin in
+  this format. The agent process fetches it at one commit (never the sandbox), runs the same
+  validation and tests, and shows the same install card. The install is pinned to that commit.
+- **The same route serves admin mode.** A plugin an admin's agent writes in Phase 3 is a pull
+  request to this repository, under the same checks.
+- **Costs:** publishing waits when GitHub is down; an author's display name becomes public and
+  needs their consent; each plugin needs a licence, chosen at sharing time.
+
 **The risk that remains.** A sandboxed tool cannot reach the network, so its code cannot send data
 anywhere. Its description is the weak point: text that steers the model could make it misuse a
 tool that CAN reach the network (`web_fetch`, `fetch_public_data`). The install card, the hash
@@ -278,21 +360,24 @@ the core come second, after the first step has run for a while.
 - **Third-party in-process plugins, and a marketplace.** There is no isolation to offer them.
 - **Hot reload in production.**
 - **The agent merging or deploying its own change.**
-- **Argument rewriting in `before_tool`.** Deny-only is enough until a real need shows.
+- **Argument rewriting in `before_tool`.** Allow, deny and ask are enough until a real need shows.
+- **Holding a request open while the user decides.** A question ends the turn.
 
 ## Decisions
 
-**Made** (2026-11-30): everyone who may chat can use create mode, and users share plugins publicly
-in a gallery.
+**Made** (2026-11-30):
+- Everyone who may chat can use create mode.
+- Users share plugins publicly in a gallery, backed by a GitHub repository.
+- The registry serves the current peers and the single loop.
+- Admin mode starts with plugin-only pull requests.
+- Hook dispatch starts on `pluggy`.
 
 **Open:**
 
 | Decision | Recommended |
 |---|---|
-| Does the registry serve the current peers too, or only the single loop? | Both. It is the same wiring, and it removes the hand-kept mirror in `dsh_proof/`. |
-| Does a public listing wait for a moderator? | No. It goes live once the host's checks pass, because nothing is active for anyone until they install it. Moderators take down and verify afterwards. This differs from examples, which an admin publishes. |
-| Does admin mode start with plugin-only pull requests? | Yes. |
-| Hook dispatch: adopt `pluggy`, or a small registry of our own under its rules? | Our own. Four hooks do not justify a new line in the dependency lock. |
+| Does a public listing wait for a moderator? | No. The gallery repository merges it when its checks pass, because nothing is active for anyone until they install it. A moderator's review grants the verified badge. |
+| Which questions may the agent ask, and when must it ask? | One question per turn at most, chosen by the model; approvals are declared by tools and enforced by the host. See [Asking the user](#asking-the-user). |
 
 ## How hook dispatch works
 
@@ -306,7 +391,7 @@ calls them in a fixed order, and combines what they return. It settles three thi
 | `prompt_sections(ctx)` | `order`, then id | all joined | as above |
 | `turn_end_check(turn, ctx)` | `order`, then id | the first observation wins and costs one retry; each check fires once per run | logged, and counted as no observation |
 | `ledger_facts(call, result)` | the plugin that owns the tool | one answer | logged, and the row keeps its uncurated facts |
-| `before_tool` (later) | `order`, then id | any deny wins | counted as a deny |
+| `before_tool` | `order`, then id | deny beats ask, ask beats allow | counted as a deny |
 
 The last column follows one rule: a hook that guards quality fails open, so a broken check cannot
 take an answer down with it; a hook that guards permission fails closed.
@@ -316,15 +401,20 @@ Signatures are checked when a plugin registers, not when the hook first fires. A
 A plugin may take FEWER arguments than the host offers, so the host can add one later without
 breaking existing plugins (pluggy's rule).
 
-**pluggy or our own.** `pluggy` is the library pytest's plugins run on, and it does all of this.
-Two things weigh against it here:
-- it is a new package in the image, and a package added to `requirements.txt` floats until the
-  dependency lock is retaken after a deploy;
-- its order is last-registered-first with `tryfirst`/`trylast` nudges, where this plan wants an
-  explicit number per plugin.
+**pluggy first** (decided 2026-11-30). `pluggy` is the library pytest's plugins run on, and it
+does all of the above: host-owned hook specifications, signature checks at registration, and
+`firstresult` for a hook where the first answer wins.
 
-Our own dispatcher is about 150 lines. The cost is that we write and test the registration-time
-signature check ourselves.
+- **It is not a new dependency.** `constraints.txt` already pins `pluggy==1.6.0`, because
+  `requirements.txt` lists pytest. An earlier draft of this plan called it a new package in the
+  image. That was wrong.
+- **One mismatch to handle.** Its order is last-registered-first, with `tryfirst` and `trylast`
+  as the only nudges. This plan wants an explicit number per plugin. The registry therefore
+  registers plugins in descending `order`, so pluggy's call order equals the declared order, and a
+  test pins that.
+- **When to drop it.** If that ordering shim, or the per-hook failure rule in the table above,
+  needs more code around pluggy than a dispatcher of our own would take (about 150 lines), we
+  write our own under the same rules.
 
 ## Sources
 
