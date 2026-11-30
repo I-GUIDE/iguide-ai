@@ -161,6 +161,11 @@ if deployment_mode.boot_warning():
 from agent_runtime import plugins as _plugins  # noqa: E402
 
 logger.info("Plugins loaded: %s", ", ".join(p.id for p in _plugins.registry().plugins()))
+# A rules file the deployment names must be valid: rules meant to apply must not silently apply
+# nothing (agent_runtime/rules.py, stage 119). A bad file stops the boot, as a bad manifest does.
+from agent_runtime import rules as _rules  # noqa: E402
+
+logger.info("Rules from %s: %d", _rules.FILE_ENV, len(_rules.deployment_rules()))
 # Local mode names every endpoint it can still reach, local or REMOTE. The writes this mode
 # exists to prevent were silent: nothing said "this laptop is about to write to production".
 for _line in deployment_mode.local_mode_report():
@@ -1948,6 +1953,10 @@ def agent_example_publish(example_id):
 from api.skill_routes import make_blueprint as _skills_blueprint  # noqa: E402
 
 app.register_blueprint(_skills_blueprint(_examples_caller))
+# A user's own rules (stage 119), the same way.
+from api.rules_routes import make_blueprint as _rules_blueprint  # noqa: E402
+
+app.register_blueprint(_rules_blueprint(_examples_caller))
 
 
 @app.route('/agent/plugins', methods=['GET'])

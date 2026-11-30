@@ -285,6 +285,20 @@ def _ask_user_on(ctx) -> bool:
     return ask_user.enabled()
 
 
+def _rules_before_tool(call, ctx):
+    from agent_runtime import rules
+    from agent_runtime.plugins.host import Decision
+
+    found = rules.tool_verdict(call.get("name"), call.get("args"), rules.rules_for_turn())
+    return Decision(found["verdict"], found["reason"]) if found else None
+
+
+def _rules_answer_check(turn):
+    from agent_runtime import rules
+
+    return rules.answer_observation(turn, rules.rules_for_turn())
+
+
 def _stand_in_check(turn):
     from agent_runtime import single_loop
 
@@ -464,6 +478,13 @@ def builtin_plugins() -> List[Plugin]:
                enabled_by="AGENT_ASK_USER=1"),
         # A check, not a toolset: the first implementation of the `turn_end_check` hook. It
         # speaks only where the loop writes the final answer (agent_runtime/single_loop.py).
+        # Rules written as data (stage 119): the deployment's file and each signed-in user's own.
+        # A rule only restricts, so neither source can loosen the other.
+        Plugin(id="rules", peers=BOTH, order=910, before_tool=_rules_before_tool,
+               turn_end_check=_rules_answer_check,
+               about="rules written as data: ask before or refuse a tool call whose arguments "
+                     "match, or check that the answer mentions something after a tool ran",
+               enabled_by="AGENT_RULES_FILE, and each signed-in user's own rules (Plugins tab)"),
         Plugin(id="stand_in_answer", peers=BOTH, order=900, turn_end_check=_stand_in_check,
                about="a check on the finished answer: when it says the request cannot be met "
                      "and still gives a figure for a different question, the model gets one "

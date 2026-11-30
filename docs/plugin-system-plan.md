@@ -928,7 +928,9 @@ it serves one person, who is the only one at risk.
 | 3. Trusted local plugins | Anything, the loop included, as in dsh | The agent's process, from a directory the operator names, **in local mode only** (refused elsewhere, as `AGENT_CODE_EXEC_NETWORK` is) | The machine's owner, for themselves |
 | 4. Changes to the core | New hook points, another loop, changes to the checks | This repository, after review | An admin-mode pull request ([Phase 3](#phase-3-admin-mode)), or a person |
 
-- **Route 1 rests on hosts that exist:** approvals (stage 108), `turn_end_check`, the manifest.
+- **Route 1 is built** ([stage 119](agent-architecture-changes.md#stage-119)): tool rules and answer
+  rules from the deployment's file and each user's own list, applied through approvals (stage 108)
+  and `turn_end_check`.
 - **Route 2 costs a container start per call,** from hundreds of milliseconds to seconds. A warm
   hook container per user per turn keeps it down.
 - **Route 3 is small** and could be built at any time.

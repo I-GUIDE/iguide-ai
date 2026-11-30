@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { AgentConfig, PluginList, PluginRow } from '../agentClient';
 import { drawable } from '../panels';
 import { DeclaredPanel } from './DeclaredPanel';
+import { RulesSection } from './RulesSection';
 import { SkillsSection } from './SkillsSection';
 
 // The Plugins tab: what this agent has installed, and what people have shared.
@@ -122,6 +123,8 @@ export function PluginPanel(p: Props) {
             <h3 className="plugin-section">Skills</h3>
             <SkillsSection cfg={p.cfg} live={p.live} where="installed"
                            sharedToken={p.skillToken} onSharedTokenUsed={p.onSkillTokenUsed} />
+            <h3 className="plugin-section">Rules</h3>
+            <RulesSection cfg={p.cfg} live={p.live} />
             <h3 className="plugin-section">Built-in plugins</h3>
             <Installed list={p.list} loading={p.loading} openPanelId={p.openPanelId}
                        onTogglePanel={p.onTogglePanel} onPrompt={p.onPrompt} onRefresh={p.onRefresh} />

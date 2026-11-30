@@ -420,6 +420,11 @@ ships, named, or elements the UI draws (text, input, choice, a button that stage
 validated at boot and served in `GET /agent/plugins`. Do not add a plugin id to frontend code to give
 it a panel; declare the panel.
 
+**Rules are data the `rules` plugin applies** (`agent_runtime/rules.py`, stage 119): ask before or
+refuse a tool call whose arguments match, or check that the answer mentions something. They come
+from `AGENT_RULES_FILE` (validated at boot; a bad file stops it) and each signed-in user's own list
+(`/agent/rules`). A rule never allows, so no source can loosen another.
+
 **Asking the user is one mechanism with two entrances** (`agent_runtime/ask_user.py`, stage 108).
 The model may call `ask_user` (off unless `AGENT_ASK_USER=1`), and a plugin's `before_tool` hook
 may answer *ask* for a call, which the host then will not run until the user approves exactly

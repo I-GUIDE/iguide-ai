@@ -115,6 +115,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 116 | [A skill can be fetched from a GitHub repository](#stage-116) | 2026-11-30 | Preview and import a skill from a public repository, pinned to a commit; newer commits are offered, never applied; an unlicensed repository's skill is private only. Measured live against this repository |
 | 117 | [The agent can change the layers already on the map](#stage-117) | 2026-11-30 | Requests carry the map's layers (no geometry); a `map_action` tool shows, hides, removes, renames, reorders and zooms them, sent as a `map_action` event. The map UI's layer changes go through one function. Measured live |
 | 118 | [A plugin declares its panel in its manifest](#stage-118) | 2026-11-30 | `Plugin.panel`, validated at boot: a widget the page ships (rs-embed) or elements the page draws (terrain: fields and prompt buttons). The Plugins tab opens any declared panel; the frontend keeps no plugin ids |
+| 119 | [Rules written as data, applied by the host](#stage-119) | 2026-11-30 | Tool rules (ask/deny on matching arguments) and answer rules (must mention), from `AGENT_RULES_FILE` and each user's own list; a rule never allows. A Rules section in the Plugins tab. First live approval from a plugin |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 
@@ -13802,4 +13803,61 @@ to its id by a table in `PluginPanel.tsx`.
 - A map-action button.
 - Panels for users' own plugins. They arrive with Phase 2b's sandboxed plugins, and the declaration
   format is the same.
+
+## Stage 119 — Rules written as data, applied by the host {#stage-119}
+
+**Why.** Route 1 of [plugin-system-plan.md](plugin-system-plan.md#four-ways-a-plugin-can-take-part-in-the-loop):
+much of what "a plugin that changes the loop" means, such as "ask me before any run over 500 tiles"
+or "the answer must name the date range", needs no plugin code at all, only rules the host applies.
+The hooks to apply them existed since stages 108 and 109 (`before_tool`, `turn_end_check`), and no
+built-in plugin used approvals yet.
+
+**Change.**
+- **`agent_runtime/rules.py`.** Two kinds of rule, both of which only restrict. `then` is `ask` or
+  `deny`, and anything else is refused, so no rule can widen what the agent may do.
+  - **A tool rule** names tools and conditions on their arguments: `eq`, `ne`, `gt`, `gte`, `lt`,
+    `lte`, `in`, `not_in`, `contains`, `missing`, `present`, `host_in`, `host_not_in`, `matches`,
+    with dotted paths for nested arguments. A condition on an absent argument is false, except
+    `missing`. The most restrictive matching rule wins.
+  - **An answer rule** names patterns the answer must mention, optionally only after named tools
+    ran.
+  - **Validation names the problem:** an unknown operator, a number compared with a string, an
+    invalid pattern, a repeated id.
+- **Two sources.**
+  - **The deployment's file,** `AGENT_RULES_FILE`. It is validated when the server boots (logged as
+    "Rules from AGENT_RULES_FILE: n"), and a missing or invalid file stops the boot: rules a
+    deployment meant to apply must not silently apply nothing.
+  - **Each signed-in user's own rules,** stored under the file store and served by
+    `GET/PUT /agent/rules` (`api/rules_routes.py`, a blueprint). A refused save keeps the rules
+    that were there.
+- **The `rules` plugin** (`plugins/builtin.py`) applies them: its `before_tool` returns the host's
+  ask or deny, and its `turn_end_check` returns an answer rule's message for one retry. Because
+  every rule only restricts, a user's rules cannot loosen the deployment's or anyone else's.
+- **The map UI** (`rules.ts`, `components/RulesSection.tsx`). Plugins > Installed gains a Rules
+  section:
+  - the deployment's rules, read-only;
+  - the user's own, each described in words, with Remove;
+  - "Add a rule", for either kind, which shows the rule in words before saving;
+  - "Edit as JSON" for anything the form does not cover.
+
+**Measured live,** in local mode on Lumen deepseek-v4-flash, with the single loop, and a deployment
+rule that asks before `admin_boundary` with `subdivide: tracts`:
+- the Rules section listed it as "Ask before admin_boundary when subdivide is "tracts"";
+- "Show the census tracts of Champaign County, Illinois on the map" ended in 10 s on an approval
+  card. The card showed the rule's reason and the exact call (`admin_boundary(area: "Champaign
+  County", …, subdivide: "tracts", …)`), with Approve and Decline;
+- clicking Approve ran the call, and 48 tracts were on the map in 26 s;
+- this was the first live use of a plugin's approval since stage 108 built the mechanism.
+
+**Checked in the browser,** in token mode with a local cookie:
+- the form added "Ask before embed_zones when max_tiles is not given";
+- a JSON edit with `"then": "allow"` was refused with "a rule never allows";
+- no page errors.
+
+`rag_pipeline/tests/test_rules.py` (15 tests) covers validation, conditions including a missing
+argument and a URL's host, precedence, answer rules, the deployment file, the routes' ownership,
+and the plugin's verdicts.
+
+**Not done.** A rule shared through the gallery. Answer rules speak only where the loop writes the
+answer (the single loop and the own code loop), as `turn_end_check` does.
 
