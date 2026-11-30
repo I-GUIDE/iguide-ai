@@ -151,7 +151,7 @@ def wants_chat_only(body: Optional[Mapping] = None, *, presented_key: str = "",
 
 
 # What the answer writer is told on a chat-only turn. A capability statement, not a mandate
-# (AGENTS.md, "Capability statements, not mandates"); `correct_map_claims` checks the result.
+# (AGENTS.md, "Capability statements, not mandates"); `supervisor.graph._correct_artifact_claims` checks the result.
 CHAT_ONLY_NOTE = (
     "This reply is shown in a text-only chat: there is no map beside it, and no layer is drawn "
     "anywhere the user can see. Results reach the user as the answer text, the cited sources and "

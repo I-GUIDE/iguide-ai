@@ -13254,7 +13254,7 @@ found one gap outside the browser.
 
 The peers' answer to the fourth request (46 s) never mentions a map, because their answer writer
 is given `CHAT_ONLY_NOTE` (stage 63). The single loop writes its own answer, and its persona did
-not carry the note. The check behind the note, `correct_map_claims`, would have appended its
+not carry the note. The check behind the note, `_correct_artifact_claims` (`supervisor/graph.py`), would have appended its
 correction, but it runs only with answer validation on, and that deployment has it off. Run by
 hand on this answer, it caught it. That is reported by the deploying session, not re-measured here.
 

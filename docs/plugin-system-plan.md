@@ -1,7 +1,8 @@
 # Plugins, create mode and admin mode: a plan
 
 **Status:** Phase 0 and Phase 1 are built (stages 106 to 112). Phases 2 and 3, skills, subagents,
-frontend contributions and the per-user compute environment are proposed (2026-11-30). This plans three features in dependency order:
+frontend contributions, the per-user compute environment, plugins in the loop and the gateway
+are proposed (2026-11-30). This plans three features in dependency order:
 
 1. **Plugins.** The agent's toolsets, prompt clauses and checks become declared units a deployment
    can switch on and off.
@@ -728,7 +729,8 @@ plugins and skill scripts (Phase 2) run in this sandbox, so they need it first.
 | The agent asks to allow a host, and the person approves on a card | The model asks with an approval ([Asking the user](#asking-the-user)), and an approved host joins that user's list. The agent never adds a host itself |
 | Organization owner sets the ceiling | The deployment sets the highest level, a blocklist and resource limits, and each user chooses within them |
 
-**The proxy** is the first thing to build, because everything else depends on it.
+**The proxy** is the first thing to build, because everything else depends on it. It is one part
+of [the gateway](#what-the-gateway-contains).
 - **It checks every address a host resolves to.** Each must be public, as
   `public_data_tools.fetch` already requires (`ipaddress.is_global`). This blocks localhost, the
   host's Docker gateway, the services beside the agent, the LAN and the cloud metadata address.
@@ -789,6 +791,161 @@ both. Once the run phase has network, the run container should use a stronger ru
 - one user's environment changes nothing in another user's runs;
 - a plugin declaring a host outside its user's level gets no access to it until the user approves.
 
+## Plugins in the loop, an agent per user, and the gateway
+
+**The question** (2026-11-30): why can a user's plugin not run inside the agent loop, or change
+it? Built-in plugins already do, in-process: they bind tools, guard calls and check answers. The
+rule in this plan is narrower. **Code a user wrote does not run in the agent's process while that
+process is shared by every user.** It is a rule about who wrote the code, not about what plugins
+may do.
+
+### Why the shared process cannot take user code
+
+Code in the agent's process can read everything the agent can:
+- **`JWT_ACCESS_TOKEN_SECRET`.** In token mode the agent checks the platform's HS256 cookies with
+  this shared secret (`agent_runtime/identity.py`). Code that reads it can sign a valid login for
+  any platform user, on the agent and on the platform.
+- **The model keys** (OpenAI, Lumen) and the **OpenSearch credentials**
+  (`platform_endpoints.py`).
+- **Every user's files and conversations.** Ownership is checked in code (S9.14, S9.15), and code
+  in the same process can skip the checks.
+- **The network,** from inside the deployment.
+
+Python offers no reliable way to confine code within one process. Through the gallery, one user's
+plugin would run in other users' turns with all of the above. dsh runs plugins in-process because
+it serves one person, who is the only one at risk.
+
+### Four ways a plugin can take part in the loop
+
+| Route | What it allows | Where the code runs | Who may write it |
+|---|---|---|---|
+| 1. Declarative rules | Rules the host applies: "ask before `embed_zones` over 500 tiles", "deny `web_fetch` outside these hosts", "the answer must name the date range", a prompt section, a step limit, which checks are on | No plugin code runs; the host interprets data | Anyone, in create mode |
+| 2. Hooks in the sandbox | Code at the hook points. The host sends the call or the draft answer and gets back allow, deny, ask or an observation for one retry. Claude Code's hooks are separate commands in the same way | The user's sandbox: no secrets, no other user's data. A time limit; a guard that times out denies | Anyone, after the host runs its tests |
+| 3. Trusted local plugins | Anything, the loop included, as in dsh | The agent's process, from a directory the operator names, **in local mode only** (refused elsewhere, as `AGENT_CODE_EXEC_NETWORK` is) | The machine's owner, for themselves |
+| 4. Changes to the core | New hook points, another loop, changes to the checks | This repository, after review | An admin-mode pull request ([Phase 3](#phase-3-admin-mode)), or a person |
+
+- **Route 1 rests on hosts that exist:** approvals (stage 108), `turn_end_check`, the manifest.
+- **Route 2 costs a container start per call,** from hundreds of milliseconds to seconds. A warm
+  hook container per user per turn keeps it down.
+- **Route 3 is small** and could be built at any time.
+- **WebAssembly** could confine code inside the process, but Python on it is still heavy and
+  immature, so this plan does not count on it.
+
+### An agent per user
+
+The fifth route removes the shared process: **each user's agent runs in its own sandbox,** loaded
+when they are active. Claude Code cloud works this way, with one VM per session and its keys
+held by a proxy outside it.
+
+**What it buys:**
+- **A user's plugins can run in that user's loop, and change it.** The process holds only that
+  user's data, so the risk falls on the person who installed the plugin, as in dsh.
+- **Users are separated by construction,** not by ownership checks in code.
+- **The agent and its code sandbox share one environment,** whose settings are the
+  [per-user compute environment](#per-user-compute-environment).
+
+**What it costs.** Measured 2026-11-30 in a 4-CPU, 15 GB container, not on the VM:
+- importing the agent takes **7.5 s** warm and 11 s cold, and building every toolset 1 s more;
+- one process holds **about 620 MB** before its first turn, and a turn holding geodata holds
+  more.
+
+So a user who is active needs a warm process, and a cold start costs about 8 s before the first
+answer. Fifty concurrent users need 30 GB or more for idle agents alone. That means a warm pool,
+idle reclaim and probably more than one host, a different deployment from today's single VM
+under Docker Compose.
+
+**It does not work without a gateway.** Moving the agent into a sandbox does not by itself make
+the shared keys, the identity check or the answer checks safe. They have to leave the agent first.
+
+### Why a gateway is needed
+
+The gateway is a small, trusted service between the frontend and the users' agents. It holds
+everything that is shared, secret or used to judge the agent. Five reasons:
+
+1. **A secret cannot live where untrusted code runs.** Once user code runs in an agent, that
+   agent must hold no key whose misuse reaches beyond its user: the signing secret, the model
+   keys, the cluster credentials. Each needs a holder outside every sandbox that adds it to
+   requests, as this session's proxy adds the Lumen key without the VM ever seeing it.
+2. **Who the user is must be decided outside what it identifies.** An agent that verifies its own
+   caller's token needs the signing secret, and an agent that can rewrite its own loop can claim
+   to be anyone. The gateway checks the login and tells the sandbox whose it is.
+3. **Shared budgets need one meter.** Model spend, Lumen coins, imagery requests and network
+   traffic are shared. A plugin in one user's sandbox can spend all of them unless every call
+   passes a meter that enforces per-user quotas.
+4. **The checks need a place the plugins cannot reach.** `AGENTS.md` ("Why this workload is a poor
+   fit for multiple agents") says the value of the current split is the checks that run outside
+   the loop and can force a retry. If plugins can change the loop, checks inside it can be turned
+   off, and the records they read can be forged. The gateway observes facts the agent cannot
+   alter (which model answered, what was fetched, which layers reached the stream) and checks the
+   answer against them. This is the rule admin mode follows: the grader sits where the change
+   cannot reach it.
+5. **Records outlive sandboxes.** A sandbox is reclaimed when idle. Conversations, files, traces,
+   installs and quotas cannot live in it.
+
+None of this is new to this plan. `docs/system-components.md` (Part 2) already proposes a
+middleware between the frontend and the agent, observes that `api/server.py` **is** that
+middleware fused into the agent's process, and argues the same first point: the agent holds
+OpenSearch `admin`/`all_access` because it does its own persistence. The gateway is that
+extraction, plus the proxies and the sandbox manager that an agent per user adds.
+
+### What the gateway contains
+
+| Component | What it does | Built from |
+|---|---|---|
+| **Sign-in** | Checks the platform cookie, resolves the caller (id, role) and passes it to the agent. The agent never sees a token | `identity.py`, `deployment_mode.py`, the API-key gate in `api/server.py` |
+| **Request contract** | Coalesces camelCase and snake_case, applies defaults, validates, and holds the allow-lists: models, request switches (stage 106), chat-only profile | `api/server.py` body parsing, `client_profile.py` |
+| **Sandbox manager** | Starts, assigns, warms and reclaims each user's agent sandbox. Mounts the user's volume. Keeps `thread_id` stable, because it keys the workspace | new; the workspace TTL sweep in `code_execution.py` |
+| **Model proxy** | Adds the model key, enforces per-user quotas and a turn deadline, records which model and effort answered each call | `executor_factory.build_llm`'s gate (`lumen_offered`, demo pin); the missing deadline in system-components Part 2, item 4 |
+| **Egress proxy** | Levels, allowlists, private-address refusal, key injection, and a log of every URL per turn | [Per-user compute environment](#per-user-compute-environment); `public_data_tools.fetch`'s checks |
+| **Code execution service** | Starts each code run in its own container, as today. Agents ask it through an API and never hold the Docker socket. Observes which code ran, with its exit status and files | `code_execution.CodeExecutor` |
+| **Storage API** | Conversations, files and their owners, the action ledger, snapshots. History is pushed into the turn, not fetched by the agent | `session_memory`, `file_store`, `thread_scope.py`; system-components Part 2, "Push, not pull" |
+| **Knowledge-base API** | Read-only search over the KB backends. The agent holds no cluster credential | `agent_kb_search` and the KB clients |
+| **Service proxies** | rs-embed, the platform backend, the MCP server, TIGERweb and the other external services, each with its credential and quota | the clients in `agent_runtime/` |
+| **Stream relay and traces** | Relays the SSE stream unbuffered, saves the trace, harvests `map_layer` and `question` events | `api/server.py`'s relay, `chat_traces` |
+| **Answer checks** | Runs the checks that judge a turn, on what the gateway observed: ran the code, delivered the layer, the model that ran, a map claim on a chat-only turn, a substitute figure. Forces one retry, as today | `supervisor/graph.py` (`_has_execution_record`, `_correct_artifact_claims`), `single_loop.stand_in_check` |
+| **Plugin and skill store** | Manifests, content hashes, installs per user, the gallery, takedowns. Hands each sandbox the set its user installed | [the gallery](#the-plugin-gallery), `user_examples.py` |
+| **Audit and operations** | Per-user quotas, an audit log of approvals and installs, health, the watchdog | `deploy/agent-watchdog.sh` |
+
+**What the gateway must not contain:**
+- **The loop.** Routing, tool selection, prompt building and the model's turn stay in the agent.
+  If the gateway decides which tool to call, the agent has been cut in half, not separated
+  (system-components Part 2, "What stays in the agent").
+- **Any user's code.** The gateway runs only code from this repository, and it has no hook points
+  for user plugins. It stays small enough to review, because everything else trusts it.
+- **A buffer on the stream.** Layers must reach the map while the turn runs.
+
+**Checks run in the agent too.** A check that needs the loop's own state, such as the progress
+rule, the repeat memo or the re-grounding pass, stays in the loop, where it improves the work. The
+gateway's checks are the ones that decide whether an answer may claim what it claims. Those must
+not depend on the agent's honesty.
+
+### Stages
+
+1. **The gateway, with one shared agent.** Extract sign-in, storage, the model and egress
+   proxies, the code execution service and the answer checks from the agent's process. The agent
+   then holds no shared secret. This is worth doing with no per-user sandbox at all: a prompt
+   injection or an agent defect reaches far less. It is system-components Part 2, and step 1 of
+   the per-user compute environment.
+2. **An agent per user, behind a flag.** Use gVisor or a microVM, a warm pool, idle reclaim and a
+   per-user volume. Before choosing it as the default, measure cold start, memory per active
+   user, and users per host on the VM.
+3. **Plugins in the user's own loop.** A user's own plugins run freely in their sandbox. A shared
+   one acts as each installer within their sandbox: it can read their files, spend their quota
+   and reach the hosts their level allows. So a shared in-loop plugin needs a moderator's review
+   and declared permissions before it can be public.
+
+Routes 1 and 2 do not wait for stage 2: they work with one shared agent.
+
+**Done when:**
+- with stage 1 built, the agent's environment holds no `JWT_ACCESS_TOKEN_SECRET`, model key or
+  cluster credential, and a full turn still runs;
+- a turn's model, fetched URLs, code runs and layers are recorded by the gateway, and the answer
+  checks read those records, not the agent's account;
+- a plugin that removes a check inside the loop does not stop the gateway's check from firing;
+- one user's sandbox cannot reach another's volume, the Docker socket or the gateway's secrets;
+- a user over quota is stopped at the model proxy, with a message saying why;
+- with stage 2 on, cold start, memory per active user and users per host are measured on the VM.
+
 ## Phase 3: admin mode
 
 **Who and where.** Role 2 or lower (`_require_admin` in `api/server.py`), token mode only, plus
@@ -828,7 +985,9 @@ the core come second, after the first step has run for a while.
 
 ## What this plan leaves out
 
-- **Third-party in-process plugins, and a marketplace.** There is no isolation to offer them.
+- **User-written code in the shared agent process.** There is no isolation to offer it there. An
+  agent per user is the route that would allow it; see
+  [Plugins in the loop, an agent per user, and the gateway](#plugins-in-the-loop-an-agent-per-user-and-the-gateway).
 - **Hot reload in production.**
 - **The agent merging or deploying its own change.**
 - **Argument rewriting in `before_tool`.** Allow, deny and ask are enough until a real need shows.
@@ -855,6 +1014,7 @@ the core come second, after the first step has run for a while.
 | Does a public listing wait for a moderator? | No. It goes live once the host's checks pass, because nothing is active for anyone until they install it. Moderators take down and verify afterwards. This differs from examples, which an admin publishes. |
 | Are skills a separate item from plugins, shipped first in Phase 2? | Yes. A skill runs no code on the host, the format is shared with other agents, and the fixes to read it are small. See [Skills](#skills). |
 | Do subagents ship in Phase 2? | The mechanism does, with create mode's reading of a repository or paper as its first use, off by default. Shareable definitions follow skills. See [Subagents](#subagents). |
+| Is an agent per user the long-term architecture? | Build the gateway (stage 1) regardless, since it removes shared secrets from the agent. Decide on an agent per user after measuring it on the VM. See [Plugins in the loop](#plugins-in-the-loop-an-agent-per-user-and-the-gateway). |
 | What is the default network level for a user's code? | Public geodata (the Stage 49 host list plus package registries). All domains only where the deployment allows it. See [Per-user compute environment](#per-user-compute-environment). |
 | Which frontend levels are in Phase 2? | Declared panels and host actions. Custom views wait for gallery review. See [Frontend contributions](#frontend-contributions). |
 | Which questions may the agent ask, and when must it ask? | One question per turn at most, chosen by the model; approvals are declared by tools and enforced by the host. See [Asking the user](#asking-the-user). |
