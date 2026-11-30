@@ -13152,7 +13152,7 @@ alone, so its time does not compare with the other two.
 - **Long conversations.** The context mode is still `trim` (stage 103's `stable` is not the
   default).
 
-**Tests.** `test_single_loop.py` (37): the flag and the request, the orchestration switch, the
+**Tests.** `test_single_loop.py` (35): the flag and the request, the orchestration switch, the
 route, the persona, who writes, the loop with a scripted model (tools bound, trimmed schemas, the
 ledger note, a question ending the turn), the stand-in check and its one retry, and the stop
 notice.
