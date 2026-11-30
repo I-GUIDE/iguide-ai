@@ -815,6 +815,7 @@ export function ChatPanel(p: Props) {
                 <option value="">Server default</option>
                 <option value="peers">Supervisor + peers</option>
                 <option value="unified">Unified agent (experimental)</option>
+                <option value="single">Single loop (experimental)</option>
               </select>
             </label>
             {/* Whether the answer is checked against the turn's record once it is written

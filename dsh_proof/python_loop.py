@@ -110,25 +110,8 @@ class PythonLoop:
         return state
 
 
-def simple_tool_payload(tools: List[Any]) -> List[Dict[str, Any]]:
-    """OpenAI tool definitions with the trimmed parameter schemas the dsh arm received.
-
-    Same names and descriptions; ``anyOf: [X, null]`` becomes ``X`` and stays optional, and
-    ``title`` / ``default`` are dropped. Measured on the 75-tool analyze set: 19,215 characters
-    of parameter schema against LangChain's 34,814, about 4,000 tokens on every model call.
-    Calls are still validated by each tool's own Pydantic schema when they run.
-    """
-    from dsh_proof.tool_server import dsh_schema
-
-    out = []
-    for t in tools:
-        params = dsh_schema(t.args_schema.model_json_schema())
-        params.pop("description", None)
-        params["type"] = "object"
-        out.append({"type": "function",
-                    "function": {"name": t.name, "description": t.description or t.name,
-                                 "parameters": params}})
-    return out
+# Moved to the runtime with the single loop (agent_runtime/single_loop.py, stage 109).
+from agent_runtime.tool_schema import trimmed_tool_payload as simple_tool_payload  # noqa: E402,F401
 
 
 def make_analyze_fn(llm: Any, input_file_ids: List[str], *, loop: str = "langchain",

@@ -499,6 +499,24 @@ one tool list, keep the checks around it, and add token-budget trimming first �
 reaches the context window sooner, not later. Design note:
 https://claude.ai/code/artifact/a9fd7318-1125-4fa9-aa3d-0b2e45321f16
 
+## One loop instead of the peers, behind a flag
+
+`AGENT_LOOP=single` (or `agentLoop: "single"` on a request) runs a turn as ONE loop with one
+context and one tool list: no decider, no search/analyze/code routing
+(`agent_runtime/single_loop.py`, stage 109). **Off by default.** It is the same supervisor graph
+with a fixed route and the loop in the analyze slot, so every check after the answer is written
+is unchanged. That is the half of the section above that was worth keeping.
+
+The loop's last message is the answer when the turn computed or delivered something. A turn that
+only retrieved documents is still written by the standard answer writer, because the citation
+format is a contract with the platform's frontend. Measured beside the peers on the six examples
+× 3: 18/18 against 17/18, 22% less time, 25% fewer model calls.
+
+Not yet measured, so do not make it the default on the strength of that table: knowledge-search
+turns (the knowledge base was not reachable where this was built), a chat-only client, and any
+model but Lumen's deepseek-v4-flash. The dsh comparison in `dsh_proof/` is the measurement record
+and keeps its own persona text; the runtime is `single_loop.py`.
+
 ## The conversation remembers what it DID
 
 `session_memory` stored `{userQuery, answer}` — prose. Everything a tool produced was discarded

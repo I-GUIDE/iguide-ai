@@ -38,7 +38,40 @@ def run_supervisor_orchestration(query: str, chat_history: Optional[List[Any]], 
         agent_role="supervisor",
         node="orchestrate",
     )
-    sup_state = run_supervisor(
+    from agent_runtime import single_loop
+
+    if single_loop.selected():
+        # One loop in place of the decider and the three peers; the graph, and with it every
+        # check after the answer is written, is the same (agent_runtime/single_loop.py).
+        sup_state = run_supervisor(
+            query,
+            chat_history=chat_history,
+            llm=cfg.llm,
+            thread_id=cfg.thread_id,
+            enabled_search_methods=cfg.enabled_search_methods,
+            **single_loop.supervisor_kwargs(cfg),
+        )
+    else:
+        sup_state = _run_peers(run_supervisor, default_decide_fn, default_search_fn,
+                               default_analyze_fn, default_code_fn, query, chat_history, cfg)
+    emit_trace_event(
+        "node_completed",
+        {"stage": "orchestrate", "message": "Supervisor finished"},
+        agent_role="supervisor",
+        node="orchestrate",
+    )
+    return {
+        "orchestration_result": sup_state,
+        "final_answer": sup_state.get("final_answer", ""),
+        "available_agent_names": ["search", "analyze", "code"],
+        "audit": sup_state.get("audit") or {},
+    }
+
+
+def _run_peers(run_supervisor, default_decide_fn, default_search_fn, default_analyze_fn,
+               default_code_fn, query: str, chat_history: Optional[List[Any]], cfg) -> Dict[str, Any]:
+    """The supervisor over its three peers: the default arrangement."""
+    return run_supervisor(
         query,
         chat_history=chat_history,
         llm=cfg.llm,
@@ -80,15 +113,3 @@ def run_supervisor_orchestration(query: str, chat_history: Optional[List[Any]], 
         enabled_search_methods=cfg.enabled_search_methods,
         unified_peer=getattr(cfg, "unified_peer", None),
     )
-    emit_trace_event(
-        "node_completed",
-        {"stage": "orchestrate", "message": "Supervisor finished"},
-        agent_role="supervisor",
-        node="orchestrate",
-    )
-    return {
-        "orchestration_result": sup_state,
-        "final_answer": sup_state.get("final_answer", ""),
-        "available_agent_names": ["search", "analyze", "code"],
-        "audit": sup_state.get("audit") or {},
-    }

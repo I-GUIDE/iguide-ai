@@ -1,0 +1,370 @@
+"""The single loop: one agent, one context, one tool list, with the checks around it.
+
+``AGENT_LOOP=single`` (or ``agentLoop: "single"`` on a request) runs a turn as one loop instead
+of a supervisor routing between search, analyze and code peers. Off by default.
+
+Why (stages 100 to 105): the peers never ran in parallel, every peer boundary was a place for an
+intermediate value to be dropped, and on the harness one loop with the same checks was as
+accurate and cheaper (35 to 44% faster on the six examples, 26 to 28% fewer model calls on the
+other twelve tasks). What the peer split bought was the checks that run OUTSIDE the loop, and
+those are kept whole: this module replaces the routing, not the verification.
+
+What a turn is, under the flag:
+
+* **The graph is the supervisor's own** (``run_supervisor``), so every check after the answer
+  is written runs unchanged: the number scan, the grounding audit, the one re-grounding pass,
+  the reference recomputations, the sources line, the verdict.
+* **The route is fixed** (``decide``): run the loop once, then finish. No model is asked where
+  to go, which is two model calls a turn the peers spent.
+* **The loop is the framework's own** (``code_loop``, stage 94), with its end-of-turn checks
+  (stage 98), over the tool list the plugin registry resolves for the analyze peer with the
+  retrieval set folded in. ``request_capability`` is left out: there is no supervisor to ask.
+* **The loop's last message is the answer** when the turn computed or delivered something.
+  A turn that only retrieved is written by the standard answer writer (``synthesize``), which
+  holds the citation contract the platform's frontend renders.
+
+The model is shown trimmed tool schemas (``tool_schema``); ``AGENT_LOOP_TRIMMED_SCHEMAS=0`` shows
+LangChain's full ones.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+from contextvars import ContextVar, Token
+from typing import Any, Callable, Dict, List, Mapping, Optional
+
+logger = logging.getLogger(__name__)
+
+ENV = "AGENT_LOOP"
+SCHEMAS_ENV = "AGENT_LOOP_TRIMMED_SCHEMAS"
+SINGLE, PEERS = "single", "peers"
+CHOICES = (PEERS, SINGLE)
+
+#: The conversation's child thread the loop keeps its history under. Its own role, not the
+#: analyze peer's: the two loops store history differently, and a conversation switched from one
+#: to the other must not read half of each.
+THREAD_ROLE = "single"
+
+#: Plugins the loop does not bind. ``request_capability`` asks a supervisor for another peer.
+EXCLUDED_PLUGINS = ("request_capability",)
+
+_REQUESTED: ContextVar[Optional[str]] = ContextVar("agent_loop", default=None)
+
+
+def _choice(value: Any, *, where: str) -> Optional[str]:
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return None
+    if raw not in CHOICES:
+        # This selects the architecture a turn runs on. A typo that quietly resolves to the
+        # default would make a comparison measure the same arm twice.
+        raise ValueError(f"{where}={value!r} is not a loop. Expected one of: {', '.join(CHOICES)}.")
+    return raw
+
+
+def requested(body: Optional[Mapping[str, Any]] = None) -> Optional[str]:
+    """The loop a request asks for (``agentLoop`` / ``agent_loop``), or None. Honoured in every
+    mode, as ``unifiedPeer`` is: it rearranges the caller's own turn and adds no capability."""
+    body = body or {}
+    value = body.get("agentLoop", body.get("agent_loop"))
+    try:
+        return _choice(value, where="agentLoop")
+    except ValueError:
+        logger.warning("ignoring agentLoop=%r: not one of %s", value, CHOICES)
+        return None
+
+
+def set_requested(choice: Optional[str]) -> Token:
+    return _REQUESTED.set(choice)
+
+
+def reset_requested(token: Optional[Token]) -> None:
+    if token is not None:
+        _REQUESTED.reset(token)
+
+
+def selected() -> bool:
+    """Whether this turn runs as one loop: the request's choice, else ``AGENT_LOOP``."""
+    choice = _REQUESTED.get() or _choice(os.getenv(ENV), where=ENV) or PEERS
+    return choice == SINGLE
+
+
+def trimmed_schemas() -> bool:
+    return (os.getenv(SCHEMAS_ENV) or "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+# --- the persona ------------------------------------------------------------------------------
+
+# Appended to the analyze peer's prompt. In the peer shape the answer was written by a
+# separate step that saw only results; here the loop writes it, straight after doing the work.
+# Stage 105 measured what that costs: on a task whose destination lay 9 km off the road network,
+# the single loops said so and then added "the fastest time to the nearest reachable point is
+# 3.4 minutes", in all five misses. The peers' answer writer never offered the substitute.
+CANNOT_ANSWER_RULE = (
+    "WHEN THE DATA CANNOT GIVE WHAT WAS ASKED (a destination off the network, a band the image "
+    "does not have, a file that is not attached): say what is missing and what would make it "
+    "answerable. A figure for a DIFFERENT quantity than the one asked (the travel time to the "
+    "nearest reachable point, a value from a stand-in dataset) reads as the answer to the "
+    "question, in the units the user is looking for. Leave it out of the answer and name it as "
+    "something you can compute next if they want it.\n"
+)
+
+# The peers' answer writer was told this as rule 8 of SYNTHESIS_PROMPT, and the decider could
+# finish without running anything. The loop is told the same thing, because it is both now.
+EARLIER_WORK_RULE = (
+    "WORK THIS CONVERSATION ALREADY DID: when a section headed \"What this conversation already "
+    "did\" is present, it lists tool calls from earlier turns with their arguments and results, "
+    "and the conversation above holds the answers given. A question about that work (which "
+    "value was highest, what resolution was used, what did you save) is answered from those "
+    "records: read the figure off the record or the earlier answer and say it was computed "
+    "earlier. Running the analysis again to restate a result costs the user the whole analysis "
+    "a second time. Run something only when the question needs a value no earlier result "
+    "holds.\n"
+)
+
+
+def persona() -> str:
+    """The analyze peer's own system prompt, made true for a single loop.
+
+    Two sentences of ``ANALYSIS_WORKFLOW_PROMPT`` describe the supervisor around the peer and
+    are false here: there is no ``request_capability`` to call, and no later step writes the
+    user's answer. Those two are rewritten and the rest is used verbatim, so the measured
+    comparison (stages 100 to 105) was of loops and not of prompts. Two paragraphs are added,
+    each for a habit the peers had that the loop has to carry itself.
+    """
+    from agent_runtime.supervisor.prompts import ANALYSIS_WORKFLOW_PROMPT
+
+    text = ANALYSIS_WORKFLOW_PROMPT
+    text = text.replace(
+        "Report the concrete results/artifacts you produced; a separate step composes the final "
+        "user-facing answer.",
+        "Your final message is the answer the user reads: report the concrete results and "
+        "artifacts you produced.")
+    marker = " If you need evidence from the knowledge base, prior results, or another capability"
+    if marker in text:
+        head, tail = text.split(marker, 1)
+        text = head + (tail.split("re-run you.", 1)[1] if "re-run you." in tail else "")
+    return text + CANNOT_ANSWER_RULE + EARLIER_WORK_RULE
+
+
+# --- a refusal that still hands over a figure -------------------------------------------------
+#
+# The persona's CANNOT_ANSWER_RULE is a statement, and a statement was not enough. Live,
+# 2026-11-30, with the rule in the prompt: "Best the network can do: the fastest path ... to the
+# node nearest the destination is 3.4 minutes", drawn on the map as "Fastest path (3.4 min)",
+# and two paragraphs later "I did not substitute a stand-in figure". In the peer shape a separate
+# writer composed the answer from the results and left that figure out, 12 times of 12. The loop
+# writes its own answer, so the answer is checked where it ends, once.
+
+_CANNOT_RE = re.compile(
+    r"\b(?:cannot|can ?not|can't|could not|couldn't|unable to|not possible|impossible|"
+    r"unreachable|not reachable|off the network|outside the network|not attached|"
+    r"(?:does|do)(?: not|n't) (?:contain|include|have))\b", re.I)
+# How an answer introduces the figure it gives in place of the one asked for.
+_STAND_IN_RE = re.compile(
+    r"\b(?:instead|stand-?in|substitut\w*|as a proxy|for (?:context|reference)|"
+    r"(?:nearest|closest|farthest|furthest) reachable|"
+    r"closest (?:the|this) [\w ]{1,30}? (?:gets|comes)|"
+    r"best (?:the|this) [\w ]{1,30}? can do|"
+    r"what (?:the|this) [\w ]{1,30}? \*{0,2}can\*{0,2} (?:\w+ )?do|"
+    r"what (?:is|IS) computable|what I can compute)\b", re.I)
+
+_STAND_IN_REACH = 300      # characters after the introducing words
+
+STAND_IN_OBSERVATION = (
+    "Your answer says that what was asked cannot be computed from this data, and it also reports "
+    "a figure for a different question: {figures}. A reader takes a figure in the units they "
+    "asked for as the answer, whatever the sentence around it says. Write the answer again "
+    "without that figure: say what is missing, what would make the question answerable, and "
+    "name the other quantity, WITHOUT its value, as something you can compute if they want it. "
+    "If a layer on the "
+    "map shows that other result, say plainly that it is not the route or value that was asked "
+    "for. Keep the figures that explain WHY it cannot be answered (how far the point lies from "
+    "the data). Do not call a tool for this. If the figure does answer a part of what was "
+    "asked, keep it and say which part.")
+
+
+def stand_in_figures(answer: str) -> List[str]:
+    """The figures an answer that declines the request gives in place of the one asked for:
+    stated numbers in a sentence that introduces a stand-in. Empty when the answer does not
+    decline, or declines cleanly."""
+    from agent_runtime import facts
+
+    text = str(answer or "")
+    if not _CANNOT_RE.search(text):
+        return []
+    # A figure counts when it follows the words that introduce it: in the same sentence, or
+    # within a few lines after them. Answers put the figure in a list item under the heading
+    # ("What the network can do:" then "- Travel time: 3.43 minutes").
+    spans = [(m.start(), m.end() + _STAND_IN_REACH) for m in _STAND_IN_RE.finditer(text)]
+    if not spans:
+        return []
+    found = [q.text.strip() for q in facts.quantities(text)
+             if facts.is_claim(q) and q.unit
+             and (_STAND_IN_RE.search(q.sentence or "")
+                  or any(a <= q.start <= b for a, b in spans))]
+    return list(dict.fromkeys(found))[:4]
+
+
+def stand_in_check(turn: Mapping[str, Any]) -> Optional[str]:
+    """The ``turn_end_check`` of the single loop: an observation when the answer declines the
+    request and still hands over a stand-in figure. Only where the loop writes the final answer;
+    under the peers a separate writer does, and it never showed this."""
+    if not selected():
+        return None
+    figures = stand_in_figures(str(turn.get("answer") or ""))
+    return STAND_IN_OBSERVATION.format(figures=", ".join(figures)) if figures else None
+
+
+# --- the fixed route --------------------------------------------------------------------------
+
+def decide(state: Mapping[str, Any], _distilled: Any = None) -> str:
+    """Run the loop once, then finish. A re-grounding pass does not come through here: the
+    supervisor fulfils a queued need before it consults the decider."""
+    return "done" if "analyze" in (state.get("actions") or []) else "analyze"
+
+
+# --- the loop ---------------------------------------------------------------------------------
+
+def make_loop_fn(*, llm: Optional[Any], input_file_ids: Optional[List[str]] = None,
+                 code_exec: Optional[bool] = None, include_mcp_tools: bool = False,
+                 mcp_modules: Optional[List[str]] = None,
+                 skill_roots: Optional[List[str]] = None,
+                 enabled_search_methods: Optional[List[str]] = None) -> Callable[..., Dict[str, Any]]:
+    """The single loop, in the shape the supervisor graph calls its analyze peer."""
+
+    def fn(query: str, evidence: List[Any], state: Dict[str, Any]) -> Dict[str, Any]:
+        from agent_runtime import ask_user, code_loop, plugins
+        from agent_runtime.executor_factory import child_thread_id
+        from agent_runtime.runtime_utils import extract_final_answer
+        from agent_runtime.supervisor.graph import (
+            _map_delivered_earlier,
+            _map_delivered_this_turn,
+            _prior_actions,
+            _prior_actions_note,
+            _reground_note,
+        )
+
+        thread_id = state.get("thread_id")
+        turn = plugins.TurnContext(
+            peer="analyze", thread_id=thread_id, input_file_ids=list(input_file_ids or []),
+            code_exec=code_exec, include_mcp_tools=include_mcp_tools, mcp_modules=mcp_modules,
+            skill_roots=skill_roots, enabled_search_methods=enabled_search_methods,
+            unified=True)
+        tools = plugins.registry().resolve_tools(turn, exclude=EXCLUDED_PLUGINS)
+        prior = _prior_actions(state)
+        # The task as the analyze peer receives it: the request, what earlier turns did (the
+        # ledger outlives the context trim), and on a re-grounding pass what was unsupported.
+        # Never folded into `query` itself, which the map and model checks read.
+        parts = [query]
+        for note in (_prior_actions_note(prior), _reground_note(state)):
+            if note:
+                parts.append(note)
+        session = code_loop.open_session(
+            llm=llm, tools=tools, system_prompt_override=persona(),
+            thread_key=child_thread_id(thread_id, THREAD_ROLE), skill_roots=skill_roots,
+            task=query, map_on_screen=_map_delivered_earlier(prior),
+            agent_name="agent", trimmed_schemas=trimmed_schemas())
+        run = session.run("\n\n".join(parts))
+        bound = [t for t in session.tools if getattr(t, "name", "")]
+        result: Dict[str, Any] = {
+            "summary": extract_final_answer(run.resp) or "",
+            "tool_calls": run.artifacts.get("tool_calls") or [],
+            "tool_results": run.artifacts.get("tool_results") or [],
+            "bound_tools": sorted({str(t.name) for t in bound}),
+            "bound_tool_docs": {str(t.name): str(getattr(t, "description", "") or "")
+                                .strip().split("\n")[0][:200] for t in bound},
+        }
+        question = ask_user.pending()
+        if question:
+            # The run ended on a question for the user: the turn is waiting, not finished.
+            result["question"] = question
+            result["summary"] = ask_user.render(question)
+            return result
+        result["on_map"] = bool(_map_delivered_this_turn(run.artifacts))
+        return result
+
+    return fn
+
+
+# --- who writes the answer --------------------------------------------------------------------
+
+def _retrieval_only(analysis_results: Any) -> bool:
+    """Whether the loop's turn only LOOKED THINGS UP: every tool it called was a retrieval, a
+    method lookup, a page fetch or a skill load. A turn that ran any other tool computed or
+    delivered something, and its own last message is the account of that."""
+    from agent_runtime.supervisor.graph import _METHOD_TOOLS, _RETRIEVAL_TOOLS
+
+    lookups = _RETRIEVAL_TOOLS | _METHOD_TOOLS | {"web_fetch", "load_skill", "list_available_skills"}
+    calls = (analysis_results or {}).get("tool_calls") if isinstance(analysis_results, dict) else None
+    names = {str(c.get("name") or "") for c in (calls or []) if isinstance(c, dict)}
+    return bool(names) and names <= lookups
+
+
+def _is_stop_notice(text: str) -> bool:
+    """Whether the loop's last message is the host's own notice that it stopped the run (the
+    progress rule or the step limit), not an answer the model wrote. Shipped as the answer it
+    read "[Stopped: the last 2 steps added nothing new ...]" to the user (live, 2026-11-30,
+    U01); the peers never showed it because a separate writer always answered."""
+    return str(text or "").lstrip().startswith("[Stopped:")
+
+
+def make_synthesize_fn(llm: Optional[Any] = None) -> Callable[..., str]:
+    """Who writes the answer of a single-loop turn.
+
+    The loop does, when the turn computed or delivered something: its last message is passed
+    through, and the checks that follow hold it to the turn's record. The standard answer writer
+    does when the turn only retrieved documents, because citing a knowledge element as a
+    titled link, and the two-section layout for related elements, are a contract with the
+    platform's frontend that lives in ``SYNTHESIS_PROMPT``. It also writes when the loop left no
+    text at all, or was stopped by the host before it wrote an answer.
+    """
+    from agent_runtime.supervisor.graph import default_synthesize_fn
+
+    writer = default_synthesize_fn(llm)
+
+    def fn(query: str, evidence: List[Any], analysis_results: Any, code_result: Any,
+           chat_history: Optional[List[Any]] = None,
+           prior_actions_note: Optional[str] = None) -> str:
+        summary = str((analysis_results or {}).get("summary") or "") \
+            if isinstance(analysis_results, dict) else ""
+        if (summary.strip() and not _is_stop_notice(summary)
+                and not (evidence and _retrieval_only(analysis_results))):
+            return summary
+        return writer(query, evidence, analysis_results, code_result, chat_history,
+                      prior_actions_note)
+
+    return fn
+
+
+def _no_search(_query: str, _state: Any) -> List[Any]:
+    return []
+
+
+def _no_code(_query: str, _evidence: Any, _state: Any) -> Dict[str, Any]:
+    return {"answer": "", "executed": False, "tool_calls": [], "tool_results": []}
+
+
+def supervisor_kwargs(cfg: Any) -> Dict[str, Any]:
+    """What ``run_supervisor`` is handed in place of the decider and the three peers.
+
+    ``unified_peer`` is on: the loop holds the retrieval tools, so the documents it finds become
+    the turn's evidence the way the unified peer's do, and there is no search peer to route to.
+    """
+    return {
+        "decide_fn": decide,
+        "analyze_fn": make_loop_fn(
+            llm=cfg.llm, input_file_ids=cfg.input_file_ids, code_exec=cfg.code_exec,
+            include_mcp_tools=cfg.include_mcp_tools, mcp_modules=cfg.mcp_modules,
+            skill_roots=cfg.skill_roots, enabled_search_methods=cfg.enabled_search_methods),
+        "search_fn": _no_search,
+        "code_fn": _no_code,
+        "synthesize_fn": make_synthesize_fn(cfg.llm),
+        "unified_peer": True,
+    }
+
+
+__all__ = ["STAND_IN_OBSERVATION", "stand_in_check", "stand_in_figures", "CANNOT_ANSWER_RULE", "CHOICES", "EARLIER_WORK_RULE", "ENV", "PEERS", "SCHEMAS_ENV",
+           "SINGLE", "decide", "make_loop_fn", "make_synthesize_fn", "persona", "requested",
+           "reset_requested", "selected", "set_requested", "supervisor_kwargs", "trimmed_schemas"]

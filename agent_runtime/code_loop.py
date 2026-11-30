@@ -429,7 +429,8 @@ class OwnPeerSession:
 
     def __init__(self, llm: Any, tools: Sequence[Any], system_prompt: str,
                  thread_key: Optional[str], agent_name: Optional[str] = "code_agent", *,
-                 task: Optional[str] = None, map_on_screen: bool = False) -> None:
+                 task: Optional[str] = None, map_on_screen: bool = False,
+                 trimmed_schemas: bool = False) -> None:
         self.llm = llm
         # create_agent(name=...) puts the agent's name on every reply it stores, and the name is
         # SENT on each later request ("name": "code_agent" on the assistant message). The loop
@@ -440,7 +441,15 @@ class OwnPeerSession:
         self.system_prompt = system_prompt
         self.thread_key = thread_key
         self._by_name: Dict[str, Any] = {str(getattr(t, "name", "")): t for t in self.tools}
-        self._bound = llm.bind_tools(self.tools) if self.tools else llm
+        # What the MODEL is shown. The loop runs calls through self.tools either way, so each
+        # call is still validated by its tool's own schema; trimming only shortens the request
+        # (agent_runtime/tool_schema.py: about 4,000 tokens a call on the full tool list).
+        if self.tools and trimmed_schemas:
+            from agent_runtime.tool_schema import trimmed_tool_payload
+
+            self._bound = llm.bind_tools(trimmed_tool_payload(self.tools))
+        else:
+            self._bound = llm.bind_tools(self.tools) if self.tools else llm
         self.turn_artifacts: Dict[str, List[Dict[str, Any]]] = {"tool_calls": [], "tool_results": []}
         self.steps = 0          # model calls made by this session's runs
         self.empty_retries = 0  # re-asks after an empty completion
@@ -649,6 +658,20 @@ class OwnPeerSession:
                         g._MODEL_MISMATCH_OBSERVATION.format(wanted=asked, used=ran),
                         requested=asked, used=ran,
                         message=f"asked for {asked}, ran {ran}; continuing the run")
+            # Then the checks plugins contribute (the `turn_end_check` hook, stage 107), in
+            # their declared order. The same budget: each fires at most once a run.
+            from agent_runtime import plugins
+
+            task = self.task if self.task is not None else (
+                history[start].content if len(history) > start else "")
+            raised = plugins.registry().turn_end_checks(
+                {"answer": answer, "task": str(task or ""), **turn},
+                plugins.TurnContext(peer=turn_log.active_peer() or "code",
+                                    thread_id=getattr(turn_log.active(), "thread_id", None)),
+                fired=fired)
+            if raised is not None:
+                return failed(raised[0], "turn_end_check", raised[1], raised_by=raised[0],
+                              message=f"{raised[0]} raised an observation; continuing the run")
         except Exception:  # noqa: BLE001 - a check must never cost the answer it is checking
             logger.debug("code loop: final-answer check skipped", exc_info=True)
         return None
@@ -844,7 +867,9 @@ class OwnPeerSession:
 def open_session(*, llm: Optional[Any], tools: Sequence[Any], system_prompt_override: str,
                  thread_key: Optional[str], skill_roots: Optional[List[str]] = None,
                  prepare: Optional[Callable[..., List[Any]]] = None,
-                 task: Optional[str] = None, map_on_screen: bool = False) -> OwnPeerSession:
+                 task: Optional[str] = None, map_on_screen: bool = False,
+                 agent_name: Optional[str] = "code_agent",
+                 trimmed_schemas: bool = False) -> OwnPeerSession:
     """A session over the same prepared tools and prompt ``build_agent_executor`` would bind."""
     from agent_runtime.executor_factory import (
         build_default_llm, peer_system_prompt, prepare_peer_tools,
@@ -856,7 +881,8 @@ def open_session(*, llm: Optional[Any], tools: Sequence[Any], system_prompt_over
     prepared = (prepare or prepare_peer_tools)(list(tools), skill_roots=skill_roots)
     return OwnPeerSession(llm or build_default_llm(), prepared,
                           peer_system_prompt(system_prompt_override), thread_key,
-                          agent_name="code_agent", task=task, map_on_screen=map_on_screen)
+                          agent_name=agent_name, task=task, map_on_screen=map_on_screen,
+                          trimmed_schemas=trimmed_schemas)
 
 
 __all__ = ["CHECKS_ENV", "CHECK_CODE_NOT_RUN", "CHECK_DEAD_END", "CHECK_MAP_CLAIM",

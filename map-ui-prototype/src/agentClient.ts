@@ -24,7 +24,8 @@ export interface AgentConfig {
    *  Independent of `model`, which is what writes the ANSWER. */
   codePeerModel?: string;
   /** Orchestration shape: '' = deployment default, 'peers' = supervisor routes between a
-   *  search peer and an analyze peer, 'unified' = one agent does both in one context.
+   *  search peer and an analyze peer, 'unified' = one agent does both in one context,
+   *  'single' = one loop with no supervisor routing at all, its last message the answer.
    *  Per-request so both shapes can be compared side by side in separate tabs. */
   orchestration?: string;
   /** Answer validation: '' = the server's AGENT_VALIDATION default, 'on' | 'off' per request.
@@ -509,6 +510,10 @@ export async function streamChat(
     // Absent = the deployment's AGENT_UNIFIED_PEER default. Sent as a boolean because the
     // server reads it as one; the two named options exist so the UI can say what they mean.
     ...(cfg.orchestration ? { unifiedPeer: cfg.orchestration === 'unified' } : {}),
+    // 'single' runs the turn as one loop with no supervisor routing (agent_runtime/single_loop.py);
+    // the other two named shapes ask for the peers explicitly, so a deployment whose default
+    // is the single loop can still be compared against them from this menu.
+    ...(cfg.orchestration ? { agentLoop: cfg.orchestration === 'single' ? 'single' : 'peers' } : {}),
     // Absent = the deployment's AGENT_VALIDATION default; a boolean when chosen.
     ...(cfg.validation ? { validation: cfg.validation === 'on' } : {}),
   };

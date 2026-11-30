@@ -248,6 +248,12 @@ def _ask_user_on(ctx) -> bool:
     return ask_user.enabled()
 
 
+def _stand_in_check(turn):
+    from agent_runtime import single_loop
+
+    return single_loop.stand_in_check(turn)
+
+
 def _unified_retrieval(ctx):
     # One agent, one tool list: the retrieval set the search peer owns, folded in.
     from agent_runtime.langchain_granular_tools import make_langchain_granular_tools
@@ -372,4 +378,7 @@ def builtin_plugins() -> List[Plugin]:
         # fail on one. Never answered from the turn's log: asking is its effect.
         Plugin(id="ask_user", peers=BOTH, order=240, tools=_ask_user, when=_ask_user_on,
                flags={"ask_user": ToolFlags(idempotent=False)}),
+        # A check, not a toolset: the first implementation of the `turn_end_check` hook. It
+        # speaks only where the loop writes the final answer (agent_runtime/single_loop.py).
+        Plugin(id="stand_in_answer", peers=BOTH, order=900, turn_end_check=_stand_in_check),
     ]

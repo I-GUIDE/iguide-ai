@@ -21,6 +21,7 @@ from agent_runtime import deployment_mode, identity, platform_endpoints
 from agent_runtime.strict_json import strict_dumps, strict_json_bytes
 from agent_runtime.client_profile import (requested_validation, reset_chat_only, reset_validation,
                                           set_chat_only, set_validation)
+from agent_runtime import single_loop
 from rag_pipeline.memory_module import (ConversationDeleted, MemoryAccessDenied,
                                         PersistentMemoryDisabled, SnapshotTooLarge,
                                         assert_owner as assert_memory_owner,
@@ -2904,6 +2905,7 @@ def agent_chat():
         _user_token = identity.set_user(_request_user)
         _chat_only_token = set_chat_only(_request_chat_only(data))
         _validation_token = set_validation(requested_validation(data))
+        _loop_token = single_loop.set_requested(single_loop.requested(data))
         try:
             # Checked INSIDE the identity binding: assert_owner reads the caller from the same
             # ContextVar everything else does, so before this line it would see nobody and wave
@@ -2949,6 +2951,7 @@ def agent_chat():
             identity.reset_user(_user_token)
             reset_chat_only(_chat_only_token)
             reset_validation(_validation_token)
+            single_loop.reset_requested(_loop_token)
     except ValueError as e:
         logger.error(f"Agent chat validation error: {str(e)}")
         return jsonify({"error": str(e)}), 400
@@ -3509,6 +3512,7 @@ def agent_chat_stream():
         if _stream_chat_only:
             logger.info("Chat-only turn: map tools and map_layer events are off")
         _stream_validation = requested_validation(data)
+        _stream_loop = single_loop.requested(data)
         if _stream_validation is False:
             logger.info("Validation off for this turn: the answer will not be checked")
 
@@ -3519,6 +3523,7 @@ def agent_chat_stream():
             stream_user_token = identity.set_user(_request_user)
             stream_chat_only_token = set_chat_only(_stream_chat_only)
             stream_validation_token = set_validation(_stream_validation)
+            stream_loop_token = single_loop.set_requested(_stream_loop)
             try:
                 try:
                     _assert_chat_memory_owner(normalized)
@@ -3764,6 +3769,7 @@ def agent_chat_stream():
                 identity.reset_user(stream_user_token)
                 reset_chat_only(stream_chat_only_token)
                 reset_validation(stream_validation_token)
+                single_loop.reset_requested(stream_loop_token)
         return Response(
             generate(),
             mimetype="text/event-stream",

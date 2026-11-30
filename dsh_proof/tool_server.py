@@ -61,59 +61,9 @@ EXPOSED = (
 # else — anyOf, $ref, minimum, type arrays — is refused at registration with UNSUPPORTED_SCHEMA.
 _CONSTRAINT_KEYS = {"type", "oneOf", "properties", "required", "additionalProperties", "items",
                     "enum", "const"}
-_ANNOTATION_KEYS = {"description", "title", "examples"}
-
-
-def dsh_schema(node: Any, defs: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Rewrite a Pydantic JSON Schema into the subset dsh accepts.
-
-    ``Optional[X]`` arrives as ``anyOf: [X, {type: null}]``; it becomes ``X``, and the key stays
-    out of ``required`` — which is what makes it optional to dsh, and ``accept_null_defaults``
-    already turns an explicit null back into the default if a model sends one anyway. ``$ref``
-    is inlined. ``default`` is dropped rather than translated, because a null default under a
-    single non-null type is itself an invalid schema there.
-    """
-    if not isinstance(node, dict):
-        return {}
-    defs = defs if defs is not None else dict(node.get("$defs") or node.get("definitions") or {})
-    if "$ref" in node:
-        target = defs.get(str(node["$ref"]).rsplit("/", 1)[-1], {})
-        merged = {**target, **{k: v for k, v in node.items() if k != "$ref"}}
-        return dsh_schema(merged, defs)
-    for union in ("anyOf", "oneOf"):
-        if union in node:
-            options = [o for o in node[union] if not (isinstance(o, dict) and o.get("type") == "null")]
-            base = {k: v for k, v in node.items() if k != union}
-            if len(options) == 1:
-                return dsh_schema({**options[0], **base}, defs)
-            # A genuine multi-type union (rare in our tools): keep the first concrete option.
-            # dsh's oneOf requires EXACTLY one match, which "a string or a number" does not
-            # satisfy reliably, so a lossless translation is not available.
-            if options:
-                return dsh_schema({**options[0], **base}, defs)
-    out: Dict[str, Any] = {}
-    typ = node.get("type")
-    if isinstance(typ, list):
-        typ = next((t for t in typ if t != "null"), None)
-    if typ:
-        out["type"] = typ
-    for key in _ANNOTATION_KEYS:
-        if key in node and key != "title":
-            out[key] = node[key]
-    if "enum" in node:
-        out["enum"] = [v for v in node["enum"] if v is not None]
-    if "const" in node:
-        out["const"] = node["const"]
-    if "properties" in node:
-        out["properties"] = {k: dsh_schema(v, defs) for k, v in node["properties"].items()}
-        req = [k for k in node.get("required") or [] if k in out["properties"]]
-        if req:
-            out["required"] = req
-    if "items" in node:
-        out["items"] = dsh_schema(node["items"], defs)
-    if "additionalProperties" in node and isinstance(node["additionalProperties"], bool):
-        out["additionalProperties"] = node["additionalProperties"]
-    return out
+# The translation lives with the runtime now (the single loop binds the same trimmed schemas).
+from agent_runtime.tool_schema import _ANNOTATION_KEYS  # noqa: E402,F401
+from agent_runtime.tool_schema import trimmed_schema as dsh_schema  # noqa: E402,F401
 
 
 def analyze_tools(input_file_ids: Optional[List[str]], thread_key: Optional[str]) -> Dict[str, Any]:

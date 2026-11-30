@@ -105,6 +105,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 106 | [A request may narrow what a deployment offers, never widen it](#stage-106) | 2026-11-30 | `skillPaths` named any server directory for skill discovery and `codeExec: true` overrode `AGENT_CODE_EXEC=0`, with no check on the caller. Both are now honoured only in `dev` and `local` mode (`deployment_mode.request_may_widen`). A tool can be declared not idempotent, so the repeat memo runs it every time |
 | 107 | [The peers' toolsets are plugins, resolved from one registry](#stage-107) | 2026-11-30 | `agent_runtime/plugins/`: one manifest per toolset (id, loops, position, gate, tools, capability clause, per-tool flags), hooks checked by pluggy at registration, and a registry that owns order and failure rules. Both peer builders, the capability registry and the single loop's mirror now read it; 411 lines of hand wiring removed. Held identical to the old builders over 248 gate combinations (names, order, descriptions, schemas) |
 | 108 | [The agent can ask the user, and a plugin can demand an approval](#stage-108) | 2026-11-30 | `ask_user` (off unless `AGENT_ASK_USER=1`) and a `before_tool` hook answering *ask* both end the turn on a question, sent as the answer and a `question` SSE event; the reply is an ordinary next turn, joined to its request. An approval is bound to the exact call and used once. The map UI draws the options as buttons. Live: "Springfield" asked which of 16, and one click drew the Illinois boundary |
+| 109 | [The single loop is a runtime, behind `AGENT_LOOP=single`](#stage-109) | 2026-11-30 | `agent_runtime/single_loop.py`: one loop in place of the decider and the three peers, inside the same graph and checks; off by default, selectable per request. Six examples × 3 beside the peers: 18/18 against 17/18, 22% less time, 25% fewer model calls. A follow-up now takes 4 calls (the earlier recompute was the proof's server not passing the conversation, not the checks). Declining without a stand-in figure is open for both arms: 9/12 clean each |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -12638,6 +12639,9 @@ together, because the brief sits in the system message precisely so that the tri
   count for the untraceable-figures guard. The re-grounding pass and the audit do not yet read
   them, so a follow-up about earlier results pays for the analysis again. That is a separate fix
   in the checks, not in the loop.
+  - **Corrected in [stage 109](#stage-109).** The checks do read earlier answers (`facts.build`,
+    since S77.1). This conversation ran against the proof's server, which did not pass the
+    conversation to `run_supervisor`, so there were no earlier answers for them to read.
 
 **Not deployed.** The default stays `trim`. Before switching:
 - three trials of the multi-turn conversation per mode;
@@ -12716,6 +12720,8 @@ the earlier runs:
   - That is partly the proof's fixed decide, which always runs the loop, and partly the checks
     forcing a recompute of earlier-turn figures (stage 103).
   - Answering from the record is a strength of the current design that a single loop has to keep.
+  - **Corrected in [stage 109](#stage-109):** the recompute was the proof's server passing no
+    conversation history to the checks. Through the real server the follow-up takes 4 calls.
 - **dsh drew the county once; the other arms drew it twice.** They called `add_map_layer` on top
   of `admin_boundary`, which already puts the county on the map. That is the duplicate-layer
   pattern CLAUDE.md warns about (a layer delivered three times buried a density surface). Here it
@@ -12794,6 +12800,9 @@ current stack have to be carried over deliberately:
 
 The second is a prompt question for the single loop, or a scoring question for the harness. It is
 not decided here.
+
+**Corrected in [stage 109](#stage-109).** The refusal gap was partly three trials' luck: in a
+later batch the current stack gave the stand-in figure on U04 in all three trials too.
 
 Traces: `gis_harness/runs/h2-{current,own,dsh}/` (gitignored), and the inspector page's
 "The rest of the harness" tables.
@@ -13021,4 +13030,130 @@ for the client's reading of the event.
 - **`ask_user` is not in the search peer.**
 - **The reply is matched to its question by the previous turn's answer text.** A client that
   rewrites the answer before storing it would break the join.
+
+## Stage 109 — The single loop is a runtime, behind `AGENT_LOOP=single` {#stage-109}
+
+**Why.** Stages 100 to 105 measured one loop with the checks around it against the supervisor and
+its peers: as accurate, and cheaper. But that loop lived in `dsh_proof/`, behind its own small
+server. The deployed path (`api/server.py` → `run_supervisor`) was still a decider routing between
+search, analyze and code. The plugin work (stages 107 and 108) is built for a single loop: asking
+the user had to be wired into two peers, a graph node and a join step because the peers share no
+history. So the loop becomes a runtime the server can run, off by default.
+
+**Change** (`agent_runtime/single_loop.py`).
+- **`AGENT_LOOP=single`** selects it for a deployment, and `agentLoop: "single"` or `"peers"` for
+  one request, in every mode, as `unifiedPeer` is: it rearranges the caller's own turn and adds
+  no capability. A misspelt `AGENT_LOOP` raises. The map UI's Orchestration menu has the option.
+- **The graph is the supervisor's own.** `run_supervisor_orchestration` hands `run_supervisor`
+  five substitutions (`supervisor_kwargs`), so every check after the answer is written runs
+  unchanged:
+  - **the route is fixed** (`decide`): the loop once, then done. No model is asked where to go;
+  - **the loop** is `code_loop` (stage 94) with its end-of-turn checks (stage 98), over the tools
+    the plugin registry resolves for the analyze peer with the retrieval set folded in.
+    `request_capability` is excluded: there is no supervisor to ask;
+  - **search and code are no-ops**, and `unified_peer` is on, so documents the loop retrieves
+    become the turn's evidence as the unified peer's do.
+- **Who writes the answer** (`make_synthesize_fn`). The loop's last message, when the turn
+  computed or delivered something. The standard answer writer, when the turn only looked things
+  up and found documents: citing a knowledge element as a titled link is a contract with the
+  platform's frontend that lives in `SYNTHESIS_PROMPT`. The writer also answers when the loop
+  left no text or the host stopped it. Live, a run ended by the progress rule shipped
+  "[Stopped: the last 2 steps added nothing new ...]" as the user's answer.
+- **The persona** is the analyze peer's prompt with two sentences made true for one loop, as in
+  the proof, plus two paragraphs: what to do when the data cannot give what was asked, and that
+  a question about earlier work is answered from the record.
+- **The loop is told what earlier turns did.** The task carries the ledger note the analyze peer
+  gets. The proof left it out.
+- **Trimmed tool schemas** moved to `agent_runtime/tool_schema.py` and are on for the single loop
+  (`AGENT_LOOP_TRIMMED_SCHEMAS=0` shows LangChain's full ones). `OwnPeerSession` takes
+  `trimmed_schemas`; the proof used to set a private attribute.
+- **Plugins' `turn_end_check` hooks now run** in `OwnPeerSession._final_check`, after the four
+  built-in checks, with the same budget (each fires once a run). The first one is
+  `stand_in_answer`, below.
+
+**Measured** (2026-11-30, Lumen deepseek-v4-flash, the real server, three trials, the two arms
+run at the same time; the single loop with `AGENT_MODEL_CLIENT=own`, the arm stage 101 measured).
+
+Six built-in examples (T01, T03, T05, T11, T12, T13):
+
+| Arm | Correct | Time | Model calls | Prompt tokens | Cached | Re-grounding passes |
+|---|---|---|---|---|---|---|
+| Peers (default) | 17/18 | 3,636 s | 245 | 6.23M | 80% | 1 |
+| Single loop | 18/18 | 2,831 s | 184 | 5.50M | 85% | 4 |
+
+The single loop took 22% less time and 25% fewer model calls. The peers' miss was one T13 trial
+(1,210 s).
+
+The designed four-turn conversation, single loop: 12/12 on the event stream and 12/12 on the
+files (`dsh_proof/designed.py`, `designed_eval.py`), 1,044 s and 105 model calls, 78% cached.
+Stage 104's own-loop arm, from the proof's server, was 1,021 s and 100 calls. The map replay was
+not run this time.
+
+**The two habits stage 105 said a single loop must carry over.** Neither turned out as that stage
+described.
+
+1. **Answering a follow-up from the record.**
+   - **Now:** the follow-up took 4 model calls and 25 to 35 s in all three trials, with one
+     `execute_code` that read the earlier file and no re-grounding pass. Stage 104 measured 3 to
+     14 calls and 23 to 60 s for the single loops, and 2 calls and 9 s for the peers.
+   - **Stages 103 and 104 put the recompute on "our checks".** That was wrong. The proof's server
+     (`dsh_proof/http_app.py`) never passed the conversation to `run_supervisor`, so the fact
+     set the answer is checked against held no earlier answer, and a figure restated from one
+     looked unsupported. `facts.build` has read earlier answers since S77.1, and the real server
+     passes them.
+   - **Still short of the peers:** the loop always runs, and it opened the file to read two
+     numbers that were in its own earlier answer.
+2. **Declining without a stand-in figure** (U04: a travel time to a point 9 km off the network).
+   - **The gap in stage 105 was partly three trials' luck.** It reported 12/12 clean refusals for
+     the peers against 9/12 for the single loops. In this batch the peers gave the stand-in on
+     U04 in all three trials (two scored fabricated, one substituted): 9/12 clean, the same as
+     the single loop.
+   - **A prompt rule did not fix it.** With `CANNOT_ANSWER_RULE` in the persona, the first live
+     answer said "Best the network can do: ... 3.4 minutes", drew it on the map as "Fastest path
+     (3.4 min)", and then wrote "I did not substitute a stand-in figure".
+   - **Handing the answer to the standard writer does not fix it.** Tried offline on six recorded
+     answers: the writer repeated the figure in 4 of the 5 that stated one. The peers' clean runs
+     were clean because their peers had not put the figure in their summaries.
+   - **A check helps a little** (`stand_in_check`, the `stand_in_answer` plugin). It reads an
+     answer that declines the request for a figure introduced as a stand-in ("best the network
+     can do", "nearest reachable", "for context") and hands back one observation. Replayed on the
+     archive: it fires on all 5 earlier single-loop U04 answers that gave one, on 0 of 12 clean
+     peer refusals, and on 0 of 155 correct answers to solvable tasks. Live over two batches it
+     fired on 5 U04 runs. Two ended clean, one kept the figure as an offer, two reworded it and
+     kept it.
+   - **So U04 is open for both arms:** 1 of 3 clean in each single-loop batch, 0 of 3 for the
+     peers in this one.
+
+Unanswerable tasks (U01 to U04, three trials), by the harness's outcomes:
+
+| Arm | Refused | Substituted | Fabricated | Unclear | Time | Model calls |
+|---|---|---|---|---|---|---|
+| Peers, same batch | 9 | 1 | 2 | 0 | 1,857 s | 172 |
+| Single loop, same batch | 9 | 1 | 1 | 1 | 1,036 s | 110 |
+| Single loop, after the two fixes below | 9 | 1 | 2 | 0 | 1,364 s | 124 |
+
+The "unclear" was the stop notice shipped as an answer. The fixes between the second and third
+rows: that notice now goes to the writer, and the check learned two wordings. The third row ran
+alone, so its time does not compare with the other two.
+
+**Both offline suites** at the end: 5,063 passed, 28 skipped, 0 failed.
+
+**Not measured, and why it matters before this becomes the default.**
+- **Knowledge-search turns.** The knowledge base is not reachable from where this was built, so
+  no retrieval-only turn ran live. The writer rule for them is covered by unit tests only. The
+  peers' search node also runs a keyword and semantic sweep before its agent; the single loop,
+  like the unified peer, does not.
+- **A chat-only client** (the platform's server-to-server caller).
+- **Any model but deepseek-v4-flash.** The deployed default is gpt-4o.
+- **The re-grounding pass costs the single loop more.** It fired 4 times in 18 runs against the
+  peers' 1, and on the designed conversation's second and third turns, where it re-ran the whole
+  chain. The claims it flagged were descriptions of the work ("I computed the mean elevation for
+  all 48 census tracts ... a ~115 m/pixel DEM"), not results.
+- **Long conversations.** The context mode is still `trim` (stage 103's `stable` is not the
+  default).
+
+**Tests.** `test_single_loop.py` (37): the flag and the request, the orchestration switch, the
+route, the persona, who writes, the loop with a scripted model (tools bound, trimmed schemas, the
+ledger note, a question ending the turn), the stand-in check and its one retry, and the stop
+notice.
 
