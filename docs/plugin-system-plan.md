@@ -1,7 +1,7 @@
 # Plugins, create mode and admin mode: a plan
 
-**Status:** Phase 0 and Phase 1 are built (stages 106 to 112). Phases 2 and 3, skills, frontend
-contributions and the per-user compute environment are proposed (2026-11-30). This plans three features in dependency order:
+**Status:** Phase 0 and Phase 1 are built (stages 106 to 112). Phases 2 and 3, skills, subagents,
+frontend contributions and the per-user compute environment are proposed (2026-11-30). This plans three features in dependency order:
 
 1. **Plugins.** The agent's toolsets, prompt clauses and checks become declared units a deployment
    can switch on and off.
@@ -487,6 +487,106 @@ a fourth top tab, because a skill is found, installed and shared the same way a 
 - a private skill's id answers 404 to another user;
 - `allowed-tools` naming a tool that is not bound changes nothing the turn binds.
 
+## Subagents
+
+**The loop can hand a self-contained piece of work to a subagent, and both the mechanism and the
+subagents themselves are plugins** (proposed 2026-11-30). A subagent is a child loop with its own
+context and a narrower tool list. It returns a short result and the ids of the files it made.
+
+**What exists today.** Neither loop can start one.
+- The single loop is one model with one context.
+- The peers are fixed. The supervisor routes to them one at a time, and the model cannot create
+  one, brief one or run two at once.
+- The `subagent_started` and `subagent_completed` stream events only mark a peer's start and end.
+- The design in which a model called other agents as tools was removed in 2026-09
+  (`agent_runtime/supervisor/orchestration.py`).
+- The Claude CLI code peer can start Claude Code's own sub-agents inside its container, out of
+  this loop's sight.
+
+**Why this is narrow.** `AGENTS.md` ("Why this workload is a poor fit for multiple agents")
+records what splitting work across agents cost here. A typical request is one chain, boundary →
+embed → fit → map, in which each step needs the previous step's file and settings, and each
+hand-off is a place to drop them. A subagent pays only where a piece is independent and only a
+summary has to come back:
+
+| Fits | Why |
+|---|---|
+| Create mode reading a repository or a paper | thousands of lines in, a method summary out; the main context stays small |
+| Searches that return a lot of text | the child reads the many results and passes back what matters |
+| The same analysis over several regions | independent runs that could run in parallel |
+| A step of a chain | **does not fit**: it needs the previous step's file and settings |
+
+### The mechanism: a built-in plugin
+
+- **A manifest in `agent_runtime/plugins/builtin.py`** provides the tool
+  `spawn_subagent(agent, task, files)`. It shows under Plugins > Installed, and
+  `AGENT_PLUGINS_DISABLED=subagents` turns it off. It is gated on `AGENT_SUBAGENTS=1`, off by
+  default.
+- **Built-in only.** It starts the loop engine (`code_loop.OwnPeerSession`) in the agent's own
+  process. Code from outside this repository never runs there.
+- **The child shares the parent's turn log** (`agent_runtime/turn_log.py`). Its tool calls land in
+  the same record, so the following all see them:
+  - the repeat-call memo, so a child does not redo a call the parent made;
+  - the conversation's ledger, so a later turn can answer from the child's results;
+  - the checks after the answer;
+  - the map check, so a layer a child delivered counts as delivered.
+
+  A child run on its own thread starts with `contextvars.copy_context()`, as the tool bridge's
+  handler does, so it records into the right turn.
+
+**Limits, each enforced by the host:**
+- **No recursion.** The child's `TurnContext` is marked as a child, and the `subagents` gate
+  closes for it, so a subagent never has `spawn_subagent`.
+- **No tool the parent lacks.** The child's tools come from the same registry and gates, filtered
+  to the definition's list.
+- **The parent's guards apply.** Every call passes `before_tool`, so a plugin's deny or ask holds
+  inside a subagent. An *ask* from a child ends the whole turn with the approval card, as the
+  parent's would.
+- **No questions.** `ask_user` is left out of a child's tools. If the child needs something only
+  the user can settle, it says so in its result, and the parent decides whether to ask.
+- **Budgets.** Each child gets a cap on model calls and wall time, and each turn a cap on children
+  and on how many run at once. Stage 49 recorded Lumen 5xx errors under load.
+- **Checked results.** A child's result is checked before the parent reads it, so an error does
+  not come back as a finding. The checks are the ones that run on an answer: ran-the-code,
+  delivered-the-layer, and the model mismatch.
+
+### Subagent definitions: shareable, like skills
+
+A definition is data, so anyone can make one, as with a skill. It holds:
+- a name and a description, which the main loop reads to decide when to use it;
+- instructions;
+- the tools it may use, always within the parent's;
+- optionally a model and a budget.
+
+Definitions follow [the gallery](#the-plugin-gallery) and [Skills](#skills):
+- they are made in create mode, or imported, or fetched from a repository;
+- they are listed and installed separately, pinned to a hash, under `author/name`;
+- the install card shows the full instructions and names any tool the user's agent lacks, which
+  is ignored.
+
+A plugin may bundle definitions in a new manifest field, `agents`, beside `tools`. A "flood
+analysis" plugin could ship its tools, a skill, and a "hydrology reviewer" subagent.
+
+**A definition narrows a subagent and never widens it.** Claude Code keeps its subagent
+definitions as Markdown files with frontmatter, close in shape to skills. Reading that format
+would let users bring definitions they already have; its current fields are to be checked before
+compatibility is promised.
+
+**Order.**
+1. The mechanism, with one built-in definition used by create mode to read a repository or paper.
+2. Definitions in the store and the gallery, after skills.
+3. Parallel children, after a measurement.
+
+**Done when:**
+- a subagent's tool calls appear in the turn's record and the conversation's ledger, and a call
+  the parent already made is answered from the memo;
+- a subagent never has `spawn_subagent` or `ask_user`, and a definition naming an unbound tool
+  changes nothing bound;
+- a `before_tool` deny holds inside a subagent;
+- create mode reading a repository uses fewer tokens in the main context, at equal correctness,
+  than reading it directly;
+- measured on the harness like single loop against peers, it is off by default until it helps.
+
 ## Frontend contributions
 
 **Users can shape their own map UI through plugins: their own layer management, and new panels
@@ -728,6 +828,7 @@ the core come second, after the first step has run for a while.
 - **The agent merging or deploying its own change.**
 - **Argument rewriting in `before_tool`.** Allow, deny and ask are enough until a real need shows.
 - **Holding a request open while the user decides.** A question ends the turn.
+- **A subagent starting another subagent.** One level only. See [Subagents](#subagents).
 - **A plugin restyling the whole app, or drawing inside the main map's canvas.** See
   [Frontend contributions](#frontend-contributions).
 
@@ -748,6 +849,7 @@ the core come second, after the first step has run for a while.
 |---|---|
 | Does a public listing wait for a moderator? | No. It goes live once the host's checks pass, because nothing is active for anyone until they install it. Moderators take down and verify afterwards. This differs from examples, which an admin publishes. |
 | Are skills a separate item from plugins, shipped first in Phase 2? | Yes. A skill runs no code on the host, the format is shared with other agents, and the fixes to read it are small. See [Skills](#skills). |
+| Do subagents ship in Phase 2? | The mechanism does, with create mode's reading of a repository or paper as its first use, off by default. Shareable definitions follow skills. See [Subagents](#subagents). |
 | What is the default network level for a user's code? | Public geodata (the Stage 49 host list plus package registries). All domains only where the deployment allows it. See [Per-user compute environment](#per-user-compute-environment). |
 | Which frontend levels are in Phase 2? | Declared panels and host actions. Custom views wait for gallery review. See [Frontend contributions](#frontend-contributions). |
 | Which questions may the agent ask, and when must it ask? | One question per turn at most, chosen by the model; approvals are declared by tools and enforced by the host. See [Asking the user](#asking-the-user). |
