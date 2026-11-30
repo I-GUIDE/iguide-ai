@@ -1893,7 +1893,7 @@ def run_tool_with_memo(name: Any, args: Any, call_id: Optional[str],
     peer, run_id = turn_log.active_peer() or "peer", turn_log.active_run()
     try:
         key = turn_log.call_key(name, args)
-        earlier = log.earlier_answer(key)
+        earlier = log.earlier_answer(key) if turn_log.is_idempotent(name) else None
         log.record_call(peer=peer, run=run_id, name=str(name), args=args, call_id=call_id)
     except Exception:  # noqa: BLE001 - a broken log must never cost the tool call
         return run()

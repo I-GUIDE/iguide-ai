@@ -44,6 +44,20 @@ PROGRESS_LIMIT = 2
 # answer the second time); after that, the failure itself is the answer.
 FAILED_RETRIES = 1
 
+# Tools whose identical call must run again, even in an unchanged world: a call with an effect
+# beyond its result (it asks the user, it appends to something). Declared per tool by its plugin
+# manifest (`idempotent=False`); everything else is answered from the log when it repeats.
+_NOT_IDEMPOTENT: set = set()
+
+
+def mark_not_idempotent(*names: str) -> None:
+    _NOT_IDEMPOTENT.update(str(n) for n in names if n)
+
+
+def is_idempotent(name: Any) -> bool:
+    return str(name) not in _NOT_IDEMPOTENT
+
+
 _ID_RE = re.compile(r"\b(?:file|layer|run|call|toolu|chatcmpl)[_-][0-9a-zA-Z_-]{4,}\b")
 _QUOTED_RE = re.compile(r"(['\"]).*?\1")
 _PATH_RE = re.compile(r"(?:/[\w.@-]+){2,}")

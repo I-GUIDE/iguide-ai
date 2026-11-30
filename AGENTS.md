@@ -427,8 +427,11 @@ GDAL algorithm via `qgis_processing_run`.
 A raster reaches the map as an actual layer, not only as a static picture: `add_raster_layer`
 reads its bounds from the file itself rather than from a caller-restated box, specifically
 because a restated box that disagrees with the pixels draws a plausible layer in the wrong
-place and nothing downstream can catch it (`rag_pipeline/tests/test_raster_routing.py`). It
-counts as a delivery in `_MAP_LAYER_TOOLS`, so a raster answer satisfies the map check. Before
+place and nothing downstream can catch it (`rag_pipeline/tests/test_raster_routing.py`). A
+raster answer satisfies the map check because its result builds a layer, not because of the tool's
+name: `map_layers.delivers_map_layer` asks the delivery boundary per tool result, and the
+`_MAP_LAYER_TOOLS` tuple beside it is read only by tests (a name says nothing about whether the
+call succeeded, which is how a failed `admin_boundary` once reported a layer). Before
 that it took four tool calls to draw one GeoTIFF — `add_map_layer` and `add_raster_layer` each
 rejected it once for being the wrong kind of thing the other one handles — which is the
 practical reason the delivery contract below now names three routes, not two.

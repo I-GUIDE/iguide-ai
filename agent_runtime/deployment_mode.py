@@ -120,6 +120,19 @@ def persistent_memory_allowed() -> bool:
     return not is_local()
 
 
+def request_may_widen() -> bool:
+    """Whether a request body may switch ON something this deployment has switched off, or point
+    the agent at server paths of the caller's choosing.
+
+    Only where the caller is the team: ``dev`` (gated by the API key) and ``local`` (a laptop).
+    In ``token`` and ``demo`` mode the caller is a member of the public, and a request may narrow
+    what the deployment offers but never widen it. Two fields did widen it (stage 106):
+    ``skillPaths`` handed any server directory to skill discovery, and ``codeExec: true`` turned
+    the sandbox on over ``AGENT_CODE_EXEC=0``.
+    """
+    return current_mode() in (DEV, LOCAL)
+
+
 # Hosts that are this machine. Anything else is named as REMOTE in the local-mode banner.
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "[::1]", "::1")
 

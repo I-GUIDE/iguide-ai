@@ -102,6 +102,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 103 | [A stable prefix: fixed system message, one-time compaction](#stage-103) | 2026-11-23 | `AGENT_CODE_LOOP_CONTEXT=stable` (default `trim`): the brief rides in the history as a reminder stored once per change, and the context is compacted in one-time steps (older results pruned, oldest whole turns folded into a deterministic digest) instead of trimmed every step. Live 6-turn conversation: first call of each later turn 97–99% cached against 0–3% (trim) once a budget binds; uncached prompt tokens down 72–75% |
 | 104 | [The evaluation reads the map and the files, not only the words](#stage-104) | 2026-11-24 | The designed four-turn conversation is scored three ways per turn: what the event stream delivered (`designed.py`), what the produced vector and raster files hold, including the follow-up's figures against the turn-2 file (`designed_eval.py`), and what the real map UI drew when the turn is replayed through it (`gis_harness.screenshots`). Four arms × three trials: all 12/12 on every layer; the current stack alone answers the follow-up from its record (2 calls, no tools), and dsh alone draws the county once |
 | 105 | [The rest of the GIS harness on the current stack, the own loop and dsh](#stage-105) | 2026-11-24 | Twelve remaining harness tasks × three trials on three arms. Solvable tasks at parity (22/23, 21/21, 22/23 after Overpass 504s); the single loops make 26–28% fewer model calls. Refusals 12/12 for the current stack against 9/12 for each single loop: on U04 they say the destination is unreachable, then volunteer the travel time to the nearest reachable node, which the harness scores as invented. One dsh turn ended on its own narration |
+| 106 | [A request may narrow what a deployment offers, never widen it](#stage-106) | 2026-11-30 | `skillPaths` named any server directory for skill discovery and `codeExec: true` overrode `AGENT_CODE_EXEC=0`, with no check on the caller. Both are now honoured only in `dev` and `local` mode (`deployment_mode.request_may_widen`). A tool can be declared not idempotent, so the repeat memo runs it every time |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -12794,3 +12795,46 @@ not decided here.
 
 Traces: `gis_harness/runs/h2-{current,own,dsh}/` (gitignored), and the inspector page's
 "The rest of the harness" tables.
+
+## Stage 106 — A request may narrow what a deployment offers, never widen it {#stage-106}
+
+**Why.** The plugin plan ([plugin-system-plan.md](plugin-system-plan.md)) lets users add skills and
+tools through a checked route. The inventory made for it found that the chat request body already
+reached tool wiring with no check on who was asking (`_normalize_agent_chat_request`,
+`api/server.py`):
+- **`skillPaths`** went straight to `SkillRegistry.discover`, so any caller could name server
+  directories for skill discovery;
+- **`codeExec: true`** overrode `AGENT_CODE_EXEC=0`, so a deployment that had switched the sandbox
+  off could have it switched back on by a request.
+
+Neither was tested for what a caller could do with it. They are closed because the route that
+replaces them is about to exist.
+
+**Change.**
+- **`deployment_mode.request_may_widen()`** is true in `dev` and `local` mode, where the caller is
+  the team, and false in `token` and `demo`. Where it is false, the body parser drops
+  request-supplied skill roots, and ignores `codeExec: true` when the deployment has code execution
+  off. A request can still switch code execution OFF in every mode.
+- **The other body switches were read and left as they are:**
+  - `codePeer`: a CLI peer runs only when the operator has given it a credential and built its
+    image, which is the operator's decision to offer it;
+  - `includeMcpTools`, `mcpModules`: bounded by what the deployment's own MCP server lists;
+  - `unifiedPeer`, `enabledSearchMethods`, `agentDev`: change how the caller's own turn is
+    arranged or traced, and add no capability;
+  - `filePaths`: appended to the request as text. What a path can open is decided by the file
+    tools' own roots, as before.
+- **A tool can be declared not idempotent** (`turn_log.mark_not_idempotent`). The repeat memo
+  (stage 42) answers an identical call from the turn's log while no step has produced a new result
+  since. That is right for a read and wrong for a call with an effect beyond its result, such as
+  a question to the user. `run_tool_with_memo` now runs such a call every time. Nothing is marked
+  yet; plugin manifests will mark their own tools.
+- **One sentence in `AGENTS.md` was wrong.** It said `add_raster_layer` "counts as a delivery in
+  `_MAP_LAYER_TOOLS`". No production code reads that tuple: `map_layers.delivers_map_layer`
+  decides from the result. Corrected.
+
+**Tests.** `test_request_cannot_widen.py` (four modes × both fields, and that narrowing always
+works) and `test_memo_idempotent_flag.py`.
+
+**Not done.** `includeMcpTools: true` still overrides `AGENT_INCLUDE_MCP_TOOLS=0`. It is a
+capability toggle, not a boundary, and a deployed UI may rely on it.
+

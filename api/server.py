@@ -445,6 +445,18 @@ def _normalize_agent_chat_request(data: dict) -> dict:
     # models that would reject the argument.
     reasoning_effort = _coalesce(data.get("reasoningEffort"), data.get("reasoning_effort"))
     code_exec = None if code_exec_raw is None else bool(code_exec_raw)
+    # A request may narrow what this deployment offers, never widen it, unless the caller is the
+    # team (deployment_mode.request_may_widen). Dropped here, at the edge, so nothing downstream
+    # has to remember the rule.
+    if not deployment_mode.request_may_widen():
+        if skill_roots:
+            logger.info("request-supplied skill roots ignored in %s mode", deployment_mode.current_mode())
+            skill_roots = None
+        if code_exec is True:
+            from agent_runtime.code_execution import is_code_exec_enabled
+            if not is_code_exec_enabled():
+                logger.info("codeExec=true ignored: code execution is off for this deployment")
+                code_exec = None
     # Which code-peer backend runs THIS request: "langchain" (the built-in peer),
     # "opencode" or "claude". Absent, the AGENT_CODE_PEER env default applies, so a
     # client that never sends it behaves exactly as before.

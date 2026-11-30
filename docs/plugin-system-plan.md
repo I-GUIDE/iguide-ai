@@ -58,17 +58,18 @@ Each is taken from a system that does it well, or from a documented failure.
 
 ## Phase 0: close the doors the later phases depend on
 
-Small, and worth doing whatever happens to the rest.
+**Done:** [Stage 106](agent-architecture-changes.md#stage-106). Small, and worth doing whatever
+happens to the rest.
 
 - **Request-supplied wiring switches get a policy per mode and role.** The chat request body
   reaches tool wiring directly: `skillPaths`, `codePeer`, `codeExec`, `includeMcpTools`,
   `mcpModules`, `unifiedPeer` (`api/server.py`, the body parser). `skillPaths` hands
   caller-chosen directories to `SkillRegistry.discover`. Create mode gives users a proper way to
   add skills, so this one becomes dev and local only. The others are audited one by one.
-- **The repeat memo learns which tools are safe to answer from the record.** It is name-agnostic
-  today (`run_tool_with_memo`), so a tool with a side effect and no `file_` or `layer_` id in its
-  result is served from cache. A per-tool `idempotent` flag fixes that before user-written tools
-  exist.
+- **The repeat memo learns which tools are safe to answer from the record.** It answers an
+  identical call from the turn's log while no step has produced a new result since
+  (`run_tool_with_memo`), whatever the tool. A per-tool `idempotent` flag lets a call with an
+  effect beyond its result run every time, before user-written tools exist.
 - **One stale sentence.** `AGENTS.md` says `add_raster_layer` "counts as a delivery in
   `_MAP_LAYER_TOOLS`". No production code reads that tuple; `map_layers.delivers_map_layer` decides
   from the payload. Correct the sentence.
