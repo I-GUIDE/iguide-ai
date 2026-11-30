@@ -113,6 +113,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 114 | [A loaded skill's files are in the code sandbox](#stage-114) | 2026-11-30 | `load_skill` copies the skill's directory into the conversation's workspace at `skills/<name>/`, so its scripts run as files and its binary assets are readable. Measured in the real sandbox |
 | 115 | [Users keep, install and share skills](#stage-115) | 2026-11-30 | A per-user skill store with content-hash versions, the format's checks, private/link/public visibility, moderator takedown, and installs pinned to a version. Installed skills reach only their user's turns, after the shipped ones. Routes in a blueprint |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
+| G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -13526,4 +13527,114 @@ The LiteLLM in front of AnvilGPT is Purdue's, upstream of us; this does not chan
 **Not done.** Anthropic still goes direct with its own key (not OpenAI-compatible). The demo
 pin's defaults are restated in `policy.py` because the gateway does not import `api/server.py`;
 a test holds them equal. Not yet run on the VM.
+
+
+## Stage G2 — The egress proxy and the code execution service {#stage-g2}
+
+Gateway slice G2 (docs/plugin-system-plan.md, "Order of work" and "Per-user compute
+environment", step 1). Two flags, both off by default. With both unset, every `docker run` the
+executor issues is byte-for-byte what it was (`test_flags_off_argv_unchanged`), and
+`AGENT_CODE_EXEC_NETWORK` keeps its meaning and its refusal outside local and dev mode.
+
+**Why.** Stage 49 measured three ways for code to reach public data. Raw network (version 2)
+answered as many questions as the tool bridge but had all three legs of the lethal trifecta: from
+the default bridge, a run reached the agent's API, the embedding and MCP servers, another agent
+and the production OpenSearch cluster, and nothing recorded what it fetched. That is why
+`AGENT_CODE_EXEC_NETWORK` is refused outside dev and local mode, and why Phase 2's per-user
+compute environment waits on this slice. Separately, the agent holds the Docker socket, which is
+root on the host, in the same process that runs model-written tool calls (system-components
+Part 2).
+
+**Change: the egress proxy (`gateway/egress/`, flag `AGENT_CODE_EXEC_EGRESS`).**
+- **Levels** after Claude.ai's: `packages` (PyPI), `geodata` (PyPI plus
+  `public_data_tools.bridge_hosts()`, 21 hosts in all), `all` (only where
+  `AGENT_CODE_EXEC_EGRESS_ALLOW_ALL=1`, otherwise refused to `geodata` with a warning).
+  `AGENT_CODE_EXEC_EGRESS_HOSTS` adds hosts.
+- **The network.** A run container (and, with the flag on, its install container) joins
+  `iguide-codeexec`, a Docker network created `--internal`, whose only other member is the proxy.
+  The run is given `HTTP(S)_PROXY`. It has no other route, and Docker's DNS there resolves no
+  outside name, so a name is not a channel out either.
+- **The proxy is Squid** (Debian's `squid-openssl` 5.7), not code of ours, as the plan asks: a
+  forward proxy is easy to get subtly wrong. `policy.squid_conf` writes its configuration and
+  `image/` builds it with no pip, from the standard library only. TLS is spliced, never
+  decrypted (`ssl_bump peek step1; splice allowed_sni; terminate all`). The host must pass the
+  allowlist on the CONNECT line and again as the SNI of the client's hello.
+- **Private addresses are refused twice.** First, Squid's external helper resolves the host and
+  applies `public_data_tools.public_address`, the rule `public_data_tools.fetch` uses (factored
+  out of `resolve_public` so both import one function). Second, Squid's own `dst` ACL checks its
+  own DNS answer, the one it connects with, against `NONPUBLIC_NETWORKS`. A test holds that list
+  to the Python rule over 120,000 addresses and every range's edges. It is stricter in a few
+  places: the 6to4 relay range, and three IPv6 ranges that are reserved but that Python 3.11 calls
+  global.
+- **Every request names its run and turn.** Each run logs in to the proxy as
+  `r<container name>.t<turn id>`, with a password that is an HMAC of that name under
+  `AGENT_CODE_EXEC_EGRESS_SECRET`. The secret never enters a container, so one run cannot claim
+  another's name. Squid logs the user, method, URL (host:port for HTTPS: nothing is decrypted),
+  SNI, server address, bytes, and the helper's reason for a refusal (`%ea`).
+- **Caps per run** (the tool bridge's numbers): 30 requests, 20 a minute, and 500 MB. The bytes
+  are summed from the log at each new connection; a single HTTPS download cannot be cut short
+  without decryption. Plain HTTP replies are also capped by `reply_body_max_size`. Squid asks its
+  helper twice about one tunnel (on the CONNECT, then after peeking at the hello), so the helper
+  counts each client connection once, by source port. The first live cap test let one request
+  through at a cap of two before this.
+- **A refusal is explained to the run.** For a refused HTTPS host, Squid delivers its refusal over
+  TLS with a placeholder certificate (named `refused-by-the-iguide-egress-proxy.invalid`), so the
+  client reports a certificate error. A plain-HTTP client gets a 403 page naming the host. In
+  both cases the executor appends a note from the log to the run's stderr: every host reached,
+  and for each refused one the reason and the setting that would allow it, or that no setting
+  would. `CodeExecutor.execute`'s arguments and result shape are unchanged; the note is text in
+  `stderr`.
+
+**Change: the code execution service (`gateway/code_exec/`, flag
+`AGENT_CODE_EXEC_SERVICE_URL`).**
+- `ServiceCodeExecutor` is a `DockerCodeExecutor` whose two Docker steps (the install phase and the
+  run phase, plus the image probe) are requests to the service. Everything `execute` does around
+  them stays in the agent: the workspace, staging, the tool bridge, artifacts and the run record.
+  So `execute`'s interface is unchanged. `_supervise` takes the service's run as its "process"
+  (`_RemoteRun`, polled for new output into the same files), so the time limit, Stop, the stack
+  sample and the concurrent review work unchanged.
+- **The service builds every `docker run` itself.** A request names paths and switches, never an
+  argument vector. Each path must resolve inside the work root and match the shape the executor
+  creates (`agentexec_*`, a workspace's `.deps`, a run's `_bridge`); symlinks out of the root and
+  `..` are refused. Image, limits and network posture are the service's settings.
+- Compose: `egress-proxy` and `code-exec` services behind the `gateway` profile, the
+  fixed-name `iguide-codeexec` (internal) and `iguide-egress-out` networks, and
+  `docker-compose.gateway.yml`, which points agent-api at both proxies and the service and drops
+  its Docker socket mount and root user.
+
+**Measured** (2026-11-30, this cloud container, Docker 29.9.3, level `geodata`):
+- From a container on the internal network: TIGERweb 200 and PyPI 200 through the proxy;
+  example.com refused (not on the list); 169.254.169.254 403 through the proxy and unreachable
+  directly; the network's Docker gateway (172.18.0.1) 403 through the proxy and unreachable
+  directly; a service beside the proxy (a stand-in for agent-api on the proxy's other network) 403
+  by name through the proxy and unreachable directly by address. Even with that service's name
+  added to the allowlist, it was refused (`nonpublic`), and a wrong run password got 407.
+  Direct to the internet, the name did not resolve.
+- Through `DockerCodeExecutor.execute` with `requests` undeclared in the image: the install phase
+  reached pypi.org and files.pythonhosted.org through the proxy, and the run reached TIGERweb.
+  Its stderr ended with the four notes, for example "[egress] example.com: refused, not on the
+  allowlist of egress level 'geodata'. AGENT_CODE_EXEC_EGRESS_HOSTS=example.com would allow it…".
+- Through `ServiceCodeExecutor` in a process with no `docker` on its PATH: the same result, and
+  every log line of the install and the run carried the turn id; a 3 s time limit killed its run
+  through the service.
+- Per-run cap at 2: requests 1 and 2 got 200, and 3 and 4 were refused, logged `max_requests`.
+
+**One Stage 49 question again, through the proxy** (T09L, the only one of S49.5's questions whose
+wording is in this tree; local mode, Lumen deepseek-v4-flash through the G1 model proxy, egress
+`geodata`, one trial, peers loop). It was answered correctly: Moran's I 0.5969, p = 0.0001, the
+reference value, with a Gi* layer on the map (16 hot and 11 cold tracts at p < 0.05). It took
+390 s, against S49.5's 406 s on raw network and 270 s through the bridge. The code reached
+api.census.gov and api.censusreporter.org through the proxy (4 tunnels each) and was refused
+nothing. All six of its runs' log lines carry the turn id, and the model proxy recorded the turn's
+40 model calls (1.43M tokens, 0.24 coins) under the same id, so the two records join. As in
+S49.5's network version, the answer's Sources line did not name the data the code fetched
+(Census Reporter): the egress log now holds it, but nothing reads it into the answer yet. The
+other S49.5 questions were not re-run: their wording is in the run archive, which is not in this
+repository, and rewording them would not be a re-run.
+
+**Not done.** Per-user levels and the approval for a new host (step 2 of the compute environment)
+are not built: the level is the deployment's. Decryption (step 4: keys, GET-only, full URLs in
+the log) is not built either. gVisor is not used. The agent still mounts the socket unless
+`docker-compose.gateway.yml` is used. The Sources line does not yet read the egress log. Not yet
+run on the VM.
 

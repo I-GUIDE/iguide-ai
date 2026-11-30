@@ -1,0 +1,24 @@
+# Gateway G1 and G2 for agent-api: its model calls go through the model proxy and its code runs
+# through the code execution service, so it needs neither the model keys nor the Docker socket.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gateway.yml --profile gateway up -d
+#
+# Move OPENAI_KEY / LUMEN_API_KEY / ANVILGPT_KEY and AGENT_CODE_EXEC_EGRESS_SECRET into
+# gateway.env (read only by the gateway services) and out of .env. Without this file every
+# gateway flag stays off and agent-api runs as before.
+services:
+  agent-api:
+    environment:
+      - AGENT_MODEL_PROXY_URL=http://model-proxy:5056
+      - AGENT_CODE_EXEC_SERVICE_URL=http://code-exec:5057
+    # The socket mount and root are gone; the work root stays (shared with code-exec at the same
+    # path), and so does the file store.
+    user: appuser
+    volumes: !override
+      - agent_chat_files:/app/agent_chat_files
+      - /tmp/iguide_codeexec:/tmp/iguide_codeexec
+    depends_on:
+      model-proxy:
+        condition: service_healthy
+      code-exec:
+        condition: service_healthy

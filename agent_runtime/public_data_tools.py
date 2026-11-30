@@ -185,10 +185,23 @@ def resolve_public(host: str,
     if not addresses:
         raise Refused(f"{host} does not resolve")
     for address in addresses:
-        ip = ipaddress.ip_address(address.split("%", 1)[0])
-        if not ip.is_global or ip.is_multicast:
+        if not public_address(address):
             raise Refused(f"{host} resolves to a non-public address, so it is not fetched")
     return addresses
+
+
+def public_address(address: str) -> bool:
+    """Whether one resolved address may be connected to: global and not multicast.
+
+    The one rule every way out of the deployment applies: this fetch, and the code sandbox's
+    egress proxy (gateway/egress), whose helper imports this module. It blocks loopback, the
+    host's Docker gateway, the services beside the agent, the LAN and the cloud metadata
+    address (169.254.169.254, link-local)."""
+    try:
+        ip = ipaddress.ip_address(str(address).split("%", 1)[0])
+    except ValueError:
+        return False
+    return bool(ip.is_global and not ip.is_multicast)
 
 
 def _session():

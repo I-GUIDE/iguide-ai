@@ -1021,6 +1021,26 @@ Things that will look wrong if you don't know them:
   `AGENT_MODEL_PROXY_URL=http://127.0.0.1:5056`. In compose: `--profile gateway`, service
   `model-proxy`, from the agent's own image. Anthropic still goes direct.
 
+**G2, the egress proxy and the code execution service** (`gateway/egress/`, `gateway/code_exec/`,
+Stage G2). `AGENT_CODE_EXEC_EGRESS=packages|geodata|all` gives code runs network the safe way. The
+run joins the internal Docker network `iguide-codeexec`, whose only exit is Squid. Squid allows the
+level's hosts, on public addresses only, within per-run caps, and logs each request as
+`r<run>.t<turn>`. `AGENT_CODE_EXEC_SERVICE_URL` moves container launching into a service, so the
+agent needs no Docker socket (`docker-compose.gateway.yml`).
+
+- **`AGENT_CODE_EXEC_NETWORK` is a different flag and stays what it was:** raw network, local and
+  dev mode only. When both are set, egress wins.
+- **The address rule is one function**, `public_data_tools.public_address`. Squid's helper imports
+  that module, copied into the egress image. Change the rule there, and `NONPUBLIC_NETWORKS` must
+  still cover it (`test_squids_own_list_covers_every_nonpublic_address`).
+- **A refused HTTPS host looks like a certificate error to the client.** Squid answers over TLS with
+  a placeholder certificate. The explanation the model can act on is the `[egress]` note appended
+  to the run's stderr from the log.
+- **The service accepts paths, never an argv.** Anything new it has to mount must be validated
+  under the work root in `gateway/code_exec/server.py`, not passed through.
+- **Both sides must agree** on `AGENT_CODE_EXEC_EGRESS*` and on the work root's path: the proxy, the
+  service and the agent read the same variables, and Docker mounts the work root by host path.
+
 ## Deployment
 
 **The VM runs the `snapshot` branch, not `prototype`.** `prototype` is where PRs land, and

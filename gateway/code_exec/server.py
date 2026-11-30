@@ -1,0 +1,312 @@
+"""The code execution service (gateway G2): the only holder of the Docker socket.
+
+The agent keeps everything ``CodeExecutor.execute`` does around a run (the workspace, staging, the
+tool bridge, artifacts, the run record) and asks this service for the two things that need Docker:
+an install phase and a run phase. ``agent_runtime.code_execution.ServiceCodeExecutor`` is the
+client, selected by ``AGENT_CODE_EXEC_SERVICE_URL``; ``execute``'s arguments and result are the
+same either way.
+
+**The service builds every ``docker run`` itself.** A request names paths and switches, never an
+argument vector, and each path must be inside ``AGENT_CODE_EXEC_WORK_ROOT`` and of the shape the
+executor creates (``agentexec_*`` run dirs, a workspace's ``.deps``, a run's ``_bridge``). The image,
+memory, CPU and network posture are the service's settings. So a caller that can reach this
+service can start a sandboxed run over its own work dir, and nothing more: no host path, no
+privileged flag, no other image. The work root is shared with the agent at the same path, as it is
+today between agent-api and the host's Docker.
+
+Routes::
+
+    POST /v1/install           {work, deps, deps_cache?, constraints?, turn?} -> the finished phase
+    POST /v1/runs              {work, deps_cache?, entrypoint?, bridge_dir?, runtime?, turn?} -> {id}
+    GET  /v1/runs/<id>?out=&err=  new output since those byte offsets, and whether it has ended
+    POST /v1/runs/<id>/signal  {"signal": "USR1" | "KILL"}   (a stack sample, or a kill)
+    GET  /v1/runs/<id>/egress  the run's network record (gateway/egress/log.py), once it ended
+    DELETE /v1/runs/<id>
+    POST /v1/probe             what the image ships, {name: version} or null
+    GET  /health
+
+``AGENT_CODE_EXEC_SERVICE_TOKEN``, when set, is required on every route but ``/health``.
+Run it: ``python -m gateway.code_exec`` (loopback, port 5057).
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import os
+import re
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from agent_runtime import code_execution as ce
+from agent_runtime import fork_safe
+
+logger = logging.getLogger("gateway.code_exec")
+
+DEFAULT_PORT = 5057
+TOKEN_ENV = "AGENT_CODE_EXEC_SERVICE_TOKEN"
+_KEEP_ENDED_S = 600
+
+_lock = threading.Lock()
+_runs: Dict[str, Dict[str, Any]] = {}
+_executor: Optional[ce.DockerCodeExecutor] = None
+
+
+class Refused(ValueError):
+    pass
+
+
+def executor() -> ce.DockerCodeExecutor:
+    global _executor
+    if _executor is None:
+        _executor = ce.DockerCodeExecutor()
+    return _executor
+
+
+def _root() -> Path:
+    raw = (os.getenv(ce.WORK_ROOT_ENV) or "").strip()
+    if not raw:
+        raise Refused(f"the service needs {ce.WORK_ROOT_ENV}: runs mount only paths under it")
+    return Path(raw).resolve()
+
+
+def _inside(value: Any, what: str, pattern: str) -> Path:
+    """A path the request named, resolved, inside the work root and of the expected shape."""
+    if not isinstance(value, str) or not value:
+        raise Refused(f"{what} is required")
+    path = Path(value).resolve()
+    root = _root()
+    if root not in path.parents:
+        raise Refused(f"{what} is not under the work root")
+    if not re.fullmatch(pattern, str(path.relative_to(root))):
+        raise Refused(f"{what} is not a path the executor creates")
+    if not path.is_dir():
+        raise Refused(f"{what} does not exist")
+    return path
+
+
+def _work(spec: Dict[str, Any]) -> Path:
+    return _inside(spec.get("work"), "work", r"agentexec_[A-Za-z0-9_]+")
+
+
+def _optional(spec: Dict[str, Any], key: str, pattern: str) -> Optional[Path]:
+    return _inside(spec[key], key, pattern) if spec.get(key) else None
+
+
+def _deps_cache(spec: Dict[str, Any]) -> Optional[Path]:
+    return _optional(spec, "deps_cache", r"agentws_[A-Za-z0-9_.-]+/" + re.escape(ce.DEPS_DIRNAME))
+
+
+def _turn(spec: Dict[str, Any]) -> Optional[str]:
+    turn = spec.get("turn")
+    return turn if isinstance(turn, str) and re.fullmatch(r"[A-Za-z0-9-]{1,64}", turn) else None
+
+
+def _token_ok(request: Request) -> bool:
+    want = (os.getenv(TOKEN_ENV) or "").strip()
+    if not want:
+        return True
+    got = request.headers.get("x-iguide-exec-token") or ""
+    return hmac.compare_digest(want.encode(), got.encode())
+
+
+def _refuse(status: int, message: str) -> JSONResponse:
+    return JSONResponse({"error": message}, status_code=status)
+
+
+def _guarded(handler):
+    async def wrapped(request: Request):
+        if not _token_ok(request):
+            return _refuse(401, "the code execution service did not accept this caller")
+        try:
+            raw = await request.body() if request.method == "POST" else b""
+            body = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            return _refuse(400, "the body is not JSON")
+        try:
+            from starlette.concurrency import run_in_threadpool
+
+            return await run_in_threadpool(handler, request, body if isinstance(body, dict) else {})
+        except Refused as exc:
+            return _refuse(400, str(exc))
+    return wrapped
+
+
+def install(request: Request, spec: Dict[str, Any]) -> JSONResponse:
+    work = _work(spec)
+    deps = spec.get("deps")
+    if not isinstance(deps, list) or not deps:
+        raise Refused("deps must be a non-empty list")
+    kept, rejected = ce._sanitize_deps(deps)
+    if rejected or len(kept) != len(deps):
+        raise Refused(f"unsafe dependencies refused: {rejected}")
+    constraints = spec.get("constraints")
+    if constraints is not None and not (isinstance(constraints, str)
+                                        and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}\.txt", constraints)):
+        raise Refused("constraints is a file name under the run's pip directory")
+    name = f"agentexec_pip_{uuid.uuid4().hex[:12]}"
+    argv = executor().build_install_argv(work, kept, name, _deps_cache(spec), constraints,
+                                         turn=_turn(spec))
+    try:
+        proc = fork_safe.run(argv, capture_output=True, text=True,
+                             timeout=ce.DEFAULT_INSTALL_TIMEOUT + 5)
+    except subprocess.TimeoutExpired as exc:
+        fork_safe.run(["docker", "kill", name], capture_output=True)
+        out, err = ce._timed_out_output(exc)
+        return JSONResponse({"name": name, "returncode": None, "stdout": out, "stderr": err,
+                             "timed_out": True})
+    return JSONResponse({"name": name, "returncode": proc.returncode, "stdout": proc.stdout,
+                         "stderr": proc.stderr, "timed_out": False})
+
+
+def start_run(request: Request, spec: Dict[str, Any]) -> JSONResponse:
+    work = _work(spec)
+    entrypoint = spec.get("entrypoint")
+    if entrypoint is not None:
+        if not (isinstance(entrypoint, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,200}",
+                                                             entrypoint)
+                and ".." not in entrypoint.split("/")):
+            raise Refused("entrypoint is a relative path inside the work dir")
+    bridge = _optional(spec, "bridge_dir", r"agentexec_[A-Za-z0-9_]+_bridge")
+    name = f"agentexec_{uuid.uuid4().hex[:12]}"
+    argv = executor().build_argv(work, name, _deps_cache(spec), entrypoint,
+                                 **({"bridge_dir": bridge} if bridge else {}),
+                                 **({"runtime": True} if spec.get("runtime") else {}),
+                                 turn=_turn(spec))
+    out = tempfile.NamedTemporaryFile(prefix=f"{name}_out_", delete=False)
+    err = tempfile.NamedTemporaryFile(prefix=f"{name}_err_", delete=False)
+    proc = fork_safe.popen(argv, stdout=out, stderr=err)
+    with _lock:
+        _sweep()
+        _runs[name] = {"proc": proc, "out": out.name, "err": err.name, "ended": None}
+    out.close()
+    err.close()
+    return JSONResponse({"id": name})
+
+
+def _sweep() -> None:
+    now = time.monotonic()
+    for key in [k for k, r in _runs.items() if r["ended"] and now - r["ended"] > _KEEP_ENDED_S]:
+        _forget(key)
+
+
+def _forget(name: str) -> None:
+    run = _runs.pop(name, None)
+    if run:
+        for f in (run["out"], run["err"]):
+            try:
+                os.unlink(f)
+            except OSError:
+                pass
+
+
+def _run(name: str) -> Dict[str, Any]:
+    with _lock:
+        run = _runs.get(name)
+    if run is None:
+        raise Refused(f"no run {name}")
+    return run
+
+
+def _read_from(path: str, offset: int) -> bytes:
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(max(0, offset))
+            return fh.read(4 * 1024 * 1024)
+    except OSError:
+        return b""
+
+
+def poll_run(request: Request, spec: Dict[str, Any]) -> JSONResponse:
+    name = request.path_params["id"]
+    run = _run(name)
+    rc = run["proc"].poll()
+    if rc is not None and run["ended"] is None:
+        run["ended"] = time.monotonic()
+    try:
+        oo, eo = int(request.query_params.get("out") or 0), int(request.query_params.get("err") or 0)
+    except ValueError:
+        raise Refused("out and err are byte offsets")
+    out, err = _read_from(run["out"], oo), _read_from(run["err"], eo)
+    done = rc is not None and len(out) < 4 * 1024 * 1024 and len(err) < 4 * 1024 * 1024
+    return JSONResponse({"done": done, "returncode": rc if done else None,
+                         "out": out.decode("utf-8", "replace"), "out_bytes": len(out),
+                         "err": err.decode("utf-8", "replace"), "err_bytes": len(err)})
+
+
+def signal_run(request: Request, spec: Dict[str, Any]) -> JSONResponse:
+    name = request.path_params["id"]
+    _run(name)
+    sig = spec.get("signal")
+    if sig == "USR1":
+        argv = ["docker", "kill", "--signal", "USR1", name]
+    elif sig == "KILL":
+        argv = ["docker", "kill", name]
+    else:
+        raise Refused("signal is USR1 (a stack sample) or KILL")
+    proc = fork_safe.run(argv, capture_output=True, text=True, timeout=30)
+    return JSONResponse({"returncode": proc.returncode})
+
+
+def egress_of(request: Request, spec: Dict[str, Any]) -> JSONResponse:
+    names = [n for n in (request.query_params.get("names") or "").split(",")
+             if re.fullmatch(r"agentexec_(pip_)?[0-9a-f]{12}", n)]
+    return JSONResponse({"note": ce.egress_note(*names)})
+
+
+def delete_run(request: Request, spec: Dict[str, Any]) -> JSONResponse:
+    with _lock:
+        _forget(request.path_params["id"])
+    return JSONResponse({"ok": True})
+
+
+def probe(request: Request, spec: Dict[str, Any]) -> JSONResponse:
+    return JSONResponse({"versions": executor()._probe_versions()})
+
+
+async def health(request: Request) -> JSONResponse:
+    return JSONResponse({"ok": True})
+
+
+app = Starlette(routes=[
+    Route("/v1/install", _guarded(install), methods=["POST"]),
+    Route("/v1/runs", _guarded(start_run), methods=["POST"]),
+    Route("/v1/runs/{id}", _guarded(poll_run), methods=["GET"]),
+    Route("/v1/runs/{id}", _guarded(delete_run), methods=["DELETE"]),
+    Route("/v1/runs/{id}/signal", _guarded(signal_run), methods=["POST"]),
+    Route("/v1/egress", _guarded(egress_of), methods=["GET"]),
+    Route("/v1/probe", _guarded(probe), methods=["POST"]),
+    Route("/health", health, methods=["GET"]),
+])
+
+
+def main(argv: Optional[list] = None) -> None:
+    import argparse
+
+    import uvicorn
+
+    parser = argparse.ArgumentParser(prog="python -m gateway.code_exec",
+                                     description="The gateway's code execution service (G2).")
+    parser.add_argument("--host", default=os.getenv("CODE_EXEC_HOST") or "127.0.0.1")
+    parser.add_argument("--port", type=int, default=int(os.getenv("CODE_EXEC_PORT")
+                                                        or DEFAULT_PORT))
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=os.getenv("LOG_LEVEL") or "INFO")
+    logger.info("code execution service on %s:%s; work root %s; image %s; egress %s",
+                args.host, args.port, os.getenv(ce.WORK_ROOT_ENV) or "(unset)",
+                executor().image, ce.egress_level())
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning", access_log=False,
+                lifespan="off")
+
+
+__all__ = ["app", "main"]
