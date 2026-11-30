@@ -406,7 +406,9 @@ stage 115). Listed is not installed: a public skill is in nobody's turn until th
 pinned to a version, and visibility is checked at each turn, so revoking a link or a takedown
 reaches every installer. The `skills` plugin puts installed roots BEFORE the deployment's, because
 discovery lets a later root win a name and a shipped skill must never be shadowed. The routes are
-a blueprint in `api/skill_routes.py`, not in `api/server.py`.
+a blueprint in `api/skill_routes.py`, not in `api/server.py`. A skill can also come from a public GitHub repository
+(`agent_runtime/skill_sources.py`, stage 116), fetched by the agent process, pinned to a commit, and
+private-only when neither the repository nor the skill names a licence.
 
 **Asking the user is one mechanism with two entrances** (`agent_runtime/ask_user.py`, stage 108).
 The model may call `ask_user` (off unless `AGENT_ASK_USER=1`), and a plugin's `before_tool` hook

@@ -660,6 +660,10 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .pluginpanel .skill-form textarea { width: 100%; box-sizing: border-box; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .pluginpanel .skill-file { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .pluginpanel .skill-file input { max-width: 100%; }
+.pluginpanel .skill-github { display: grid; gap: 6px; min-width: 0; }
+.pluginpanel .skill-github input[type=text] { width: 100%; box-sizing: border-box; font-size: 12.5px; padding: 6px 8px; }
+.pluginpanel .skill-from { margin: 0; }
+.pluginpanel .plugin-when a { color: var(--link); overflow-wrap: anywhere; }
 .pluginpanel .skill-error { margin: 0; font-size: 12px; color: #b42318; overflow-wrap: anywhere; }
 .demohint { font-size: 12.5px; color: #5b6168; margin: 0 0 8px; }
 .democards { display: grid; grid-template-columns: 1fr; gap: 8px; }

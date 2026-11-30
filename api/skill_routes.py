@@ -25,7 +25,7 @@ Caller = Callable[[], Tuple[Any, Optional[Any]]]
 def make_blueprint(caller: Caller) -> Blueprint:
     """The skill routes. *caller* returns ``(user, None)`` or ``(None, response)``, as
     ``api.server._examples_caller`` does."""
-    from agent_runtime import user_skills
+    from agent_runtime import skill_sources, user_skills
 
     bp = Blueprint("skills", __name__)
 
@@ -46,6 +46,8 @@ def make_blueprint(caller: Caller) -> Blueprint:
                 return handler(user, *args, **kwargs)
             except user_skills.SkillStoreError as exc:
                 return error(exc)
+            except skill_sources.SourceError as exc:
+                return jsonify({"error": str(exc), "reason": "github"}), exc.status
             except Exception as exc:  # noqa: BLE001
                 logger.error("Error on skills: %s", exc, exc_info=True)
                 return jsonify({"error": f"Internal server error: {exc}"}), 500
@@ -85,6 +87,45 @@ def make_blueprint(caller: Caller) -> Blueprint:
         result = user_skills.check(submitted_files())
         result.pop("frontmatter", None)
         return jsonify(result)
+
+    def repo_args():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            data = {}
+        return str(data.get("url") or ""), str(data.get("path") or ""), str(data.get("ref") or "")
+
+    @bp.route("/agent/skills/github/preview", methods=["POST"])
+    @guarded
+    def github_preview(user):
+        """POST ``{url, path?, ref?}``: what a fetch would bring, stored nowhere. ``{repo, commit,
+        license, skills: [{path, name, description, ok, issues, url}]}``; a directory holding
+        several skills lists each."""
+        if user is None:
+            raise user_skills.SignInRequired("sign in to fetch skills")
+        url, path, ref = repo_args()
+        return jsonify(skill_sources.preview(skill_sources.parse_repo(url, path=path, ref=ref)))
+
+    @bp.route("/agent/skills/github", methods=["POST"])
+    @guarded
+    def github_import(user):
+        """POST ``{url, path?, ref?}``: fetch one skill and store it, pinned to the commit; 201."""
+        url, path, ref = repo_args()
+        record = user_skills.create_from_github(user, url, path=path, ref=ref)
+        logger.info("Skill %s fetched from %s", record["id"], (record.get("source") or {}).get("url"))
+        return jsonify(user_skills.view(record, user, full=True)), 201
+
+    @bp.route("/agent/skills/<skill_id>/github/check", methods=["POST"])
+    @guarded
+    def github_check(user, skill_id):
+        """The owner asks whether the repository has a newer version. Nothing changes."""
+        return jsonify(user_skills.github_check(user, skill_id))
+
+    @bp.route("/agent/skills/<skill_id>/github/update", methods=["POST"])
+    @guarded
+    def github_update(user, skill_id):
+        """The owner takes the repository's current version as a new version of the skill."""
+        record = user_skills.github_update(user, skill_id)
+        return jsonify(user_skills.view(record, user, full=True))
 
     @bp.route("/agent/skills/<skill_id>", methods=["GET", "PUT", "DELETE"])
     @guarded

@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 
 import type { AgentConfig } from '../agentClient';
 import {
-  type SkillIssue, type SkillListing, type SkillView, SkillRefused, createSkill, deleteSkill,
-  getSkill, installSkill, listSkills, openSharedSkill, setSkillPublic, shareSkill, skillExportUrl,
-  skillShareUrl, uninstallSkill, unshareSkill,
+  type GithubPreview, type SkillIssue, type SkillListing, type SkillView, SkillRefused, checkGithub,
+  createSkill, deleteSkill, getSkill, importGithub, installSkill, listSkills, openSharedSkill,
+  previewGithub, setSkillPublic, shareSkill, skillExportUrl, skillShareUrl, uninstallSkill,
+  unshareSkill, updateFromGithub,
 } from '../skills';
 
 // Skills in the Plugins tab (architecture stage 115). Installed shows the user's own skills and
@@ -76,6 +77,13 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where }: {
         <span className="plugin-count" title={`version ${skill.version}`}>v{short(skill.installedVersion || skill.version)}</span>
       </div>
       <div className="plugin-about">{skill.description}</div>
+      {skill.source?.kind === 'github' && skill.source.url && (
+        <div className="plugin-when">
+          from <a href={skill.source.url} target="_blank" rel="noreferrer">
+            {skill.source.repo}{skill.source.path ? `/${skill.source.path}` : ''} @ {short(skill.source.commit)}
+          </a>{skill.source.license ? ` · ${skill.source.license}` : ' · no licence'}
+        </div>
+      )}
       {skill.takenDown && <div className="plugin-when">A moderator took this skill down. Only you can see it.</div>}
       <div className="skill-actions">
         <button type="button" className="demoback" aria-expanded={open} onClick={onToggle}>
@@ -93,6 +101,21 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where }: {
         {skill.installed && where === 'installed' && (
           <button type="button" className="demoback" disabled={busy}
                   onClick={() => act(() => uninstallSkill(cfg, skill.id), `Uninstalled ${skill.name}.`)}>Uninstall</button>
+        )}
+        {skill.mine && skill.source?.kind === 'github' && (
+          <button type="button" className="demoback" disabled={busy} onClick={async () => {
+            setBusy(true); setNote('');
+            try {
+              const c = await checkGithub(cfg, skill.id);
+              if (!c.changed) setNote(c.note || `Up to date with ${skill.source?.repo} @ ${short(c.latest)}.`);
+              else if (window.confirm(`${skill.source?.repo} has a newer version at ${short(c.latest)}. `
+                + 'Take it as a new version? People who installed this skill keep theirs until they update.')) {
+                await updateFromGithub(cfg, skill.id);
+                onChanged(`${skill.name} now matches ${short(c.latest)}.`);
+              } else setNote(`A newer version is at ${short(c.latest)}; nothing was changed.`);
+            } catch (e: any) { setNote(String(e?.message || e)); }
+            finally { setBusy(false); }
+          }}>Check for updates</button>
         )}
         {skill.mine && (
           <>
@@ -138,8 +161,70 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where }: {
   );
 }
 
+function FromGithub({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string) => void }) {
+  const [url, setUrl] = useState('');
+  const [ref, setRef] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [found, setFound] = useState<GithubPreview | null>(null);
+
+  const look = async () => {
+    setBusy(true); setError(''); setFound(null);
+    try { setFound(await previewGithub(cfg, url.trim(), ref.trim())); }
+    catch (e: any) { setError(String(e?.message || e)); }
+    finally { setBusy(false); }
+  };
+  const take = async (path: string) => {
+    setBusy(true); setError('');
+    try {
+      const made = await importGithub(cfg, url.trim(), path, ref.trim());
+      onAdded(`Added ${made.name} from ${made.source?.repo} @ ${short(made.source?.commit)}. `
+        + 'It stays at that commit until you check for updates.');
+    } catch (e: any) { setError(String(e?.message || e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="skill-github">
+      <input type="text" placeholder="github.com/owner/repo, or a link to the skill's folder"
+             value={url} onChange={(e) => { setUrl(e.target.value); setFound(null); }} />
+      <input type="text" placeholder="Branch, tag or commit (optional)" value={ref}
+             onChange={(e) => { setRef(e.target.value); setFound(null); }} />
+      <div className="skill-actions">
+        <button type="button" className="demoback" disabled={busy || !url.trim()} onClick={look}>
+          {busy && !found ? 'Looking…' : 'Find skills'}
+        </button>
+      </div>
+      {error && <p className="skill-error" role="alert">{error}</p>}
+      {found && (
+        <>
+          <p className="plugin-when">
+            {found.repo} @ {short(found.commit)} · {found.license || 'no licence: usable privately, not shareable'}
+            {' · '}{found.skills.length} skill{found.skills.length === 1 ? '' : 's'} found
+          </p>
+          <ul className="plugin-rows">
+            {found.skills.map((s) => (
+              <li key={s.path} className={`plugin-row${s.ok ? '' : ' is-off'}`}>
+                <div className="plugin-head"><code className="plugin-id">{s.name || s.path}</code>
+                  <span className="plugin-kind">{s.path}</span></div>
+                {s.description && <div className="plugin-about">{s.description}</div>}
+                <Issues issues={s.issues} />
+                {s.ok && (
+                  <div className="skill-actions">
+                    <button type="button" className="demoback" disabled={busy} onClick={() => take(s.path)}>Add this skill</button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
 function AddSkill({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string) => void }) {
   const [open, setOpen] = useState(false);
+  const [from, setFrom] = useState<'file' | 'github'>('file');
   const [text, setText] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -160,12 +245,30 @@ function AddSkill({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string) 
       if (e instanceof SkillRefused) setIssues(e.issues);
     } finally { setBusy(false); }
   };
+  const close = () => { setOpen(false); setError(''); setIssues([]); };
   return (
     <div className="skill-form">
       <p className="plugin-when">
         A skill is a folder with a <code>SKILL.md</code> (the Agent Skills format other agents
-        use). Upload the folder as a zip, or paste just its <code>SKILL.md</code>.
+        use). Upload the folder as a zip, paste just its <code>SKILL.md</code>, or fetch it from a
+        public GitHub repository.
       </p>
+      <div className="subtabs skill-from" role="tablist" aria-label="Where the skill comes from">
+        {(['file', 'github'] as const).map((id) => (
+          <button key={id} type="button" role="tab" aria-selected={from === id}
+                  className={`subtab${from === id ? ' on' : ''}`} onClick={() => setFrom(id)}>
+            {id === 'file' ? 'Zip or SKILL.md' : 'From GitHub'}
+          </button>
+        ))}
+      </div>
+      {from === 'github' ? (
+        <>
+          <FromGithub cfg={cfg} onAdded={(m) => { close(); onAdded(m); }} />
+          <div className="skill-actions">
+            <button type="button" className="demoback" onClick={close}>Cancel</button>
+          </div>
+        </>
+      ) : (<>
       <label className="skill-file">
         Zip file <input type="file" accept=".zip,application/zip"
                         onChange={(e) => setFile(e.target.files?.[0] || null)} />
@@ -180,6 +283,7 @@ function AddSkill({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string) 
         </button>
         <button type="button" className="demoback" onClick={() => setOpen(false)}>Cancel</button>
       </div>
+      </>)}
     </div>
   );
 }
