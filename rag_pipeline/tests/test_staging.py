@@ -316,16 +316,16 @@ def test_staging_shares_the_workspace_the_sandbox_mounts():
 
     The key is prototype's "codeexec" (what deployed conversations' workspaces already use);
     backend_swap used "code_exec" until the 2026-10-01 integration."""
+    import inspect
     import re
 
-    source = Path(__file__).resolve().parents[2] / "agent_runtime" / "supervisor" / "graph.py"
-    text = source.read_text(encoding="utf-8")
-    key = re.compile(r'child_thread_id\(state\.get\("thread_id"\), "([a-z_]+)"\)')
-    staging_call = text.split("make_langchain_staging_tools(", 1)[1][:200]
-    staging_key = key.search(staging_call).group(1)
-    exec_keys = {m.group(1) for m in key.finditer(text)
-                 if "make_code_execution_tools(" in text[max(0, m.start() - 300):m.start()]}
-    assert staging_key == "codeexec", staging_call
+    from agent_runtime.plugins import builtin
+
+    # The two bindings are plugin manifests since stage 107; each names its workspace by role.
+    key = re.compile(r'child_thread\("([a-z_]+)"\)')
+    staging_key = key.search(inspect.getsource(builtin._staging)).group(1)
+    exec_keys = set(key.findall(inspect.getsource(builtin._code_exec)))
+    assert staging_key == "codeexec", staging_key
     assert exec_keys == {staging_key}, (staging_key, exec_keys)
 
 

@@ -76,8 +76,9 @@ happens to the rest.
 
 ## Phase 1: the plugin contract and registry
 
-A behaviour-preserving refactor. It serves the current peers and the single loop alike, so it does
-not wait on the decision to adopt the single loop.
+**Registry done:** [Stage 107](agent-architecture-changes.md#stage-107), for the analyze and code
+peers and the single loop. A behaviour-preserving refactor: it serves the current peers and the
+single loop alike, so it does not wait on the decision to adopt the single loop.
 
 **The manifest** (`agent_runtime/plugins/`), one per toolset, extending today's
 `capability_registry.Toolset`:

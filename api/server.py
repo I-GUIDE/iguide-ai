@@ -155,6 +155,11 @@ if platform_endpoints.search_tier_note():
     logger.info("%s", platform_endpoints.search_tier_note())
 if deployment_mode.boot_warning():
     logger.warning("%s", deployment_mode.boot_warning())
+# The plugin registry is built here, at import, so a profile that names no plugin stops the boot
+# instead of reading as a feature that went missing (stage 107). Let it raise.
+from agent_runtime import plugins as _plugins  # noqa: E402
+
+logger.info("Plugins loaded: %s", ", ".join(p.id for p in _plugins.registry().plugins()))
 # Local mode names every endpoint it can still reach, local or REMOTE. The writes this mode
 # exists to prevent were silent: nothing said "this laptop is about to write to production".
 for _line in deployment_mode.local_mode_report():

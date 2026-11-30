@@ -155,17 +155,20 @@ def _builder(name: str) -> str:
     return GRAPH[start:start + 1 + following.start()] if following else GRAPH[start:]
 
 
-@pytest.mark.parametrize("consumer,builder", [("code_peer", "default_code_fn"),
-                                              ("analyze_peer", "default_analyze_fn")])
-def test_each_peer_row_matches_what_its_builder_binds(consumer, builder):
-    """A declared row that drifts from the bindings is the original defect again, one level up."""
+@pytest.mark.parametrize("consumer,peer", [("code_peer", "code"), ("analyze_peer", "analyze")])
+def test_each_peer_row_matches_what_its_builder_binds(consumer, peer):
+    """A declared row that drifts from the bindings is the original defect again, one level up.
+    What a peer binds is declared in the plugin manifests (stage 107), and
+    test_supervisor_knows_its_peers holds each manifest to the factory its tools really call."""
     from agent_runtime.capability_registry import (EVIDENCE_CONSUMERS, RUN_LIBRARY,
                                                    SEARCH_METHODS, STAGE_INPUTS)
+    from agent_runtime.plugins.builtin import builtin_plugins
 
-    row, src = EVIDENCE_CONSUMERS[consumer], _builder(builder)
-    assert (STAGE_INPUTS in row) == ("make_langchain_staging_tools(" in src), consumer
-    assert (RUN_LIBRARY in row) == ("make_code_execution_tools(" in src), consumer
-    assert (SEARCH_METHODS in row) == ("make_langchain_granular_tools(" in src), consumer
+    row = EVIDENCE_CONSUMERS[consumer]
+    binds = {p.factory for p in builtin_plugins() if peer in p.peers}
+    assert (STAGE_INPUTS in row) == ("make_langchain_staging_tools" in binds), consumer
+    assert (RUN_LIBRARY in row) == ("make_code_execution_tools" in binds), consumer
+    assert (SEARCH_METHODS in row) == ("make_langchain_granular_tools" in binds), consumer
 
 
 def test_each_renderer_call_names_its_consumer():

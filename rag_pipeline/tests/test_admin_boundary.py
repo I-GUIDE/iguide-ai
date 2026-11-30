@@ -204,29 +204,19 @@ def test_admin_boundary_is_registered_outside_the_attached_files_gate():
     """It was accidentally nested INSIDE `if input_file_ids:` in the analyse peer, so with
     nothing attached the tool did not exist — and "show me the boundary of Urbana city limits"
     fell through to geocode_places + embed_region (a rectangle) on every model tried. Needing
-    no upload is the entire point, so this pins the indentation, not just the presence."""
-    import inspect
+    no upload is the entire point.
 
-    from agent_runtime.supervisor import graph
+    This pinned the indentation of a `tools.extend` line. The binding is a plugin manifest
+    since stage 107, so it asks the registry what the indentation stood for: the gate is open
+    with nothing attached, and with a file, for both peers."""
+    from agent_runtime import plugins
+    from agent_runtime.plugins.builtin import builtin_plugins
 
-    for fn in (graph.default_analyze_fn, graph.default_code_fn):
-        src = inspect.getsource(fn)
-        assert "make_admin_boundary_tools" in src, fn.__name__
-        for line in src.splitlines():
-            if "tools.extend(make_admin_boundary_tools())" in line:
-                indent = len(line) - len(line.lstrip())
-                # 12+ spaces means it sits inside a nested `if` — the gate we must avoid.
-                assert indent <= 12, f"{fn.__name__}: registered at indent {indent}"
-                break
-        # …and it must appear BEFORE the attached-files gate. Compare CODE lines only:
-        # the explanatory comment above the registration quotes the gate verbatim.
-        lines = src.splitlines()
-        gate = next((i for i, l in enumerate(lines)
-                     if l.strip().startswith("if input_file_ids:")), None)
-        reg = next(i for i, l in enumerate(lines)
-                   if "tools.extend(make_admin_boundary_tools())" in l)
-        if gate is not None:
-            assert reg < gate, f"{fn.__name__}: registered after the input_file_ids gate"
+    registry = plugins.PluginRegistry(builtin_plugins())
+    for peer in ("analyze", "code"):
+        for files in ([], ["file_a"]):
+            ctx = plugins.TurnContext(peer=peer, input_file_ids=files)
+            assert "admin_boundary" in registry.plan(ctx), (peer, files)
 
 
 # --- people say "Champaign County", TIGER stores "Champaign" -------------------------------

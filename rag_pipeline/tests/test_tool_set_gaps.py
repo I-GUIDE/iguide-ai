@@ -68,15 +68,20 @@ def test_add_map_layer_is_bound_on_a_no_upload_turn():
     name one tool inline, and pinning that string made the test fail when a second delivery route
     was added, which is the opposite of what it is guarding.
     """
-    import inspect
-
+    from agent_runtime import plugins
+    from agent_runtime.plugins.builtin import builtin_plugins
     from agent_runtime.supervisor import graph as g
 
     assert "add_map_layer" in g._MAP_DELIVERY_TOOLS
-    for fn in (g.default_analyze_fn, g.default_code_fn):
-        src = inspect.getsource(fn)
-        assert "_MAP_DELIVERY_TOOLS" in src, fn.__name__
-        assert "if not input_file_ids:" in src, fn.__name__
+    # Bound by the `map_delivery` plugin since stage 107: open with nothing attached, closed
+    # when a file brings the whole geo toolset, and holding exactly the delivery tools.
+    registry = plugins.PluginRegistry(builtin_plugins())
+    for peer in ("analyze", "code"):
+        assert "map_delivery" in registry.plan(plugins.TurnContext(peer=peer))
+        assert "map_delivery" not in registry.plan(
+            plugins.TurnContext(peer=peer, input_file_ids=["file_a"]))
+        tools = registry.get("map_delivery").tools(plugins.TurnContext(peer=peer))
+        assert {t.name for t in tools} == set(g._MAP_DELIVERY_TOOLS)
 
 
 def test_a_composed_raster_has_a_delivery_route_on_a_no_upload_turn():
@@ -285,10 +290,12 @@ def test_map_layer_tools_are_never_withheld():
 def test_both_peers_apply_the_refinement():
     import inspect
 
-    from agent_runtime.supervisor import graph as g
+    from agent_runtime.plugins import builtin
 
-    for fn in (g.default_analyze_fn, g.default_code_fn):
-        assert "_uploads_are_tabular_only(input_file_ids)" in inspect.getsource(fn), fn.__name__
+    # One plugin binds the vector tools for both peers since stage 107.
+    geo = next(p for p in builtin.builtin_plugins() if p.id == "geo_vector")
+    assert geo.peers == {"analyze", "code"}
+    assert "_uploads_are_tabular_only(" in inspect.getsource(builtin._geo_vector)
 
 
 # --- MCP web tools are deliberately not bound ---------------------------------------------

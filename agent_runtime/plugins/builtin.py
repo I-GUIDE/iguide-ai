@@ -1,0 +1,358 @@
+"""The built-in plugins: every toolset the analyze and code loops bind, one manifest each.
+
+Each manifest says what the two peers' builders in ``supervisor/graph.py`` used to say with a
+``tools.extend`` site, an ``if`` and a comment: which factory, under which gate, in which
+position. The reasons for the gates are kept here, beside the gate, because each one cost a
+failed turn to learn.
+
+Every factory is imported inside its ``tools`` function, so importing this module costs nothing
+and a toolset whose optional dependency is missing costs only itself.
+
+``order`` reproduces the positions the two builders had (stage 107 changes no tool list). They
+differ between the peers in three places (QGIS, the knowledge-base tools, ``request_capability``),
+so those carry one number per peer.
+"""
+from __future__ import annotations
+
+from typing import Any, List
+
+from agent_runtime.plugins.manifest import Plugin, ToolFlags
+
+BOTH = frozenset({"analyze", "code"})
+ANALYZE = frozenset({"analyze"})
+CODE = frozenset({"code"})
+
+
+def _graph():
+    import agent_runtime.supervisor.graph as graph
+
+    return graph
+
+
+def _named(tools: Any, names: Any) -> List[Any]:
+    wanted = set(names)
+    return [t for t in tools if str(getattr(t, "name", "")) in wanted]
+
+
+# --- gates ----------------------------------------------------------------------------------
+
+def _files(ctx) -> bool:
+    return ctx.has_files
+
+
+def _no_files(ctx) -> bool:
+    return not ctx.has_files
+
+
+def _code_exec_on(ctx) -> bool:
+    from agent_runtime.code_execution import is_code_exec_enabled
+
+    return ctx.code_exec if ctx.code_exec is not None else is_code_exec_enabled()
+
+
+# --- tools ----------------------------------------------------------------------------------
+
+def _skills(ctx):
+    from agent_runtime.skills import make_skill_tools
+
+    return make_skill_tools(skill_roots=ctx.skill_roots)
+
+
+def _request_capability(ctx):
+    # The tool collects into a list its peer reads after the run, so the list goes back
+    # through the context.
+    tool, requests = _graph()._make_request_tool()
+    ctx.handles["capability_requests"] = requests
+    return [tool]
+
+
+def _qgis(ctx):
+    from agent_runtime.langchain_granular_tools import make_langchain_qgis_tools
+
+    role = "analysis_qgis" if ctx.peer == "analyze" else "code_qgis"
+    return make_langchain_qgis_tools(session_id=ctx.child_thread(role))
+
+
+def _kb(ctx):
+    # The knowledge-base tools a code-writing peer holds, so it can find that the platform
+    # already has a callable method for the step it is about to re-implement. The code peer
+    # also keeps web search and fetch. Empty under ablation or for a chat-only client
+    # (`_peer_kb_tools`).
+    from agent_runtime.langchain_granular_tools import make_langchain_granular_tools
+
+    kb = _graph()._peer_kb_tools()
+    if ctx.peer == "code":
+        return _named(make_langchain_granular_tools(
+            enabled_search_methods=sorted(kb | {"web_search"})), kb | {"web_search", "web_fetch"})
+    return _named(make_langchain_granular_tools(enabled_search_methods=sorted(kb)), kb)
+
+
+def _mcp(ctx):
+    from agent_runtime.langchain_mcp_tools import make_langchain_mcp_tools
+
+    return make_langchain_mcp_tools(include_modules=ctx.mcp_modules or ["spatial_analysis_tools"])
+
+
+def _geo_analysis(ctx):
+    from extractors.geo_handles import make_geo_analysis_tools
+
+    return make_geo_analysis_tools()
+
+
+def _geocode(ctx):
+    # Agent-side, because the code sandbox has no network.
+    from agent_runtime.langchain_granular_tools import make_langchain_geocode_tools
+
+    return make_langchain_geocode_tools()
+
+
+def _osm(ctx):
+    # Features by KIND in an area, written to a file the peer can measure against. Not gated on
+    # an upload, for the reason admin_boundary is not: it produces its own input. Without it,
+    # "schools within 1 mile of this box" was 27 geocoding calls of remembered names (stage 38).
+    from agent_runtime.langchain_granular_tools import make_langchain_osm_tools
+
+    return make_langchain_osm_tools()
+
+
+def _staging(ctx):
+    # The role must match execute_code's: staged files and the sandbox share one workspace.
+    from agent_runtime.langchain_granular_tools import make_langchain_staging_tools
+
+    return make_langchain_staging_tools(session_id=ctx.child_thread("codeexec"))
+
+
+def _admin_boundary(ctx):
+    # Never gated on an upload: not needing one is the point of the tool. It once sat inside
+    # the files gate, and "the boundary of Urbana" became a rectangle on every model tried.
+    from agent_runtime.admin_boundary_tools import make_admin_boundary_tools
+
+    return make_admin_boundary_tools()
+
+
+def _map_delivery(ctx):
+    # With nothing attached, only the two tools that put a layer on the map from geometry the
+    # peer already holds. The rest of the factory needs a vector file, and binding all of it
+    # cost ~1,479 schema tokens a turn against ~299.
+    from agent_runtime.langchain_geo_tools import make_langchain_geo_tools
+
+    return _named(make_langchain_geo_tools(default_input_file_ids=None),
+                  _graph()._MAP_DELIVERY_TOOLS)
+
+
+def _conversation_files(ctx):
+    # The conversation's own file listing. Files get created without an upload (a boundary, an
+    # embedding, a plot), and that is when "what have you saved?" is asked.
+    from agent_runtime.langchain_file_tools import make_conversation_file_tools
+
+    return make_conversation_file_tools()
+
+
+def _conversation_files_when(ctx) -> bool:
+    # The analyze peer's full file toolset carries this tool when a file is attached; the code
+    # peer has no other copy.
+    return ctx.peer == "code" or not ctx.has_files
+
+
+def _file_tools(ctx):
+    from agent_runtime.langchain_file_tools import make_langchain_file_tools
+
+    return make_langchain_file_tools()
+
+
+def _geo_vector(ctx):
+    # A CSV cannot be reprojected, and a tool that cannot work is worse to offer than one that
+    # is merely irrelevant: when every upload is tabular, the tools that need a vector file go.
+    from agent_runtime.langchain_geo_tools import make_langchain_geo_tools
+
+    tools = list(make_langchain_geo_tools(default_input_file_ids=ctx.file_ids_or_none()))
+    if _graph()._uploads_are_tabular_only(ctx.file_ids_or_none()):
+        needs_vector = {name for name, flags in GEO_VECTOR_FLAGS.items() if flags.vector_only}
+        tools = [t for t in tools if str(getattr(t, "name", "")) not in needs_vector]
+    return tools
+
+
+def _overlay(ctx):
+    from agent_runtime.analysis_overlay_tools import make_overlay_tools
+
+    return make_overlay_tools(default_input_file_ids=ctx.file_ids_or_none())
+
+
+def _aggregate(ctx):
+    from agent_runtime.analysis_aggregate_tools import make_aggregate_tools
+
+    return make_aggregate_tools(default_input_file_ids=ctx.file_ids_or_none())
+
+
+def _temporal(ctx):
+    from agent_runtime.analysis_temporal_tools import make_temporal_tools
+
+    return make_temporal_tools(default_input_file_ids=ctx.file_ids_or_none())
+
+
+def _spatial_stats(ctx):
+    from agent_runtime.analysis_spatial_stats_tools import make_spatial_stats_tools
+
+    return make_spatial_stats_tools(default_input_file_ids=ctx.file_ids_or_none())
+
+
+def _rs_embed(ctx):
+    # Not gated on files: the region can come from the map's Region tool or a place name.
+    from agent_runtime.rs_embed_tools import make_rs_embed_tools
+
+    return make_rs_embed_tools(default_input_file_ids=ctx.file_ids_or_none())
+
+
+def _terrain(ctx):
+    # Same footing as the embeddings: the region can be a box, a point, or a boundary this turn
+    # just fetched.
+    from agent_runtime.terrain_tools import make_terrain_tools
+
+    return make_terrain_tools(default_input_file_ids=ctx.file_ids_or_none())
+
+
+def _rs_embed_zonal(ctx):
+    # Not gated on files either: admin_boundary can produce the polygon layer mid-turn, and a
+    # gate here would hide the tool that consumes it.
+    from agent_runtime.rs_embed_tools import make_rs_embed_zonal_tools
+
+    return make_rs_embed_zonal_tools(default_input_file_ids=ctx.file_ids_or_none())
+
+
+def _code_exec(ctx):
+    # One workspace per conversation, shared by both peers and by the staging tools: the role
+    # string is the key, and deployed conversations already use it.
+    from agent_runtime.langchain_exec_tools import make_code_execution_tools
+
+    return make_code_execution_tools(default_input_file_ids=ctx.file_ids_or_none(),
+                                     session_id=ctx.child_thread("codeexec"))
+
+
+def _public_data(ctx):
+    # Public data reaches the code through the agent, not through a network in the sandbox. The
+    # factory binds nothing unless AGENT_PUBLIC_FETCH is on, and counts fetches per turn.
+    from agent_runtime.public_data_tools import make_public_data_tools
+
+    return make_public_data_tools()
+
+
+def _unified_retrieval(ctx):
+    # One agent, one tool list: the retrieval set the search peer owns, folded in.
+    from agent_runtime.langchain_granular_tools import make_langchain_granular_tools
+
+    return make_langchain_granular_tools(include_file_tools=False, session_id=ctx.thread_id,
+                                         enabled_search_methods=ctx.enabled_search_methods)
+
+
+# Needs a vector file to do anything. add_map_layer and render_map_image are deliberately absent:
+# they work from geometry the peer already holds.
+GEO_VECTOR_FLAGS = {name: ToolFlags(vector_only=True) for name in
+                     ("inspect_vector", "reproject_vector", "vector_spatial_join",
+                      "vector_to_geojson")}
+
+
+def builtin_plugins() -> List[Plugin]:
+    """A fresh list of manifests. Each call returns new objects, so two registries never share
+    one (pluggy marks the functions; the manifests hold no other state)."""
+    return [
+        # The code peer lists its skill tools first. The analyze peer's arrive last: for a
+        # preloaded list `prepare_peer_tools` appended them, and this keeps that position.
+        Plugin(id="skills", peers=BOTH, order={"code": 10, "analyze": 230}, tools=_skills,
+               factory="make_skill_tools",
+               summary="loading packaged skills: step-by-step instructions for particular "
+                       "analyses",
+               summary_order=170, requires_skills=True),
+        Plugin(id="request_capability", peers=BOTH, order={"analyze": 70, "code": 20},
+               tools=_request_capability),
+        Plugin(id="qgis", peers=BOTH, order={"analyze": 10, "code": 75}, tools=_qgis,
+               factory="make_langchain_qgis_tools", summary="QGIS/PyQGIS processing algorithms",
+               summary_order=100),
+        Plugin(id="kb", peers=BOTH, order={"analyze": 20, "code": 30}, tools=_kb,
+               factory="make_langchain_granular_tools",
+               summary="retrieving datasets, publications and notebooks",
+               extraction_summary=("the extracted method library — callable functions from "
+                                   "platform elements with their contracts and pinned import "
+                                   "lines"),
+               summary_order=130),
+        Plugin(id="mcp", peers=ANALYZE, order=30, tools=_mcp, yields=True,
+               when=lambda ctx: bool(ctx.include_mcp_tools),
+               factory="make_langchain_mcp_tools",
+               summary="external MCP tools, including a live QGIS instance", summary_order=200),
+        Plugin(id="geo_analysis", peers=ANALYZE, order=40, tools=_geo_analysis,
+               factory="make_geo_analysis_tools", summary="general GIS and geospatial analysis",
+               summary_order=180),
+        Plugin(id="geocode", peers=BOTH, order=50, tools=_geocode,
+               factory="make_langchain_geocode_tools",
+               summary="geocoding a place name or address to coordinates, and naming the place "
+                       "at coordinates",
+               summary_order=10),
+        Plugin(id="osm", peers=BOTH, order=60, tools=_osm, factory="make_langchain_osm_tools",
+               summary="finding real-world features of a kind inside an area from live "
+                       "OpenStreetMap (schools, hospitals, parks, rivers, roads) as a file to "
+                       "measure against",
+               summary_order=20),
+        Plugin(id="staging", peers=CODE, order=65, tools=_staging,
+               factory="make_langchain_staging_tools",
+               summary="staging a platform dataset into the code sandbox (by element id or URL) "
+                       "so extracted loaders and methods can read it",
+               summary_order=180, requires_extraction=True),
+        Plugin(id="admin_boundary", peers=BOTH, order=80, tools=_admin_boundary,
+               factory="make_admin_boundary_tools",
+               summary="fetching an administrative boundary (city, county, state, census tract) "
+                       "as real geometry",
+               summary_order=30),
+        Plugin(id="map_delivery", peers=BOTH, order=90, tools=_map_delivery, when=_no_files,
+               factory="make_langchain_geo_tools",
+               flags={"add_map_layer": ToolFlags(map_only=True),
+                      "add_raster_layer": ToolFlags(map_only=True)}),
+        Plugin(id="conversation_files", peers=BOTH, order=100, tools=_conversation_files,
+               when=_conversation_files_when, factory="make_conversation_file_tools",
+               summary="listing the files this conversation has produced", summary_order=140),
+        Plugin(id="file_tools", peers=ANALYZE, order=110, tools=_file_tools, when=_files,
+               factory="make_langchain_file_tools", summary="reading and writing uploaded files",
+               summary_order=190),
+        Plugin(id="geo_vector", peers=BOTH, order=120, tools=_geo_vector, when=_files,
+               factory="make_langchain_geo_tools",
+               summary="vector inspection, plotting, reprojection and GeoJSON handling",
+               summary_order=90,
+               flags=dict(GEO_VECTOR_FLAGS)),
+        Plugin(id="overlay", peers=BOTH, order=130, tools=_overlay, when=_files,
+               factory="make_overlay_tools",
+               summary="overlay, buffer, clip, dissolve and intersection", summary_order=50),
+        Plugin(id="aggregate", peers=BOTH, order=140, tools=_aggregate, when=_files,
+               factory="make_aggregate_tools",
+               summary="aggregating and summarising features by area or attribute",
+               summary_order=60),
+        Plugin(id="temporal", peers=BOTH, order=150, tools=_temporal, when=_files,
+               factory="make_temporal_tools", summary="temporal analysis and change over time",
+               summary_order=70),
+        Plugin(id="spatial_stats", peers=BOTH, order=160, tools=_spatial_stats, when=_files,
+               factory="make_spatial_stats_tools",
+               summary="spatial statistics, autocorrelation and clustering", summary_order=80),
+        # Loud on failure: a NameError from a bad edit once removed all nine remote-sensing
+        # tools, and the turn answered "I have no way to embed a region", which from outside
+        # looked like the service being down.
+        Plugin(id="rs_embed", peers=BOTH, order=170, tools=_rs_embed, loud=True,
+               factory="make_rs_embed_tools",
+               summary="remote-sensing foundation-model embeddings for a map region",
+               summary_order=110),
+        Plugin(id="terrain", peers=BOTH, order=180, tools=_terrain, factory="make_terrain_tools",
+               summary="elevation and terrain: a DEM for a bounding box or shape, slope and "
+                       "aspect, zonal statistics over a raster, inundation at a water level",
+               summary_order=40),
+        Plugin(id="rs_embed_zonal", peers=BOTH, order=190, tools=_rs_embed_zonal,
+               factory="make_rs_embed_zonal_tools",
+               summary="segmenting a region into look-alike zones from those embeddings",
+               summary_order=120),
+        Plugin(id="code_exec", peers=BOTH, order=200, tools=_code_exec, when=_code_exec_on,
+               factory="make_code_execution_tools", summary="running code in a sandbox",
+               summary_order=150),
+        Plugin(id="public_data", peers=BOTH, order=210, tools=_public_data,
+               factory="make_public_data_tools",
+               summary="downloading public data (Census boundaries and tables, USGS elevation, "
+                       "OpenStreetMap) from approved sources as files for that code",
+               summary_order=160, requires_flag="AGENT_PUBLIC_FETCH"),
+        Plugin(id="unified_retrieval", peers=ANALYZE, order=220, tools=_unified_retrieval,
+               when=lambda ctx: bool(ctx.unified), yields=True,
+               factory="make_langchain_granular_tools"),
+    ]

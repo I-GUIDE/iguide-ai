@@ -1,0 +1,46 @@
+"""What a plugin is told about the turn it is asked to contribute to."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+
+@dataclass
+class TurnContext:
+    """One turn, as the gates see it.
+
+    Everything a ``when`` or ``tools`` needs is here, so no plugin reads a request or the
+    supervisor's state itself. ``handles`` carries per-turn objects back to the loop: a tool that
+    collects something for its caller (``request_capability``'s list) leaves it there.
+    """
+    #: Which loop is asking: ``analyze`` or ``code``.
+    peer: str
+    #: The conversation's thread id, already scoped to the caller (``thread_scope``).
+    thread_id: Optional[str] = None
+    #: Files attached to the conversation. Empty when none.
+    input_file_ids: List[str] = field(default_factory=list)
+    #: The request's code-execution switch; ``None`` leaves the deployment's default.
+    code_exec: Optional[bool] = None
+    include_mcp_tools: bool = False
+    mcp_modules: Optional[List[str]] = None
+    skill_roots: Optional[List[str]] = None
+    enabled_search_methods: Optional[List[str]] = None
+    #: Search and analyze run as one agent (``unified_peer_enabled``).
+    unified: bool = False
+    handles: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def has_files(self) -> bool:
+        return bool(self.input_file_ids)
+
+    def child_thread(self, role: str) -> str:
+        """The thread id of one of this conversation's own sub-resources (a sandbox workspace,
+        a QGIS session). The role strings are load-bearing: two toolsets that must share a
+        workspace must name the same role."""
+        from agent_runtime.executor_factory import child_thread_id
+
+        return child_thread_id(self.thread_id, role)
+
+    def file_ids_or_none(self) -> Optional[List[str]]:
+        """``input_file_ids`` in the shape the factories were written for (``None`` when empty)."""
+        return list(self.input_file_ids) or None

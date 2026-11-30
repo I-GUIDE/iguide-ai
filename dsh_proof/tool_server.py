@@ -117,101 +117,23 @@ def dsh_schema(node: Any, defs: Optional[Dict[str, Any]] = None) -> Dict[str, An
 
 
 def analyze_tools(input_file_ids: Optional[List[str]], thread_key: Optional[str]) -> Dict[str, Any]:
-    """The analyze peer's toolset, built the way ``default_analyze_fn`` builds it.
+    """The analyze peer's toolset, resolved from the plugin registry the peer itself uses.
 
-    Mirrors ``supervisor/graph.py`` factory by factory, including the attached-files gate:
-    file, overlay, aggregate, temporal and spatial-statistics tools exist only when the
-    conversation has files. Three things are deliberately left out, each because it belongs to
-    the supervisor rather than to a tool: ``request_capability`` (there is no supervisor to
-    fulfil it), the MCP spatial tools (a separate server process, not running here), and the
-    unified-peer extras. A factory that fails is skipped, as the peer skips it.
+    This was a hand-kept copy of ``default_analyze_fn``, factory by factory, and it had drifted
+    from it (stage 107). It now asks the registry, with three plugins left out, each because it
+    belongs to the supervisor rather than to a tool: ``request_capability`` (there is no
+    supervisor to fulfil it), ``mcp`` (a separate server process, not running here) and
+    ``skills`` (the supervisor's executor adds those). With files attached it also folds in the
+    retrieval set, as the unified peer does: the proof has one loop, so search has no peer of
+    its own to live in.
     """
-    from agent_runtime.executor_factory import child_thread_id
-    from agent_runtime.supervisor.graph import (
-        _MAP_DELIVERY_TOOLS,
-        _VECTOR_FILE_TOOLS,
-        _dedup_tools,
-        _peer_kb_tools,
-        _uploads_are_tabular_only,
-    )
+    from agent_runtime import plugins
 
     files = list(input_file_ids or [])
-    tools: List[Any] = []
-
-    def add(build) -> None:
-        try:
-            tools.extend(build())
-        except Exception:  # noqa: BLE001 - one optional toolset must not break the rest
-            logger.exception("toolset failed to build; skipped")
-
-    from agent_runtime.langchain_granular_tools import (
-        make_langchain_geocode_tools,
-        make_langchain_granular_tools,
-        make_langchain_osm_tools,
-        make_langchain_qgis_tools,
-    )
-
-    add(lambda: make_langchain_qgis_tools(session_id=child_thread_id(thread_key, "analysis_qgis")))
-    kb = _peer_kb_tools()
-    add(lambda: [t for t in make_langchain_granular_tools(enabled_search_methods=sorted(kb))
-                 if getattr(t, "name", "") in kb])
-    from extractors.geo_handles import make_geo_analysis_tools
-
-    add(make_geo_analysis_tools)
-    add(make_langchain_geocode_tools)
-    add(make_langchain_osm_tools)
-    from agent_runtime.admin_boundary_tools import make_admin_boundary_tools
-    from agent_runtime.langchain_geo_tools import make_langchain_geo_tools
-
-    add(make_admin_boundary_tools)
-    if not files:
-        add(lambda: [t for t in make_langchain_geo_tools(default_input_file_ids=None)
-                     if str(getattr(t, "name", "")) in _MAP_DELIVERY_TOOLS])
-        from agent_runtime.langchain_file_tools import make_conversation_file_tools
-
-        add(make_conversation_file_tools)
-    else:
-        from agent_runtime.analysis_aggregate_tools import make_aggregate_tools
-        from agent_runtime.analysis_overlay_tools import make_overlay_tools
-        from agent_runtime.analysis_spatial_stats_tools import make_spatial_stats_tools
-        from agent_runtime.analysis_temporal_tools import make_temporal_tools
-        from agent_runtime.langchain_file_tools import make_langchain_file_tools
-
-        add(make_langchain_file_tools)
-
-        def geo():
-            built = make_langchain_geo_tools(default_input_file_ids=files)
-            if _uploads_are_tabular_only(files):
-                built = [t for t in built if str(getattr(t, "name", "")) not in _VECTOR_FILE_TOOLS]
-            return built
-
-        add(geo)
-        add(lambda: make_overlay_tools(default_input_file_ids=files))
-        add(lambda: make_aggregate_tools(default_input_file_ids=files))
-        add(lambda: make_temporal_tools(default_input_file_ids=files))
-        add(lambda: make_spatial_stats_tools(default_input_file_ids=files))
-    from agent_runtime.rs_embed_tools import make_rs_embed_tools, make_rs_embed_zonal_tools
-    from agent_runtime.terrain_tools import make_terrain_tools
-
-    add(lambda: make_rs_embed_tools(default_input_file_ids=files or None))
-    add(lambda: make_terrain_tools(default_input_file_ids=files or None))
-    add(lambda: make_rs_embed_zonal_tools(default_input_file_ids=files or None))
-    from agent_runtime.code_execution import is_code_exec_enabled
-
-    if is_code_exec_enabled():
-        from agent_runtime.langchain_exec_tools import make_code_execution_tools
-
-        add(lambda: make_code_execution_tools(default_input_file_ids=files or None,
-                                              session_id=child_thread_id(thread_key, "codeexec")))
-    from agent_runtime.capability_registry import flag_on
-
-    if flag_on("AGENT_PUBLIC_FETCH"):
-        from agent_runtime.public_data_tools import make_public_data_tools
-
-        add(make_public_data_tools)
-    if files:
-        add(lambda: make_langchain_granular_tools(include_file_tools=False, session_id=thread_key))
-    return {t.name: t for t in _dedup_tools(tools)}
+    ctx = plugins.TurnContext(peer="analyze", thread_id=thread_key, input_file_ids=files,
+                              unified=bool(files))
+    tools = plugins.registry().resolve_tools(ctx, exclude=("request_capability", "mcp", "skills"))
+    return {t.name: t for t in tools}
 
 
 def analyze_catalog_tools() -> Dict[str, Any]:

@@ -437,18 +437,18 @@ def test_both_code_running_peers_can_reach_the_method_library():
     """
     import inspect
 
+    from agent_runtime.plugins import builtin
     from agent_runtime.supervisor import graph
 
-    # `_peer_kb_tools()` rather than the constant: the grant is now read through an accessor so
-    # `AGENT_ABLATE_KB` can empty it for an experiment. The property this test protects is
-    # unchanged — both peers take their KB tools from that one place — and asserting the
-    # accessor keeps it protected while ALSO catching a peer that reads the constant directly
-    # and would therefore keep the library through an ablation.
-    for fn in (graph.default_code_fn, graph.default_analyze_fn):
-        src = inspect.getsource(fn)
-        assert "_peer_kb_tools()" in src, f"{fn.__name__} cannot reach the method library"
-        assert "_CODE_PEER_KB_TOOLS" not in src, (
-            f"{fn.__name__} reads the constant directly, so an ablation cannot remove its KB")
+    # `_peer_kb_tools()` rather than the constant: the grant is read through an accessor so
+    # `AGENT_ABLATE_KB` can empty it for an experiment. One plugin binds these tools for both
+    # peers since stage 107, so the property is: it binds to both, and reads the accessor.
+    kb = next(p for p in builtin.builtin_plugins() if p.id == "kb")
+    assert kb.peers == {"analyze", "code"}, "a code-running peer cannot reach the method library"
+    src = inspect.getsource(builtin._kb)
+    assert "_peer_kb_tools()" in src
+    assert "_CODE_PEER_KB_TOOLS" not in src, (
+        "the kb plugin reads the constant directly, so an ablation cannot remove its KB")
     assert {"kb_method_search", "get_method_contract"} <= graph._CODE_PEER_KB_TOOLS
 
 

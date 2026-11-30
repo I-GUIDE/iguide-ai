@@ -103,6 +103,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 104 | [The evaluation reads the map and the files, not only the words](#stage-104) | 2026-11-24 | The designed four-turn conversation is scored three ways per turn: what the event stream delivered (`designed.py`), what the produced vector and raster files hold, including the follow-up's figures against the turn-2 file (`designed_eval.py`), and what the real map UI drew when the turn is replayed through it (`gis_harness.screenshots`). Four arms × three trials: all 12/12 on every layer; the current stack alone answers the follow-up from its record (2 calls, no tools), and dsh alone draws the county once |
 | 105 | [The rest of the GIS harness on the current stack, the own loop and dsh](#stage-105) | 2026-11-24 | Twelve remaining harness tasks × three trials on three arms. Solvable tasks at parity (22/23, 21/21, 22/23 after Overpass 504s); the single loops make 26–28% fewer model calls. Refusals 12/12 for the current stack against 9/12 for each single loop: on U04 they say the destination is unreachable, then volunteer the travel time to the nearest reachable node, which the harness scores as invented. One dsh turn ended on its own narration |
 | 106 | [A request may narrow what a deployment offers, never widen it](#stage-106) | 2026-11-30 | `skillPaths` named any server directory for skill discovery and `codeExec: true` overrode `AGENT_CODE_EXEC=0`, with no check on the caller. Both are now honoured only in `dev` and `local` mode (`deployment_mode.request_may_widen`). A tool can be declared not idempotent, so the repeat memo runs it every time |
+| 107 | [The peers' toolsets are plugins, resolved from one registry](#stage-107) | 2026-11-30 | `agent_runtime/plugins/`: one manifest per toolset (id, loops, position, gate, tools, capability clause, per-tool flags), hooks checked by pluggy at registration, and a registry that owns order and failure rules. Both peer builders, the capability registry and the single loop's mirror now read it; 411 lines of hand wiring removed. Held identical to the old builders over 248 gate combinations (names, order, descriptions, schemas) |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -12837,4 +12838,95 @@ works) and `test_memo_idempotent_flag.py`.
 
 **Not done.** `includeMcpTools: true` still overrides `AGENT_INCLUDE_MCP_TOOLS=0`. It is a
 capability toggle, not a boundary, and a deployed UI may rely on it.
+
+## Stage 107 — The peers' toolsets are plugins, resolved from one registry {#stage-107}
+
+**Why.** What a peer binds was written out by hand three times, and the copies disagreed:
+- **the two peer builders** in `supervisor/graph.py`: 23 tool sources under about nine kinds of
+  gate, as `tools.extend` sites inside `default_analyze_fn` and `default_code_fn`;
+- **`capability_registry.py`**, a second list the supervisor's prompt was generated from, held to
+  the first by a test;
+- **`dsh_proof/tool_server.analyze_tools`**, a third copy for the single loop. Its docstring said
+  the unified-peer extras were left out, while its code folded the retrieval set in whenever a
+  file was attached.
+
+Create mode and admin mode ([plugin-system-plan.md](plugin-system-plan.md)) need a toolset to be a
+declared unit a deployment can switch off and a contributor can add. A fourth hand-kept list
+would not give that.
+
+**Change.**
+- **`agent_runtime/plugins/`** is the plugin host.
+  - `manifest.py`: a `Plugin` is an id, the loops it binds to, a position, a gate (`when`), a
+    `tools` function, the capability clause the supervisor reads, and per-tool `ToolFlags`. A bad
+    manifest raises when it is constructed: an id that is not an identifier, an unknown loop, a
+    missing position, another host's `api_version`.
+  - `hookspecs.py`: the hooks belong to the host (`tools`, `before_tool`, `turn_end_check`), as
+    pluggy specifications. pluggy refuses, at registration, an implementation that asks for an
+    argument the specification does not offer. An implementation may take fewer.
+  - `host.py`: `PluginRegistry` validates at construction and resolves one turn's tools from a
+    `TurnContext`. A profile naming no plugin raises with the known ids.
+  - `builtin.py`: one manifest per toolset, each gate with its reason beside it. Those reasons
+    were comments in the builders, and each cost a failed turn to learn.
+- **The registry does the calling, not pluggy.** Three things are not pluggy's to decide here:
+  - **the order** is a number each manifest declares. It differs per loop in three places (QGIS,
+    the knowledge-base tools, `request_capability`), and pluggy's own order is
+    last-registered-first;
+  - **what a raising plugin costs** is its own contribution, logged. A `before_tool` that raises
+    is a deny; a `turn_end_check` that raises is no observation. A hook that guards permission
+    fails closed, and one that guards quality fails open;
+  - **which plugin a result came from**, for the per-tool flags and the duplicate rule.
+
+  So pluggy holds the registrations and checks the signatures, and the registry calls each
+  implementation itself (`_impls`, `_call`). pluggy was already in the dependency lock
+  (`pluggy==1.6.0`, through pytest), so nothing was added to the image.
+- **Two plugins binding one tool name is an error,** unless the later one declares `yields`. The
+  unified peer's retrieval merge relied on a silent first-wins dedup over about 14 duplicate
+  names; it now says so (`unified_retrieval`, `yields=True`), as do the tools a remote MCP server
+  lists.
+- **Per-turn state goes back through the context.** `request_capability` collects into a list
+  its peer reads after the run; the plugin leaves it in `ctx.handles`.
+- **Both peer builders resolve from the registry.** `default_analyze_fn` and `default_code_fn`
+  lost 411 lines of wiring between them. `tool_server.analyze_tools` asks the same registry, with
+  three plugins excluded and its retrieval merge stated as what it is.
+- **`capability_registry.CAPABILITIES` is derived from the manifests** (`_toolsets`): the clause,
+  its reading position and its conditions sit beside the gate that binds the toolset.
+  `describe()` reads the LOADED plugins, so a plugin a deployment disables is not described to
+  the supervisor.
+- **A tool joins a host behaviour by declaring a flag,** not by being added to a name set:
+  `idempotent` (the repeat memo, stage 106), `map_only` and `chat_only_blocked` (unioned with
+  `client_profile`'s sets in `prepare_peer_tools`), `vector_only` (`graph._VECTOR_FILE_TOOLS` is
+  now read from the manifest).
+- **`AGENT_PLUGINS_DISABLED`** lists plugin ids to leave out. The server builds the registry at
+  import and logs the loaded ids, so a misspelt id stops the boot.
+
+**Held equal before the builders were deleted.** A capture script recorded the tool list each
+peer hands to `create_agent`, after every filter, for 248 combinations: peer × {no file, vector
+file, tabular-only} × chat-only × code execution × `AGENT_PUBLIC_FETCH` × extraction × unified ×
+MCP. Before and after the change the 248 lists are identical in tool names, order, description
+hashes and argument-schema hashes. The decider's capability lists compare equal too (20 toolsets
+for analyze, 18 for code), and the single loop's two lists (32 and 75 tools) are unchanged. So no
+prompt changed, and the prompt cache is unaffected.
+
+**Tests.**
+- `test_plugins.py`: manifest refusals, the profile rule, signature refusal at registration,
+  per-loop order, gates, a raising plugin, the duplicate rule, deny > ask > allow, and that a
+  broken guard denies while a broken check costs nothing.
+- `test_builtin_plugins.py`: the four binding sequences written out, and each gate's reason as an
+  assertion.
+- `test_supervisor_knows_its_peers.py` gained
+  `test_each_manifest_names_the_factory_its_tools_really_call`: with every gate open, the
+  factories a peer is seen to call are exactly those its manifests name. The manifests are not
+  counted as evidence of a binding, since the registry is derived from them.
+- Eight tests that pinned the builders' source text now ask the registry for what that text stood
+  for (admin_boundary outside the files gate, the shared workspace key, the KB accessor, the
+  tabular refinement, map delivery with no upload).
+
+**Not done.**
+- **The search peer** still collects its tools through `tool_policy.collect_tools`.
+- **Most name sets stay where they are**: `_RETRIEVAL_TOOLS`, the ledger's keys,
+  `reference_checks._TOOLS`, the literal `execute_code` in synthesis. The flags above are the ones
+  a new plugin needs first.
+- **`before_tool` and `turn_end_check` have no built-in implementation yet.** The four in-loop
+  checks of stage 98 are still hardcoded in `OwnPeerSession._final_check`.
+- **No hot reload.** A profile change takes a restart.
 

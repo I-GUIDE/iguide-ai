@@ -259,6 +259,20 @@ def _probe() -> dict:
     return found
 
 
+def _declared() -> dict:
+    """What the plugin manifests declare: ``{peer: {factory: {plugin}}}``. Analyze and code say
+    what they bind there since stage 107."""
+    from agent_runtime.plugins.builtin import builtin_plugins
+
+    out = {peer: {} for peer in PEER_FUNCTIONS}
+    for plugin in builtin_plugins():
+        if not plugin.factory:
+            continue
+        for peer in plugin.peers:
+            out[peer].setdefault(plugin.factory, set()).add(f"plugins/builtin.py:{plugin.id}")
+    return out
+
+
 def _merged(*readings) -> dict:
     out = {peer: {} for peer in PEER_FUNCTIONS}
     for reading in readings:
@@ -269,9 +283,16 @@ def _merged(*readings) -> dict:
 
 
 @pytest.fixture(scope="module")
-def bound() -> dict:
-    """What each peer binds, ``{peer: {factory: {where}}}``: both readings."""
-    return _merged(_bound_in_graph(), _probe())
+def probed() -> dict:
+    return _probe()
+
+
+@pytest.fixture(scope="module")
+def bound(probed) -> dict:
+    """What each peer binds, ``{peer: {factory: {where}}}``: the static reading and the probe.
+    The manifests are deliberately NOT a reading here. The registry is derived from them, so
+    counting them as evidence of a binding would let a manifest vouch for itself."""
+    return _merged(_bound_in_graph(), probed)
 
 
 def _all_bound(bound: dict) -> set:
@@ -319,6 +340,17 @@ def test_the_registry_does_not_claim_tools_the_peer_does_not_bind(peer, bound):
     phantom = _registry(peer) - set(bound[peer])
     assert not phantom, (
         f"capability_registry claims {sorted(phantom)} for {peer}, which binds none of them")
+
+
+@pytest.mark.parametrize("peer", ["analyze", "code"])
+def test_each_manifest_names_the_factory_its_tools_really_call(peer, probed):
+    """The manifest's ``factory`` is what the supervisor's description is derived from, and its
+    ``tools`` function is what binds. Nothing ties the two together but this: with every gate
+    open, the factories the peer is seen to call are exactly the factories its manifests name."""
+    declared, called = set(_declared()[peer]), set(probed[peer])
+    assert declared == called, (
+        f"{peer}: the manifests name {sorted(declared - called)} which no plugin's tools called, "
+        f"and plugins called {sorted(called - declared)} which no manifest names")
 
 
 def test_every_bound_toolset_has_a_stated_expectation(bound):
@@ -410,12 +442,15 @@ def test_each_capability_line_carries_its_whole_inventory(capability, one_skill)
 def test_a_code_only_entry_reaches_the_decider(monkeypatch):
     """The defect, reproduced. A toolset only the code peer binds is described ONLY by
     describe("code") — and the old decider never called it, so the entry existed for the test
-    and not for the model."""
-    import agent_runtime.capability_registry as reg
+    and not for the model. The entry is a plugin now, so the marker is one too."""
+    from agent_runtime import plugins
+    from agent_runtime.plugins.builtin import builtin_plugins
 
-    marker = reg.Toolset("make_only_the_code_peer_has_this_tools",
-                         "a capability only the code peer has")
-    monkeypatch.setitem(reg.CAPABILITIES, "code", reg.CAPABILITIES["code"] + (marker,))
+    marker = plugins.Plugin(id="only_the_code_peer_has_this", peers={"code"}, order=999,
+                            tools=lambda ctx: [], factory="make_only_the_code_peer_has_this_tools",
+                            summary="a capability only the code peer has", summary_order=999)
+    with_marker = plugins.PluginRegistry([*builtin_plugins(), marker])
+    monkeypatch.setattr(plugins, "registry", lambda: with_marker)
     prompt = _decider_prompt()
     assert marker.summary in _line(prompt, "code")
     assert marker.summary not in _line(prompt, "analyze"), "a code-only entry is not analyze's"

@@ -1,0 +1,247 @@
+"""The plugin host: its registry validates manifests at boot, resolves one turn's tools.
+
+pluggy holds the registrations and checks each hook implementation against its specification.
+The registry does the calling itself, one implementation at a time, because three things here
+are not pluggy's to decide: the order (a number per manifest, per loop), what a raising plugin
+costs (its own contribution, never the turn), and which plugin a result came from.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+from dataclasses import dataclass
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+import pluggy
+
+from agent_runtime.plugins.context import TurnContext
+from agent_runtime.plugins.hookspecs import PROJECT, HookSpecs
+from agent_runtime.plugins.manifest import PEERS, Plugin, PluginError, ToolFlags
+
+logger = logging.getLogger(__name__)
+
+ALLOW, ASK, DENY = "allow", "ask", "deny"
+_RANK = {ALLOW: 0, ASK: 1, DENY: 2}
+_DEFAULT_FLAGS = ToolFlags()
+
+
+@dataclass(frozen=True)
+class Decision:
+    """A ``before_tool`` answer. ``reason`` is shown to the model on a deny, and to the user on
+    an ask."""
+    verdict: str
+    reason: str = ""
+    plugin: str = ""
+
+    def __post_init__(self) -> None:
+        if self.verdict not in _RANK:
+            raise PluginError(f"before_tool verdict {self.verdict!r} is not allow, ask or deny")
+
+
+class PluginRegistry:
+    def __init__(self, plugins: Iterable[Plugin] = (), *, enabled: Optional[Sequence[str]] = None,
+                 disabled: Sequence[str] = ()) -> None:
+        """``enabled`` (when given) is the complete list of plugin ids to load, and ``disabled``
+        removes ids from it. An id that names no plugin is an error either way: a profile that
+        misspells an id must not read as a feature that is missing."""
+        self._pm = pluggy.PluginManager(PROJECT)
+        self._pm.add_hookspecs(HookSpecs)
+        self._plugins: Dict[str, Plugin] = {}
+        known: Dict[str, Plugin] = {}
+        for plugin in plugins:
+            if not isinstance(plugin, Plugin):
+                raise PluginError(f"{plugin!r} is not a Plugin")
+            if plugin.id in known:
+                raise PluginError(f"two plugins share the id {plugin.id!r}")
+            known[plugin.id] = plugin
+        for name, ids in (("enabled", enabled or ()), ("disabled", disabled)):
+            unknown = sorted(set(ids) - set(known))
+            if unknown:
+                raise PluginError(f"{name} names no plugin: {', '.join(unknown)}. "
+                                  f"Known: {', '.join(sorted(known))}")
+        wanted = set(known if enabled is None else enabled) - set(disabled)
+        for plugin_id, plugin in known.items():
+            if plugin_id not in wanted:
+                continue
+            try:
+                self._pm.register(plugin, name=plugin_id)
+            except pluggy.PluginValidationError as exc:
+                raise PluginError(f"plugin {plugin_id}: {exc}") from exc
+            self._plugins[plugin_id] = plugin
+        self._pm.check_pending()
+
+    # ------------------------------------------------------------------ inventory
+
+    def plugins(self) -> List[Plugin]:
+        return sorted(self._plugins.values(), key=lambda p: p.id)
+
+    def get(self, plugin_id: str) -> Plugin:
+        try:
+            return self._plugins[plugin_id]
+        except KeyError:
+            raise PluginError(f"no plugin {plugin_id!r} is loaded") from None
+
+    def for_peer(self, peer: str) -> List[Plugin]:
+        """The plugins a loop can bind, in binding order."""
+        if peer not in PEERS:
+            raise PluginError(f"{peer!r} is not a loop plugins bind to ({sorted(PEERS)})")
+        return sorted((p for p in self._plugins.values() if peer in p.peers),
+                      key=lambda p: (p.order_for(peer), p.id))
+
+    def flags(self, tool_name: str) -> ToolFlags:
+        """The flags the tool's plugin declared for it, or the defaults."""
+        for plugin in self._plugins.values():
+            found = plugin.flags.get(tool_name)
+            if found is not None:
+                return found
+        return _DEFAULT_FLAGS
+
+    def tool_names_flagged(self, flag: str) -> frozenset:
+        return frozenset(name for plugin in self._plugins.values()
+                         for name, flags in plugin.flags.items() if getattr(flags, flag))
+
+    # ------------------------------------------------------------------ dispatch
+
+    def _impls(self, hook: str, peer: Optional[str] = None) -> List[Tuple[Plugin, Any]]:
+        """Each implementation of *hook* with its plugin, in the declared order."""
+        impls = []
+        for impl in getattr(self._pm.hook, hook).get_hookimpls():
+            plugin = impl.plugin
+            if peer is not None and peer not in plugin.peers:
+                continue
+            impls.append((plugin, impl))
+        key = (lambda pi: (pi[0].order_for(peer), pi[0].id)) if peer else (lambda pi: pi[0].id)
+        return sorted(impls, key=key)
+
+    @staticmethod
+    def _call(impl: Any, **offered: Any) -> Any:
+        """Call one implementation with the arguments it asked for, out of those offered."""
+        return impl.function(**{name: offered[name] for name in impl.argnames})
+
+    def plan(self, ctx: TurnContext, *, exclude: Sequence[str] = ()) -> List[str]:
+        """The ids of the plugins whose gate is open for this turn, in binding order, without
+        building anything. A gate that raises reads as closed, as it does when resolving."""
+        ids = []
+        for plugin, _ in self._impls("tools", ctx.peer):
+            if plugin.id in exclude:
+                continue
+            try:
+                if plugin.when(ctx):
+                    ids.append(plugin.id)
+            except Exception:  # noqa: BLE001
+                continue
+        return ids
+
+    def resolve_tools(self, ctx: TurnContext, *, exclude: Sequence[str] = ()) -> List[Any]:
+        """The tools the loop ``ctx.peer`` binds this turn.
+
+        A plugin whose gate is closed contributes nothing. A plugin that raises while building
+        contributes nothing and is logged, as each peer's builder did: one optional toolset must
+        not cost the turn. Two plugins binding one tool name is an error, unless the later one
+        declares that it yields.
+        """
+        tools: List[Any] = []
+        owner: Dict[str, str] = {}
+        for plugin, impl in self._impls("tools", ctx.peer):
+            if plugin.id in exclude:
+                continue
+            try:
+                if not plugin.when(ctx):
+                    continue
+                built = list(self._call(impl, ctx=ctx) or [])
+            except Exception:  # noqa: BLE001 - one toolset must not break the rest
+                if plugin.loud:
+                    logger.exception("plugin %s failed to build; its tools are UNAVAILABLE "
+                                     "this turn", plugin.id)
+                else:
+                    logger.warning("plugin %s failed to build; its tools are unavailable this "
+                                   "turn", plugin.id, exc_info=logger.isEnabledFor(logging.DEBUG))
+                continue
+            for tool in built:
+                name = getattr(tool, "name", None)
+                if name and name in owner:
+                    if plugin.yields:
+                        continue
+                    raise PluginError(f"plugins {owner[name]} and {plugin.id} both bind a tool "
+                                      f"named {name!r}")
+                if name:
+                    owner[name] = plugin.id
+                tools.append(tool)
+        ctx.handles["tool_owner"] = owner
+        return tools
+
+    def before_tool(self, call: Dict[str, Any], ctx: TurnContext) -> Decision:
+        """Whether a tool call may run: the most restrictive answer any plugin gives."""
+        answer = Decision(ALLOW)
+        for plugin, impl in self._impls("before_tool", ctx.peer):
+            try:
+                got = self._call(impl, call=call, ctx=ctx)
+            except Exception:  # noqa: BLE001 - a hook that guards permission fails closed
+                logger.exception("plugin %s: before_tool raised; the call is denied", plugin.id)
+                return Decision(DENY, f"the {plugin.id} check could not be completed", plugin.id)
+            if got is None:
+                continue
+            if not isinstance(got, Decision):
+                logger.error("plugin %s: before_tool returned %r, not a Decision; the call is "
+                             "denied", plugin.id, got)
+                return Decision(DENY, f"the {plugin.id} check gave no usable answer", plugin.id)
+            if _RANK[got.verdict] > _RANK[answer.verdict]:
+                answer = Decision(got.verdict, got.reason, got.plugin or plugin.id)
+            if answer.verdict == DENY:
+                break
+        return answer
+
+    def turn_end_checks(self, turn: Dict[str, Any], ctx: TurnContext,
+                        *, fired: Iterable[str] = ()) -> Optional[Tuple[str, str]]:
+        """The first observation a plugin's check raises about a finished answer, as
+        ``(check id, observation)``, or ``None``. A check named in ``fired`` already had its
+        retry this run and is not asked again."""
+        done = set(fired)
+        for plugin, impl in self._impls("turn_end_check", ctx.peer):
+            check_id = f"plugin:{plugin.id}"
+            if check_id in done:
+                continue
+            try:
+                observation = self._call(impl, turn=turn, ctx=ctx)
+            except Exception:  # noqa: BLE001 - a hook that guards quality fails open
+                logger.exception("plugin %s: turn_end_check raised; counted as no observation",
+                                 plugin.id)
+                continue
+            if observation:
+                return check_id, str(observation)
+        return None
+
+
+_LOCK = threading.Lock()
+_REGISTRY: Optional[PluginRegistry] = None
+
+
+def registry() -> PluginRegistry:
+    """The process's registry: the built-in plugins, under the deployment's profile.
+
+    ``AGENT_PLUGINS_DISABLED`` is a comma-separated list of plugin ids to leave out. An id that
+    names no plugin raises here, at first use, which the server makes its boot.
+    """
+    global _REGISTRY
+    with _LOCK:
+        if _REGISTRY is None:
+            import os
+
+            from agent_runtime.plugins.builtin import builtin_plugins
+
+            disabled = [p.strip() for p in (os.getenv("AGENT_PLUGINS_DISABLED") or "").split(",")
+                        if p.strip()]
+            _REGISTRY = PluginRegistry(builtin_plugins(), disabled=disabled)
+            from agent_runtime import turn_log
+
+            turn_log.mark_not_idempotent(*sorted(
+                name for plugin in _REGISTRY.plugins()
+                for name, flags in plugin.flags.items() if not flags.idempotent))
+        return _REGISTRY
+
+
+def reset_registry() -> None:
+    """Forget the process's registry, so the next use rebuilds it (tests, and a changed profile)."""
+    global _REGISTRY
+    with _LOCK:
+        _REGISTRY = None

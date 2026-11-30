@@ -30,7 +30,7 @@ LangChain toolkit, plus "saved workflows", which the code peer cannot run.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, FrozenSet, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, Optional, Sequence, Tuple
 
 
 @dataclass(frozen=True)
@@ -103,86 +103,61 @@ def consumer_capabilities(consumer: str = "answer") -> FrozenSet[str]:
     return EVIDENCE_CONSUMERS.get(consumer, frozenset())
 
 
-# Both peers bind nearly the same spatial toolkit; the split below records which ones actually get
-# it, so a capability offered by only one is never described as if both had it, and one both have
-# is never described as one peer's.
-_SHARED: Tuple[Toolset, ...] = (
-    Toolset("make_langchain_geocode_tools",
-            "geocoding a place name or address to coordinates, and naming the place at coordinates"),
-    Toolset("make_langchain_osm_tools",
-            "finding real-world features of a kind inside an area from live OpenStreetMap "
-            "(schools, hospitals, parks, rivers, roads) as a file to measure against"),
-    Toolset("make_admin_boundary_tools",
-            "fetching an administrative boundary (city, county, state, census tract) as real "
-            "geometry"),
-    Toolset("make_terrain_tools",
-            "elevation and terrain: a DEM for a bounding box or shape, slope and aspect, zonal "
-            "statistics over a raster, inundation at a water level"),
-    Toolset("make_overlay_tools",
-            "overlay, buffer, clip, dissolve and intersection"),
-    Toolset("make_aggregate_tools",
-            "aggregating and summarising features by area or attribute"),
-    Toolset("make_temporal_tools",
-            "temporal analysis and change over time"),
-    Toolset("make_spatial_stats_tools",
-            "spatial statistics, autocorrelation and clustering"),
-    Toolset("make_langchain_geo_tools",
-            "vector inspection, plotting, reprojection and GeoJSON handling"),
-    Toolset("make_langchain_qgis_tools",
-            "QGIS/PyQGIS processing algorithms"),
-    Toolset("make_rs_embed_tools",
-            "remote-sensing foundation-model embeddings for a map region"),
-    Toolset("make_rs_embed_zonal_tools",
-            "segmenting a region into look-alike zones from those embeddings"),
-    Toolset("make_langchain_granular_tools",
-            "retrieving datasets, publications and notebooks",
-            extraction_summary=("the extracted method library — callable functions from platform "
-                                "elements with their contracts and pinned import lines")),
-    Toolset("make_conversation_file_tools",
-            "listing the files this conversation has produced"),
-    Toolset("make_code_execution_tools",
-            "running code in a sandbox"),
-    Toolset("make_public_data_tools",
-            "downloading public data (Census boundaries and tables, USGS elevation, "
-            "OpenStreetMap) from approved sources as files for that code",
-            requires_flag="AGENT_PUBLIC_FETCH"),
-    # Shared, not code-only: both peers bind the same two loaders over the same skill roots. The
-    # code peer calls make_skill_tools itself, and since 6ba1bd3 build_agent_executor adds it for
-    # every peer that hands over a preloaded tool list, analyze included. Described as the code
-    # peer's alone, it made matching a skill look like a reason to choose code, and with a CLI
-    # code peer, which loads none, the prompt mentioned skills nowhere. The clause promises
-    # loading, which both can do. Following a skill takes the tools it names, and the rest of
-    # each line says which ones that peer has.
-    #
-    # This clause used to read "packaged skills and saved workflows", and the decider repeated it
-    # as a capability. The code peer cannot run a saved workflow: a notebook workflow the
-    # extractor packages as a skill runs through an MCP tool (the server's
-    # ``run_notebook_workflow``), and MCP tools are bound in the analyze and search peers behind
-    # include_mcp_tools, never in the code peer. Running one is that MCP toolset's capability, not
-    # this one's.
-    Toolset("make_skill_tools",
-            "loading packaged skills: step-by-step instructions for particular analyses",
-            requires_skills=True),
-)
+# What each peer binds is declared once, in the plugin manifests (agent_runtime/plugins/builtin.py,
+# stage 107). The clauses below are read from them: a toolset's clause, its position among a
+# peer's clauses, and the conditions under which it is true all sit beside the gate that binds it.
+# Before that, this module held a second hand-written list, and the test that keeps it honest had
+# to compare the two.
+#
+# Two things the manifests record that are easy to get wrong from here:
+# - Skills are both peers', not the code peer's. Described as code's alone, matching a skill
+#   looked like a reason to choose code. The clause promises LOADING, which both can do. It once
+#   read "packaged skills and saved workflows"; the code peer cannot run a saved workflow (that
+#   is an MCP tool, bound in analyze and search only).
+# - The staging tools are the one code-only toolset, described only while extraction is on.
 
-_ANALYZE_ONLY: Tuple[Toolset, ...] = (
-    Toolset("make_geo_analysis_tools", "general GIS and geospatial analysis"),
-    Toolset("make_langchain_file_tools", "reading and writing uploaded files"),
-    Toolset("make_langchain_mcp_tools", "external MCP tools, including a live QGIS instance"),
-)
+def _toolsets(peer: str, plugins: Optional[Sequence[Any]] = None) -> Tuple[Toolset, ...]:
+    """The described toolsets of a peer, in reading order: one per factory, from the manifests."""
+    if plugins is None:
+        from agent_runtime.plugins.builtin import builtin_plugins
 
-# The one code-only toolset: only default_code_fn binds the staging tools. It reaches the decider
-# through describe_code_peer, and only while the extraction bundle is on.
-_CODE_ONLY: Tuple[Toolset, ...] = (
-    Toolset("make_langchain_staging_tools",
-            "staging a platform dataset into the code sandbox (by element id or URL) so extracted "
-            "loaders and methods can read it", requires_extraction=True),
-)
+        plugins = builtin_plugins()
+    seen, out = set(), []
+    for plugin in sorted((p for p in plugins if peer in p.peers and p.summary),
+                         key=lambda p: (p.summary_order, p.id)):
+        if plugin.factory in seen:
+            continue
+        seen.add(plugin.factory)
+        out.append(Toolset(plugin.factory, plugin.summary,
+                           extraction_summary=plugin.extraction_summary,
+                           requires_extraction=plugin.requires_extraction,
+                           requires_skills=plugin.requires_skills,
+                           requires_flag=plugin.requires_flag))
+    return tuple(out)
 
+
+#: Every toolset a peer can bind, as declared. ``describe`` reads the LOADED plugins instead, so
+#: a plugin a deployment has disabled is not described to the supervisor.
 CAPABILITIES: Dict[str, Tuple[Toolset, ...]] = {
-    "analyze": _SHARED + _ANALYZE_ONLY,
-    "code": _SHARED + _CODE_ONLY,
+    "analyze": _toolsets("analyze"),
+    "code": _toolsets("code"),
 }
+
+
+def _loaded(capability: str) -> Tuple[Toolset, ...]:
+    """The described toolsets of the plugins this process has loaded."""
+    if capability not in CAPABILITIES:
+        return ()
+    try:
+        from agent_runtime import plugins
+
+        return _toolsets(capability, plugins.registry().plugins())
+    except Exception:  # noqa: BLE001 - a prompt must still be produced
+        import logging
+
+        logging.getLogger(__name__).exception(
+            "the plugin registry could not be read; describing every declared toolset")
+        return CAPABILITIES[capability]
 
 
 def factories() -> set:
@@ -223,7 +198,7 @@ def describe(capability: str, *, skill_roots: Optional[Sequence[str]] = None) ->
     on = extraction_enabled()
     seen, out = set(), []
     skills: Optional[bool] = None  # discovered once, and only if a toolset needs the answer
-    for tool in CAPABILITIES.get(capability, ()):  # declared order is the reading order
+    for tool in _loaded(capability):  # declared order is the reading order
         if tool.requires_extraction and not on:
             continue
         if tool.requires_flag and not flag_on(tool.requires_flag):

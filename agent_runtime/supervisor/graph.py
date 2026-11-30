@@ -871,8 +871,10 @@ _LEDGER_HEADING = "What this conversation already did (tool records from EARLIER
 _TABULAR_ONLY_SUFFIXES = frozenset({".csv", ".tsv", ".txt", ".xlsx", ".xls"})
 # Needs a vector file to do anything. add_map_layer and render_map_image are deliberately absent:
 # they work from geometry the peer already holds.
-_VECTOR_FILE_TOOLS = frozenset({"inspect_vector", "reproject_vector", "vector_spatial_join",
-                                "vector_to_geojson"})
+# Declared per tool in the plugin manifest (`vector_only`, agent_runtime/plugins/builtin.py).
+from agent_runtime.plugins.builtin import GEO_VECTOR_FLAGS  # noqa: E402 - pure module
+
+_VECTOR_FILE_TOOLS = frozenset(n for n, f in GEO_VECTOR_FLAGS.items() if f.vector_only)
 
 
 def _uploads_are_tabular_only(input_file_ids: Optional[List[str]]) -> bool:
@@ -4836,8 +4838,6 @@ def default_analyze_fn(*, llm: Optional[Any] = None, include_mcp_tools: bool = T
             invoke_agent_with_payload_fallback,
             open_peer_session,
         )
-        from agent_runtime.langchain_granular_tools import make_langchain_qgis_tools
-
         # Deterministic QGIS chain when the user asked for QGIS / a basemap map: guarantees a
         # metric buffer and a real basemap instead of a matplotlib fallback.
         qgis_req = _detect_qgis_map_request(query)
@@ -4863,212 +4863,18 @@ def default_analyze_fn(*, llm: Optional[Any] = None, include_mcp_tools: bool = T
         from agent_runtime.runtime_utils import extract_final_answer, extract_search_artifacts
 
         thread_id = state.get("thread_id")
-        request_tool, requests = _make_request_tool()
-        tools = list(make_langchain_qgis_tools(session_id=child_thread_id(thread_id, "analysis_qgis")))
-        # Same KB set the code peer gets. This peer also holds `execute_code`, so without these
-        # it can RUN analysis code while being unable to discover that the platform already has
-        # a callable method for the step it is about to re-implement — the exact gap fixed for
-        # the code peer in M2.7, one peer over.
-        try:
-            from agent_runtime.langchain_granular_tools import make_langchain_granular_tools
-            tools.extend(t for t in make_langchain_granular_tools(
-                enabled_search_methods=sorted(_peer_kb_tools()))
-                if getattr(t, "name", "") in _peer_kb_tools())
-        except Exception:
-            pass
-        if include_mcp_tools:
-            from agent_runtime.langchain_mcp_tools import make_langchain_mcp_tools
+        # The tool list is resolved from the plugin registry (stage 107): one manifest per
+        # toolset in agent_runtime/plugins/builtin.py, each with its gate and the reason for it.
+        from agent_runtime import plugins
 
-            tools.extend(make_langchain_mcp_tools(include_modules=mcp_modules or ["spatial_analysis_tools"]))
-        # Geospatial KB tools: run extracted spatial functions + chain GIS ops by file_id
-        # (the GIS runs as executed tool steps; GeoDataFrames pass as files, not in memory).
-        try:
-            from extractors.geo_handles import make_geo_analysis_tools
-            tools.extend(make_geo_analysis_tools())
-        except Exception:
-            pass
-        # Agent-side geocoding (the code sandbox has NO network): named places/institutions
-        # -> coordinates, so maps of named locations never require asking the user.
-        try:
-            from agent_runtime.langchain_granular_tools import make_langchain_geocode_tools
-            tools.extend(make_langchain_geocode_tools())
-        except Exception:
-            pass
-        # Features by KIND in an area (schools, hospitals, rivers) from live OpenStreetMap,
-        # written to a file this peer can measure against. Not upload-gated, for the reason
-        # admin_boundary is not: it produces its own input. Without it, "schools within 1 mile
-        # of this box" was 27 geocoding calls of remembered school names and street corners
-        # (live, 2026-10-08). See make_langchain_osm_tools.
-        try:
-            from agent_runtime.langchain_granular_tools import make_langchain_osm_tools
-            tools.extend(make_langchain_osm_tools())
-        except Exception:
-            pass
-        tools.append(request_tool)
-        # When files are attached to the conversation, let the analysis peer inspect
-        # them directly (read_text_file / inspect_file_for_analysis) instead of only
-        # being able to touch them via execute_code.
-        # Named US areas -> a boundary file, with NO upload. This MUST sit outside the
-        # `if input_file_ids:` gate below. It was accidentally INSIDE it, so the analyse peer
-        # had no admin_boundary whenever nothing was attached, and "show me the boundary of
-        # Urbana city limits" fell through to geocode_places + embed_region — a rectangle — on
-        # every model tried. Not needing an upload is the entire point of the tool.
-        try:
-            from agent_runtime.admin_boundary_tools import make_admin_boundary_tools
-            tools.extend(make_admin_boundary_tools())
-        except Exception:
-            pass
-        # `add_map_layer` is the ONLY geo tool that needs no uploaded file: it registers a layer
-        # from geometry the peer already has. Bound unconditionally so "show me X on the map"
-        # can be delivered with nothing attached — previously the peer had no way to deliver,
-        # and the corrective retry was gated on the same flag, so the gap was silent.
-        #
-        # Only that one tool. The other five (inspect_vector, reproject_vector,
-        # vector_spatial_join, vector_to_geojson, render_map_image) all need a vector file that
-        # exists only on an upload turn, and render_map_image is the static-PNG route the map
-        # observation exists to discourage: hoisting the whole factory costs ~1,479 tokens every
-        # turn against ~299 for this.
-        #
-        # The corrective map retry stays gated on input_file_ids ON PURPOSE. Three separate
-        # changes now make it fire more readily (turn-scoping, success-required delivery, this),
-        # and _WANTS_MAP_RE matches a bare "on the map" — so un-gating it would have an ordinary
-        # follow-up told the map received nothing and redundantly re-add a layer already on
-        # screen. The tool is available; we simply do not nag.
-        try:
-            from agent_runtime.langchain_geo_tools import make_langchain_geo_tools
-
-            if not input_file_ids:
-                tools.extend(t for t in make_langchain_geo_tools(default_input_file_ids=None)
-                             if str(getattr(t, "name", "")) in _MAP_DELIVERY_TOOLS)
-        except Exception:
-            pass
-        # The conversation's own file listing, on EVERY turn — not gated on an upload like the
-        # rest of the file toolset. Files get created without one (a boundary, an embedding, a
-        # plot), and that is precisely when "what have you saved?" is asked. Ungated, the peer
-        # answered it out of `execute_code` and listed the sandbox working directory. When an
-        # upload IS present the full toolset below carries this tool already, so add it only in
-        # the other case and no dedup is needed.
-        if not input_file_ids:
-            try:
-                from agent_runtime.langchain_file_tools import make_conversation_file_tools
-
-                tools.extend(make_conversation_file_tools())
-            except Exception:  # noqa: BLE001 - one optional tool must not break the peer
-                pass
-        if input_file_ids:
-            from agent_runtime.langchain_file_tools import make_langchain_file_tools
-
-            tools.extend(make_langchain_file_tools())
-            # Vector / shapefile tools (read + visualize + analyze uploaded TIGER files,
-            # zip or extracted). Guarded so a missing geopandas never breaks the agent.
-            try:
-                from agent_runtime.langchain_geo_tools import make_langchain_geo_tools
-
-                _geo = make_langchain_geo_tools(default_input_file_ids=input_file_ids)
-                if _uploads_are_tabular_only(input_file_ids):
-                    _geo = [t for t in _geo
-                            if str(getattr(t, "name", "")) not in _VECTOR_FILE_TOOLS]
-                tools.extend(_geo)
-            except Exception:
-                pass
-            # Overlay / aggregation / temporal analysis tools. Same guard and the same
-            # "files are attached" condition as the vector tools above: each factory is
-            # imported separately so one missing optional dependency costs only its own
-            # module instead of the whole analysis toolset.
-            try:
-                from agent_runtime.analysis_overlay_tools import make_overlay_tools
-                tools.extend(make_overlay_tools(default_input_file_ids=input_file_ids))
-            except Exception:
-                pass
-            try:
-                from agent_runtime.analysis_aggregate_tools import make_aggregate_tools
-                tools.extend(make_aggregate_tools(default_input_file_ids=input_file_ids))
-            except Exception:
-                pass
-            try:
-                from agent_runtime.analysis_temporal_tools import make_temporal_tools
-                tools.extend(make_temporal_tools(default_input_file_ids=input_file_ids))
-            except Exception:
-                pass
-            # Spatial statistics (libpysal/esda/spreg/pygeoda): weights, Moran/Geary, LISA,
-            # Getis-Ord Gi*, spatial regression, GeoDa regionalization. Guarded like the rest —
-            # a deployment without the PySAL stack loses these tools and nothing else.
-            try:
-                from agent_runtime.analysis_spatial_stats_tools import make_spatial_stats_tools
-                tools.extend(make_spatial_stats_tools(default_input_file_ids=input_file_ids))
-            except Exception:
-                pass
-        # Remote-sensing foundation-model embeddings (rs-embed service). NOT gated on
-        # attached files: the region can come from the map's Region tool or a place name,
-        # with nothing uploaded at all.
-        try:
-            from agent_runtime.rs_embed_tools import make_rs_embed_tools
-            tools.extend(make_rs_embed_tools(default_input_file_ids=input_file_ids))
-        except Exception:  # noqa: BLE001 - a broken toolset must not take the whole turn down
-            # LOGGED, not swallowed. This guard exists for a missing optional dependency, but it
-            # catches everything: a NameError from a bad edit to rs_embed_tools silently removes
-            # all nine remote-sensing tools, and the turn then answers "I have no way to embed a
-            # region" — indistinguishable, from the outside, from the service being down. One
-            # such NameError reached a merge in this repo and only 32 unit tests caught it.
-            logger.exception("remote-sensing toolset failed to build; those tools are UNAVAILABLE "
-                             "this turn")
-        # Elevation, on the same footing as the remote-sensing tools and for the same reason:
-        # the region can arrive as a bbox from the map, a point, or a boundary this turn just
-        # fetched, so gating it on an upload would hide it from every request that names a
-        # place. Unlike those tools it costs nothing to run — USGS 3DEP takes no credential.
-        try:
-            from agent_runtime.terrain_tools import make_terrain_tools
-            tools.extend(make_terrain_tools(default_input_file_ids=input_file_ids))
-        except Exception:  # noqa: BLE001 - one optional toolset must not break the peer
-            pass
-        # Per-zone embeddings + the model fitted on them. These used to be gated on attached
-        # files, because a polygon layer could only arrive by upload. admin_boundary can now
-        # produce one from a place name mid-turn, so gating them here would hide the tool that
-        # consumes it: the model would fetch Champaign County and have nothing to embed it with.
-        try:
-            from agent_runtime.rs_embed_tools import make_rs_embed_zonal_tools
-            tools.extend(make_rs_embed_zonal_tools(default_input_file_ids=input_file_ids))
-        except Exception:
-            pass
+        turn = plugins.TurnContext(
+            peer="analyze", thread_id=thread_id, input_file_ids=list(input_file_ids or []),
+            code_exec=code_exec, include_mcp_tools=include_mcp_tools, mcp_modules=mcp_modules,
+            skill_roots=skill_roots, enabled_search_methods=enabled_search_methods,
+            unified=unified_peer_enabled(state))
+        tools = plugins.registry().resolve_tools(turn)
+        requests = turn.handles.get("capability_requests") or []
         from agent_runtime.code_execution import is_code_exec_enabled
-
-        if code_exec if code_exec is not None else is_code_exec_enabled():
-            from agent_runtime.langchain_exec_tools import make_code_execution_tools
-
-            # session_id makes the sandbox workspace persist across calls WITHIN this turn,
-            # so a multi-step analysis can build state. Keyed on the conversation thread so
-            # two conversations never share a workspace.
-            #
-            # The suffix is load-bearing: the code peer's `make_langchain_staging_tools` and both
-            # peers' execute_code key on this exact string ("codeexec", prototype's, which
-            # deployed conversations already use), so changing it in one place silently
-            # separates staged files from the sandbox that is supposed to read them.
-            tools.extend(make_code_execution_tools(
-                default_input_file_ids=input_file_ids,
-                session_id=child_thread_id(state.get("thread_id"), "codeexec")))
-        # Public data reaches the code through the agent, not through a network in the sandbox:
-        # this downloads from approved hosts into a conversation file that execute_code reads as
-        # an input. Gated by AGENT_PUBLIC_FETCH (the factory binds nothing when it is off), and
-        # not tied to execute_code being on, since the other tools read a file by its id too.
-        try:
-            from agent_runtime.public_data_tools import make_public_data_tools
-            tools.extend(make_public_data_tools())
-        except Exception:  # noqa: BLE001 - one optional toolset must not break the peer
-            pass
-        if unified_peer_enabled(state):
-            # One agent, one tool list: fold in the retrieval set the search peer used to own.
-            try:
-                from agent_runtime.langchain_granular_tools import make_langchain_granular_tools
-
-                # The allowlist a request set with enabledSearchMethods was ignored here, so
-                # in unified mode the merged peer got the FULL retrieval set regardless — the
-                # one place the search node honours it (orchestration passes it there) and this
-                # one did not.
-                tools = _dedup_tools([*tools, *make_langchain_granular_tools(
-                    include_file_tools=False, session_id=state.get("thread_id"),
-                    enabled_search_methods=enabled_search_methods)])
-            except Exception:  # noqa: BLE001 - never let the merge break the analyse peer
-                pass
         executor = build_agent_executor(
             llm=llm, preloaded_tools=tools, system_prompt_override=ANALYSIS_WORKFLOW_PROMPT,
             agent_name="analysis_agent", skill_roots=skill_roots,
@@ -5420,214 +5226,17 @@ def default_code_fn(*, llm: Optional[Any] = None, skill_roots: Optional[List[str
             open_peer_session,
         )
         from agent_runtime.runtime_utils import extract_final_answer, extract_search_artifacts
-        from agent_runtime.skills import make_skill_tools
 
-        request_tool, requests = _make_request_tool()
-        tools = [*make_skill_tools(skill_roots=skill_roots), request_tool]
-        # KB read tools so the code peer can pull the FULL source of referenced blocks
-        # (get_kb_block) and reuse it verbatim instead of stubbing loaders, PLUS the method
-        # library, which matters most exactly here: this is the peer that writes and runs the
-        # code, and the library is mounted in its sandbox.
-        #
-        # This allowlist is hardcoded — it does NOT follow the request's
-        # enabled_search_methods — so it is a fifth independent gate on the same names.
-        # Observed with the method tools absent: the peer was told by its own prompt to call
-        # kb_method_search, did not have it, and guessed the package name from the directory
-        # instead — `from method_library import ...`, which fails. The package is
-        # `iguide_methods`.
-        #
-        # web_search/web_fetch join them because the KB covers I-GUIDE's OWN content and not
-        # library documentation, and the failure this peer actually has is plausible code
-        # against a misremembered API — a keyword argument that moved, a function that returns
-        # a tuple now. It had no way to check: the sandbox has no network, so a lookup has to
-        # happen agent-side, before the code runs. Asking the factory for web_search also
-        # yields web_fetch by its own rule (finding a page and being unable to read it is not
-        # a capability). Four names out of the family's twenty-two.
-        try:
-            from agent_runtime.langchain_granular_tools import make_langchain_granular_tools
-            wanted = _peer_kb_tools() | {"web_search", "web_fetch"}
-            tools.extend(t for t in make_langchain_granular_tools(
-                enabled_search_methods=sorted(_peer_kb_tools() | {"web_search"}))
-                if getattr(t, "name", "") in wanted)
-        except Exception:
-            pass
-        # Geocoding runs agent-side (the sandbox has NO network): lets the peer turn named
-        # places/institutions into coordinates and pass them into execute_code as data,
-        # instead of asking the user for coordinates.
-        try:
-            from agent_runtime.langchain_granular_tools import make_langchain_geocode_tools
-            tools.extend(make_langchain_geocode_tools())
-        except Exception:
-            pass
-        # The same feature lookup analyze has (see default_analyze_fn): the sandbox has no
-        # network, so features this peer's code measures against are fetched agent-side.
-        try:
-            from agent_runtime.langchain_granular_tools import make_langchain_osm_tools
-            tools.extend(make_langchain_osm_tools())
-        except Exception:
-            pass
-        # Staging, for the same reason and with the same boundary: the fetch happens HERE, where
-        # the MinIO and cluster credentials live, and only the bytes cross into the container.
-        # This is the peer that calls a generated `load_*` method, and those take a staged path.
-        try:
-            from agent_runtime.langchain_granular_tools import make_langchain_staging_tools
-            # The SAME workspace key the execution tools use below. Staging into a different
-            # one would put the bytes in a directory the sandbox never mounts, and the failure
-            # would surface inside a container with no network as "file not found".
-            tools.extend(make_langchain_staging_tools(
-                session_id=child_thread_id(state.get("thread_id"), "codeexec")))
-        except Exception:
-            pass
-        # QGIS tools run in the AGENT environment (where QGIS is installed) — the code sandbox
-        # image has no `qgis` package, so without these the peer could only attempt an
-        # `import qgis` that always fails. Registered only when a backend is actually present.
-        try:
-            from agent_runtime.langchain_granular_tools import make_langchain_qgis_tools
-            tools.extend(make_langchain_qgis_tools(
-                session_id=child_thread_id(state.get("thread_id"), "code_qgis")))
-        except Exception:
-            pass
-        # When files are attached, give the code peer the vector/shapefile tools too, so it
-        # can inspect an uploaded TIGER shapefile's schema/CRS before writing code (and
-        # plot/convert/reproject without round-tripping through the sandbox).
-        # admin_boundary sits OUTSIDE that gate: it exists to produce a boundary when the user
-        # attached nothing, so gating it on an attachment would defeat it.
-        try:
-            from agent_runtime.admin_boundary_tools import make_admin_boundary_tools
-            tools.extend(make_admin_boundary_tools())
-        except Exception:
-            pass
-        # `add_map_layer` is the ONLY geo tool that needs no uploaded file: it registers a layer
-        # from geometry the peer already has. Bound unconditionally so "show me X on the map"
-        # can be delivered with nothing attached — previously the peer had no way to deliver,
-        # and the corrective retry was gated on the same flag, so the gap was silent.
-        #
-        # Only that one tool. The other five (inspect_vector, reproject_vector,
-        # vector_spatial_join, vector_to_geojson, render_map_image) all need a vector file that
-        # exists only on an upload turn, and render_map_image is the static-PNG route the map
-        # observation exists to discourage: hoisting the whole factory costs ~1,479 tokens every
-        # turn against ~299 for this.
-        #
-        # The corrective map retry stays gated on input_file_ids ON PURPOSE. Three separate
-        # changes now make it fire more readily (turn-scoping, success-required delivery, this),
-        # and _WANTS_MAP_RE matches a bare "on the map" — so un-gating it would have an ordinary
-        # follow-up told the map received nothing and redundantly re-add a layer already on
-        # screen. The tool is available; we simply do not nag.
-        try:
-            from agent_runtime.langchain_geo_tools import make_langchain_geo_tools
+        # Resolved from the plugin registry (stage 107), as the analyze peer's list is.
+        from agent_runtime import plugins
 
-            if not input_file_ids:
-                tools.extend(t for t in make_langchain_geo_tools(default_input_file_ids=None)
-                             if str(getattr(t, "name", "")) in _MAP_DELIVERY_TOOLS)
-        except Exception:
-            pass
-        # The conversation's own file listing, on EVERY turn — not gated on an upload like the
-        # rest of the file toolset. Files get created without one (a boundary, an embedding, a
-        # plot), and that is precisely when "what have you saved?" is asked. Ungated, the peer
-        # answered it out of `execute_code` and listed the sandbox working directory. When an
-        # This peer never attaches that toolset at all, so there is nothing to gate against.
-        try:
-            from agent_runtime.langchain_file_tools import make_conversation_file_tools
-
-            tools.extend(make_conversation_file_tools())
-        except Exception:  # noqa: BLE001 - one optional tool must not break the peer
-            pass
-        if input_file_ids:
-            try:
-                from agent_runtime.langchain_geo_tools import make_langchain_geo_tools
-
-                _geo = make_langchain_geo_tools(default_input_file_ids=input_file_ids)
-                if _uploads_are_tabular_only(input_file_ids):
-                    _geo = [t for t in _geo
-                            if str(getattr(t, "name", "")) not in _VECTOR_FILE_TOOLS]
-                tools.extend(_geo)
-            except Exception:
-                pass
-            # Overlay / aggregation / temporal tools, same as the analysis peer: the code
-            # peer should reach for a ready-made clip/buffer/time-series tool before
-            # writing the same thing by hand in the sandbox. Independently guarded.
-            try:
-                from agent_runtime.analysis_overlay_tools import make_overlay_tools
-                tools.extend(make_overlay_tools(default_input_file_ids=input_file_ids))
-            except Exception:
-                pass
-            try:
-                from agent_runtime.analysis_aggregate_tools import make_aggregate_tools
-                tools.extend(make_aggregate_tools(default_input_file_ids=input_file_ids))
-            except Exception:
-                pass
-            try:
-                from agent_runtime.analysis_temporal_tools import make_temporal_tools
-                tools.extend(make_temporal_tools(default_input_file_ids=input_file_ids))
-            except Exception:
-                pass
-            # Spatial statistics (libpysal/esda/spreg/pygeoda): weights, Moran/Geary, LISA,
-            # Getis-Ord Gi*, spatial regression, GeoDa regionalization. Guarded like the rest —
-            # a deployment without the PySAL stack loses these tools and nothing else.
-            try:
-                from agent_runtime.analysis_spatial_stats_tools import make_spatial_stats_tools
-                tools.extend(make_spatial_stats_tools(default_input_file_ids=input_file_ids))
-            except Exception:
-                pass
-        # Remote-sensing foundation-model embeddings (rs-embed service). NOT gated on
-        # attached files: the region can come from the map's Region tool or a place name,
-        # with nothing uploaded at all.
-        try:
-            from agent_runtime.rs_embed_tools import make_rs_embed_tools
-            tools.extend(make_rs_embed_tools(default_input_file_ids=input_file_ids))
-        except Exception:  # noqa: BLE001 - a broken toolset must not take the whole turn down
-            # LOGGED, not swallowed. This guard exists for a missing optional dependency, but it
-            # catches everything: a NameError from a bad edit to rs_embed_tools silently removes
-            # all nine remote-sensing tools, and the turn then answers "I have no way to embed a
-            # region" — indistinguishable, from the outside, from the service being down. One
-            # such NameError reached a merge in this repo and only 32 unit tests caught it.
-            logger.exception("remote-sensing toolset failed to build; those tools are UNAVAILABLE "
-                             "this turn")
-        # Elevation, on the same footing as the remote-sensing tools and for the same reason:
-        # the region can arrive as a bbox from the map, a point, or a boundary this turn just
-        # fetched, so gating it on an upload would hide it from every request that names a
-        # place. Unlike those tools it costs nothing to run — USGS 3DEP takes no credential.
-        try:
-            from agent_runtime.terrain_tools import make_terrain_tools
-            tools.extend(make_terrain_tools(default_input_file_ids=input_file_ids))
-        except Exception:  # noqa: BLE001 - one optional toolset must not break the peer
-            pass
-        # Per-zone embeddings + the model fitted on them. These used to be gated on attached
-        # files, because a polygon layer could only arrive by upload. admin_boundary can now
-        # produce one from a place name mid-turn, so gating them here would hide the tool that
-        # consumes it: the model would fetch Champaign County and have nothing to embed it with.
-        try:
-            from agent_runtime.rs_embed_tools import make_rs_embed_zonal_tools
-            tools.extend(make_rs_embed_zonal_tools(default_input_file_ids=input_file_ids))
-        except Exception:
-            pass
+        turn = plugins.TurnContext(
+            peer="code", thread_id=state.get("thread_id"),
+            input_file_ids=list(input_file_ids or []), code_exec=code_exec,
+            skill_roots=skill_roots)
+        tools = plugins.registry().resolve_tools(turn)
+        requests = turn.handles.get("capability_requests") or []
         from agent_runtime.code_execution import is_code_exec_enabled
-
-        if code_exec if code_exec is not None else is_code_exec_enabled():
-            from agent_runtime.langchain_exec_tools import make_code_execution_tools
-
-            # session_id makes the sandbox workspace persist across calls WITHIN this turn,
-            # so a multi-step analysis can build state. Keyed on the conversation thread so
-            # two conversations never share a workspace.
-            #
-            # The suffix is load-bearing: the code peer's `make_langchain_staging_tools` and both
-            # peers' execute_code key on this exact string ("codeexec", prototype's, which
-            # deployed conversations already use), so changing it in one place silently
-            # separates staged files from the sandbox that is supposed to read them.
-            tools.extend(make_code_execution_tools(
-                default_input_file_ids=input_file_ids,
-                session_id=child_thread_id(state.get("thread_id"), "codeexec")))
-        # Public data reaches the code through the agent, not through a network in the sandbox:
-        # this downloads from approved hosts into a conversation file that execute_code reads as
-        # an input. Gated by AGENT_PUBLIC_FETCH (the factory binds nothing when it is off), and
-        # not tied to execute_code being on, since the other tools read a file by its id too.
-        try:
-            from agent_runtime.public_data_tools import make_public_data_tools
-            tools.extend(make_public_data_tools())
-        except Exception:  # noqa: BLE001 - one optional toolset must not break the peer
-            pass
-        # The prompt says the sandbox has no network; while a measurement flag gives it one,
-        # or the tool bridge is on, the note after it says what the code can reach.
         _code_prompt = CODE_PEER_PROMPT + _sandbox_note()
         # AGENT_CODE_LOOP=own runs these same tools in the peer's own loop (stage 94,
         # agent_runtime/code_loop.py) instead of a create_agent graph. The same swap point as

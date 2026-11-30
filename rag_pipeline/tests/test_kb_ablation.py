@@ -47,18 +47,26 @@ def test_the_code_and_analyze_peers_lose_their_kb_grant(monkeypatch):
     assert graph._peer_kb_tools() == set()
 
 
-def test_the_grant_is_taken_from_the_function_not_the_constant():
-    """Both peer sites must call `_peer_kb_tools()`. Reading the constant directly at either one
-    would leave that peer holding the KB through an ablation — which is exactly what happened,
-    silently, in both places at once."""
+def test_the_grant_is_taken_from_the_function_not_the_constant(monkeypatch):
+    """Both peers must take their KB tools from `_peer_kb_tools()`. Reading the constant
+    directly at either one would leave that peer holding the KB through an ablation — which is
+    exactly what happened, silently, in both places at once.
+
+    One plugin binds the KB tools for both peers since stage 107, so this checks its source
+    for the accessor and then the outcome: under ablation neither peer is handed a KB tool."""
     import inspect
 
-    source = inspect.getsource(graph)
-    body = source.split("def _peer_kb_tools", 1)[1]
-    # Prefix match: the code peer unions in prototype's web_search/web_fetch, so its call reads
-    # `sorted(_peer_kb_tools() | {"web_search"})`. What matters is the function, not the constant.
-    assert body.count("enabled_search_methods=sorted(_peer_kb_tools()") == 2
-    assert "enabled_search_methods=sorted(_CODE_PEER_KB_TOOLS)" not in body
+    from agent_runtime import plugins
+    from agent_runtime.plugins import builtin
+
+    source = inspect.getsource(builtin._kb)
+    assert "_peer_kb_tools()" in source and "_CODE_PEER_KB_TOOLS" not in source
+    kb = next(p for p in builtin.builtin_plugins() if p.id == "kb")
+    assert kb.peers == {"analyze", "code"}
+    monkeypatch.setenv("AGENT_ABLATE_KB", "1")
+    for peer in ("analyze", "code"):
+        names = {t.name for t in builtin._kb(plugins.TurnContext(peer=peer))}
+        assert not names & set(graph._CODE_PEER_KB_TOOLS), (peer, names)
 
 
 def test_the_deterministic_sweep_drops_both_of_its_kb_arms():

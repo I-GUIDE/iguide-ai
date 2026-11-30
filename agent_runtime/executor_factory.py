@@ -2093,8 +2093,12 @@ def prepare_peer_tools(preloaded_tools: Optional[List[Any]], *,
 
     if chat_only():
         # Nor graph or agent-KB search: their hits do not fit the platform frontend's elements.
-        tools = [tool for tool in tools
-                 if getattr(tool, "name", "") not in MAP_ONLY_TOOLS | CHAT_ONLY_BLOCKED_TOOLS]
+        # A plugin's tool joins either set by saying so in its manifest (ToolFlags).
+        from agent_runtime import plugins
+
+        blocked = (MAP_ONLY_TOOLS | CHAT_ONLY_BLOCKED_TOOLS
+                   | plugins.tools_flagged("map_only") | plugins.tools_flagged("chat_only_blocked"))
+        tools = [tool for tool in tools if getattr(tool, "name", "") not in blocked]
     # With answer validation off, a peer is not offered the audit tool either.
     from agent_runtime.client_profile import VALIDATION_TOOLS, validation_enabled
 
