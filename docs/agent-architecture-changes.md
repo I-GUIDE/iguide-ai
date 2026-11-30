@@ -113,6 +113,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 114 | [A loaded skill's files are in the code sandbox](#stage-114) | 2026-11-30 | `load_skill` copies the skill's directory into the conversation's workspace at `skills/<name>/`, so its scripts run as files and its binary assets are readable. Measured in the real sandbox |
 | 115 | [Users keep, install and share skills](#stage-115) | 2026-11-30 | A per-user skill store with content-hash versions, the format's checks, private/link/public visibility, moderator takedown, and installs pinned to a version. Installed skills reach only their user's turns, after the shipped ones. Routes in a blueprint |
 | 116 | [A skill can be fetched from a GitHub repository](#stage-116) | 2026-11-30 | Preview and import a skill from a public repository, pinned to a commit; newer commits are offered, never applied; an unlicensed repository's skill is private only. Measured live against this repository |
+| 117 | [The agent can change the layers already on the map](#stage-117) | 2026-11-30 | Requests carry the map's layers (no geometry); a `map_action` tool shows, hides, removes, renames, reorders and zooms them, sent as a `map_action` event. The map UI's layer changes go through one function. Measured live |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
@@ -13595,4 +13596,54 @@ The LiteLLM in front of AnvilGPT is Purdue's, upstream of us; this does not chan
 **Not done.** Anthropic still goes direct with its own key (not OpenAI-compatible). The demo
 pin's defaults are restated in `policy.py` because the gateway does not import `api/server.py`;
 a test holds them equal. Not yet run on the VM.
+
+## Stage 117 — The agent can change the layers already on the map {#stage-117}
+
+**Why.** Frontend contributions, level 2 ([plugin-system-plan.md](plugin-system-plan.md#frontend-contributions)).
+The agent could add or replace a layer and nothing else, so "hide everything except the flood
+depth" had no route. It could not know what was on screen either: the map's state existed only in
+the browser.
+
+**Change.**
+- **The request carries the map's state.** The map UI sends `mapState`: each layer's id, label,
+  kind and visibility, in drawing order, at most 60 layers, and never geometry.
+  `agent_runtime/map_control.py` reads it into a context variable for the turn, as
+  `single_loop` binds its switch, in both chat routes. A layer the turn delivers joins it, so the
+  agent can act on what it just drew.
+- **`map_action`,** one tool from a new `map_control` plugin. Its actions are `list`, `show`,
+  `hide`, `show_only`, `remove`, `rename`, `opacity`, `zoom_to`, `bring_to_front` and
+  `send_to_back`.
+  - **Naming layers.** By id or label: an exact label first, then a unique substring. An unknown or
+    ambiguous name is refused with the layers present.
+  - **Binding.** The plugin binds only when the client sent map state. It is flagged map-only, so
+    a chat-only turn never has it, and not idempotent, so a `list` after a `hide` is never
+    answered from the turn's log. Like `ask_user`, it names no factory and the decider is not told
+    of it.
+- **A successful action becomes a `map_action` SSE event** beside `map_layer`: emitted by
+  `streaming_trace`, forwarded by `api/server.py`, additive for any client that ignores it.
+- **The map UI's layer changes go through one function,** `layerHost.applyLayerAction`. The layer
+  panel's toggle, remove and opacity, the agent's `map_layer` (put) and its `map_action` all
+  change the list the same way. Moving the camera stays with the map (`zoom_to` fits the layer).
+  `npm run check:layerhost` holds the rules.
+
+**Measured live.** Lumen deepseek-v4-flash, the single loop, the real map UI:
+- **Turn 1,** "Show the boundary of Champaign County, Illinois and its census tracts on the map":
+  one layer of 48 tracts in 27 s.
+- **Turn 2,** "Hide the census tracts, keep only the county boundary visible, and zoom to it". The
+  request carried the tract layer as `mapState`. The model drew the boundary as a new layer and
+  called `map_action` hide on the tracts, then `zoom_to` on the boundary. Two `map_action` events
+  reached the page, and the layer panel showed the tracts off and the boundary on. No page errors.
+- **The first run's answer said** "the map is already in the exact state you asked for … it was
+  zoomed to in the previous step". Its last step listed the layers and read its own changes as the
+  state it had found. A `list` result now names what this turn changed
+  (`changed_by_you_this_turn`) and says the map was not in that state when the turn began.
+- **Re-run,** same turns: "Done. The map now shows only the Champaign County boundary, zoomed to
+  fit it. What changed: Census tracts — hidden…", in 25 s.
+
+`rag_pipeline/tests/test_map_control.py` (14 tests) covers parsing and bounds, each action, the
+refusals, delivered layers, the event and its absence on a chat-only turn, and the plugin's gating
+and idempotence.
+
+**Not done.** Grouping layers, and a user's own layer-management plugin (level 2's other half), need
+declared panels (level 1) first.
 

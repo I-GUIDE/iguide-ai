@@ -283,6 +283,11 @@ An analysis result reaches the user as an **interactive map layer**, not a file 
 - Both travel as a `map_layer` SSE event, forwarded verbatim by `api/server.py` (search
   `event_name == "map_layer"`). The event is **additive** — no existing SSE event changed —
   so a chat-only client that ignores unknown event types is unaffected.
+- **The agent can change layers already on the map** (`agent_runtime/map_control.py`, stage 117).
+  The map UI sends `mapState` (ids, labels, kinds, visibility; never geometry), and `map_action`
+  shows, hides, removes, renames, reorders or zooms them; a success travels as a `map_action` SSE
+  event, additive like `map_layer`. The tool binds only when map state was sent and never on a
+  chat-only turn. In the UI every layer change goes through `layerHost.applyLayerAction`.
 - `render_map_image`, `heatmap_image`, `choropleth_image` and `qgis_map_image` are the other,
   separate route: a static PNG that cannot be panned, zoomed or clicked. Do not describe one
   as being "on the map" — that phrase means the first two routes specifically.

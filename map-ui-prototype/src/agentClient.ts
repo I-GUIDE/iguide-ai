@@ -5,6 +5,7 @@
 // local deterministic agentBrain.
 import type { AuthReason } from './auth';
 import { parseQuestion, type AgentQuestion } from './question';
+import { parseMapAction, type LayerAction, type MapStateLayer } from './layerHost';
 import { AuthError, authErrorFrom, isAuthStatus, refreshAccessToken, setRefreshUrl, setSigninUrl,
   withTokenRetry } from './auth';
 export interface AgentConfig {
@@ -318,6 +319,8 @@ export interface StreamHandlers {
   onAnswerChunk?: (text: string) => void;              // answer text when it arrives
   /** The turn ends on a question for the user: its text and options (question.ts). */
   onQuestion?: (q: AgentQuestion) => void;
+  /** The agent changed layers already on the map: show, hide, remove, rename, reorder, zoom. */
+  onMapAction?: (a: LayerAction) => void;
   onIds?: (ids: { threadId?: string; memoryId?: string }) => void;
   /** The id Stop cancels on the server (cancelTurn). First event of every stream. */
   onTurn?: (turnId: string) => void;
@@ -512,6 +515,9 @@ export interface StreamOpts {
   conversationName?: string;
   includeMcpTools?: boolean;              // spatial toggle -> MCP geo tools on/off
   enabledSearchMethods?: string[] | null; // spatial toggle -> restrict retrieval tools
+  /** The layers on the map, without geometry (layerHost.mapStateOf). Sent so the agent can
+   *  act on them; absent means this client has no map to describe. */
+  mapState?: MapStateLayer[];
 }
 
 export async function streamChat(
@@ -534,6 +540,7 @@ export async function streamChat(
     file_ids: (opts.fileIds || []).filter((id) => id && !id.startsWith('tmp:')),
     enabled_search_methods: opts.enabledSearchMethods ?? null,
     verbose: false,
+    ...(opts.mapState ? { mapState: opts.mapState } : {}),
     // Only sent when chosen: absent model AND provider means the agent uses its configured
     // default (OpenAI gpt-4o here), which is what every older client does.
     ...(cfg.model ? { model: cfg.model } : {}),
@@ -690,6 +697,11 @@ export async function streamChat(
       case 'question': {
         const q = parseQuestion(p);
         if (q) { state.question = q; h.onQuestion?.(q); }
+        break;
+      }
+      case 'map_action': {
+        const a = parseMapAction(p);
+        if (a) h.onMapAction?.(a);
         break;
       }
       case 'map_layer': {

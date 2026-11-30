@@ -61,6 +61,9 @@ _STATUS_TIER_EVENTS = frozenset(
         # The question a turn ends on (agent_runtime/ask_user.py). Status tier: it is what the
         # user has to answer, not a detail of how the turn ran.
         "question",
+        # A change to the layers already on the map (agent_runtime/map_control.py). Status tier,
+        # like map_layer: it is what the user sees happen.
+        "map_action",
     }
 )
 
@@ -563,8 +566,14 @@ class StreamingTraceCallbackHandler(BaseCallbackHandler):
             from agent_runtime.map_layers import build_map_layers
 
             # A chat-only client draws nothing, so no layer is sent to it (client_profile).
+            from agent_runtime import map_control
+
             for layer in ([] if chat_only() else build_map_layers(tool_name, output)):
+                map_control.note_delivered(layer)
                 self._emit("map_layer", layer)
+            action = None if chat_only() else map_control.event_from_output(output)
+            if action:
+                self._emit("map_action", action)
         except Exception:  # pragma: no cover - never let map extraction break the stream
             logger.debug("map_layer extraction failed for %s", tool_name, exc_info=True)
 

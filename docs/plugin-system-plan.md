@@ -737,6 +737,10 @@ hide, remove, restyle) live inside `App.tsx`.
 
 ### Level 2: host actions, and the agent's control of the map
 
+**Built so far** ([stage 117](agent-architecture-changes.md#stage-117)): layer changes in one
+function (`layerHost.ts`), the map's state in each request, and the agent's `map_action` with its
+event. Not yet: groups, and a user's layer-management plugin, which need level 1.
+
 - **The API:**
   - list layers;
   - show or hide a layer;

@@ -259,6 +259,20 @@ def _public_data(ctx):
     return make_public_data_tools()
 
 
+def _map_control(ctx):
+    from agent_runtime.map_control import make_map_control_tools
+
+    return make_map_control_tools()
+
+
+def _map_control_when(ctx) -> bool:
+    # Only when the client sent the map's layers: an older client, a chat-only caller and the
+    # harness send none, and a tool acting on a map nobody described could only guess.
+    from agent_runtime import map_control
+
+    return map_control.offered()
+
+
 def _ask_user(ctx):
     from agent_runtime.ask_user import make_ask_user_tools
 
@@ -352,6 +366,15 @@ def builtin_plugins() -> List[Plugin]:
                      "(with a file, the vector toolset carries these two tools)",
                flags={"add_map_layer": ToolFlags(map_only=True),
                       "add_raster_layer": ToolFlags(map_only=True)}),
+        # Not idempotent: 'list' after a 'hide' must read the map as it is now, so an identical
+        # call is never answered from the turn's log. Map-only: a chat-only turn has no map.
+        # No factory, like ask_user: it is not a capability to route work by, and the decider is
+        # not told of it. The loop that has a map in hand binds it.
+        Plugin(id="map_control", peers=BOTH, order=95, tools=_map_control, when=_map_control_when,
+               flags={"map_action": ToolFlags(map_only=True, idempotent=False)},
+               about="showing, hiding, removing, renaming, reordering and zooming to the layers "
+                     "already on the user's map",
+               enabled_by="the map UI, which sends the map's layers with each request"),
         Plugin(id="conversation_files", peers=BOTH, order=100, tools=_conversation_files,
                when=_conversation_files_when, factory="make_conversation_file_tools",
                summary="listing the files this conversation has produced", summary_order=140),

@@ -13,6 +13,7 @@ import { TopNav } from './components/TopNav';
 import { LeftPanel, type SelectedFeature } from './components/LeftPanel';
 import { Splitter } from './components/Splitter';
 import type { LayerArtifact } from './contracts';
+import { type LayerAction, applyLayerAction, describeMapAction, mapStateOf } from './layerHost';
 import { parseIntent } from './agentBrain';
 import { searchKb, kbHitsToFeatureCollections, type KbHit } from './mockKb';
 import { queryOverpass } from './overpass';
@@ -293,8 +294,11 @@ export default function App() {
       pushMsg({ role: 'agent', text: `${why} Turns now use the agent default (${models.default.model}).` });
     }
   }, [models, cfg.model, cfg.provider, demoMode, pushMsg]);
+  // Every change to the layer list goes through layerHost.applyLayerAction (stage 117), so the
+  // layer panel and the agent's map_action change the map the same way.
+  const changeLayers = useCallback((a: LayerAction) => setLayers((prev) => applyLayerAction(prev, a)), []);
   const putLayer = useCallback((a: LayerArtifact) => {
-    setLayers((prev) => { const i = prev.findIndex((l) => l.id === a.id); if (i === -1) return [...prev, a]; const n = prev.slice(); n[i] = a; return n; });
+    changeLayers({ action: 'put', layer: a });
   }, []);
   // A layer often arrives before MapLibre has finished loading (a heatmap can be delivered
   // within a second of the map mounting). fitBounds on a not-yet-loaded map is silently
@@ -587,18 +591,10 @@ export default function App() {
   useEffect(() => { void refreshSessions(); }, [refreshSessions, viewer]);
 
   // --- layer management + feature inspection (left panel) ---
-  const toggleLayer = useCallback((id: string) => {
-    setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, visible: !(l.visible !== false) } : l)));
-  }, []);
-  const removeLayerById = useCallback((id: string) => {
-    setLayers((prev) => prev.filter((l) => l.id !== id));
-  }, []);
-  const setLayerOpacity = useCallback((id: string, opacity: number) => {
-    // A raster's opacity is the whole image's; a vector layer's is its fill's, so its outline
-    // stays crisp. The same field the agent sets for a layer that frames others.
-    setLayers((prev) => prev.map((l) => (l.id !== id ? l
-      : l.kind === 'raster' ? { ...l, opacity } : { ...l, fillOpacity: opacity })));
-  }, []);
+  const toggleLayer = useCallback((id: string) => changeLayers({ action: 'toggle', ids: [id] }), [changeLayers]);
+  const removeLayerById = useCallback((id: string) => changeLayers({ action: 'remove', ids: [id] }), [changeLayers]);
+  const setLayerOpacity = useCallback((id: string, opacity: number) =>
+    changeLayers({ action: 'opacity', ids: [id], value: opacity }), [changeLayers]);
   const fitLayer = useCallback((id: string) => {
     const l = layersRef.current.find((x) => x.id === id);
     if (!l) return;
@@ -737,6 +733,8 @@ export default function App() {
         fileIds: pendingFileIds.current, agentDev: true,
         includeMcpTools: spatial,
         enabledSearchMethods: spatial ? null : CHAT_ONLY_METHODS,
+        // What is on the map now, so the agent can show, hide or reorder it (stage 117).
+        mapState: mapStateOf(layersRef.current),
       }, asAgentConfig(), {
         onTrace: (l) => addTrace(l),
         onToolCall: (name, args) => {
@@ -831,6 +829,12 @@ export default function App() {
         onTurn: (id) => { turnIdRef.current = id; },
         // The turn ended on a question: its options become buttons on the card (ChatPanel).
         onQuestion: (q) => patch({ question: q }),
+        // The agent changed layers already on the map (agent_runtime/map_control.py).
+        onMapAction: (a) => {
+          addTrace({ text: describeMapAction(a, layersRef.current), kind: 'tool' });
+          if (a.action === 'zoom_to') { if ('ids' in a && a.ids[0]) fitLayer(a.ids[0]); return; }
+          changeLayers(a);
+        },
         onCodeProgress: (cp) => patch({ progress: cp.stage === 'finished' ? undefined : { ...cp, at: Date.now() } }),
       });
       pendingFileIds.current = []; // attached to the thread server-side now
