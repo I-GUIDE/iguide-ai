@@ -28,7 +28,7 @@ inventory of this repository's own wiring. What each contributed is in [Sources]
 |---|---|---|
 | Phases 0 and 1 | Built: stages 106 to 112 | – |
 | **Phase 2a** | [Skills](#skills): reading fix, store, gallery. The store and [gallery](#the-plugin-gallery) for plugins. [Frontend](#frontend-contributions) levels 1 and 2: layer state out of `App.tsx`, the rs-embed panel declared, `map_action`. Declarative rules (route 1) | Nothing from the gateway |
-| **Gateway G1** | The model proxy: per-user quotas, a turn deadline, a record of which model answered | – |
+| **Gateway G1** | The model proxy: the existing per-user daily credit limit (`usage_limit.py`) enforced on every model call rather than reported by the turn, a turn deadline, a record of which model answered | – |
 | **Phase 2b** | [Create mode](#phase-2-create-mode) for sandboxed tools, open to every user. The [subagent](#subagents) mechanism. Hooks in the sandbox (route 2) | G1 |
 | **Gateway G2** | The egress proxy (host allowlist and URL log). The code execution service, so the Docker socket leaves the agent | – |
 | **Per-user compute environment** | [Levels, the setup script, the package cache](#per-user-compute-environment), then keys added by the proxy | G2 |
@@ -41,8 +41,13 @@ a plugin's code runs in today's offline sandbox. Extracting the whole gateway fi
 back every user-visible part of Phase 2 behind the largest refactor in this plan.
 
 **Why not after Phase 2.** Two parts of Phase 2 are unsafe without a slice of it:
-- **Create mode open to every user needs per-user quotas (G1).** Drafting a plugin and testing it
-  costs many model calls, on a shared budget.
+- **Create mode open to every user needs its spending metered outside the agent (G1).** A daily
+  credit limit per user exists already (`agent_runtime/usage_limit.py`, 3 credits a day by
+  default, a credit being one Lumen coin or one OpenAI dollar). It is charged from the cost the
+  turn reports about itself when it ends, and it refuses only the user's NEXT turn. Drafting and
+  testing a plugin is a long turn of many model calls, and a plugin that changes the turn could
+  change what it reports. The model proxy counts each call as it passes and can stop a turn at
+  the limit.
 - **Network for user code needs the egress proxy (G2).** Without it, a networked container
   reaches what the host reaches, which is why `AGENT_CODE_EXEC_NETWORK` is refused outside dev
   and local mode today.
@@ -933,7 +938,7 @@ extraction, plus the proxies and the sandbox manager that an agent per user adds
 | **Sign-in** | Checks the platform cookie, resolves the caller (id, role) and passes it to the agent. The agent never sees a token | `identity.py`, `deployment_mode.py`, the API-key gate in `api/server.py` |
 | **Request contract** | Coalesces camelCase and snake_case, applies defaults, validates, and holds the allow-lists: models, request switches (stage 106), chat-only profile | `api/server.py` body parsing, `client_profile.py` |
 | **Sandbox manager** | Starts, assigns, warms and reclaims each user's agent sandbox. Mounts the user's volume. Keeps `thread_id` stable, because it keys the workspace | new; the workspace TTL sweep in `code_execution.py` |
-| **Model proxy** | Adds the model key, enforces per-user quotas and a turn deadline, records which model and effort answered each call | `executor_factory.build_llm`'s gate (`lumen_offered`, demo pin); the missing deadline in system-components Part 2, item 4 |
+| **Model proxy** | Adds the model key, charges each call to its user's daily credit limit as it passes, enforces a turn deadline, records which model and effort answered each call | `usage_limit.py` (the ledger and limits, today charged per turn from the turn's own report); `executor_factory.build_llm`'s gate (`lumen_offered`, demo pin); `lumen_failover.py`; the missing deadline in system-components Part 2, item 4 |
 | **Egress proxy** | Levels, allowlists, private-address refusal, key injection, and a log of every URL per turn | [Per-user compute environment](#per-user-compute-environment); `public_data_tools.fetch`'s checks |
 | **Code execution service** | Starts each code run in its own container, as today. Agents ask it through an API and never hold the Docker socket. Observes which code ran, with its exit status and files | `code_execution.CodeExecutor` |
 | **Storage API** | Conversations, files and their owners, the action ledger, snapshots. History is pushed into the turn, not fetched by the agent | `session_memory`, `file_store`, `thread_scope.py`; system-components Part 2, "Push, not pull" |
@@ -943,6 +948,54 @@ extraction, plus the proxies and the sandbox manager that an agent per user adds
 | **Answer checks** | Runs the checks that judge a turn, on what the gateway observed: ran the code, delivered the layer, the model that ran, a map claim on a chat-only turn, a substitute figure. Forces one retry, as today | `supervisor/graph.py` (`_has_execution_record`, `_correct_artifact_claims`), `single_loop.stand_in_check` |
 | **Plugin and skill store** | Manifests, content hashes, installs per user, the gallery, takedowns. Hands each sandbox the set its user installed | [the gallery](#the-plugin-gallery), `user_examples.py` |
 | **Audit and operations** | Per-user quotas, an audit log of approvals and installs, health, the watchdog | `deploy/agent-watchdog.sh` |
+
+### What moves out of the agent, route by route
+
+**The frontend's endpoints do not change.** Every path, request body, response and SSE event stays
+as it is, on the same origin; nginx sends `/agent/*` to the gateway instead of agent-api. The
+gateway either answers a route itself or forwards it to the agent's internal API. That is a hard
+requirement, not a goal: the Downloads panel is assembled from whatever the stream carries
+(`collectDownloads`), the replay tool replays recorded streams through the page's own client, and
+the platform's chat-only callers use the same paths until that interface retires.
+
+The 27 routes of `api/server.py` (counted 2026-11-30):
+
+| Route | After stage 1 |
+|---|---|
+| `POST /agent/chat`, `POST /agent/chat/stream` | **Both.** The gateway checks sign-in and the credit limit, scopes the thread id to the caller, loads history and the action ledger, and decides the client profile. It forwards a self-contained turn to the agent, relays the stream unbuffered, saves the trace, and runs the answer checks (G3) |
+| `POST /agent/chat/cancel` | Gateway, forwarded to the agent running the turn |
+| `GET /agent/whoami`, `GET /agent/ui-config` | Gateway |
+| `GET, PUT, DELETE /agent/conversations…`, `GET …/traces` | Gateway (storage) |
+| `POST /agent/files/upload`, `GET /agent/files/<id>/download` | Gateway (storage, owner checks) |
+| `/agent/examples…` (eight routes) | Gateway (the store) |
+| `GET, PUT /agent/admin/users/<id>/usage` | Gateway (the ledger) |
+| `GET /agent/models` | Gateway (the model proxy's catalogue and allow-list) |
+| `GET /agent/plugins` | Forwarded: the registry lives in the agent. It moves to the gateway's store when user plugins exist |
+| `GET /agent/dashboard` | Gateway (a static page) |
+| `POST /query`, `POST /query/batch` | Forwarded: the older retrieval pipeline, behind the API key |
+| `GET /health` | Both, each its own |
+
+**What leaves the agent's process:**
+
+| Module | Goes to | What the agent keeps |
+|---|---|---|
+| `identity.py`, the API-key gate, `deployment_mode` decisions | Sign-in | The resolved caller, passed in with the turn |
+| Request parsing in `api/server.py`, the stage 106 switch policy, `client_profile.wants_chat_only` | Request contract | The decided values: chat-only or not, the loop, the model |
+| `thread_scope.py` | Sign-in | A thread id already scoped to the caller. It still keys the workspace, so it must stay stable |
+| `session_memory` persistence, `chat_traces`, the conversation document | Storage | History and the ledger, pushed in with each turn (system-components Part 2, "Push, not pull") |
+| `file_store` records and ownership | Storage | In stage 1 the file bytes stay on a shared volume. The agent writes an artifact there and registers it through the storage API, which sets the owner from the turn's caller |
+| `usage_limit.py`, `user_examples.py` | Model proxy, store | Nothing |
+| Model keys, the Lumen gate, failover | Model proxy | Its LLM client, pointed at the proxy's address |
+| The Docker socket, container launching in `code_execution.py` | Code execution service | `CodeExecutor`'s interface, now a client of the service |
+| OpenSearch and other credentials | Knowledge-base API, service proxies | Clients pointed at those APIs |
+| `_correct_artifact_claims`, `_has_execution_record`, `stand_in_check` as final judges | Answer checks (G3) | The in-loop versions that force a retry during the turn |
+
+**What stays in the agent:** the loops (single and peers), every tool, the prompts, the plugin
+registry, the turn log, the repeat memo and progress rule, and the sandbox workspace.
+
+**Local development stays one command.** With `AGENT_MODE=local` the gateway and the agent run in
+one process, as today, so a laptop needs neither compose nor nginx. The split is tested by
+running the same suite against both arrangements.
 
 ### Where the gateway runs
 
