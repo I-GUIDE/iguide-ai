@@ -114,7 +114,8 @@ def _post(base_url: str, api_key: str, model: str) -> Tuple[int, str]:
     import requests
 
     resp = requests.post(f"{base_url}/chat/completions",
-                         headers={"Authorization": f"Bearer {api_key}"},
+                         headers={"Authorization": f"Bearer {api_key}",
+                                  **_proxy_headers()},
                          json={"model": model, "messages": _ASK, "tools": [_TOOL]},
                          timeout=PROBE_TIMEOUT_S)
     return resp.status_code, resp.text
@@ -216,3 +217,13 @@ def _reset_for_tests() -> None:
     with _LOCK:
         _ENTRIES.clear()
         _INFLIGHT.clear()
+
+
+def _proxy_headers() -> Dict[str, str]:
+    """The model proxy's caller headers (its shared token), when the probe goes through it."""
+    try:
+        from agent_runtime import model_proxy
+
+        return model_proxy.attribution_headers()
+    except Exception:  # noqa: BLE001 - the probe works without them while the proxy is off
+        return {}

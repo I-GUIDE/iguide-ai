@@ -990,6 +990,39 @@ module-level comments for the current, dated state rather than trusting a value 
 `docs/persistent-state.md` is the reference for what each store holds and who reclaims it,
 companion to the history below.
 
+## The gateway
+
+The gateway (`gateway/`) is the trusted layer between the frontend and the agent that
+`docs/plugin-system-plan.md` plans in slices G1 to G3. It is built on its own branch beside Phase 2,
+and each slice is behind a flag that is **off by default**: with the flag unset the agent behaves
+exactly as before, and tests hold that. It runs only this repository's code, never a user's.
+
+**G1, the model proxy** (`gateway/model_proxy/`, Stage G1). `AGENT_MODEL_PROXY_URL` points every
+OpenAI-compatible client the agent builds at `<proxy>/<provider>/v1` (OpenAI, Lumen, AnvilGPT,
+vLLM) with a placeholder key. The proxy holds the real keys, charges each call to the existing
+daily credit limit as it passes (`usage_limit.charge`), refuses calls once the day is spent or the
+turn is past `AGENT_TURN_DEADLINE_SECONDS` (default 1800), keeps the Lumen gate, the demo pin and
+the effort table, and records every call under `<file store>/model_calls/` (`GET /v1/calls`).
+Things that will look wrong if you don't know them:
+
+- **The headers are the agent's word until G3.** `X-Iguide-User` / `X-Iguide-Turn` are believed.
+  The proxy must never get a published port; `AGENT_MODEL_PROXY_TOKEN` adds a shared token.
+- **A turn is charged once.** Calls through the proxy carry `metered_by: model_proxy` in the
+  turn's usage, and `_charge_turn` records only `model_pricing.unmetered(usage)`. If you add a
+  model path that bypasses `executor_factory`, it bypasses the meter too.
+- **A refusal is fatal on purpose.** `ModelProxyRefusal` subclasses `LLMCallTimeout`, so the
+  supervisor stops the turn instead of trying another peer that would be refused the same way.
+- **Read the caller headers in the calling thread.** They come from context variables. The own
+  client (`model_client.ChatClient`) sends from a worker thread, so it reads them before starting
+  it. Do the same in any new client.
+- **Nothing on the proxy's event loop may call the proxy.** In-process
+  (`AGENT_MODEL_PROXY_URL=local`, local mode only) the proxy and the agent share one process, and
+  pricing a Lumen call reads Lumen's rate table through the proxy: done on the loop, it waited for
+  itself. Settling a call runs in an executor for that reason.
+- Locally: `AGENT_MODEL_PROXY_URL=local`, or `python -m gateway.model_proxy` and
+  `AGENT_MODEL_PROXY_URL=http://127.0.0.1:5056`. In compose: `--profile gateway`, service
+  `model-proxy`, from the agent's own image. Anthropic still goes direct.
+
 ## Deployment
 
 **The VM runs the `snapshot` branch, not `prototype`.** `prototype` is where PRs land, and

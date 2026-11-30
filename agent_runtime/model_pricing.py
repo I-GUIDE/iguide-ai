@@ -114,6 +114,10 @@ def summarize(calls: Iterable[Mapping[str, Any]],
     with neither price is listed in ``unpriced_models``. ``usage_absent`` counts calls whose
     provider sent no token counts at all, a different fact from a call that used none.
     ``coins_available``, when given, is the Lumen account's balance after the turn.
+
+    ``metered`` sums the calls the model proxy carried (``metered_by: model_proxy``, gateway G1):
+    the proxy charged those to the user's day as they passed, so the turn's own charge leaves
+    them out. It is present only when there was such a call.
     """
     table = prices()
     rows: List[Dict[str, Any]] = []
@@ -122,6 +126,7 @@ def summarize(calls: Iterable[Mapping[str, Any]],
     by_model: Dict[str, Dict[str, Any]] = {}
     cost, priced, absent = 0.0, 0, 0
     coins, coin_priced = 0.0, 0
+    metered = {"calls": 0, "cost_usd": 0.0, "cost_coins": 0.0}
     unpriced: set = set()
     for call in calls or []:
         if not isinstance(call, Mapping):
@@ -154,6 +159,10 @@ def summarize(calls: Iterable[Mapping[str, Any]],
             m["cost_coins"] = round((m["cost_coins"] or 0.0) + float(cc), 8)
         if c is None and cc is None and call.get("usage") != "absent":
             unpriced.add(model)
+        if call.get("metered_by") == "model_proxy":
+            metered["calls"] += 1
+            metered["cost_usd"] += float(c or 0.0)
+            metered["cost_coins"] += float(cc or 0.0)
         if len(rows) < MAX_LISTED_CALLS:
             row = {"model": model, "input_tokens": tin, "output_tokens": tout,
                    "cost_usd": None if c is None else round(float(c), 6)}
@@ -183,7 +192,23 @@ def summarize(calls: Iterable[Mapping[str, Any]],
         "calls": rows,
         "calls_truncated": max(0, n - len(rows)),
         **({"coins_available": float(coins_available)} if coins_available is not None else {}),
+        **({"metered": {"calls": metered["calls"], "cost_usd": round(metered["cost_usd"], 6),
+                        "cost_coins": round(metered["cost_coins"], 8)}}
+           if metered["calls"] else {}),
     }
+
+
+def unmetered(usage: Optional[Mapping[str, Any]]) -> Optional[Dict[str, float]]:
+    """The part of a turn's cost the model proxy did NOT charge: ``{"cost_usd", "cost_coins"}``.
+
+    With the proxy off this is the whole cost, as before. With it on, only calls that bypassed
+    it (Anthropic, which G1 does not front) are left for the turn to charge."""
+    if not isinstance(usage, Mapping):
+        return None
+    m = usage.get("metered") if isinstance(usage.get("metered"), Mapping) else {}
+    return {"cost_usd": max(0.0, float(usage.get("cost_usd") or 0.0) - float(m.get("cost_usd") or 0.0)),
+            "cost_coins": max(0.0, float(usage.get("cost_coins") or 0.0)
+                              - float(m.get("cost_coins") or 0.0))}
 
 
 def memory_summary(usage: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -206,4 +231,5 @@ def memory_summary(usage: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any
     return out
 
 
-__all__ = ["PRICES", "prices", "rate_for", "call_cost", "summarize", "memory_summary"]
+__all__ = ["PRICES", "prices", "rate_for", "call_cost", "summarize", "memory_summary",
+           "unmetered"]

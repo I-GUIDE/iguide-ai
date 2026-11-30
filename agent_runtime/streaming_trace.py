@@ -683,6 +683,15 @@ class UsageCallbackHandler(BaseCallbackHandler):
                     payload.get("cached_input_tokens"))
             except Exception:  # noqa: BLE001 - pricing must never break a model call
                 payload["cost_usd"] = None
+        try:
+            # Carried by the model proxy (gateway G1), which charged it to the user's day as it
+            # passed; the turn must not charge it again (agent_chat_service._charge_turn).
+            from agent_runtime import model_proxy
+
+            if model_proxy.provider_for_base(base):
+                payload["metered_by"] = "model_proxy"
+        except Exception:  # noqa: BLE001 - accounting must never break a model call
+            pass
         agent = _TRACE_AGENT.get()
         with self._lock:
             self.calls.append({**payload, **({"agent": agent} if agent else {})})

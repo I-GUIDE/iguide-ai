@@ -300,8 +300,12 @@ class ChatClient:
         return self.max_retries if self.max_retries is not None else llm_timeout.max_retries()
 
     def _request_headers(self) -> Dict[str, str]:
+        """Called in the CALLING thread, before the attempt's worker thread starts: the model
+        proxy's caller headers come from context variables, which a new thread does not see."""
+        from agent_runtime import model_proxy
+
         headers = {"Content-Type": "application/json", "Accept": "application/json",
-                   **self._headers}
+                   **self._headers, **model_proxy.attribution_headers()}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
         return headers
@@ -400,10 +404,11 @@ class ChatClient:
         box: Dict[str, Any] = {}
         done = threading.Event()
         timeout = _httpx_timeout(deadline_s)
+        headers = self._request_headers()
 
         def work() -> None:
             try:
-                r = lease.client.post(self.url, json=payload, headers=self._request_headers(),
+                r = lease.client.post(self.url, json=payload, headers=headers,
                                       timeout=timeout)
                 box["outcome"] = _Outcome(r.status_code, dict(r.headers), r.content)
             except BaseException as exc:  # noqa: BLE001 - handed to the waiting thread
@@ -445,6 +450,14 @@ class ChatClient:
         return outcome
 
     def _raise_status(self, status: int, headers: Dict[str, str], body: bytes) -> None:
+        from agent_runtime import model_proxy
+
+        if model_proxy.enabled():
+            # Over the daily limit, past the turn's deadline, a model not offered: the proxy's
+            # own refusal, never retried, carrying its sentence for the user (gateway G1).
+            refusal = model_proxy.refusal_from_body(status, body)
+            if refusal is not None:
+                raise refusal
         text = _excerpt(body)
         error = ModelCallError(f"Error code: {status} - {text}", status=status, body=text,
                                retryable=status in _RETRY_STATUSES)
@@ -457,11 +470,12 @@ class ChatClient:
         lease = self._pool.take()
         items: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
         timeout = _httpx_timeout(idle_s)
+        headers = self._request_headers()
 
         def work() -> None:
             try:
                 with lease.client.stream("POST", self.url, json=payload,
-                                         headers=self._request_headers(),
+                                         headers=headers,
                                          timeout=timeout) as r:
                     if r.status_code >= 400:
                         items.put(("status", (r.status_code, dict(r.headers), r.read())))

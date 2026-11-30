@@ -28,7 +28,7 @@ inventory of this repository's own wiring. What each contributed is in [Sources]
 |---|---|---|
 | Phases 0 and 1 | Built: stages 106 to 112 | – |
 | **Phase 2a** | [Skills](#skills): reading fix, store, gallery. The store and [gallery](#the-plugin-gallery) for plugins. [Frontend](#frontend-contributions) levels 1 and 2: layer state out of `App.tsx`, the rs-embed panel declared, `map_action`. Declarative rules (route 1) | Nothing from the gateway |
-| **Gateway G1** | The model proxy: the existing per-user daily credit limit (`usage_limit.py`) enforced on every model call rather than reported by the turn, a turn deadline, a record of which model answered | – |
+| **Gateway G1** | **Built on `dsh-gateway`, off by default behind `AGENT_MODEL_PROXY_URL` ([Stage G1](agent-architecture-changes.md#stage-g1)).** The model proxy: the existing per-user daily credit limit (`usage_limit.py`) enforced on every model call rather than reported by the turn, a turn deadline, a record of which model answered | – |
 | **Phase 2b** | [Create mode](#phase-2-create-mode) for sandboxed tools, open to every user. The [subagent](#subagents) mechanism. Hooks in the sandbox (route 2) | G1 |
 | **Gateway G2** | The egress proxy (host allowlist and URL log). The code execution service, so the Docker socket leaves the agent | – |
 | **Per-user compute environment** | [Levels, the setup script, the package cache](#per-user-compute-environment), then keys added by the proxy | G2 |

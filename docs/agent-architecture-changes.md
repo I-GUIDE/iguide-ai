@@ -113,6 +113,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 114 | [A loaded skill's files are in the code sandbox](#stage-114) | 2026-11-30 | `load_skill` copies the skill's directory into the conversation's workspace at `skills/<name>/`, so its scripts run as files and its binary assets are readable. Measured in the real sandbox |
 | 115 | [Users keep, install and share skills](#stage-115) | 2026-11-30 | A per-user skill store with content-hash versions, the format's checks, private/link/public visibility, moderator takedown, and installs pinned to a version. Installed skills reach only their user's turns, after the shipped ones. Routes in a blueprint |
 | 116 | [A skill can be fetched from a GitHub repository](#stage-116) | 2026-11-30 | Preview and import a skill from a public repository, pinned to a commit; newer commits are offered, never applied; an unlicensed repository's skill is private only. Measured live against this repository |
+| G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -13496,4 +13497,102 @@ the API host only.
 
 **Not done.** Pushing a skill to a user's repository needs that user to authorise a GitHub App;
 the plan leaves it for later, as it does private repositories.
+## Stage G1 — The model proxy: every model call metered, deadlined and recorded outside the agent {#stage-g1}
+
+Gateway slice G1 (docs/plugin-system-plan.md, "Order of work"), built on `dsh-gateway` beside
+Phase 2. Off by default: with `AGENT_MODEL_PROXY_URL` unset, every client is built and every turn
+is charged exactly as before, and tests hold that.
+
+**Why.** Three gaps, each recorded before this stage:
+- **The daily credit limit was self-reported.** `usage_limit` charged a turn from the cost the turn
+  reported about itself at its end (`agent_chat_service._charge_turn`) and refused only the
+  user's NEXT turn. A long turn could spend any amount, and Phase 2's create mode makes long turns
+  of many calls, written by code that could change what the turn reports.
+- **No turn deadline.** System-components Part 2, item 4: a stalled model once cost 2 h 23 m in a
+  benchmark run. Stage 85 bounded one call; nothing bounded a turn.
+- **Which model answered was the agent's word.** G3's answer checks need a record the agent
+  cannot rewrite.
+
+**Change.**
+- `gateway/model_proxy/` is a Starlette app in front of OpenAI, Lumen, AnvilGPT and a vLLM
+  server, one base URL per provider (`<proxy>/<provider>/v1`). It holds the keys, read from the
+  same variables `build_llm` reads. Before sending a chat call it checks, in order: the shared
+  token, the provider's key, the model rules (the Lumen gate and the demo pin, `policy.py`), the
+  turn's deadline, and the user's day (`usage_limit.refusal`). After it, it prices the call
+  (`model_pricing`, or `lumen_coins` for Lumen), charges it (`usage_limit.charge`, new: a cost
+  with no turn counted) and appends a record (`records.py`: user digest, turn, provider, model,
+  effort sent, tokens, cost, outcome, refusal code). Streams pass through chunk by chunk, and the
+  usage is read from the same bytes; a streamed call is asked for its usage chunk.
+- `agent_runtime/model_proxy.py` is the agent's side. `endpoint()` swaps the key and base URL in
+  every OpenAI-compatible construction in `executor_factory` (the default builder, `build_llm`,
+  the catalogue) and in `lumen_coins`. `build_llm`'s arguments and returned class are unchanged.
+  Each call carries `X-Iguide-User` and `X-Iguide-Turn`, read at call time in the calling thread:
+  through `_get_request_payload`'s `extra_headers` on the LangChain client, and in the calling
+  thread before the worker thread starts in the own client (`model_client.ChatClient`), because a
+  context variable does not cross into a new thread.
+- A refusal comes back as an OpenAI-shaped error with `type: gateway_refusal`, on a status neither
+  client retries (400, 401, 402, 403, plus `x-should-retry: false`). The agent raises it as
+  `ModelProxyRefusal`, a subclass of `LLMCallTimeout`, which the supervisor already treats as fatal
+  (`_is_fatal_peer_error`): every other peer would be refused the same way.
+- **No double charge.** `streaming_trace` marks a call whose base URL is the proxy's
+  (`metered_by: model_proxy`), `model_pricing.summarize` sums those under `metered`, and
+  `_charge_turn` records the turn with `model_pricing.unmetered(usage)`: only what bypassed the
+  proxy (Anthropic, which G1 does not front), plus one to the turn count. With the proxy off,
+  `unmetered` is the whole cost.
+- **The ledger now has two writers**, the agent (turn counts) and the proxy (costs), in separate
+  processes in compose. `usage_limit` takes an advisory file lock beside the ledger as well as its
+  process lock, and each writer renames its own temporary file.
+- **Deadline.** `AGENT_TURN_DEADLINE_SECONDS` (default 1800, 0 disables) counts from the first
+  call the proxy sees for a turn, on the proxy's clock, so the agent cannot move it. A call in
+  flight at the deadline finishes; the next is refused. Thirty minutes is a judgement, not a
+  measurement of the longest legitimate turn, which nobody has taken: it is far short of the
+  2 h 23 m stall it exists to end, and the setting is there to tighten once turn lengths are
+  read from the call records.
+- **Local mode** needs no compose: `AGENT_MODEL_PROXY_URL=local` starts the proxy in the agent's
+  process on a loopback port (refused outside `AGENT_MODE=local`), or `python -m
+  gateway.model_proxy` runs it as one process. Compose gets a `model-proxy` service behind the
+  `gateway` profile, from the agent's own image, with no published port.
+
+**Attribution is trusted until G3, and only on the internal network.** G1 has no sign-in of its
+own, so the proxy believes the `X-Iguide-User` header. Anything that can reach it can claim to be
+any user. It therefore has no published port (loopback in local mode, `iguide-network` in compose),
+and `AGENT_MODEL_PROXY_TOKEN` adds a shared token. That token lives in the agent's environment, so
+it keeps out other services on the network, not code running in the agent. G3 moves sign-in into
+the gateway, which then sets the user itself.
+
+**LiteLLM's proxy was weighed first, as the plan asks, and not taken.** Installed 2026-11-30
+(`litellm[proxy]` 1.111.1, Python 3.11): 126 packages and 656 MB of site-packages, against nothing
+new for ours, which runs from the agent's image with packages it already pins (starlette, uvicorn,
+httpx). What it offers that we need, per-key budgets and pass-through to OpenAI-compatible hosts,
+does not fit the rules here:
+- its budgets are in dollars, while this deployment's credit is a Lumen coin or a dollar (user,
+  2026-10-18), and Lumen calls have no dollar price at all;
+- it keeps its own spend ledger (in its own Postgres) beside `usage_limit`'s, so the admin usage
+  routes, which call `usage_limit`, would read one ledger while the limit is enforced from another;
+- the Lumen gate, the demo pin, the effort table and the failover would all become LiteLLM hooks,
+  written against its callback API;
+- a turn deadline is not a LiteLLM concept.
+The LiteLLM in front of AnvilGPT is Purdue's, upstream of us; this does not change it.
+
+**Measured.**
+- Live on Lumen deepseek-v4-flash through the in-process proxy (2026-11-30): a plain call and a
+  streamed call both answered (13 chunks, "1 2 3 4 5"), each recorded with its tokens. With the
+  limit set to 1e-06 credits for a signed-in user, the first call was charged 1.71e-06 coins to
+  their day and the second was refused before reaching Lumen, as `ModelProxyRefusal`: "You have
+  reached today's usage limit (0.00 of 1e-06 credits). It resets at midnight US Central time."
+- A whole turn (`POST /agent/chat/stream`, local mode, Lumen as the process default) with
+  `AGENT_TURN_DEADLINE_SECONDS=1` ended after 4.3 s. Its answer began "I could not compose an
+  answer: ModelProxyRefusal: This turn has run for …, past its limit of …", so the user is told
+  why. (The "ModelProxyRefusal:" prefix is added by `supervisor/graph.py`, which this track does
+  not edit before G3.)
+- What the proxy adds per call: median 44.0 → 48.0 ms over 100 calls against a loopback fake
+  provider, ledger write and record included.
+- Two bugs found by running it rather than by the tests: the in-process proxy priced a Lumen call
+  by asking Lumen's rate table through itself, from its own event loop, and waited for itself
+  until the lookup timed out (fixed: pricing, charging and recording run off the loop); and
+  Lumen's per-model rate route (`/models/<id>`) was missing, so Lumen calls were unpriced.
+
+**Not done.** Anthropic still goes direct with its own key (not OpenAI-compatible). The demo
+pin's defaults are restated in `policy.py` because the gateway does not import `api/server.py`;
+a test holds them equal. Not yet run on the VM.
 

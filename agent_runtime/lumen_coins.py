@@ -44,24 +44,50 @@ def _base_url() -> str:
 
 
 def is_lumen(base_url: Optional[str]) -> bool:
-    """Whether a model's base URL is Lumen's endpoint (same host as LUMEN_URL or the default)."""
+    """Whether a model's base URL is Lumen's endpoint (same host as LUMEN_URL or the default), or
+    the model proxy's route to it (gateway G1)."""
     if not base_url:
         return False
+    try:
+        from agent_runtime import model_proxy
+
+        routed = model_proxy.provider_for_base(base_url)
+        if routed is not None:      # on the proxy, its route says which provider it is
+            return routed == "lumen"
+    except Exception:  # noqa: BLE001
+        pass
     try:
         return urlparse(str(base_url)).hostname == urlparse(_base_url()).hostname
     except Exception:  # noqa: BLE001
         return False
 
 
-def _get(path: str) -> Optional[Dict[str, Any]]:
+def _endpoint() -> Optional[tuple]:
+    """``(base_url, headers)`` for Lumen's own API: through the model proxy when it is on, which
+    holds the key (gateway G1); else direct with LUMEN_API_KEY. None when neither is possible."""
+    try:
+        from agent_runtime import model_proxy
+
+        if model_proxy.enabled():
+            access = model_proxy.catalogue_access("lumen", None, None)
+            return access["base_url"], access["headers"]
+    except Exception:  # noqa: BLE001 - falls back to the direct call
+        pass
     key = os.getenv("LUMEN_API_KEY")
     if not key:
         return None
+    return _base_url(), {"Authorization": f"Bearer {key}"}
+
+
+def _get(path: str) -> Optional[Dict[str, Any]]:
+    found = _endpoint()
+    if found is None:
+        return None
+    base, headers = found
     try:
         import requests
 
-        r = requests.get(f"{_base_url()}{path}", headers={"Authorization": f"Bearer {key}"},
-                         timeout=TIMEOUT_S)
+        r = requests.get(f"{base}{path}", headers=headers, timeout=TIMEOUT_S)
         if r.status_code != 200:
             logger.info("Lumen %s answered HTTP %s", path, r.status_code)
             return None
