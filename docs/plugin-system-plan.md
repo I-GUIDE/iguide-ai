@@ -277,32 +277,34 @@ whenever the model picks it. So the gallery separates two things an example trea
   writing a duplicate.
 - **An example can name the plugins it needs.** Running it offers to install them.
 
-**A GitHub repository holds the public gallery** (decided 2026-11-30). Private and link-shared
-plugins stay in the server's store. A public plugin lives in a separate public repository, one
-directory per plugin (`author/name/`: manifest, code, tests, `SKILL.md`).
+**GitHub repositories are a second way to edit and version a plugin** (decided 2026-11-30). The
+gallery itself stays in the server's store, as examples do. A plugin has one of two sources:
+written in create mode, or linked to a directory of a GitHub repository.
 
-| Gallery action | In the repository |
+| Action | What happens |
 |---|---|
-| Share publicly | the server opens a pull request as a bot, crediting the author |
-| The host's checks | the repository's CI: manifest validation, and the plugin's tests in the sandbox image |
-| Listing | the gallery page reads the default branch |
-| A version | a commit; an install pins the commit hash |
-| An update | a new pull request; installers see its diff |
-| A report | an issue |
-| A takedown | a revert, which the server applies to every installer |
-| The verified badge | a moderator's review on the pull request |
+| Fetch | The user gives a repository URL, an optional path and a branch or tag. The agent process (never the sandbox) downloads it and resolves it to one commit. |
+| Verify | The same steps as a create-mode submit: the host validates the manifest, runs the tests in the sandbox, and shows the approval card. |
+| Version | The commit hash plus the content hash. The gallery page links to the repository at that commit. |
+| Update | "Check for updates" finds a newer commit and offers it as a new version with its diff. It is verified and approved again; it is never applied on its own. |
+| Submit | A plugin written in create mode is exported in the same directory layout, so it can be committed to a repository and edited there. |
 
-- **Users need no GitHub account.** The server acts for them through a GitHub App scoped to that
-  one repository. That App's key is a new credential on the server.
-- **The checks run from the default branch's copy of the workflow,** not the pull request's, so a
-  submission cannot edit the check that judges it.
-- **Import works the other way too.** A user gives the URL of a repository holding a plugin in
-  this format. The agent process fetches it at one commit (never the sandbox), runs the same
-  validation and tests, and shows the same install card. The install is pinned to that commit.
+- **One directory layout serves both sources:** a manifest, the code, the tests and a `SKILL.md`.
+  A person, or any coding agent, can edit it in a repository with ordinary tools, and one
+  repository can hold several plugins.
+- **Fetching a public repository needs no credential.** The download goes to GitHub's hosts only,
+  with a size cap. `extractors/ingest.py` already fetches repositories by URL for the knowledge
+  base (`ingest_from_github`).
+- **Submit starts as a download.** The user gets the plugin as an archive and commits it
+  themselves. Pushing straight to a user's repository needs that user to authorise a GitHub App on
+  it, because sign-in here is the platform's, not GitHub's. That is a later step, as is fetching
+  from a private repository, which needs the same authorisation.
+- **The validator ships as a command.** An author runs the manifest check and the tests in their
+  repository's CI and sees the same result the server will give.
+- **A repository link is provenance, not proof of authorship.** On the platform the owner is the
+  user who fetched it.
 - **The same route serves admin mode.** A plugin an admin's agent writes in Phase 3 is a pull
-  request to this repository, under the same checks.
-- **Costs:** publishing waits when GitHub is down; an author's display name becomes public and
-  needs their consent; each plugin needs a licence, chosen at sharing time.
+  request to a repository, fetched under these checks.
 
 **The risk that remains.** A sandboxed tool cannot reach the network, so its code cannot send data
 anywhere. Its description is the weak point: text that steers the model could make it misuse a
@@ -315,6 +317,9 @@ pin, reports and takedown reduce that. They do not remove it. Two further measur
 **Done when:**
 - a public plugin is absent from the turn of a user who has not installed it;
 - an edited public plugin does not reach an installer until they approve the new version;
+- a plugin fetched from a repository is pinned to its commit, and a later commit changes nothing
+  until its owner approves it;
+- a plugin exported from create mode and fetched back from a repository verifies unchanged;
 - a takedown removes the plugin from an installer's next turn;
 - a private plugin's id answers 404 to another user, and to the gallery listing.
 
@@ -367,7 +372,9 @@ the core come second, after the first step has run for a while.
 
 **Made** (2026-11-30):
 - Everyone who may chat can use create mode.
-- Users share plugins publicly in a gallery, backed by a GitHub repository.
+- Users share plugins publicly in a gallery, kept in the server's store as examples are.
+- A plugin can be fetched from, and exported to, a GitHub repository, as a second way to edit and
+  version it.
 - The registry serves the current peers and the single loop.
 - Admin mode starts with plugin-only pull requests.
 - Hook dispatch starts on `pluggy`.
@@ -376,7 +383,7 @@ the core come second, after the first step has run for a while.
 
 | Decision | Recommended |
 |---|---|
-| Does a public listing wait for a moderator? | No. The gallery repository merges it when its checks pass, because nothing is active for anyone until they install it. A moderator's review grants the verified badge. |
+| Does a public listing wait for a moderator? | No. It goes live once the host's checks pass, because nothing is active for anyone until they install it. Moderators take down and verify afterwards. This differs from examples, which an admin publishes. |
 | Which questions may the agent ask, and when must it ask? | One question per turn at most, chosen by the model; approvals are declared by tools and enforced by the host. See [Asking the user](#asking-the-user). |
 
 ## How hook dispatch works
