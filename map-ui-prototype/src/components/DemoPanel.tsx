@@ -55,7 +55,7 @@ function CaseCard({ c, onOpen, badge }: { c: AnyCase; onOpen: () => void; badge?
   );
 }
 
-// The Spatial Analysis tab: pick an example, start it (a fresh conversation with its files
+// The Workflows tab (it was "Spatial Analysis", and "Demos" before that): pick an example, start it (a fresh conversation with its files
 // attached), then ask its steps in order. A step is a real question to the agent, sent exactly as
 // written; "edit" puts it in the composer instead.
 //
@@ -187,9 +187,9 @@ export function DemoPanel(p: Props) {
     const published = listing?.published ?? [];
     const groups = demosByCategory<AnyCase>([...DEMOS, ...published]);
     return (
-      <div className="demopanel" aria-label="Spatial analysis examples">
+      <div className="demopanel" aria-label="Workflows">
         <div className="demohead">
-          <strong className="demotitle">Spatial Analysis</strong>
+          <strong className="demotitle">Workflows</strong>
           <button type="button" className="demoback fold" onClick={p.onHide}
                   title="Fold the examples to a rail so the conversation has the room">Hide</button>
         </div>
@@ -251,7 +251,7 @@ export function DemoPanel(p: Props) {
   const user = isUserExample(open) ? open : null;
   const inShared = !!user && !!listing?.shared.some((c) => c.id === user.id);
   return (
-    <div className="demopanel" aria-label={`Spatial analysis example: ${open.title}`}>
+    <div className="demopanel" aria-label={`Workflow: ${open.title}`}>
       <div className="demonav">
         <button type="button" className="demoback" onClick={() => { choose(null); setNotice(''); }}>← All examples</button>
         <button type="button" className="demoback fold" onClick={p.onHide}

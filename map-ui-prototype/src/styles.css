@@ -192,28 +192,6 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .settings input, .settings select { border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px; color: var(--ink); background: #fff; min-width: 0; width: 100%; }
 .settings .chk { flex-direction: row; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: #5b6168; }
 .settings .chk input { width: 15px; height: 15px; }
-/* The server's plugins, read-only (GET /agent/plugins). Folded by default, like Reasoning. */
-.settings .plugins { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
-.settings .plugins > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px;
-  font-size: 13px; font-weight: 600; color: var(--ink); }
-.settings .plugins > summary::-webkit-details-marker { display: none; }
-.settings .plugins > summary .tally { font-weight: 400; font-size: 12px; color: var(--muted); }
-.settings .plugins > summary .chev { margin-left: auto; color: var(--muted); transition: transform .15s; }
-.settings .plugins[open] > summary .chev { transform: rotate(180deg); }
-.settings .plugin-rows { list-style: none; margin: 8px 0 0; padding: 0; max-height: 300px; overflow-y: auto;
-  display: grid; gap: 8px; }
-.settings .plugin-row { padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
-.settings .plugin-row.is-off, .settings .plugin-row.is-disabled { background: var(--soft); }
-.settings .plugin-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.settings .plugin-id { font-size: 12.5px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
-.settings .plugin-state { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
-.settings .plugin-state.is-on { border-color: var(--brand); color: var(--link); }
-.settings .plugin-state.is-disabled { border-color: #c9a227; color: #8a6d00; }
-.settings .plugin-kind, .settings .plugin-count { font-size: 11px; color: var(--muted); }
-.settings .plugin-count { margin-left: auto; cursor: help; }
-.settings .plugin-about { margin-top: 3px; font-size: 12.5px; line-height: 1.45; color: #3b4046; overflow-wrap: anywhere; }
-.settings .plugin-when { margin-top: 2px; font-size: 11.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
-.settings .plugin-foot { margin: 8px 0 0; font-size: 11.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
 
 /* toolbar */
 .toolbar { display: flex; align-items: center; gap: 6px; padding: 4px 18px 8px; flex-wrap: wrap; }
@@ -636,6 +614,31 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
                            box-shadow: 0 0 24px rgba(0, 0, 0, .18); }
 }
 .demopanel { padding: 14px 16px 18px; }
+/* The Plugins tab (components/PluginPanel.tsx): the server's list, read-only, and the market. */
+.pluginpanel .pluginhead { position: sticky; top: 0; z-index: 1; background: var(--bg); margin: -14px -16px 0; padding: 14px 16px 2px; }
+.pluginpanel .subtabs { display: flex; gap: 6px; margin: 8px 0 10px; }
+.pluginpanel .subtab { font-size: 13px; padding: 4px 12px; box-shadow: none; }
+.pluginpanel .subtab.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+.pluginpanel .subtab:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.pluginpanel .plugintally { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+.pluginpanel .pluginempty { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: #5b6168; }
+.pluginpanel .pluginempty p { margin: 0 0 6px; }
+.pluginpanel .pluginempty .demoback { margin-left: 8px; }
+.pluginpanel .plugin-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pluginpanel .plugin-row { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; background: var(--panel); }
+.pluginpanel .plugin-row.is-off, .pluginpanel .plugin-row.is-disabled { background: var(--soft); }
+.pluginpanel .plugin-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pluginpanel .plugin-id { font-size: 12.5px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.pluginpanel .plugin-state { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.pluginpanel .plugin-state.is-on { border-color: var(--brand); color: var(--link); }
+.pluginpanel .plugin-state.is-disabled { border-color: #c9a227; color: #8a6d00; }
+.pluginpanel .plugin-kind, .pluginpanel .plugin-count { font-size: 11px; color: var(--muted); }
+.pluginpanel .plugin-count { margin-left: auto; cursor: help; }
+.pluginpanel .plugin-about { margin-top: 3px; font-size: 12.5px; line-height: 1.45; color: #3b4046; overflow-wrap: anywhere; }
+.pluginpanel .plugin-when { margin-top: 2px; font-size: 11.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.pluginpanel .plugin-open { margin-top: 6px; }
+.pluginpanel .plugin-open[aria-pressed="true"] { border-color: var(--brand); color: var(--link); }
+.pluginpanel .plugin-foot { margin: 10px 0 0; font-size: 11.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
 .demohint { font-size: 12.5px; color: #5b6168; margin: 0 0 8px; }
 .democards { display: grid; grid-template-columns: 1fr; gap: 8px; }
 .demogroup { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }

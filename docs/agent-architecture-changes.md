@@ -107,6 +107,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 108 | [The agent can ask the user, and a plugin can demand an approval](#stage-108) | 2026-11-30 | `ask_user` (off unless `AGENT_ASK_USER=1`) and a `before_tool` hook answering *ask* both end the turn on a question, sent as the answer and a `question` SSE event; the reply is an ordinary next turn, joined to its request. An approval is bound to the exact call and used once. The map UI draws the options as buttons. Live: "Springfield" asked which of 16, and one click drew the Illinois boundary |
 | 109 | [The single loop is a runtime, behind `AGENT_LOOP=single`](#stage-109) | 2026-11-30 | `agent_runtime/single_loop.py`: one loop in place of the decider and the three peers, inside the same graph and checks; off by default, selectable per request. Six examples × 3 beside the peers: 18/18 against 17/18, 22% less time, 25% fewer model calls. A follow-up now takes 4 calls (the earlier recompute was the proof's server not passing the conversation, not the checks). Declining without a stand-in figure is open for both arms: 9/12 clean each |
 | 110 | [The plugin list can be read: `GET /agent/plugins` and the settings panel](#stage-110) | 2026-11-30 | A read-only list of every plugin, loaded or not: what it is, on / off / disabled, on which turns it binds, why it is off, and its tools. State is found by asking the registry what it would bind with and without a file. The map UI's settings panel draws it, folded. Nothing can be switched from it |
+| 111 | [The map UI's tabs are Chat, Plugins and Workflows](#stage-111) | 2026-11-30 | Chat, rs-embed, Spatial Analysis became Chat, Plugins, Workflows. Plugins has Installed (the stage 110 list, moved out of the settings panel) and Market (an honest empty state). The rs-embed operations panel now opens from the `rs_embed` plugin's row |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -13188,8 +13189,8 @@ cannot see them".
   kind of turn).
 - **`GET /agent/plugins`** returns it. Open like `/agent/models`, read-only, and it answers with
   an empty list and the error if the list cannot be built.
-- **The map UI's settings panel shows it** (`ChatPanel.PluginListView`), folded, with the tally in
-  the header: plugin id, state, tool count (the names on hover), the one-line description and
+- **The map UI's settings panel shows it** (moved to the Plugins tab the same day,
+  [stage 111](#stage-111)), folded, with the tally in the header: plugin id, state, tool count (the names on hover), the one-line description and
   the condition. Read-only on purpose: what is loaded is the server's setting and takes a
   restart, so a switch there would be a control that does nothing.
 
@@ -13205,4 +13206,35 @@ the list cannot be built).
 **Not done.** Nothing can be switched from the page or the endpoint, there is no per-user or
 per-conversation list, and a plugin whose gate depends on the request (`mcp`,
 `unified_retrieval`) is described for a request that chooses nothing.
+
+## Stage 111 — The map UI's tabs are Chat, Plugins and Workflows {#stage-111}
+
+**Why.** The maintainer asked for it (2026-11-30): three tabs, Chat | Plugins | Workflows, with
+Installed and Market under Plugins. The tabs had been Chat | rs-embed | Spatial Analysis. rs-embed
+is two plugins among twenty-six, and a tab named for one plugin has no place for the next one.
+
+**Change** (`map-ui-prototype/`).
+- **`AppTab` is `chat | plugins | demos`.** Workflows keeps the id `demos`, so an example's share
+  link and the saved state still mean the same tab. Only its label and its panel's headings
+  changed from "Spatial Analysis".
+- **Plugins** (`components/PluginPanel.tsx`) is a left column like the Workflows one, so the
+  conversation keeps its room and carries across the tabs.
+  - **Installed** is the list of stage 110, moved here from the settings panel. The settings
+    panel is hidden in demo and token mode, and a tab is not. The list is asked for each time the
+    tab opens.
+  - **Market** is an empty state that says no plugin has been shared and that sharing is not
+    built. It shows no placeholder cards.
+- **The rs-embed tab is gone, and its operations panel is not.** It opens from the `rs_embed` row
+  under Installed ("Open its tools panel"), and shows above the composer while the Plugins tab is
+  up, as it did on its own tab. Opening it opens the map and lands on Champaign-Urbana when the
+  map holds nothing of the user's. `ChatPanel` takes `rsTools` where it read `tab === 'rs'`.
+
+**Checked in the browser.** The three tabs draw; Installed lists 26 rows with its tally; Market
+shows its empty state; the rs-embed panel opens from its row with the map and its two steps,
+goes away on the Chat tab and is back on returning to Plugins; Workflows lists the six examples.
+`tsc`, the production build and the existing check scripts pass.
+
+**Not done.** The Market has nothing behind it until create mode and sharing exist
+([plugin-system-plan.md](plugin-system-plan.md), Phase 2). Only `rs_embed` has a panel; nothing
+yet lets a plugin declare one.
 

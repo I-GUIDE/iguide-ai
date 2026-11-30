@@ -398,7 +398,7 @@ Two peers, `analyze` and `code`, share nearly all of it; each manifest's `peers`
 tool takes part in a host behaviour by declaring a flag on its manifest (`ToolFlags`: not
 idempotent, map-only, vector-only), not by being added to a set of names somewhere else.
 `AGENT_PLUGINS_DISABLED` leaves plugins out by id, and a misspelt id stops the boot. `GET /agent/plugins`
-(and the map UI's settings panel) lists every plugin with its state, the reason when it is off, and
+(and the map UI's Plugins tab, under Installed) lists every plugin with its state, the reason when it is off, and
 its tools; it is read-only (`agent_runtime/plugins/catalog.py`, stage 110).
 
 **Asking the user is one mechanism with two entrances** (`agent_runtime/ask_user.py`, stage 108).

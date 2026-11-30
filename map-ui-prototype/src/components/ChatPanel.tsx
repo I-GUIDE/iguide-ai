@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { describeCall, type AgentQuestion } from '../question';
 import type { LayerArtifact } from '../contracts';
-import type { CodeProgress, FileRecord, ModelCatalogue, PluginList, PluginRow, TraceLine } from '../agentClient';
+import type { CodeProgress, FileRecord, ModelCatalogue, TraceLine } from '../agentClient';
 import { runBarTitle } from '../codeRun';
 import { SUGGESTIONS } from '../agentBrain';
 import type { AppTab } from '../uiVariant';
@@ -160,8 +160,8 @@ interface Props {
   hasRegion: boolean;
   mapVisible: boolean;
   models: ModelCatalogue | null;
-  /** The server's plugin list (read-only), or null when it could not be fetched. */
-  plugins?: PluginList | null;
+  /** The rs-embed plugin's operations panel is open (Plugins > Installed > rs_embed). */
+  rsTools: boolean;
   layers: LayerArtifact[];
   mode: Mode;
   cfg: AgentCfg;
@@ -421,48 +421,6 @@ function useTraceDebug(): [boolean, () => void] {
     return !v;
   });
   return [debug, toggle];
-}
-
-const PLUGIN_STATE_LABEL: Record<PluginRow['state'], string> = { on: 'on', off: 'off', disabled: 'disabled' };
-
-/** The agent's plugins, as the server reports them (GET /agent/plugins). Read-only on purpose:
- *  what is loaded is the server's setting and takes a restart, so a switch here would be a
- *  control that does nothing. Folded by default; the header carries the tally. */
-function PluginListView({ list }: { list: PluginList }) {
-  const order: PluginRow['state'][] = ['on', 'off', 'disabled'];
-  const sorted = [...list.plugins].sort((a, b) =>
-    order.indexOf(a.state) - order.indexOf(b.state) || a.id.localeCompare(b.id));
-  const c = list.counts || {};
-  const tally = [`${c.on ?? 0} on`, c.off ? `${c.off} off` : '', c.disabled ? `${c.disabled} disabled` : '']
-    .filter(Boolean).join(' · ');
-  return (
-    <details className="plugins">
-      <summary>Plugins<span className="tally">{tally}</span><span className="chev">▾</span></summary>
-      <ul className="plugin-rows">
-        {sorted.map((row) => (
-          <li key={row.id} className={`plugin-row is-${row.state}`}>
-            <div className="plugin-head">
-              <code className="plugin-id">{row.id}</code>
-              <span className={`plugin-state is-${row.state}`}>{PLUGIN_STATE_LABEL[row.state]}</span>
-              {row.kind !== 'tools' && <span className="plugin-kind">{row.kind}</span>}
-              {row.tools.length > 0 && (
-                <span className="plugin-count" title={row.tools.join(', ')}>
-                  {row.tools.length} {row.tools.length === 1 ? 'tool' : 'tools'}
-                </span>
-              )}
-            </div>
-            {row.about && <div className="plugin-about">{row.about}</div>}
-            {(row.when || row.note) && (
-              <div className="plugin-when">
-                {row.state === 'on' ? [row.when, row.note].filter(Boolean).join(' · ') : row.note}
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
-      {list.note && <p className="plugin-foot">{list.note}</p>}
-    </details>
-  );
 }
 
 /** The choices of a question the agent asked. A choice is sent as the user's next message, the
@@ -921,7 +879,6 @@ export function ChatPanel(p: Props) {
             </label>
           </div>
           <label className="chk"><input type="checkbox" checked={p.spatial} onChange={(e) => p.onSetSpatial(e.target.checked)} /> Spatial tools (maps, OSM/Overpass, geo search) — off = pure chat</label>
-          {p.plugins && p.plugins.plugins.length > 0 && <PluginListView list={p.plugins} />}
         </div>
       )}
 
@@ -957,7 +914,7 @@ export function ChatPanel(p: Props) {
 
       {p.messages.length <= 1 && p.tab !== 'demos' && (
         <div className="suggest">
-          {(p.tab === 'rs' ? RS_SUGGESTIONS : SUGGESTIONS).map((s) => (
+          {(p.rsTools ? RS_SUGGESTIONS : SUGGESTIONS).map((s) => (
             <button key={s} className="chip" onClick={() => send(s)}>{s}</button>
           ))}
         </div>
@@ -974,7 +931,7 @@ export function ChatPanel(p: Props) {
           region is not the same as asking for satellite embeddings — you may have drawn it to
           ask any other question about the place — and the panel then sat between the
           conversation and the composer for the rest of the session. */}
-      {p.spatial && p.tab === 'rs' && (
+      {p.spatial && p.rsTools && (
         <div className="rspanel demo">
           <ol className="rssteps">
             <li className={p.hasRegion ? 'done' : ''}>

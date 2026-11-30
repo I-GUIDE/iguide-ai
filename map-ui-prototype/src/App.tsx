@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadDemoFiles, type DemoCase } from './demos';
 import { DemoPanel, type ExampleIdentity } from './components/DemoPanel';
+import { PluginPanel } from './components/PluginPanel';
 import { type UserExample, isUserExample, loadUserExampleFiles, shareTokenFrom,
   withoutShareToken } from './userExamples';
 import type { CSSProperties } from 'react';
@@ -120,7 +121,7 @@ export default function App() {
   const resizingRef = useRef(false);
   const [spatial, setSpatial] = useState<boolean>(init.spatial);
   const [mapVisible, setMapVisible] = useState(false);
-  // A share link (`?example=<token>`) opens the Spatial Analysis tab on the example it names.
+  // A share link (`?example=<token>`) opens the Workflows tab on the example it names.
   // The token stays in state until the panel has opened it, then leaves the address bar too.
   const [shareToken, setShareToken] = useState<string | null>(() => shareTokenFrom());
   const [tab, setTab] = useState<AppTab>(() => (shareTokenFrom() ? 'demos' : 'chat'));
@@ -139,7 +140,11 @@ export default function App() {
   // Which models this agent will accept. Fetched once so the picker offers what is actually
   // served rather than a hardcoded list that drifts; null just means "agent default only".
   const [models, setModels] = useState<ModelCatalogue | null>(null);
-  const [plugins, setPlugins] = useState<PluginList | null>(null);
+  // The agent's plugins, for the Plugins tab. `undefined` until the first answer; null when the
+  // agent could not be asked.
+  const [plugins, setPlugins] = useState<PluginList | null | undefined>(undefined);
+  // The rs-embed plugin's operations panel (it was a tab of its own; see uiVariant.AppTab).
+  const [rsTools, setRsTools] = useState(false);
   const [selected, setSelected] = useState<SelectedFeature | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     { role: 'agent', text: GREETING },
@@ -259,10 +264,16 @@ export default function App() {
     if (mode !== 'live') return;
     let live = true;
     void fetchModels(asAgentConfig()).then((m) => { if (live) setModels(m); });
-    // The plugin list rides with the model list: both describe the server this page talks to.
-    void fetchPlugins(asAgentConfig()).then((pl) => { if (live) setPlugins(pl); });
     return () => { live = false; };
   }, [mode, cfg.endpoint, cfg.apiKey]);   // re-ask when the target or credential changes
+  // The plugin list is asked for when the Plugins tab opens, and again each time it does: the
+  // server caches it, and a list read at page load would go stale across a redeploy.
+  const refreshPlugins = useCallback(() => {
+    setPlugins((prev) => (prev === null ? undefined : prev));
+    void fetchPlugins(asAgentConfig()).then(setPlugins);
+  }, [asAgentConfig]);
+  useEffect(() => { if (tab === 'plugins' && mode === 'live') refreshPlugins(); },
+            [tab, mode, cfg.endpoint, cfg.apiKey, refreshPlugins]);
   const resolveUrl = useCallback((u: string) => absoluteUrl(u, asAgentConfig()), [asAgentConfig]);
 
   const pushMsg = useCallback((m: ChatMessage) => setMessages((prev) => [...prev, m]), []);
@@ -1084,19 +1095,7 @@ export default function App() {
         onToggleHistory={() => { setShowHistory((v) => !v); void refreshSessions(); }}
         sessionCount={sessions.length}
         tab={tab}
-        onSetTab={(t) => {
-          setTab(t);
-          // The remote-sensing tab is ABOUT the map: there is no drawing a region on a map
-          // that is not on screen, so opening the tab opens the map. Leaving it does not
-          // close the map again — by then the user may have put something on it.
-          if (t !== 'rs') return;
-          setMapVisible(true);
-          // Land on the subject — but only when there is nothing of the user's to displace.
-          // Yanking the view away from a layer they just produced, or a region they drew,
-          // would be worse than starting them somewhere generic. fitView carries the waiting:
-          // the map may not have loaded yet, and it re-fits once the pane finishes expanding.
-          if (!layers.length && !drawnRegion) fitView(bboxToFC(CHAMPAIGN_URBANA));
-        }} />
+        onSetTab={(t) => { setTab(t); if (t !== 'chat') setDemoOpen(true); }} />
       {showHistory && (
         <div className="history" role="dialog" aria-label="Past conversations">
           <div className="history-head">
@@ -1155,7 +1154,7 @@ export default function App() {
         {/* The Demos tab's steps live in their own column on the LEFT, not above the composer:
             there they took half the chat column and crowded the answers they produce. */}
         {tab === 'demos' && (
-          <aside className={`demoside${demoOpen ? '' : ' closed'}`} aria-label="Spatial analysis examples">
+          <aside className={`demoside${demoOpen ? '' : ' closed'}`} aria-label="Workflows">
             {/* Hidden, not unmounted, when folded: the open case and the steps already asked
                 are the panel's own state, and folding must not throw them away. */}
             <div hidden={!demoOpen}>
@@ -1172,8 +1171,39 @@ export default function App() {
             </div>
             {!demoOpen && (
               <button type="button" className="demorail" onClick={() => setDemoOpen(true)}
-                      title="Show the spatial analysis examples" aria-label="Show the spatial analysis examples">
-                <span>Spatial Analysis</span>
+                      title="Show the workflows" aria-label="Show the workflows">
+                <span>Workflows</span>
+              </button>
+            )}
+          </aside>
+        )}
+        {/* The Plugins tab's list sits in the same left column the Workflows tab uses, for the
+            same reason: the conversation keeps its room, and carries across the tabs. */}
+        {tab === 'plugins' && (
+          <aside className={`demoside${demoOpen ? '' : ' closed'}`} aria-label="Plugins">
+            <div hidden={!demoOpen}>
+              <PluginPanel list={plugins ?? null} loading={plugins === undefined && mode === 'live'}
+                rsToolsOpen={rsTools}
+                onToggleRsTools={() => {
+                  const opening = !rsTools;
+                  setRsTools(opening);
+                  if (!opening) return;
+                  // The operations are ABOUT the map: there is no drawing a region on a map
+                  // that is not on screen, so opening the panel opens the map. Closing it does
+                  // not close the map again; by then the user may have put something on it.
+                  setMapVisible(true);
+                  // Land on the subject, but only when there is nothing of the user's to
+                  // displace. fitView carries the waiting: the map may not have loaded yet.
+                  if (!layers.length && !drawnRegion) fitView(bboxToFC(CHAMPAIGN_URBANA));
+                  foldIfNarrow();
+                }}
+                onRefresh={refreshPlugins}
+                onHide={() => setDemoOpen(false)} />
+            </div>
+            {!demoOpen && (
+              <button type="button" className="demorail" onClick={() => setDemoOpen(true)}
+                      title="Show the plugins" aria-label="Show the plugins">
+                <span>Plugins</span>
               </button>
             )}
           </aside>
@@ -1236,7 +1266,7 @@ export default function App() {
           messages={messages} busy={busy} tab={tab} hasRegion={!!drawnRegion} layers={layers}
           mapVisible={mapVisible} onToggleMap={() => setMapVisible((v) => !v)}
           models={models}
-          plugins={plugins}
+          rsTools={tab === 'plugins' && rsTools}
           mode={mode} cfg={cfg} spatial={spatial} showSettings={showSettings && !demoMode && !tokenMode} resolveUrl={resolveUrl}
           onSend={runAgent}
         onStop={stopTurn}
