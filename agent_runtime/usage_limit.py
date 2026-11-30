@@ -14,8 +14,16 @@ local modes, the harness) has no one to charge. What a turn cost comes from its 
 record (``model_pricing.summarize``), so the limit counts exactly what the turn reported.
 
 The ledger is one small JSON file per day under the agent's file store, keyed by a digest of
-the user id, not the id itself, and written atomically under a lock. The deployment runs one
-gunicorn worker, so a process lock is the whole story. Files older than a month are pruned.
+the user id, not the id itself, and written atomically under a lock. The lock is a process lock
+plus an advisory file lock beside the ledger: the deployment runs one gunicorn worker, but with
+the model proxy on (gateway G1) a second process, the proxy, writes the same files. Files older
+than a month are pruned.
+
+Two ways in. ``record`` adds one finished turn: its cost and one to the turn count. ``charge``
+adds the cost of one model call and no turn. With the model proxy on, the proxy calls ``charge``
+as each call passes, before the turn has ended, so a long turn is stopped at the limit rather
+than after it; the turn then records itself with only what the proxy did not carry
+(``agent_chat_service._charge_turn``), so no call is counted twice.
 
 Settings: ``AGENT_DAILY_CREDIT_LIMIT`` (3); a value of 0 or less disables the limit.
 ``AGENT_USAGE_TZ`` (America/Chicago) sets the day boundary. The ledger still records coins and
@@ -27,10 +35,16 @@ import hashlib
 import json
 import logging
 import os
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from threading import Lock
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Iterator, Mapping, Optional
+
+try:  # POSIX only; on Windows the process lock is all there is, as before.
+    import fcntl
+except ImportError:  # pragma: no cover - Windows development machines
+    fcntl = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +88,12 @@ def _key(owner: str) -> str:
     return hashlib.sha256(owner.encode("utf-8")).hexdigest()[:32]
 
 
+def owner_key(owner: str) -> str:
+    """The digest the ledger keys a user by. Records kept beside the ledger (the model proxy's
+    call log) use the same one, so they can be joined without storing the id itself."""
+    return _key(owner)
+
+
 def _dir() -> Path:
     from agent_runtime.file_store import storage_root
 
@@ -82,6 +102,30 @@ def _dir() -> Path:
 
 def _path(day: date) -> Path:
     return _dir() / f"{day.isoformat()}.json"
+
+
+@contextmanager
+def _locked() -> Iterator[None]:
+    """The ledger's lock: this process's, then the file lock other processes take too."""
+    with _lock:
+        handle = None
+        if fcntl is not None:
+            try:
+                _dir().mkdir(parents=True, exist_ok=True)
+                handle = open(_dir() / ".lock", "a")
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            except OSError:
+                if handle is not None:
+                    handle.close()
+                handle = None   # an unlockable directory still gets the process lock
+        try:
+            yield
+        finally:
+            if handle is not None:
+                try:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                finally:
+                    handle.close()
 
 
 def _read(day: date) -> Dict[str, Dict[str, Any]]:
@@ -113,25 +157,35 @@ def record(owner: Optional[str], usage: Optional[Mapping[str, Any]],
     """Add one turn's cost to the user's day. Returns the day's new totals, or None."""
     if not owner or not isinstance(usage, Mapping):
         return None
-    coins = float(usage.get("cost_coins") or 0.0)
-    usd = float(usage.get("cost_usd") or 0.0)
+    return _add(owner, float(usage.get("cost_coins") or 0.0), float(usage.get("cost_usd") or 0.0),
+                turns=1, now=now, what="a turn")
+
+
+def charge(owner: Optional[str], *, coins: Optional[float] = None, usd: Optional[float] = None,
+           now: Optional[datetime] = None) -> Optional[Dict[str, float]]:
+    """Add one model call's cost to the user's day, without counting a turn. Returns the day's
+    new totals, or None. The model proxy calls this as each call passes (gateway G1)."""
+    if not owner:
+        return None
+    return _add(owner, float(coins or 0.0), float(usd or 0.0), turns=0, now=now,
+                what="a model call")
+
+
+def _add(owner: str, coins: float, usd: float, *, turns: int, now: Optional[datetime],
+         what: str) -> Optional[Dict[str, float]]:
     day = today(now)
     try:
-        with _lock:
+        with _locked():
             data = _read(day)
             row = data.setdefault(_key(owner), {"coins": 0.0, "usd": 0.0, "turns": 0})
             row["coins"] = round(float(row.get("coins") or 0.0) + coins, 8)
             row["usd"] = round(float(row.get("usd") or 0.0) + usd, 8)
-            row["turns"] = int(row.get("turns") or 0) + 1
-            path = _path(day)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data))
-            tmp.replace(path)
+            row["turns"] = int(row.get("turns") or 0) + turns
+            _write_json(_path(day), data)
             _prune(day)
             return _totals(row)
     except Exception:  # noqa: BLE001 - accounting must never cost the turn
-        logger.warning("could not record usage for a turn", exc_info=True)
+        logger.warning("could not record usage for %s", what, exc_info=True)
         return None
 
 
@@ -176,7 +230,9 @@ def _read_overrides() -> Dict[str, Dict[str, Any]]:
 
 def _write_json(path: Path, data: Dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    # Unique per process: two processes share the directory, and a shared ".tmp" name would let
+    # one rename the other's half-written file into place.
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data))
     tmp.replace(path)
 
@@ -222,7 +278,7 @@ def parse_limit(value: Any) -> Any:
 def set_override(owner: str, *, credits: Any, now: Optional[datetime] = None) -> Dict[str, Any]:
     """Set one user's daily credit limit, or clear it (None) to return to the default."""
     stamp = (now or datetime.now(_tz())).isoformat()
-    with _lock:
+    with _locked():
         data = _read_overrides()
         if credits is None:
             data.pop(_key(owner), None)
@@ -236,7 +292,7 @@ def set_override(owner: str, *, credits: Any, now: Optional[datetime] = None) ->
 def reset_today(owner: str, now: Optional[datetime] = None) -> None:
     """Forget what this user has spent today, so their next turn is allowed again."""
     day = today(now)
-    with _lock:
+    with _locked():
         data = _read(day)
         if data.pop(_key(owner), None) is not None:
             _write_json(_path(day), data)
@@ -277,6 +333,6 @@ def refusal(owner: Optional[str], now: Optional[datetime] = None) -> Optional[Di
     }
 
 
-__all__ = ["credit_limit", "spent", "record", "refusal", "resets_at", "today",
+__all__ = ["credit_limit", "spent", "record", "charge", "owner_key", "refusal", "resets_at", "today",
            "UNLIMITED", "override_for", "limits_for", "parse_limit", "set_override",
            "reset_today", "history"]

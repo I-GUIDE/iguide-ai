@@ -422,10 +422,13 @@ def _charge_turn(turn_cost: Optional[Mapping[str, Any]]) -> Optional[Mapping[str
     if not turn_cost:
         return turn_cost
     try:
-        from agent_runtime import identity, usage_limit
+        from agent_runtime import identity, model_pricing, usage_limit
 
         owner = identity.current_user_id()
-        totals = usage_limit.record(owner, turn_cost)
+        # The calls the model proxy carried were charged as they passed (gateway G1); the turn
+        # adds only what bypassed it, and counts itself as a turn. With the proxy off, the
+        # unmetered part is the whole cost, as before.
+        totals = usage_limit.record(owner, model_pricing.unmetered(turn_cost))
         if totals is None:
             return turn_cost
         return {**turn_cost, "today": {**totals, "limits": usage_limit.limits_for(owner),

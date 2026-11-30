@@ -82,6 +82,9 @@ RUN pip install --no-cache-dir -c constraints.txt en_core_web_sm
 COPY rag_pipeline/ ./rag_pipeline/
 COPY agent_runtime/ ./agent_runtime/
 COPY api/ ./api/
+# The gateway's services (G1 model proxy, G2 egress and code execution) run from this same image
+# with another command (docker-compose.yml, profile "gateway"), so their code ships in it.
+COPY gateway/ ./gateway/
 # The page GET /agent/dashboard serves. api/server.py reads it relative to the repository root,
 # /app here, and examples/ was never on this list, so the route answered 500 (FileNotFoundError)
 # in every image while a checkout served it. Only this file: nothing in the image reads the rest

@@ -184,6 +184,46 @@ services:
     networks:
       - iguide-network
 
+  # Gateway G1: the model proxy (gateway/model_proxy). OFF unless started with the profile AND
+  # agent-api is pointed at it with AGENT_MODEL_PROXY_URL=http://model-proxy:5056 in .env:
+  #
+  #   docker compose --profile gateway up -d model-proxy
+  #
+  # It holds the model keys, charges each call to the caller's daily credit limit, enforces the
+  # turn deadline, and records every call under the shared file store (model_calls/). It runs from
+  # the agent's own image, so it installs nothing new. NO published port: only services on
+  # iguide-network reach it, and that is the whole of its authentication of the X-Iguide-User
+  # header until G3 (set AGENT_MODEL_PROXY_TOKEN on both services to add a shared token).
+  # To take the keys OUT of agent-api, put OPENAI_KEY / LUMEN_API_KEY / ANVILGPT_KEY in
+  # gateway.env (read only here) and delete them from .env.
+  model-proxy:
+    profiles: ["gateway"]
+    build:
+      context: .
+      dockerfile: rag_pipeline/Dockerfile
+    container_name: model-proxy
+    logging: *journald-logging
+    command: ["python", "-m", "gateway.model_proxy", "--host", "0.0.0.0", "--port", "5056"]
+    environment:
+      # Same ledger and records as agent-api: the admin usage routes read what the proxy charges.
+      - AGENT_FILE_STORAGE_ROOT=/app/agent_chat_files
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    env_file:
+      - .env
+      - path: gateway.env
+        required: false
+    volumes:
+      - agent_chat_files:/app/agent_chat_files
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5056/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - iguide-network
+
   # Ingestion pipeline (MinIO -> metadata -> OpenSearch). Not needed by the agent.
   # Start with:  docker compose --profile ingestion up
   metadata-extraction-server:

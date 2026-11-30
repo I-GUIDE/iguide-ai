@@ -187,6 +187,12 @@ _CLEARED = (
     # Which loop runs the code peer (stage 94). The suite's peer tests pin the create_agent
     # graph; test_code_loop.py sets it where it means to.
     "AGENT_CODE_LOOP",
+    # The gateway's switches (G1, G2): each moves calls onto a service that is not running here.
+    # test_model_proxy.py and test_gateway_egress.py set them where they mean to.
+    "AGENT_MODEL_PROXY_URL",
+    "AGENT_MODEL_PROXY_TOKEN",
+    "AGENT_CODE_EXEC_SERVICE_URL",
+    "AGENT_CODE_EXEC_EGRESS",
 )
 
 for _name in ([] if _LIVE else _CLEARED):

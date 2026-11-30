@@ -121,6 +121,9 @@ class AgentInvocationError(RuntimeError):
 # ---------------------------------------------------------------------------
 
 
+from agent_runtime import model_proxy  # noqa: E402 - the gateway's G1 switch; inert while unset
+
+
 def load_env() -> None:
     """Load the single canonical .env from the repo root."""
     repo_root = Path(__file__).resolve().parent.parent
@@ -169,7 +172,7 @@ def _anvilgpt_settings() -> Optional[Dict[str, Any]]:
     if (os.getenv("AGENT_LLM_PROVIDER") or "").strip().lower() != "anvilgpt":
         return None
     key = os.getenv("ANVILGPT_KEY")
-    if not key:
+    if not key and not model_proxy.enabled():
         raise RuntimeError(
             "AGENT_LLM_PROVIDER=anvilgpt but ANVILGPT_KEY is unset. Create a key at "
             "https://anvilgpt.rcac.purdue.edu (avatar -> Settings -> Account -> API Keys)."
@@ -179,8 +182,7 @@ def _anvilgpt_settings() -> Optional[Dict[str, Any]]:
     base_url = normalize_openai_base_url(
         os.getenv("ANVILGPT_URL") or "https://anvilgpt.rcac.purdue.edu/api/chat/completions")
     return {
-        "api_key": key,
-        "base_url": base_url,
+        **model_proxy.endpoint("anvilgpt", key, base_url),
         # Open WebUI names models like "qwen3.8:27b" — NOT the HuggingFace "Qwen/Qwen3.8-27B"
         # form a vLLM server uses. Ask /api/models for the exact id; a wrong one 404s.
         "model": os.getenv("ANVILGPT_MODEL") or "qwen3.8:27b",
@@ -267,7 +269,19 @@ def _reasoning_preserving_chat_openai() -> Any:
 
     _timeouts = (openai.APITimeoutError, httpx.TimeoutException)
 
+    def _refused(exc: BaseException) -> BaseException:
+        return model_proxy.refusal_from_exception(exc) or exc
+
     class ReasoningPreservingChatOpenAI(ChatOpenAI):  # type: ignore[misc]
+        # With the model proxy on (gateway G1), each request says whose call it is. Read here,
+        # per call and in the calling thread, because one client can serve many turns.
+        def _get_request_payload(self, *args: Any, **kwargs: Any) -> dict:
+            payload = super()._get_request_payload(*args, **kwargs)
+            extra = model_proxy.attribution_headers()
+            if extra:
+                payload["extra_headers"] = {**(payload.get("extra_headers") or {}), **extra}
+            return payload
+
         def _create_chat_result(self, response: Any, generation_info: Any = None) -> Any:
             result = super()._create_chat_result(response, generation_info)
             try:
@@ -291,23 +305,32 @@ def _reasoning_preserving_chat_openai() -> Any:
         # APITimeoutError reads "Request timed out." and names neither the limit nor the model.
         # A stream that stalls AFTER its first chunk raises httpx's ReadTimeout instead: the
         # openai client only wraps what happens before the response headers.
+        # A refusal by the model proxy (over the daily limit, past the turn's deadline, a model
+        # this deployment does not offer) reaches the turn as ModelProxyRefusal, whose message
+        # is the proxy's sentence for the user. With the proxy off, _refused returns exc itself.
         def _generate(self, *args: Any, **kwargs: Any) -> Any:
             try:
                 return super()._generate(*args, **kwargs)
             except _timeouts as exc:
                 raise llm_timeout.from_client_timeout(exc, self) from exc
+            except openai.APIStatusError as exc:
+                raise _refused(exc) from exc
 
         async def _agenerate(self, *args: Any, **kwargs: Any) -> Any:
             try:
                 return await super()._agenerate(*args, **kwargs)
             except _timeouts as exc:
                 raise llm_timeout.from_client_timeout(exc, self) from exc
+            except openai.APIStatusError as exc:
+                raise _refused(exc) from exc
 
         def _stream(self, *args: Any, **kwargs: Any) -> Any:
             try:
                 yield from super()._stream(*args, **kwargs)
             except _timeouts as exc:
                 raise llm_timeout.from_client_timeout(exc, self) from exc
+            except openai.APIStatusError as exc:
+                raise _refused(exc) from exc
 
         async def _astream(self, *args: Any, **kwargs: Any) -> Any:
             try:
@@ -315,6 +338,8 @@ def _reasoning_preserving_chat_openai() -> Any:
                     yield chunk
             except _timeouts as exc:
                 raise llm_timeout.from_client_timeout(exc, self) from exc
+            except openai.APIStatusError as exc:
+                raise _refused(exc) from exc
 
     return ReasoningPreservingChatOpenAI
 
@@ -358,7 +383,7 @@ def build_default_llm() -> Any:
         return build_llm(provider=fb["provider"], model=fb["model"])
 
     api_key = os.getenv("VLLM_API_KEY") or os.getenv("OPENAI_KEY")
-    if not api_key:
+    if not api_key and not model_proxy.enabled():
         raise RuntimeError("VLLM_API_KEY (or OPENAI_KEY) is required to build the default LangChain LLM.")
 
     model = (
@@ -368,6 +393,9 @@ def build_default_llm() -> Any:
         or "Qwen/Qwen3.5-9B"
     )
     base_url = normalize_openai_base_url(os.getenv("VLLM_PROXY") or os.getenv("OPENAI_BASE_URL"))
+    routed = model_proxy.endpoint("vllm" if os.getenv("VLLM_PROXY") else "openai",
+                                  api_key, base_url)
+    api_key, base_url = routed["api_key"], routed["base_url"]
 
     # Same two guards the per-request builder applies. They live here as well because this
     # path is reachable by env alone: OPENAI_CHAT_MODEL=gpt-5.6-luna would otherwise build a
@@ -464,11 +492,11 @@ def _lumen_settings() -> Optional[Dict[str, Any]]:
     if _lumen_fallback():
         return None
     key = os.getenv("LUMEN_API_KEY")
-    if not key:
+    if not key and not model_proxy.enabled():
         raise RuntimeError(
             "AGENT_LLM_PROVIDER=lumen but LUMEN_API_KEY is unset. Create a key on your Lumen "
             "profile page (https://lumen.ncsa.illinois.edu/profile) and click Save Key.")
-    return {"api_key": key, "base_url": _lumen_base_url(),
+    return {**model_proxy.endpoint("lumen", key, _lumen_base_url()),
             "model": os.getenv("LUMEN_MODEL") or _LUMEN_DEFAULT_MODEL}
 
 
@@ -599,7 +627,7 @@ def build_llm(provider: Optional[str] = None, model: Optional[str] = None,
 
     if prov == "anvilgpt":
         key = os.getenv("ANVILGPT_KEY")
-        if not key:
+        if not key and not model_proxy.enabled():
             raise ValueError(
                 "provider='anvilgpt' needs ANVILGPT_KEY. Create one at "
                 "https://anvilgpt.rcac.purdue.edu (avatar -> Settings -> Account -> API Keys).")
@@ -608,7 +636,7 @@ def build_llm(provider: Optional[str] = None, model: Optional[str] = None,
         # No max_tokens: qwen3.x reasons before it answers, so a ceiling truncates the thinking
         # and returns an EMPTY content rather than a short answer.
         return ChatOpenAI(model=model or os.getenv("ANVILGPT_MODEL") or "qwen3.8:27b",
-                          api_key=key, base_url=base_url, temperature=0.0,
+                          **model_proxy.endpoint("anvilgpt", key, base_url), temperature=0.0,
                           **client_limits("anvilgpt"))
     if prov == "lumen":
         if not lumen_offered():
@@ -616,7 +644,7 @@ def build_llm(provider: Optional[str] = None, model: Optional[str] = None,
                 "provider='lumen' is offered in dev and local mode only: its calls spend the "
                 "Lumen coins of whoever created LUMEN_API_KEY.")
         key = os.getenv("LUMEN_API_KEY")
-        if not key:
+        if not key and not model_proxy.enabled():
             raise ValueError(
                 "provider='lumen' needs LUMEN_API_KEY. Create one on your Lumen profile page "
                 "(https://lumen.ncsa.illinois.edu/profile) and click Save Key.")
@@ -625,8 +653,8 @@ def build_llm(provider: Optional[str] = None, model: Optional[str] = None,
         # No max_tokens, for the reason AnvilGPT gets none: every Lumen text model reports
         # supports_reasoning, and a ceiling cuts the thinking short into an empty answer.
         return ChatOpenAI(model=model or os.getenv("LUMEN_MODEL") or _LUMEN_DEFAULT_MODEL,
-                          api_key=key, base_url=_lumen_base_url(), temperature=0.0,
-                          **client_limits("lumen"))
+                          **model_proxy.endpoint("lumen", key, _lumen_base_url()),
+                          temperature=0.0, **client_limits("lumen"))
     if prov == "anthropic":
         key = os.getenv("ANTHROPIC_API_KEY")
         token = os.getenv("CLAUDE_CODE_OAUTH_TOKEN")
@@ -661,7 +689,7 @@ def build_llm(provider: Optional[str] = None, model: Optional[str] = None,
         return llm
     if prov in ("openai", "default"):
         key = os.getenv("OPENAI_KEY") or os.getenv("OPENAI_API_KEY")
-        if not key:
+        if not key and not model_proxy.enabled():
             raise ValueError("provider='openai' needs OPENAI_KEY.")
         resolved = (model or os.getenv("OPENAI_CHAT_MODEL") or os.getenv("OPENAI_MODEL")
                     or DEFAULT_OPENAI_MODEL)
@@ -669,8 +697,10 @@ def build_llm(provider: Optional[str] = None, model: Optional[str] = None,
         if supports_temperature(resolved):
             kwargs["temperature"] = 0.0
         base_url = normalize_openai_base_url(os.getenv("OPENAI_BASE_URL"))
-        if base_url:
-            kwargs["base_url"] = base_url
+        routed = model_proxy.endpoint("openai", key, base_url)
+        kwargs["api_key"] = routed["api_key"]
+        if routed["base_url"]:
+            kwargs["base_url"] = routed["base_url"]
         # Send only what this model accepts alongside tools, and send what it REQUIRES even
         # when the caller asked for nothing: a UI that leaves the control set while switching
         # models, or that leaves it empty for gpt-5.6, must not turn into a 400.
@@ -756,7 +786,8 @@ def list_available_models(*, timeout: float = 6.0, probe_wait: float = 5.0) -> D
     out["reasoning_efforts"] = list(REASONING_EFFORTS)
     out["providers"].append({
         "provider": "openai", "label": "OpenAI",
-        "configured": bool(os.getenv("OPENAI_KEY") or os.getenv("OPENAI_API_KEY")),
+        "configured": model_proxy.catalogue_access(
+            "openai", os.getenv("OPENAI_KEY") or os.getenv("OPENAI_API_KEY"), None)["configured"],
         "models": [m for m in openai_models if m],
         # Which of them accept reasoning_effort, so the picker can show the control
         # conditionally instead of offering a setting that 400s.
@@ -772,16 +803,18 @@ def list_available_models(*, timeout: float = 6.0, probe_wait: float = 5.0) -> D
                             if m and required_effort(m)},
     })
 
+    # Through the model proxy when it is on (gateway G1), which holds the key; else direct.
+    anvil_access = model_proxy.catalogue_access(
+        "anvilgpt", os.getenv("ANVILGPT_KEY"), normalize_openai_base_url(
+            os.getenv("ANVILGPT_URL") or "https://anvilgpt.rcac.purdue.edu/api/chat/completions"))
     anvil: Dict[str, Any] = {"provider": "anvilgpt", "label": "AnvilGPT (Purdue RCAC)",
-                             "configured": bool(os.getenv("ANVILGPT_KEY")), "models": []}
+                             "configured": anvil_access["configured"], "models": []}
     if anvil["configured"]:
-        base = normalize_openai_base_url(
-            os.getenv("ANVILGPT_URL") or "https://anvilgpt.rcac.purdue.edu/api/chat/completions")
+        base = anvil_access["base_url"]
         try:
             import requests
 
-            resp = requests.get(f"{base}/models",
-                                headers={"Authorization": f"Bearer {os.getenv('ANVILGPT_KEY')}"},
+            resp = requests.get(f"{base}/models", headers=anvil_access["headers"],
                                 timeout=timeout)
             resp.raise_for_status()
             ids = [m.get("id") for m in (resp.json().get("data") or []) if m.get("id")]
@@ -799,7 +832,7 @@ def list_available_models(*, timeout: float = 6.0, probe_wait: float = 5.0) -> D
             from agent_runtime import anvil_tool_probe
 
             verdicts = anvil_tool_probe.tool_support(
-                anvil["models"], base_url=base, api_key=os.getenv("ANVILGPT_KEY") or "",
+                anvil["models"], base_url=base, api_key=anvil_access["api_key"],
                 wait=probe_wait, schedule=not anvil.get("stale"))
         except Exception as exc:  # noqa: BLE001 - hiding refines the list; never lose it
             logger.warning("AnvilGPT tool probe unavailable (%s); offering every model", exc)
@@ -813,15 +846,17 @@ def list_available_models(*, timeout: float = 6.0, probe_wait: float = 5.0) -> D
     # Absent entirely outside dev and local mode, not listed as disabled: there is nothing a
     # token-mode user could configure to get it, and build_llm refuses it there anyway.
     if lumen_offered():
+        lumen_access = model_proxy.catalogue_access("lumen", os.getenv("LUMEN_API_KEY"),
+                                                    _lumen_base_url())
         lumen: Dict[str, Any] = {"provider": "lumen", "label": "NCSA Lumen",
-                                 "configured": bool(os.getenv("LUMEN_API_KEY")), "models": [],
+                                 "configured": lumen_access["configured"], "models": [],
                                  "caveat": "spends this deployment's Lumen coins"}
         if lumen["configured"]:
             try:
                 import requests
 
-                auth = {"Authorization": f"Bearer {os.getenv('LUMEN_API_KEY')}"}
-                resp = requests.get(f"{_lumen_base_url()}/models", headers=auth, timeout=timeout)
+                resp = requests.get(f"{lumen_access['base_url']}/models",
+                                    headers=lumen_access["headers"], timeout=timeout)
                 resp.raise_for_status()
                 lumen["models"] = sorted(m.get("id") for m in (resp.json().get("data") or [])
                                          if m.get("id") and _lumen_chat_model(m))
