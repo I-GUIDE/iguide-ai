@@ -812,6 +812,8 @@ export default function App() {
         }),
         onIds: ({ threadId, memoryId }) => { if (threadId) threadRef.current = threadId; if (memoryId) memoryRef.current = memoryId; },
         onTurn: (id) => { turnIdRef.current = id; },
+        // The turn ended on a question: its options become buttons on the card (ChatPanel).
+        onQuestion: (q) => patch({ question: q }),
         onCodeProgress: (cp) => patch({ progress: cp.stage === 'finished' ? undefined : { ...cp, at: Date.now() } }),
       });
       pendingFileIds.current = []; // attached to the thread server-side now
@@ -821,8 +823,11 @@ export default function App() {
         putLayer({ kind: 'geojson', id: 'agent-results', source: 'kb', label: 'Agent results', data: authoritative, style: { fill: [124, 58, 237, 220], line: [255, 255, 255, 255], pointRadius: 7, lineWidth: 2 }, fitBounds: true });
         fitView(authoritative);
       }
-      const html = res.error ? '' : renderMarkdown(res.answer || '_(no answer text)_', resolveUrl);
-      patch({ html, markdown: res.error ? undefined : res.answer || undefined,
+      // A question's answer text lists its options, for a client that draws no buttons. This one
+      // draws them, so the card shows the question alone.
+      const shown = res.question?.options.length ? res.question.question : res.answer;
+      const html = res.error ? '' : renderMarkdown(shown || '_(no answer text)_', resolveUrl);
+      patch({ html, markdown: res.error ? undefined : shown || undefined,
               text: res.error ? `⚠ ${res.error}` : undefined, artifacts: res.downloads, response: res.response, trace: [...trace], streaming: false, progress: undefined });
       // Only when the agent did NOT place a layer itself. Its downloads join the map_layer ones
       // rather than being awaited here. The await put the fallback's layers before `finally` ended

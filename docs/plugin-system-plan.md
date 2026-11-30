@@ -139,8 +139,9 @@ six harness examples × 3 trials score the same with model calls and cached shar
 
 ## Asking the user
 
-Create mode needs an approval card, the gallery needs an install card, and admin mode needs a
-go-ahead before a pull request opens. So a way to stop and ask the user is a prerequisite of
+**Built:** [Stage 108](agent-architecture-changes.md#stage-108). Create mode needs an approval
+card, the gallery needs an install card, and admin mode needs a go-ahead before a pull request
+opens. So a way to stop and ask the user is a prerequisite of
 Phases 2 and 3, and it is built in Phase 1.
 
 **What exists today.**

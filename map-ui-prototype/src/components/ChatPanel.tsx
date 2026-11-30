@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { describeCall, type AgentQuestion } from '../question';
 import type { LayerArtifact } from '../contracts';
 import type { CodeProgress, FileRecord, ModelCatalogue, TraceLine } from '../agentClient';
 import { runBarTitle } from '../codeRun';
@@ -22,6 +23,9 @@ export interface ChatMessage {
   /** Layers the agent sent this turn that did not draw, one sentence each (layerLoad.ts). On
    *  the card because the answer may say they are on the map, and the trace is folded. */
   mapWarnings?: string[];
+  /** The question this turn ended on, when it ended on one (question.ts). Its options are
+   *  buttons while it is the last message; once the user has replied it is just text. */
+  question?: AgentQuestion;
   /** The sandbox run in progress, from its heartbeat; `at` is when that beat arrived. */
   progress?: CodeProgress & { at: number };
 }
@@ -417,8 +421,41 @@ function useTraceDebug(): [boolean, () => void] {
   return [debug, toggle];
 }
 
-function AgentTurn({ m, resolveUrl, onStop }: { m: ChatMessage; resolveUrl: (u: string) => string;
-                                                onStop?: () => void }) {
+/** The choices of a question the agent asked. A choice is sent as the user's next message, the
+ *  same as typing it, so a client without these buttons loses nothing. Shown only while the
+ *  question is the last thing said: after a reply it is history, and a stale button would send
+ *  an answer to a question nobody is asking any more. */
+function QuestionChoices({ q, onAnswer, disabled }: { q: AgentQuestion; onAnswer: (text: string) => void;
+                                                     disabled: boolean }) {
+  return (
+    <div className="question" role="group" aria-label="Answer the question">
+      {q.kind === 'approval' && q.call && (
+        <code className="question-call" title="The step waiting for your approval">{describeCall(q.call)}</code>
+      )}
+      {q.options.length > 0 && (
+        <div className="question-options">
+          {q.options.map((o) => (
+            <button key={o.label} type="button" className="question-option" disabled={disabled}
+                    title={o.description} onClick={() => onAnswer(o.label)}>
+              {o.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="question-hint">
+        {q.options.length ? 'Pick one, or type your own answer below.' : 'Type your answer below.'}
+      </p>
+    </div>
+  );
+}
+
+function AgentTurn({ m, resolveUrl, onStop, onAnswer, awaiting }: {
+  m: ChatMessage; resolveUrl: (u: string) => string; onStop?: () => void;
+  /** Sends a choice as the next message. */
+  onAnswer?: (text: string) => void;
+  /** This turn's question is still waiting for the user (it is the last message). */
+  awaiting?: boolean;
+}) {
   const [debug, toggleDebug] = useTraceDebug();
   const imgs = (m.artifacts || []).filter(isImg).filter((f) => !(m.html || '').includes(f.file_id));
   const files = (m.artifacts || []).filter((f) => !isImg(f));
@@ -450,6 +487,9 @@ function AgentTurn({ m, resolveUrl, onStop }: { m: ChatMessage; resolveUrl: (u: 
         <div className="answer-card">
           {m.html ? <div className="md" dangerouslySetInnerHTML={{ __html: m.html }} /> : m.text ? <div className="md"><p>{m.text}</p></div> : null}
           {m.streaming && !m.html && <span className="cursor">▋</span>}
+          {m.question && awaiting && !m.streaming && onAnswer && (
+            <QuestionChoices q={m.question} onAnswer={onAnswer} disabled={false} />
+          )}
           {m.mapWarnings?.length ? (
             <div className="map-warn" role="status">
               {m.mapWarnings.map((w, i) => <p key={i}>⚠ {w.replace(/^map: /, '')}</p>)}
@@ -864,7 +904,8 @@ export function ChatPanel(p: Props) {
             <div className="who you">You</div>
             <div className="row right"><div className="bubble user">{m.text}</div></div>
           </div>
-        ) : <AgentTurn key={i} m={m} resolveUrl={p.resolveUrl} onStop={p.onStop} />)}
+        ) : <AgentTurn key={i} m={m} resolveUrl={p.resolveUrl} onStop={p.onStop}
+                       onAnswer={send} awaiting={i === p.messages.length - 1 && !p.busy} />)}
         {p.busy && !p.messages.some((m) => m.streaming) && <div className="turn"><div className="ai-label">I-GUIDE AI<span className="spin" /></div></div>}
       </div>
 

@@ -58,6 +58,9 @@ _STATUS_TIER_EVENTS = frozenset(
         "code_review",
         "turn",
         "cancelled",
+        # The question a turn ends on (agent_runtime/ask_user.py). Status tier: it is what the
+        # user has to answer, not a detail of how the turn ran.
+        "question",
     }
 )
 

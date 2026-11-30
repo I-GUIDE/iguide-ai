@@ -104,6 +104,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 105 | [The rest of the GIS harness on the current stack, the own loop and dsh](#stage-105) | 2026-11-24 | Twelve remaining harness tasks × three trials on three arms. Solvable tasks at parity (22/23, 21/21, 22/23 after Overpass 504s); the single loops make 26–28% fewer model calls. Refusals 12/12 for the current stack against 9/12 for each single loop: on U04 they say the destination is unreachable, then volunteer the travel time to the nearest reachable node, which the harness scores as invented. One dsh turn ended on its own narration |
 | 106 | [A request may narrow what a deployment offers, never widen it](#stage-106) | 2026-11-30 | `skillPaths` named any server directory for skill discovery and `codeExec: true` overrode `AGENT_CODE_EXEC=0`, with no check on the caller. Both are now honoured only in `dev` and `local` mode (`deployment_mode.request_may_widen`). A tool can be declared not idempotent, so the repeat memo runs it every time |
 | 107 | [The peers' toolsets are plugins, resolved from one registry](#stage-107) | 2026-11-30 | `agent_runtime/plugins/`: one manifest per toolset (id, loops, position, gate, tools, capability clause, per-tool flags), hooks checked by pluggy at registration, and a registry that owns order and failure rules. Both peer builders, the capability registry and the single loop's mirror now read it; 411 lines of hand wiring removed. Held identical to the old builders over 248 gate combinations (names, order, descriptions, schemas) |
+| 108 | [The agent can ask the user, and a plugin can demand an approval](#stage-108) | 2026-11-30 | `ask_user` (off unless `AGENT_ASK_USER=1`) and a `before_tool` hook answering *ask* both end the turn on a question, sent as the answer and a `question` SSE event; the reply is an ordinary next turn, joined to its request. An approval is bound to the exact call and used once. The map UI draws the options as buttons. Live: "Springfield" asked which of 16, and one click drew the Illinois boundary |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -12929,4 +12930,79 @@ prompt changed, and the prompt cache is unaffected.
 - **`before_tool` and `turn_end_check` have no built-in implementation yet.** The four in-loop
   checks of stage 98 are still hardcoded in `OwnPeerSession._final_check`.
 - **No hot reload.** A profile change takes a restart.
+
+## Stage 108 — The agent can ask the user, and a plugin can demand an approval {#stage-108}
+
+**Why.** Create mode, the plugin gallery and admin mode each need a person's go-ahead at a set
+point: before a plugin is saved, before one is installed, before a pull request opens
+([plugin-system-plan.md](plugin-system-plan.md)). Nothing could stop a turn and ask:
+- the clarification gate (stage 76) asks before any work, from the request alone, in the
+  supervisor graph only, as plain text, and its decision varied between runs;
+- Stop and the code review (stage 78) interrupt a turn, and ask nobody anything.
+
+**Change** (`agent_runtime/ask_user.py`). One mechanism with two entrances, because one is the
+model's judgement and the other must not be.
+
+| | A question | An approval |
+|---|---|---|
+| Who decides to ask | the model, calling `ask_user(question, options)` | a plugin's `before_tool` hook, answering *ask* |
+| When | a tool has shown a real ambiguity | a call the plugin will not let run unapproved |
+| Enforced by | the tool's own limits | `run_tool_with_memo`, the one path both loops' tool calls take |
+| If nobody can answer | the model states its assumption | the call does not run |
+
+- **Asking ends the turn.** The question is set on the turn's log (`TurnLog.question`), and both
+  loops stop calling the model once it is there: the LangChain peers in the progress middleware,
+  the own loop at the top of its step. The peer returns the question, the graph routes
+  `analyze`/`code` → `ask` → END, and `ask_node` makes it the turn's answer. There is no
+  synthesis and no audit, because nothing has been answered.
+- **The reply is an ordinary next turn.** `ask_node` keeps what was asked in the conversation's
+  action ledger. `run_supervisor` joins the reply to the request it answers
+  (`ask_user.resolved_query`), as the gate does, because the peers work from the query and a
+  reply is a fragment. No request is held open while the user decides.
+- **The question travels as a `question` SSE event,** additive as `map_layer` was. The turn's
+  answer text carries the question and its options as a list, so a client that ignores the event,
+  and a chat-only client, still show it.
+- **The host's limits on `ask_user`:** one question per turn; never the same question twice in a
+  conversation; at most `AGENT_ASK_USER_MAX` (3) in a conversation, after which the model is told
+  to state its assumption; at most 4 options. A malformed question is refused and the turn goes
+  on.
+- **`ask_user` is a plugin, off unless `AGENT_ASK_USER=1`.** It is bound last in both peers'
+  lists, so switching it on moves no other tool, and it is declared not idempotent (stage 106).
+  Off by default because a question costs a turn, and a caller with no user behind it (the
+  harness, a batch client) can only fail on one.
+- **An approval is bound to the exact call** (tool and arguments) and is used up by one run. A
+  call that needs one returns `NOT RUN` to the model and ends the turn on "Approve / Decline".
+  Only a plain yes grants it (`_YES_RE`): "yes but only 10 tiles" does not. The next turn's
+  query tells the model the outcome and, when approved, the exact call to issue again.
+- **A reply that supplies nothing must not become a substituted input.** The joined query says
+  so (`NO_ANSWER_RULE`). In stage 76's measurement a user who said "use your best judgment"
+  about a missing DEM got a fetched one and its slope.
+- **The map UI draws the options as buttons** (`map-ui-prototype/src/question.ts`,
+  `ChatPanel.QuestionChoices`). A choice is sent as the user's next message, exactly as if typed.
+  The buttons show only while the question is the last message; after a reply it is text. An
+  approval also shows the waiting call.
+
+**Measured live** (2026-11-30, local mode, Lumen deepseek-v4-flash, the current multi-agent
+stack, driven through the real map UI in a browser).
+"Show me the city boundary of Springfield on the map.":
+- **Turn 1, 65 s, 2 model calls on the analyze peer:** `admin_boundary` refused the name with
+  its candidates, the model called `ask_user`, and the turn ended on *"There are 16 places named
+  "Springfield" in the US. Which one do you want the city boundary for?"* with four buttons. The
+  ledger recorded `['admin_boundary', 'ask_user']`.
+- **Turn 2, 88 s:** clicking "Springfield, Illinois (state capital)" sent that text. The peer
+  fetched GEOID 1772000 and the map drew one layer. The buttons were gone from turn 1's card.
+
+**Tests.** `test_ask_user.py` (34): the limits, the pending question, both loops ending on it,
+the graph run (one event, no audit, the reply joined), and the approval round (not run, approved
+once and used up, declined, bound to the exact arguments, a broken guard). `question.check.ts`
+for the client's reading of the event.
+
+**Not done.**
+- **No built-in tool demands an approval yet.** The mechanism is tested with a test plugin; its
+  first real callers are create mode's save and install.
+- **Not measured on the gate's 14 tasks,** so whether asking mid-work beats the gate is still a
+  claim.
+- **`ask_user` is not in the search peer.**
+- **The reply is matched to its question by the previous turn's answer text.** A client that
+  rewrites the answer before storing it would break the join.
 

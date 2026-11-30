@@ -382,17 +382,29 @@ check rather than making it wrong — the map-denial check needs no catalog and 
 
 ## The tool surface
 
-Do not hand-enumerate the factories — that drifted before and will again.
-`agent_runtime/capability_registry.py` is the single list of which toolset factory does what,
-and `rag_pipeline/tests/test_supervisor_knows_its_peers.py` holds it against the peer builders
-in `agent_runtime/supervisor/graph.py`: bind a new toolset there without adding it to the
-registry and the test fails naming it. Read the registry for the current inventory rather than
-a count in this file. This paragraph has been wrong twice: "36 tools in six families" stood
-for weeks, and the correction to "53 in nine" was already one tool out ten days later.
+Do not hand-enumerate the factories — that drifted before and will again. Each toolset is a
+**plugin manifest** in `agent_runtime/plugins/builtin.py` (stage 107): the factory, the loops it
+binds to, its position, its gate with the reason for it, and the clause the supervisor reads.
+Both peer builders resolve their tools from that registry, `capability_registry.py` derives the
+supervisor's description from the same manifests, and
+`rag_pipeline/tests/test_supervisor_knows_its_peers.py` holds each manifest to the factory its
+tools really call. To add a toolset, add a manifest; a bad one (an id that is not an identifier, a
+missing position, a tool name another plugin already binds) raises instead of going missing. Read
+the manifests for the current inventory rather than a count in this file. This paragraph has been
+wrong twice: "36 tools in six families" stood for weeks, and the correction to "53 in nine" was
+already one tool out ten days later.
 
-Two peers, `analyze` and `code`, share nearly all of it (`_SHARED`); each also has toolsets the
-other does not (`_ANALYZE_ONLY`, `_CODE_ONLY`). That split mirrors `supervisor/graph.py`'s
-actual peer builders — reread both together if you touch either.
+Two peers, `analyze` and `code`, share nearly all of it; each manifest's `peers` says which. A
+tool takes part in a host behaviour by declaring a flag on its manifest (`ToolFlags`: not
+idempotent, map-only, vector-only), not by being added to a set of names somewhere else.
+`AGENT_PLUGINS_DISABLED` leaves plugins out by id, and a misspelt id stops the boot.
+
+**Asking the user is one mechanism with two entrances** (`agent_runtime/ask_user.py`, stage 108).
+The model may call `ask_user` (off unless `AGENT_ASK_USER=1`), and a plugin's `before_tool` hook
+may answer *ask* for a call, which the host then will not run until the user approves exactly
+that call. Either one ends the turn: the question is the turn's answer and a `question` SSE event,
+and the reply is an ordinary next turn, joined to the request it answers. Nothing is held open, so
+do not add a path that blocks a request waiting for a person.
 
 `make_geo_analysis_tools` is the factory that hides: it lives in `extractors/geo_handles.py`,
 not `agent_runtime/`, so a grep scoped to the runtime package misses `heatmap_image`,

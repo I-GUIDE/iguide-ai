@@ -502,6 +502,13 @@ class OwnPeerSession:
         fired: set = set()      # checks that already continued THIS run: each gets one
         for step in range(1, limit + 1):
             turn_control.raise_if_cancelled()
+            if log is not None and getattr(log, "question", None):
+                # A question is waiting for the user: the run ends on it, with no further model
+                # call and no end-of-turn check (agent_runtime/ask_user.py).
+                from agent_runtime import ask_user
+
+                history.append(_with_id(AIMessage(content=ask_user.render(log.question))))
+                return
             if log is not None:
                 try:
                     log.close_step(run)

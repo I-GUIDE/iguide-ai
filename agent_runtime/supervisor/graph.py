@@ -150,6 +150,7 @@ class SupervisorState(TypedDict, total=False):
     bound_tool_docs: Dict[str, str]   # bound tool -> its one-line description (_producing_tools)
     verdict: Dict[str, Any]        # {status, findings, numbers}: the single verdict (stage 44)
     clarify: Dict[str, Any]        # the clarification gate's decision (AGENT_CLARIFY_POLICY=ask)
+    question: Dict[str, Any]       # the question this turn ends on (agent_runtime/ask_user.py)
 
 
 
@@ -4923,6 +4924,15 @@ def default_analyze_fn(*, llm: Optional[Any] = None, include_mcp_tools: bool = T
                                 for t in tools if getattr(t, "name", "")},
         }
         caps = list(dict.fromkeys(r["capability"] for r in requests))
+        # The run ended on a question for the user (ask_user, or an approval a plugin demanded).
+        # None of the retries below apply: the turn is not finished, it is waiting.
+        from agent_runtime import ask_user as _ask_user
+
+        _question = _ask_user.pending()
+        if _question:
+            result["question"] = _question
+            result["summary"] = _ask_user.render(_question)
+            return result
 
         # A tool that failed twice the same way is a dead end. Give the peer that fact and
         # explicit licence to route around it — once — rather than letting the turn end in
@@ -5309,6 +5319,15 @@ def default_code_fn(*, llm: Optional[Any] = None, skill_roots: Optional[List[str
             "tool_results": artifacts.get("tool_results") or [],
         }
         caps = list(dict.fromkeys(r["capability"] for r in requests))
+        # The run ended on a question for the user: the turn is waiting, so no check below
+        # applies (see the analyze peer).
+        from agent_runtime import ask_user as _ask_user
+
+        _question = _ask_user.pending()
+        if _question:
+            result["question"] = _question
+            result["answer"] = _ask_user.render(_question)
+            return result
 
         # Verify the peer actually ran what it wrote. A peer that asked for another
         # capability is stopping legitimately, so it is left alone; otherwise give it one
@@ -5888,6 +5907,8 @@ def build_supervisor_graph(
         enq = _enqueue_needs(state.get("needs"), needs, "analyze")
         if enq is not None:
             update["needs"] = enq
+        if isinstance(clean, dict) and clean.get("question"):
+            update["question"] = clean["question"]
         return update
 
     def code_node(state: SupervisorState) -> Dict[str, Any]:
@@ -5915,6 +5936,8 @@ def build_supervisor_graph(
         enq = _enqueue_needs(state.get("needs"), needs, "code")
         if enq is not None:
             update["needs"] = enq
+        if isinstance(clean, dict) and clean.get("question"):
+            update["question"] = clean["question"]
         return update
 
     def _deterministic_answer(state: SupervisorState, reason: str) -> str:
@@ -6387,8 +6410,35 @@ def build_supervisor_graph(
         return {"clarify": decision, "answer": q, "final_answer": q, "audit": {},
                 "distilled": {**_distill(merged), "answer": q}}
 
+    def ask_node(state: SupervisorState) -> Dict[str, Any]:
+        """A peer ended on a question for the user: the question is the turn's answer.
+
+        No synthesis and no audit, because nothing has been answered yet. What the turn did
+        before asking is recorded as usual, and the question is kept in the conversation's
+        ledger so the next turn can join the reply to this request (ask_user.resolved_query).
+        """
+        from agent_runtime import ask_user
+
+        question = dict(state.get("question") or {})
+        text = ask_user.render(question)
+        _record_turn(state, state.get("analysis_results"), state.get("code_result"))
+        ask_user.record_question(state.get("thread_id"), question, state.get("query") or "")
+        payload = {"kind": question.get("kind") or ask_user.TOOL,
+                   "question": question.get("question"),
+                   "options": question.get("options") or []}
+        if question.get("call"):
+            payload["call"] = question["call"]
+        emit_trace_event("question", payload, node="ask")
+        merged = {**state, "answer": text, "audit": {}}
+        return {"answer": text, "final_answer": text, "audit": {}, "action_rows": [],
+                "question": payload, "distilled": {**_distill(merged), "answer": text}}
+
+    def _after_peer(state: SupervisorState) -> str:
+        return "ask" if state.get("question") else "supervisor"
+
     builder = StateGraph(SupervisorState)
     builder.add_node("supervisor", supervisor_node)
+    builder.add_node("ask", ask_node)
     builder.add_node("search", search_node)
     builder.add_node("analyze", analysis_node)
     builder.add_node("code", code_node)
@@ -6413,8 +6463,10 @@ def build_supervisor_graph(
     )
     # Peers loop back to the supervisor (restores dynamic ordering / multi-hop).
     builder.add_edge("search", "supervisor")
-    builder.add_edge("analyze", "supervisor")
-    builder.add_edge("code", "supervisor")
+    # A peer that asked the user a question ends the turn there (agent_runtime/ask_user.py).
+    builder.add_conditional_edges("analyze", _after_peer, {"ask": "ask", "supervisor": "supervisor"})
+    builder.add_conditional_edges("code", _after_peer, {"ask": "ask", "supervisor": "supervisor"})
+    builder.add_edge("ask", END)
     # synthesize is no longer unconditionally terminal: the grounding gate can send one pass
     # back through the supervisor, which fulfils the queued `analyze` need before deciding.
     builder.add_conditional_edges(
@@ -6466,6 +6518,12 @@ def run_supervisor(
     run_thread = f"{thread_id or 'auto'}::run::{uuid.uuid4().hex[:12]}"
     config = {"configurable": {"thread_id": run_thread}}
     log = turn_log.new_log()
+    log.thread_id = thread_id
+    # The turn after a question: the reply is a fragment ("the one in Illinois"), so the peers
+    # get the request it answers with it. Also where an approval the reply grants is recorded.
+    from agent_runtime import ask_user
+
+    query = ask_user.resolved_query(query, thread_id) or query
     initial = {
         "query": query,
         "chat_history": chat_history or [],

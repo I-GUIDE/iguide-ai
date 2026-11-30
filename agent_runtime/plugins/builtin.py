@@ -236,6 +236,18 @@ def _public_data(ctx):
     return make_public_data_tools()
 
 
+def _ask_user(ctx):
+    from agent_runtime.ask_user import make_ask_user_tools
+
+    return make_ask_user_tools(ctx.thread_id)
+
+
+def _ask_user_on(ctx) -> bool:
+    from agent_runtime import ask_user
+
+    return ask_user.enabled()
+
+
 def _unified_retrieval(ctx):
     # One agent, one tool list: the retrieval set the search peer owns, folded in.
     from agent_runtime.langchain_granular_tools import make_langchain_granular_tools
@@ -355,4 +367,9 @@ def builtin_plugins() -> List[Plugin]:
         Plugin(id="unified_retrieval", peers=ANALYZE, order=220, tools=_unified_retrieval,
                when=lambda ctx: bool(ctx.unified), yields=True,
                factory="make_langchain_granular_tools"),
+        # Last in both lists, so switching it on moves no other tool. Off unless AGENT_ASK_USER
+        # is on: a question costs the user a turn, and a caller with no user behind it can only
+        # fail on one. Never answered from the turn's log: asking is its effect.
+        Plugin(id="ask_user", peers=BOTH, order=240, tools=_ask_user, when=_ask_user_on,
+               flags={"ask_user": ToolFlags(idempotent=False)}),
     ]

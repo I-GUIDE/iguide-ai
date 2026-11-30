@@ -4,6 +4,7 @@
 // authoritative terminal `result`. This module IS the swap point that replaces the
 // local deterministic agentBrain.
 import type { AuthReason } from './auth';
+import { parseQuestion, type AgentQuestion } from './question';
 import { AuthError, authErrorFrom, isAuthStatus, refreshAccessToken, setRefreshUrl, setSigninUrl,
   withTokenRetry } from './auth';
 export interface AgentConfig {
@@ -278,6 +279,8 @@ export interface StreamHandlers {
   onFile?: (files: FileRecord[]) => void;              // artifacts as they appear (deduped)
   onMapLayer?: (layer: MapLayerEvent) => void;         // untruncated geometry to plot live
   onAnswerChunk?: (text: string) => void;              // answer text when it arrives
+  /** The turn ends on a question for the user: its text and options (question.ts). */
+  onQuestion?: (q: AgentQuestion) => void;
   onIds?: (ids: { threadId?: string; memoryId?: string }) => void;
   /** The id Stop cancels on the server (cancelTurn). First event of every stream. */
   onTurn?: (turnId: string) => void;
@@ -354,6 +357,8 @@ export interface EmbeddingRef {
 
 export interface StreamResult {
   answer: string;
+  /** Set when the turn ended on a question, not an answer. */
+  question?: AgentQuestion;
   response: any;            // terminal result payload (source of truth)
   downloads: FileRecord[];
   threadId?: string;
@@ -639,6 +644,11 @@ export async function streamChat(
       case 'answer': {
         const t = p.final_answer || p.answer || p.detail?.final_answer || p.detail?.answer;
         if (t) { state.answer = t; h.onAnswerChunk?.(t); }
+        break;
+      }
+      case 'question': {
+        const q = parseQuestion(p);
+        if (q) { state.question = q; h.onQuestion?.(q); }
         break;
       }
       case 'map_layer': {

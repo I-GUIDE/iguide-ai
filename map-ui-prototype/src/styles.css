@@ -273,6 +273,16 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .answer-card .map-warn { margin: 10px 0 2px; padding: 8px 12px; border-radius: 8px; background: #fbeeec; color: #a4453a; font-size: 13px; }
 .answer-card .map-warn p { margin: 0; }
 .answer-card .map-warn p + p { margin-top: 4px; }
+/* A question the agent asked (question.ts): its choices, under the question text. */
+.answer-card .question { margin: 12px 0 2px; }
+.answer-card .question-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.answer-card .question-option { font-size: 14px; padding: 7px 14px; border-color: var(--brand); color: var(--link);
+  background: var(--panel); box-shadow: none; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
+.answer-card .question-option:hover:not(:disabled) { background: var(--brand); color: #fff; }
+.answer-card .question-option:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.answer-card .question-call { display: block; margin: 0 0 10px; padding: 6px 10px; border-radius: 6px;
+  background: var(--soft); font-size: 12px; overflow-wrap: anywhere; }
+.answer-card .question-hint { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
 .cursor { color: var(--brand); animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 

@@ -110,8 +110,13 @@ class PluginRegistry:
             if peer is not None and peer not in plugin.peers:
                 continue
             impls.append((plugin, impl))
-        key = (lambda pi: (pi[0].order_for(peer), pi[0].id)) if peer else (lambda pi: pi[0].id)
+        key = (lambda pi: (pi[0].order_for(peer), pi[0].id)) if peer else (
+            lambda pi: (min(pi[0].order_for(p) for p in pi[0].peers), pi[0].id))
         return sorted(impls, key=key)
+
+    def has_guards(self) -> bool:
+        """Whether any loaded plugin implements ``before_tool``."""
+        return bool(self._pm.hook.before_tool.get_hookimpls())
 
     @staticmethod
     def _call(impl: Any, **offered: Any) -> Any:
@@ -171,9 +176,10 @@ class PluginRegistry:
         return tools
 
     def before_tool(self, call: Dict[str, Any], ctx: TurnContext) -> Decision:
-        """Whether a tool call may run: the most restrictive answer any plugin gives."""
+        """Whether a tool call may run: the most restrictive answer any plugin gives. A guard is
+        a policy, not a toolset, so every loaded guard is asked whichever loop made the call."""
         answer = Decision(ALLOW)
-        for plugin, impl in self._impls("before_tool", ctx.peer):
+        for plugin, impl in self._impls("before_tool"):
             try:
                 got = self._call(impl, call=call, ctx=ctx)
             except Exception:  # noqa: BLE001 - a hook that guards permission fails closed

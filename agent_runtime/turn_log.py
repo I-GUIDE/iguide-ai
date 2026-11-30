@@ -147,6 +147,12 @@ class TurnLog:
     def __init__(self, log_id: Optional[str] = None) -> None:
         self.id = log_id or uuid.uuid4().hex[:16]
         self.events: List[Dict[str, Any]] = []
+        #: The conversation this turn belongs to, for what must be read across turns (an
+        #: approval the user gave last turn).
+        self.thread_id: Optional[str] = None
+        #: The question this turn ends on, once a tool or the host has asked one
+        #: (agent_runtime/ask_user.py). The loops stop calling the model when it is set.
+        self.question: Optional[Dict[str, Any]] = None
         self._lock = threading.RLock()
         self._seen_content: set = set()
         self._seen_errors: set = set()

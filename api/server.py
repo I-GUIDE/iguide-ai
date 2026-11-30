@@ -3668,6 +3668,14 @@ def agent_chat_stream():
                         # Forwarded verbatim so a map client can add it as a live layer.
                         yield _sse_event("map_layer", payload)
 
+                    if event_name == "question":
+                        # The turn ends on a question for the user (agent_runtime/ask_user.py):
+                        # its text and options, so a client can draw them as choices. Additive,
+                        # as map_layer was: the question is also the turn's answer text, so a
+                        # client that ignores this event still shows it.
+                        yield _sse_event("question", payload)
+                        continue
+
                     if event_name == "completed":
                         yield _sse_event(
                             "answer",

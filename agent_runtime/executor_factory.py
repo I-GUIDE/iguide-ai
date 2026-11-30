@@ -1878,6 +1878,61 @@ def _make_instrumentation_middleware() -> Any:
 _REPEAT_RESULT_CHARS = 2_000
 
 
+NOT_RUN_DENIED = "NOT RUN: {reason}. Do not issue this call again this turn."
+NOT_RUN_ASKED = ("NOT RUN: this call needs the user's approval, and they have now been asked. "
+                 "This turn ends here; their reply arrives as the next message.")
+NOT_RUN_WAITING = ("NOT RUN: this call needs the user's approval, and a question is already "
+                   "waiting for them this turn. Stop here.")
+
+
+def _refused_before_tool(log: Any, peer: str, run_id: Optional[str], name: Any, args: Any,
+                         call_id: Optional[str]) -> Any:
+    """The answer a call gets INSTEAD of running, when a plugin's ``before_tool`` hook denies it
+    or demands the user's approval; ``None`` when it may run.
+
+    Here, in the one path both loops' tool calls take, so no model can route around it. An
+    approval is bound to the exact call (tool and arguments) and is used up by one run
+    (``ask_user.approved``). A registry that cannot be read denies nothing: there would be no
+    tools either.
+    """
+    from langchain_core.messages import ToolMessage
+
+    from agent_runtime import ask_user, plugins, turn_log
+    from agent_runtime.plugins.host import ALLOW, ASK
+
+    try:
+        registry = plugins.registry()
+        if not registry.has_guards():
+            return None
+        call = {"name": str(name), "args": args, "id": call_id}
+        decision = registry.before_tool(
+            call, plugins.TurnContext(peer=peer, thread_id=getattr(log, "thread_id", None)))
+    except Exception:  # noqa: BLE001 - never lose the turn to the gate's own failure
+        logger.exception("before_tool could not be evaluated for %s; the call runs", name)
+        return None
+    if decision.verdict == ALLOW:
+        return None
+    key = turn_log.call_key(name, args)
+    thread_id = getattr(log, "thread_id", None)
+    if decision.verdict == ASK:
+        if ask_user.approved(thread_id, key):
+            ask_user.use_approval(thread_id, key)
+            return None
+        asked = ask_user.set_pending(ask_user.approval_question(call, decision.reason, key))
+        content = NOT_RUN_ASKED if asked else NOT_RUN_WAITING
+    else:
+        content = NOT_RUN_DENIED.format(
+            reason=decision.reason or "this deployment does not allow this call")
+    logger.info("tool call %s not run: %s by plugin %s", name, decision.verdict, decision.plugin)
+    try:
+        log.record_call(peer=peer, run=run_id, name=str(name), args=args, call_id=call_id)
+        log.record_result(peer=peer, run=run_id, name=str(name), args=args, call_id=call_id,
+                          content=content, status="error")
+    except Exception:  # noqa: BLE001
+        pass
+    return ToolMessage(content=content, tool_call_id=call_id, name=str(name), status="error")
+
+
 def run_tool_with_memo(name: Any, args: Any, call_id: Optional[str],
                        run: Callable[[], Any]) -> Any:
     """Run a tool call through the turn log: answered from the log when it repeats an earlier
@@ -1891,6 +1946,9 @@ def run_tool_with_memo(name: Any, args: Any, call_id: Optional[str],
     if log is None:
         return run()
     peer, run_id = turn_log.active_peer() or "peer", turn_log.active_run()
+    refused = _refused_before_tool(log, peer, run_id, name, args, call_id)
+    if refused is not None:
+        return refused
     try:
         key = turn_log.call_key(name, args)
         earlier = log.earlier_answer(key) if turn_log.is_idempotent(name) else None
@@ -2009,6 +2067,11 @@ def _make_progress_middleware() -> Any:
         log, run = turn_log.active(), turn_log.active_run()
         if log is None:
             return handler(request)
+        if getattr(log, "question", None):
+            # A question is waiting for the user: the run ends on it (agent_runtime/ask_user.py).
+            from agent_runtime import ask_user
+
+            return AIMessage(content=ask_user.render(log.question))
         try:
             log.close_step(run)
             if log.exhausted(run):
