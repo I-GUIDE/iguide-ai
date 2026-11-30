@@ -1,6 +1,7 @@
 # Plugins, create mode and admin mode: a plan
 
-**Status: proposed, nothing built** (2026-11-30). This plans three features in dependency order:
+**Status:** Phase 0 and Phase 1 are built (stages 106 to 112). Phases 2 and 3, skills and frontend
+contributions are proposed (2026-11-30). This plans three features in dependency order:
 
 1. **Plugins.** The agent's toolsets, prompt clauses and checks become declared units a deployment
    can switch on and off.
@@ -200,7 +201,7 @@ not be.
 
 | Kind | What it is | Who may write it |
 |---|---|---|
-| Instruction | a `SKILL.md` and its resources; no code runs | the user's agent, in create mode |
+| Instruction | a `SKILL.md` and its resources; no code runs. See [Skills](#skills) | the user's agent, in create mode, or imported |
 | Sandboxed tool | a Python function, its schema and its tests, run in the `execute_code` container | the user's agent, in create mode |
 | Built-in | a Phase 1 plugin, in-process, in this repository | a reviewed pull request only (Phase 3) |
 
@@ -372,6 +373,225 @@ pin, reports and takedown reduce that. They do not remove it. Two further measur
 - a takedown removes the plugin from an installer's next turn;
 - a private plugin's id answers 404 to another user, and to the gallery listing.
 
+## Skills
+
+**A skill is a shareable item of its own, beside plugins, and the first thing Phase 2 ships**
+(proposed 2026-11-30). A skill is a `SKILL.md` and its files: instructions the model loads when a
+task matches, and nothing the host runs. That makes it the cheapest thing to create, the safest to
+share, and the one format other agents already read, so a user can bring skills they wrote for
+another agent and take theirs elsewhere.
+
+**Skills and plugins stay separate in the store and the gallery.** A plugin adds tools, guards or
+checks. A skill adds know-how about using tools that exist. A plugin may bundle skills, as Claude
+Code plugins do, and installing it installs them. A skill never adds a tool.
+
+### Compatibility with the shared format today
+
+The shared format is the Agent Skills specification (agentskills.io, read 2026-11-30). It was
+started by Anthropic and is published as an open standard. Its `SKILL.md` has YAML frontmatter
+with `name` and `description` required, and `license`, `compatibility`, `metadata` (a map of
+strings) and `allowed-tools` (space-separated, marked experimental) optional. It adds `scripts/`,
+`references/` and `assets/` directories, and three stages of loading: metadata at start, the body
+on activation, files on demand.
+
+`agent_runtime/skills.py` follows the same model: a catalog of names and descriptions, the body on
+`load_skill`, a file by relative path. It discovers `skills/`, `.agents/skills/` and
+`AGENT_SKILL_PATHS`. Five skills written in the specification's own shapes were run through it on
+2026-11-30:
+
+| Specification shape | What `skills.py` did |
+|---|---|
+| A one-line `description` | Loaded correctly |
+| `description: >` with the text on the next lines (a folded block, common in published skills) | **Rejected the skill**: "invalid front matter line" |
+| `metadata:` with `author` and `version` under it | **Flattened it**: `author` and `version` became top-level keys, and `metadata` was empty |
+| `allowed-tools: Bash(python:*) Read Write` | **One item**, `"Bash(python:*) Read Write"`: it splits on commas |
+| A binary file in `assets/` | Listed as loadable, then failed with a UTF-8 decode error |
+
+Four more gaps, found by reading the code:
+- **A script cannot run as a file.** `load_skill` returns a script as text, and the skill's
+  directory is not staged into the sandbox, so the model must paste the script into
+  `execute_code`.
+- **Names are checked more loosely than the specification.** A double or trailing hyphen passes,
+  and the name need not match the directory. That is fine for an import; publishing applies the
+  specification's rule.
+- **The catalog is cut at 3,000 characters with no notice to the model.** Skills past the cut are
+  listed as "truncated" and never named, and nothing caps one description at the specification's
+  1,024.
+- **Skills are global.** Every root is a server directory shared by every user. A request's
+  `skill_roots` is honoured only in dev and local mode (stage 106).
+
+The first four gaps are a small fix, and the first step of this section:
+- parse frontmatter with `yaml.safe_load` (`PyYAML` is already pinned in `constraints.txt`);
+- split `allowed-tools` on spaces, and keep accepting commas;
+- keep `metadata` as a map;
+- report a binary file as not loadable;
+- stage a loaded skill's directory read-only into the sandbox at `/work/skills/<name>/`;
+- give the catalog a budget that names what it left out.
+
+Fields outside the specification stay in the frontmatter and are ignored.
+
+`allowed-tools` names another agent's tools (`Bash`, `Read`), so it cannot be acted on here as
+written. It is shown on the card, and the model's instructions keep saying to use the tools it
+actually has (`load_skill`'s `usage` text already says so). **It never grants a tool**: the plan
+decides what a turn binds, never a skill.
+
+### Making, importing and sharing
+
+**Five ways to get a skill:**
+
+| Source | How | Verified by |
+|---|---|---|
+| This conversation ("save what we just did as a skill") | create mode turns the thread's tool calls and the accepted answer into steps | a re-run of the original request with the skill, against the answer the user accepted |
+| A description | create mode writes it | a worked example the user confirms |
+| A repository or a paper | the [create-mode extractors](#phase-2-create-mode), with the method written as steps, not as code | as for plugins, at the same three grades |
+| A GitHub directory | the agent process downloads it and pins the commit, as for plugins | the host's validation; a skill with no example is graded "loads and parses" |
+| An upload | a zip of the skill's directory | as above |
+
+**Sharing follows [the gallery](#the-plugin-gallery) unchanged:**
+- private, link and public visibility;
+- listed is not installed;
+- an install is pinned to a hash;
+- names are `author/name`;
+- reports and takedown.
+
+**Export is the same directory,** so a skill made here runs in other agents that read the format.
+A round trip (export, then fetch back) is part of the test.
+
+**What the card shows:**
+- the full `SKILL.md` and every text file;
+- `compatibility`, if given;
+- the tools named in `allowed-tools` that this agent lacks;
+- each script's language;
+- the host's validation result.
+
+**The risk is the text itself.** A skill's body enters the model's context when it loads. One scan
+found prompt injection in 91% of malicious skills (in the rules table above). So:
+- the body is shown whole before install;
+- an install is pinned and never updates on its own;
+- a loaded skill is marked in the turn as user-supplied instructions, never as system text;
+- its scripts run only in the sandbox.
+
+What a shared skill can still do is steer the model's use of tools that reach the network.
+
+**The UI.** Plugins > Installed and Market each list skills as their own group, with a filter for
+plugins or skills. A skill's row opens its `SKILL.md`. This is a group inside the Plugins tab, not
+a fourth top tab, because a skill is found, installed and shared the same way a plugin is.
+
+**Done when:**
+- the five specification shapes above load correctly;
+- a skill from a public repository of skills written for another agent installs and is used on a
+  matching task;
+- a skill saved from a conversation reproduces that conversation's answer in fewer model calls
+  than without it (the with-and-without baseline);
+- an exported skill passes the specification's reference validator (`skills-ref validate`);
+- a private skill's id answers 404 to another user;
+- `allowed-tools` naming a tool that is not bound changes nothing the turn binds.
+
+## Frontend contributions
+
+**Users can shape their own map UI through plugins: their own layer management, and new panels
+or sections** (added to the plan 2026-11-30). Today a plugin is server-side only. Its manifest
+declares tools, a guard or a check, and nothing in it describes UI. What a plugin already changes
+on screen goes through channels the frontend owns:
+- map layers, through `map_layer`;
+- downloads;
+- question and approval cards;
+- its row under Plugins > Installed.
+
+The rs-embed tools panel is frontend code, tied to the `rs_embed` id by a table in
+`PluginPanel.tsx`; the plugin does not declare it. Layer state and its handlers (add, show or
+hide, remove, restyle) live inside `App.tsx`.
+
+**Three levels, by how much plugin code reaches the browser:**
+
+| Level | What a user can make | How | Risk |
+|---|---|---|---|
+| 1. Declared panel | A section with fields, buttons, a table or list of a tool's results | The manifest describes the panel as data, and the frontend draws it with its own components | None in the browser: no plugin code runs there |
+| 2. Host actions | Their own layer management: groups, order, visibility rules, "keep only the latest result per turn" | A typed API in the frontend that declared panels and the agent both call | Low: the API is the whole surface |
+| 3. Custom view | A panel with any look and behaviour | The plugin's page runs in a sandboxed frame and reaches the app only through the level 2 API | Contained by the frame; shared ones need review |
+
+### Level 1: declared panels
+
+- **Where a panel goes:**
+  - a section in the Plugins sidebar;
+  - above the composer, where the rs-embed panel sits;
+  - a control on the map;
+  - a block under an answer.
+- **What a panel is made of:** the host's own components, drawn in the host's style. These are
+  text, a field (text, number, choice, date, an area drawn on the map), a button, a table bound to
+  a tool result's JSON, a layer list and a legend.
+- **What a button does:** one of three things. It runs one of the plugin's own tools, sends a
+  prompt to the agent, or calls a level 2 action.
+- **A button that runs a tool goes through the same path as the agent's call:**
+  - the owner check on every file id;
+  - the plugin's `before_tool` guard;
+  - the per-turn caps;
+  - the turn log, so the call appears in the conversation's ledger and the agent sees it on its
+    next turn.
+
+  Running a tool without the model is a new door into the tools, and it gets no rule the agent's
+  calls do not.
+- **The rs-embed panel is the first one converted.** It becomes a declared panel in the
+  `rs_embed` manifest, with its behaviour unchanged, and the id table in `PluginPanel.tsx` goes.
+
+### Level 2: host actions, and the agent's control of the map
+
+- **The API:**
+  - list layers;
+  - show or hide a layer;
+  - restyle a layer;
+  - reorder layers;
+  - group and ungroup layers;
+  - rename a layer;
+  - remove a layer;
+  - zoom to a layer.
+
+  The first step of this section moves layer state out of `App.tsx` into a module that owns it.
+  The built-in layer list and the rs-embed panel become its first callers, with behaviour
+  unchanged.
+- **The agent gets the same actions.** Today it can add or replace a layer and nothing else, so
+  "hide everything except the flood depth" has no route. A `map_control` plugin adds a
+  `map_action` tool, and its result travels as a `map_action` SSE event beside `map_layer`. The
+  event is additive, and the plugin is flagged map-only, so a chat-only turn never binds it.
+- **The request carries the map's state:** each layer's id, name, visibility and order, never
+  geometry, in line with the rule that geometry stays out of what the model reads. Today that
+  state exists only in the browser, so the agent cannot know what is on screen.
+- **A user's layer management is a plugin.** It is a declared panel bound to these actions, with
+  rules it applies when a `map_layer` arrives (put it in a group, hide older results of the same
+  tool). It is installed, shared and pinned like any other plugin.
+
+### Level 3: custom views
+
+- The plugin's page runs in an `iframe` with `sandbox="allow-scripts"` and without
+  `allow-same-origin`, under a restrictive content security policy. It is served from a separate
+  origin or `srcdoc`, so it has no cookie and no token. In token mode the main page is signed in
+  to the platform, and code running in it could act as the user.
+- It reaches the app only through `postMessage`, with a typed message for each level 2 action. It
+  can also run its own plugin's tools, by the level 1 path.
+- The manifest declares the capabilities it asks for, such as "read layers", "change visibility"
+  or "run my tools". The install card shows them, and the host refuses any message outside them.
+- **A frame cannot draw inside the main map.** It has no access to the map canvas. A new way of
+  rendering a layer stays a host feature: a plugin picks among the render modes the host offers,
+  or draws its own small map inside its frame.
+
+**Not every customisation needs UI.** A plugin can also carry standing instructions, default
+arguments, saved prompts, or a rule such as "ask me before any run over 500 tiles". Those need
+only the hooks Phase 1 built (`before_tool` answering *ask*).
+
+**Order.** Levels 1 and 2 are part of Phase 2, after the store, because a panel belongs to an
+installed plugin. Level 3 comes after the gallery has a review step, and a custom view stays
+private or link-shared until it does. No plugin restyles the app as a whole.
+
+**Done when:**
+- the rs-embed panel is a declared panel with behaviour unchanged, and no plugin id appears in
+  frontend code;
+- a user-made layer-management plugin groups new layers as they arrive and survives a reload;
+- "hide everything except the flood depth" works through `map_action`, and a chat-only turn binds
+  no `map_action`;
+- a panel button's tool call appears in the ledger and passes the plugin's `before_tool` guard;
+- a custom view cannot read the page's cookies or storage, and the host drops a message outside
+  its declared capabilities.
+
 ## Phase 3: admin mode
 
 **Who and where.** Role 2 or lower (`_require_admin` in `api/server.py`), token mode only, plus
@@ -416,6 +636,8 @@ the core come second, after the first step has run for a while.
 - **The agent merging or deploying its own change.**
 - **Argument rewriting in `before_tool`.** Allow, deny and ask are enough until a real need shows.
 - **Holding a request open while the user decides.** A question ends the turn.
+- **A plugin restyling the whole app, or drawing inside the main map's canvas.** See
+  [Frontend contributions](#frontend-contributions).
 
 ## Decisions
 
@@ -433,6 +655,8 @@ the core come second, after the first step has run for a while.
 | Decision | Recommended |
 |---|---|
 | Does a public listing wait for a moderator? | No. It goes live once the host's checks pass, because nothing is active for anyone until they install it. Moderators take down and verify afterwards. This differs from examples, which an admin publishes. |
+| Are skills a separate item from plugins, shipped first in Phase 2? | Yes. A skill runs no code on the host, the format is shared with other agents, and the fixes to read it are small. See [Skills](#skills). |
+| Which frontend levels are in Phase 2? | Declared panels and host actions. Custom views wait for gallery review. See [Frontend contributions](#frontend-contributions). |
 | Which questions may the agent ask, and when must it ask? | One question per turn at most, chosen by the model; approvals are declared by tools and enforced by the host. See [Asking the user](#asking-the-user). |
 
 ## How hook dispatch works
@@ -487,6 +711,8 @@ does all of the above: host-owned hook specifications, signature checks at regis
 - Mature plugin hosts: pluggy, VS Code, Home Assistant.
 - Agents that write their own tools: Voyager, LATM, CREATOR, CRAFT, the Agent Skills format,
   Anthropic's skill-creator, Hermes Agent.
+- The Agent Skills specification (agentskills.io/specification, read 2026-11-30), for
+  [Skills](#skills). Its list of adopting agents loads by script and could not be read.
 - Self-modifying agents: Darwin Gödel Machine, SICA, ADAS, AlphaEvolve, METR's reward-hacking
   report, Cursor `improve`.
 - Security: Invariant Labs on tool poisoning, Snyk's skill scan, the SpAIware memory injection,
