@@ -108,6 +108,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 109 | [The single loop is a runtime, behind `AGENT_LOOP=single`](#stage-109) | 2026-11-30 | `agent_runtime/single_loop.py`: one loop in place of the decider and the three peers, inside the same graph and checks; off by default, selectable per request. Six examples × 3 beside the peers: 18/18 against 17/18, 22% less time, 25% fewer model calls. A follow-up now takes 4 calls (the earlier recompute was the proof's server not passing the conversation, not the checks). Declining without a stand-in figure is open for both arms: 9/12 clean each |
 | 110 | [The plugin list can be read: `GET /agent/plugins` and the settings panel](#stage-110) | 2026-11-30 | A read-only list of every plugin, loaded or not: what it is, on / off / disabled, on which turns it binds, why it is off, and its tools. State is found by asking the registry what it would bind with and without a file. The map UI's settings panel draws it, folded. Nothing can be switched from it |
 | 111 | [The map UI's tabs are Chat, Plugins and Workflows](#stage-111) | 2026-11-30 | Chat, rs-embed, Spatial Analysis became Chat, Plugins, Workflows. Plugins has Installed (the stage 110 list, moved out of the settings panel) and Market (an honest empty state). The rs-embed operations panel now opens from the `rs_embed` plugin's row |
+| 112 | [On a chat-only turn the single loop is told there is no map](#stage-112) | 2026-11-30 | First run on the prototype server: three browser tests passed. A chat-only call through the single loop withheld the map tools and still said "shown on the map", because the loop's persona lacked the note the peers' answer writer gets. It has it now |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -13237,4 +13238,29 @@ goes away on the Chat tab and is back on returning to Plugins; Workflows lists t
 **Not done.** The Market has nothing behind it until create mode and sharing exist
 ([plugin-system-plan.md](plugin-system-plan.md), Phase 2). Only `rs_embed` has a panel; nothing
 yet lets a plugin declare one.
+
+## Stage 112 — On a chat-only turn the single loop is told there is no map {#stage-112}
+
+**Why.** The first run of this branch on the prototype server (2026-11-30, at `2dc08ef`, Lumen
+deepseek-v4-flash, by the session that manages that server) passed its three browser tests and
+found one gap outside the browser.
+
+| Test | Loop | Result |
+|---|---|---|
+| "Show the census tracts of Champaign County, Illinois on the map" | peers | One layer, 48 tracts, 2 downloads |
+| The same | single | The same layer and downloads, in about 20 s, roughly half the peers' time |
+| "Show the city boundary of Springfield on the map" (`AGENT_ASK_USER=1`) | single | Ended on a question with four Springfields. The Illinois choice drew GEOID 1772000 |
+| The first request as a chat-only call | single | 42 tools bound where the map turn bound 52, no `map_layer` event, and the answer said the tracts were "shown on the map" |
+
+The peers' answer to the fourth request (46 s) never mentions a map, because their answer writer
+is given `CHAT_ONLY_NOTE` (stage 63). The single loop writes its own answer, and its persona did
+not carry the note. The check behind the note, `correct_map_claims`, would have appended its
+correction, but it runs only with answer validation on, and that deployment has it off. Run by
+hand on this answer, it caught it. That is reported by the deploying session, not re-measured here.
+
+**Change.** `single_loop.persona()` appends `client_profile.CHAT_ONLY_NOTE` when the turn is
+chat-only. `test_a_chat_only_turn_tells_the_loop_there_is_no_map` holds it.
+
+**Not done.** Not yet re-run on the server. The correction still depends on answer validation
+being on, for both loops; that is a deployment setting and was left alone.
 

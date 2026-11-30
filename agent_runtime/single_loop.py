@@ -131,7 +131,8 @@ def persona() -> str:
     are false here: there is no ``request_capability`` to call, and no later step writes the
     user's answer. Those two are rewritten and the rest is used verbatim, so the measured
     comparison (stages 100 to 105) was of loops and not of prompts. Two paragraphs are added,
-    each for a habit the peers had that the loop has to carry itself.
+    each for a habit the peers had that the loop has to carry itself, and on a chat-only turn
+    the note that there is no map.
     """
     from agent_runtime.supervisor.prompts import ANALYSIS_WORKFLOW_PROMPT
 
@@ -145,7 +146,15 @@ def persona() -> str:
     if marker in text:
         head, tail = text.split(marker, 1)
         text = head + (tail.split("re-run you.", 1)[1] if "re-run you." in tail else "")
-    return text + CANNOT_ANSWER_RULE + EARLIER_WORK_RULE
+    text = text + CANNOT_ANSWER_RULE + EARLIER_WORK_RULE
+    # The peers' answer writer is told a chat-only client has no map (stage 63). The loop
+    # writes the answer here, so it is told too. Found on the prototype server (stage 112):
+    # the map tools were withheld and the answer still said "shown on the map".
+    from agent_runtime import client_profile
+
+    if client_profile.chat_only():
+        text += client_profile.CHAT_ONLY_NOTE + "\n"
+    return text
 
 
 # --- a refusal that still hands over a figure -------------------------------------------------

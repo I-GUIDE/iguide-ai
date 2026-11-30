@@ -1,7 +1,7 @@
 """The plugin list, as a person reads it: what each plugin is, whether it is on, and its tools.
 
-Read-only. ``GET /agent/plugins`` returns ``describe()``, and the map UI's settings panel draws
-it. Nothing here changes what is loaded: that is ``AGENT_PLUGINS_DISABLED`` and a restart.
+Read-only. ``GET /agent/plugins`` returns ``describe()``, and the map UI's Plugins tab draws it
+under Installed. Nothing here changes what is loaded: that is ``AGENT_PLUGINS_DISABLED`` and a restart.
 
 A plugin's gate is code (``when``), so its state is found by asking, not by reading a field: the
 registry is asked what it would bind for a turn with no file and for a turn with one, on each

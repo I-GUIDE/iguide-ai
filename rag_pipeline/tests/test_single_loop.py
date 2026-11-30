@@ -126,6 +126,22 @@ def test_the_persona_is_the_analyze_prompt_made_true_for_one_loop():
     assert "request_capability" in ANALYSIS_WORKFLOW_PROMPT   # the sentence being removed exists
 
 
+def test_a_chat_only_turn_tells_the_loop_there_is_no_map():
+    """The loop writes the answer, so it gets the note the peers' answer writer gets. On the
+    prototype server the map tools were withheld and the answer still said "shown on the map"."""
+    from agent_runtime import client_profile
+
+    assert client_profile.CHAT_ONLY_NOTE not in single_loop.persona()
+    token = client_profile.set_chat_only(True)
+    try:
+        text = single_loop.persona()
+    finally:
+        client_profile.reset_chat_only(token)
+    assert client_profile.CHAT_ONLY_NOTE in text
+    assert single_loop.CANNOT_ANSWER_RULE + single_loop.EARLIER_WORK_RULE in text
+    assert client_profile.CHAT_ONLY_NOTE not in single_loop.persona()
+
+
 def _results(*names):
     return {"summary": "the loop's own account", "tool_calls": [{"name": n} for n in names]}
 
