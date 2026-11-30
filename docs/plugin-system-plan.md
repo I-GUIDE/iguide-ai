@@ -1,6 +1,6 @@
 # Plugins, create mode and admin mode: a plan
 
-**Status:** Phase 0 and Phase 1 are built (stages 106 to 112). Phases 2 and 3, skills, subagents,
+**Status:** Phase 0 and Phase 1 are built (stages 106 to 112). Phases 2 to 4, skills, subagents,
 frontend contributions, the per-user compute environment, plugins in the loop and the gateway
 are proposed (2026-11-30). This plans three features in dependency order:
 
@@ -9,10 +9,48 @@ are proposed (2026-11-30). This plans three features in dependency order:
 2. **Create mode and the gallery.** Any signed-in user's agent writes a new plugin for that user,
    who can share it publicly in a plugin gallery.
 3. **Admin mode.** An admin's agent proposes a change to the framework itself, as a pull request.
+4. **An agent per user** (Phase 4). Each user's agent runs in its own sandbox, so their plugins can
+   take part in its loop.
+
+The gateway is not a phase of its own. It is built in three slices beside Phase 2; see
+[Order of work](#order-of-work).
 
 It was formed from three inspections: DeepSeek Harness's plugin internals (v0.2.3-alpha.2, read
 from source), the plugin and self-extension designs of other systems (primary sources), and an
 inventory of this repository's own wiring. What each contributed is in [Sources](#sources).
+
+## Order of work
+
+**The gateway is built beside Phase 2, in three slices, not before it and not after it**
+(proposed 2026-11-30). Each slice is due before the first feature that is unsafe without it.
+
+| Step | What it contains | Needs first |
+|---|---|---|
+| Phases 0 and 1 | Built: stages 106 to 112 | – |
+| **Phase 2a** | [Skills](#skills): reading fix, store, gallery. The store and [gallery](#the-plugin-gallery) for plugins. [Frontend](#frontend-contributions) levels 1 and 2: layer state out of `App.tsx`, the rs-embed panel declared, `map_action`. Declarative rules (route 1) | Nothing from the gateway |
+| **Gateway G1** | The model proxy: per-user quotas, a turn deadline, a record of which model answered | – |
+| **Phase 2b** | [Create mode](#phase-2-create-mode) for sandboxed tools, open to every user. The [subagent](#subagents) mechanism. Hooks in the sandbox (route 2) | G1 |
+| **Gateway G2** | The egress proxy (host allowlist and URL log). The code execution service, so the Docker socket leaves the agent | – |
+| **Per-user compute environment** | [Levels, the setup script, the package cache](#per-user-compute-environment), then keys added by the proxy | G2 |
+| **Gateway G3** | Sign-in, the storage and knowledge-base APIs, the answer checks on the gateway's records. The agent then holds no shared secret | G1, G2 |
+| **Phase 3** | [Admin mode](#phase-3-admin-mode) | G3, recommended: the pull-request token and the model key then live in the gateway, not in the CLI container |
+| **Phase 4** | [An agent per user, then plugins in the user's own loop](#plugins-in-the-loop-an-agent-per-user-and-the-gateway) | G3, and a measurement on the VM |
+
+**Why not before Phase 2.** Phase 2a widens nothing untrusted code can reach. Skills are text, and
+a plugin's code runs in today's offline sandbox. Extracting the whole gateway first would hold
+back every user-visible part of Phase 2 behind the largest refactor in this plan.
+
+**Why not after Phase 2.** Two parts of Phase 2 are unsafe without a slice of it:
+- **Create mode open to every user needs per-user quotas (G1).** Drafting a plugin and testing it
+  costs many model calls, on a shared budget.
+- **Network for user code needs the egress proxy (G2).** Without it, a networked container
+  reaches what the host reaches, which is why `AGENT_CODE_EXEC_NETWORK` is refused outside dev
+  and local mode today.
+
+**G3 is overdue already.** Today the agent's process holds the platform's signing secret and the
+cluster credentials, on a host that runs model-written code and mounts the Docker socket
+(system-components Part 2). Phase 3 adds a pull-request token. Holding that in the gateway is the
+reason to finish G3 before admin mode.
 
 ## What the inspections changed
 
@@ -974,15 +1012,16 @@ not depend on the agent's honesty.
 
 ### Stages
 
-1. **The gateway, with one shared agent.** Extract sign-in, storage, the model and egress
-   proxies, the code execution service and the answer checks from the agent's process. The agent
+1. **The gateway, with one shared agent,** in slices G1 to G3 beside Phase 2 ([Order of
+   work](#order-of-work)). Extract sign-in, storage, the model and egress proxies, the code
+   execution service and the answer checks from the agent's process. The agent
    then holds no shared secret. This is worth doing with no per-user sandbox at all: a prompt
    injection or an agent defect reaches far less. It is system-components Part 2, and step 1 of
    the per-user compute environment.
-2. **An agent per user, behind a flag.** Use gVisor or a microVM, a warm pool, idle reclaim and a
+2. **An agent per user, behind a flag** (Phase 4). Use gVisor or a microVM, a warm pool, idle reclaim and a
    per-user volume. Before choosing it as the default, measure cold start, memory per active
    user, and users per host on the VM.
-3. **Plugins in the user's own loop.** A user's own plugins run freely in their sandbox. A shared
+3. **Plugins in the user's own loop** (Phase 4). A user's own plugins run freely in their sandbox. A shared
    one acts as each installer within their sandbox: it can read their files, spend their quota
    and reach the hosts their level allows. So a shared in-loop plugin needs a moderator's review
    and declared permissions before it can be public.
@@ -1067,7 +1106,7 @@ the core come second, after the first step has run for a while.
 | Does a public listing wait for a moderator? | No. It goes live once the host's checks pass, because nothing is active for anyone until they install it. Moderators take down and verify afterwards. This differs from examples, which an admin publishes. |
 | Are skills a separate item from plugins, shipped first in Phase 2? | Yes. A skill runs no code on the host, the format is shared with other agents, and the fixes to read it are small. See [Skills](#skills). |
 | Do subagents ship in Phase 2? | The mechanism does, with create mode's reading of a repository or paper as its first use, off by default. Shareable definitions follow skills. See [Subagents](#subagents). |
-| Is an agent per user the long-term architecture? | Build the gateway (stage 1) regardless, since it removes shared secrets from the agent. Decide on an agent per user after measuring it on the VM. See [Plugins in the loop](#plugins-in-the-loop-an-agent-per-user-and-the-gateway). |
+| Is an agent per user the long-term architecture? | Build the gateway (G1 to G3, beside Phase 2) regardless, since it removes shared secrets from the agent. Decide on an agent per user after measuring it on the VM. See [Plugins in the loop](#plugins-in-the-loop-an-agent-per-user-and-the-gateway). |
 | What is the default network level for a user's code? | Public geodata (the Stage 49 host list plus package registries). All domains only where the deployment allows it. See [Per-user compute environment](#per-user-compute-environment). |
 | Which frontend levels are in Phase 2? | Declared panels and host actions. Custom views wait for gallery review. See [Frontend contributions](#frontend-contributions). |
 | Which questions may the agent ask, and when must it ask? | One question per turn at most, chosen by the model; approvals are declared by tools and enforced by the host. See [Asking the user](#asking-the-user). |
