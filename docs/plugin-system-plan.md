@@ -914,7 +914,9 @@ everything that is shared, secret or used to judge the agent. Five reasons:
    to be anyone. The gateway checks the login and tells the sandbox whose it is.
 3. **Shared budgets need one meter.** Model spend, Lumen coins, imagery requests and network
    traffic are shared. A plugin in one user's sandbox can spend all of them unless every call
-   passes a meter that enforces per-user quotas.
+   passes a meter that enforces per-user quotas. The daily credit limit that exists today
+   (`usage_limit.py`) is charged from what each turn reports about itself, which a plugin that
+   changes the turn could change.
 4. **The checks need a place the plugins cannot reach.** `AGENTS.md` ("Why this workload is a poor
    fit for multiple agents") says the value of the current split is the checks that run outside
    the loop and can force a retry. If plugins can change the loop, checks inside it can be turned
