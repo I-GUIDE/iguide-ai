@@ -224,6 +224,75 @@ services:
     networks:
       - iguide-network
 
+  # Gateway G2: the egress proxy (gateway/egress). A code run with network joins the INTERNAL
+  # network iguide-codeexec, whose only other member is this proxy, so the proxy is its only way
+  # out. Squid from Debian; it allows the level's hosts only (AGENT_CODE_EXEC_EGRESS: packages,
+  # geodata, or all where AGENT_CODE_EXEC_EGRESS_ALLOW_ALL=1), only on public addresses, within
+  # per-run caps, and logs each request with its run and turn to the egress_log volume.
+  # AGENT_CODE_EXEC_EGRESS_SECRET (in gateway.env) signs each run's login; the code-exec service
+  # needs the same value. It reads gateway.env only, never .env: nothing else here needs a secret.
+  egress-proxy:
+    profiles: ["gateway"]
+    build:
+      context: .
+      dockerfile: gateway/egress/image/Dockerfile
+    container_name: egress-proxy
+    logging: *journald-logging
+    environment:
+      - AGENT_CODE_EXEC_EGRESS=${AGENT_CODE_EXEC_EGRESS:-off}
+      - AGENT_CODE_EXEC_EGRESS_HOSTS=${AGENT_CODE_EXEC_EGRESS_HOSTS:-}
+      - AGENT_CODE_EXEC_EGRESS_ALLOW_ALL=${AGENT_CODE_EXEC_EGRESS_ALLOW_ALL:-0}
+    env_file:
+      - path: gateway.env
+        required: false
+    volumes:
+      - egress_log:/var/log/iguide-egress
+    restart: unless-stopped
+    networks:
+      iguide-codeexec:
+        aliases: [egress-proxy]
+      egress-out: {}
+
+  # Gateway G2: the code execution service (gateway/code_exec). It holds the Docker socket and
+  # starts each run's containers, so agent-api need not: point agent-api at it with
+  # AGENT_CODE_EXEC_SERVICE_URL=http://code-exec:5057 and drop agent-api's socket mount
+  # (docker-compose.gateway.yml does both). It builds every `docker run` itself and mounts only
+  # paths under the shared work root. No published port.
+  code-exec:
+    profiles: ["gateway"]
+    build:
+      context: .
+      dockerfile: rag_pipeline/Dockerfile
+    container_name: code-exec
+    logging: *journald-logging
+    command: ["python", "-m", "gateway.code_exec", "--host", "0.0.0.0", "--port", "5057"]
+    user: root    # the Docker socket; this is the one service that keeps it
+    environment:
+      - AGENT_CODE_EXEC_WORK_ROOT=${AGENT_CODE_EXEC_WORK_ROOT:-/tmp/iguide_codeexec}
+      - AGENT_CODE_EXEC_IMAGE=${AGENT_CODE_EXEC_IMAGE:-python:3.11-slim}
+      - AGENT_CODE_EXEC_EGRESS=${AGENT_CODE_EXEC_EGRESS:-off}
+      - AGENT_CODE_EXEC_EGRESS_HOSTS=${AGENT_CODE_EXEC_EGRESS_HOSTS:-}
+      - AGENT_CODE_EXEC_EGRESS_ALLOW_ALL=${AGENT_CODE_EXEC_EGRESS_ALLOW_ALL:-0}
+      - AGENT_CODE_EXEC_EGRESS_LOG=/var/log/iguide-egress/access.log
+      - AGENT_FILE_STORAGE_ROOT=/app/agent_chat_files
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    env_file:
+      - path: gateway.env
+        required: false
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp/iguide_codeexec:/tmp/iguide_codeexec
+      - egress_log:/var/log/iguide-egress:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5057/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - iguide-network
+
   # Ingestion pipeline (MinIO -> metadata -> OpenSearch). Not needed by the agent.
   # Start with:  docker compose --profile ingestion up
   metadata-extraction-server:
@@ -295,7 +364,16 @@ services:
 networks:
   iguide-network:
     driver: bridge
+  # Gateway G2. Fixed names, not project-prefixed: the code-exec service starts run containers
+  # on iguide-codeexec by name through the host's Docker. Internal: no route out except the
+  # egress proxy, which alone is also on egress-out.
+  iguide-codeexec:
+    name: iguide-codeexec
+    internal: true
+  egress-out:
+    name: iguide-egress-out
 
 volumes:
+  egress_log:
   agent_chat_files:
   agent_db_data:

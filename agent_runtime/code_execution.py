@@ -344,6 +344,83 @@ def exec_network() -> Optional[str]:
     return raw
 
 
+# --- egress through the gateway's proxy (G2) ----------------------------------------------------
+#
+# AGENT_CODE_EXEC_EGRESS (off by default) gives runs network the safe way: the container joins an
+# INTERNAL docker network whose only other member is the egress proxy (gateway/egress), and is
+# told to use it. It allows only the level's hosts, only on public addresses, within per-run caps,
+# and logs each request with the run and turn. Unlike AGENT_CODE_EXEC_NETWORK (unchanged, and
+# still refused outside local and dev mode) it is allowed in any mode, because the run cannot
+# reach anything but the proxy. With it on, the install phase uses the same network and proxy
+# instead of the default bridge. When both flags are set, egress wins.
+
+
+def egress_level() -> str:
+    """The egress level in force: off, packages, geodata or all (gateway/egress/policy.py)."""
+    if not (os.getenv("AGENT_CODE_EXEC_EGRESS") or "").strip():
+        return "off"                      # the default, decided without importing the gateway
+    from gateway.egress import policy
+
+    return policy.level(_LOG.warning)
+
+
+def _egress_secret() -> str:
+    from gateway.egress import policy
+
+    return (os.getenv(policy.SECRET_ENV) or "").strip()
+
+
+def egress_args(run_id: str, turn_id: Optional[str]) -> List[str]:
+    """``docker run`` arguments that put a container behind the egress proxy, or [] when off.
+
+    Refused (with a warning, the run keeps --network none) without the shared secret, which
+    signs each run's login so the proxy's log names the run and turn."""
+    if egress_level() == "off":
+        return []
+    from gateway.egress import policy
+
+    secret = _egress_secret()
+    if not secret:
+        _LOG.warning("%s is on but %s is unset; the run stays --network none",
+                     policy.LEVEL_ENV, policy.SECRET_ENV)
+        return []
+    args = ["--network", os.getenv(policy.NETWORK_ENV) or policy.DEFAULT_NETWORK]
+    env = policy.run_proxy_env(run_id, turn_id, secret,
+                               os.getenv(policy.PROXY_ENV) or policy.DEFAULT_PROXY)
+    for k, v in env.items():
+        args += ["--env", f"{k}={v}"]
+    # A host behind a TLS-intercepting proxy of its own needs its CA inside the run as well.
+    ca = (os.getenv("AGENT_CODE_EXEC_EXTRA_CA") or "").strip()
+    if ca and os.path.isfile(ca):
+        args += ["-v", f"{ca}:/etc/iguide-extra-ca.crt:ro"]
+        for k in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "PIP_CERT"):
+            args += ["--env", f"{k}=/etc/iguide-extra-ca.crt"]
+    return args
+
+
+def _current_turn_id() -> Optional[str]:
+    try:
+        handle = turn_control.current()
+        return handle.id if handle is not None else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def egress_note(*run_ids: str) -> str:
+    """The run's network record for its stderr: hosts reached, and each refusal with the
+    setting that would allow it. Empty when egress is off or the log is not readable here."""
+    if egress_level() == "off":
+        return ""
+    try:
+        from gateway.egress import log as egress_log
+
+        rows = [r for rid in run_ids if rid for r in egress_log.run_rows(rid)]
+        return egress_log.note_for_run(rows)
+    except Exception:  # noqa: BLE001 - the record must never cost the run its result
+        _LOG.warning("egress log unreadable", exc_info=True)
+        return ""
+
+
 # Told to the model only while the run phase really has network: every prompt and tool
 # description here says the sandbox has none, and a model told so never tries.
 EXEC_NETWORK_NOTE = (
@@ -358,7 +435,7 @@ def sandbox_capability_note() -> str:
     """What the code can reach beyond its files, for the peers' prompts and execute_code."""
     from agent_runtime import tool_bridge
 
-    note = EXEC_NETWORK_NOTE if exec_network() else ""
+    note = EXEC_NETWORK_NOTE if (exec_network() or egress_level() != "off") else ""
     if tool_bridge.enabled():
         note += tool_bridge.model_note()
     return note
@@ -406,6 +483,7 @@ class _RunInfo:
     interrupt: Optional["code_watch.Interrupt"] = None
     frames: List[Dict[str, Any]] = field(default_factory=list)
     ran_s: Optional[float] = None
+    egress_runs: List[str] = field(default_factory=list)   # container names, for the egress log
 
 
 def _prepare_runtime(work: Path) -> Optional[Path]:
@@ -437,10 +515,11 @@ def _read_tail(fh: Any, limit: int) -> str:
         return ""
 
 
-def _supervise(argv: List[str], *, timeout: int, info: _RunInfo,
+def _supervise(argv: Any, *, timeout: int, info: _RunInfo,
                kill: Callable[[Any], None], signal_stack: Callable[[Any], None],
                grace: float = 0.0, cwd: Optional[Path] = None,
-               env: Optional[Dict[str, str]] = None) -> Tuple[Optional[int], str, str, bool]:
+               env: Optional[Dict[str, str]] = None,
+               popen: Optional[Callable[..., Any]] = None) -> Tuple[Optional[int], str, str, bool]:
     """Run *argv* and watch it: a Stop, the time limit, the heartbeat and the concurrent review.
 
     Replaces a single blocking ``run(timeout=...)``, which could do none of those things: the
@@ -485,7 +564,9 @@ def _supervise(argv: List[str], *, timeout: int, info: _RunInfo,
 
     with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
         started = time.monotonic()
-        proc = fork_safe.popen(argv, stdout=out_f, stderr=err_f, cwd=cwd, env=env)
+        # ``popen`` is the code execution service's client when there is one (gateway G2): a
+        # remote run that behaves like a Popen and fills these same files as it goes.
+        proc = (popen or fork_safe.popen)(argv, stdout=out_f, stderr=err_f, cwd=cwd, env=env)
         timed_out = False
         watch = info.watch
         if watch is not None:
@@ -1795,13 +1876,16 @@ class DockerCodeExecutor(CodeExecutor):
                    deps_cache: Optional[Path] = None,
                    entrypoint: Optional[str] = None,
                    bridge_dir: Optional[Path] = None,
-                   runtime: bool = False) -> List[str]:
+                   runtime: bool = False,
+                   turn: Optional[str] = None) -> List[str]:
         """Execution phase: NO network, read-only rootfs, deps importable via PYTHONPATH."""
+        egress = egress_args(name, turn)
         argv = [
             "docker", "run", "--rm", "--init", "--name", name,
-            # No network during execution, unless the local-only measurement flag says
-            # otherwise (exec_network); the install phase below is unchanged either way.
-            "--network", exec_network() or "none",
+            # No network during execution, unless the egress proxy is on (egress_args: an
+            # internal network whose only exit is the proxy) or the local-only measurement flag
+            # says otherwise (exec_network).
+            *(egress or ["--network", exec_network() or "none"]),
             "--read-only",                  # read-only root fs
             "--cap-drop", "ALL",            # drop all capabilities
             "--security-opt", "no-new-privileges",
@@ -1846,10 +1930,15 @@ class DockerCodeExecutor(CodeExecutor):
 
     def build_install_argv(self, work: Path, deps: List[str], name: str,
                            deps_cache: Optional[Path] = None,
-                           constraints: Optional[str] = None) -> List[str]:
-        """Install phase: network ON, pip install into the shared work dir (/work/.deps)."""
+                           constraints: Optional[str] = None,
+                           turn: Optional[str] = None) -> List[str]:
+        """Install phase: network ON, pip install into the shared work dir (/work/.deps).
+
+        With the egress proxy on, "network" is the internal network and the proxy, whose every
+        level allows the package registries; with it off, the default bridge, as before."""
         argv = [
             "docker", "run", "--rm", "--init", "--name", name,
+            *egress_args(name, turn),
             "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges",
             "--memory", self.install_memory,   # larger budget than exec (avoids OOM)
@@ -1883,6 +1972,21 @@ class DockerCodeExecutor(CodeExecutor):
              deps_cache: Optional[Path] = None, entrypoint: Optional[str] = None,
              bridge_dir: Optional[Path] = None, info: Optional[_RunInfo] = None):
         info = info or _RunInfo()
+        turn = _current_turn_id() if egress_level() != "off" else None
+        rc, out, err, timed_out, error = self._run_phases(
+            work, timeout, dependencies, deps_cache, entrypoint, bridge_dir, info, turn)
+        note = self._egress_note(info)
+        if note:
+            err = (str(err or "") + "\n" + note).strip()
+        return rc, out, err, timed_out, error
+
+    def _egress_note(self, info: _RunInfo) -> str:
+        return egress_note(*info.egress_runs)
+
+    def _run_phases(self, work: Path, timeout: int, dependencies: Optional[List[str]],
+                    deps_cache: Optional[Path], entrypoint: Optional[str],
+                    bridge_dir: Optional[Path], info: _RunInfo, turn: Optional[str]):
+        info.egress_runs = []
         # Phase 1 (deps): a separate container WITH network installs into /work/.deps.
         # Nothing to install is the common case once the image is baked and the cache is warm,
         # and then this phase — a whole container start — is skipped entirely.
@@ -1898,9 +2002,11 @@ class DockerCodeExecutor(CodeExecutor):
                 except OSError:
                     constraints_name = None
             iname = f"agentexec_pip_{uuid.uuid4().hex[:12]}"
+            info.egress_runs.append(iname)
             try:
                 inst = fork_safe.run(
-                    self.build_install_argv(work, dependencies, iname, deps_cache, constraints_name),
+                    self.build_install_argv(work, dependencies, iname, deps_cache, constraints_name,
+                                            **({"turn": turn} if turn else {})),
                     capture_output=True, text=True, timeout=DEFAULT_INSTALL_TIMEOUT + 5)
             except subprocess.TimeoutExpired as exc:
                 fork_safe.run(["docker", "kill", iname], capture_output=True)
@@ -1913,9 +2019,11 @@ class DockerCodeExecutor(CodeExecutor):
                 return None, inst.stdout, _clip(inst.stderr), False, "dependency install failed"
         # Phase 2 (exec): NO network.
         name = f"agentexec_{uuid.uuid4().hex[:12]}"
+        info.egress_runs.append(name)
         argv = self.build_argv(work, name, deps_cache, entrypoint,
                                **({"bridge_dir": bridge_dir} if bridge_dir else {}),
-                               **({"runtime": True} if info.runtime is not None else {}))
+                               **({"runtime": True} if info.runtime is not None else {}),
+                               **({"turn": turn} if turn else {}))
         try:
             # The container is named so it can be reached: SIGUSR1 asks it for its stack
             # (tini, from --init, forwards it to python), and kill ends it. Killing the docker
@@ -1933,6 +2041,178 @@ class DockerCodeExecutor(CodeExecutor):
             return None, "", "", False, "docker executable not found"
         except Exception as exc:  # pragma: no cover - defensive
             return None, "", "", False, f"{type(exc).__name__}: {exc}"
+
+
+SERVICE_ENV = "AGENT_CODE_EXEC_SERVICE_URL"
+SERVICE_TOKEN_ENV = "AGENT_CODE_EXEC_SERVICE_TOKEN"
+
+
+class _ServiceClient:
+    """HTTP to the code execution service (gateway/code_exec)."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url.rstrip("/")
+
+    def _headers(self) -> Dict[str, str]:
+        token = (os.getenv(SERVICE_TOKEN_ENV) or "").strip()
+        return {"X-Iguide-Exec-Token": token} if token else {}
+
+    def call(self, method: str, path: str, *, json_body: Optional[Dict[str, Any]] = None,
+             params: Optional[Dict[str, Any]] = None, timeout: float = 30) -> Dict[str, Any]:
+        import requests
+
+        r = requests.request(method, f"{self.url}{path}", json=json_body, params=params,
+                             headers=self._headers(), timeout=timeout)
+        try:
+            data = r.json()
+        except ValueError:
+            data = {}
+        if r.status_code >= 400:
+            raise RuntimeError(f"code execution service: {data.get('error') or r.status_code}")
+        return data
+
+
+class _RemoteRun:
+    """A run on the service that behaves like the Popen ``_supervise`` expects: ``wait`` polls the
+    service and appends the run's new output to the same files a local run writes, so the live
+    tail, the stack sample and the final read all work unchanged."""
+
+    def __init__(self, client: _ServiceClient, spec: Dict[str, Any], *, stdout: Any,
+                 stderr: Any, **_ignored: Any) -> None:
+        self._c, self._out, self._err = client, stdout, stderr
+        self.id = client.call("POST", "/v1/runs", json_body=spec)["id"]
+        self.returncode: Optional[int] = None
+        self._oo = self._eo = 0
+
+    def _poll(self) -> None:
+        d = self._c.call("GET", f"/v1/runs/{self.id}", params={"out": self._oo, "err": self._eo})
+        for key, fh in (("out", self._out), ("err", self._err)):
+            text = d.get(key) or ""
+            if text:
+                fh.write(text.encode("utf-8"))
+                fh.flush()
+        self._oo += int(d.get("out_bytes") or 0)
+        self._eo += int(d.get("err_bytes") or 0)
+        if d.get("done"):
+            self.returncode = d.get("returncode")
+            if self.returncode is None:
+                self.returncode = -1
+
+    def poll(self) -> Optional[int]:
+        if self.returncode is None:
+            self._poll()
+        return self.returncode
+
+    def wait(self, timeout: Optional[float] = None) -> int:
+        end = None if timeout is None else time.monotonic() + timeout
+        while True:
+            if self.poll() is not None:
+                return self.returncode  # type: ignore[return-value]
+            if end is not None and time.monotonic() >= end:
+                raise subprocess.TimeoutExpired(f"remote run {self.id}", timeout)
+            time.sleep(0.05 if end is None else max(0.0, min(0.2, end - time.monotonic())))
+
+    def signal(self, sig: str) -> None:
+        self._c.call("POST", f"/v1/runs/{self.id}/signal", json_body={"signal": sig})
+
+    def kill(self) -> None:
+        self.signal("KILL")
+
+
+class ServiceCodeExecutor(DockerCodeExecutor):
+    """The Docker sandbox, with its containers started by the code execution service (gateway G2)
+    rather than by this process, which then needs no Docker socket. Selected by
+    ``AGENT_CODE_EXEC_SERVICE_URL``.
+
+    Only the two phases that need Docker move: everything ``execute`` does around them (the
+    workspace, staging, the tool bridge, artifacts, the run record) stays here, so ``execute``'s
+    arguments and result are unchanged. The work root must be the same path for both."""
+
+    backend = "docker"
+
+    def __init__(self, url: Optional[str] = None, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._client = _ServiceClient(url or os.getenv(SERVICE_ENV) or "")
+
+    def _probe_versions(self) -> Optional[Dict[str, str]]:
+        try:
+            found = self._client.call("POST", "/v1/probe", timeout=PROBE_TIMEOUT + 10)
+        except Exception:  # noqa: BLE001 - "unknown", like a failed local probe
+            return None
+        versions = found.get("versions")
+        return {str(k).lower(): str(v or "") for k, v in versions.items()} \
+            if isinstance(versions, dict) else None
+
+    def _egress_note(self, info: _RunInfo) -> str:
+        if egress_level() == "off" or not info.egress_runs:
+            return ""
+        try:
+            return self._client.call("GET", "/v1/egress",
+                                     params={"names": ",".join(info.egress_runs)},
+                                     timeout=15).get("note") or ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _run_phases(self, work: Path, timeout: int, dependencies: Optional[List[str]],
+                    deps_cache: Optional[Path], entrypoint: Optional[str],
+                    bridge_dir: Optional[Path], info: _RunInfo, turn: Optional[str]):
+        info.egress_runs = []
+        turn = _current_turn_id()
+        common = {"work": str(work), "deps_cache": str(deps_cache) if deps_cache else None,
+                  "turn": turn}
+        if dependencies:
+            piptmp = work / PIPTMP_DIRNAME
+            piptmp.mkdir(parents=True, exist_ok=True)
+            constraints_name = None
+            text = _constraints_text(self.preinstalled_versions())
+            if text:
+                constraints_name = "image-constraints.txt"
+                try:
+                    (piptmp / constraints_name).write_text(text, encoding="utf-8")
+                except OSError:
+                    constraints_name = None
+            try:
+                inst = self._client.call("POST", "/v1/install",
+                                         json_body={**common, "deps": list(dependencies),
+                                                    "constraints": constraints_name},
+                                         timeout=DEFAULT_INSTALL_TIMEOUT + 60)
+            except Exception as exc:  # noqa: BLE001 - a tool error the agent can report
+                return None, "", "", False, f"code execution service unavailable: {exc}"
+            info.egress_runs.append(inst.get("name") or "")
+            if inst.get("timed_out"):
+                _evict_torn_cache(deps_cache)
+                return (None, inst.get("stdout") or "", inst.get("stderr") or "", True,
+                        "dependency install timed out")
+            if inst.get("returncode") != 0:
+                _evict_torn_cache(deps_cache)
+                return (None, inst.get("stdout") or "", _clip(inst.get("stderr")), False,
+                        "dependency install failed")
+        spec = {**common, "entrypoint": entrypoint,
+                "bridge_dir": str(bridge_dir) if bridge_dir else None,
+                "runtime": info.runtime is not None}
+        runs: List[_RemoteRun] = []
+
+        def popen(argv: Any, **kwargs: Any) -> _RemoteRun:
+            run = _RemoteRun(self._client, argv, **kwargs)
+            runs.append(run)
+            info.egress_runs.append(run.id)
+            return run
+
+        try:
+            rc, out, err, timed_out = _supervise(
+                spec, timeout=timeout, info=info, grace=5.0, popen=popen,
+                kill=lambda p: p.kill(), signal_stack=lambda p: p.signal("USR1"))
+        except Exception as exc:  # noqa: BLE001
+            return None, "", "", False, f"code execution service unavailable: {exc}"
+        finally:
+            for run in runs:
+                try:
+                    self._client.call("DELETE", f"/v1/runs/{run.id}")
+                except Exception:  # noqa: BLE001
+                    pass
+        if timed_out:
+            return None, out, err, True, "execution timed out"
+        return rc, out, err, False, None
 
 
 class LocalSubprocessExecutor(CodeExecutor):
@@ -2038,6 +2318,10 @@ def get_code_executor() -> CodeExecutor:
     DisabledExecutor is returned so untrusted code is never run unsandboxed.
     """
     backend = (os.getenv("AGENT_CODE_EXEC_BACKEND") or "docker").strip().lower()
+    if backend == "docker" and (os.getenv(SERVICE_ENV) or "").strip():
+        # Gateway G2: containers are started by the code execution service, and this process
+        # needs no Docker socket or CLI.
+        return ServiceCodeExecutor()
     if backend == "local":
         return LocalSubprocessExecutor()
     if backend == "docker":
@@ -2054,6 +2338,7 @@ __all__ = [
     "ExecResult",
     "CodeExecutor",
     "DockerCodeExecutor",
+    "ServiceCodeExecutor",
     "LocalSubprocessExecutor",
     "DisabledExecutor",
     "get_code_executor",
