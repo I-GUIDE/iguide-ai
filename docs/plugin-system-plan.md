@@ -4,7 +4,8 @@
 
 1. **Plugins.** The agent's toolsets, prompt clauses and checks become declared units a deployment
    can switch on and off.
-2. **Create mode.** A user's agent writes a new plugin for that user.
+2. **Create mode and the gallery.** Any signed-in user's agent writes a new plugin for that user,
+   who can share it publicly in a plugin gallery.
 3. **Admin mode.** An admin's agent proposes a change to the framework itself, as a pull request.
 
 It was formed from three inspections: DeepSeek Harness's plugin internals (v0.2.3-alpha.2, read
@@ -172,15 +173,68 @@ owner, so every skill in the shared volume is visible to every user.
 its owner's plugins by description. A same-name submit is a new version, not a silent overwrite.
 Unused plugins are reported to their owner.
 
-**Sharing.** An admin reviews a plugin and publishes a copy pinned by hash. Nothing a user writes
-is visible to another user before that.
+**Who may use it.** Everyone who may chat (decided 2026-11-30). A plugin needs an owner, so saving
+one needs a signed-in caller. In demo mode, which has no identity, a draft lives for its
+conversation only.
 
 **Done when:**
 - five designed create tasks × 3 trials each end in a verified plugin;
 - a follow-up task is solved with the plugin in fewer model calls than without it, at equal
   correctness (the with-and-without baseline Anthropic's skill-creator uses);
-- a second user's request for the plugin's id answers 404;
+- a second user's request for a private plugin's id answers 404;
 - a draft whose description carries an instruction is shown whole on the approval card.
+
+### The plugin gallery
+
+Users share plugins publicly, as they share Spatial Analysis examples (decided 2026-11-30). The
+store already follows `user_examples.py`, so the gallery reuses its three visibilities, with one
+change: the owner, not an admin, makes a plugin public.
+
+| Visibility | Who sees it | Who sets it |
+|---|---|---|
+| Private | the owner | the default |
+| Link | signed-in users who open the owner's link; revoking the link takes it back from all of them | the owner |
+| Public | everyone, in the gallery | the owner, after the host's checks pass again |
+| Verified (a badge on a public plugin) | everyone | a moderator: role 3, Content moderator, or lower |
+
+**Why a plugin needs more care than an example.** An example is a set of prompts its runner reads
+and runs once. A plugin's description enters the prompt of every later turn, and its code runs
+whenever the model picks it. So the gallery separates two things an example treats as one:
+
+- **Listed** means anyone can read it. The owner decides that.
+- **Installed** means it is active in one user's agent. Only that user decides that, for
+  themselves.
+
+**Rules.**
+- **Nothing is active for a user who did not install it.** A public plugin is never loaded into
+  anyone's turn by being public.
+- **The gallery page shows everything the model will read:** the description verbatim, the code,
+  the tests with the host's results, the author, the version hash, and what the plugin can touch
+  (the sandbox: no network, and only the files a call passes to it).
+- **An install is pinned to a hash.** It never updates on its own. A new version shows its diff
+  and needs the installer's approval again. `user_examples.py` already unpublishes an example
+  when it is edited (`unpublished_by_edit`); this is the same rule.
+- **Names are `author/name`.** A plugin cannot shadow a built-in tool or another author's plugin.
+- **A takedown reaches every installer.** A moderator, or the owner, removing a plugin removes it
+  from every installer's next turn, as revoking an example's link does.
+- **Any user can report a plugin.** Reports go to moderators.
+- **Create mode searches the gallery first,** so the agent offers an existing plugin before
+  writing a duplicate.
+- **An example can name the plugins it needs.** Running it offers to install them.
+
+**The risk that remains.** A sandboxed tool cannot reach the network, so its code cannot send data
+anywhere. Its description is the weak point: text that steers the model could make it misuse a
+tool that CAN reach the network (`web_fetch`, `fetch_public_data`). The install card, the hash
+pin, reports and takedown reduce that. They do not remove it. Two further measures:
+- the host marks every result of a user-written plugin as untrusted data in the turn;
+- a plugin's description is length-capped and passed as a tool description only, never as system
+  text.
+
+**Done when:**
+- a public plugin is absent from the turn of a user who has not installed it;
+- an edited public plugin does not reach an installer until they approve the new version;
+- a takedown removes the plugin from an installer's next turn;
+- a private plugin's id answers 404 to another user, and to the gallery listing.
 
 ## Phase 3: admin mode
 
@@ -226,14 +280,51 @@ the core come second, after the first step has run for a while.
 - **The agent merging or deploying its own change.**
 - **Argument rewriting in `before_tool`.** Deny-only is enough until a real need shows.
 
-## Decisions to make before Phase 1 starts
+## Decisions
+
+**Made** (2026-11-30): everyone who may chat can use create mode, and users share plugins publicly
+in a gallery.
+
+**Open:**
 
 | Decision | Recommended |
 |---|---|
 | Does the registry serve the current peers too, or only the single loop? | Both. It is the same wiring, and it removes the hand-kept mirror in `dsh_proof/`. |
-| Who may use create mode? | Anyone who may chat, since plugins stay private to their owner; a variable can raise the bar. Publishing stays admin-only. |
+| Does a public listing wait for a moderator? | No. It goes live once the host's checks pass, because nothing is active for anyone until they install it. Moderators take down and verify afterwards. This differs from examples, which an admin publishes. |
 | Does admin mode start with plugin-only pull requests? | Yes. |
 | Hook dispatch: adopt `pluggy`, or a small registry of our own under its rules? | Our own. Four hooks do not justify a new line in the dependency lock. |
+
+## How hook dispatch works
+
+A hook is a named moment in a turn where the core asks the plugins whether they have something
+to add. Dispatch is the code that, at that moment, finds every plugin registered for the hook,
+calls them in a fixed order, and combines what they return. It settles three things per hook:
+
+| Hook | Order | How answers combine | If a plugin raises |
+|---|---|---|---|
+| `tools(ctx)` | `order`, then id | all collected; a duplicate tool name raises | that plugin's tools are left out and the failure is logged, as the peers do today |
+| `prompt_sections(ctx)` | `order`, then id | all joined | as above |
+| `turn_end_check(turn, ctx)` | `order`, then id | the first observation wins and costs one retry; each check fires once per run | logged, and counted as no observation |
+| `ledger_facts(call, result)` | the plugin that owns the tool | one answer | logged, and the row keeps its uncurated facts |
+| `before_tool` (later) | `order`, then id | any deny wins | counted as a deny |
+
+The last column follows one rule: a hook that guards quality fails open, so a broken check cannot
+take an answer down with it; a hook that guards permission fails closed.
+
+Signatures are checked when a plugin registers, not when the hook first fires. A plugin whose
+`turn_end_check` asks for an argument the host does not supply stops the boot with its name.
+A plugin may take FEWER arguments than the host offers, so the host can add one later without
+breaking existing plugins (pluggy's rule).
+
+**pluggy or our own.** `pluggy` is the library pytest's plugins run on, and it does all of this.
+Two things weigh against it here:
+- it is a new package in the image, and a package added to `requirements.txt` floats until the
+  dependency lock is retaken after a deploy;
+- its order is last-registered-first with `tryfirst`/`trylast` nudges, where this plan wants an
+  explicit number per plugin.
+
+Our own dispatcher is about 150 lines. The cost is that we write and test the registration-time
+signature check ourselves.
 
 ## Sources
 
