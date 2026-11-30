@@ -224,6 +224,48 @@ owner, so every skill in the shared volume is visible to every user.
 6. An approved plugin resolves into that owner's later turns through `when`. An edit changes the
    hash and returns it to step 3.
 
+**What a plugin can be created from.** "Create a plugin from this repository" or "from this paper"
+is the same flow with a different starting point. The extraction pipeline already reads both
+(`extractors/`, Stage 50), so create mode calls it as a library and adds the step extraction
+never had: verification.
+
+| Starting point | What exists to read it | Where the test's expected value comes from |
+|---|---|---|
+| Nothing (a description) | the agent writes the code | the user confirms a worked example |
+| This conversation ("make what you just did reusable") | the thread's `execute_code` runs and their outputs | the outputs the user already accepted |
+| A code repository | `code_extractor` and `notebook_extractor` cut it into method units; `Callability` says which can run on their own and what blocks the rest | the repository's own tests, notebook outputs or README example |
+| A paper | `publication_extractor` returns the method as a summary, steps, datasets, tools and parameters; `open_access` finds a legally open copy by DOI | a figure, table or number the paper reports, on the paper's data |
+| A paper with its repository | both | the code from the repository, the expected value from the paper |
+
+- **A repository is mostly wrapping.** The code exists. The work is choosing the method, deriving
+  the schema from its signature, and resolving what `Callability.blocked_by` lists.
+- **A paper is mostly writing.** The extractor's own docstring says a publication spec is "NEVER
+  executable": the agent implements the method from the description. A plausible implementation
+  that is wrong is the main risk, so the reference value matters most here.
+- **The card says how the plugin was verified,** as one of three grades:
+  1. it reproduces a result its source reports;
+  2. it passes a test its author supplied;
+  3. it runs without error.
+
+  A paper's method whose data is not available cannot reach the first grade, and the card says so
+  in those words. A plugin at the third grade cannot be made public.
+- **The manifest carries provenance:** the repository and commit or the DOI, the licence, the
+  method's location in the source, and which result was reproduced at what tolerance.
+- **These conversations lean on [asking the user](#asking-the-user):** which of a repository's
+  methods to wrap, which inputs to expose, whether a reproduced value is close enough.
+
+Limits, all from the sandbox the plugin runs in:
+- **No network at run time.** A method that downloads its data needs that data passed in as a
+  file, fetched by the agent first.
+- **Python, within the run limits** (180 s by default, 600 s at most, 4 GB). A method needing a
+  GPU or a long training run does not fit.
+- **Dependencies inside the pip allowlist.**
+- **Only openly licensed text and code.** `open_access` already takes only the legally open copy
+  of a paper. A repository with no licence can be wrapped for private use and not shared.
+
+A repository or a paper is untrusted text the model reads while writing the plugin. The host's
+validation and the approval card are what stand between that text and a saved description.
+
 **Scale and rot.** A fixed budget of descriptions is listed per turn; beyond it the agent searches
 its owner's plugins by description. A same-name submit is a new version, not a silent overwrite.
 Unused plugins are reported to their owner.
@@ -234,6 +276,8 @@ conversation only.
 
 **Done when:**
 - five designed create tasks × 3 trials each end in a verified plugin;
+- three repositories and three open papers, each with a known result, yield plugins that reproduce
+  that result, and a paper without available data is graded and labelled as such;
 - a follow-up task is solved with the plugin in fewer model calls than without it, at equal
   correctness (the with-and-without baseline Anthropic's skill-creator uses);
 - a second user's request for a private plugin's id answers 404;
