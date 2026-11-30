@@ -647,7 +647,7 @@ plugins and skill scripts (Phase 2) run in this sandbox, so they need it first.
 **The default is public geodata, not all domains.** Code with network sits in one container with
 the user's uploads, untrusted text (pages, files, knowledge-base blocks the model read) and a way
 out: the lethal trifecta of Stage 49. A narrow list keeps "a way out" to hosts that publish data.
-The list is `tool_bridge.bridge_hosts()`, the hosts the Stage 49 questions needed, plus the
+The list is `public_data_tools.bridge_hosts()`, the hosts the Stage 49 questions needed, plus the
 package registries. All domains is offered only where the deployment allows it, with a warning on
 the setting.
 
