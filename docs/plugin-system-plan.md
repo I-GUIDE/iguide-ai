@@ -522,8 +522,13 @@ summary has to come back:
   `spawn_subagent(agent, task, files)`. It shows under Plugins > Installed, and
   `AGENT_PLUGINS_DISABLED=subagents` turns it off. It is gated on `AGENT_SUBAGENTS=1`, off by
   default.
-- **Built-in only.** It starts the loop engine (`code_loop.OwnPeerSession`) in the agent's own
-  process. Code from outside this repository never runs there.
+- **Built-in only, so create mode cannot make it.** It starts the loop engine
+  (`code_loop.OwnPeerSession`) in the agent's own process. Code from outside this repository never
+  runs there. A create-mode plugin runs in the sandbox, and a subagent there would need a model key
+  inside the container and the agent's tools called from outside the turn log and the guards. That
+  breaks three of this plan's rules. Create mode makes **definitions**. When a user asks it for
+  something only the host can provide (a new hook, a new kind of loop), it says so. In Phase 3 the
+  request can become an admin-mode pull request.
 - **The child shares the parent's turn log** (`agent_runtime/turn_log.py`). Its tool calls land in
   the same record, so the following all see them:
   - the repeat-call memo, so a child does not redo a call the parent made;
