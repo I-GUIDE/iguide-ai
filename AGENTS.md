@@ -401,6 +401,13 @@ idempotent, map-only, vector-only), not by being added to a set of names somewhe
 (and the map UI's Plugins tab, under Installed) lists every plugin with its state, the reason when it is off, and
 its tools; it is read-only (`agent_runtime/plugins/catalog.py`, stage 110).
 
+**Users' skills are stored per user and reach only their own turns** (`agent_runtime/user_skills.py`,
+stage 115). Listed is not installed: a public skill is in nobody's turn until they install it,
+pinned to a version, and visibility is checked at each turn, so revoking a link or a takedown
+reaches every installer. The `skills` plugin puts installed roots BEFORE the deployment's, because
+discovery lets a later root win a name and a shipped skill must never be shadowed. The routes are
+a blueprint in `api/skill_routes.py`, not in `api/server.py`.
+
 **Asking the user is one mechanism with two entrances** (`agent_runtime/ask_user.py`, stage 108).
 The model may call `ask_user` (off unless `AGENT_ASK_USER=1`), and a plugin's `before_tool` hook
 may answer *ask* for a call, which the host then will not run until the user approves exactly
@@ -721,6 +728,13 @@ timeout leaves metadata with no package beside it, and trusting the directory na
 suppress the reinstall for the life of the conversation. Both evictions rename the directory
 aside before deleting it, because another run of the same conversation may have it mounted into
 a live container — the analysis peer and the code peer share the `::codeexec` session.
+
+**A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
+`skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at
+`/work/skills/<name>/` (`skills.stage_skill_files`, stage 114). It writes through
+`session_workspace_dir`, as `staging.py` does, because a run's own staging takes plain filenames
+only. Files carried in and left untouched are not outputs, so the skill is not offered back as a
+download.
 
 **A fix should be a patch, not a re-emitted program.** `write_workspace_file` /
 `read_workspace_file` / `edit_workspace_file` act on the conversation's working directory

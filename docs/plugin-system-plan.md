@@ -509,7 +509,8 @@ Four more gaps, found by reading the code:
 - **Skills are global.** Every root is a server directory shared by every user. A request's
   `skill_roots` is honoured only in dev and local mode (stage 106).
 
-The first four gaps are a small fix, and the first step of this section:
+The first four gaps are a small fix, and the first step of this section. **Done**
+([stages 113](agent-architecture-changes.md#stage-113) and [114](agent-architecture-changes.md#stage-114)):
 - parse frontmatter with `yaml.safe_load` (`PyYAML` is already pinned in `constraints.txt`);
 - split `allowed-tools` on spaces, and keep accepting commas;
 - keep `metadata` as a map;
@@ -525,6 +526,11 @@ actually has (`load_skill`'s `usage` text already says so). **It never grants a 
 decides what a turn binds, never a skill.
 
 ### Making, importing and sharing
+
+**Built so far** ([stage 115](agent-architecture-changes.md#stage-115)): the store, the checks,
+upload of a zip or pasted `SKILL.md`, private/link/public visibility, pinned installs, export,
+moderator takedown, and the Plugins tab's Skills sections (Installed, Market, share links). Not yet:
+the GitHub source, create mode, reports, a moderation UI.
 
 **Five ways to get a skill:**
 

@@ -1,0 +1,810 @@
+"""Skills users bring, make and share (plugin-system-plan.md, "Skills").
+
+A skill is a directory in the Agent Skills format: a ``SKILL.md`` with YAML front matter, and any
+files beside it (``scripts/``, ``references/``, ``assets/``). It is text the model reads and files
+its code may run in the sandbox. Nothing in it runs in the agent's process. This module stores
+them per user, versions them by content, and decides who may see and use each one.
+
+**Listed is not installed.** Seeing a skill and having it in one's agent are two decisions:
+
+- **Visibility** is the owner's: private (the default), link (signed-in users who open the
+  owner's link), or public (everyone, in the market). Going public re-runs the checks.
+- **Installed** is each user's own, for themselves. A skill is in a user's turns only if they
+  installed it, pinned to the version they installed. A new version reaches them only when they
+  install it again. The owner's own skill is installed for them when they create it, and follows
+  their edits.
+
+Revoking a link, making a skill private, deleting it, or a moderator's takedown removes it from
+every installer's next turn: ``installed_roots`` checks visibility at the turn, not at install.
+
+Anything a caller may not see answers as if it did not exist (``NotFound``, a 404), as examples,
+files and conversations do.
+
+Where it lives: ``<AGENT_FILE_STORAGE_ROOT>/skills/``, beside the examples::
+
+    defs/<skill_id>.json                          the record
+    versions/<skill_id>/<version>/<name>/...      each version's files, a skill directory
+    installs/<user digest>.json                   one user's installs
+    shared/<user digest>.json                     one user's "shared with me" list
+
+A version is the first 16 hex digits of a SHA-256 over every file's path and content, so the same
+files give the same version, and an install names exactly the bytes its user approved.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import re
+import secrets
+import shutil
+import threading
+import time
+import zipfile
+from contextlib import contextmanager
+from pathlib import Path, PurePosixPath
+from typing import Any, BinaryIO, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
+
+try:  # POSIX only; on Windows the in-process lock is all there is
+    import fcntl
+except ImportError:  # pragma: no cover - not exercised on the deployment
+    fcntl = None  # type: ignore[assignment]
+
+from agent_runtime.file_store import storage_root
+
+# --- limits -------------------------------------------------------------------------------
+
+# The Agent Skills format's own rules (agentskills.io/specification, read 2026-11-30).
+NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+MAX_NAME = 64
+MAX_DESCRIPTION = 1024
+MAX_COMPATIBILITY = 500
+RECOMMENDED_BODY_LINES = 500
+
+MAX_SKILL_MD_BYTES = 256 * 1024
+MAX_PATH = 200
+CHUNK = 1024 * 1024
+
+_ID_RE = re.compile(r"^sk_[0-9a-f]{12}$")
+_VERSION_RE = re.compile(r"^[0-9a-f]{16}$")
+_LOCK = threading.RLock()
+
+
+def _int_env(name: str, default: int) -> int:
+    try:
+        value = int(str(os.getenv(name) or "").strip() or default)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def max_skills_per_user() -> int:
+    return _int_env("AGENT_SKILLS_MAX_PER_USER", 50)
+
+
+def max_files() -> int:
+    return _int_env("AGENT_SKILLS_MAX_FILES", 200)
+
+
+def max_bytes() -> int:
+    return _int_env("AGENT_SKILLS_MAX_MB", 10) * 1024 * 1024
+
+
+def moderator_role() -> int:
+    """Platform roles at or below this may take a skill down. 3 is Content moderator; the scale
+    runs backwards, lower is more privileged (``identity.ROLE_NAMES``)."""
+    return _int_env("AGENT_SKILLS_MODERATOR_ROLE", 3)
+
+
+def limits() -> Dict[str, int]:
+    return {"skillsPerUser": max_skills_per_user(), "files": max_files(), "bytes": max_bytes(),
+            "descriptionChars": MAX_DESCRIPTION}
+
+
+# --- errors -------------------------------------------------------------------------------
+
+class SkillStoreError(Exception):
+    status = 400
+
+
+class Invalid(SkillStoreError):
+    status = 400
+
+    def __init__(self, message: str, issues: Optional[List[Dict[str, str]]] = None) -> None:
+        super().__init__(message)
+        self.issues = list(issues or [])
+
+
+class NotFound(SkillStoreError):
+    status = 404
+
+
+class SignInRequired(SkillStoreError):
+    status = 403
+
+
+class Conflict(SkillStoreError):
+    status = 409
+
+
+class LimitReached(SkillStoreError):
+    status = 413
+
+
+# --- storage ------------------------------------------------------------------------------
+
+def _root() -> Path:
+    path = storage_root() / "skills"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _dir(name: str) -> Path:
+    path = _root() / name
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _digest(user_id: str) -> str:
+    return hashlib.sha256(str(user_id).encode("utf-8")).hexdigest()[:32]
+
+
+def _def_path(skill_id: str) -> Path:
+    if not _ID_RE.match(str(skill_id or "")):
+        raise NotFound("unknown skill")
+    return _dir("defs") / f"{skill_id}.json"
+
+
+def _version_dir(skill_id: str, version: str) -> Path:
+    if not _ID_RE.match(str(skill_id or "")) or not _VERSION_RE.match(str(version or "")):
+        raise NotFound("unknown skill version")
+    return _root() / "versions" / skill_id / version
+
+
+@contextmanager
+def _locked() -> Iterator[None]:
+    """One writer at a time: threads by the lock, gunicorn workers by flock on a lock file."""
+    with _LOCK:
+        if fcntl is None:
+            yield
+            return
+        with open(_root() / ".lock", "a+") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def _write_json(path: Path, value: Any) -> None:
+    """Atomic: a reader sees the old file or the new one, never half of one."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(value, ensure_ascii=True, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _read_json(path: Path, default: Any) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return default
+
+
+def _read_def(skill_id: str) -> Dict[str, Any]:
+    record = _read_json(_def_path(skill_id), None)
+    if not isinstance(record, dict):
+        raise NotFound("unknown skill")
+    return record
+
+
+def _all_defs() -> List[Dict[str, Any]]:
+    out = []
+    for path in sorted(_dir("defs").glob("sk_*.json")):
+        record = _read_json(path, None)
+        if isinstance(record, dict):
+            out.append(record)
+    return out
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+# --- reading a submission -------------------------------------------------------------------
+
+def _clean_path(raw: str) -> Optional[str]:
+    """A safe relative POSIX path, or None for a path that is not stored (hidden, traversal,
+    absolute, a directory entry)."""
+    text = str(raw or "").replace("\\", "/").strip()
+    if not text or text.endswith("/"):
+        return None
+    path = PurePosixPath(text)
+    if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+        return None
+    if any(part.startswith(".") for part in path.parts) or len(text) > MAX_PATH:
+        return None
+    if path.parts[0] == "__MACOSX":
+        return None
+    return path.as_posix()
+
+
+def files_from_zip(stream: BinaryIO) -> Dict[str, bytes]:
+    """The files of an uploaded zip, keyed by their path inside the skill.
+
+    A zip that holds one top-level folder (``flood-depth/SKILL.md``, the usual way a directory is
+    zipped) has that folder removed. Sizes are checked from the directory before anything is
+    read, and again while reading, so a zip that declares small files and inflates large ones is
+    stopped at the limit."""
+    data = stream.read(max_bytes() + 1)
+    if len(data) > max_bytes():
+        raise LimitReached(f"the zip is larger than {max_bytes() // (1024 * 1024)} MB")
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise Invalid("the upload is not a zip file") from None
+    entries = [i for i in archive.infolist() if not i.is_dir()]
+    if len(entries) > max_files() * 2:
+        raise LimitReached(f"the zip holds more than {max_files()} files")
+    if sum(i.file_size for i in entries) > max_bytes():
+        raise LimitReached(f"the skill is larger than {max_bytes() // (1024 * 1024)} MB unpacked")
+    names = [_clean_path(i.filename) for i in entries]
+    tops = {n.split("/", 1)[0] for n in names if n}
+    strip = len(tops) == 1 and all(n is None or "/" in n for n in names)
+    out: Dict[str, bytes] = {}
+    total = 0
+    for info, name in zip(entries, names):
+        if name is None:
+            continue
+        if strip:
+            name = name.split("/", 1)[1]
+        with archive.open(info) as handle:
+            content = handle.read(max_bytes() - total + 1)
+        total += len(content)
+        if total > max_bytes():
+            raise LimitReached(f"the skill is larger than {max_bytes() // (1024 * 1024)} MB unpacked")
+        out[name] = content
+    return out
+
+
+def files_from_skill_md(text: str) -> Dict[str, bytes]:
+    """A skill that is only its ``SKILL.md``, pasted as text."""
+    return {"SKILL.md": str(text or "").encode("utf-8")}
+
+
+def _skill_md_name(files: Mapping[str, bytes]) -> Optional[str]:
+    matches = [p for p in files if p.lower() == "skill.md"]
+    return matches[0] if len(matches) == 1 else None
+
+
+def content_version(files: Mapping[str, bytes]) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(files):
+        digest.update(path.encode("utf-8") + b"\0")
+        digest.update(hashlib.sha256(files[path]).hexdigest().encode("ascii") + b"\n")
+    return digest.hexdigest()[:16]
+
+
+# --- the checks -----------------------------------------------------------------------------
+
+def _builtin_skill_names() -> set:
+    """Names of the skills shipped with the deployment. A stored skill may not take one."""
+    try:
+        from agent_runtime.skills import SkillRegistry
+
+        return {s.name for s in SkillRegistry.discover().list()}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def _known_tool_names() -> set:
+    """Every tool this deployment can bind, from the plugin list (``plugins.catalog``, cached for
+    a minute). Empty when it cannot be read, which turns the warning off rather than making it
+    wrong."""
+    try:
+        from agent_runtime.plugins import catalog
+
+        return {name for row in catalog.describe()["plugins"] for name in row.get("tools") or []}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
+    """The host's checks on a skill's files: the Agent Skills format's rules, this store's limits,
+    and what the agent can act on. Returns ``{ok, issues, name, description, ...}``; ``ok`` is
+    False when any issue is an error. Warnings are shown on the card and do not block."""
+    from agent_runtime.skills import SkillError, _parse_tool_list, parse_frontmatter
+
+    issues: List[Dict[str, str]] = []
+
+    def error(message: str) -> None:
+        issues.append({"level": "error", "message": message})
+
+    def warn(message: str) -> None:
+        issues.append({"level": "warning", "message": message})
+
+    result: Dict[str, Any] = {"ok": False, "issues": issues, "name": "", "description": ""}
+    if len(files) > max_files():
+        error(f"the skill has {len(files)} files; the limit is {max_files()}")
+    if sum(len(v) for v in files.values()) > max_bytes():
+        error(f"the skill is larger than {max_bytes() // (1024 * 1024)} MB")
+    skill_md = _skill_md_name(files)
+    if skill_md is None:
+        error("the skill has no SKILL.md at its top level")
+        return result
+    raw = files[skill_md]
+    if len(raw) > MAX_SKILL_MD_BYTES:
+        error(f"SKILL.md is larger than {MAX_SKILL_MD_BYTES // 1024} KB")
+        return result
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        error("SKILL.md is not UTF-8 text")
+        return result
+    try:
+        front, body = parse_frontmatter(text, skill_file=Path("SKILL.md"))
+    except SkillError as exc:
+        error(str(exc).replace(" in SKILL.md", ""))
+        return result
+
+    name = str(front.get("name") or "").strip()
+    description = str(front.get("description") or "").strip()
+    result.update(name=name, description=description, frontmatter=front)
+    if not name:
+        error("the front matter has no name")
+    elif len(name) > MAX_NAME or not NAME_RE.match(name):
+        error(f"the name {name!r} is not valid: up to {MAX_NAME} lowercase letters, digits and "
+              "single hyphens, not starting or ending with a hyphen")
+    elif name in _builtin_skill_names():
+        error(f"{name!r} is the name of a skill this deployment ships; choose another name")
+    if not description:
+        error("the front matter has no description")
+    elif len(description) > MAX_DESCRIPTION:
+        error(f"the description has {len(description)} characters; the format allows {MAX_DESCRIPTION}")
+    compatibility = front.get("compatibility")
+    if compatibility is not None and len(str(compatibility)) > MAX_COMPATIBILITY:
+        error(f"compatibility has more than {MAX_COMPATIBILITY} characters")
+    metadata = front.get("metadata")
+    if metadata is not None and not (isinstance(metadata, dict)
+                                     and all(not isinstance(v, (dict, list)) for v in metadata.values())):
+        error("metadata must be a map of names to plain values")
+    if len(body.splitlines()) > RECOMMENDED_BODY_LINES:
+        warn(f"SKILL.md has {len(body.splitlines())} lines of instructions; the format recommends "
+             f"under {RECOMMENDED_BODY_LINES}, with detail moved to files under references/")
+    tools = _parse_tool_list(front.get("allowed-tools") or front.get("allowed_tools"))
+    known = _known_tool_names()
+    if tools and known:
+        missing = [t for t in tools if t not in known]
+        if missing:
+            warn("allowed-tools names tools this agent does not have, which are ignored: "
+                 + ", ".join(missing[:12]) + ("…" if len(missing) > 12 else ""))
+    scripts = sorted(p for p in files if p.startswith("scripts/"))
+    if scripts:
+        result["scripts"] = scripts
+    result["license"] = str(front.get("license") or "").strip()
+    result["compatibility"] = str(compatibility or "").strip()
+    result["ok"] = not any(i["level"] == "error" for i in issues)
+    return result
+
+
+# --- who may see what ------------------------------------------------------------------------
+
+def _uid(user: Any) -> Optional[str]:
+    value = getattr(user, "id", None)
+    return str(value) if value else None
+
+
+def _require_user(user: Any) -> str:
+    uid = _uid(user)
+    if not uid:
+        raise SignInRequired("sign in to keep skills")
+    return uid
+
+
+def is_moderator(user: Any) -> bool:
+    role = getattr(user, "role", None)
+    return isinstance(role, int) and not isinstance(role, bool) and role <= moderator_role()
+
+
+def _is_owner(record: Mapping[str, Any], user: Any) -> bool:
+    uid = _uid(user)
+    return bool(uid) and record.get("owner_id") == uid
+
+
+def _shared_list(user_id: str) -> List[Dict[str, Any]]:
+    value = _read_json(_dir("shared") / f"{_digest(user_id)}.json", [])
+    return [e for e in value if isinstance(e, dict)] if isinstance(value, list) else []
+
+
+def _reached_by_link(record: Mapping[str, Any], user: Any) -> bool:
+    token = record.get("share_token")
+    uid = _uid(user)
+    if not token or not uid:
+        return False
+    return any(e.get("id") == record.get("id") and secrets.compare_digest(str(e.get("token") or ""), token)
+               for e in _shared_list(uid))
+
+
+def _can_view(record: Mapping[str, Any], user: Any) -> bool:
+    if _is_owner(record, user):
+        return True
+    if record.get("taken_down"):
+        return False
+    return bool(record.get("public")) or _reached_by_link(record, user)
+
+
+def visibility(record: Mapping[str, Any]) -> str:
+    if record.get("public"):
+        return "public"
+    return "link" if record.get("share_token") else "private"
+
+
+def _owned(skill_id: str, user: Any) -> Dict[str, Any]:
+    record = _read_def(skill_id)
+    if not _is_owner(record, user):
+        raise NotFound("unknown skill")
+    return record
+
+
+def _visible(skill_id: str, user: Any) -> Dict[str, Any]:
+    record = _read_def(skill_id)
+    if not _can_view(record, user):
+        raise NotFound("unknown skill")
+    return record
+
+
+# --- installs -------------------------------------------------------------------------------
+
+def _installs_path(user_id: str) -> Path:
+    return _dir("installs") / f"{_digest(user_id)}.json"
+
+
+def _installs(user_id: str) -> List[Dict[str, Any]]:
+    value = _read_json(_installs_path(user_id), [])
+    return [e for e in value if isinstance(e, dict) and _ID_RE.match(str(e.get("id") or ""))] \
+        if isinstance(value, list) else []
+
+
+def _save_installs(user_id: str, entries: List[Dict[str, Any]]) -> None:
+    _write_json(_installs_path(user_id), entries)
+
+
+def _install_of(user_id: str, skill_id: str) -> Optional[Dict[str, Any]]:
+    return next((e for e in _installs(user_id) if e.get("id") == skill_id), None)
+
+
+# --- the client's view ------------------------------------------------------------------------
+
+def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[str, Any]:
+    """What a client is sent. The owner's id never leaves the server (a platform id is a CILogon
+    URL, which names a person), and only the owner sees the share token."""
+    uid = _uid(user)
+    mine = _is_owner(record, user)
+    install = _install_of(uid, record["id"]) if uid else None
+    latest = record.get("version")
+    out: Dict[str, Any] = {
+        "id": record["id"], "kind": "skill", "name": record.get("name"),
+        "description": record.get("description"), "author": record.get("author") or "",
+        "version": latest, "mine": mine, "visibility": visibility(record),
+        "installed": bool(install),
+        "installedVersion": (install or {}).get("version"),
+        "updateAvailable": bool(install) and install.get("version") != latest,
+        "files": record.get("files") or [], "bytes": record.get("bytes") or 0,
+        "license": record.get("license") or "", "compatibility": record.get("compatibility") or "",
+        "issues": record.get("issues") or [], "source": record.get("source") or {"kind": "upload"},
+        "createdAt": record.get("created_at"), "updatedAt": record.get("updated_at"),
+    }
+    if mine:
+        out["shareToken"] = record.get("share_token")
+        out["takenDown"] = bool(record.get("taken_down"))
+    if full:
+        try:
+            out["skillMd"] = _skill_md_text(record["id"], latest, record.get("name") or "")
+        except NotFound:
+            out["skillMd"] = ""
+    return out
+
+
+def _skill_md_text(skill_id: str, version: str, name: str) -> str:
+    base = _version_dir(skill_id, version) / name
+    for candidate in base.iterdir() if base.is_dir() else []:
+        if candidate.is_file() and candidate.name.lower() == "skill.md":
+            return candidate.read_text(encoding="utf-8")
+    raise NotFound("unknown skill version")
+
+
+# --- writing --------------------------------------------------------------------------------
+
+def _store_version(skill_id: str, name: str, files: Mapping[str, bytes]) -> str:
+    version = content_version(files)
+    target = _version_dir(skill_id, version) / name
+    if target.is_dir():
+        return version
+    tmp = target.parent.with_name(f".{version}.{os.getpid()}.tmp")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    for path, content in files.items():
+        dest = (tmp / name / path).resolve()
+        if (tmp / name).resolve() not in dest.parents:
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(content)
+    target.parent.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(tmp, target.parent)
+    return version
+
+
+def _referenced_versions(skill_id: str) -> set:
+    refs = set()
+    for path in _dir("installs").glob("*.json"):
+        for entry in _read_json(path, []) if path.is_file() else []:
+            if isinstance(entry, dict) and entry.get("id") == skill_id:
+                refs.add(entry.get("version"))
+    return refs
+
+
+def _prune_versions(record: Mapping[str, Any]) -> None:
+    """Keep the latest version and every version someone has installed."""
+    keep = {record.get("version")} | _referenced_versions(record["id"])
+    base = _root() / "versions" / record["id"]
+    for child in base.iterdir() if base.is_dir() else []:
+        if child.is_dir() and _VERSION_RE.match(child.name) and child.name not in keep:
+            shutil.rmtree(child, ignore_errors=True)
+
+
+def _apply(record: Dict[str, Any], checked: Mapping[str, Any], files: Mapping[str, bytes],
+           version: str) -> None:
+    record.update(
+        name=checked["name"], description=checked["description"], version=version,
+        files=[{"path": p, "bytes": len(files[p])} for p in sorted(files)],
+        bytes=sum(len(c) for c in files.values()), issues=checked["issues"],
+        license=checked.get("license") or "", compatibility=checked.get("compatibility") or "",
+        updated_at=_now())
+
+
+def _refuse_unless_ok(checked: Mapping[str, Any]) -> None:
+    if not checked["ok"]:
+        errors = [i["message"] for i in checked["issues"] if i["level"] == "error"]
+        raise Invalid("the skill did not pass the checks: " + "; ".join(errors), checked["issues"])
+
+
+def create(user: Any, files: Mapping[str, bytes], *, author: str = "",
+           source: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """Store a new skill for *user*, and install it for them."""
+    uid = _require_user(user)
+    checked = check(files)
+    _refuse_unless_ok(checked)
+    with _locked():
+        mine = [r for r in _all_defs() if r.get("owner_id") == uid]
+        if len(mine) >= max_skills_per_user():
+            raise LimitReached(f"an account keeps at most {max_skills_per_user()} skills")
+        if any(r.get("name") == checked["name"] for r in mine):
+            raise Conflict(f"you already have a skill named {checked['name']!r}; edit it, or "
+                           "give this one another name")
+        skill_id = f"sk_{secrets.token_hex(6)}"
+        version = _store_version(skill_id, checked["name"], files)
+        # The platform gives a caller an id and a role, not a name, and the id (a CILogon URL)
+        # names a person, so it is never shown. The author is a short handle derived from it.
+        record: Dict[str, Any] = {"id": skill_id, "owner_id": uid,
+                                  "author": str(author or "")[:80] or f"u-{_digest(uid)[:6]}",
+                                  "created_at": _now(), "public": False, "share_token": None,
+                                  "source": dict(source or {"kind": "upload"})}
+        _apply(record, checked, files, version)
+        _write_json(_def_path(skill_id), record)
+        entries = [e for e in _installs(uid) if e.get("id") != skill_id]
+        entries.append({"id": skill_id, "version": version, "installed_at": _now(), "own": True})
+        _save_installs(uid, entries)
+    return record
+
+
+def update(user: Any, skill_id: str, files: Mapping[str, bytes],
+           *, source: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """A new version. Installers keep the version they installed; the owner's own install moves
+    to the new one, since they made it. A public skill stays public only if it passes again."""
+    uid = _require_user(user)
+    checked = check(files)
+    _refuse_unless_ok(checked)
+    with _locked():
+        record = _owned(skill_id, user)
+        if checked["name"] != record.get("name") and any(
+                r.get("owner_id") == uid and r.get("name") == checked["name"] and r["id"] != skill_id
+                for r in _all_defs()):
+            raise Conflict(f"you already have a skill named {checked['name']!r}")
+        version = _store_version(skill_id, checked["name"], files)
+        _apply(record, checked, files, version)
+        if source:
+            record["source"] = dict(source)
+        _write_json(_def_path(skill_id), record)
+        entries = _installs(uid)
+        for entry in entries:
+            if entry.get("id") == skill_id and entry.get("own"):
+                entry["version"] = version
+        _save_installs(uid, entries)
+        _prune_versions(record)
+    return record
+
+
+def delete(user: Any, skill_id: str) -> None:
+    """Remove a skill. Every installer loses it from their next turn."""
+    with _locked():
+        record = _owned(skill_id, user)
+        _def_path(record["id"]).unlink(missing_ok=True)
+        shutil.rmtree(_root() / "versions" / record["id"], ignore_errors=True)
+        uid = _uid(user)
+        if uid:
+            _save_installs(uid, [e for e in _installs(uid) if e.get("id") != skill_id])
+
+
+def get(user: Any, skill_id: str) -> Dict[str, Any]:
+    return _visible(skill_id, user)
+
+
+def file_bytes(user: Any, skill_id: str, path: str, version: Optional[str] = None) -> bytes:
+    """One file of a skill the caller can see, for reading before installing."""
+    record = _visible(skill_id, user)
+    clean = _clean_path(path)
+    if clean is None:
+        raise NotFound("unknown file")
+    base = (_version_dir(skill_id, version or record["version"]) / record["name"]).resolve()
+    target = (base / clean).resolve()
+    if base not in target.parents or not target.is_file():
+        raise NotFound("unknown file")
+    return target.read_bytes()
+
+
+def export_zip(user: Any, skill_id: str, version: Optional[str] = None) -> Tuple[str, bytes]:
+    """The skill as a zip of its directory, the layout other agents read."""
+    record = _visible(skill_id, user)
+    base = _version_dir(skill_id, version or record["version"]) / record["name"]
+    if not base.is_dir():
+        raise NotFound("unknown skill version")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(base.rglob("*")):
+            if path.is_file():
+                archive.write(path, f"{record['name']}/{path.relative_to(base).as_posix()}")
+    return f"{record['name']}.zip", buffer.getvalue()
+
+
+def list_for(user: Any) -> Dict[str, List[Dict[str, Any]]]:
+    """``mine``, ``installed`` (others' skills this user installed) and ``market`` (public skills
+    of others). A caller with no identity sees the market only."""
+    uid = _uid(user)
+    records = _all_defs()
+    installed_ids = {e.get("id") for e in _installs(uid)} if uid else set()
+    mine = [r for r in records if uid and r.get("owner_id") == uid]
+    installed = [r for r in records if r["id"] in installed_ids and r.get("owner_id") != uid
+                 and _can_view(r, user)]
+    market = [r for r in records if r.get("public") and not r.get("taken_down")
+              and r.get("owner_id") != uid]
+    return {"mine": mine, "installed": installed, "market": market}
+
+
+def install(user: Any, skill_id: str, version: Optional[str] = None) -> Dict[str, Any]:
+    """Install a skill the caller can see, pinned to *version* (the latest by default)."""
+    uid = _require_user(user)
+    with _locked():
+        record = _visible(skill_id, user)
+        version = version or record["version"]
+        if not _version_dir(skill_id, version).is_dir():
+            raise NotFound("unknown skill version")
+        taken = {r.get("name") for r in _all_defs()
+                 if r["id"] != skill_id and _install_of(uid, r["id"]) and _can_view(r, user)}
+        if record.get("name") in taken:
+            raise Conflict(f"you already have a skill named {record['name']!r} installed; "
+                           "uninstall it first")
+        if record.get("name") in _builtin_skill_names():
+            raise Conflict(f"{record['name']!r} is the name of a skill this deployment ships")
+        entries = [e for e in _installs(uid) if e.get("id") != skill_id]
+        entries.append({"id": skill_id, "version": version, "installed_at": _now(),
+                        "own": _is_owner(record, user)})
+        _save_installs(uid, entries)
+    return record
+
+
+def uninstall(user: Any, skill_id: str) -> None:
+    uid = _require_user(user)
+    with _locked():
+        _save_installs(uid, [e for e in _installs(uid) if e.get("id") != skill_id])
+        try:
+            record = _read_def(skill_id)
+        except NotFound:
+            return
+        _prune_versions(record)
+
+
+def share(user: Any, skill_id: str, *, rotate: bool = False) -> str:
+    with _locked():
+        record = _owned(skill_id, user)
+        if rotate or not record.get("share_token"):
+            record["share_token"] = secrets.token_urlsafe(18)
+            _write_json(_def_path(skill_id), record)
+        return record["share_token"]
+
+
+def unshare(user: Any, skill_id: str) -> None:
+    """Revoke the link: everyone it reached loses the skill, installed or not."""
+    with _locked():
+        record = _owned(skill_id, user)
+        record["share_token"] = None
+        _write_json(_def_path(skill_id), record)
+
+
+def open_shared(user: Any, token: str) -> Dict[str, Any]:
+    uid = _require_user(user)
+    token = str(token or "").strip()
+    with _locked():
+        for record in _all_defs():
+            if record.get("share_token") and secrets.compare_digest(record["share_token"], token):
+                if record.get("taken_down") and not _is_owner(record, user):
+                    break
+                entries = [e for e in _shared_list(uid) if e.get("id") != record["id"]]
+                entries.append({"id": record["id"], "token": token, "opened_at": _now()})
+                _write_json(_dir("shared") / f"{_digest(uid)}.json", entries)
+                return record
+    raise NotFound("unknown or revoked link")
+
+
+def set_public(user: Any, skill_id: str, public: bool) -> Dict[str, Any]:
+    """The owner lists or unlists a skill. Listing re-runs the checks on the stored files."""
+    with _locked():
+        record = _owned(skill_id, user)
+        if public:
+            if record.get("taken_down"):
+                raise Invalid("a moderator took this skill down; it cannot be listed")
+            base = _version_dir(skill_id, record["version"]) / record["name"]
+            files = {p.relative_to(base).as_posix(): p.read_bytes()
+                     for p in sorted(base.rglob("*")) if p.is_file()}
+            checked = check(files)
+            _refuse_unless_ok(checked)
+            record["issues"] = checked["issues"]
+        record["public"] = bool(public)
+        _write_json(_def_path(skill_id), record)
+    return record
+
+
+def set_taken_down(user: Any, skill_id: str, taken_down: bool) -> Dict[str, Any]:
+    """A moderator removes a skill from everyone but its owner, installers included."""
+    if not is_moderator(user):
+        raise NotFound("unknown skill")
+    with _locked():
+        record = _read_def(skill_id)
+        record["taken_down"] = bool(taken_down)
+        if taken_down:
+            record["public"] = False
+        _write_json(_def_path(skill_id), record)
+    return record
+
+
+# --- what a turn loads ----------------------------------------------------------------------
+
+def installed_roots(user: Any) -> List[Path]:
+    """The skill roots for *user*'s turn: the pinned version of every skill they installed and
+    may still see. A root holds one skill directory, which ``SkillRegistry.discover`` reads."""
+    uid = _uid(user)
+    if not uid:
+        return []
+    roots: List[Path] = []
+    for entry in _installs(uid):
+        try:
+            record = _read_def(entry["id"])
+        except NotFound:
+            continue
+        if not _can_view(record, user):
+            continue
+        try:
+            base = _version_dir(record["id"], str(entry.get("version") or ""))
+        except NotFound:
+            continue
+        if (base / str(record.get("name") or "")).is_dir():
+            roots.append(base)
+    return roots
+
+
+__all__ = [
+    "Conflict", "Invalid", "LimitReached", "NotFound", "SignInRequired", "SkillStoreError",
+    "check", "content_version", "create", "delete", "export_zip", "file_bytes", "files_from_skill_md",
+    "files_from_zip", "get", "install", "installed_roots", "is_moderator", "limits", "list_for",
+    "open_shared", "set_public", "set_taken_down", "share", "uninstall", "unshare", "update",
+    "view", "visibility",
+]

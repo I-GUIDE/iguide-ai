@@ -24,6 +24,10 @@ DEFAULT_SKILL_ROOTS = (
 )
 SKILL_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 DEFAULT_MAX_RESOURCE_BYTES = 64 * 1024
+# Limits the Agent Skills format sets. A longer value is cut, not refused, so a skill written for
+# another agent still loads.
+MAX_DESCRIPTION_CHARS = 1024
+MAX_COMPATIBILITY_CHARS = 500
 MAX_RESOURCE_LIST_ITEMS = 200
 
 
@@ -43,15 +47,27 @@ class SkillMetadata:
     allowed_tools: tuple[str, ...] = ()
     tags: tuple[str, ...] = ()
     frontmatter: Mapping[str, Any] | None = None
+    # Optional fields of the Agent Skills format (agentskills.io/specification). Empty when the
+    # skill does not set them, and then left out of the catalog entry.
+    license: str = ""
+    compatibility: str = ""
+    metadata: Mapping[str, str] | None = None
 
     def catalog_entry(self) -> Dict[str, Any]:
-        return {
+        entry: Dict[str, Any] = {
             "name": self.name,
             "description": self.description,
             "path": str(self.skill_path),
             "allowed_tools": list(self.allowed_tools),
             "tags": list(self.tags),
         }
+        if self.compatibility:
+            entry["compatibility"] = self.compatibility
+        if self.license:
+            entry["license"] = self.license
+        if self.metadata:
+            entry["metadata"] = dict(self.metadata)
+        return entry
 
 
 def _split_paths(raw: str) -> List[str]:
@@ -97,6 +113,35 @@ def _parse_scalar(value: str) -> Any:
     return text
 
 
+def _split_tool_list(text: str) -> List[str]:
+    """Split on commas and whitespace, except inside parentheses."""
+    items: List[str] = []
+    current: List[str] = []
+    depth = 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth:
+            depth -= 1
+        if depth == 0 and (ch == "," or ch.isspace()):
+            if current:
+                items.append("".join(current))
+                current = []
+            continue
+        current.append(ch)
+    if current:
+        items.append("".join(current))
+    return items
+
+
+def _parse_tool_list(value: Any) -> tuple[str, ...]:
+    """``allowed-tools``: space-separated in the Agent Skills format, comma-separated in this
+    repository's older skills, or a YAML list."""
+    if isinstance(value, str):
+        return tuple(item for item in (i.strip() for i in _split_tool_list(value)) if item)
+    return _parse_list(value)
+
+
 def _parse_list(value: Any) -> tuple[str, ...]:
     if value is None:
         return ()
@@ -110,7 +155,39 @@ def _parse_list(value: Any) -> tuple[str, ...]:
 
 
 def parse_frontmatter(text: str, *, skill_file: Path) -> tuple[Dict[str, Any], str]:
-    """Parse simple YAML-style front matter from a ``SKILL.md`` file."""
+    """Parse the YAML front matter of a ``SKILL.md`` file, and return it with the body.
+
+    The Agent Skills format is YAML. The line parser this module started with rejected a folded
+    description (``description: >`` with the text below it) and flattened a ``metadata`` map into
+    top-level keys, both common in published skills (measured 2026-11-30). YAML is read first.
+    A front matter that is not valid YAML falls back to the line parser, which accepts things YAML
+    refuses and earlier skills relied on, such as an unquoted ``: `` inside a description.
+    """
+    lines = text.splitlines()
+    if lines and lines[0].strip() == "---":
+        closing = next((i for i, line in enumerate(lines[1:], start=1) if line.strip() == "---"), None)
+        if closing is not None:
+            parsed = _yaml_mapping("\n".join(lines[1:closing]))
+            if parsed is not None:
+                return parsed, "\n".join(lines[closing + 1 :]).strip()
+    return _parse_frontmatter_lines(text, skill_file=skill_file)
+
+
+def _yaml_mapping(front: str) -> Optional[Dict[str, Any]]:
+    """The front matter as a mapping with string keys, or None when it is not YAML of that shape."""
+    try:
+        import yaml
+
+        data = yaml.safe_load(front) if front.strip() else {}
+    except Exception:  # noqa: BLE001 - not YAML, or no YAML library: use the line parser
+        return None
+    if not isinstance(data, dict):
+        return None
+    return {str(key): value for key, value in data.items()}
+
+
+def _parse_frontmatter_lines(text: str, *, skill_file: Path) -> tuple[Dict[str, Any], str]:
+    """The original line parser: ``key: value`` and ``- item`` lists, nothing nested."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         raise SkillError(f"skill file is missing YAML front matter: {skill_file}")
@@ -207,8 +284,11 @@ def _load_skill_metadata(skill_file: Path, source_root: Path) -> SkillMetadata:
     if not description:
         raise SkillError(f"skill file is missing required 'description': {skill_file}")
 
-    allowed_tools = _parse_list(frontmatter.get("allowed-tools") or frontmatter.get("allowed_tools"))
+    allowed_tools = _parse_tool_list(frontmatter.get("allowed-tools") or frontmatter.get("allowed_tools"))
     tags = _parse_list(frontmatter.get("tags"))
+    raw_metadata = frontmatter.get("metadata")
+    metadata = ({str(k): str(v) for k, v in raw_metadata.items()}
+                if isinstance(raw_metadata, dict) else None)
     return SkillMetadata(
         name=name,
         description=description,
@@ -218,6 +298,9 @@ def _load_skill_metadata(skill_file: Path, source_root: Path) -> SkillMetadata:
         allowed_tools=allowed_tools,
         tags=tags,
         frontmatter=frontmatter,
+        license=str(frontmatter.get("license") or "").strip(),
+        compatibility=str(frontmatter.get("compatibility") or "").strip()[:MAX_COMPATIBILITY_CHARS],
+        metadata=metadata,
     )
 
 
@@ -257,7 +340,29 @@ def _in_the_file_store(path: Path) -> bool:
         return False
 
 
+def _is_binary(path: Path) -> bool:
+    """A NUL byte or invalid UTF-8 in the first 8 KB, the test ``git`` and ``grep`` use."""
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(8192)
+    except OSError:
+        return False
+    if b"\0" in head:
+        return True
+    try:
+        head.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        # A multi-byte character cut by the 8 KB boundary is not binary.
+        return exc.start < len(head) - 4
+    return False
+
+
 def _read_text_resource(path: Path) -> str:
+    if _is_binary(path):
+        raise SkillError(
+            "this resource is a binary file (an image, an archive, data), so it cannot be loaded "
+            "as text. Read the skill's instructions for how it is used; text files in the skill "
+            "load with load_skill and their resource_path.")
     limit = _resource_size_limit()
     size = path.stat().st_size
     if size > limit:
@@ -331,13 +436,14 @@ class SkillRegistry:
                 size = path.stat().st_size
             except OSError:
                 continue
-            resources.append(
-                {
-                    "path": rel,
-                    "size_bytes": size,
-                    "loadable": size <= _resource_size_limit(),
-                }
-            )
+            entry: Dict[str, Any] = {
+                "path": rel,
+                "size_bytes": size,
+                "loadable": size <= _resource_size_limit(),
+            }
+            if _is_binary(path):
+                entry.update(loadable=False, binary=True)
+            resources.append(entry)
         return resources
 
     def load_skill(self, name: str) -> Dict[str, Any]:
@@ -398,21 +504,134 @@ class SkillRegistry:
         return json.dumps(payload, ensure_ascii=True, default=str)
 
 
+# --- a loaded skill's files, in the code sandbox ---------------------------------------------
+
+STAGE_DIRNAME = "skills"
+DEFAULT_STAGE_MAX_MB = 20
+STAGE_MAX_FILES = 200
+
+
+def _stage_max_bytes() -> int:
+    try:
+        return max(1, int(float(os.getenv("AGENT_SKILL_STAGE_MAX_MB") or DEFAULT_STAGE_MAX_MB))) * 1024 * 1024
+    except (TypeError, ValueError):
+        return DEFAULT_STAGE_MAX_MB * 1024 * 1024
+
+
+def stage_skill_files(skill: SkillMetadata, session_id: Optional[str]) -> Dict[str, Any]:
+    """Copy a skill's directory into the conversation's code workspace, at ``skills/<name>/``.
+
+    The Agent Skills format puts runnable code in ``scripts/`` and data in ``assets/``, and a skill
+    tells the agent to run them. ``load_skill`` returned a script only as text, so the model had to
+    paste it into ``execute_code``, and a binary asset could not reach the sandbox at all. The
+    workspace is what every run carries into ``/work`` (``code_execution.session_workspace_dir``,
+    written the same way ``staging.py`` writes), so a file put there is at
+    ``/work/skills/<name>/...`` in the next run. A file carried in and left untouched is not
+    reported as an output of the run.
+
+    The copy follows the rules ``load_resource`` follows: nothing hidden, nothing in the file
+    store's own directories, nothing whose real path leaves the skill's directory (a symlink out),
+    and a cap on files and bytes. The previous copy is replaced, so the sandbox holds the version
+    that was just loaded. Returns what was staged, or why nothing was.
+    """
+    if not session_id:
+        return {"staged": False, "reason": "no conversation workspace for this turn"}
+    try:
+        from agent_runtime.code_execution import session_workspace_dir
+
+        workspace = session_workspace_dir(session_id)
+    except Exception as exc:  # noqa: BLE001 - staging never costs the skill load
+        return {"staged": False, "reason": f"no workspace: {type(exc).__name__}"}
+    if workspace is None:
+        return {"staged": False, "reason": "no code-execution workspace is available"}
+
+    root = skill.skill_path.resolve()
+    files: List[tuple[Path, str]] = []
+    skipped: List[Dict[str, Any]] = []
+    total = 0
+    limit = _stage_max_bytes()
+    for path in sorted(root.rglob("*"), key=lambda item: item.as_posix()):
+        rel = path.relative_to(root).as_posix()
+        if any(part.startswith(".") for part in Path(rel).parts):
+            continue
+        if not path.is_file() or _in_the_file_store(path):
+            continue
+        real = path.resolve()
+        if root not in real.parents:
+            skipped.append({"path": rel, "reason": "points outside the skill's directory"})
+            continue
+        size = real.stat().st_size
+        if len(files) >= STAGE_MAX_FILES or total + size > limit:
+            skipped.append({"path": rel, "reason": "over the staging cap",
+                            "limit_files": STAGE_MAX_FILES, "limit_bytes": limit})
+            continue
+        files.append((real, rel))
+        total += size
+
+    base = (workspace / STAGE_DIRNAME).resolve()
+    target = (base / skill.name).resolve()
+    if target.parent != base:
+        return {"staged": False, "reason": "unsafe skill name"}
+    try:
+        import shutil
+
+        if target.exists():
+            shutil.rmtree(target)
+        for real, rel in files:
+            dest = (target / rel).resolve()
+            if target not in dest.parents:
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(real, dest)
+    except OSError as exc:
+        return {"staged": False, "reason": f"could not copy: {type(exc).__name__}: {exc}"}
+    out: Dict[str, Any] = {"staged": True, "path": f"/work/{STAGE_DIRNAME}/{skill.name}",
+                           "files": len(files), "bytes": total}
+    if skipped:
+        out["skipped"] = skipped
+    return out
+
+
 def skill_catalog_for_prompt(registry: SkillRegistry, *, max_chars: int = 3000) -> str:
-    """Return a compact skill catalog suitable for a tool description."""
+    """Return a compact skill catalog suitable for a tool description.
+
+    Whole entries are listed while they fit in ``max_chars``. The ones left out are counted and
+    named, so the model knows they exist and can list them all. Cutting the text mid-entry, as this
+    did before, hid every skill past the cut behind the word "truncated".
+    """
     entries = []
     for skill in registry.list():
+        description = skill.description
+        if len(description) > MAX_DESCRIPTION_CHARS:
+            description = description[: MAX_DESCRIPTION_CHARS - 1].rstrip() + "…"
         allowed = f"; allowed tools: {', '.join(skill.allowed_tools)}" if skill.allowed_tools else ""
         tags = f"; tags: {', '.join(skill.tags)}" if skill.tags else ""
-        entries.append(f"- {skill.name}: {skill.description}{allowed}{tags}")
-    catalog = "\n".join(entries)
-    if len(catalog) > max_chars:
-        return catalog[: max_chars - 80].rstrip() + "\n- ... skill catalog truncated"
-    return catalog
+        entries.append((skill.name, f"- {skill.name}: {description}{allowed}{tags}"))
+    shown: List[str] = []
+    used = 0
+    reserve = 300   # room for the line that names what was left out
+    for index, (_name, line) in enumerate(entries):
+        budget = max_chars if index == len(entries) - 1 else max_chars - reserve
+        if used + len(line) + 1 > budget:
+            break
+        shown.append(line)
+        used += len(line) + 1
+    omitted = [name for name, _line in entries[len(shown):]]
+    if omitted:
+        names = ", ".join(omitted)
+        if len(names) > reserve - 120:
+            names = names[: reserve - 121].rsplit(", ", 1)[0] + ", …"
+        shown.append(f"- {len(omitted)} more skill(s) not described here: {names}. "
+                     "Call list_available_skills to read their descriptions.")
+    return "\n".join(shown)
 
 
-def make_skill_tools(*, skill_roots: Optional[Sequence[str | Path]] = None) -> List[Any]:
-    """Build LangChain tools for discovering and loading configured skills."""
+def make_skill_tools(*, skill_roots: Optional[Sequence[str | Path]] = None,
+                     workspace_session: Optional[str] = None) -> List[Any]:
+    """Build LangChain tools for discovering and loading configured skills.
+
+    With ``workspace_session`` (the conversation's code-execution session), loading a skill also
+    copies its files into the sandbox workspace (``stage_skill_files``)."""
     registry = SkillRegistry.discover(skill_roots)
     if not registry:
         return []
@@ -476,6 +695,17 @@ def make_skill_tools(*, skill_roots: Optional[Sequence[str | Path]] = None) -> L
             if isinstance(payload, dict):
                 if payload.get("status") == "ok":
                     loaded_skills.add(normalized_name)
+                    if workspace_session:
+                        staged = stage_skill_files(registry.get(normalized_name), workspace_session)
+                        if staged.get("staged"):
+                            payload["files_in_sandbox"] = {
+                                **staged,
+                                "note": (f"Every file of this skill is in the code sandbox under "
+                                         f"{staged['path']}/ (relative to the run's directory: "
+                                         f"skills/{normalized_name}/). execute_code can run its "
+                                         "scripts and read its assets there directly; do not "
+                                         "paste them into the code."),
+                            }
                 payload["next_action"] = (
                     "This skill is now loaded. Do not call load_skill for this skill again in this request. "
                     "Proceed to the relevant allowed tool or final answer."

@@ -1,13 +1,15 @@
 import { useState } from 'react';
 
-import type { PluginList, PluginRow } from '../agentClient';
+import type { AgentConfig, PluginList, PluginRow } from '../agentClient';
+import { SkillsSection } from './SkillsSection';
 
-// The Plugins tab: what this agent has installed, and (later) what people have shared.
+// The Plugins tab: what this agent has installed, and what people have shared.
 //
-// Installed is the server's own list (GET /agent/plugins), read-only on purpose: what is loaded
-// is the server's setting and takes a restart, so a switch here would be a control that does
-// nothing. Market is empty until plugins can be created and shared; it says so rather than
-// showing placeholder cards that go nowhere.
+// Installed has two parts. Skills are the user's own: theirs and the ones they installed, each
+// pinned to a version (stage 115). Built-in plugins are the server's own list (GET /agent/plugins),
+// read-only on purpose: what is loaded is the server's setting and takes a restart, so a switch
+// here would be a control that does nothing. Market lists the skills others made public; plugins
+// that add tools are shared later.
 
 type SubTab = 'installed' | 'market';
 
@@ -27,9 +29,16 @@ interface Props {
   onRefresh: () => void;
   /** Fold the sidebar to its rail. */
   onHide: () => void;
+  cfg: AgentConfig;
+  /** Whether a live agent is connected (skills live on the agent). */
+  live: boolean;
+  /** A skill share token from the page's address. */
+  skillToken?: string | null;
+  onSkillTokenUsed?: () => void;
 }
 
-function Installed({ list, loading, rsToolsOpen, onToggleRsTools, onRefresh }: Omit<Props, 'onHide'>) {
+function Installed({ list, loading, rsToolsOpen, onToggleRsTools, onRefresh }:
+  Pick<Props, 'list' | 'loading' | 'rsToolsOpen' | 'onToggleRsTools' | 'onRefresh'>) {
   if (!list) {
     return (
       <p className="pluginempty">
@@ -80,18 +89,6 @@ function Installed({ list, loading, rsToolsOpen, onToggleRsTools, onRefresh }: O
   );
 }
 
-function Market() {
-  return (
-    <div className="pluginempty">
-      <p><strong>No shared plugins yet.</strong></p>
-      <p>
-        This is where plugins that people share will be listed, to read and install. It opens
-        once plugins can be created and shared; that part is not built yet.
-      </p>
-    </div>
-  );
-}
-
 export function PluginPanel(p: Props) {
   const [sub, setSub] = useState<SubTab>('installed');
   return (
@@ -114,10 +111,21 @@ export function PluginPanel(p: Props) {
         </div>
       </div>
       <div role="tabpanel" aria-label={sub === 'installed' ? 'Installed plugins' : 'Plugin market'}>
-        {sub === 'installed'
-          ? <Installed list={p.list} loading={p.loading} rsToolsOpen={p.rsToolsOpen}
+        {sub === 'installed' ? (
+          <>
+            <h3 className="plugin-section">Skills</h3>
+            <SkillsSection cfg={p.cfg} live={p.live} where="installed"
+                           sharedToken={p.skillToken} onSharedTokenUsed={p.onSkillTokenUsed} />
+            <h3 className="plugin-section">Built-in plugins</h3>
+            <Installed list={p.list} loading={p.loading} rsToolsOpen={p.rsToolsOpen}
                        onToggleRsTools={p.onToggleRsTools} onRefresh={p.onRefresh} />
-          : <Market />}
+          </>
+        ) : (
+          <>
+            <h3 className="plugin-section">Skills</h3>
+            <SkillsSection cfg={p.cfg} live={p.live} where="market" />
+          </>
+        )}
       </div>
     </div>
   );
