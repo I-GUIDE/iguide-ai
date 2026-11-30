@@ -274,6 +274,8 @@ export interface PluginRow {
   note: string;
   tools: string[];
   loops: string[];
+  /** A panel the plugin declares for the map UI (panels.ts, stage 118). */
+  panel?: import('./panels').PanelDecl;
 }
 
 export interface PluginList {

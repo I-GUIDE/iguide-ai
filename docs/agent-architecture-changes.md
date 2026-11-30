@@ -114,6 +114,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 115 | [Users keep, install and share skills](#stage-115) | 2026-11-30 | A per-user skill store with content-hash versions, the format's checks, private/link/public visibility, moderator takedown, and installs pinned to a version. Installed skills reach only their user's turns, after the shipped ones. Routes in a blueprint |
 | 116 | [A skill can be fetched from a GitHub repository](#stage-116) | 2026-11-30 | Preview and import a skill from a public repository, pinned to a commit; newer commits are offered, never applied; an unlicensed repository's skill is private only. Measured live against this repository |
 | 117 | [The agent can change the layers already on the map](#stage-117) | 2026-11-30 | Requests carry the map's layers (no geometry); a `map_action` tool shows, hides, removes, renames, reorders and zooms them, sent as a `map_action` event. The map UI's layer changes go through one function. Measured live |
+| 118 | [A plugin declares its panel in its manifest](#stage-118) | 2026-11-30 | `Plugin.panel`, validated at boot: a widget the page ships (rs-embed) or elements the page draws (terrain: fields and prompt buttons). The Plugins tab opens any declared panel; the frontend keeps no plugin ids |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 
@@ -13756,4 +13757,49 @@ are not built: the level is the deployment's. Decryption (step 4: keys, GET-only
 the log) is not built either. gVisor is not used. The agent still mounts the socket unless
 `docker-compose.gateway.yml` is used. The Sources line does not yet read the egress log. Not yet
 run on the VM.
+
+## Stage 118 — A plugin declares its panel in its manifest {#stage-118}
+
+**Why.** Frontend contributions, level 1 ([plugin-system-plan.md](plugin-system-plan.md#level-1-declared-panels)).
+A plugin could not bring any UI. The one plugin panel that existed, rs-embed's operations, was tied
+to its id by a table in `PluginPanel.tsx`.
+
+**Change.**
+- **`Plugin.panel`,** validated with the rest of the manifest (`plugins/manifest.validate_panel`).
+  A bad panel stops the boot with the plugin's id. Two forms:
+  - **A widget the page ships, named by the plugin.** For rs-embed, whose operations, model chips
+    and season logic are too particular to say as data. Its code is unchanged; only the link from
+    plugin to panel moved into the manifest.
+  - **Elements the page draws** with its own controls: text, an input, a choice, and a button whose
+    prompt is a template over the fields. The button puts the prompt in the composer for the user
+    to read and send, so nothing runs that the user did not see. A placeholder that names no
+    declared field is refused at boot.
+- **Slots.** `composer` draws the panel above the message box, where rs-embed's always sat.
+  `sidebar` draws it inside the plugin's row.
+- **`GET /agent/plugins` carries each panel.** The Plugins tab offers "Open its panel" on any row
+  whose panel the page can draw (`panels.drawable`). A widget the page does not ship is not drawn.
+  `PANEL_OF` and its plugin ids are gone from the frontend.
+- **Two panels declared:** rs-embed's widget, and terrain's elements. Terrain's are a place, a
+  choice of hillshade, slope, aspect or elevation, "Put it on the map" and "Flood at 3 m".
+- **The plugin list now resolves gates as a map-UI turn does,** with the map's state present, so
+  `map_control` (stage 117) reads "on, every turn" instead of "off".
+
+**Checked in the browser,** in local mode on Lumen deepseek-v4-flash, with the single loop:
+- the two rows offering a panel were `rs_embed` and `terrain`;
+- rs-embed's opened as before: its two steps, the four operations, and the map opened;
+- opening terrain's closed rs-embed's;
+- terrain's buttons stayed disabled until a place was entered. With "Urbana, Illinois" and Slope,
+  "Put it on the map" staged "Show the slope of the terrain around Urbana, Illinois on the map.";
+- sending it put slope and elevation layers on the map;
+- no page errors.
+
+`rag_pipeline/tests/test_plugin_panels.py` covers each validation rule and the plugin list.
+`npm run check:panels` covers the template helpers.
+
+**Not done.**
+- A button that runs a plugin's tool directly. It needs a route that applies the same owner check,
+  `before_tool` guards and turn log as the agent's own calls.
+- A map-action button.
+- Panels for users' own plugins. They arrive with Phase 2b's sandboxed plugins, and the declaration
+  format is the same.
 

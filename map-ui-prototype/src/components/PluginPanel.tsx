@@ -1,6 +1,8 @@
 import { useState } from 'react';
 
 import type { AgentConfig, PluginList, PluginRow } from '../agentClient';
+import { drawable } from '../panels';
+import { DeclaredPanel } from './DeclaredPanel';
 import { SkillsSection } from './SkillsSection';
 
 // The Plugins tab: what this agent has installed, and what people have shared.
@@ -13,9 +15,8 @@ import { SkillsSection } from './SkillsSection';
 
 type SubTab = 'installed' | 'market';
 
-/** Plugins that bring a panel of their own to the chat. The satellite-embedding operations were
- *  a top-level tab once; rs-embed is a plugin, so its panel opens from its row. */
-const PANEL_OF: Record<string, string> = { rs_embed: 'rs-embed', rs_embed_zonal: 'rs-embed' };
+// A plugin's panel opens from its row. Which plugins have one, and what it is, comes from each
+// manifest (row.panel, stage 118): this file keeps no list of plugin ids.
 
 const STATE_ORDER: PluginRow['state'][] = ['on', 'off', 'disabled'];
 
@@ -23,9 +24,11 @@ interface Props {
   /** The server's list, or null while it loads or when it could not be fetched. */
   list: PluginList | null;
   loading: boolean;
-  /** Whether the rs-embed operations panel is showing above the composer. */
-  rsToolsOpen: boolean;
-  onToggleRsTools: () => void;
+  /** The plugin whose panel is open, if any. */
+  openPanelId: string | null;
+  onTogglePanel: (row: PluginRow) => void;
+  /** A declared panel's button: put its question in the composer. */
+  onPrompt: (text: string) => void;
   onRefresh: () => void;
   /** Fold the sidebar to its rail. */
   onHide: () => void;
@@ -37,8 +40,8 @@ interface Props {
   onSkillTokenUsed?: () => void;
 }
 
-function Installed({ list, loading, rsToolsOpen, onToggleRsTools, onRefresh }:
-  Pick<Props, 'list' | 'loading' | 'rsToolsOpen' | 'onToggleRsTools' | 'onRefresh'>) {
+function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefresh }:
+  Pick<Props, 'list' | 'loading' | 'openPanelId' | 'onTogglePanel' | 'onPrompt' | 'onRefresh'>) {
   if (!list) {
     return (
       <p className="pluginempty">
@@ -74,12 +77,15 @@ function Installed({ list, loading, rsToolsOpen, onToggleRsTools, onRefresh }:
                 {row.state === 'on' ? [row.when, row.note].filter(Boolean).join(' · ') : row.note}
               </div>
             )}
-            {row.state === 'on' && PANEL_OF[row.id] && row.id === 'rs_embed' && (
-              <button type="button" className="demoback plugin-open" aria-pressed={rsToolsOpen}
-                      onClick={onToggleRsTools}
-                      title="Draw a region on the map and run satellite-embedding operations on it">
-                {rsToolsOpen ? 'Hide its tools panel' : 'Open its tools panel'}
+            {row.state === 'on' && drawable(row.panel) && (
+              <button type="button" className="demoback plugin-open" aria-pressed={openPanelId === row.id}
+                      onClick={() => onTogglePanel(row)}
+                      title={`${row.panel!.title}: ${row.panel!.slot === 'composer' ? 'shown above the message box' : 'shown here'}`}>
+                {openPanelId === row.id ? 'Hide its panel' : 'Open its panel'}
               </button>
+            )}
+            {openPanelId === row.id && row.panel?.slot === 'sidebar' && row.panel.elements && (
+              <DeclaredPanel panel={row.panel} onPrompt={onPrompt} />
             )}
           </li>
         ))}
@@ -117,8 +123,8 @@ export function PluginPanel(p: Props) {
             <SkillsSection cfg={p.cfg} live={p.live} where="installed"
                            sharedToken={p.skillToken} onSharedTokenUsed={p.onSkillTokenUsed} />
             <h3 className="plugin-section">Built-in plugins</h3>
-            <Installed list={p.list} loading={p.loading} rsToolsOpen={p.rsToolsOpen}
-                       onToggleRsTools={p.onToggleRsTools} onRefresh={p.onRefresh} />
+            <Installed list={p.list} loading={p.loading} openPanelId={p.openPanelId}
+                       onTogglePanel={p.onTogglePanel} onPrompt={p.onPrompt} onRefresh={p.onRefresh} />
           </>
         ) : (
           <>

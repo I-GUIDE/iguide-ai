@@ -13,6 +13,7 @@
     "check:upload": "esbuild src/upload.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/uploadcheck.mjs && node node_modules/.cache/uploadcheck.mjs",
     "check:hooks": "node scripts/check-hook-deps.mjs",
     "check:layerhost": "esbuild src/layerHost.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/layerscheck.mjs && node node_modules/.cache/layerscheck.mjs",
+    "check:panels": "esbuild src/panels.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/panelscheck.mjs && node node_modules/.cache/panelscheck.mjs",
     "check:skills": "esbuild src/skills.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/skillscheck.mjs && node node_modules/.cache/skillscheck.mjs",
     "check:models": "esbuild src/modelChoice.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/modelcheck.mjs && node node_modules/.cache/modelcheck.mjs",
     "check:sources": "esbuild src/sources.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/sourcescheck.mjs && node node_modules/.cache/sourcescheck.mjs",

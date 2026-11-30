@@ -14,6 +14,7 @@ import { LeftPanel, type SelectedFeature } from './components/LeftPanel';
 import { Splitter } from './components/Splitter';
 import type { LayerArtifact } from './contracts';
 import { type LayerAction, applyLayerAction, describeMapAction, mapStateOf } from './layerHost';
+import type { PanelDecl } from './panels';
 import { parseIntent } from './agentBrain';
 import { searchKb, kbHitsToFeatureCollections, type KbHit } from './mockKb';
 import { queryOverpass } from './overpass';
@@ -148,7 +149,10 @@ export default function App() {
   // agent could not be asked.
   const [plugins, setPlugins] = useState<PluginList | null | undefined>(undefined);
   // The rs-embed plugin's operations panel (it was a tab of its own; see uiVariant.AppTab).
-  const [rsTools, setRsTools] = useState(false);
+  // The plugin whose panel is open (Plugins tab), with the panel its manifest declares (stage 118).
+  // The rs-embed operations are one such panel, a widget this page ships.
+  const [openPanel, setOpenPanel] = useState<{ id: string; panel: PanelDecl } | null>(null);
+  const rsTools = openPanel?.panel.widget === 'rs-embed-operations';
   const [selected, setSelected] = useState<SelectedFeature | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     { role: 'agent', text: GREETING },
@@ -1190,11 +1194,11 @@ export default function App() {
           <aside className={`demoside${demoOpen ? '' : ' closed'}`} aria-label="Plugins">
             <div hidden={!demoOpen}>
               <PluginPanel list={plugins ?? null} loading={plugins === undefined && mode === 'live'}
-                rsToolsOpen={rsTools}
-                onToggleRsTools={() => {
-                  const opening = !rsTools;
-                  setRsTools(opening);
-                  if (!opening) return;
+                openPanelId={openPanel?.id ?? null}
+                onTogglePanel={(row) => {
+                  const opening = openPanel?.id !== row.id && !!row.panel;
+                  setOpenPanel(opening ? { id: row.id, panel: row.panel! } : null);
+                  if (!opening || row.panel?.widget !== 'rs-embed-operations') return;
                   // The operations are ABOUT the map: there is no drawing a region on a map
                   // that is not on screen, so opening the panel opens the map. Closing it does
                   // not close the map again; by then the user may have put something on it.
@@ -1204,6 +1208,7 @@ export default function App() {
                   if (!layers.length && !drawnRegion) fitView(bboxToFC(CHAMPAIGN_URBANA));
                   foldIfNarrow();
                 }}
+                onPrompt={(t) => setDemoSeed((s) => ({ text: t, n: (s?.n ?? 0) + 1, send: false }))}
                 onRefresh={refreshPlugins}
                 onHide={() => setDemoOpen(false)}
                 cfg={cfg} live={mode === 'live'} skillToken={skillToken}
@@ -1279,6 +1284,8 @@ export default function App() {
           mapVisible={mapVisible} onToggleMap={() => setMapVisible((v) => !v)}
           models={models}
           rsTools={tab === 'plugins' && rsTools}
+          declaredPanel={tab === 'plugins' && openPanel?.panel.slot === 'composer' && openPanel.panel.elements
+            ? openPanel.panel : null}
           mode={mode} cfg={cfg} spatial={spatial} showSettings={showSettings && !demoMode && !tokenMode} resolveUrl={resolveUrl}
           onSend={runAgent}
         onStop={stopTurn}

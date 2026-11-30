@@ -402,14 +402,38 @@ def builtin_plugins() -> List[Plugin]:
         # Loud on failure: a NameError from a bad edit once removed all nine remote-sensing
         # tools, and the turn answered "I have no way to embed a region", which from outside
         # looked like the service being down.
+        # Its panel is a widget the map UI ships: the operations, model chips and season logic are
+        # too particular to say as elements. The manifest declares it, so the UI keeps no list of
+        # plugin ids (stage 118).
         Plugin(id="rs_embed", peers=BOTH, order=170, tools=_rs_embed, loud=True,
                factory="make_rs_embed_tools",
                summary="remote-sensing foundation-model embeddings for a map region",
-               summary_order=110),
+               summary_order=110,
+               panel={"title": "Satellite embeddings", "slot": "composer",
+                      "widget": "rs-embed-operations"}),
+        # The first panel declared as elements (stage 118): two fields and buttons that put a
+        # question built from them in the composer, for the user to read and send.
         Plugin(id="terrain", peers=BOTH, order=180, tools=_terrain, factory="make_terrain_tools",
                summary="elevation and terrain: a DEM for a bounding box or shape, slope and "
                        "aspect, zonal statistics over a raster, inundation at a water level",
-               summary_order=40),
+               summary_order=40,
+               panel={"title": "Terrain", "slot": "composer", "elements": [
+                   {"type": "text", "text": "Elevation from USGS 3DEP, for places in the United "
+                                            "States."},
+                   {"type": "input", "id": "place", "label": "Place",
+                    "placeholder": "Urbana, Illinois"},
+                   {"type": "choice", "id": "product", "label": "Show",
+                    "options": [{"value": "hillshade", "label": "Hillshade"},
+                                {"value": "slope", "label": "Slope"},
+                                {"value": "aspect", "label": "Aspect"},
+                                {"value": "elevation", "label": "Elevation"}],
+                    "default": "hillshade"},
+                   {"type": "button", "label": "Put it on the map", "action": "prompt",
+                    "template": "Show the {product} of the terrain around {place} on the map."},
+                   {"type": "button", "label": "Flood at 3 m", "action": "prompt",
+                    "template": "Show which ground around {place} would be under water if the "
+                                "water rose 3 m above its lowest point, on the map."},
+               ]}),
         Plugin(id="rs_embed_zonal", peers=BOTH, order=190, tools=_rs_embed_zonal,
                factory="make_rs_embed_zonal_tools",
                summary="segmenting a region into look-alike zones from those embeddings",

@@ -713,6 +713,11 @@ hide, remove, restyle) live inside `App.tsx`.
 
 ### Level 1: declared panels
 
+**Built so far** ([stage 118](agent-architecture-changes.md#stage-118)): the declaration in the
+manifest (a shipped widget or elements: text, input, choice, prompt button), both slots, rs-embed's
+panel declared as a widget, and terrain's as elements. Not yet: a button that runs a tool directly,
+a map-action button.
+
 - **Where a panel goes:**
   - a section in the Plugins sidebar;
   - above the composer, where the rs-embed panel sits;

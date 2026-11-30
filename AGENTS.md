@@ -415,6 +415,11 @@ a blueprint in `api/skill_routes.py`, not in `api/server.py`. A skill can also c
 (`agent_runtime/skill_sources.py`, stage 116), fetched by the agent process, pinned to a commit, and
 private-only when neither the repository nor the skill names a licence.
 
+**A plugin's panel is declared in its manifest** (`Plugin.panel`, stage 118): a widget the map UI
+ships, named, or elements the UI draws (text, input, choice, a button that stages a prompt). It is
+validated at boot and served in `GET /agent/plugins`. Do not add a plugin id to frontend code to give
+it a panel; declare the panel.
+
 **Asking the user is one mechanism with two entrances** (`agent_runtime/ask_user.py`, stage 108).
 The model may call `ask_user` (off unless `AGENT_ASK_USER=1`), and a plugin's `before_tool` hook
 may answer *ask* for a call, which the host then will not run until the user approves exactly

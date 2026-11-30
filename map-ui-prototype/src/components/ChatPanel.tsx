@@ -7,6 +7,8 @@ import { SUGGESTIONS } from '../agentBrain';
 import type { AppTab } from '../uiVariant';
 import { groupedSources, sourceHref, sourceThumb, type SourceGroup } from '../answerFormat';
 import { hiddenNote } from '../modelChoice';
+import { DeclaredPanel } from './DeclaredPanel';
+import type { PanelDecl } from '../panels';
 
 export interface ChatMessage {
   role: 'user' | 'agent';
@@ -162,6 +164,8 @@ interface Props {
   models: ModelCatalogue | null;
   /** The rs-embed plugin's operations panel is open (Plugins > Installed > rs_embed). */
   rsTools: boolean;
+  /** A panel a plugin declared as elements, shown above the composer (stage 118). */
+  declaredPanel?: PanelDecl | null;
   layers: LayerArtifact[];
   mode: Mode;
   cfg: AgentCfg;
@@ -931,6 +935,10 @@ export function ChatPanel(p: Props) {
           region is not the same as asking for satellite embeddings — you may have drawn it to
           ask any other question about the place — and the panel then sat between the
           conversation and the composer for the rest of the session. */}
+      {p.declaredPanel && (
+        <DeclaredPanel panel={p.declaredPanel} busy={p.busy}
+                       onPrompt={(t) => { setText(t); taRef.current?.focus(); }} />
+      )}
       {p.spatial && p.rsTools && (
         <div className="rspanel demo">
           <ol className="rssteps">

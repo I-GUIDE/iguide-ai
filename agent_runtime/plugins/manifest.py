@@ -42,6 +42,91 @@ def _always(ctx: Any) -> bool:
     return True
 
 
+# --- a declared panel (plugin-system-plan.md, "Frontend contributions", level 1; stage 118) ----
+#
+# A panel is data the map UI draws with its own components, so no plugin code runs in the browser.
+# Two forms:
+#   {"title", "slot", "widget": "<name>"}    a panel the frontend ships, named by the plugin. For
+#                                            a built-in whose controls are bespoke (rs-embed).
+#   {"title", "slot", "elements": [...]}     drawn from elements: text, an input, a choice, and a
+#                                            button that puts a prompt built from them in the
+#                                            composer (or sends it).
+# A frontend that does not know a widget's name shows nothing for it.
+
+PANEL_SLOTS = frozenset({"composer", "sidebar"})
+PANEL_ELEMENTS = frozenset({"text", "input", "choice", "button"})
+PANEL_ACTIONS = frozenset({"prompt"})
+_FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+_PLACEHOLDER_RE = re.compile(r"\{([a-z][a-z0-9_]{0,31})\}")
+_WIDGET_RE = re.compile(r"^[a-z][a-z0-9-]{1,47}$")
+
+
+def _text(value: Any, limit: int) -> bool:
+    return isinstance(value, str) and 0 < len(value.strip()) <= limit
+
+
+def validate_panel(plugin_id: str, panel: Any) -> None:
+    """Raise ``PluginError`` naming the first thing wrong with a declared panel."""
+    def bad(why: str) -> PluginError:
+        return PluginError(f"plugin {plugin_id}: panel: {why}")
+
+    if not isinstance(panel, Mapping):
+        raise bad("must be a mapping")
+    if not _text(panel.get("title"), 60):
+        raise bad("needs a title of at most 60 characters")
+    if panel.get("slot") not in PANEL_SLOTS:
+        raise bad(f"slot must be one of {sorted(PANEL_SLOTS)}")
+    widget, elements = panel.get("widget"), panel.get("elements")
+    if (widget is None) == (elements is None):
+        raise bad("needs exactly one of widget or elements")
+    if widget is not None:
+        if not isinstance(widget, str) or not _WIDGET_RE.match(widget):
+            raise bad("widget must be a lowercase name with hyphens")
+        return
+    if not isinstance(elements, list) or not 0 < len(elements) <= 30:
+        raise bad("elements must be a list of 1 to 30 entries")
+    fields: Dict[str, Any] = {}
+    for i, el in enumerate(elements):
+        where = f"elements[{i}]"
+        if not isinstance(el, Mapping) or el.get("type") not in PANEL_ELEMENTS:
+            raise bad(f"{where}: type must be one of {sorted(PANEL_ELEMENTS)}")
+        kind = el["type"]
+        if kind == "text":
+            if not _text(el.get("text"), 500):
+                raise bad(f"{where}: text needs 1 to 500 characters")
+            continue
+        if kind in ("input", "choice"):
+            fid = el.get("id")
+            if not isinstance(fid, str) or not _FIELD_RE.match(fid) or fid in fields:
+                raise bad(f"{where}: id must be a unique lowercase identifier")
+            if not _text(el.get("label"), 60):
+                raise bad(f"{where}: label needs 1 to 60 characters")
+            if kind == "choice":
+                options = el.get("options")
+                if not isinstance(options, list) or not 0 < len(options) <= 12 or not all(
+                        isinstance(o, Mapping) and _text(o.get("value"), 80) and _text(o.get("label"), 60)
+                        for o in options):
+                    raise bad(f"{where}: options must be 1 to 12 entries of {{value, label}}")
+                values = [o["value"] for o in options]
+                if len(set(values)) != len(values):
+                    raise bad(f"{where}: option values repeat")
+                if el.get("default") is not None and el.get("default") not in values:
+                    raise bad(f"{where}: default is not one of the options")
+            fields[fid] = el
+            continue
+        # a button
+        if not _text(el.get("label"), 40):
+            raise bad(f"{where}: label needs 1 to 40 characters")
+        if el.get("action") not in PANEL_ACTIONS:
+            raise bad(f"{where}: action must be one of {sorted(PANEL_ACTIONS)}")
+        template = el.get("template")
+        if not _text(template, 1000):
+            raise bad(f"{where}: template needs 1 to 1000 characters")
+        unknown = [n for n in _PLACEHOLDER_RE.findall(template) if n not in fields]
+        if unknown:
+            raise bad(f"{where}: template names {unknown}, which no earlier input or choice declares")
+
+
 @dataclass(eq=False)
 class Plugin:
     """One toolset, as the host sees it.
@@ -84,6 +169,8 @@ class Plugin:
     loud: bool = False
     before_tool: Optional[Callable[..., Any]] = None
     turn_end_check: Optional[Callable[..., Any]] = None
+    #: A panel the map UI draws for this plugin (``validate_panel``); None for none.
+    panel: Optional[Mapping[str, Any]] = None
     api_version: int = API_VERSION
 
     def __post_init__(self) -> None:
@@ -106,6 +193,8 @@ class Plugin:
         for name, flags in self.flags.items():
             if not isinstance(flags, ToolFlags):
                 raise PluginError(f"plugin {self.id}: flags[{name!r}] is not a ToolFlags")
+        if self.panel is not None:
+            validate_panel(self.id, self.panel)
         # pluggy finds an implementation by its marker, so the hooks a manifest supplies are
         # marked here and the ones it does not supply are simply absent from the object.
         for hook in ("tools", "before_tool", "turn_end_check"):

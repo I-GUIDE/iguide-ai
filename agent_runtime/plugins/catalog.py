@@ -100,6 +100,18 @@ def _build() -> Dict[str, Any]:
     from agent_runtime import plugins as _plugins
 
     registry = _plugins.registry()
+    # The list describes turns from the map UI, which sends the map's layers with each request,
+    # so map_control (stage 117) is resolved as those turns resolve it, not as "off".
+    from agent_runtime import map_control
+
+    map_token = map_control.set_state([])
+    try:
+        return _build_rows(registry)
+    finally:
+        map_control.reset_state(map_token)
+
+
+def _build_rows(registry: Any) -> Dict[str, Any]:
     open_gate: Dict[str, Set[bool]] = {}          # plugin id -> {has_files...} where it binds
     tools: Dict[str, List[str]] = {}
     for peer in sorted(PEERS):
@@ -128,6 +140,8 @@ def _build() -> Dict[str, Any]:
             "tools": tools.get(plugin_id, []),
             "enabled_by": plugin.enabled_by,
         }
+        if plugin.panel is not None:
+            row["panel"] = dict(plugin.panel)
         gates = open_gate.get(plugin_id, set())
         if plugin_id in registry.left_out:
             row.update(state=DISABLED, when="", note=f"left out by {DISABLED_ENV}")

@@ -776,3 +776,15 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
   opacity: .7; cursor: pointer; }
 .trace-mode:hover, .trace-mode[aria-pressed="true"] { opacity: 1; }
 .trace-mode:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+/* A panel a plugin declares (stage 118): drawn above the composer like the rs-embed panel, or
+   inside its row in the Plugins tab. */
+.declpanel { margin: 0 18px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel); display: grid; gap: 8px; min-width: 0; }
+.pluginpanel .declpanel { margin: 8px 0 0; }
+.declpanel-title { font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); }
+.declpanel-text { margin: 0; font-size: 12.5px; line-height: 1.45; color: #3b4046; }
+.declpanel-field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
+.declpanel-field input[type=text] { width: 100%; box-sizing: border-box; font-size: 13px; padding: 6px 8px; }
+.declpanel-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.declpanel-actions { display: flex; flex-wrap: wrap; gap: 6px; }
