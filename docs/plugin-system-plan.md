@@ -57,6 +57,51 @@ cluster credentials, on a host that runs model-written code and mounts the Docke
 (system-components Part 2). Phase 3 adds a pull-request token. Holding that in the gateway is the
 reason to finish G3 before admin mode.
 
+### Two tracks at once
+
+The gateway and Phase 2 are built at the same time, in two sessions, on two branches (decided
+2026-11-30). These rules keep them from colliding.
+
+**Branches.**
+- Phase 2 is built on `dsh`.
+- The gateway is built on `dsh-gateway`, which starts from `dsh`.
+- `dsh-gateway` takes in `dsh` with `git merge` whenever `dsh` moves, and never rebases or
+  force-pushes.
+- A finished gateway slice comes back into `dsh` with one merge, after the full offline suite
+  passes on the merged tree.
+
+**Who owns which files.**
+
+| Files | Owner | Rule for the other track |
+|---|---|---|
+| `gateway/` (new), `docker-compose.yml`, `deploy/`, nginx configuration | Gateway | Do not edit |
+| `executor_factory.build_llm`, `lumen_failover.py`, `usage_limit.py`, `model_pricing.py` | Gateway (G1) | Do not edit; call them as they are |
+| `code_execution.py`, the fetch checks in `public_data_tools.py` | Gateway (G2) | Do not edit; call `CodeExecutor` as it is |
+| `skills.py`, `agent_runtime/plugins/`, the new store and gallery modules, `map-ui-prototype/` | Phase 2 | Do not edit |
+| `api/server.py` | Shared | Phase 2 adds its routes in a separate module (a Flask blueprint), registered with one line. The gateway does not edit it before G3 |
+| `supervisor/graph.py`, `single_loop.py`, `code_loop.py`, `turn_log.py` | Phase 2 until G3 | The gateway does not edit them before G3 |
+| `docs/plugin-system-plan.md` | Phase 2 | The gateway edits only the status of its own slices |
+| `AGENTS.md` | Shared | Each track edits its own sections; the gateway adds one section of its own |
+| `constraints.txt` | Neither | Never regenerated on a development machine (AGENTS.md); a new image gets its own requirements |
+
+**Interfaces both tracks rely on, kept unchanged:**
+- `CodeExecutor.execute`: its arguments and result. Phase 2's sandboxed plugins call it.
+- `build_llm`: its arguments and the client it returns.
+- `usage_limit`'s public functions: the admin usage routes call them.
+
+Each gateway slice ships behind a flag that is off by default. With the flag off, the agent behaves
+exactly as before, so Phase 2's tests mean the same thing on both branches.
+
+**Records of why.**
+- Gateway entries in `docs/agent-architecture-changes.md` are labelled G1, G2 and G3, with their
+  own anchors.
+- Phase 2 continues the stage numbers from 113.
+- Both append rows to the index, so a merge keeps both rows.
+
+**G3 is planned when it starts.** It moves `api/server.py` and the answer checks, which both tracks
+touch. It begins only after Phase 2a's routes have landed, and the two sessions agree on its edits
+first.
+
 ## What the inspections changed
 
 The first sketch was "a manifest per toolset and a registry". Four findings made it more than that.
