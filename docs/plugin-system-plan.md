@@ -614,6 +614,10 @@ summary has to come back:
 
 ### The mechanism: a built-in plugin
 
+**Built** ([stage 120](agent-architecture-changes.md#stage-120)), with `reader` as the built-in
+definition. Measured live: it works, and a child spends the turn's shared caps, which the parent
+then lacks. Decide a child's share before turning it on by default.
+
 - **A manifest in `agent_runtime/plugins/builtin.py`** provides the tool
   `spawn_subagent(agent, task, files)`. It shows under Plugins > Installed, and
   `AGENT_PLUGINS_DISABLED=subagents` turns it off. It is gated on `AGENT_SUBAGENTS=1`, off by

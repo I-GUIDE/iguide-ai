@@ -261,6 +261,7 @@ def make_loop_fn(*, llm: Optional[Any], input_file_ids: Optional[List[str]] = No
             code_exec=code_exec, include_mcp_tools=include_mcp_tools, mcp_modules=mcp_modules,
             skill_roots=skill_roots, enabled_search_methods=enabled_search_methods,
             unified=True)
+        turn.handles["llm"] = llm   # a subagent runs on the turn's own model (stage 120)
         tools = plugins.registry().resolve_tools(turn, exclude=EXCLUDED_PLUGINS)
         prior = _prior_actions(state)
         # The task as the analyze peer receives it: the request, what earlier turns did (the

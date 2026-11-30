@@ -273,6 +273,18 @@ def _map_control_when(ctx) -> bool:
     return map_control.offered()
 
 
+def _subagents(ctx):
+    from agent_runtime.subagents import make_subagent_tools
+
+    return make_subagent_tools(ctx)
+
+
+def _subagents_on(ctx) -> bool:
+    from agent_runtime import subagents
+
+    return subagents.enabled() and int(getattr(ctx, "depth", 0) or 0) == 0
+
+
 def _ask_user(ctx):
     from agent_runtime.ask_user import make_ask_user_tools
 
@@ -468,6 +480,13 @@ def builtin_plugins() -> List[Plugin]:
                      "analyses",
                enabled_by="turns run as a unified agent or as the single loop; under the "
                           "default peers the search peer holds these tools"),
+        # A child loop for long reading (stage 120). Off unless AGENT_SUBAGENTS is on; never at
+        # depth 1, so a subagent cannot start another. Not idempotent: each call is a new run.
+        Plugin(id="subagents", peers=ANALYZE, order=235, tools=_subagents, when=_subagents_on,
+               flags={"spawn_subagent": ToolFlags(idempotent=False)},
+               about="handing long reading or searching to a subagent with its own context, "
+                     "which reports back",
+               enabled_by="AGENT_SUBAGENTS=1"),
         # Last in both lists, so switching it on moves no other tool. Off unless AGENT_ASK_USER
         # is on: a question costs the user a turn, and a caller with no user behind it can only
         # fail on one. Never answered from the turn's log: asking is its effect.

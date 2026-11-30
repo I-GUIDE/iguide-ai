@@ -4873,6 +4873,7 @@ def default_analyze_fn(*, llm: Optional[Any] = None, include_mcp_tools: bool = T
             code_exec=code_exec, include_mcp_tools=include_mcp_tools, mcp_modules=mcp_modules,
             skill_roots=skill_roots, enabled_search_methods=enabled_search_methods,
             unified=unified_peer_enabled(state))
+        turn.handles["llm"] = llm   # a subagent runs on the turn's own model (stage 120)
         tools = plugins.registry().resolve_tools(turn)
         requests = turn.handles.get("capability_requests") or []
         from agent_runtime.code_execution import is_code_exec_enabled
@@ -5244,6 +5245,7 @@ def default_code_fn(*, llm: Optional[Any] = None, skill_roots: Optional[List[str
             peer="code", thread_id=state.get("thread_id"),
             input_file_ids=list(input_file_ids or []), code_exec=code_exec,
             skill_roots=skill_roots)
+        turn.handles["llm"] = llm   # a subagent runs on the turn's own model (stage 120)
         tools = plugins.registry().resolve_tools(turn)
         requests = turn.handles.get("capability_requests") or []
         from agent_runtime.code_execution import is_code_exec_enabled

@@ -430,8 +430,11 @@ class OwnPeerSession:
     def __init__(self, llm: Any, tools: Sequence[Any], system_prompt: str,
                  thread_key: Optional[str], agent_name: Optional[str] = "code_agent", *,
                  task: Optional[str] = None, map_on_screen: bool = False,
-                 trimmed_schemas: bool = False) -> None:
+                 trimmed_schemas: bool = False, step_limit: Optional[int] = None) -> None:
         self.llm = llm
+        # A tighter cap than AGENT_CODE_MAX_STEPS for this session alone: a subagent's budget
+        # (agent_runtime/subagents.py). None keeps the deployment's.
+        self.step_limit = step_limit
         # create_agent(name=...) puts the agent's name on every reply it stores, and the name is
         # SENT on each later request ("name": "code_agent" on the assistant message). The loop
         # does the same, so both loops send the model byte-identical requests (stage 94; held by
@@ -507,7 +510,7 @@ class OwnPeerSession:
         from agent_runtime.streaming_trace import attach_streaming_callbacks
 
         log, run = turn_log.active(), turn_log.active_run()
-        limit = max_steps()
+        limit = min(max_steps(), self.step_limit) if self.step_limit else max_steps()
         fired: set = set()      # checks that already continued THIS run: each gets one
         for step in range(1, limit + 1):
             turn_control.raise_if_cancelled()
@@ -869,7 +872,8 @@ def open_session(*, llm: Optional[Any], tools: Sequence[Any], system_prompt_over
                  prepare: Optional[Callable[..., List[Any]]] = None,
                  task: Optional[str] = None, map_on_screen: bool = False,
                  agent_name: Optional[str] = "code_agent",
-                 trimmed_schemas: bool = False) -> OwnPeerSession:
+                 trimmed_schemas: bool = False,
+                 step_limit: Optional[int] = None) -> OwnPeerSession:
     """A session over the same prepared tools and prompt ``build_agent_executor`` would bind."""
     from agent_runtime.executor_factory import (
         build_default_llm, peer_system_prompt, prepare_peer_tools,
@@ -882,7 +886,7 @@ def open_session(*, llm: Optional[Any], tools: Sequence[Any], system_prompt_over
     return OwnPeerSession(llm or build_default_llm(), prepared,
                           peer_system_prompt(system_prompt_override), thread_key,
                           agent_name=agent_name, task=task, map_on_screen=map_on_screen,
-                          trimmed_schemas=trimmed_schemas)
+                          trimmed_schemas=trimmed_schemas, step_limit=step_limit)
 
 
 __all__ = ["CHECKS_ENV", "CHECK_CODE_NOT_RUN", "CHECK_DEAD_END", "CHECK_MAP_CLAIM",

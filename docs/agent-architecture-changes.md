@@ -116,6 +116,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 117 | [The agent can change the layers already on the map](#stage-117) | 2026-11-30 | Requests carry the map's layers (no geometry); a `map_action` tool shows, hides, removes, renames, reorders and zooms them, sent as a `map_action` event. The map UI's layer changes go through one function. Measured live |
 | 118 | [A plugin declares its panel in its manifest](#stage-118) | 2026-11-30 | `Plugin.panel`, validated at boot: a widget the page ships (rs-embed) or elements the page draws (terrain: fields and prompt buttons). The Plugins tab opens any declared panel; the frontend keeps no plugin ids |
 | 119 | [Rules written as data, applied by the host](#stage-119) | 2026-11-30 | Tool rules (ask/deny on matching arguments) and answer rules (must mention), from `AGENT_RULES_FILE` and each user's own list; a rule never allows. A Rules section in the Plugins tab. First live approval from a plugin |
+| 120 | [The loop can hand reading to a subagent](#stage-120) | 2026-11-30 | `spawn_subagent` (off by default): a child loop with its own context, the parent's tools filtered, its guards and log, no recursion, a step cap. Live: works, but the child spent the turn's shared web budget |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 
@@ -13860,4 +13861,55 @@ and the plugin's verdicts.
 
 **Not done.** A rule shared through the gallery. Answer rules speak only where the loop writes the
 answer (the single loop and the own code loop), as `turn_end_check` does.
+
+## Stage 120 — The loop can hand reading to a subagent {#stage-120}
+
+**Why.** [plugin-system-plan.md, "Subagents"](plugin-system-plan.md#subagents): create mode will
+read repositories and papers, thousands of lines from which only a method summary matters, and
+that reading should not fill the main context. Phase 2b's first item.
+
+**Change.**
+- **`agent_runtime/subagents.py`.** A subagent is the loop engine (`code_loop.OwnPeerSession`)
+  run again, with its own context, the turn's own model (`TurnContext.handles["llm"]`, set where
+  the analyze peer and the single loop build their tools), a narrower tool list and a step cap. It
+  returns a report the parent reads as a tool result.
+  - **One definition is built in:** `reader`, for the knowledge base, web search and fetch, the
+    conversation's files and skills. Definitions are data: a description the parent reads,
+    instructions, and tools.
+- **The limits are the host's:**
+  - **No recursion.** `TurnContext.depth` is 1 for a child, and the `subagents` plugin's gate
+    closes there.
+  - **No tool the parent lacks.** The child's tools are the parent's, resolved again by the
+    registry, filtered to the definition.
+  - **Some tools never reach a child,** whatever its definition says: `ask_user`, `map_action`,
+    the layer tools, `request_capability` and `spawn_subagent`.
+  - **The parent's guards apply.** Every call takes `run_tool_with_memo`, so `before_tool` rules,
+    the repeat memo and the turn's log all see it, and the child's calls are in the ledger.
+  - **Budgets.** `AGENT_SUBAGENT_MAX_STEPS` (12) per child, through a new optional `step_limit` on
+    `OwnPeerSession`, and `AGENT_SUBAGENTS_PER_TURN` (3).
+  - **A child's failure is a result,** not the end of the turn.
+- **The `subagents` plugin** binds `spawn_subagent` to the analyze loop only when
+  `AGENT_SUBAGENTS=1`. It is off by default, not idempotent, and names no factory.
+
+**Measured live,** in local mode on Lumen deepseek-v4-flash, with the single loop and
+`AGENT_SUBAGENTS=1`. The request was "Hand the reading to a subagent: find out from the web what the
+US Census TIGERweb REST service provides…".
+- The parent called `spawn_subagent`. The child made 3 `web_search` and 3 `web_fetch` calls. The
+  turn's ledger recorded 11 rows (`spawn_subagent`, `web_search`, `web_fetch`), and the turn took
+  65 s.
+- **The child spent the turn's whole web budget.** The search and fetch caps are per turn, and a
+  child's calls count against them, as the limits intend. The parent's own follow-up searches were
+  then refused.
+- The fetches failed on TLS to `tigerweb.geo.census.gov`, a property of this environment's network
+  proxy, not of the code.
+- The answer said both plainly and asserted nothing it had not verified.
+- **So the mechanism works, and this measurement shows no benefit.** Before the default changes:
+  either give a child its own share of the per-turn caps, or let the parent reserve some. Then
+  measure on tasks where the reading succeeds.
+
+`rag_pipeline/tests/test_subagents.py` (5 tests) covers the gate and its closing at depth 1, the
+filtered tools, a scripted child run whose call lands in the turn's log, the cap, an unknown
+definition, and a failure returned as a result.
+
+**Not done.** Users' own definitions (plan: they follow skills), and create mode, the first user.
 

@@ -425,6 +425,12 @@ refuse a tool call whose arguments match, or check that the answer mentions some
 from `AGENT_RULES_FILE` (validated at boot; a bad file stops it) and each signed-in user's own list
 (`/agent/rules`). A rule never allows, so no source can loosen another.
 
+**A subagent is the loop engine run again** (`agent_runtime/subagents.py`, stage 120, off unless
+`AGENT_SUBAGENTS=1`): the parent's tools filtered to its definition, never `ask_user`, map tools or
+`spawn_subagent`, at `TurnContext.depth=1`, on the turn's own model, through the same
+`run_tool_with_memo` path. Its calls count against the turn's caps, so it can spend the parent's
+web budget.
+
 **Asking the user is one mechanism with two entrances** (`agent_runtime/ask_user.py`, stage 108).
 The model may call `ask_user` (off unless `AGENT_ASK_USER=1`), and a plugin's `before_tool` hook
 may answer *ask* for a call, which the host then will not run until the user approves exactly

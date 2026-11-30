@@ -27,6 +27,9 @@ class TurnContext:
     enabled_search_methods: Optional[List[str]] = None
     #: Search and analyze run as one agent (``unified_peer_enabled``).
     unified: bool = False
+    #: 0 for the turn's own loop, 1 for a subagent it started (agent_runtime/subagents.py). The
+    #: subagents plugin's gate closes at 1, so a subagent cannot start another.
+    depth: int = 0
     handles: Dict[str, Any] = field(default_factory=dict)
 
     @property
