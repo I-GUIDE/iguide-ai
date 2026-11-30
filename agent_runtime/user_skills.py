@@ -301,12 +301,25 @@ def _known_tool_names() -> set:
     """Every tool this deployment can bind, from the plugin list (``plugins.catalog``, cached for
     a minute). Empty when it cannot be read, which turns the warning off rather than making it
     wrong."""
+    names: set = set()
     try:
         from agent_runtime.plugins import catalog
 
-        return {name for row in catalog.describe()["plugins"] for name in row.get("tools") or []}
+        names = {name for row in catalog.describe()["plugins"] for name in row.get("tools") or []}
     except Exception:  # noqa: BLE001
         return set()
+    # The retrieval tools (keyword_search, semantic_search, …) belong to the search peer, and
+    # reach the plugin list only when unified retrieval is the default. A skill naming them is
+    # naming tools the agent has, so they are counted whatever the default is.
+    try:
+        from langchain_core.tools import BaseTool  # noqa: F401
+        from agent_runtime.langchain_granular_tools import make_langchain_granular_tools
+
+        names.update(str(getattr(t, "name", "")) for t in
+                     make_langchain_granular_tools(include_file_tools=False, session_id="skill-check"))
+    except Exception:  # noqa: BLE001
+        pass
+    return {n for n in names if n}
 
 
 def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
@@ -713,9 +726,24 @@ def uninstall(user: Any, skill_id: str) -> None:
         _prune_versions(record)
 
 
+def _unlicensed_repo_copy(record: Mapping[str, Any]) -> bool:
+    """A skill fetched from a repository with no licence, which says nothing about a licence of its
+    own. It may be kept and used privately, but not shared: the plan takes only openly licensed
+    text, and a public repository is not the same as a licence to republish it."""
+    source = record.get("source") or {}
+    return (source.get("kind") == "github" and not source.get("license")
+            and not record.get("license"))
+
+
+UNLICENSED = ("this skill came from a repository with no licence, and its SKILL.md names none, so "
+              "it can be kept and used privately but not shared or listed")
+
+
 def share(user: Any, skill_id: str, *, rotate: bool = False) -> str:
     with _locked():
         record = _owned(skill_id, user)
+        if _unlicensed_repo_copy(record):
+            raise Invalid(UNLICENSED)
         if rotate or not record.get("share_token"):
             record["share_token"] = secrets.token_urlsafe(18)
             _write_json(_def_path(skill_id), record)
@@ -752,6 +780,8 @@ def set_public(user: Any, skill_id: str, public: bool) -> Dict[str, Any]:
         if public:
             if record.get("taken_down"):
                 raise Invalid("a moderator took this skill down; it cannot be listed")
+            if _unlicensed_repo_copy(record):
+                raise Invalid(UNLICENSED)
             base = _version_dir(skill_id, record["version"]) / record["name"]
             files = {p.relative_to(base).as_posix(): p.read_bytes()
                      for p in sorted(base.rglob("*")) if p.is_file()}
@@ -774,6 +804,62 @@ def set_taken_down(user: Any, skill_id: str, taken_down: bool) -> Dict[str, Any]
             record["public"] = False
         _write_json(_def_path(skill_id), record)
     return record
+
+
+# --- a GitHub repository as the source (stage 116) ------------------------------------------
+
+def create_from_github(user: Any, url: str, *, path: str = "", ref: str = "") -> Dict[str, Any]:
+    """Fetch one skill from a repository at the commit its ref names now, and store it pinned to
+    that commit. The repository link is provenance, not authorship: the owner is the user who
+    fetched it."""
+    from agent_runtime import skill_sources
+
+    _require_user(user)
+    fetched = skill_sources.fetch_skill(skill_sources.parse_repo(url, path=path, ref=ref))
+    return create(user, fetched.files, source=fetched.source())
+
+
+def _github_source(record: Mapping[str, Any]) -> Dict[str, Any]:
+    source = dict(record.get("source") or {})
+    if source.get("kind") != "github":
+        raise Invalid("this skill was not fetched from a repository")
+    return source
+
+
+def github_check(user: Any, skill_id: str) -> Dict[str, Any]:
+    """Whether the repository has a newer version of the skill. Nothing changes: a newer commit
+    is offered, never applied, and a skill fetched at a fixed commit has no newer one."""
+    from agent_runtime import skill_sources
+
+    record = _owned(skill_id, user)
+    source = _github_source(record)
+    repo = skill_sources.parse_repo(source["repo"], path=source.get("path") or "",
+                                    ref=source.get("ref") or "")
+    current = str(source.get("commit") or "")
+    if repo.ref and re.fullmatch(r"[0-9a-f]{40}", repo.ref):
+        return {"current": current, "latest": current, "changed": False,
+                "note": "fetched at a fixed commit, so there is nothing newer to offer"}
+    latest = skill_sources.resolve_commit(repo)
+    if latest == current:
+        return {"current": current, "latest": latest, "changed": False}
+    fetched = skill_sources.fetch_skill(repo)
+    version = content_version(fetched.files)
+    return {"current": current, "latest": fetched.commit, "version": version,
+            "changed": version != record.get("version"),
+            "url": fetched.repo.web_url(fetched.commit)}
+
+
+def github_update(user: Any, skill_id: str) -> Dict[str, Any]:
+    """Take the repository's current version as a new version of the skill. Installers keep the
+    version they installed until they install again, as with any edit."""
+    from agent_runtime import skill_sources
+
+    record = _owned(skill_id, user)
+    source = _github_source(record)
+    repo = skill_sources.parse_repo(source["repo"], path=source.get("path") or "",
+                                    ref=source.get("ref") or "")
+    fetched = skill_sources.fetch_skill(repo)
+    return update(user, skill_id, fetched.files, source=fetched.source())
 
 
 # --- what a turn loads ----------------------------------------------------------------------
@@ -802,6 +888,7 @@ def installed_roots(user: Any) -> List[Path]:
 
 
 __all__ = [
+    "create_from_github", "github_check", "github_update",
     "Conflict", "Invalid", "LimitReached", "NotFound", "SignInRequired", "SkillStoreError",
     "check", "content_version", "create", "delete", "export_zip", "file_bytes", "files_from_skill_md",
     "files_from_zip", "get", "install", "installed_roots", "is_moderator", "limits", "list_for",

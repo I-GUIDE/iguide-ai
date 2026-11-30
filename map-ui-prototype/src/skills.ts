@@ -34,7 +34,30 @@ export interface SkillView {
   takenDown?: boolean;
   /** The SKILL.md text, on a single skill's view. */
   skillMd?: string;
+  /** Where it came from: an upload, or a GitHub repository at a commit (stage 116). */
+  source?: SkillSource;
 }
+
+export interface SkillSource {
+  kind: 'upload' | 'github';
+  repo?: string;
+  path?: string;
+  ref?: string;
+  commit?: string;
+  license?: string;
+  url?: string;
+}
+
+export interface GithubPreview {
+  repo: string;
+  ref: string;
+  path: string;
+  commit: string;
+  license: string;
+  skills: { path: string; name: string; description: string; ok: boolean; issues: SkillIssue[]; url: string }[];
+}
+
+export interface GithubCheck { current: string; latest: string; changed: boolean; version?: string; note?: string; url?: string }
 
 export interface SkillListing {
   mine: SkillView[];
@@ -88,6 +111,24 @@ export async function createSkill(cfg: AgentConfig, source: File | string): Prom
   const fd = new FormData();
   fd.append('file', source, source.name);
   return call(cfg, '/agent/skills', { method: 'POST', body: fd });
+}
+
+/** What a fetch from a GitHub repository would bring; stores nothing. */
+export async function previewGithub(cfg: AgentConfig, url: string, ref = '', path = ''): Promise<GithubPreview> {
+  return call(cfg, '/agent/skills/github/preview', { method: 'POST', body: JSON.stringify({ url, ref, path }) }, true);
+}
+
+/** Fetch one skill from a repository, pinned to the commit its ref names now. */
+export async function importGithub(cfg: AgentConfig, url: string, path: string, ref = ''): Promise<SkillView> {
+  return call(cfg, '/agent/skills/github', { method: 'POST', body: JSON.stringify({ url, path, ref }) }, true);
+}
+
+export async function checkGithub(cfg: AgentConfig, id: string): Promise<GithubCheck> {
+  return call(cfg, `/agent/skills/${enc(id)}/github/check`, { method: 'POST' });
+}
+
+export async function updateFromGithub(cfg: AgentConfig, id: string): Promise<SkillView> {
+  return call(cfg, `/agent/skills/${enc(id)}/github/update`, { method: 'POST' });
 }
 
 export async function deleteSkill(cfg: AgentConfig, id: string): Promise<void> {

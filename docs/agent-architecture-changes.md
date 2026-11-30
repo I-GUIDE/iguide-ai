@@ -112,6 +112,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 113 | [Skills in the Agent Skills format load as written](#stage-113) | 2026-11-30 | Front matter is read as YAML, with the old parser as fallback; `allowed-tools` splits on spaces; `metadata`, `license` and `compatibility` are kept; binary files are marked; the catalog names the skills it cannot fit. Five spec-shaped skills that failed now load |
 | 114 | [A loaded skill's files are in the code sandbox](#stage-114) | 2026-11-30 | `load_skill` copies the skill's directory into the conversation's workspace at `skills/<name>/`, so its scripts run as files and its binary assets are readable. Measured in the real sandbox |
 | 115 | [Users keep, install and share skills](#stage-115) | 2026-11-30 | A per-user skill store with content-hash versions, the format's checks, private/link/public visibility, moderator takedown, and installs pinned to a version. Installed skills reach only their user's turns, after the shipped ones. Routes in a blueprint |
+| 116 | [A skill can be fetched from a GitHub repository](#stage-116) | 2026-11-30 | Preview and import a skill from a public repository, pinned to a commit; newer commits are offered, never applied; an unlicensed repository's skill is private only. Measured live against this repository |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 
@@ -13429,6 +13430,74 @@ store in a scratch directory (there was no `.env`, so nothing shared was reachab
 **Not done.** Fetching a skill from a GitHub directory is the next source. Reports and moderation
 queues are not built. A takedown is a moderator's direct action, with no UI yet.
 
+## Stage 116 — A skill can be fetched from a GitHub repository {#stage-116}
+
+**Why.** The plan makes a GitHub repository a second way to edit and version what users share
+([plugin-system-plan.md](plugin-system-plan.md#the-plugin-gallery), decided 2026-11-30). Most
+published skills live in repositories, and a skill a user keeps in their own repository should be
+edited there with ordinary tools.
+
+**Change.**
+- **`agent_runtime/skill_sources.py`.** It reads the address forms a user pastes: `owner/repo`,
+  the repository's address, a `tree/<ref>/<dir>` link, or a `blob/…/SKILL.md` link. It refuses
+  anything that is not `https://github.com`, including look-alike hosts.
+  - **Resolving.** It resolves the ref to one commit with `GET /repos/<o>/<r>/commits/<ref>`, and
+    downloads that commit's tarball. Every redirect is checked against GitHub's hosts.
+  - **Caps.** The archive is capped at `AGENT_SKILLS_GITHUB_MAX_MB` (50 MB) while it downloads.
+    Only files under the chosen directory are read, and the bytes read are capped at four times
+    that, because a gzip archive inflates.
+  - **What is read.** Only regular files: links, devices and escaping paths are skipped. The
+    directory the user names may itself be hidden (`.agents/skills`), and the hidden-path rule
+    applies inside it.
+  - **Several skills.** A directory holding several skills is refused with their paths, so the
+    user picks one.
+  - **One download.** A preview and the import after it download once (a ten-minute cache by
+    commit).
+  - **Limits and credentials.** A rate-limit refusal says when it resets. `AGENT_GITHUB_TOKEN`, an
+    operator's setting, is sent to `api.github.com` only. Private repositories answer "not found
+    or private".
+- **`user_skills.create_from_github`** stores the skill with its source: repository, directory,
+  ref, the commit and the repository's licence. The owner is the user who fetched it; the link is
+  provenance, not authorship.
+  - **`github_check`** reports a newer commit and whether the skill's files changed, and changes
+    nothing. A skill fetched at a fixed commit has nothing newer.
+  - **`github_update`** takes the newer commit as a new version. Installers keep theirs, as with
+    any edit.
+- **The licence rule.** A skill from a repository with no licence, whose `SKILL.md` names none,
+  can be kept and used privately but not shared by link or listed. A public repository is not a
+  licence to republish it.
+- **Routes:** `POST /agent/skills/github/preview`, `POST /agent/skills/github`,
+  `POST /agent/skills/<id>/github/check` and `…/github/update`.
+- **The map UI.** "Add a skill" has a From GitHub tab: an address, an optional ref, Find skills,
+  then Add this skill on any that pass the checks. A fetched skill's row links to its source at its
+  commit, with its licence, and its owner has Check for updates.
+- **Export already covers "submit".** A skill downloads as a zip of its folder, the layout a
+  repository holds, so a skill made here can be committed and fetched back.
+
+**Measured live,** against this repository on GitHub. This session's network allows GitHub only
+for repositories attached to it, so a public skills repository could not be reached from here.
+- `dsh` resolved to `6fb7c7d`, its head. The first preview took 12.0 s (the whole repository's
+  archive) and the next 1.0 s, from the cache.
+- `skills/` listed its two skills, both refused for taking a shipped skill's name. That is the
+  rule working.
+- `.agents/skills` found nothing until the hidden-path fix above, then found its one skill.
+- `example-skill` was falsely warned that `keyword_search` and `semantic_search` are not tools
+  here. They are the search peer's, which reach the plugin list only when unified retrieval is
+  the default. The check now counts the retrieval tools too.
+- An unknown branch answered "GitHub does not know that branch, tag or commit".
+- With the shipped-name rule off, in that script only: the import stored the skill pinned to the
+  commit, the check reported it up to date, and sharing was refused because the repository has no
+  licence.
+- The same in the browser, in token mode with shipped skills off: Find skills, Add this skill,
+  Check for updates, and Copy link refused. No page errors.
+
+`rag_pipeline/tests/test_skill_github.py` (28 tests) covers all of the above against a fake GitHub
+at `_http_get`, the one function that touches the network. It includes a redirect off GitHub's
+hosts, an archive over the cap, a symlink and a `..` member in the archive, and the token sent to
+the API host only.
+
+**Not done.** Pushing a skill to a user's repository needs that user to authorise a GitHub App;
+the plan leaves it for later, as it does private repositories.
 ## Stage G1 — The model proxy: every model call metered, deadlined and recorded outside the agent {#stage-g1}
 
 Gateway slice G1 (docs/plugin-system-plan.md, "Order of work"), built on `dsh-gateway` beside
