@@ -722,6 +722,13 @@ suppress the reinstall for the life of the conversation. Both evictions rename t
 aside before deleting it, because another run of the same conversation may have it mounted into
 a live container — the analysis peer and the code peer share the `::codeexec` session.
 
+**A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
+`skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at
+`/work/skills/<name>/` (`skills.stage_skill_files`, stage 114). It writes through
+`session_workspace_dir`, as `staging.py` does, because a run's own staging takes plain filenames
+only. Files carried in and left untouched are not outputs, so the skill is not offered back as a
+download.
+
 **A fix should be a patch, not a re-emitted program.** `write_workspace_file` /
 `read_workspace_file` / `edit_workspace_file` act on the conversation's working directory
 host-side, and `execute_code(entrypoint="main.py")` runs a file already in it — so changing

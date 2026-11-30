@@ -109,6 +109,8 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 110 | [The plugin list can be read: `GET /agent/plugins` and the settings panel](#stage-110) | 2026-11-30 | A read-only list of every plugin, loaded or not: what it is, on / off / disabled, on which turns it binds, why it is off, and its tools. State is found by asking the registry what it would bind with and without a file. The map UI's settings panel draws it, folded. Nothing can be switched from it |
 | 111 | [The map UI's tabs are Chat, Plugins and Workflows](#stage-111) | 2026-11-30 | Chat, rs-embed, Spatial Analysis became Chat, Plugins, Workflows. Plugins has Installed (the stage 110 list, moved out of the settings panel) and Market (an honest empty state). The rs-embed operations panel now opens from the `rs_embed` plugin's row |
 | 112 | [On a chat-only turn the single loop is told there is no map](#stage-112) | 2026-11-30 | First run on the prototype server: three browser tests passed. A chat-only call through the single loop withheld the map tools and still said "shown on the map", because the loop's persona lacked the note the peers' answer writer gets. It has it now |
+| 113 | [Skills in the Agent Skills format load as written](#stage-113) | 2026-11-30 | Front matter is read as YAML, with the old parser as fallback; `allowed-tools` splits on spaces; `metadata`, `license` and `compatibility` are kept; binary files are marked; the catalog names the skills it cannot fit. Five spec-shaped skills that failed now load |
+| 114 | [A loaded skill's files are in the code sandbox](#stage-114) | 2026-11-30 | `load_skill` copies the skill's directory into the conversation's workspace at `skills/<name>/`, so its scripts run as files and its binary assets are readable. Measured in the real sandbox |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -13263,4 +13265,80 @@ chat-only. `test_a_chat_only_turn_tells_the_loop_there_is_no_map` holds it.
 
 **Not done.** Not yet re-run on the server. The correction still depends on answer validation
 being on, for both loops; that is a deployment setting and was left alone.
+
+## Stage 113 — Skills in the Agent Skills format load as written {#stage-113}
+
+**Why.** Phase 2 of [plugin-system-plan.md](plugin-system-plan.md#skills) lets users bring, make and
+share skills. The shared format is the Agent Skills specification (agentskills.io, read
+2026-11-30): YAML front matter with `name` and `description` required, and `license`,
+`compatibility`, `metadata` (a map of strings) and `allowed-tools` (space-separated) optional.
+Five skills in those shapes were run through `agent_runtime/skills.py` on 2026-11-30:
+
+| Shape | Before |
+|---|---|
+| A one-line `description` | Loaded |
+| `description: >` with the text below (a folded block) | The skill was **rejected**: "invalid front matter line" |
+| `metadata:` with `author` and `version` under it | `author` and `version` became **top-level keys**, `metadata` was empty |
+| `allowed-tools: Bash(python:*) Read Write` | **One item**: the parser split on commas only |
+| A binary file in `assets/` | Listed as loadable, then failed with a UTF-8 decode error |
+
+The catalog in `load_skill`'s description was also cut at 3,000 characters in the middle of an
+entry, and every skill past the cut was hidden behind the words "skill catalog truncated".
+
+**Change** (`agent_runtime/skills.py`).
+- **Front matter is read as YAML** (`yaml.safe_load`; PyYAML is already in `constraints.txt`). A
+  front matter that is not valid YAML falls back to the original line parser, because earlier
+  skills put an unquoted `: ` in a description, which YAML refuses.
+- **`allowed-tools` splits on spaces and commas, but not inside parentheses,** so
+  `Bash(git add:*)` stays one pattern. It is still never a grant: the plan decides what a turn
+  binds.
+- **`license`, `compatibility` and `metadata` are kept** on the skill, and shown in its catalog
+  entry when set. Metadata values are strings, as the format says, whatever YAML typed them as.
+- **A binary file is listed with `loadable: false, binary: true`** and refused with a reason, not
+  a decode error.
+- **The catalog lists whole entries** while they fit and names the skills it had no room for,
+  telling the model to call `list_available_skills`. A description over the format's 1,024
+  characters is cut in the catalog, not in the skill.
+
+**Measured after.** The same five skills: all load, with the folded description as one line, the
+metadata as a map, three tools, and the binary file marked. The repository's three skills load
+unchanged. `rag_pipeline/tests/test_skill_format.py` holds each case.
+
+**Not done here.** A skill's scripts reached the sandbox only as text the model pasted;
+[stage 114](#stage-114) stages them.
+
+## Stage 114 — A loaded skill's files are in the code sandbox {#stage-114}
+
+**Why.** The Agent Skills format puts runnable code in `scripts/` and data in `assets/`, and a skill
+tells the agent to run them. `load_skill` returned a script only as text, so the model had to paste
+it into `execute_code`, and a binary asset could not reach the sandbox at all
+([stage 113](#stage-113) made it refuse to load one as text).
+
+**Change.**
+- **`skills.stage_skill_files`** copies the loaded skill's directory into the conversation's code
+  workspace at `skills/<name>/`.
+  - The workspace is `code_execution.session_workspace_dir`, which every run carries into `/work`.
+    `staging.py` writes there the same way.
+  - The run's own staging (`_stage_inputs`) takes plain filenames only, and `code_execution.py`
+    belongs to the gateway track for now ([plugin-system-plan.md](plugin-system-plan.md#two-tracks-at-once)),
+    so this uses the public writer and leaves that file alone.
+  - It copies under `load_resource`'s rules: nothing hidden, nothing in the file store's
+    directories, nothing whose real path leaves the skill's directory. It is capped at 200 files
+    and `AGENT_SKILL_STAGE_MAX_MB` (20 MB).
+  - A reload replaces the previous copy.
+- **`load_skill`'s result says where the files are** (`files_in_sandbox`, with the path relative to
+  the run's directory) and tells the model to run them there, not paste them.
+- **The `skills` plugin passes the workspace of role `codeexec`,** the one `execute_code` uses, and
+  passes none while code execution is off.
+
+**Measured.** A real `DockerCodeExecutor` run in the `iguide-codeexec` image, on a skill with a
+folded description, a script and a 3-byte binary asset:
+- `load_skill` staged 3 files at `/work/skills/flood-depth`;
+- the run executed `skills/flood-depth/scripts/depth.py`, which read the asset and printed
+  `depth 6`, exit 0;
+- the run's outputs were `result.txt` (written by the script) and `executed_code.py`. The skill's
+  files, carried in and untouched, were not reported as outputs.
+
+`rag_pipeline/tests/test_skill_format.py` holds the copy rules, the cap, the reload, the result's
+note and the plugin's choice of workspace.
 

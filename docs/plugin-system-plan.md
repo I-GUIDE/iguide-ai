@@ -509,7 +509,8 @@ Four more gaps, found by reading the code:
 - **Skills are global.** Every root is a server directory shared by every user. A request's
   `skill_roots` is honoured only in dev and local mode (stage 106).
 
-The first four gaps are a small fix, and the first step of this section:
+The first four gaps are a small fix, and the first step of this section. **Done**
+([stages 113](agent-architecture-changes.md#stage-113) and [114](agent-architecture-changes.md#stage-114)):
 - parse frontmatter with `yaml.safe_load` (`PyYAML` is already pinned in `constraints.txt`);
 - split `allowed-tools` on spaces, and keep accepting commas;
 - keep `metadata` as a map;

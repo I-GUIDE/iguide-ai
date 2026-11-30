@@ -55,7 +55,11 @@ def _code_exec_on(ctx) -> bool:
 def _skills(ctx):
     from agent_runtime.skills import make_skill_tools
 
-    return make_skill_tools(skill_roots=ctx.skill_roots)
+    # The same workspace execute_code runs in (role "codeexec"), so a loaded skill's scripts are
+    # in /work for the next run. Only while code execution is on: with it off there is no run to
+    # carry them into.
+    session = ctx.child_thread("codeexec") if (ctx.thread_id and _code_exec_on(ctx)) else None
+    return make_skill_tools(skill_roots=ctx.skill_roots, workspace_session=session)
 
 
 def _request_capability(ctx):
