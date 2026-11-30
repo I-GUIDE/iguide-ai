@@ -13143,7 +13143,8 @@ alone, so its time does not compare with the other two.
   no retrieval-only turn ran live. The writer rule for them is covered by unit tests only. The
   peers' search node also runs a keyword and semantic sweep before its agent; the single loop,
   like the unified peer, does not.
-- **A chat-only client** (the platform's server-to-server caller).
+- **A chat-only client** (the platform's server-to-server caller). Not a condition for the
+  default any more: the maintainer said on 2026-11-30 that this interface is to be retired.
 - **Any model but deepseek-v4-flash.** The deployed default is gpt-4o.
 - **The re-grounding pass costs the single loop more.** It fired 4 times in 18 runs against the
   peers' 1, and on the designed conversation's second and third turns, where it re-ran the whole

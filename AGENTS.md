@@ -513,8 +513,9 @@ format is a contract with the platform's frontend. Measured beside the peers on 
 × 3: 18/18 against 17/18, 22% less time, 25% fewer model calls.
 
 Not yet measured, so do not make it the default on the strength of that table: knowledge-search
-turns (the knowledge base was not reachable where this was built), a chat-only client, and any
-model but Lumen's deepseek-v4-flash. The dsh comparison in `dsh_proof/` is the measurement record
+turns (the knowledge base was not reachable where this was built) and any model but Lumen's
+deepseek-v4-flash. A chat-only client is untested on it too, but the server-to-server chat-only
+interface is to be retired (maintainer, 2026-11-30), so that one is not a condition. The dsh comparison in `dsh_proof/` is the measurement record
 and keeps its own persona text; the runtime is `single_loop.py`.
 
 ## The conversation remembers what it DID
