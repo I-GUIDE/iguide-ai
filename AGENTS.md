@@ -1082,6 +1082,20 @@ agent needs no Docker socket (`docker-compose.gateway.yml`).
 - **Both sides must agree** on `AGENT_CODE_EXEC_EGRESS*` and on the work root's path: the proxy, the
   service and the agent read the same variables, and Docker mounts the work root by host path.
 
+**G3a, the front** (`gateway/front/`, `api/internal_routes.py`, Stage G3a). With
+`AGENT_GATEWAY_TOKEN` set on both, the front answers `/agent/chat/stream` and forwards every other
+route to the agent unchanged.
+
+- **The front signs callers in with the agent's own functions, imported from `api.server`.** Do not
+  copy them into the gateway: a refusal must stay the agent's, byte for byte, until G3e moves them
+  by agreement.
+- **The agent believes `X-Iguide-Principal` only on `/internal/agent/chat/stream`, and only with the
+  token.** Anything else is a 404. Do not read that header anywhere else.
+- **`chatOnly`, `createMode` and `mapState` are decided at the front.** `createMode` survives only for
+  a signed-in user (or local mode), never on a chat-only turn or a service-key call.
+- **A relayed turn is attributed by `gateway/turns.py`,** and the model proxy prefers it to the
+  agent's header (`attribution` in each call record).
+
 ## Deployment
 
 **The VM runs the `snapshot` branch, not `prototype`.** `prototype` is where PRs land, and

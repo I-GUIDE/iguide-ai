@@ -32,7 +32,7 @@ inventory of this repository's own wiring. What each contributed is in [Sources]
 | **Phase 2b** | [Create mode](#phase-2-create-mode) for sandboxed tools, open to every user. The [subagent](#subagents) mechanism. Hooks in the sandbox (route 2) | G1 |
 | **Gateway G2** | **Built on `dsh-gateway`, off by default behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` ([Stage G2](agent-architecture-changes.md#stage-g2)).** The egress proxy (host allowlist and URL log). The code execution service, so the Docker socket leaves the agent | – |
 | **Per-user compute environment** | [Levels, the setup script, the package cache](#per-user-compute-environment), then keys added by the proxy | G2 |
-| **Gateway G3** | Sign-in, the storage and knowledge-base APIs, the answer checks on the gateway's records. The agent then holds no shared secret | G1, G2 |
+| **Gateway G3** | **G3a built on `dsh-gateway`, off by default behind `AGENT_GATEWAY_TOKEN` ([Stage G3a](agent-architecture-changes.md#stage-g3a)); G3b to G3e follow, as agreed between the two sessions.** Sign-in, the storage and knowledge-base APIs, the answer checks on the gateway's records. The agent then holds no shared secret | G1, G2 |
 | **Phase 3** | [Admin mode](#phase-3-admin-mode) | G3, recommended: the pull-request token and the model key then live in the gateway, not in the CLI container |
 | **Phase 4** | [An agent per user, then plugins in the user's own loop](#plugins-in-the-loop-an-agent-per-user-and-the-gateway) | G3, and a measurement on the VM |
 

@@ -122,6 +122,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 123 | [A user's guards and checks, run in the sandbox](#stage-123) | 2026-12-01 | Route 2: a sandboxed plugin may declare a `before_tool` guard for named tools and an `answer_check`; the host tests them and runs them in the sandbox, only in their owner's turns. A guard that fails denies. 0.26 s a run |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
+| G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -14136,3 +14137,76 @@ loop and the real sandbox image:
 
 **Not done.** A hook on other points (`tools`, which would let a plugin change the tool list), and a
 warm container per user per turn, which the measured cost does not yet call for.
+
+
+## Stage G3a — Sign-in at the gateway's front, and the agent's internal turn route {#stage-g3a}
+
+The first slice of G3, in the sequence agreed with the Phase 2 session on 2026-12-01: G3a sign-in
+and the relay, G3b storage, G3c answer checks on the gateway's records, G3d the agent's secrets out,
+G3e the code moved out of `api/server.py`. Off by default: with
+`AGENT_GATEWAY_TOKEN` unset the agent registers no internal route, and nothing about it changes
+(`test_off_by_default_no_internal_route`).
+
+**Why.** The agent decides who its caller is in the same process that runs model-written tool
+calls and, from Phase 2 on, users' plugins. G3 moves that decision out (plan, "Why a gateway is
+needed", reasons 1 and 2). G3a is the part that needs no storage moved: the decision, the decisions
+only the edge can make, and the relay. It also closes the gap G1 left open: the model proxy believed
+the agent's `X-Iguide-User` header.
+
+**Change.**
+- **`gateway/front/`** (Flask, gunicorn in compose) answers `POST /agent/chat/stream` and forwards
+  every other public route unchanged, credentials included, so storage and the store routes stay the
+  agent's until G3b (agreed: skills, rules and plugins routes are forwarded in G3, not moved).
+- **Sign-in uses the agent's own functions**, imported from `api.server` where they live
+  (`_require_user`, `_require_agent_chat_api_key`, `_identity_error_response`, `_daily_limit_refusal`,
+  `_request_chat_only`, `_service_key_presented`). So a refusal at the front is byte-for-byte the
+  agent's. They move into the gateway in G3e, by agreement, during a freeze on `server.py`.
+- **Decided at the edge** (`decide_turn`):
+  - `chatOnly`: from the body, a key in `AGENT_CHAT_ONLY_KEYS`, or a source in
+    `AGENT_CHAT_ONLY_SOURCES`, read from the request the front received.
+  - `createMode`: kept only from the user's own body, and only for a signed-in user or in local
+    mode. It is dropped on a chat-only turn and on a service-key call.
+  - `mapState`: cleaned by `map_control.requested`, and dropped on a chat-only turn.
+  - Model choice, `validation` and `agentLoop` pass through to the agent's existing rules
+    unchanged; `validation` stays per request, as agreed.
+- **`api/internal_routes.py`** (agent): `POST /internal/agent/chat/stream`, present only with
+  `AGENT_GATEWAY_TOKEN`. A wrong or missing token gets 404, so the route can't be probed. It reads
+  `X-Iguide-Principal` (`{id, role}` or `null`; a malformed one is a 400, never read as anonymous)
+  and runs the agent's own stream view, so the SSE stream is the one `/agent/chat/stream` produces.
+  While the view establishes its caller, `_require_user` returns the forwarded principal and
+  `_require_agent_chat_api_key` passes. Those two small hooks in `api/server.py`, plus one
+  `register_blueprint` line, are this slice's edits to that file. (The draft named
+  `_examples_caller` instead; `_examples_caller` calls `_require_user`, so the hook there covers it,
+  and the Phase 2 session was told.)
+- **Turns are attributed by the gateway.** The relay reads the turn's first event (`turn`, which
+  names its id) and records `turn → user` (`gateway/turns.py`, a small file per turn on the shared
+  volume). The model proxy charges and records a call by that record when it exists, and by the
+  header only for a turn the front did not relay. Each call record now says which it used
+  (`attribution: gateway | header`).
+- Compose: a `gateway` service behind the `gateway` profile, on `127.0.0.1:3501`. nginx's
+  `/agent/*` upstream moves to it when it is in use.
+
+**Measured** (2026-12-01, this container, Lumen deepseek-v4-flash):
+- **Local mode** (front → agent → in-process model proxy): a turn through the front answered in
+  4.4 s with the same events as a direct turn. Its id was registered, and both of its model calls
+  were recorded `attribution: gateway`. The internal route answered 404 without the token.
+- **Token mode** (front, agent and model proxy as three processes):
+  - With no cookie, the front and the agent answered the same 403 and body
+    (`not_signed_in`).
+  - A signed-in turn through the front and one straight to the agent produced the same set of SSE
+    events.
+  - The front's turn was charged by `attribution: gateway`, the direct one by `header`, and the
+    user's ledger shows both turns and their 0.0007 coins.
+- 10 new tests (`test_gateway_front.py`) and one in `test_model_proxy.py`, each run against a fake
+  agent and the real helpers.
+
+**Not done, by design of the sequence.**
+- The agent still verifies tokens on the routes the front forwards, so it still holds
+  `JWT_ACCESS_TOKEN_SECRET`. That goes in G3d, after G3b moves storage.
+- `/agent/chat` (the non-streamed, server-to-server chat-only route, which is being retired) is
+  forwarded, not decided at the front.
+- A turn the front never relayed is still attributed by the header. Refusing those once the agent's
+  network is cut is a G3d decision.
+- The local-mode "one process" arrangement is not built: a laptop runs without the gateway, as
+  before, or runs `python -m gateway.front` beside the agent.
+

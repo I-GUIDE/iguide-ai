@@ -451,3 +451,17 @@ def test_ledger_survives_two_writers(tmp_path, monkeypatch):
     for t in threads:
         t.join()
     assert usage_limit.spent(USER)["usd"] == pytest.approx(2.0)
+
+
+def test_a_relayed_turn_is_attributed_by_the_gateway_not_the_header(env):
+    """G3a: once the gateway's front has registered a turn, the agent's X-Iguide-User is not
+    believed for it."""
+    from gateway import turns
+
+    turns.register("feedfacefeedface0001", type("U", (), {"id": USER})())
+    _post(env, "openai", BODY, user="someone-else", turn="feedfacefeedface0001")
+    _post(env, "openai", BODY, user="someone-else", turn="not-registered-turn")
+    first, second = _calls(2)
+    assert first["attribution"] == "gateway" and first["user"] == usage_limit.owner_key(USER)
+    assert second["attribution"] == "header"
+    assert second["user"] == usage_limit.owner_key("someone-else")

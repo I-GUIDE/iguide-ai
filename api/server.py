@@ -22,6 +22,7 @@ from agent_runtime.strict_json import strict_dumps, strict_json_bytes
 from agent_runtime.client_profile import (requested_validation, reset_chat_only, reset_validation,
                                           set_chat_only, set_validation)
 from agent_runtime import create_mode, map_control, single_loop
+from api import internal_routes as _internal_routes  # gateway G3a; inert unless AGENT_GATEWAY_TOKEN is set
 from rag_pipeline.memory_module import (ConversationDeleted, MemoryAccessDenied,
                                         PersistentMemoryDisabled, SnapshotTooLarge,
                                         assert_owner as assert_memory_owner,
@@ -193,6 +194,9 @@ def _require_agent_chat_api_key(user: Optional[Any] = None) -> None:
     # the two are ALTERNATIVES, never a pair.
     if user is not None:
         return
+    # Gateway G3a: a turn forwarded by the gateway was gated there (api/internal_routes.py).
+    if _internal_routes.forwarded_caller() is not None:
+        return
     # Checked BEFORE the key is read, so a deployment can keep AGENT_CHAT_API_KEY configured and
     # simply stop enforcing it for the duration of a demo — rather than having to unset the
     # secret and remember to put it back.
@@ -257,6 +261,10 @@ def _require_user():
     SESSION scoping, never to one shared owner that every anonymous caller lands in and can
     read each other's files through.
     """
+    # Gateway G3a: on a turn the gateway forwarded, the caller is the one it decided.
+    forwarded = _internal_routes.forwarded_caller()
+    if forwarded is not None:
+        return forwarded.user
     if not deployment_mode.is_token():
         return None
     token = _extract_user_token()
@@ -1957,6 +1965,8 @@ app.register_blueprint(_skills_blueprint(_examples_caller))
 from api.rules_routes import make_blueprint as _rules_blueprint  # noqa: E402
 
 app.register_blueprint(_rules_blueprint(_examples_caller))
+# Gateway G3a: the internal turn route, present only with AGENT_GATEWAY_TOKEN set.
+app.register_blueprint(_internal_routes.make_blueprint(lambda: agent_chat_stream()))
 
 
 @app.route('/agent/plugins', methods=['GET'])

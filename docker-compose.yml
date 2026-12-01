@@ -224,6 +224,41 @@ services:
     networks:
       - iguide-network
 
+  # Gateway G3a: the front (gateway/front). It answers /agent/chat/stream itself (sign-in, the API
+  # key and the credit limit with the agent's own functions, then the chat-only, createMode and
+  # mapState decisions), forwards the turn to agent-api's internal route, and relays the stream
+  # unbuffered. Every other route is forwarded to agent-api unchanged. nginx's /agent/* upstream
+  # moves from 127.0.0.1:3500 to 127.0.0.1:3501 when this is in use. AGENT_GATEWAY_TOKEN (in .env)
+  # must be the same here and on agent-api; on agent-api it is what enables the internal route.
+  gateway:
+    profiles: ["gateway"]
+    build:
+      context: .
+      dockerfile: rag_pipeline/Dockerfile
+    container_name: gateway
+    logging: *journald-logging
+    command: ["gunicorn", "--bind", "0.0.0.0:5080", "--threads", "8", "--timeout", "600",
+              "--access-logfile", "-", "--error-logfile", "-", "gateway.front.server:app"]
+    ports:
+      - "127.0.0.1:3501:5080"
+    environment:
+      - AGENT_GATEWAY_AGENT_URL=http://agent-api:5002
+      - AGENT_FILE_STORAGE_ROOT=/app/agent_chat_files
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    env_file:
+      - .env
+    volumes:
+      - agent_chat_files:/app/agent_chat_files
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5080/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - iguide-network
+
   # Gateway G2: the egress proxy (gateway/egress). A code run with network joins the INTERNAL
   # network iguide-codeexec, whose only other member is this proxy, so the proxy is its only way
   # out. Squid from Debian; it allows the level's hosts only (AGENT_CODE_EXEC_EGRESS: packages,
