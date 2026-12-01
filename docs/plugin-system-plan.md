@@ -33,8 +33,9 @@ inventory of this repository's own wiring. What each contributed is in [Sources]
 | **Gateway G2** | **Built on `dsh-gateway`, off by default behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` ([Stage G2](agent-architecture-changes.md#stage-g2)).** The egress proxy (host allowlist and URL log). The code execution service, so the Docker socket leaves the agent | – |
 | **Per-user compute environment** | [Levels, the setup script, the package cache](#per-user-compute-environment), then keys added by the proxy | G2 |
 | **Gateway G3** | **G3a to G3d built on `dsh-gateway`, each off by default ([Stage G3a](agent-architecture-changes.md#stage-g3a), [G3b](agent-architecture-changes.md#stage-g3b), [G3c](agent-architecture-changes.md#stage-g3c), [G3d](agent-architecture-changes.md#stage-g3d)). With G3d the agent runs with no signing secret, no OpenSearch credential and no model key. G3e moved sign-in and the request rules into the gateway ([G3e](agent-architecture-changes.md#stage-g3e)); the route functions stay in `api/server.py` until the agent's network is cut.** Sign-in, the storage and knowledge-base APIs, the answer checks on the gateway's records. The agent then holds no shared secret | G1, G2 |
-| **Phase 3** | [Admin mode](#phase-3-admin-mode) | G3, recommended: the pull-request token and the model key then live in the gateway, not in the CLI container |
-| **Phase 4** | [An agent per user, then plugins in the user's own loop](#plugins-in-the-loop-an-agent-per-user-and-the-gateway) | G3, and a measurement on the VM |
+| **Phase 2c** | [A small core, and everything else a plugin](#a-small-core-and-everything-else-a-plugin): a frontend shell with slots and the map as its first plugin; a durable event log per conversation; more attach points in the loop and prompt sections from plugins; the map as one backend plugin; the single loop as the default; profiles | Nothing for the first four steps. The single loop as default needs its outstanding measurements |
+| **Phase 3** | [Admin mode](#phase-3-admin-mode). Started: the package directory and the host's gate are built (stages 131 and 133). The run and the pull request wait behind Phase 2c (decided 2026-12-01) | G3, recommended: the pull-request token and the model key then live in the gateway, not in the CLI container |
+| **Phase 4** | [An agent per user, then plugins in the user's own loop](#plugins-in-the-loop-an-agent-per-user-and-the-gateway) | G3, the durable event log of Phase 2c, and a measurement on the VM |
 
 **Why not before Phase 2.** Phase 2a widens nothing untrusted code can reach. Skills are text, and
 a plugin's code runs in today's offline sandbox. Extracting the whole gateway first would hold
@@ -1180,6 +1181,130 @@ Routes 1 and 2 do not wait for stage 2: they work with one shared agent.
 - one user's sandbox cannot reach another's volume, the Docker socket or the gateway's secrets;
 - a user over quota is stopped at the model proxy, with a message saying why;
 - with stage 2 on, cold start, memory per active user and users per host are measured on the VM.
+
+## A small core, and everything else a plugin
+
+**The direction** (maintainer, 2026-12-01): keep a basic, flexible agent loop, and make every add-on
+a plugin, including the map UI and later frontend changes. Each user's agent then runs as its own
+process behind the gateway ([an agent per user](#an-agent-per-user)), where that user's plugins can
+be trusted.
+
+### What DeepSeek Harness does
+
+Read from its source (the `web`, `core` and `client` package groups and its architecture
+documents), not from memory.
+
+- **There is no privileged core.** Its architecture document says every part is a plugin,
+  "including the model adapter, the tool registry, the session log, and the agent loop itself", and
+  each is replaceable from configuration.
+- **The essential part is six packages, about 13,000 lines:**
+  - the session log, an append-only record from which the model's history is derived ("model-visible
+    means logged");
+  - prompt assembly from named sections that plugins register, with only new or changed text
+    appended;
+  - the tool registry and one staged pipeline every call passes (before, around, after, result);
+  - the `Agent` interface, and the loop as its default driver;
+  - per-agent scoping of registrations.
+- **A running system is a list of plugins.** A profile stacks bundles and patch files. The same base
+  runs as a web application, headless, or behind an SDK, and the interface is one optional bundle.
+- **The frontend is plugins too.** Of 397 packages, 98 have a browser half, and the page is
+  assembled from about 70 `ui-*` plugins. They compose through slots: a parent declares a named
+  region, other plugins register components into it, a registration into an undeclared slot fails
+  at load, and unloading a plugin removes what it added.
+- **It trusts its plugins completely.** They run in the agent's process and in the page, and its
+  safety document says it is experimental and not a control for untrusted workloads. That fits one
+  developer on their own machine.
+
+### How this agent differs today
+
+| | Harness | Here |
+|---|---|---|
+| The loop | call the model, run its tools, repeat | The same, about 1,300 lines (`code_loop.py`, `single_loop.py`) |
+| The record of a conversation | A durable log; the model's history is derived from it | The working history is in process memory (`code_loop.ThreadStore`) and is lost on a restart. Only the question and answer text is stored durably |
+| Where a plugin attaches | Before a step, at the model request, at three points around a tool call, at the turn's end | Three points: add tools, approve a tool call, check the answer |
+| The system prompt | Sections contributed by plugins | One text, with notes joined in code |
+| Tool calls | Up to 10 in parallel; a turn can be steered while it runs | One at a time; a question ends the turn |
+| Checking the answer | Nothing built in | Checks at the loop's end and outside it, and the gateway's judges |
+| Repeat and stall protection | None found in the core | The repeat memo and the progress rule (`turn_log`) |
+| Users | One trusted user | Many: identity, ownership and the sandbox are built in |
+
+**The map is in the core on both sides.** `supervisor/graph.py` (6,518 lines) refers to map
+behaviour in 63 places and `api/server.py` in 21. `App.tsx` (1,335 lines) owns the map, the layers,
+the chat wiring and the tabs. Of 33 built-in plugins, two declare a panel.
+
+**The two loops measure the same.** Stage 100: six examples × 3 trials, Harness's loop 18/18 in
+1,366 s and the own loop 18/18 in 1,187 s, "the loop engine is within noise, the single loop is the
+gain". Stage 105: the other twelve harness tasks at parity. Stages 102 and 103 already took what
+paid then (the empty-reply retry, the repair of interrupted tool calls, the stable prompt prefix,
+one-time compaction).
+
+### What is taken, and what is left
+
+**Taken, three ideas:**
+1. **A durable event log per conversation, and the model's history derived from it.** It is also a
+   prerequisite for an agent per user: an idle agent is stopped, and today that loses the
+   conversation's working history.
+2. **A staged tool pipeline and step-level attach points:** before a step, after a tool result, and
+   stream events and request fields a plugin declares. This is what lets the map be a plugin.
+3. **Prompt sections contributed by plugins,** in place of notes joined in code.
+
+**Left:**
+- **The framework.** Harness makes even the log and the model adapter replaceable, and needs its
+  own plugin framework and about 400 packages to do it. This agent needs one loop with good attach
+  points.
+- **A swappable loop, and steering a turn mid-run.** Nothing planned needs them.
+- **Per-agent scoping.** With an agent per user, the process is the scope.
+- **Parallel tool calls.** Possible later, as a measured change of its own.
+- **Its granularity.** About ten frontend plugins cover this application (map, layers, downloads,
+  tools, workflows, question cards, trace, model picker), not seventy.
+
+**Kept, because Harness has no equivalent:** the checks outside the loop, the repeat memo and the
+progress rule, identity and ownership, and the sandbox.
+
+### Whose plugins may attach where
+
+"Everything is a plugin" is a statement about attach points, not about trust.
+- **Plugins this repository reviews** (built-in ones, and what admin mode proposes) may use every
+  attach point, on the server and in the page.
+- **Plugins a user makes** stay in the sandbox, and their interface is data the page draws
+  ([declared panels](#level-1-declared-panels)), while one agent process serves every user.
+- **With an agent per user,** a user's own plugins may use the attach points in their own agent. A
+  plugin someone else shared can then read the installer's files, spend their quota and reach the
+  hosts their level allows, so a shared in-loop plugin needs declared permissions and a review
+  before it can be public ([stages](#stages), stage 3).
+- **The gateway's judges run whatever a plugin does to the loop.**
+
+### Steps
+
+1. **A frontend shell with slots.** The shell declares regions (tabs, sidebar, main area, composer
+   buttons, answer-card sections) and a handler per stream event. The map becomes the first
+   frontend plugin: it fills the main area, handles `map_layer` and `map_action`, adds the map
+   button and attaches the map's state to requests. A text-only page is the same shell without it.
+   Verified in the browser and against recorded turns (`gis_harness.screenshots`), so nothing
+   changes on screen.
+2. **A durable event log per conversation.** The loop's history is derived from it, and survives a
+   restart and a move to another process.
+3. **More attach points in the loop, and prompt sections from plugins.**
+4. **The map as one backend plugin.** Map delivery, map control, the map-claim check and the
+   "no map here" note move behind the attach points of step 3. "Chat-only" becomes "the map plugin
+   is not loaded" and stops being a check in the core.
+5. **The single loop as the default,** after its outstanding measurements (knowledge-search turns,
+   and a model other than Lumen's), and the peers retired. Until then every new attach point has to
+   work in both.
+6. **Profiles:** a deployment is a named list of plugins.
+
+Steps 1 and 2 are independent of each other and of the rest. An agent per user (Phase 4) needs
+step 2 and can be built beside steps 3 to 6.
+
+**Done when:**
+- the page with the map plugin removed still chats, shows sources and downloads, and has no map
+  code loaded;
+- the recorded turns replay to the same screenshots before and after step 1;
+- a conversation continued after the agent process restarts sends the model the same history it
+  would have sent without the restart;
+- a plugin package adds a tab, a composer button and an answer-card section with no edit to the
+  shell;
+- no file under `agent_runtime/supervisor/` or `api/` names a map tool or a map event.
 
 ## Phase 3: admin mode
 
