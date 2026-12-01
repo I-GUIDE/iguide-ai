@@ -1,6 +1,11 @@
 # Frontend layout redesign: the brief
 
-**Status:** decided by the maintainer on 2026-12-01. Not built. This document is the whole brief
+**Status:** decided by the maintainer on 2026-12-01. Built: step 1 in
+[stage 145](agent-architecture-changes.md#stage-145), step 2 in
+[stage 146](agent-architecture-changes.md#stage-146), step 3 in
+[stage 147](agent-architecture-changes.md#stage-147). One measured change to this brief: with the
+map open, the drawer starts below 1,018 px (where three columns stop fitting), not 760 px; stage
+147 has the measurements. This document is the whole brief
 for whoever builds it: the decisions, the design, the code it touches, the order of work and how
 to check it. It was written against `dsh` at stage 141 (`178c90e9`) and the page deployed on the
 prototype server at `60d0d3d6`.
@@ -237,12 +242,13 @@ them off.
 
 Each step leaves a working page and can be deployed on its own.
 
-1. **The shared segmented control.** Extract it from `TopNav.tsx` and use it for the three
+1. **The shared segmented control.** *Built: [stage 145](agent-architecture-changes.md#stage-145).* Extract it from `TopNav.tsx` and use it for the three
    `.subtabs` places. Restyle the toggles and the switch. No layout change: the top bar and the
    History overlay stay as they are.
-2. **The left panel.** Move the control from the top bar to the panel, add the panel toggle, turn
+2. **The left panel.** *Built: [stage 146](agent-architecture-changes.md#stage-146).* Move the control from the top bar to the panel, add the panel toggle, turn
    History into the Chats section, remove the rail and the "Hide" button.
-3. **The narrow-window drawer,** checked at the existing breakpoints.
+3. **The narrow-window drawer,** *built: [stage 147](agent-architecture-changes.md#stage-147),
+   with the drawer below 1,018 px while the map is open.* Checked at the existing breakpoints.
 
 ## How to check it
 

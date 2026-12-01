@@ -46,8 +46,7 @@ function WorkflowsSidebar() {
       }}
       onStart={async (c) => { await start(c); shell.foldSidebarIfNarrow(); }}
       onRun={(t) => { shell.ask(t, true); shell.foldSidebarIfNarrow(); }}
-      onStage={(t) => { shell.ask(t, false); shell.foldSidebarIfNarrow(); }}
-      onHide={shell.hideSidebar} />
+      onStage={(t) => { shell.ask(t, false); shell.foldSidebarIfNarrow(); }} />
   );
 }
 

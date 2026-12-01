@@ -55,13 +55,20 @@ The page is a chat shell (`src/shell/`) with named slots, and everything else is
 | Plugin | What it adds | Needs |
 | --- | --- | --- |
 | `map` | the pane beside the chat, the Map button, layer events, the offline demo | |
-| `tools` | the Tools tab, the panels backend plugins declare, create mode | |
-| `workflows` | the Workflows tab | |
+| `tools` | the Tools section of the left panel, the panels backend plugins declare, create mode | |
+| `workflows` | the Workflows section of the left panel | |
 | `rs-embed` | the satellite-embedding operations panel | `map`, `tools` |
 | `views` | a user's plugin's own page, in a sandboxed frame in the pane beside the chat | `tools` |
 
+The left panel holds Chats (the shell's own: the saved conversations, a search over their
+titles, New conversation), then a section per `tabs` entry, under one segmented control. The
+toggle at the left of the top bar hides it to no width. Where three columns do not fit (760 px
+and below, or below 1,018 px while the map is open) it is a drawer over the page, closed until
+asked for.
+
 ```sh
 npm run check:slots    # the slot registry's rules
+npm run check:chats    # the Chats list: the title search and the Today / Yesterday / Earlier groups
 npm run check:shell    # the shell reaches no plugin code by a static import
 npm run check:views    # what goes into a view's frame, and what one message from it may do
 VITE_UI_WITHOUT=map npm run build     # a chat page; or add ?ui-without=map to the address
@@ -120,7 +127,8 @@ npm run check:replay     # the reducer, the server, and a recording through the 
 - What the replay changes in a recording, each named on the strip: absolute agent-file urls
   become host-relative (nothing is fetched from the deployment), geojson stored as JSON text by
   `chat_traces` is parsed back, and a recording with no answer event gets its record's answer.
-- A replay never saves itself to History.
+- A replay never saves itself to Chats, and shows the left panel as a first visit on a wide
+  window would, whatever the browser saved.
 - Headless Chrome is the installed Google Chrome (`playwright-core`, no browser download), or
   `REPLAY_CHROME=<binary>`. Basemap tiles come from tile.openstreetmap.org as they do live,
   through a persistent profile in `node_modules/.cache/replay-profile` so each area is fetched once.

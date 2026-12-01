@@ -15,17 +15,10 @@
 // bundle, verified by grepping dist/ for each one's marker strings.
 export const isPlatformVariant = import.meta.env.VITE_UI_VARIANT === 'platform';
 
-// Which surface of the app is showing: Chat, Plugins (what the agent has installed, and the
-// market), and Workflows (the step-by-step examples; `demos` is its id from when the tab was
-// called Demos, kept so a share link and the saved state still mean the same tab).
-//
-// The satellite-embedding operations had a tab of their own, `rs`. rs-embed is a plugin, so its
-// panel now opens from its row under Plugins > Installed.
-//
-// The tabs beside Chat come from frontend plugins now (the `tabs` slot, stage 136), so a tab's id
-// is a string: `chat`, or the key a plugin registered. `plugins` and `demos` are the ids the
-// Tools and Workflows plugins keep.
-export type AppTab = string;
+// Which section of the left panel is open is the shell's (App.tsx, stage 146): `chats`, or the key
+// a plugin registered in the `tabs` slot. `plugins` and `demos` are the ids the Tools and Workflows
+// plugins keep from when the tabs had those names, so a share link and the saved state still mean
+// the same section.
 
 export type UiVariant = 'platform' | 'rsembed';
 export const UI_VARIANT: UiVariant = isPlatformVariant ? 'platform' : 'rsembed';

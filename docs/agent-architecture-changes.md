@@ -140,6 +140,9 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 141 | [A tool's time limit, declared](#stage-141) | 2026-12-01 | `ToolFlags.timeout_s` and `retries`, and `AGENT_TOOL_TIMEOUTS` / `AGENT_TOOL_RETRIES` for the operator: the plan's mount point 3. A timed-out call frees the turn; its helper thread is capped at two per tool. Against a satellite-embedding service that never answers, one turn took 687 s without a limit and 134 s with 15 s. No built-in declares a limit |
 | 142 | [A failed model request, answered by a plugin](#stage-142) | 2026-12-01 | `on_request_error(error, ctx)` answers retry, compact or fail (the plan's mount point 2), capped at two per request, never for a time-out. The first plugin, `context_overflow`, compacts after a provider's "too long". Against gemma's real refusal the turn that failed now answers, correctly under the stable compaction and wrongly under the default sliding trim, which dropped the oldest message |
 | 143 | [A plugin leaves tools out of a turn](#stage-143) | 2026-12-01 | `restrict(ctx, names)`, remove-only, once a turn, in the single loop (the plan's mount point 5). The first plugin, `unreachable_services`, leaves out the tools that declare a service (`ToolFlags.service`) while it does not answer a 3 s probe. Against a hanging satellite-embedding service one turn took 916 s without it and 92 s with it; with the service up, the same 45 tools |
+| 145 | [One segmented control, one lens: the page's switches made one style](#stage-145) | 2026-12-01 | Step 1 of the layout redesign. `SegmentedControl` is the top bar's switcher made a shared component, used in the top bar and the three `.subtabs` places, and it scrolls sideways past what fits. The map and create toggles take the lens when on (`aria-pressed`), and a built-in tool's "on for me" is a drawn switch. No layout change: the 12 recorded turns draw the same 32 layers; the 3 with no map are identical pixel for pixel, and the others differ in the Map button's new on state |
+| 146 | [One left panel: Chats, Tools and Workflows, hidden from the top bar](#stage-146) | 2026-12-01 | Step 2 of the layout redesign. The sections are one panel under the segmented control; the top bar holds a panel toggle and no tabs or History. History is the Chats section: a title search in the page, New conversation under it, Today / Yesterday / Earlier. A hidden panel takes no width (no rail, no Hide buttons) and stays hidden across a reload. The 12 recorded turns draw the same 32 layers on new baselines; live, a county boundary drew with the panel shown and hidden, and hiding it kept the same map and camera |
+| 147 | [The left panel is a drawer where three columns do not fit](#stage-147) | 2026-12-01 | Step 3 of the layout redesign. The panel moves beside `.workspace`, so the seam and the chat's clamp measure only the map and the chat; before, they counted the column's width and clipped the send button up to 243 px past the window between 760 and 1,018 px with the map open. The panel is a drawer at 760 px and below, and below 1,018 px while the pane is open (the brief's 760 px proved wrong there), with a scrim, focus and Escape, closed by opening a conversation or asking a step. Nothing overflows from 1,440 to 700 px; the 12 recorded turns draw the same 32 layers |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16067,3 +16070,255 @@ the answer kept for its time; a socket that accepts and never answers read as do
 probe's limit; the package discovered as a narrowing that binds nothing.
 The whole suites, in a clean worktree: 5437 passed in `rag_pipeline/tests/` (5423 before, plus
 these 14) and 170 in `tests/`.
+
+## Stage 145 — One segmented control, one lens: the page's switches made one style {#stage-145}
+
+**Why.** Step 1 of [the layout redesign](frontend-layout-redesign.md) (the maintainer's brief of
+2026-12-01). The page had two switch styles. The top bar's Chat/Tools/Workflows was a track with
+one travelling glass lens (`.tabglass`, 460 ms); Installed/Market, the kind of rule and where a
+skill comes from were loose pills (`.subtab`) with no lens and no motion, and the map and create
+toggles were flat fills of a third green and a purple. The brief's rule: one of several views is a
+segmented control, on or off is a toggle button, a setting that stays is a switch, and all three
+use the same lens. This step makes the controls one style and moves nothing; step 2 moves the
+control into a left panel.
+
+**Change.**
+- **`components/SegmentedControl.tsx`**, the top bar's switcher made a shared component: items, the
+  selected id, a change handler, the tablist's name. The measuring, the `travelling` state and the
+  `ResizeObserver` came with it, unchanged in what they draw. Used in four places: the top bar
+  (`TopNav.tsx`, now 71 lines from 129), Installed/Market (`PluginPanel.tsx`), the kind of rule
+  (`RulesSection.tsx`) and where a skill comes from (`SkillsSection.tsx`). The `.tabs`/`.tab`/
+  `.tabglass*` rules became `.seg*`; no `.subtab` rule is left.
+- **What the component adds** (the maintainer's decision that past three sections the control
+  scrolls, as the brief's builder reading spells it out): a segment keeps its label's width; when
+  they do not fit the track becomes a sideways scroll container with no scrollbar, the clipped edge
+  fades (a mask, so the grey track shows through), the chosen segment is scrolled into view when it
+  is chosen, at load and when the window narrows, and a vertical wheel and a mouse drag scroll it
+  (touch and a trackpad scroll it natively). A drag does not choose the segment it ends on. Arrow
+  keys, Home and End move and choose, and only the chosen segment is a tab stop, as in a `tablist`.
+- **The track is a scroll container only while it overflows** (`.seg.scrolls`, set from a
+  measurement). The first version always was one, and the replay showed it: the segments' faint
+  button shadow was clipped, 4,500 pixels around the top bar's control in every screenshot. A
+  control that fits is now the old switcher pixel for pixel.
+- **The lens is three tokens on `:root`**: `--lens-green` (the two stops the old lens had, 4.54:1
+  and 5.59:1 under white 13 px text), `--lens-purple`, `--lens-shadow` (its four shadows).
+- **Toggle buttons** (`.circle[aria-pressed="true"]`): the map toggle takes the green lens, create
+  mode the purple one (the maintainer kept purple for a mode). The map button now carries
+  `aria-pressed`, and both keep one accessible name ("Map", "Create mode") with the state in
+  `aria-pressed`, where it used to be in a name that changed ("Show map"/"Hide map").
+- **The switch** for a built-in tool's "on for me": the existing `<input type="checkbox"
+  role="switch">` drawn as a 44 x 24 px track with a 20 px knob that travels 20 px in 320 ms on the
+  lens's curve. The knob is a background gradient, because a form control does not reliably get a
+  pseudo-element. The "On for me"/"Off for me" text stays. A row with a switch no longer shows the
+  "on" and "off for you" chips (the brief: a switch in place of the checkbox and the chip); a row a
+  user cannot switch keeps its chip. The skill form's subagent checkbox shares the label class and
+  stays a checkbox: the switch style is keyed on `role="switch"`.
+- **Reduced motion and forced colours.** Reduced motion: the lens arrives without travelling or
+  squashing (as before), and the switch's knob jumps. Forced colours: the selected segment and an
+  on toggle use the system highlight, and the switch falls back to the system checkbox, because a
+  background-only state disappears there.
+
+**Checked.**
+- **Recorded turns** (`python -m gis_harness.screenshots`, the 12 turns of stage 134, replayed
+  through the page before and after this step): the same layers in all 12 (32 of 32). Below the
+  replay strip, the 3 turns that open no map are identical pixel for pixel; 7 differ only in the
+  composer's Map button (1,563 pixels: its on state is now the lens); the other 2 differ there and
+  in one row of basemap tiles (31,531 pixels in all), or in a capture glitch of the old run, whose
+  screenshot repeated the top of the page across its foot, as one did in stage 136.
+- **In a browser** (Chromium, the dev page on a local agent in local mode, `s1check.js` in the
+  session's scratchpad), no page errors: the top bar announces Chat/Tools/Workflows as tabs with
+  the selected one the only tab stop; ArrowRight, End and a wrap past the end move and choose, and
+  the next Tab leaves the control; the lens is mid-flight 30 ms after a click and under the chosen
+  segment after it; with reduced motion the transition is `0s`, the squash `none`, and the lens is
+  in place at once. The kind-of-rule control is 286 px of segments in a 265 px form, so it scrolls:
+  the right edge fades, a vertical wheel moves it 21 px, a mouse drag moves it and chooses nothing,
+  and choosing the clipped "Check the answer" scrolls it into view and shows its form. A switch
+  sends its PUT, reads "Off for me" at 44 x 24 px, and Space turns it back on. The map and create
+  toggles read `aria-pressed="true"` with the green and the purple gradient.
+- **The page's checks:** `tsc` and the build, and all 24 `npm run check:*` scripts pass.
+  `check:shell`: the shell is 39 files (38 before; the new component is the shell's, which the
+  tools plugin also imports), 1.19 MB unminified of 5.47 MB.
+- No Python changed.
+
+**Not changed.** The layout: the top bar, the History overlay and the tab columns are where they
+were. The control in the narrow rule form scrolls rather than fitting; at 320 px a three-section
+control fits (step 2), and shortening a label was not this step's to decide.
+
+## Stage 146 — One left panel: Chats, Tools and Workflows, hidden from the top bar {#stage-146}
+
+**Why.** Step 2 of [the layout redesign](frontend-layout-redesign.md). Two of the three
+inconsistencies the brief read off the live page were layout. The top switcher looked like three
+views and was not: the chat was always on screen, "Tools" and "Workflows" opened a 320 px column,
+and "Chat" meant "close that column". And History was a 420 px dropdown, top right, listing every
+past conversation over the conversation it belonged to. The maintainer's decisions: one left panel
+with three sections (design A; an icon rail with a flyout was not chosen), hidden from one toggle
+at the left of the top bar and with no Hide of its own, and "New conversation" directly below the
+search box, with no fallback elsewhere.
+
+**Change.**
+- **The left panel** (`App.tsx`, `.sidepanel`): 320 px (270 px at 1,180 px and below, as the
+  column was), white, a line on its right; the segmented control of stage 145 at its top, then the
+  open section, which scrolls on its own. Its sections are Chats, then one per `tabs` entry in their
+  order. Hidden, it takes no width: the 40 px rail (`.demoside.closed`, `.demorail`) and the three
+  Hide buttons (one in `PluginPanel.tsx`, two in `DemoPanel.tsx`) are gone, and so are the Tools and
+  Workflows headings that repeated the control's label beside them. Hidden is not unmounted, so
+  what is open in a section survives hiding the panel, as it survived folding to the rail.
+- **`tab` means "which section is open"**, and whether the panel is shown is a separate boolean
+  (`demoOpen` before, which only folded the column). Both are saved in the `iguide-map-ui` record
+  (`panelSection`, `panelOpen`), so a reload does not reopen what the user closed. A first visit
+  shows the panel on a wide window and hides it at 760 px and below; a section whose share link is
+  in the address (`opensAtLoad`) opens the panel on it. A replay ignores and keeps what the browser
+  saved and shows a first visit's panel, so the screenshots do not depend on the profile.
+- **Chats is the shell's own section** (`components/ChatsSection.tsx`), always first; its
+  segment says "Chats", its tooltip and accessible name "Conversations" (the maintainer's
+  decision). It is History, moved: open a conversation, delete with the confirmation line, the
+  delete held while that conversation's answer is still coming, the empty state and its note on
+  where conversations are kept. New: a 44 px search field and a full-width 44 px "New
+  conversation" directly below it; groups Today, Yesterday and Earlier by last-updated time in the
+  browser's zone, newest first; each row's title on one line with an ellipsis and a line of counts
+  under it ("2 messages · 1 layer"), an Earlier row leading with its date since its group does not
+  say it; the open row in `#eaf5f0` with a bold title and `aria-current`. The search filters the
+  loaded titles in the page (every word, any case); there is no search route, and messages are not
+  loaded until a conversation is opened. The list, its refresh, a new conversation and the delete
+  stay in `App.tsx`; the list is asked for again whenever Chats is shown, as opening History did.
+- **The top bar**: the panel toggle (a 38 px `.circle` with `aria-pressed` and
+  `aria-controls`, the lens when shown), the mark and name, a spacer, the settings. No tabs and no
+  History button.
+- **`shell.hideSidebar` and `foldSidebarIfNarrow` keep their meaning**: hide the panel, and hide it
+  when it is a drawer. Opening a conversation and starting a new one now fold it too (they closed
+  the History overlay).
+- **The `tabs` slot's entry is unchanged** (`label`, `title`, `Sidebar`, `opensAtLoad`,
+  `starters`); its description is now a section of the left panel. `AppTab` is gone: a section id is
+  a string.
+- **The platform build** (`VITE_UI_VARIANT=platform`) keeps its header unchanged. Its History button
+  now opens the panel on Chats, and closes it when that is what it shows; its panel starts hidden,
+  so the page opens as it always looked.
+- **Styles**: `.history*` (the overlay), `.demoside*`, `.demorail` and `.demoback.fold` are gone;
+  `.sidepanel*` and `.chats*` are new.
+
+**Checked.**
+- **Recorded turns** (the 12 of stage 134): the same layers in all 12 (32 of 32). The layout moved
+  (the panel is shown, as on a first visit, and the bar is 7 px taller), so the screenshots are new
+  baselines, `replay/s2` in the session's scratchpad.
+- **In a browser** (`s2check.js`, `s2extra.js`, `live.js` in the session's scratchpad; Chromium,
+  the dev page on a local agent in local mode), no page errors:
+  - First visit at 1,440 px: the panel at 320 px on Chats, the toggle pressed; the top bar holds no
+    tablist and no History button.
+  - Three seeded conversations land under Today, Yesterday and Earlier; "houston" leaves one row;
+    a title with no match says the search reads titles only.
+  - Hidden: no element is drawn where the panel was; still hidden after a reload. Shown again on
+    Workflows: still Workflows after a reload.
+  - A conversation opened from Chats: "Continuing …" with its messages, its layer back on the map's
+    list, its row marked open.
+  - Hiding and showing the panel with the map open: the same MapLibre instance (a property set on
+    it survives), the same centre and zoom, and the map 652 px wide with the panel and 972 px
+    without. Within 2.5 s of a fit the map re-frames on a resize, as it always has
+    (`refitAfterResize`), and the first run of the check caught exactly that.
+  - Delete: "Delete from this browser?" first; Cancel keeps the row, Delete removes it (3 to 2).
+    New conversation starts one and no row stays marked.
+  - The Ridgecrest workflow, started from Workflows: a new conversation, its CSV uploaded to the
+    agent, the map open.
+  - A view opened from a tool's row opens in the pane (the skills listing answered with one plugin
+    carrying a view, since building one needs the sandbox; the frame drew its page).
+  - Tab order: the panel toggle, the mark, settings, the section control (one stop), the search,
+    New conversation, then each row and its delete.
+  - The panel's control: ArrowRight chooses and focuses Tools; with reduced motion the lens arrives
+    in place (transition `0s`, no squash). The step 1 checks of the switch, the toggles and the
+    scrolling rule control pass in the new layout.
+  - `?ui-without=map`, `tools`, `workflows`, and all three: the control shows Chats plus the
+    sections that exist, each draws, and the composer has the buttons of the plugins on the page.
+  - The platform build: its own header (the "Knowledge Elements" brand, the placeholders, History
+    and settings), no toggle, no column at load; History opens the panel on Chats and closes it.
+  - Live turns (Lumen deepseek-v4-flash, the single loop), "Show the boundary of Champaign County,
+    Illinois on the map.": with the panel shown, the layer drawn in a 652 px map in 66 s, and the
+    finished turn listed under Today as the open conversation; with it hidden, the layer drawn in a
+    972 px map in 66 s.
+- **The page's checks:** `tsc` and the build, and all 25 `npm run check:*` scripts pass, among them
+  a new one, `check:chats` (18 checks: the title search, the day groups across a daylight-saving
+  day, the counts line), which also passes with `TZ=America/Chicago` and `TZ=Asia/Kolkata`.
+  `check:shell`: 41 files, 1.20 MB unminified of 5.48 MB. `App.tsx` 800 to 785 lines.
+- No Python changed.
+
+**Not changed here.** Below about 1,020 px with the map open, three columns do not fit (270 + 360 +
+8 + 380) and the chat is clipped on its right, exactly as it was with the Workflows or Tools column
+open before this stage. Step 3 makes the panel a drawer there.
+
+## Stage 147 — The left panel is a drawer where three columns do not fit {#stage-147}
+
+**Why.** Step 3 of [the layout redesign](frontend-layout-redesign.md): below the width where three
+columns fit, the left panel is a drawer over the pane and the chat, with a scrim behind it, and it
+closes when a conversation is opened, a workflow step is asked, or the scrim is pressed. The brief
+said to keep today's breakpoints (1,180 px for a narrower column, 760 px for the drawer) unless they
+proved wrong. With the map open, 760 px proved wrong, and the reason was older than this redesign.
+
+**What was wrong.** The panel (the Tools or Workflows column before it) sat inside `.workspace`,
+and everything that sizes the map and the chat measures `.workspace`: the seam's limits
+(`Splitter.tsx`), the chat's `clamp()` ceiling and the map's floor. So they counted the column's
+width as theirs. Three columns need 270 + 360 + 8 + 380 = 1,018 px (the narrow panel, the map's
+floor, the seam, the chat's floor), and below that the map held its floor and pushed the chat out
+of the window, where `.app { overflow: hidden }` cut it off with no scrollbar. Measured on the page
+before this stage, with the Workflows column and the map open: the send button 71 px past the
+window at 1,000 px, 171 px at 900 and 243 px at 800, unreachable. Step 2's panel inherited it
+unchanged.
+
+**Change.**
+- **The panel sits beside `.workspace`, not in it** (`App.tsx`, `.shellbody`): an outer row holds
+  the panel and the workspace, and the workspace holds the map, the seam and the chat as it did
+  before the columns existed. Every width measured there is again the map's and the chat's alone,
+  so the splitter, the chat's rules and the pane are unchanged (the brief leaves them alone).
+- **Where the panel is a drawer** (the deviation from the brief's breakpoints, smallest that
+  works): at 760 px and below, as before, and also below 1,018 px while the pane beside the chat is
+  open (`THREE_COLUMNS` in `App.tsx`, from the same constants as the floors). With the pane closed
+  the chat has no floor beside the panel and the panel stays docked down to 761 px. App decides it
+  from two media queries and whether the pane is open, and the stylesheet follows its class
+  (`.sidepanel.drawer`), so the script and the styles cannot disagree. 1,180 px still narrows the
+  docked panel to 270 px.
+- **A drawer has its own open state, not saved**: it starts closed, and the docked panel's saved
+  state is left as it was. Opening the map on a 950 px window turns a docked panel into a closed
+  drawer, and closing it docks the panel again; narrowing a window never throws a drawer over what
+  was being read, and a drawer opened on a phone does not come back docked over a desktop's map.
+  A share link that opens a section opens the drawer at 760 px and below.
+- **The drawer**: `min(330px, 88vw)` over the pane and the chat, a scrim behind it that closes it
+  when pressed, a short slide in (none with reduced motion). It takes the focus on its chosen
+  section when it opens; Escape inside it closes it and gives the focus back to the toggle. The
+  toggle in the top bar shows its state as it does for the docked panel.
+- **`foldSidebarIfNarrow` closes the drawer** and leaves a docked panel alone: opening a
+  conversation, starting a new one, starting a workflow, staging or asking a step, and opening a
+  plugin's panel or view all call it, as before.
+
+**Checked** (`s3check.js` in the session's scratchpad; Chromium on the dev page, a local agent in
+local mode), no page errors:
+- **Twelve widths**, the panel asked for, with the map closed and open:
+
+  | width | map closed | map open | map / chat with the map open |
+  |---|---|---|---|
+  | 1,440 | docked 320 px | docked | 652 / 460 px |
+  | 1,180 | docked 270 px | docked | 442 / 460 |
+  | 1,100 | docked 270 | docked | 362 / 460 |
+  | 1,019 | docked 270 | docked | 360 / 381 |
+  | 1,017 | docked 270 | drawer | 549 / 460 |
+  | 1,000, 900, 800, 761 | docked 270 | drawer | 532 to 360 / 460 to 393 |
+  | 760, 700 | drawer 330 | drawer | no map (one column, as before) |
+
+  At every width from 1,440 down to 700 px nothing overflows and the send button is inside the
+  window. At 390 px the chat is 466 px wide in a 390 px window, and the page before this redesign
+  measured exactly the same: the chat column's own content (the starter questions and the composer)
+  sets that floor, and the brief leaves the chat column alone.
+- **The drawer**, at 900 px with the map open and at 700 px: it starts closed; the toggle opens it
+  at the left edge with a scrim, takes the focus to "Chats", and at 900 px the map under it keeps
+  its 432 px (it covers, it does not push); pressing the scrim closes it; Escape closes it and the
+  focus is back on the toggle; opening a conversation from Chats closes it and the conversation
+  shows; starting a workflow closes it; reopened, the Workflows section still shows the started
+  case; staging a step closes it with the step in the composer.
+- **Live** (Lumen deepseek-v4-flash, the single loop): at 900 px with the map open, the
+  "Measuring area and distance correctly" step asked from the drawer closed it, and the turn drew
+  "Champaign County" in a 432 px map in 64 s, with the send button inside the window.
+- **Resizing**: 1,300 to 950 to 1,300 px with the map open goes docked, a closed drawer, docked.
+- **Recorded turns**: the same layers in all 12 (32 of 32). At 1,440 px this step changes nothing
+  on screen: against step 2's screenshots 10 are identical pixel for pixel and 2 differ in 47 and
+  19 pixels.
+- **Step 2's checks** (`s2check.js`, `s2extra.js`) pass again on the new structure, and the
+  platform build at load is identical pixel for pixel to the page before the redesign at 1,440 and
+  700 px.
+- **The page's checks:** `tsc` and the build, and all 25 `npm run check:*` scripts pass.
+- No Python changed.

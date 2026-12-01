@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { ChatPanel, type ChatMessage, type Mode, type AgentCfg } from './components/ChatPanel';
 import { TopNav } from './components/TopNav';
+import { ChatsSection } from './components/ChatsSection';
+import { SegmentedControl } from './components/SegmentedControl';
+import { isPlatformVariant } from './uiVariant';
 import { Splitter } from './components/Splitter';
 import {
   streamChat, cancelTurn, uploadFiles, absoluteUrl, newThreadId, fetchModels, fetchUiConfig, fetchAgentFile,
@@ -35,6 +38,16 @@ const DEFAULT_CFG: AgentCfg = {
 const CHAT_W_DEFAULT = 460;   // the width the remote-sensing row was tuned against
 const CHAT_W_MIN = 380;       // below this the composer's three 42px circles crowd the textarea out
 const MAP_W_MIN = 360;        // the main pane's floor: the map's layer panel floats over it and needs 312 (288 + gutters)
+// The left panel's width at 1,180 px and below (styles.css, .sidepanel), and the narrowest window
+// in which it, the pane, the seam and the chat fit side by side: 270 + 360 + 8 + 380 = 1,018.
+// Below that, with the pane open, the panel is a drawer (stage 147). With the pane closed the
+// chat needs no floor beside it, and the panel is a drawer at 760 px and below, as before.
+const PANEL_W_NARROW = 270;
+const SPLIT_W = 8;
+const THREE_COLUMNS = PANEL_W_NARROW + MAP_W_MIN + SPLIT_W + CHAT_W_MIN;
+const DRAWER_ALWAYS = '(max-width: 760px)';
+const DRAWER_WITH_PANE = `(max-width: ${THREE_COLUMNS - 1}px)`;
+const matches = (q: string) => typeof window !== 'undefined' && !!window.matchMedia?.(q).matches;
 
 // The first thing anyone reads, and it has to be actionable by the person reading it. It names
 // nothing that DEMO_MODE hides (the settings gear), so the same text serves both modes.
@@ -44,17 +57,31 @@ const GREETING_CHAT = "Explore spatial data and analysis with I-GUIDE AI by aski
 const firstMain = () => host.slots.entries('main')[0];
 const greeting = () => (firstMain()?.item as { greeting?: string } | undefined)?.greeting ?? GREETING_CHAT;
 
+// The left panel's own section (stage 146): History, moved. The sections after it are the `tabs`
+// slot's entries, a plugin's each.
+const CHATS = 'chats';
+const CHATS_SEGMENT = { id: CHATS, label: 'Chats', title: 'Conversations', ariaLabel: 'Conversations' };
+
+// Whether the left panel is shown on a first visit: on a wide window, yes; on one where it would
+// be a drawer over the chat, no. The platform build's header has no panel toggle (its History
+// button opens the panel on Chats), so it starts as it always looked, with no column.
+const panelShownByDefault = () => !isPlatformVariant && !matches(DRAWER_ALWAYS);
+
 // Everything in the saved record that is not the shell's own is a plugin's setting (the map's
 // `spatial`), kept under the key it always had so a returning visitor's choice still holds.
-function loadCfg(): { mode: Mode; cfg: AgentCfg; chatW: number; prefs: Record<string, unknown> } {
+interface Saved { mode: Mode; cfg: AgentCfg; chatW: number; panelOpen: boolean | null; panelSection: string | null;
+                  prefs: Record<string, unknown> }
+function loadCfg(): Saved {
   try {
     const raw = localStorage.getItem('iguide-map-ui');
     if (raw) {
-      const { mode, cfg, chatW, ...prefs } = JSON.parse(raw);
-      return { mode: mode || 'live', cfg: { ...DEFAULT_CFG, ...cfg }, chatW: readChatW(chatW), prefs };
+      const { mode, cfg, chatW, panelOpen, panelSection, ...prefs } = JSON.parse(raw);
+      return { mode: mode || 'live', cfg: { ...DEFAULT_CFG, ...cfg }, chatW: readChatW(chatW),
+               panelOpen: typeof panelOpen === 'boolean' ? panelOpen : null,
+               panelSection: typeof panelSection === 'string' ? panelSection : null, prefs };
     }
   } catch { /* */ }
-  return { mode: 'live', cfg: DEFAULT_CFG, chatW: CHAT_W_DEFAULT, prefs: {} };
+  return { mode: 'live', cfg: DEFAULT_CFG, chatW: CHAT_W_DEFAULT, panelOpen: null, panelSection: null, prefs: {} };
 }
 // A stored width is not to be trusted: an older blob has no field at all, and JSON round-trips
 // NaN and Infinity to null. Only the FLOOR is enforced here — the ceiling depends on the window,
@@ -86,18 +113,43 @@ export default function App() {
   // another (a view).
   const [mainKey, setMainKey] = useState<string | null>(() => firstMain()?.key ?? null);
   const mainPane = host.keyed('main', mainKey);
-  // The tabs beside Chat are plugins' (the `tabs` slot). One whose share link is in the page's
-  // address is the tab the page opens on.
-  const [tab, setTab] = useState<string>(() =>
-    host.slots.entries('tabs').find((e) => (e.item as { opensAtLoad?(): boolean }).opensAtLoad?.())?.key ?? 'chat');
+  // The left panel (stage 146): Chats, then a section per entry of the `tabs` slot, switched by
+  // one control, and hidden or shown from the top bar's toggle. Which section is open and whether
+  // the panel is shown are kept with the page's settings, so a reload does not reopen what the
+  // user closed. A section whose share link is in the page's address opens the panel on it.
+  const [atLoad] = useState(() =>
+    host.slots.entries('tabs').find((e) => (e.item as { opensAtLoad?(): boolean }).opensAtLoad?.())?.key ?? null);
+  const [tab, setTabState] = useState<string>(() => atLoad
+    ?? (init.panelSection && host.keyed('tabs', init.panelSection) ? init.panelSection : CHATS));
+  // A replay shows the panel as a first visit would, whatever this browser saved.
+  const [panelOpen, setPanelOpen] = useState<boolean>(() =>
+    !!atLoad || (REPLAY_KEY ? panelShownByDefault() : init.panelOpen ?? panelShownByDefault()));
+  // Where three columns do not fit, the panel is a drawer over the pane and the chat (stage 147),
+  // with its own open state: closed until asked for, and never saved, so a drawer opened on a
+  // phone does not come back docked over a desktop's map, and narrowing a window does not throw a
+  // drawer over what was being read. Which of the two applies is decided below, from the window
+  // and whether the pane is open.
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(() => !!atLoad && matches(DRAWER_ALWAYS));
+  const [narrow, setNarrow] = useState(() => ({ always: matches(DRAWER_ALWAYS), withPane: matches(DRAWER_WITH_PANE) }));
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const qs = [window.matchMedia(DRAWER_ALWAYS), window.matchMedia(DRAWER_WITH_PANE)];
+    const on = () => setNarrow({ always: qs[0].matches, withPane: qs[1].matches });
+    for (const q of qs) q.addEventListener?.('change', on);
+    return () => { for (const q of qs) q.removeEventListener?.('change', on); };
+  }, []);
+  // Read by callbacks that outlive a render; set where the decision is made, below.
+  const drawerRef = useRef(false);
+  const showPanel = useCallback((on: boolean) => (drawerRef.current ? setDrawerOpen(on) : setPanelOpen(on)), []);
+  const setTab = useCallback((id: string) => {
+    setTabState(id === CHATS || host.keyed('tabs', id) ? id : CHATS);
+    showPanel(true);
+  }, [showPanel]);
   // A demo step on its way to the composer (see ChatPanel's `seed`).
   const [demoSeed, setDemoSeed] = useState<{ text: string; n: number; send: boolean } | null>(null);
-  // A tab's sidebar can fold to a rail. On a narrow window it is a drawer over the chat, so it
-  // folds itself once a case starts or a step is asked: the answer is what you came to see.
-  const [demoOpen, setDemoOpen] = useState(true);
-  const foldIfNarrow = useCallback(() => {
-    if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 760px)').matches) setDemoOpen(false);
-  }, []);
+  // As a drawer the panel covers the chat, so it closes once a conversation is opened, a case
+  // starts or a step is asked: the answer is what you came to see. A docked panel stays.
+  const foldIfNarrow = useCallback(() => setDrawerOpen(false), []);
   const [showSettings, setShowSettings] = useState(false);
   // Which models this agent will accept. Fetched once so the picker offers what is actually
   // served rather than a hardcoded list that drifts; null just means "agent default only".
@@ -115,7 +167,6 @@ export default function App() {
   // load when files are attached, so without this a restored session loses the whole toolkit.
   const sessionFileIds = useRef<string[]>([]);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [showHistory, setShowHistory] = useState(false);
   const memoryRef = useRef<string | null>(null);
   const pendingFileIds = useRef<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
@@ -128,7 +179,11 @@ export default function App() {
   // the same single record as everything else. It has to be in BOTH the payload and the deps: in
   // the payload alone it would only ever be flushed by an unrelated settings change, and a
   // SEPARATE effect writing this key would clobber cfg — setItem replaces the whole object.
-  useEffect(() => { try { localStorage.setItem('iguide-map-ui', JSON.stringify({ ...prefs, mode, cfg, chatW })); } catch { /* */ } }, [mode, cfg, prefs, chatW]);
+  // The panel's state rides along the same way. A replay leaves what this browser saved as it was.
+  const panelSaved = REPLAY_KEY ? { panelOpen: init.panelOpen, panelSection: init.panelSection }
+    : { panelOpen, panelSection: tab };
+  useEffect(() => { try { localStorage.setItem('iguide-map-ui', JSON.stringify({ ...prefs, mode, cfg, chatW, ...panelSaved })); } catch { /* */ } },
+    [mode, cfg, prefs, chatW, panelSaved.panelOpen, panelSaved.panelSection]);
 
   // A replay sends its one turn to the replay server, whatever endpoint and key the settings
   // hold. Overridden here rather than set, so a developer's saved settings are never rewritten.
@@ -347,10 +402,10 @@ export default function App() {
       pushMsg({ role: 'agent', text:
         'That conversation could not be opened — the server has no saved transcript for it. '
         + 'It may have been started before conversations were saved to your account.' });
-      setShowHistory(false);
+      foldIfNarrow();
       return;
     }
-    setShowHistory(false);
+    foldIfNarrow();
     // Identity first: the next turn must continue the SAME agent conversation, and must
     // re-attach the files or the analysis tools will not even load.
     sessionIdRef.current = rec.id;
@@ -364,7 +419,7 @@ export default function App() {
     for (const part of host.list('session')) parts.push(...await part.restore(rec, host.shell()));
     if ((rec.fileIds || []).length) parts.push(`${(rec.fileIds || []).length} file(s) re-attached`);
     pushMsg({ role: 'agent', text: `Continuing "${rec.title}" — ${parts.join(', ')}.` });
-  }, [resolveUrl, pushMsg, tokenMode, asAgentConfig]);
+  }, [resolveUrl, pushMsg, tokenMode, asAgentConfig, foldIfNarrow]);
 
   const resetConversation = useCallback(() => {
     sessionIdRef.current = newSessionId();
@@ -379,8 +434,8 @@ export default function App() {
 
   const startNewSession = useCallback(() => {
     resetConversation();
-    setShowHistory(false);
-  }, [resetConversation]);
+    foldIfNarrow();
+  }, [resetConversation, foldIfNarrow]);
 
   /** Whether a History row is the conversation on screen. A row's id is the client's session id
    *  in dev and demo but the server's memoryId in token mode, so either may match. */
@@ -422,6 +477,9 @@ export default function App() {
   // the local cache once and kept showing that count until someone clicked History. Live, that
   // read as "History (27)" for an account with no conversations at all.
   useEffect(() => { void refreshSessions(); }, [refreshSessions, viewer]);
+  // Opening the Chats section asks again, as opening the History overlay did: another tab of the
+  // page, or another browser in token mode, may have saved a conversation since.
+  useEffect(() => { if ((panelOpen || drawerOpen) && tab === CHATS) void refreshSessions(); }, [panelOpen, drawerOpen, tab, refreshSessions]);
 
   // ---- LIVE: drive the real agent over SSE, updating the map from events ----
   const runLive = useCallback(async (text: string) => {
@@ -653,7 +711,7 @@ export default function App() {
   const isResizing = useCallback(() => resizingRef.current, []);
   const setPref = useCallback((key: string, value: unknown) => setPrefs((p) => ({ ...p, [key]: value })), []);
   const reportDrawn = useCallback((ids: string[]) => setDrawnIds(ids), []);
-  const hideSidebar = useCallback(() => setDemoOpen(false), []);
+  const hideSidebar = useCallback(() => showPanel(false), [showPanel]);
   const ask = useCallback((text: string, send: boolean) =>
     setDemoSeed((s) => ({ text, n: (s?.n ?? 0) + 1, send })), []);
   const shell: Shell = useMemo(() => ({
@@ -668,12 +726,24 @@ export default function App() {
     pref: <T,>(key: string, fallback: T): T => (key in prefs ? (prefs[key] as T) : fallback),
     setPref, reportDrawn,
   }), [busy, mode, demoMode, tokenMode, tab, mainOpen, mainKey, files, readFile, replayMeta, turnsEnded, prefs,
-       exampleIdentity, cfg, hideSidebar, foldIfNarrow, ask, resetConversation, onUpload,
+       exampleIdentity, cfg, setTab, hideSidebar, foldIfNarrow, ask, resetConversation, onUpload,
        openMain, closeMain, toggleMain, isResizing, pushMsg, asAgentConfig, resolveUrl, setPref, reportDrawn]);
   host.publish(shell);
   const sidebar = host.keyed('tabs', tab);
   // Only a pane that exists can be open: without a plugin in `main` the page stays a chat page.
   const mapVisible = mainOpen && !!mainPane;
+  // The panel is a drawer where three columns do not fit: always at 760 px and below, and below
+  // 1,018 px while the pane is open. Opening the map on a mid-width window therefore turns a
+  // docked panel into a closed drawer, and closing it docks the panel again as it was.
+  const drawer = narrow.always || (mapVisible && narrow.withPane);
+  drawerRef.current = drawer;
+  const shown = drawer ? drawerOpen : panelOpen;
+  // A drawer that opens takes the focus, on its chosen section, so the keyboard is where the eye
+  // is; Escape inside it closes it and gives the focus back to the toggle.
+  const drawerShown = drawer && shown;
+  useEffect(() => {
+    if (drawerShown) document.querySelector<HTMLElement>('.sidepanel-head [role=tab][aria-selected=true]')?.focus();
+  }, [drawerShown]);
 
   return (
     <ShellProvider shell={shell}>
@@ -682,85 +752,47 @@ export default function App() {
       {REPLAY_KEY && <ReplayStrip meta={replayMeta} verdict={replayVerdict} error={replayError} />}
       <TopNav demoMode={demoMode || tokenMode} me={tokenMode ? me : null}
         onToggleSettings={() => setShowSettings((s) => !s)}
-        onToggleHistory={() => { setShowHistory((v) => !v); void refreshSessions(); }}
-        sessionCount={sessions.length}
-        tab={tab}
-        tabs={host.slots.entries('tabs').map((e) => ({ id: e.key!, ...(e.item as { label: string; title: string }) }))}
-        onSetTab={(t) => { setTab(t); if (t !== 'chat') setDemoOpen(true); }} />
-      {showHistory && (
-        <div className="history" role="dialog" aria-label="Past conversations">
-          <div className="history-head">
-            <strong>Past conversations</strong>
-            <button className="hbtn" onClick={startNewSession}>New conversation</button>
-            <button className="hbtn" onClick={() => setShowHistory(false)}>Close</button>
-          </div>
-          {/* Where they are kept is DIFFERENT in token mode, and the account badge two inches
-              away already promises that conversations follow the account to another browser.
-              The old line said the opposite of that, to the same person, on the same screen. */}
-          {!sessions.length && (
-            <p className="hempty">
-              No saved conversations yet.{' '}
-              {tokenMode
-                ? 'They will be saved to your I-GUIDE account and follow you to another browser.'
-                : 'They are kept in this browser only.'}
-            </p>
-          )}
-          <ul className="hlist">
-            {sessions.map((s2) => (
-              <li key={s2.id} className={isOpenConversation(s2.id) ? 'hrow current' : 'hrow'}>
-                <button className="hopen" onClick={() => void restoreSession(s2.id)} title="Open and continue">
-                  <span className="htitle">{s2.title}</span>
-                  <span className="hmeta">
-                    {new Date(s2.updatedAt).toLocaleString()} · {s2.messageCount} messages
-                    {s2.layerCount ? ` · ${s2.layerCount} layers` : ''}
-                    {s2.fileCount ? ` · ${s2.fileCount} files` : ''}
-                  </span>
-                </button>
-                {confirmDelete === s2.id ? (
-                  <span className="hconfirm" role="group" aria-label="Confirm delete">
-                    <span>{tokenMode ? 'Delete from your account?' : 'Delete from this browser?'}</span>
-                    <button className="hbtn hdanger" onClick={() => void removeConversation(s2.id)}>Delete</button>
-                    <button className="hbtn" onClick={() => setConfirmDelete(null)}>Cancel</button>
-                  </span>
-                ) : deletingId === s2.id ? (
-                  <span className="hmeta">Deleting…</span>
-                ) : (
-                  // A turn still running here ends with a save that would recreate it.
-                  <button className="hdel" aria-label={`Delete "${s2.title}"`}
-                    disabled={busy && isOpenConversation(s2.id)}
-                    title={busy && isOpenConversation(s2.id)
-                      ? 'Wait for the answer to finish before deleting this conversation'
-                      : 'Delete this conversation'}
-                    onClick={() => { setDeleteError(null); setConfirmDelete(s2.id); }}>×</button>
-                )}
-                {deleteError?.id === s2.id && (
-                  <p className="herr" role="alert">{deleteError.text}</p>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <div className="workspace" style={{ '--chat-w': `${chatW}px` } as CSSProperties}>
-        {/* A tab's column sits on the LEFT, not above the composer: there it took half the chat
-            column and crowded the answers it produces. The conversation keeps its room, and
-            carries across the tabs. */}
-        {sidebar && (
-          <aside key={tab} className={`demoside${demoOpen ? '' : ' closed'}`} aria-label={sidebar.label}>
-            {/* Hidden, not unmounted, when folded: what is open in the column is its own state,
-                and folding must not throw it away. */}
-            <div hidden={!demoOpen}>
-              <sidebar.Sidebar />
-            </div>
-            {!demoOpen && (
-              <button type="button" className="demorail" onClick={() => setDemoOpen(true)}
-                      title={`Show the ${sidebar.label.toLowerCase()}`}
-                      aria-label={`Show the ${sidebar.label.toLowerCase()}`}>
-                <span>{sidebar.label}</span>
-              </button>
-            )}
-          </aside>
+        panelOpen={shown} onTogglePanel={() => showPanel(!shown)}
+        // The platform build's header keeps its History button: it opens the panel on Chats, or
+        // hides it when that is what it shows.
+        onToggleHistory={() => (shown && tab === CHATS ? showPanel(false) : setTab(CHATS))}
+        sessionCount={sessions.length} />
+      {/* The panel sits OUTSIDE .workspace, beside it: the seam, the chat's clamp() and the map's
+          floor all measure .workspace, and with the panel inside it they counted the panel's
+          width as theirs, so between about 760 and 1,020 px three columns overflowed and the
+          chat was clipped on its right (stage 147). */}
+      <div className={`shellbody${drawer ? ' has-drawer' : ''}`}>
+        {/* The left panel, on the LEFT and not above the composer: there a column took half the
+            chat and crowded the answers it produces. Hidden, it takes no width; hidden, not
+            unmounted, because what is open in a section is its own state and hiding the panel
+            must not throw it away. */}
+        {drawer && shown && (
+          // Pressing beside the drawer closes it. A pointer target, not a control: the toggle and
+          // Escape are the keyboard's way.
+          <div className="sidepanel-scrim" aria-hidden="true" onClick={() => setDrawerOpen(false)} />
         )}
+        <aside id="sidepanel" className={`sidepanel${drawer ? ' drawer' : ''}`} hidden={!shown} aria-label="Side panel"
+               onKeyDown={(e) => { if (drawer && e.key === 'Escape') { setDrawerOpen(false); document.querySelector<HTMLElement>('.paneltoggle')?.focus(); } }}>
+          <div className="sidepanel-head">
+            <SegmentedControl label="Sections" value={tab} onChange={setTab}
+              items={[CHATS_SEGMENT, ...host.slots.entries('tabs').map((e) => {
+                const it = e.item as { label: string; title: string };
+                return { id: e.key!, label: it.label, title: it.title };
+              })]} />
+          </div>
+          <div key={tab} className="sidepanel-body" role="tabpanel"
+               aria-label={tab === CHATS ? 'Conversations' : sidebar?.label}>
+            {tab === CHATS ? (
+              <ChatsSection sessions={sessions} busy={busy} tokenMode={tokenMode}
+                isOpen={isOpenConversation} onOpen={(id) => void restoreSession(id)} onNew={startNewSession}
+                confirmDelete={confirmDelete} deletingId={deletingId} deleteError={deleteError}
+                onAskDelete={(id) => { setDeleteError(null); setConfirmDelete(id); }}
+                onCancelDelete={() => setConfirmDelete(null)}
+                onDelete={(id) => void removeConversation(id)} />
+            ) : sidebar && <sidebar.Sidebar />}
+          </div>
+        </aside>
+      <div className="workspace" style={{ '--chat-w': `${chatW}px` } as CSSProperties}>
         {/* MOUNT the main pane only while it is shown. Hiding a map with display:none left it
             mounted at ~40x30 and MapLibre never fired `load`. */}
         {mapVisible && mainPane && <mainPane.Component />}
@@ -791,6 +823,7 @@ export default function App() {
           onSetMode={setMode} onSetCfg={setCfg}
           seed={demoSeed}
         />
+      </div>
       </div>
     </div>
     </ShellProvider>

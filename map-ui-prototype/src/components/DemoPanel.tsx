@@ -27,8 +27,6 @@ interface Props {
   onRun: (prompt: string) => void;
   /** Put a step's question in the composer to edit before sending. */
   onStage: (prompt: string) => void;
-  /** Fold the sidebar to its rail. */
-  onHide: () => void;
 }
 
 type Phase = 'idle' | 'loading' | 'ready' | 'error';
@@ -188,11 +186,8 @@ export function DemoPanel(p: Props) {
     const groups = demosByCategory<AnyCase>([...DEMOS, ...published]);
     return (
       <div className="demopanel" aria-label="Workflows">
-        <div className="demohead">
-          <strong className="demotitle">Workflows</strong>
-          <button type="button" className="demoback fold" onClick={p.onHide}
-                  title="Fold the examples to a rail so the conversation has the room">Hide</button>
-        </div>
+        {/* No heading or Hide of its own (stage 146): the section's name is on the panel's
+            control above it, and the panel is hidden from the top bar. */}
         <p className="demohint">
           Pick an example. Each one starts a new conversation with its data attached, then you ask
           its steps in order. {p.live ? '' : 'Connect to the live agent first: the offline demo cannot run these.'}
@@ -254,8 +249,6 @@ export function DemoPanel(p: Props) {
     <div className="demopanel" aria-label={`Workflow: ${open.title}`}>
       <div className="demonav">
         <button type="button" className="demoback" onClick={() => { choose(null); setNotice(''); }}>← All examples</button>
-        <button type="button" className="demoback fold" onClick={p.onHide}
-                title="Fold the examples to a rail so the conversation has the room">Hide</button>
       </div>
       <p className="demoeyebrow">{open.category}{user && ` · ${user.mine ? VISIBILITY_LABEL[user.visibility] : user.published ? 'Community' : 'Shared with you'}`}</p>
       <h2 className="democasetitle">{open.title}</h2>

@@ -8,6 +8,7 @@ import { type ToolSwitches, fetchToolSwitches, setToolSwitch } from '../toolSwit
 import { DeclaredPanel } from './DeclaredPanel';
 import { ComputeEnvSection } from './ComputeEnvSection';
 import { RulesSection } from './RulesSection';
+import { SegmentedControl } from './SegmentedControl';
 import { SkillsSection } from './SkillsSection';
 
 // A widget is offered only when the frontend plugin that draws it is on this page.
@@ -40,8 +41,6 @@ interface Props {
   /** A declared panel's button: put its question in the composer. */
   onPrompt: (text: string) => void;
   onRefresh: () => void;
-  /** Fold the sidebar to its rail. */
-  onHide: () => void;
   cfg: AgentConfig;
   /** Whether a live agent is connected (skills live on the agent). */
   live: boolean;
@@ -95,8 +94,10 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
           <li key={row.id} className={`plugin-row is-${offForMe && row.state === 'on' ? 'off' : row.state}`}>
             <div className="plugin-head">
               <code className="plugin-id">{row.id}</code>
-              <span className={`plugin-state is-${row.state}`}>{row.state}</span>
-              {offForMe && row.state === 'on' && <span className="plugin-state is-off">off for you</span>}
+              {/* A row with a switch says its state with the switch (stage 145); the chips are for
+                  the rows a user cannot switch. */}
+              {!canSwitch && <span className={`plugin-state is-${row.state}`}>{row.state}</span>}
+              {!canSwitch && offForMe && row.state === 'on' && <span className="plugin-state is-off">off for you</span>}
               {row.kind !== 'tools' && <span className="plugin-kind">{row.kind}</span>}
               {row.tools.length > 0 && (
                 <span className="plugin-count" title={row.tools.join(', ')}>
@@ -148,21 +149,11 @@ export function PluginPanel(p: Props) {
   return (
     <div className="demopanel pluginpanel" aria-label="Tools">
       {/* Stays in view while the list scrolls: the list is long, and the way to the Market
-          should not scroll away with it. */}
+          should not scroll away with it. The section's name is on the panel's control above, and
+          the panel is hidden from the top bar (stage 146), so this holds the control alone. */}
       <div className="pluginhead">
-        <div className="demohead">
-          <strong className="demotitle">Tools</strong>
-          <button type="button" className="demoback fold" onClick={p.onHide}
-                  title="Hide the tools panel" aria-label="Hide the tools panel">Hide</button>
-        </div>
-        <div className="subtabs" role="tablist" aria-label="Tools">
-          {(['installed', 'market'] as SubTab[]).map((id) => (
-            <button key={id} type="button" role="tab" aria-selected={sub === id}
-                    className={`subtab${sub === id ? ' on' : ''}`} onClick={() => setSub(id)}>
-              {id === 'installed' ? 'Installed' : 'Market'}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl className="sub" label="Tools" value={sub} onChange={setSub}
+          items={[{ id: 'installed', label: 'Installed' }, { id: 'market', label: 'Market' }]} />
       </div>
       {standIn && (
         <p className="plugin-when skill-note standin-note" role="status">

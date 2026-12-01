@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import type { AgentConfig } from '../agentClient';
+import { SegmentedControl } from './SegmentedControl';
 import { type Rule, describeRule, fetchRules, ruleId, saveRules, type RuleListing } from '../rules';
 
 // Rules in the Tools tab (stage 119). The deployment's are shown and cannot be changed here; the
@@ -38,12 +39,8 @@ function AddRule({ taken, onAdd }: { taken: string[]; onAdd: (r: Rule) => void }
   const rule = build();
   return (
     <div className="skill-form rule-form">
-      <div className="subtabs" role="tablist" aria-label="Kind of rule">
-        {(['tool', 'answer'] as const).map((k) => (
-          <button key={k} type="button" role="tab" aria-selected={kind === k} className={`subtab${kind === k ? ' on' : ''}`}
-                  onClick={() => setKind(k)}>{k === 'tool' ? 'Before a tool runs' : 'Check the answer'}</button>
-        ))}
-      </div>
+      <SegmentedControl className="sub" label="Kind of rule" value={kind} onChange={setKind}
+        items={[{ id: 'tool', label: 'Before a tool runs' }, { id: 'answer', label: 'Check the answer' }]} />
       {kind === 'tool' ? (
         <>
           <div className="rule-row">
