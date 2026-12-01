@@ -1,8 +1,7 @@
 import { AccountBadge } from './AccountBadge';
 import { IGuideMark } from './IGuideMark';
-import { SegmentedControl } from './SegmentedControl';
 import { TopNavPlatform } from './TopNav.platform';
-import { isPlatformVariant, type AppTab } from '../uiVariant';
+import { isPlatformVariant } from '../uiVariant';
 import type { WhoAmI } from '../agentClient';
 
 export interface TopNavProps {
@@ -12,29 +11,43 @@ export interface TopNavProps {
    *  nobody, and null until the answer lands. */
   me?: WhoAmI | null;
   onToggleSettings: () => void;
+  /** Whether the left panel is shown, and the toggle at the left of the bar (stage 146). */
+  panelOpen: boolean;
+  onTogglePanel: () => void;
+  /** The platform header's History button and its count. That header is kept as it was, so its
+   *  button now opens the left panel on Chats. */
   onToggleHistory: () => void;
   sessionCount: number;
-  tab: AppTab;
-  /** The tabs beside Chat, from the page's plugins, in order. */
-  tabs?: { id: AppTab; label: string; title: string }[];
-  onSetTab: (t: AppTab) => void;
 }
-
-// Chat is the shell's own tab. The others are plugins' (the `tabs` slot, stage 136).
-const CHAT_TAB = { id: 'chat', label: 'Chat', title: 'Ask anything — the map opens when an answer needs it' };
 
 // The header for the rs-embed deployment (issue #20). This used to mirror the I-GUIDE platform
 // chrome with non-functional placeholders — Collections / Apps / Support / a search box — which
 // made the page look like the platform without behaving like it: every one of them was dead on
 // click. They are gone, and the one link that DOES go somewhere replaces them.
 //
-// The MARK is the link back to the platform, so there is no separate text link. Only History
-// and the settings gear remain on the right: the jpy badge and the account avatar were platform
-// placeholders that did nothing here.
+// The MARK is the link back to the platform, so there is no separate text link. Only the settings
+// gear remains on the right: the jpy badge and the account avatar were platform placeholders that
+// did nothing here.
+//
+// Since stage 146 the bar holds no tabs and no History button: Chats, Tools and Workflows are
+// sections of the left panel, and the toggle at the left of the bar hides and shows that panel.
 function TopNavRsEmbed(p: TopNavProps) {
   return (
     <header className="bar">
       <div className="bar-inner">
+        {/* A toggle button: the lens when the panel is shown, the same circle as the composer's.
+            The icon and the name stay the same in both states; aria-pressed is the state. */}
+        <button type="button" className="circle paneltoggle" aria-pressed={p.panelOpen}
+                aria-controls="sidepanel" aria-label="Side panel"
+                title={p.panelOpen ? 'Hide the side panel: chats, tools and workflows'
+                                   : 'Show the side panel: chats, tools and workflows'}
+                onClick={p.onTogglePanel}>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8"
+               strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+            <path d="M9.5 4.5v15" />
+          </svg>
+        </button>
         <div className="brand">
           <a className="marklink" href="https://platform.i-guide.io" target="_blank"
              rel="noopener noreferrer" aria-label="Back to the I-GUIDE Platform"
@@ -43,14 +56,7 @@ function TopNavRsEmbed(p: TopNavProps) {
           </a>
           <span className="brand-name">I-GUIDE AI</span>
         </div>
-        {/* A demo surface, not a second app: the tabs choose what the page is SET UP for, and
-            the conversation carries across all of them. The shared control (stage 145). */}
-        <SegmentedControl className="topnav-seg" label="Workspace" value={p.tab} onChange={p.onSetTab}
-          items={[CHAT_TAB, ...(p.tabs || [])]} />
         <div className="grow" />
-        <button className="navbtn" title="Past conversations" onClick={p.onToggleHistory}>
-          History{p.sessionCount ? ` (${p.sessionCount})` : ''}
-        </button>
         <AccountBadge me={p.me ?? null} />
         {/* In demo mode there is no key to enter and no endpoint worth changing, and the one
             control the dialog still offered — the mock/live switch — is not what an audience

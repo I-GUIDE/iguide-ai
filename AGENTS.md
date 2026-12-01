@@ -1172,10 +1172,16 @@ upload are all registered in `src/plugins/map/index.tsx`.
   document on this origin. A plugin with a view cannot be shared or listed yet.
 - **The pane beside the chat is keyed** (`main`): the map and a view take turns. Open one with
   `shell.openMain(key)`.
-- **A tab is a plugin's too** (the `tabs` slot, stage 136). Tools (`src/plugins/tools/`, with
-  create mode and the panels backend plugins declare) and Workflows (`src/plugins/workflows/`) are
-  plugins. The shell's own tab is Chat. Their ids stay `plugins` and `demos`, which share links
-  and saved state use.
+- **A section of the left panel is a plugin's too** (the `tabs` slot, stage 136; a section since
+  stage 146). Tools (`src/plugins/tools/`, with create mode and the panels backend plugins declare)
+  and Workflows (`src/plugins/workflows/`) are plugins. The shell's own section is Chats (History,
+  moved), always first. Their ids stay `plugins` and `demos`, which share links and saved state
+  use. The panel is hidden and shown from the top bar's toggle and has no Hide of its own; which
+  section is open and whether it is shown are saved with the page's settings.
+- **One of several views is `SegmentedControl`** (`src/components/SegmentedControl.tsx`, stage
+  145), on or off is a `.circle` toggle with `aria-pressed`, and a setting that stays is an
+  `<input type="checkbox" role="switch">` inside `.tool-switch`. All three draw the same lens
+  (`--lens-green`, `--lens-purple`, `--lens-shadow`). Do not add another pill style.
 - **A slot a plugin declares is its own** (`panel.widgets` is the tools plugin's): it adds the
   type by module augmentation of `SlotTypes`, and a plugin that fills it lists the owner in
   `needs` (`src/plugins/index.ts`), so it is left out when the owner is.

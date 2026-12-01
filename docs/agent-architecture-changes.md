@@ -140,6 +140,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 141 | [A tool's time limit, declared](#stage-141) | 2026-12-01 | `ToolFlags.timeout_s` and `retries`, and `AGENT_TOOL_TIMEOUTS` / `AGENT_TOOL_RETRIES` for the operator: the plan's mount point 3. A timed-out call frees the turn; its helper thread is capped at two per tool. Against a satellite-embedding service that never answers, one turn took 687 s without a limit and 134 s with 15 s. No built-in declares a limit |
 | 142 | [A failed model request, answered by a plugin](#stage-142) | 2026-12-01 | `on_request_error(error, ctx)` answers retry, compact or fail (the plan's mount point 2), capped at two per request, never for a time-out. The first plugin, `context_overflow`, compacts after a provider's "too long". Against gemma's real refusal the turn that failed now answers, correctly under the stable compaction and wrongly under the default sliding trim, which dropped the oldest message |
 | 145 | [One segmented control, one lens: the page's switches made one style](#stage-145) | 2026-12-01 | Step 1 of the layout redesign. `SegmentedControl` is the top bar's switcher made a shared component, used in the top bar and the three `.subtabs` places, and it scrolls sideways past what fits. The map and create toggles take the lens when on (`aria-pressed`), and a built-in tool's "on for me" is a drawn switch. No layout change: the 12 recorded turns draw the same 32 layers; the 3 with no map are identical pixel for pixel, and the others differ in the Map button's new on state |
+| 146 | [One left panel: Chats, Tools and Workflows, hidden from the top bar](#stage-146) | 2026-12-01 | Step 2 of the layout redesign. The sections are one panel under the segmented control; the top bar holds a panel toggle and no tabs or History. History is the Chats section: a title search in the page, New conversation under it, Today / Yesterday / Earlier. A hidden panel takes no width (no rail, no Hide buttons) and stays hidden across a reload. The 12 recorded turns draw the same 32 layers on new baselines; live, a county boundary drew with the panel shown and hidden, and hiding it kept the same map and camera |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16080,3 +16081,102 @@ control into a left panel.
 **Not changed.** The layout: the top bar, the History overlay and the tab columns are where they
 were. The control in the narrow rule form scrolls rather than fitting; at 320 px a three-section
 control fits (step 2), and shortening a label was not this step's to decide.
+
+## Stage 146 — One left panel: Chats, Tools and Workflows, hidden from the top bar {#stage-146}
+
+**Why.** Step 2 of [the layout redesign](frontend-layout-redesign.md). Two of the three
+inconsistencies the brief read off the live page were layout. The top switcher looked like three
+views and was not: the chat was always on screen, "Tools" and "Workflows" opened a 320 px column,
+and "Chat" meant "close that column". And History was a 420 px dropdown, top right, listing every
+past conversation over the conversation it belonged to. The maintainer's decisions: one left panel
+with three sections (design A; an icon rail with a flyout was not chosen), hidden from one toggle
+at the left of the top bar and with no Hide of its own, and "New conversation" directly below the
+search box, with no fallback elsewhere.
+
+**Change.**
+- **The left panel** (`App.tsx`, `.sidepanel`): 320 px (270 px at 1,180 px and below, as the
+  column was), white, a line on its right; the segmented control of stage 145 at its top, then the
+  open section, which scrolls on its own. Its sections are Chats, then one per `tabs` entry in their
+  order. Hidden, it takes no width: the 40 px rail (`.demoside.closed`, `.demorail`) and the three
+  Hide buttons (one in `PluginPanel.tsx`, two in `DemoPanel.tsx`) are gone, and so are the Tools and
+  Workflows headings that repeated the control's label beside them. Hidden is not unmounted, so
+  what is open in a section survives hiding the panel, as it survived folding to the rail.
+- **`tab` means "which section is open"**, and whether the panel is shown is a separate boolean
+  (`demoOpen` before, which only folded the column). Both are saved in the `iguide-map-ui` record
+  (`panelSection`, `panelOpen`), so a reload does not reopen what the user closed. A first visit
+  shows the panel on a wide window and hides it at 760 px and below; a section whose share link is
+  in the address (`opensAtLoad`) opens the panel on it. A replay ignores and keeps what the browser
+  saved and shows a first visit's panel, so the screenshots do not depend on the profile.
+- **Chats is the shell's own section** (`components/ChatsSection.tsx`), always first; its
+  segment says "Chats", its tooltip and accessible name "Conversations" (the maintainer's
+  decision). It is History, moved: open a conversation, delete with the confirmation line, the
+  delete held while that conversation's answer is still coming, the empty state and its note on
+  where conversations are kept. New: a 44 px search field and a full-width 44 px "New
+  conversation" directly below it; groups Today, Yesterday and Earlier by last-updated time in the
+  browser's zone, newest first; each row's title on one line with an ellipsis and a line of counts
+  under it ("2 messages · 1 layer"), an Earlier row leading with its date since its group does not
+  say it; the open row in `#eaf5f0` with a bold title and `aria-current`. The search filters the
+  loaded titles in the page (every word, any case); there is no search route, and messages are not
+  loaded until a conversation is opened. The list, its refresh, a new conversation and the delete
+  stay in `App.tsx`; the list is asked for again whenever Chats is shown, as opening History did.
+- **The top bar**: the panel toggle (a 38 px `.circle` with `aria-pressed` and
+  `aria-controls`, the lens when shown), the mark and name, a spacer, the settings. No tabs and no
+  History button.
+- **`shell.hideSidebar` and `foldSidebarIfNarrow` keep their meaning**: hide the panel, and hide it
+  when it is a drawer. Opening a conversation and starting a new one now fold it too (they closed
+  the History overlay).
+- **The `tabs` slot's entry is unchanged** (`label`, `title`, `Sidebar`, `opensAtLoad`,
+  `starters`); its description is now a section of the left panel. `AppTab` is gone: a section id is
+  a string.
+- **The platform build** (`VITE_UI_VARIANT=platform`) keeps its header unchanged. Its History button
+  now opens the panel on Chats, and closes it when that is what it shows; its panel starts hidden,
+  so the page opens as it always looked.
+- **Styles**: `.history*` (the overlay), `.demoside*`, `.demorail` and `.demoback.fold` are gone;
+  `.sidepanel*` and `.chats*` are new.
+
+**Checked.**
+- **Recorded turns** (the 12 of stage 134): the same layers in all 12 (32 of 32). The layout moved
+  (the panel is shown, as on a first visit, and the bar is 7 px taller), so the screenshots are new
+  baselines, `replay/s2` in the session's scratchpad.
+- **In a browser** (`s2check.js`, `s2extra.js`, `live.js` in the session's scratchpad; Chromium,
+  the dev page on a local agent in local mode), no page errors:
+  - First visit at 1,440 px: the panel at 320 px on Chats, the toggle pressed; the top bar holds no
+    tablist and no History button.
+  - Three seeded conversations land under Today, Yesterday and Earlier; "houston" leaves one row;
+    a title with no match says the search reads titles only.
+  - Hidden: no element is drawn where the panel was; still hidden after a reload. Shown again on
+    Workflows: still Workflows after a reload.
+  - A conversation opened from Chats: "Continuing …" with its messages, its layer back on the map's
+    list, its row marked open.
+  - Hiding and showing the panel with the map open: the same MapLibre instance (a property set on
+    it survives), the same centre and zoom, and the map 652 px wide with the panel and 972 px
+    without. Within 2.5 s of a fit the map re-frames on a resize, as it always has
+    (`refitAfterResize`), and the first run of the check caught exactly that.
+  - Delete: "Delete from this browser?" first; Cancel keeps the row, Delete removes it (3 to 2).
+    New conversation starts one and no row stays marked.
+  - The Ridgecrest workflow, started from Workflows: a new conversation, its CSV uploaded to the
+    agent, the map open.
+  - A view opened from a tool's row opens in the pane (the skills listing answered with one plugin
+    carrying a view, since building one needs the sandbox; the frame drew its page).
+  - Tab order: the panel toggle, the mark, settings, the section control (one stop), the search,
+    New conversation, then each row and its delete.
+  - The panel's control: ArrowRight chooses and focuses Tools; with reduced motion the lens arrives
+    in place (transition `0s`, no squash). The step 1 checks of the switch, the toggles and the
+    scrolling rule control pass in the new layout.
+  - `?ui-without=map`, `tools`, `workflows`, and all three: the control shows Chats plus the
+    sections that exist, each draws, and the composer has the buttons of the plugins on the page.
+  - The platform build: its own header (the "Knowledge Elements" brand, the placeholders, History
+    and settings), no toggle, no column at load; History opens the panel on Chats and closes it.
+  - Live turns (Lumen deepseek-v4-flash, the single loop), "Show the boundary of Champaign County,
+    Illinois on the map.": with the panel shown, the layer drawn in a 652 px map in 66 s, and the
+    finished turn listed under Today as the open conversation; with it hidden, the layer drawn in a
+    972 px map in 66 s.
+- **The page's checks:** `tsc` and the build, and all 25 `npm run check:*` scripts pass, among them
+  a new one, `check:chats` (18 checks: the title search, the day groups across a daylight-saving
+  day, the counts line), which also passes with `TZ=America/Chicago` and `TZ=Asia/Kolkata`.
+  `check:shell`: 41 files, 1.20 MB unminified of 5.48 MB. `App.tsx` 800 to 785 lines.
+- No Python changed.
+
+**Not changed here.** Below about 1,020 px with the map open, three columns do not fit (270 + 360 +
+8 + 380) and the chat is clipped on its right, exactly as it was with the Workflows or Tools column
+open before this stage. Step 3 makes the panel a drawer there.

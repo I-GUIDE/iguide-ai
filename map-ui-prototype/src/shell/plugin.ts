@@ -21,7 +21,8 @@ export interface Shell {
   live: boolean;
   demoMode: boolean;
   tokenMode: boolean;
-  /** The tab that is open: `chat`, or the key of an entry in the `tabs` slot. */
+  /** The section of the left panel that is open: `chats` (the shell's own), or the key of an
+   *  entry in the `tabs` slot. It stays the open section while the panel is hidden. */
   tab: string;
   /** Whether the server knows who this is. `none`: the deployment identifies nobody (dev,
    *  demo). `unknown` until it has answered. */
@@ -36,10 +37,11 @@ export interface Shell {
   /** The replayed recording, in a replay build; null otherwise. `turnsEnded` counts finished turns. */
   replay: { meta: ReplayMeta | null; turnsEnded: number } | null;
 
+  /** Open this section of the left panel, and show the panel. */
   setTab(id: string): void;
-  /** Fold the open tab's sidebar to its rail. */
+  /** Hide the left panel. It takes no width while hidden, and its open section keeps its state. */
   hideSidebar(): void;
-  /** On a narrow window the sidebar is a drawer over the chat: fold it so the answer shows. */
+  /** On a narrow window the left panel is a drawer over the chat: hide it so the answer shows. */
   foldSidebarIfNarrow(): void;
   /** Hand the composer a question: put there for the user to read, or sent as if typed. */
   ask(text: string, send: boolean): void;
@@ -135,14 +137,19 @@ export interface UploadHooks {
 
 /** What each slot the shell declares takes. */
 export interface ShellSlotTypes {
+  /** A section of the left panel (stage 146; a tab beside Chat before it). */
   'tabs': {
+    /** The section's name on the panel's segmented control. */
     label: string;
+    /** Its tooltip there. */
     title: string;
-    /** The tab's left column, mounted while the tab is open. */
+    /** What the section shows, mounted while it is the open section (kept while the panel is
+     *  hidden). */
     Sidebar: ComponentType;
-    /** True when the page's address asks for this tab (a share link it handles). */
+    /** True when the page's address asks for this section (a share link it handles): the page
+     *  opens with the panel shown on it. */
     opensAtLoad?(): boolean;
-    /** False hides the chat's starter questions on this tab. */
+    /** False hides the chat's starter questions while this section is open. */
     starters?: boolean;
   };
   'main': {
@@ -173,7 +180,7 @@ export interface ShellSlotTypes {
 export interface SlotTypes extends ShellSlotTypes {}
 
 export const SHELL_SLOTS: Record<keyof ShellSlotTypes, SlotDecl> = {
-  'tabs': { kind: 'keyed', about: 'A tab beside Chat, with the left column it opens. The key is the tab\'s id.' },
+  'tabs': { kind: 'keyed', about: 'A section of the left panel, after the shell\'s own Chats, with what it shows. The key is the section\'s id.' },
   'main': { kind: 'keyed', about: 'What the pane beside the chat can show, one at a time (the map, a plugin\'s view). The shell owns whether it is open, which entry it shows, its width and the seam.' },
   'app.effects': { kind: 'list', about: 'Components that are always mounted and draw nothing: a plugin\'s effects.' },
   'composer.buttons': { kind: 'list', about: 'Round buttons in the composer, left of Attach.' },

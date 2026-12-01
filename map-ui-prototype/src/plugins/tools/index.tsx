@@ -85,7 +85,6 @@ function ToolsSidebar() {
       }}
       onPrompt={(t) => shell.ask(t, false)}
       onRefresh={refresh}
-      onHide={shell.hideSidebar}
       cfg={cfg} live={live} skillToken={skillToken}
       onSkillTokenUsed={() => {
         store.set((s) => ({ ...s, skillToken: null }));

@@ -41,8 +41,6 @@ interface Props {
   /** A declared panel's button: put its question in the composer. */
   onPrompt: (text: string) => void;
   onRefresh: () => void;
-  /** Fold the sidebar to its rail. */
-  onHide: () => void;
   cfg: AgentConfig;
   /** Whether a live agent is connected (skills live on the agent). */
   live: boolean;
@@ -151,13 +149,9 @@ export function PluginPanel(p: Props) {
   return (
     <div className="demopanel pluginpanel" aria-label="Tools">
       {/* Stays in view while the list scrolls: the list is long, and the way to the Market
-          should not scroll away with it. */}
+          should not scroll away with it. The section's name is on the panel's control above, and
+          the panel is hidden from the top bar (stage 146), so this holds the control alone. */}
       <div className="pluginhead">
-        <div className="demohead">
-          <strong className="demotitle">Tools</strong>
-          <button type="button" className="demoback fold" onClick={p.onHide}
-                  title="Hide the tools panel" aria-label="Hide the tools panel">Hide</button>
-        </div>
         <SegmentedControl className="sub" label="Tools" value={sub} onChange={setSub}
           items={[{ id: 'installed', label: 'Installed' }, { id: 'market', label: 'Market' }]} />
       </div>

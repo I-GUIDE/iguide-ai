@@ -48,7 +48,7 @@ a { color: var(--link); }
    while the visible line stays the 1px the chat's border-left used to draw. A flex ITEM and not
    an overlay, so it shrinks the map's box instead of covering the OSM attribution the basemap's
    terms require. z-index above .leftpanel's 5 so the handle stays clickable with the map at its
-   minimum, and below .history's 30. */
+   minimum. */
 .splitter { flex: 0 0 var(--split-w); position: relative; z-index: 6; background: transparent;
   cursor: col-resize; user-select: none; -webkit-user-select: none;
   /* React registers touchmove passively at the root, so preventDefault in a touch handler is a
@@ -440,34 +440,6 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .lp-layers .lp-legend .llabel { font-size: 11px; opacity: 0.85; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
 
-/* Past-conversation picker: an overlay rather than a sidebar, so it never competes with the
-   map for width and needs no layout change to the workspace. */
-.history { position: absolute; top: 64px; right: 18px; z-index: 30; width: min(420px, calc(100vw - 36px));
-  max-height: 70vh; overflow: auto; background: #fff; border: 1px solid var(--line);
-  border-radius: 12px; box-shadow: var(--shadow); padding: 12px 14px; }
-.history-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.history-head strong { flex: 1; font-size: 14px; }
-.hbtn { font-size: 12px; border: 1px solid var(--line); background: #fff; border-radius: 999px;
-  padding: 4px 10px; cursor: pointer; }
-.hbtn:hover { background: var(--soft); }
-.hempty { color: var(--muted); font-size: 13px; margin: 6px 2px; }
-.hlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.hrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-radius: 8px; }
-.hrow:hover { background: var(--soft); }
-.hrow.current { background: var(--soft); box-shadow: inset 2px 0 0 var(--brand); }
-.hopen { flex: 1; text-align: left; border: 0; background: none; cursor: pointer; padding: 8px 8px;
-  display: flex; flex-direction: column; gap: 2px; box-shadow: none; }
-.htitle { font-size: 13.5px; color: var(--ink); }
-.hmeta { font-size: 11.5px; color: var(--muted); }
-.hdel { border: 0; background: none; color: #9aa0a6; font-size: 16px; cursor: pointer;
-  padding: 4px 8px; box-shadow: none; }
-.hdel:hover { color: #b42318; }
-.hdel:disabled { opacity: .35; cursor: not-allowed; }
-/* Its own line under the row: beside the title it squeezed a long title into three lines. */
-.hconfirm { flex-basis: 100%; display: flex; align-items: center; justify-content: flex-end; gap: 6px;
-  font-size: 12px; color: var(--muted); padding: 0 8px 8px; }
-.hdanger { color: #b42318; border-color: #f1b5ae; }
-.herr { flex-basis: 100%; margin: 0 8px 8px; font-size: 12px; color: #b42318; }
 
 /* ---- the segmented control (components/SegmentedControl.tsx, stage 145) --------------------
    One of several views. The top bar's switcher made into the one control every such choice
@@ -626,30 +598,81 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .app.replay-capture { height: auto; min-height: 100vh; overflow: visible; }
 .app.replay-capture .workspace { align-items: flex-start; }
 .app.replay-capture .chat { height: auto; }
+.app.replay-capture .sidepanel { height: auto; align-self: stretch; }
 .app.replay-capture .transcript { flex: none; overflow: visible; }
 .app.replay-capture .mapwrap { position: sticky; top: 0; height: 820px; flex: 1; align-self: flex-start; }
 .replay-strip { background: #1f2937; color: #f9fafb; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 6px 16px; }
 .replay-strip.bad { background: #7f1d1d; }
 .replay-strip .replay-line { padding-left: 1.5em; }
 
-/* ---- the Demos tab, above the composer --------------------------------------------------- */
-.demoside { flex: 0 0 320px; height: 100%; overflow-y: auto; background: var(--bg);
-            border-right: 1px solid var(--line); min-width: 0; }
-.demoside.closed { flex-basis: 40px; overflow: hidden; }
-.demorail { width: 100%; height: 100%; border: none; background: transparent; cursor: pointer;
-            display: flex; justify-content: center; padding-top: 18px; color: #3b4046; }
-.demorail span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 13px; font-weight: 650;
-                 letter-spacing: .04em; }
-.demorail:hover, .demorail:focus-visible { background: var(--soft); }
-@media (max-width: 1180px) { .demoside { flex-basis: 270px; } }
+/* ---- the left panel (App.tsx, stage 146) -------------------------------------------------------
+   Chats, Tools and Workflows as sections of one column, switched by one segmented control at its
+   top; the open section scrolls on its own. Hidden from the top bar's toggle, it takes no width
+   (the `hidden` attribute): no rail, no Hide button of its own. */
+.sidepanel { flex: 0 0 320px; height: 100%; min-width: 0; background: var(--panel);
+             border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+.sidepanel[hidden] { display: none; }
+.sidepanel-head { flex: none; padding: 12px 16px 8px; }
+.sidepanel-body { flex: 1; min-height: 0; overflow-y: auto; }
+@media (max-width: 1180px) { .sidepanel { flex-basis: 270px; } }
 /* Narrow: a drawer over the chat rather than a column that crushes it. */
 @media (max-width: 760px) {
-  .demoside:not(.closed) { position: absolute; inset: 0 auto 0 0; width: min(330px, 88vw); z-index: 9;
-                           box-shadow: 0 0 24px rgba(0, 0, 0, .18); }
+  .sidepanel { position: absolute; inset: 0 auto 0 0; width: min(330px, 88vw); z-index: 9;
+               box-shadow: 0 0 24px rgba(0, 0, 0, .18); }
 }
-.demopanel { padding: 14px 16px 18px; }
+
+/* The panel toggle, at the left of the top bar: the composer's toggle circle, a size down so the
+   bar keeps its height. Its on state is the shared lens (.circle[aria-pressed="true"]). */
+.circle.paneltoggle { width: 38px; height: 38px; margin-right: -6px; }
+.circle.paneltoggle:not([aria-pressed="true"]) { color: #5b6168; }
+
+/* ---- the Chats section (components/ChatsSection.tsx): History, moved -------------------------- */
+.chats { padding: 4px 16px 18px; }
+.chats-head { display: grid; gap: 8px; margin-bottom: 8px; }
+.chats-search { height: 44px; width: 100%; box-sizing: border-box; border: 1px solid transparent;
+  border-radius: 999px; background: var(--soft); padding: 0 18px; font: inherit; font-size: 14px;
+  color: var(--ink); outline: none; }
+.chats-search::placeholder { color: #80868e; }
+.chats-search:focus-visible { border-color: var(--brand); background: var(--panel); box-shadow: 0 0 0 3px rgba(26, 163, 122, .15); }
+.chats-new { height: 44px; width: 100%; font-size: 14px; font-weight: 600; color: var(--link);
+  border-color: #cfe3d7; box-shadow: none; }
+.chats-new:hover:not(:disabled) { background: #eaf5f0; }
+.chats-new:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.chats-empty { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 10px 2px; }
+.chats-group { margin-top: 12px; }
+.chats-grouphead { margin: 0 6px 4px; font-size: 11px; font-weight: 600; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--muted); }
+.chats-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.chats-row { display: flex; flex-wrap: wrap; align-items: center; border-radius: 10px; min-width: 0; }
+.chats-row:hover { background: var(--soft); }
+/* The open conversation: a pale green fill and a bold title. */
+.chats-row.current, .chats-row.current:hover { background: #eaf5f0; }
+.chats-row.current .chats-title { font-weight: 700; }
+.chats-open { flex: 1; min-width: 0; text-align: left; border: 0; background: none; cursor: pointer;
+  padding: 8px 6px 8px 10px; display: flex; flex-direction: column; gap: 1px; box-shadow: none; border-radius: 10px; }
+.chats-open:hover:not(:disabled) { background: none; }
+.chats-open:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.chats-title { font-size: 13.5px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chats-meta { font-size: 11.5px; color: var(--muted); }
+.chats-deleting { padding: 0 10px; }
+.chats-del { border: 0; background: none; color: #9aa0a6; font-size: 16px; cursor: pointer;
+  padding: 4px 10px; box-shadow: none; }
+.chats-del:hover:not(:disabled) { color: #b42318; background: none; }
+.chats-del:disabled { opacity: .35; cursor: not-allowed; }
+.chats-del:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+/* Its own line under the row: beside the title it squeezed a long title into three lines. */
+.chats-confirm { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px;
+  font-size: 12px; color: var(--muted); padding: 0 8px 8px; }
+.chats-err { flex-basis: 100%; margin: 0 10px 8px; font-size: 12px; color: #b42318; }
+.hbtn { font-size: 12px; border: 1px solid var(--line); background: #fff; border-radius: 999px;
+  padding: 4px 10px; cursor: pointer; }
+.hbtn:hover { background: var(--soft); }
+.hdanger { color: #b42318; border-color: #f1b5ae; }
+
+/* ---- a section's content: Workflows (components/DemoPanel.tsx) and Tools ------------------- */
+.demopanel { padding: 4px 16px 18px; }
 /* The Plugins tab (components/PluginPanel.tsx): the server's list, read-only, and the market. */
-.pluginpanel .pluginhead { position: sticky; top: 0; z-index: 1; background: var(--bg); margin: -14px -16px 0; padding: 14px 16px 2px; }
+.pluginpanel .pluginhead { position: sticky; top: 0; z-index: 1; background: var(--panel); margin: -4px -16px 0; padding: 4px 16px 2px; }
 .pluginpanel .plugintally { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
 .pluginpanel .pluginempty { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: #5b6168; }
 .pluginpanel .pluginempty p { margin: 0 0 6px; }
@@ -728,7 +751,6 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .democard, :root:not([data-theme="light"]) .demoback { background: transparent; }
 }
-.demoback.fold { margin-left: auto; }
 
 /* An open demo case: nav row, then title, description, and labelled sections. */
 .demonav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
