@@ -30,24 +30,35 @@ export interface TopNavProps {
 // did nothing here.
 //
 // Since stage 146 the bar holds no tabs and no History button: Chats, Tools and Workflows are
-// sections of the left panel, and the toggle at the left of the bar hides and shows that panel.
+// sections of the left panel. Since stage 148 the bar holds the panel's toggle only while the
+// panel is hidden; shown, the toggle is beside the section tabs.
+/** The left panel's toggle (stages 146 and 148). One component in two places: beside the section
+ *  tabs while the panel is shown, at the left of the top bar while it is hidden, so it is always
+ *  where the panel is or would be. The lens when the panel is shown; the icon and the name stay
+ *  the same in both states, and aria-pressed is the state. */
+export function PanelToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" className="circle paneltoggle" aria-pressed={open}
+            aria-controls="sidepanel" aria-label="Side panel"
+            title={open ? 'Hide the side panel: chats, tools and workflows'
+                        : 'Show the side panel: chats, tools and workflows'}
+            onClick={onToggle}>
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8"
+           strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+        <path d="M9.5 4.5v15" />
+      </svg>
+    </button>
+  );
+}
+
 function TopNavRsEmbed(p: TopNavProps) {
   return (
     <header className="bar">
       <div className="bar-inner">
-        {/* A toggle button: the lens when the panel is shown, the same circle as the composer's.
-            The icon and the name stay the same in both states; aria-pressed is the state. */}
-        <button type="button" className="circle paneltoggle" aria-pressed={p.panelOpen}
-                aria-controls="sidepanel" aria-label="Side panel"
-                title={p.panelOpen ? 'Hide the side panel: chats, tools and workflows'
-                                   : 'Show the side panel: chats, tools and workflows'}
-                onClick={p.onTogglePanel}>
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8"
-               strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
-            <path d="M9.5 4.5v15" />
-          </svg>
-        </button>
+        {/* The panel's toggle is here only while the panel is hidden: shown, it sits beside the
+            section tabs at the top of the panel (stage 148). */}
+        {!p.panelOpen && <PanelToggle open={false} onToggle={p.onTogglePanel} />}
         <div className="brand">
           <a className="marklink" href="https://platform.i-guide.io" target="_blank"
              rel="noopener noreferrer" aria-label="Back to the I-GUIDE Platform"

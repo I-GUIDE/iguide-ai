@@ -33,7 +33,10 @@ Three things on the page are inconsistent. Each was read off the live page, not 
 - **Design A:** one left panel with three sections. Design B (an icon rail with a flyout) was
   considered and not chosen.
 - **The left panel can be hidden,** from one toggle button at the left of the top bar. The panel
-  has no "Hide" button of its own.
+  has no "Hide" button of its own. *Revised by the maintainer on 2026-12-01, after it was built:
+  while the panel is shown, the toggle sits at the top of the panel, left of the section tabs;
+  only while it is hidden is the toggle in the top bar, at the same left edge
+  ([stage 148](agent-architecture-changes.md#stage-148)).*
 - **"New conversation" sits directly below the search box** in the Chats section, full width. It
   is not in the top bar. With the panel hidden, or on another section, there is no visible way to
   start a conversation, and the maintainer declined a fallback (a top-bar icon or a shortcut).

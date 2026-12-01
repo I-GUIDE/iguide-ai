@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { ChatPanel, type ChatMessage, type Mode, type AgentCfg } from './components/ChatPanel';
-import { TopNav } from './components/TopNav';
+import { PanelToggle, TopNav } from './components/TopNav';
 import { ChatsSection } from './components/ChatsSection';
 import { SegmentedControl } from './components/SegmentedControl';
 import { isPlatformVariant } from './uiVariant';
@@ -746,6 +746,23 @@ export default function App() {
   useEffect(() => {
     if (drawerShown) document.querySelector<HTMLElement>('.sidepanel-head [role=tab][aria-selected=true]')?.focus();
   }, [drawerShown]);
+  // The toggle moves with the panel (stage 148): beside the tabs while shown, in the bar while
+  // hidden. When the panel hides, focus that was in it, or on nothing, goes to the bar's toggle;
+  // when a docked panel shows, focus that was on the bar's toggle (now gone) goes to the panel's.
+  const wasShown = useRef(shown);
+  useEffect(() => {
+    if (wasShown.current === shown) return;
+    wasShown.current = shown;
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      const lost = !active || active === document.body;
+      if (!shown && (lost || document.getElementById('sidepanel')?.contains(active))) {
+        document.querySelector<HTMLElement>('.bar .paneltoggle')?.focus();
+      } else if (shown && !drawer && lost) {
+        document.querySelector<HTMLElement>('.sidepanel-head .paneltoggle')?.focus();
+      }
+    });
+  }, [shown, drawer]);
 
   return (
     <ShellProvider shell={shell}>
@@ -774,8 +791,11 @@ export default function App() {
           <div className="sidepanel-scrim" aria-hidden="true" onClick={() => setDrawerOpen(false)} />
         )}
         <aside id="sidepanel" className={`sidepanel${drawer ? ' drawer' : ''}`} hidden={!shown} aria-label="Side panel"
-               onKeyDown={(e) => { if (drawer && e.key === 'Escape') { setDrawerOpen(false); document.querySelector<HTMLElement>('.paneltoggle')?.focus(); } }}>
+               onKeyDown={(e) => { if (drawer && e.key === 'Escape') setDrawerOpen(false); }}>
           <div className="sidepanel-head">
+            {/* Left of the tabs while the panel is shown (stage 148); hidden, it is in the bar,
+                at the same left edge. */}
+            <PanelToggle open onToggle={() => showPanel(false)} />
             <SegmentedControl label="Sections" value={tab} onChange={setTab}
               items={[CHATS_SEGMENT, ...host.slots.entries('tabs').map((e) => {
                 const it = e.item as { label: string; title: string };

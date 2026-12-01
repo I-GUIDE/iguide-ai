@@ -144,6 +144,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 145 | [One segmented control, one lens: the page's switches made one style](#stage-145) | 2026-12-01 | Step 1 of the layout redesign. `SegmentedControl` is the top bar's switcher made a shared component, used in the top bar and the three `.subtabs` places, and it scrolls sideways past what fits. The map and create toggles take the lens when on (`aria-pressed`), and a built-in tool's "on for me" is a drawn switch. No layout change: the 12 recorded turns draw the same 32 layers; the 3 with no map are identical pixel for pixel, and the others differ in the Map button's new on state |
 | 146 | [One left panel: Chats, Tools and Workflows, hidden from the top bar](#stage-146) | 2026-12-01 | Step 2 of the layout redesign. The sections are one panel under the segmented control; the top bar holds a panel toggle and no tabs or History. History is the Chats section: a title search in the page, New conversation under it, Today / Yesterday / Earlier. A hidden panel takes no width (no rail, no Hide buttons) and stays hidden across a reload. The 12 recorded turns draw the same 32 layers on new baselines; live, a county boundary drew with the panel shown and hidden, and hiding it kept the same map and camera |
 | 147 | [The left panel is a drawer where three columns do not fit](#stage-147) | 2026-12-01 | Step 3 of the layout redesign. The panel moves beside `.workspace`, so the seam and the chat's clamp measure only the map and the chat; before, they counted the column's width and clipped the send button up to 243 px past the window between 760 and 1,018 px with the map open. The panel is a drawer at 760 px and below, and below 1,018 px while the pane is open (the brief's 760 px proved wrong there), with a scrim, focus and Escape, closed by opening a conversation or asking a step. Nothing overflows from 1,440 to 700 px; the 12 recorded turns draw the same 32 layers |
+| 148 | [The panel's toggle sits with the panel](#stage-148) | 2026-12-01 | The maintainer's revision of stage 146: the toggle is left of the section tabs while the panel is shown, and in the top bar only while it is hidden. The bar keeps its height either way (it moved the page 12 px on each toggle), and at 1,180 px and below the tabs are tightened so "Workflows" is not cut |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16396,3 +16397,34 @@ local mode), no page errors:
   700 px.
 - **The page's checks:** `tsc` and the build, and all 25 `npm run check:*` scripts pass.
 - No Python changed.
+
+## Stage 148 — The panel's toggle sits with the panel {#stage-148}
+
+**Why.** The maintainer's revision of stage 146, after using it on the prototype server: the
+button that hides the panel belongs with the panel, left of the Chats / Tools / Workflows tabs.
+(First asked for on their right, then moved to the left; this records where it ended.) A hidden
+panel cannot hold its own toggle, so while the panel is hidden the toggle is in the top bar, at
+the left edge, where stage 146 put it.
+
+**Change.**
+- **One component, two places.** `PanelToggle` (`components/TopNav.tsx`): drawn at the head of the
+  panel, before the `SegmentedControl`, while the panel is shown, and by the top bar only while it
+  is hidden. Same icon, name ("Side panel"), lens and `aria-pressed` in both. The panel still has
+  no other Hide.
+- **Focus goes with it.** When the panel hides, focus that was in it, or on nothing, moves to the
+  bar's toggle; when a docked panel shows from the bar, focus moves to the panel's toggle (a
+  drawer still focuses its chosen section, as in stage 147). Escape in the drawer now closes it
+  through the same rule instead of focusing a fixed element.
+- **The bar keeps its height.** Without the 38 px button the bar was 44 px, with it 56 px, so the
+  whole page moved 12 px on every toggle. `.bar-inner` has a 56 px floor in this layout.
+- **The tabs fit beside it.** At 1,180 px and below the docked panel is 270 px, and the three
+  tabs at their 14 px padding needed 226 px of the 196 left beside the button: "Workflows" was
+  cut and scrolled. There, and only for the docked panel, segments get 9 px padding. The 320 px
+  panel and the 330 px drawer are unchanged.
+
+**Checked** (preview build, Playwright, 1,440, 1,100 with and without the map, 900 with the map,
+700): the toggle is left of the tabs (x 12–50, first tab at 61) and no tab overflows at any of
+them; hidden, the toggle is in the bar and the bar is 56 px in both states, with the workspace's
+top at 74 px in both; Enter on the panel's toggle hides the panel and focus lands on the bar's,
+Enter there shows it and focus lands on the panel's (on the chosen section in a drawer); Escape
+in the drawer closes it with focus on the bar's toggle. Every `npm run check:*` passes.

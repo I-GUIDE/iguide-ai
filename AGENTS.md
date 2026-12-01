@@ -1191,7 +1191,8 @@ upload are all registered in `src/plugins/map/index.tsx`.
   stage 146). Tools (`src/plugins/tools/`, with create mode and the panels backend plugins declare)
   and Workflows (`src/plugins/workflows/`) are plugins. The shell's own section is Chats (History,
   moved), always first. Their ids stay `plugins` and `demos`, which share links and saved state
-  use. The panel is hidden and shown from the top bar's toggle and has no Hide of its own; which
+  use. The panel has one toggle, `PanelToggle`: left of the section tabs while the panel is shown,
+  at the left of the top bar only while it is hidden (stage 148), with focus handed across; which
   section is open and whether it is shown are saved with the page's settings. It sits beside
   `.workspace`, not in it (stage 147), because the seam and the chat's `clamp()` measure
   `.workspace`; where three columns do not fit it is a drawer, decided in `App.tsx`.
