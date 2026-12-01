@@ -609,7 +609,7 @@ def builtin_plugins() -> List[Plugin]:
                turn_end_check=_rules_answer_check,
                about="rules written as data: ask before or refuse a tool call whose arguments "
                      "match, or check that the answer mentions something after a tool ran",
-               enabled_by="AGENT_RULES_FILE, and each signed-in user's own rules (Plugins tab)"),
+               enabled_by="AGENT_RULES_FILE, and each signed-in user's own rules (Tools tab)"),
         # Each user's compute environment (stage 124): the agent may ask for one more host for the
         # user's code runs, and only the user's approval adds it.
         Plugin(id="compute_env", peers=BOTH, order=255, tools=_compute_env_tools, when=_compute_env_when,

@@ -8,7 +8,7 @@ import {
   unshareSkill, updateFromGithub,
 } from '../skills';
 
-// Skills in the Plugins tab (architecture stage 115). Installed shows the user's own skills and
+// Skills in the Tools tab (architecture stage 115). Installed shows the user's own skills and
 // the ones they installed; Market shows public skills of others. Listed is not installed: a skill
 // reaches the user's agent only from Installed, pinned to the version they installed. The rules
 // are the server's (agent_runtime/user_skills.py); this draws what it says and asks it to act.
@@ -369,7 +369,7 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
               adds it to your agent only, at the version you installed.</p>
           </div>
         )}
-        <p className="plugin-foot">Sharing plugins that add tools comes later; skills come first.</p>
+        <p className="plugin-foot">Skills and tools people listed publicly. A tool is listed only after the host ran its tests and they checked a value.</p>
       </>
     );
   }

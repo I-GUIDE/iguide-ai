@@ -21,7 +21,7 @@ export interface TopNavProps {
 
 const TABS: { id: AppTab; label: string; title: string }[] = [
   { id: 'chat', label: 'Chat', title: 'Ask anything — the map opens when an answer needs it' },
-  { id: 'plugins', label: 'Plugins', title: 'What this agent has installed, and plugins people have shared' },
+  { id: 'plugins', label: 'Tools', title: 'What this agent can do: your skills and tools, built-in tools, and tools people have shared' },
   { id: 'demos', label: 'Workflows', title: 'Step-by-step spatial analysis workflows: start one, then ask its steps' },
 ];
 

@@ -403,7 +403,7 @@ Two peers, `analyze` and `code`, share nearly all of it; each manifest's `peers`
 tool takes part in a host behaviour by declaring a flag on its manifest (`ToolFlags`: not
 idempotent, map-only, vector-only), not by being added to a set of names somewhere else.
 `AGENT_PLUGINS_DISABLED` leaves plugins out by id, and a misspelt id stops the boot. `GET /agent/plugins`
-(and the map UI's Plugins tab, under Installed) lists every plugin with its state, the reason when it is off, and
+(and the map UI's Tools tab, under Installed > Built-in tools) lists every plugin with its state, the reason when it is off, and
 its tools; it is read-only (`agent_runtime/plugins/catalog.py`, stage 110).
 
 **Users' skills are stored per user and reach only their own turns** (`agent_runtime/user_skills.py`,
@@ -424,7 +424,7 @@ installed ones for their owner. Its code never runs in the agent's process.
 **Create mode is the user's to enter** (`agent_runtime/create_mode.py`, stage 122). The request's
 `createMode`, set by a toggle the user presses, binds four draft tools (write, read, test, submit) on
 a draft in the workspace's `plugin_draft/`. The model cannot enter it. Submit stores a draft that is
-not installed, and installing it in the Plugins tab is the approval. A second submit revises the
+not installed, and installing it in the Tools tab is the approval. A second submit revises the
 same draft until it is installed, and never replaces an installed plugin.
 
 **A user's guards and checks run in the sandbox too** (`agent_runtime/sandboxed_hooks.py`, stage 123).
@@ -439,6 +439,13 @@ at or below the deployment's `AGENT_CODE_EXEC_EGRESS`, and hosts they added (pub
 approval card. `effective()` is what the egress side reads. Until the proxy applies it
 (`policy.PER_USER`), runs get the deployment's level, and the panel and the tool say so.
 
+**The UI says "Tools"; the code says "plugin"** (stage 125). A plugin is the installable package and
+binds zero or more tools. Keep "plugin" in code, the API and docs, and "tool" in what users read.
+A signed-in user can switch a built-in off for their own turns (`agent_runtime/plugin_prefs.py`).
+`resolve_tools` leaves its tools out, guards still run, and the deployment always wins. Anything
+cached for every caller must be built as nobody: `catalog.describe()` once leaked the first
+caller's switches and installs to everyone.
+
 **A plugin's panel is declared in its manifest** (`Plugin.panel`, stage 118): a widget the map UI
 ships, named, or elements the UI draws (text, input, choice, a button that stages a prompt). It is
 validated at boot and served in `GET /agent/plugins`. Do not add a plugin id to frontend code to give
@@ -447,7 +454,7 @@ it a panel; declare the panel.
 **Rules are data the `rules` plugin applies** (`agent_runtime/rules.py`, stage 119): ask before or
 refuse a tool call whose arguments match, or check that the answer mentions something. They come
 from `AGENT_RULES_FILE` (validated at boot; a bad file stops it) and each signed-in user's own list
-(`/agent/rules`). A rule never allows, so no source can loosen another.
+(`/agent/rules`, Tools > Rules). A rule never allows, so no source can loosen another.
 
 **A subagent is the loop engine run again** (`agent_runtime/subagents.py`, stage 120, off unless
 `AGENT_SUBAGENTS=1`): the parent's tools filtered to its definition, never `ask_user`, map tools or

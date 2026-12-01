@@ -16,7 +16,7 @@ carries into ``/work``, so ``execute_code`` can try the draft too), with four to
 - ``plugin_draft_submit()``: the same checks and tests again, then the draft is stored for its owner
   as a *draft*, not installed (``user_skills.create(install=False, draft=True)``).
 
-The owner reads it in the Plugins tab (the manifest, the code, the tests and what the host found)
+The owner reads it in the Tools tab (the manifest, the code, the tests and what the host found)
 and installs it, or deletes it. Installing is the approval (plan, step 5). A plugin is never active
 because an agent wrote it.
 """
@@ -88,7 +88,7 @@ NOTE = (
     "it as a draft for the user to read and install; it is not active until they install it. Ask "
     "the user (or state your assumption) when the method or a parameter is unclear. In your answer, "
     "say what the tool does, how it was verified (the host's grade and cases), and that it waits "
-    "under Plugins > Installed for the user to read and install.\n" + PACKAGE_SPEC + "\n")
+    "under Tools > Installed for the user to read and install.\n" + PACKAGE_SPEC + "\n")
 
 
 # --- the draft ------------------------------------------------------------------------------
@@ -225,7 +225,7 @@ def make_create_tools(session: Optional[str]) -> List[Any]:
                 return json.dumps({"ok": True, "submitted": earlier["id"], "name": earlier["name"],
                                    "unchanged": True, "grade": v.get("grade"),
                                    "next": "This exact draft was already submitted and waits under "
-                                           "Plugins > Installed for the user to read and install."},
+                                           "Tools > Installed for the user to read and install."},
                                   default=str)
             if earlier is not None:
                 # A revision of a draft nobody has installed yet: a new version of the same item.
@@ -245,7 +245,7 @@ def make_create_tools(session: Optional[str]) -> List[Any]:
         return json.dumps({"ok": True, "submitted": record["id"], "name": record["name"],
                            "tool": record.get("tool"), "grade": v.get("grade"), "cases": v.get("cases"),
                            "next": "It is stored as a draft and is NOT active. The user reads it under "
-                                   "Plugins > Installed (marked draft) and installs it to use it."},
+                                   "Tools > Installed (marked draft) and installs it to use it."},
                           default=str)
 
     def make(fn: Any, desc: str) -> Any:

@@ -1,19 +1,22 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import type { AgentConfig, PluginList, PluginRow } from '../agentClient';
 import { drawable } from '../panels';
+import { type ToolSwitches, fetchToolSwitches, setToolSwitch } from '../toolSwitches';
 import { DeclaredPanel } from './DeclaredPanel';
 import { ComputeEnvSection } from './ComputeEnvSection';
 import { RulesSection } from './RulesSection';
 import { SkillsSection } from './SkillsSection';
 
-// The Plugins tab: what this agent has installed, and what people have shared.
+// The Tools tab (stage 125; "Plugins" before): what this agent can do, and what people have shared.
+// Users think in tools, so the tab says tools; "plugin" stays the word for the installable package
+// in the code and the API (a plugin binds zero or more tools, and may add a panel, a guard or a
+// check).
 //
-// Installed has two parts. Skills are the user's own: theirs and the ones they installed, each
-// pinned to a version (stage 115). Built-in plugins are the server's own list (GET /agent/plugins),
-// read-only on purpose: what is loaded is the server's setting and takes a restart, so a switch
-// here would be a control that does nothing. Market lists the skills others made public; plugins
-// that add tools are shared later.
+// Installed has the user's own skills and tools (stage 115/121), their rules, their compute
+// environment, and the built-in tools. Which built-ins are LOADED is the server's setting and takes
+// a restart; what a signed-in user can do is switch one off for their own turns (stage 125), which
+// removes its tools from their turns from the next one.
 
 type SubTab = 'installed' | 'market';
 
@@ -42,12 +45,23 @@ interface Props {
   onSkillTokenUsed?: () => void;
 }
 
-function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefresh }:
-  Pick<Props, 'list' | 'loading' | 'openPanelId' | 'onTogglePanel' | 'onPrompt' | 'onRefresh'>) {
+function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefresh, cfg, live }:
+  Pick<Props, 'list' | 'loading' | 'openPanelId' | 'onTogglePanel' | 'onPrompt' | 'onRefresh' | 'cfg' | 'live'>) {
+  const [switches, setSwitches] = useState<ToolSwitches | null>(null);
+  const [switchError, setSwitchError] = useState('');
+  const refreshSwitches = useCallback(() => {
+    if (live) void fetchToolSwitches(cfg).then(setSwitches); else setSwitches(null);
+  }, [cfg, live]);
+  useEffect(() => { refreshSwitches(); }, [refreshSwitches]);
+  const flip = async (id: string, on: boolean) => {
+    setSwitchError('');
+    try { setSwitches(await setToolSwitch(cfg, id, on)); }
+    catch (e: any) { setSwitchError(String(e?.message || e)); }
+  };
   if (!list) {
     return (
       <p className="pluginempty">
-        {loading ? 'Loading the plugin list…' : 'The plugin list could not be read from the agent.'}
+        {loading ? 'Loading the built-in tools…' : 'The built-in tools could not be read from the agent.'}
         {!loading && <button type="button" className="demoback" onClick={onRefresh}>Try again</button>}
       </p>
     );
@@ -60,12 +74,24 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
   return (
     <>
       <p className="plugintally">{tally}</p>
+      {switches && (
+        <p className="plugin-when">
+          {switches.canEdit
+            ? 'Switch a built-in off to leave its tools out of your own turns, from your next message. It changes nothing for anyone else.'
+            : 'Sign in to switch built-in tools off for yourself.'}
+        </p>
+      )}
+      {switchError && <p className="skill-error" role="alert">{switchError}</p>}
       <ul className="plugin-rows">
-        {rows.map((row) => (
-          <li key={row.id} className={`plugin-row is-${row.state}`}>
+        {rows.map((row) => {
+          const canSwitch = !!switches?.canEdit && switches.switchable.includes(row.id) && row.state === 'on';
+          const offForMe = !!switches?.disabled.includes(row.id);
+          return (
+          <li key={row.id} className={`plugin-row is-${offForMe && row.state === 'on' ? 'off' : row.state}`}>
             <div className="plugin-head">
               <code className="plugin-id">{row.id}</code>
               <span className={`plugin-state is-${row.state}`}>{row.state}</span>
+              {offForMe && row.state === 'on' && <span className="plugin-state is-off">off for you</span>}
               {row.kind !== 'tools' && <span className="plugin-kind">{row.kind}</span>}
               {row.tools.length > 0 && (
                 <span className="plugin-count" title={row.tools.join(', ')}>
@@ -89,8 +115,16 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
             {openPanelId === row.id && row.panel?.slot === 'sidebar' && row.panel.elements && (
               <DeclaredPanel panel={row.panel} onPrompt={onPrompt} />
             )}
+            {canSwitch && (
+              <label className="tool-switch" title={offForMe ? 'Its tools are left out of your turns' : 'Its tools are offered in your turns'}>
+                <input type="checkbox" role="switch" checked={!offForMe} aria-label={`${row.id} on for me`}
+                       onChange={(e) => flip(row.id, e.target.checked)} />
+                <span>{offForMe ? 'Off for me' : 'On for me'}</span>
+              </label>
+            )}
           </li>
-        ))}
+          );
+        })}
       </ul>
       {list.note && <p className="plugin-foot">{list.note}</p>}
     </>
@@ -100,16 +134,16 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
 export function PluginPanel(p: Props) {
   const [sub, setSub] = useState<SubTab>('installed');
   return (
-    <div className="demopanel pluginpanel" aria-label="Plugins">
+    <div className="demopanel pluginpanel" aria-label="Tools">
       {/* Stays in view while the list scrolls: the list is long, and the way to the Market
           should not scroll away with it. */}
       <div className="pluginhead">
         <div className="demohead">
-          <strong className="demotitle">Plugins</strong>
+          <strong className="demotitle">Tools</strong>
           <button type="button" className="demoback fold" onClick={p.onHide}
-                  title="Hide the plugins panel" aria-label="Hide the plugins panel">Hide</button>
+                  title="Hide the tools panel" aria-label="Hide the tools panel">Hide</button>
         </div>
-        <div className="subtabs" role="tablist" aria-label="Plugins">
+        <div className="subtabs" role="tablist" aria-label="Tools">
           {(['installed', 'market'] as SubTab[]).map((id) => (
             <button key={id} type="button" role="tab" aria-selected={sub === id}
                     className={`subtab${sub === id ? ' on' : ''}`} onClick={() => setSub(id)}>
@@ -118,18 +152,18 @@ export function PluginPanel(p: Props) {
           ))}
         </div>
       </div>
-      <div role="tabpanel" aria-label={sub === 'installed' ? 'Installed plugins' : 'Plugin market'}>
+      <div role="tabpanel" aria-label={sub === 'installed' ? 'Installed tools' : 'Tool market'}>
         {sub === 'installed' ? (
           <>
-            <h3 className="plugin-section">Skills and tools</h3>
+            <h3 className="plugin-section">Your skills and tools</h3>
             <SkillsSection cfg={p.cfg} live={p.live} where="installed"
                            sharedToken={p.skillToken} onSharedTokenUsed={p.onSkillTokenUsed} />
             <h3 className="plugin-section">Rules</h3>
             <RulesSection cfg={p.cfg} live={p.live} />
             <h3 className="plugin-section">Compute environment</h3>
             <ComputeEnvSection cfg={p.cfg} live={p.live} />
-            <h3 className="plugin-section">Built-in plugins</h3>
-            <Installed list={p.list} loading={p.loading} openPanelId={p.openPanelId}
+            <h3 className="plugin-section">Built-in tools</h3>
+            <Installed list={p.list} loading={p.loading} openPanelId={p.openPanelId} cfg={p.cfg} live={p.live}
                        onTogglePanel={p.onTogglePanel} onPrompt={p.onPrompt} onRefresh={p.onRefresh} />
           </>
         ) : (

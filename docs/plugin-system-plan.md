@@ -537,7 +537,7 @@ decides what a turn binds, never a skill.
 
 **Built so far** ([stage 115](agent-architecture-changes.md#stage-115)): the store, the checks,
 upload of a zip or pasted `SKILL.md`, private/link/public visibility, pinned installs, export,
-moderator takedown, the Plugins tab's Skills sections (Installed, Market, share links), and the
+moderator takedown, the Tools tab's Skills sections (the Plugins tab before stage 125) (Installed, Market, share links), and the
 GitHub source ([stage 116](agent-architecture-changes.md#stage-116)). Not yet: create mode,
 reports, a moderation UI.
 
@@ -578,7 +578,7 @@ found prompt injection in 91% of malicious skills (in the rules table above). So
 What a shared skill can still do is steer the model's use of tools that reach the network.
 
 **The UI.** Plugins > Installed and Market each list skills as their own group, with a filter for
-plugins or skills. A skill's row opens its `SKILL.md`. This is a group inside the Plugins tab, not
+plugins or skills. A skill's row opens its `SKILL.md`. This is a group inside the Tools tab, not
 a fourth top tab, because a skill is found, installed and shared the same way a plugin is.
 
 **Done when:**

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { AgentConfig } from '../agentClient';
 import { type Rule, describeRule, fetchRules, ruleId, saveRules, type RuleListing } from '../rules';
 
-// Rules in the Plugins tab (stage 119). The deployment's are shown and cannot be changed here; the
+// Rules in the Tools tab (stage 119). The deployment's are shown and cannot be changed here; the
 // user's own can be added, removed, or edited as JSON. Every rule only restricts.
 
 const OPS: [string, string][] = [['eq', 'is'], ['ne', 'is not'], ['gt', '>'], ['lt', '<'], ['missing', 'is not given'],

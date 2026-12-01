@@ -1,6 +1,6 @@
 """The plugin list, as a person reads it: what each plugin is, whether it is on, and its tools.
 
-Read-only. ``GET /agent/plugins`` returns ``describe()``, and the map UI's Plugins tab draws it
+Read-only. ``GET /agent/plugins`` returns ``describe()``, and the map UI's Tools tab draws it
 under Installed. Nothing here changes what is loaded: that is ``AGENT_PLUGINS_DISABLED`` and a restart.
 
 A plugin's gate is code (``when``), so its state is found by asking, not by reading a field: the
@@ -105,9 +105,16 @@ def _build() -> Dict[str, Any]:
     from agent_runtime import map_control
 
     map_token = map_control.set_state([])
+    # Built as nobody: the list is cached and shared by every caller, so it must describe the
+    # deployment, not whoever happened to miss the cache. A caller's own switches (stage 125) and
+    # installed tools would otherwise leak into everyone's list for the cache's lifetime.
+    from agent_runtime import identity
+
+    user_token = identity.set_user(None)
     try:
         return _build_rows(registry)
     finally:
+        identity.reset_user(user_token)
         map_control.reset_state(map_token)
 
 

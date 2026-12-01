@@ -1969,6 +1969,10 @@ app.register_blueprint(_rules_blueprint(_examples_caller))
 from api.compute_env_routes import make_blueprint as _compute_env_blueprint  # noqa: E402
 
 app.register_blueprint(_compute_env_blueprint(_examples_caller))
+# Each user's on/off switches on built-in tools (stage 125), the same way.
+from api.plugin_prefs_routes import make_blueprint as _plugin_prefs_blueprint  # noqa: E402
+
+app.register_blueprint(_plugin_prefs_blueprint(_examples_caller))
 # Gateway G3a: the internal turn route, present only with AGENT_GATEWAY_TOKEN set.
 app.register_blueprint(_internal_routes.make_blueprint(lambda: agent_chat_stream()))
 

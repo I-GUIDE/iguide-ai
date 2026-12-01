@@ -644,7 +644,7 @@ class OwnPeerSession:
                                 "peer the observation and an alternative route; continuing the run")
             if (CHECK_MAP_CLAIM not in fired and not blocked and not self.map_on_screen
                     and names & set(g._MAP_DELIVERY_TOOLS) and not chat_only()
-                    and g._CLAIMS_MAP_RE.search(answer)
+                    and g._affirms_map(answer)
                     and not g._map_delivered_this_turn(turn)):
                 return failed(
                     CHECK_MAP_CLAIM, "map_layer_not_delivered", g._MAP_NOT_DELIVERED_OBSERVATION,
