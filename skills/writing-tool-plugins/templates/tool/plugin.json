@@ -1,0 +1,25 @@
+{
+  "name": "feature-summary",
+  "description": "Counts the features of a GeoJSON file and reports their geometry types and bounding box. A template: replace the method and keep the shape.",
+  "license": "MIT",
+  "requirements": [],
+  "tool": {
+    "name": "feature_summary",
+    "description": "Summarise a GeoJSON file: how many features it has, their geometry types, and their bounding box (west, south, east, north, in the file's own coordinates). Also draws the bounding box on the map.",
+    "parameters": {
+      "layer": {
+        "type": "file",
+        "description": "The GeoJSON file to summarise."
+      },
+      "label": {
+        "type": "string",
+        "description": "A name for the output file.",
+        "default": "extent"
+      }
+    }
+  },
+  "provenance": {
+    "from": "description",
+    "note": "Expected values are counted by hand from the three points in tests/three_points.geojson."
+  }
+}

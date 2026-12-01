@@ -128,6 +128,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 129 | [A tool's file reaches it where it looks, and a failing test says what it was handed](#stage-129) | 2026-12-01 | The harness passes a file parameter's path in `args[param]` as well as `files[param]`; a failing or crashing case reports `called_with`; `read_workspace_file`/`edit_workspace_file` name the draft's `plugin_draft/` copy. Live: a drafted DET card tool failed its test five times on 'got missing' |
 | 130 | [Subagent definitions users keep, share and install](#stage-130) | 2026-12-01 | A definition is one `AGENT.md` in the skills store (kind `agent`); the turn's user gets their installed ones beside the built-in. It only narrows. Found: the built-in reader named two tools that do not exist, and every child was given the skill tools whatever its definition said |
 | 131 | [A built-in plugin can live in a package directory](#stage-131) | 2026-12-01 | `agent_runtime/plugins/packages/<id>/` with `PLUGIN`, discovered at boot beside `builtin.py`'s manifests; its tests under `rag_pipeline/tests/plugin_packages/<id>/`. The first step of admin mode: a plugin-only change is recognisable from its paths |
+| 132 | [Create mode starts from a template, reads a guide on demand, and is told what a failure means](#stage-132) | 2026-12-01 | A shipped skill (`skills/writing-tool-plugins`) holds the guide, six references and three templates the host accepts; `plugin_draft_start` copies one, `plugin_guide` reads a topic, and every failing draft result carries `next`. Create-mode prompt 8,496 to 5,573 characters with two more tools |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -15092,3 +15093,97 @@ tool never goes here. It runs in the sandbox (stage 121).
 - a package without `PLUGIN`, and one that fails to import, each stopping with its name;
 - a duplicate id refused;
 - the shipped tree resolving exactly `builtin.py`'s plugins.
+
+## Stage 132 — Create mode starts from a template, reads a guide on demand, and is told what a failure means {#stage-132}
+
+**Why.** Stage 129 fixed the fault of the 2026-12-01 run (a drafted tool that never read its file).
+The run also showed how the model got there, and three things about create mode itself:
+- **It wrote the package from nothing.** All it had was `PACKAGE_SPEC`, one 1,900-character
+  paragraph, and it guessed where a file's path arrives.
+- **A failure told it nothing to do.** "expected 3, got missing" came back five times, and the
+  model rewrote a 15 KB file each time.
+- **The whole contract rode in every prompt, twice.** `PACKAGE_SPEC` was in the loop's note and
+  again in `plugin_draft_write`'s description. Most of it covers cases a given request never meets:
+  hooks, provenance, reproducing a reported result, and since stage 130 the subagent format.
+
+DeepSeek Harness's creator mode was read for comparison (v0.2.3-alpha.3, source clone, 2026-12-01).
+Its agent copies a template package, its management tool returns a `nextStep` sentence on every
+result that is not plainly applied, and its authoring guidance is a skill: a 42-line `SKILL.md`
+routing to 17 reference files. Those three are copied here. Its trust model is not: it installs
+agent-written code with host permissions and verifies after install, by use, which suits one
+developer on their own machine and not a shared server. The sandbox, the host-run tests and
+install-by-the-user are unchanged.
+
+**Change.**
+- **A shipped skill, `skills/writing-tool-plugins/`,** in the Agent Skills format:
+  - `SKILL.md`: the workflow, the contract in full, a table of what to read next, and what to tell
+    the user;
+  - `references/`: `manifest.md`, `tests.md`, `debugging.md`, `hooks.md`, `sources.md`,
+    `subagents.md`;
+  - `templates/tool/`: a stdlib-only tool that reads a GeoJSON through `files["layer"]`, returns
+    its feature count, geometry types and bounding box, and writes the box under `out/`. Three
+    cases: the ordinary call, a file of the wrong kind, and a call without the file;
+  - `templates/guard/`: a `before_tool` guard that asks before a buffer wider than 50 km, with
+    three cases;
+  - `templates/subagent/`: one `AGENT.md` (stage 130's kind of draft), which the host checks and
+    does not run.
+- **`plugin_draft_start(template, replace)`** (`agent_runtime/create_mode.py`) copies a template
+  into the draft and returns its files and the guide in one call. It refuses when the draft already
+  has files, unless `replace` is true. The unchanged template cannot be submitted.
+- **`plugin_guide(topic)`** returns the guide, or one reference. An unknown topic is answered with
+  the topics.
+- **Both read the skill's files from disk,** not through `load_skill`. A user can switch the skills
+  plugin off (stage 125), and `AGENT_SKILLS_ENABLED=0` removes it; create mode's guide must not go
+  with it. Outside create mode the same directory is an ordinary skill: asked how to write a tool,
+  the agent loads it and tells the user to switch Create on.
+- **The prompt holds only the core contract.** `PACKAGE_SPEC` is now eight sentences: the files,
+  `run`'s signature, where a file's path arrives, `out/`, no network, the need for one expected
+  value, and that a subagent is a different draft. It is said once, in the loop's note, and no
+  longer in `plugin_draft_write`'s description.
+- **Every failing draft result carries `next`** (`create_mode.next_step`), derived from the failure:
+  - an empty draft is pointed at `plugin_draft_start`;
+  - a shape error says nothing ran and names the guide topic;
+  - a result missing the expected keys names the keys it did return, and says to check that `run`
+    opens `files[param]` before anything returns;
+  - a tool that returned `{"error": ...}` is reported as having refused the input;
+  - an exception, an import failure, a float a rounding distance from the expected value, and a
+    plain wrong value each get their own sentence;
+  - a passing result says to submit, or at grade 3 what it lacks.
+- **A repeated failure says so.** The failing cases' names, keys and error lines are kept per
+  conversation (process-local, 500 conversations). The same failure on the next run adds "the same
+  failure N runs in a row: the last change did not touch its cause", and points at the debugging
+  reference, which shows how to call `run` itself with the case's own `args` and `files`. A pass
+  resets it. This is in the result, so it does not depend on the model noticing the repeat.
+- **`plugin_draft_submit`'s failures carry `next` too,** and so does the check of a subagent
+  definition.
+
+**Measured** (`len(NOTE)` plus each create tool's description and argument schema):
+
+| | Before | After |
+|---|---|---|
+| Loop note | 3,912 characters | 2,259 |
+| Tool schemas | 4,584 (7 tools) | 3,314 (9 tools) |
+| Total | 8,496 | 5,573 |
+
+That is 34% less in every create-mode step, with two more tools. "Before" is stage 130's tree. The
+guide the model reads once, through `plugin_draft_start`, is 3,461 characters and stays in the
+conversation.
+
+**Tests.** `rag_pipeline/tests/test_create_mode_guide.py` (22) covers:
+- the tool and guard templates passing the host's checks and tests as shipped, and the subagent
+  template passing its checks;
+- start copying a template, never overwriting unasked, and the unchanged template refused at
+  submit;
+- the guide and every topic it names being readable, a reference file no topic names failing the
+  test, and the same files loading as an ordinary skill;
+- the limits the guide states (parameters, cases, types, provenance sources, a subagent's tools
+  and instructions) matching the code;
+- `next` for each kind of failure, the repeat count, and its reset;
+- the prompt staying under three quarters of its old size, with the contract said once.
+
+**Not held by a test.** The references are prose about `sandboxed_plugins.py` and
+`user_skills._check_agent`. Only the limits above are checked; a rule changed in the code has to be changed in `references/` by hand.
+
+**Not changed.** The answer after a failed create-mode run is still the model's own account. The
+note now asks it to say when the last test failed or nothing was submitted, which is a request and
+not a check.

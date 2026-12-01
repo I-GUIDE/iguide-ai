@@ -61,55 +61,190 @@ def on() -> bool:
     return _ON.get()
 
 
+# The whole contract used to ride in every create-mode prompt, twice (in NOTE and again in
+# plugin_draft_write's description): 1,900 characters each, most of it for cases a given request
+# never meets (hooks, provenance, reproducing a reported result). Stage 132 keeps only what every
+# draft needs here and moves the rest into a shipped skill, read on demand.
 PACKAGE_SPEC = (
-    "A tool plugin is a folder: plugin.json, tool.py, tests.json, and files the tests use under "
-    "tests/. plugin.json = {\"name\": \"lowercase-hyphenated\", \"description\": \"…\", "
-    "\"license\": \"MIT\", \"requirements\": [pip names, only if the sandbox lacks them], \"tool\": "
-    "{\"name\": \"snake_case_tool_name\", \"description\": \"what it computes and when to use "
-    "it\", \"parameters\": {\"param\": {\"type\": \"string|number|integer|boolean|file\", "
-    "\"description\": \"…\", \"default\": optional}}}}. A file parameter is a conversation file id; "
-    "the tool receives its local path, the same in args[param] and files[param]. tool.py defines "
-    "run(args: dict, files: dict) -> dict, returns "
-    "JSON-serialisable values, and writes any output files under out/ (a GeoJSON there reaches the "
-    "map). It runs in the sandbox with no network. tests.json = [{\"name\": \"…\", \"args\": {…}, "
-    "\"files\": {\"param\": \"tests/x.geojson\"}, \"expect\": {\"key\": value, \"other.key\": "
-    "{\"approx\": 1.23, \"tol\": 0.01}}}]. At least one case needs an expected value you know is "
-    "right (a worked example, a hand calculation, or a number the user gave): the host runs the "
-    "cases and keeps the plugin only if they pass. Measure distances and areas in a metric (UTM) "
-    "projection, never in degrees. Instead of (or beside) a tool, plugin.json may declare \"hooks\": "
-    "{\"before_tool\": {\"tools\": [tool names]}} with before_tool(call) returning {\"decision\": "
-    "\"allow|ask|deny\", \"reason\": …} for calls {\"name\", \"args\"} to those tools, and/or "
-    "{\"answer_check\": {}} with answer_check(turn) returning a note or None for {\"answer\", "
-    "\"task\", \"tool_calls\"}; a test case for a hook has \"hook\" and \"call\" or \"turn\". "
-    "plugin.json may also carry \"provenance\": {\"from\": \"description|conversation|repository|"
-    "paper\", \"note\": \"where the method and the expected values come from\", and where they "
-    "apply \"repo\", \"commit\", \"path\", \"doi\"}; the user reads it before installing. A test "
-    "case for a result the source repository itself reports (in its README, a notebook output, a "
-    "test) may add \"reproduces\": {\"path\": \"file in the repository\", \"quote\": \"that "
-    "file's exact words holding the number\"}: the host reads that file at provenance.commit, and "
-    "a plugin whose case passes on a result its source reports is graded 1. To define a SUBAGENT "
-    "instead of a tool (a helper with its own context that the main agent can hand reading or "
-    "searching to), the draft is ONE file, AGENT.md: front matter with name (lowercase-hyphenated), "
-    "description (when to use it), optional tools (comma-separated names of your tools it may use; "
-    "omit for all) and max_steps, then the instructions it works by. It runs no code, so there are "
-    "no tests.")
+    "A tool plugin is a folder: plugin.json (name, description, license, and the tool's name, "
+    "description and parameters), tool.py defining run(args: dict, files: dict) -> dict, "
+    "tests.json, and files the tests use under tests/. A parameter of type file is a conversation "
+    "file: its local path is in args[param] and files[param]. Output files go under out/ (a "
+    "GeoJSON there reaches the map). It runs in the sandbox with no network. At least one test "
+    "case needs an expected value you know is right: the host runs the cases and keeps the plugin "
+    "only if they pass. A SUBAGENT (a helper with its own context that the main agent hands "
+    "reading or searching to) is a different draft: one file, AGENT.md, with no code and no tests "
+    "(plugin_draft_start(\"subagent\")).")
+
+GUIDE_SKILL = "writing-tool-plugins"
+TEMPLATES = {"tool": "one tool that reads a file and writes an output",
+             "guard": "a check that runs before named tools (allow, ask or deny)",
+             "subagent": "a helper with its own context, one AGENT.md, no code"}
+GUIDE_TOPICS = {"manifest": "plugin.json's fields and limits, and requirements",
+                "tests": "writing cases, comparing values, and the grade",
+                "debugging": "what a failing test means and how to look closer",
+                "hooks": "a guard before a tool runs, or a check on the answer",
+                "sources": "making a tool from this conversation, a repository or a paper",
+                "subagents": "AGENT.md: a helper the main agent hands work to"}
 
 NOTE = (
     "\nCREATE MODE IS ON: the user switched it on to have you write a tool plugin for them. First "
     "call plugin_gallery_search with a few words for what they want: if a tool that does it "
     "already exists, tell them which and that they can install it under Tools, and write a new "
-    "one only if they still want it or none fits. To turn work from THIS conversation into a tool "
-    "(\"make what you just did reusable\"), call plugin_draft_from_conversation: it returns the "
-    "scripts that ran here and what each tool produced; wrap that code, and use those produced "
-    "values as the tests' expected values, since the user has already seen them. To wrap a "
-    "method from a public GitHub repository, call plugin_source_repository with its address: it "
-    "returns the commit, the licence, and which functions can be called on their own. Draft it "
-    "with plugin_draft_write, read it back with plugin_draft_read, run the host's tests with "
-    "plugin_draft_test and fix what fails, then submit with plugin_draft_submit. Submitting stores "
-    "it as a draft for the user to read and install; it is not active until they install it. Ask "
-    "the user (or state your assumption) when the method or a parameter is unclear. In your answer, "
+    "one only if they still want it or none fits. Then call plugin_draft_start: it copies a "
+    "working package that already passes the host's tests into the draft and returns the guide; "
+    "change that package to the method asked for rather than writing one from nothing. To turn "
+    "work from THIS conversation into a tool (\"make what you just did reusable\"), call "
+    "plugin_draft_from_conversation; to wrap a method from a public GitHub repository, call "
+    "plugin_source_repository with its address. plugin_guide(topic) has the details, one topic at "
+    "a time: " + ", ".join(GUIDE_TOPICS) + ". Run the host's tests with plugin_draft_test; a "
+    "failing result carries `next`, which says what that failure means. Patch one place with "
+    "edit_workspace_file on plugin_draft/<path>. Submit with plugin_draft_submit: it stores a "
+    "draft for the user to read and install, and it is not active until they install it. Ask the "
+    "user (or state your assumption) when the method or a parameter is unclear. In your answer, "
     "say what the tool does, how it was verified (the host's grade and cases), and that it waits "
-    "under Tools > Installed for the user to read and install.\n" + PACKAGE_SPEC + "\n")
+    "under Tools > Installed for the user to read and install; if the last test failed or nothing "
+    "was submitted, say that and name the case that failed.\n" + PACKAGE_SPEC + "\n")
+
+
+# --- the guide and the templates (stage 132) ------------------------------------------------
+#
+# One shipped skill, skills/writing-tool-plugins, holds the guide (SKILL.md), its references and
+# two packages that pass the host's tests. Create mode reads it from disk with its own tools, so
+# the guide is there whether or not the skills plugin is bound in this turn (a user can switch that
+# plugin off, stage 125); outside create mode the same files are an ordinary skill.
+
+def guide_root() -> Path:
+    return Path(__file__).resolve().parent.parent / "skills" / GUIDE_SKILL
+
+
+def guide_text(topic: str = "") -> str:
+    """The guide's body (no topic), or one reference file. Raises ValueError naming the topics."""
+    key = str(topic or "").strip().lower().removeprefix("references/").removesuffix(".md")
+    if not key:
+        from agent_runtime.skills import parse_frontmatter
+
+        skill_file = guide_root() / "SKILL.md"
+        return parse_frontmatter(skill_file.read_text("utf-8"), skill_file=skill_file)[1].strip()
+    if key not in GUIDE_TOPICS:
+        raise ValueError(f"no guide topic {topic!r}; the topics are: " + ", ".join(GUIDE_TOPICS))
+    return (guide_root() / "references" / f"{key}.md").read_text("utf-8").strip()
+
+
+def template_files(kind: str) -> Dict[str, bytes]:
+    key = str(kind or "tool").strip().lower()
+    if key not in TEMPLATES:
+        raise ValueError(f"no template {kind!r}; the templates are: " + ", ".join(TEMPLATES))
+    root = guide_root() / "templates" / key
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def _is_unchanged_template(files: Mapping[str, bytes]) -> Optional[str]:
+    for kind in TEMPLATES:
+        try:
+            if dict(files) == template_files(kind):
+                return kind
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+# --- what to do about a failure (stage 132) -------------------------------------------------
+#
+# Every failing draft result carries `next`: one or two sentences, derived from the failure itself,
+# saying what it means and what to do. Before this a failing case said "expected 3, got missing"
+# and the model rewrote a 15 KB file five times against a cause it never saw (stage 129).
+
+_LAST_FAILURE: Dict[str, Any] = {}
+_MAX_TRACKED = 500
+
+
+def _last_line(text: Any) -> str:
+    lines = [ln.strip() for ln in str(text or "").strip().splitlines() if ln.strip()]
+    return lines[-1][:300] if lines else ""
+
+
+def _number(v: Any) -> Optional[float]:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _case_next(case: Mapping[str, Any]) -> str:
+    name = case.get("name") or "the case"
+    error = str(case.get("error") or "")
+    if error:
+        if "importing the plugin failed" in error:
+            return (f"tool.py did not import ({_last_line(error)}). Fix the line the traceback "
+                    "names; a module the sandbox lacks goes in plugin.json's requirements.")
+        return (f"{name!r}: run raised {_last_line(error)}. Fix the line the traceback names, and "
+                "return {\"error\": ...} for input the tool refuses instead of raising.")
+    failed = case.get("failed") or {}
+    result = case.get("result")
+    missing = [k for k, v in failed.items() if (v or {}).get("got") in (["__missing__"], ("__missing__",))]
+    if isinstance(result, dict) and result.get("error") and "error" not in failed:
+        return (f"{name!r}: the tool refused this input with {str(result['error'])[:200]!r}, so it "
+                "returned none of the expected keys. Look at called_with: the tool was handed "
+                "those args and files.")
+    if missing and len(missing) == len(failed):
+        keys = sorted(result) if isinstance(result, dict) else []
+        return (f"{name!r}: the result has no {', '.join(missing[:4])}; it returned "
+                f"{', '.join(keys[:8]) or 'no keys'}. If those values come from a file, check that "
+                "run opens files[param] and that nothing returns before it does.")
+    for key, row in failed.items():
+        want, got = (row or {}).get("expected"), (row or {}).get("got")
+        w, g = _number(want), _number(got)
+        if w is not None and g is not None and abs(w - g) <= 1e-6 * max(1.0, abs(w)):
+            return (f"{name!r}: {key} is {got}, a rounding distance from the expected {want}. "
+                    "Compare a computed float with {\"approx\": value, \"tol\": tolerance}.")
+    key = next(iter(failed), "")
+    row = failed.get(key) or {}
+    return (f"{name!r}: {key} is {json.dumps(row.get('got'), default=str)[:160]}, expected "
+            f"{json.dumps(row.get('expected'), default=str)[:160]}. Decide which of the two is "
+            "wrong before changing either: an expected value has to be one you can justify "
+            "without running the tool.")
+
+
+def next_step(out: Mapping[str, Any], session: Optional[str] = None) -> str:
+    """The sentence a draft test's result carries. Also tracks, per conversation, whether this is
+    the same failure as the run before: a repeat means the last change did not touch the cause."""
+    if out.get("ok"):
+        _LAST_FAILURE.pop(session or "", None)
+        if out.get("grade") == 3:
+            return ("Every case runs, but none checks a value, so this can be kept and not listed. "
+                    "Add an expected value to a case, or submit it as it is.")
+        return "Every case passes. Submit it with plugin_draft_submit."
+    if out.get("stage") == "checks":
+        errors = [i.get("message") for i in out.get("issues") or [] if i.get("level") == "error"]
+        first = str(errors[0]) if errors else "see issues"
+        topic = "tests" if "test" in first.lower() else ("hooks" if "hook" in first.lower() else "manifest")
+        text = (f"Nothing ran: the package's shape is wrong ({first}). Fix "
+                f"{'each of the ' + str(len(errors)) + ' issues' if len(errors) > 1 else 'it'}; "
+                f"plugin_guide(\"{topic}\") lists the rules.")
+        signature: Any = ("checks", tuple(errors))
+    else:
+        failing = [c for c in out.get("cases") or [] if not c.get("ok")]
+        if not failing:
+            text = (f"The run produced no result ({_last_line(out.get('error')) or 'no output'}): it "
+                    "timed out, was killed, or a requirement did not install. Use a smaller test "
+                    "file, or drop the requirement.")
+            signature = ("norun", _last_line(out.get("error")))
+        else:
+            text = _case_next(failing[0])
+            if len(failing) > 1:
+                text += f" {len(failing) - 1} more case(s) also fail."
+            signature = ("tests", tuple((c.get("name"), tuple(sorted(c.get("failed") or {})),
+                                         _last_line(c.get("error"))) for c in failing))
+    key = session or ""
+    before = _LAST_FAILURE.get(key)
+    count = before[1] + 1 if before and before[0] == signature else 1
+    if key not in _LAST_FAILURE and len(_LAST_FAILURE) >= _MAX_TRACKED:
+        _LAST_FAILURE.pop(next(iter(_LAST_FAILURE)))
+    _LAST_FAILURE[key] = (signature, count)
+    if count > 1:
+        text += (f" This is the same failure {count} runs in a row: the last change did not touch "
+                 "its cause. Before editing again, run the case yourself with execute_code as "
+                 "plugin_guide(\"debugging\") shows, calling run with the args and files in "
+                 "called_with.")
+    return text
 
 
 # --- the draft ------------------------------------------------------------------------------
@@ -325,26 +460,45 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
             files = draft_files(session)
         except ValueError as exc:
             return json.dumps({"ok": False, "error": str(exc)})
+        if not files:
+            return json.dumps({"ok": False, "stage": "checks", "error": "the draft is empty",
+                               "next": "Call plugin_draft_start to copy a working template into the "
+                                       "draft, then change it."})
         if not sandboxed_plugins.is_package(files) and any(p.lower() == "agent.md" for p in files):
             # A subagent definition (stage 130): data, checked and not run.
             found = user_skills.check(files)
+            errors = [i["message"] for i in found["issues"] if i["level"] == "error"]
             return json.dumps({"ok": found["ok"], "stage": "checks", "kind": "subagent",
                                "issues": found["issues"],
                                "note": "A subagent definition runs no code, so there is nothing "
-                                       "to test; these are the host's checks."}, default=str)
+                                       "to test; these are the host's checks.",
+                               "next": "The definition passes the host's checks. Submit it with "
+                                       "plugin_draft_submit." if found["ok"] else
+                                       f"Fix AGENT.md ({errors[0] if errors else 'see issues'}); "
+                                       "plugin_guide(\"subagents\") lists the rules."}, default=str)
         checked = sandboxed_plugins.check(files)
         if not checked["ok"]:
-            return json.dumps({"ok": False, "stage": "checks", "issues": checked["issues"]}, default=str)
+            out = {"ok": False, "stage": "checks", "issues": checked["issues"]}
+            out["next"] = next_step(out, session)
+            return json.dumps(out, default=str)
         report = sandboxed_plugins.run_tests(files)
         out = _summary(report)
         out["stage"] = "tests"
         if checked["issues"]:
             out["warnings"] = [i["message"] for i in checked["issues"] if i["level"] == "warning"]
+        out["next"] = next_step(out, session)
         return json.dumps(out, ensure_ascii=True, default=str)
 
     def plugin_draft_submit() -> str:
         try:
             files = draft_files(session)
+            unchanged = _is_unchanged_template(files)
+            if unchanged or not files:
+                return json.dumps({"ok": False, "error": "the draft is empty" if not files else
+                                   f"the draft is still the unchanged {unchanged!r} template",
+                                   "next": "Change it to the method the user asked for (its name, "
+                                           "its tool, its tests), test it, then submit."
+                                   if files else "Call plugin_draft_start first."})
             user = identity.personal_user()
             earlier = _earlier_draft(user, files)
             if earlier is not None and earlier.get("version") == user_skills.content_version(files):
@@ -362,12 +516,19 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                 record = user_skills.create(user, files, install=False, draft=True, source=source)
         except user_skills.SignInRequired:
             return json.dumps({"ok": False, "error": "the user is not signed in, so there is no one to "
-                               "keep the plugin for; the draft stays in the workspace"})
+                               "keep the plugin for; the draft stays in the workspace",
+                               "next": "Tell the user the draft is kept in this conversation and "
+                                       "that saving it needs them to sign in."})
         except user_skills.SkillStoreError as exc:
             return json.dumps({"ok": False, "error": str(exc),
-                               "issues": getattr(exc, "issues", None)}, default=str)
+                               "issues": getattr(exc, "issues", None),
+                               "next": "Nothing was stored. Run plugin_draft_test, which shows each "
+                                       "case and what to do about it, fix the draft, then submit "
+                                       "again."}, default=str)
         except ValueError as exc:
-            return json.dumps({"ok": False, "error": str(exc)})
+            return json.dumps({"ok": False, "error": str(exc),
+                               "next": "Nothing was stored. Fix what the error names in "
+                                       "plugin.json, then submit again."})
         v = record.get("verification") or {}
         extra: Dict[str, Any] = {}
         if v.get("reproduces"):
@@ -383,6 +544,51 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                            "next": "It is stored as a draft and is NOT active. The user reads it under "
                                    "Tools > Installed (marked draft) and installs it to use it."},
                           default=str)
+
+    def plugin_draft_start(template: str = "tool", replace: bool = False) -> str:
+        try:
+            wanted = template_files(template)
+            root = _draft_root(session)
+            existing = draft_files(session)
+            if existing and not replace:
+                return json.dumps({"ok": False, "error": "the draft already has files",
+                                   "draft_files": sorted(existing),
+                                   "next": "Carry on with that draft (plugin_draft_read lists and "
+                                           "reads it), or pass replace=true to discard it and "
+                                           "start from the template."})
+            for path in existing:
+                _safe(root, path).unlink(missing_ok=True)
+            for path, data in wanted.items():
+                target = _safe(root, path)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            _LAST_FAILURE.pop(session or "", None)
+            shown = {p: b.decode("utf-8", "replace") for p, b in wanted.items()
+                     if p.endswith((".json", ".py", ".md"))}
+            kind = str(template or "tool").strip().lower()
+            if kind == "subagent":
+                return json.dumps({
+                    "ok": True, "template": kind, "draft_files": sorted(wanted), "files": shown,
+                    "guide": guide_text("subagents"),
+                    "next": "Change AGENT.md's name, description, tools and instructions to the "
+                            "helper asked for, check it with plugin_draft_test, then submit."},
+                    ensure_ascii=True)
+            return json.dumps({
+                "ok": True, "template": kind,
+                "draft_files": sorted(wanted), "files": shown, "guide": guide_text(),
+                "next": "This package passes the host's tests as it is. Change plugin.json (the "
+                        "name, the description, the tool), tool.py and tests.json to the method "
+                        "asked for, replace the files under tests/, then run plugin_draft_test."},
+                ensure_ascii=True)
+        except (OSError, ValueError) as exc:
+            return json.dumps({"ok": False, "error": str(exc)})
+
+    def plugin_guide(topic: str = "") -> str:
+        try:
+            return json.dumps({"ok": True, "topic": str(topic or "").strip() or "guide",
+                               "text": guide_text(topic), "topics": GUIDE_TOPICS}, ensure_ascii=True)
+        except (OSError, ValueError) as exc:
+            return json.dumps({"ok": False, "error": str(exc), "topics": GUIDE_TOPICS})
 
     def plugin_gallery_search(query: str) -> str:
         hits = gallery_search(identity.personal_user(), query)
@@ -438,15 +644,23 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
              "directory and a branch, tag or commit. Returns the pinned commit, the licence, its "
              "files (copied into the workspace to read) and which functions can be called on "
              "their own."),
-        make(plugin_draft_write, "Write one file of the tool plugin you are drafting (create mode). "
-             + PACKAGE_SPEC),
+        make(plugin_draft_start, "Start the draft from a working package that already passes the "
+             "host's tests, and get the guide. template: "
+             + "; ".join(f"{k} ({v})" for k, v in TEMPLATES.items()) + ". replace=true discards "
+             "a draft that is already there."),
+        make(plugin_guide, "Read the guide to writing a tool plugin (no topic), or one topic: "
+             + "; ".join(f"{k} ({v})" for k, v in GUIDE_TOPICS.items()) + "."),
+        make(plugin_draft_write, "Write one whole file of the plugin draft: plugin.json, tool.py, "
+             "tests.json, or a file under tests/. To change part of a file, use "
+             "edit_workspace_file on plugin_draft/<path> instead."),
         make(plugin_draft_read, "List the files of the plugin draft (no path), or read one file."),
         make(plugin_draft_test, "Run the host's checks and the draft's own test cases in the sandbox. "
-             "Returns each case's result and what failed; fix and run again until every case passes."),
+             "Returns each case's result, what failed, and `next`: what that failure means."),
         make(plugin_draft_submit, "Submit the draft. The host checks and tests it again and stores it "
              "for the user as a draft, not installed; the user reads it and installs it."),
     ]
 
 
-__all__ = ["DRAFT_DIR", "NOTE", "PACKAGE_SPEC", "conversation_material", "draft_files",
-           "gallery_search", "make_create_tools", "on", "requested", "reset", "set_on"]
+__all__ = ["DRAFT_DIR", "GUIDE_SKILL", "GUIDE_TOPICS", "NOTE", "PACKAGE_SPEC", "TEMPLATES",
+           "conversation_material", "draft_files", "gallery_search", "guide_root", "guide_text",
+           "make_create_tools", "next_step", "on", "requested", "reset", "set_on", "template_files"]
