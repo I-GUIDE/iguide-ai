@@ -409,6 +409,18 @@ idempotent, map-only, vector-only), not by being added to a set of names somewhe
 (and the map UI's Tools tab, under Installed > Built-in tools) lists every plugin with its state, the reason when it is off, and
 its tools; it is read-only (`agent_runtime/plugins/catalog.py`, stage 110).
 
+**A plugin attaches to the loop at five points** (`agent_runtime/plugins/hookspecs.py`): it binds
+`tools`, guards a call (`before_tool`), sees a result (`after_tool`, stage 137), adds text to the
+system prompt (`prompt_sections`, stage 137) and checks the answer (`turn_end_check`).
+
+- **Text for the prompt is a plugin's section, not a line appended in `single_loop.py` or a peer's
+  builder.** `plugins.with_sections(prompt, ctx)` is what the single loop and both peers call. A
+  section is asked for only while its plugin's gate is open, so it cannot describe tools the turn
+  does not have. The base prompt comes first and unchanged.
+- **`after_tool` sees a result and cannot change it.** It runs in `run_tool_with_memo`, the one
+  path both loops' calls take, only for a call that ran: not for a refusal, and not for a repeat
+  answered from the turn's log.
+
 **Users' skills are stored per user and reach only their own turns** (`agent_runtime/user_skills.py`,
 stage 115). Listed is not installed: a public skill is in nobody's turn until they install it,
 pinned to a version, and visibility is checked at each turn, so revoking a link or a takedown

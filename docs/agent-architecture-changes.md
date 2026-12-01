@@ -133,6 +133,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 134 | [The page is a shell with slots, and the map is its first plugin](#stage-134) | 2026-12-01 | `map-ui-prototype/src/shell/` declares eleven slots; `src/plugins/map/` and `src/plugins/rs-embed/` fill them, each its own chunk. `App.tsx` 1,335 to 839 lines with no map import. 12 recorded turns replay to the same layers and pixels; with the map left out the page fetches no map code and the turn is `chatOnly` (37 tools bound against 50) |
 | 135 | [A conversation's durable log, and the loop's history derived from it](#stage-135) | 2026-12-01 | Behind `AGENT_CONVERSATION_LOG=1` (off by default). One append-only file per conversation holds each loop thread's messages, its compaction and saved long results, and session memory's turns, files and ledger; the stores write through it and read it back. A test sends 16 requests with a restart between every turn and gets the same 16. Live: the turn after a restart continued from 17 messages and answered with no tool call, against 2 messages and no answer without the log |
 | 136 | [The tabs are plugins' too: Tools, create mode and Workflows leave the shell](#stage-136) | 2026-12-01 | Four more shell slots (`tabs`, `composer.top`, `composer.above`, `chat.starters`); `src/plugins/tools/` and `src/plugins/workflows/` fill them, and the tools plugin declares `panel.widgets` itself. `App.tsx` 839 to 758 lines, `ChatPanel.tsx` 802 to 778; the shell 53 files to 38. The 12 recorded turns replay unchanged, and the live page behaves the same with each plugin on and left out |
+| 137 | [Two more attach points: a plugin's text in the prompt, and the result of a call that ran](#stage-137) | 2026-12-01 | `prompt_sections(ctx)` and `after_tool(call, result, ctx)` join the host's hooks. Create mode's note becomes its plugin's section and the switched-off note the host's, applied by `plugins.with_sections` in the single loop and both peers. A turn with neither is sent the prompt it was; the single loop's prompt is the same bytes in all four combinations |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -15579,3 +15580,75 @@ there, which is Tools.
 
 **Not moved.** History, the connection settings and the model picker are the shell's own. The
 map's older files still sit outside `src/plugins/map/`.
+
+## Stage 137 — Two more attach points: a plugin's text in the prompt, and the result of a call that ran {#stage-137}
+
+**Why.** [plugin-system-plan.md, "A small core, and everything else a plugin"](plugin-system-plan.md#a-small-core-and-everything-else-a-plugin),
+step 3, and the second and third ideas taken from DeepSeek Harness: a staged tool pipeline, and a
+system prompt assembled from sections plugins contribute. A plugin here could attach at three
+points: bind tools, guard a call, check the answer. Two things it could not do are what the map
+needs to become a plugin (step 4):
+
+- **Say something in the prompt.** `single_loop.persona()` appended three notes by name: the
+  chat-only note, create mode's, and the one about switched-off built-ins. The peers got none of
+  the last two, so a peer turn in create mode held the draft tools with no word about them.
+- **See a tool's result.** The map layer a result carries is drawn by a block in the trace
+  callback (`streaming_trace.on_tool_end`), which knows the map by name.
+
+**Change.**
+- **`prompt_sections(ctx)`** (`plugins/hookspecs.py`, `Plugin.prompt_sections`). A plugin returns
+  a string, a list, or nothing. The registry asks under the conditions `resolve_tools` uses: the
+  gate is open, the caller has not switched the plugin off, and the loop is one the plugin binds
+  to. So a section cannot describe tools the turn does not have.
+- **`plugins.with_sections(prompt, ctx)`** is the prompt a loop is given: the base prompt first
+  and unchanged, then the sections in binding order, then the host's own note about switched-off
+  built-ins. The single loop, the analyze peer and the code peer call it. A registry that cannot
+  be read leaves the prompt as it was.
+- **Create mode's note is its plugin's section** (`builtin.py`), no longer a line in
+  `single_loop.py`. `single_loop.system_prompt(turn)` is the persona with the sections.
+- **`after_tool(call, result, ctx)`** (`Plugin.after_tool`). Called in `run_tool_with_memo`, the
+  one path both loops' tool calls take, after the result is recorded. It sees
+  `{"content", "status"}` as the model will read it.
+  - **It cannot change the result.** The return value is ignored. A plugin that could rewrite
+    what the model reads could also hide a result from the checks that read the same record.
+    Adding a note to a result was considered and left out: most results are JSON text that the
+    ledger, the map delivery and the page's download list parse, and appended text breaks all
+    three.
+  - **Only for a call that ran.** Not for one a guard refused, and not for a repeat answered from
+    the turn's log.
+  - **Asked whatever the plugin's gate and loop,** as a guard is: the call has already run.
+  - A plugin that raises costs nothing.
+
+**What changes for a turn.**
+- **A turn with no section and nothing switched off: nothing.** `with_sections` returns the prompt
+  it was given.
+- **The single loop: the same bytes** in all four combinations of create mode and a switched-off
+  built-in, with one exception. Create mode's note was added whenever create mode was on. It is
+  now added when the plugin's gate is open, which also needs code execution, because a draft is
+  tested in the sandbox. With create mode on and code execution off the note used to promise
+  tools that were not bound.
+- **The peers: two notes they did not get.** A peer turn in create mode is now told about it, and
+  a peer turn of a user who switched a built-in off is told which. Both were measured as needed on
+  the single loop (stages 122 and 125: 105 s of workarounds without the second), and neither was
+  ever given to the peers.
+
+**Not built: a hook before each model call.** The plan lists it. Nothing in step 4 needs it, and
+the loop's own before-step work (a waiting question, the progress rule) is the host's. It waits
+for something that needs it.
+
+**Tests** (`rag_pipeline/tests/test_plugin_attach_points.py`, 16; three existing tests now read
+`single_loop.system_prompt`).
+- Sections: binding order, a closed gate, the other loop, an excluded plugin, a switched-off one,
+  one that raises, and a hook that is not callable or asks for an argument the host does not
+  offer, which is refused when the registry is built.
+- The single loop's prompt equals the old one in all four combinations, compared as strings.
+- The peers get the same sections, in the same order.
+- `after_tool`: one call that ran is shown once with its arguments, result and status, on a loop
+  the plugin does not bind to; the result comes back as the tool returned it; a repeat and a
+  refused call are not shown; nothing is shown outside a turn; a registry with no such plugin is
+  not asked.
+- The whole suites, in a clean worktree: 5332 passed in `rag_pipeline/tests/` (5315 before, plus
+  these 16 and one more in `test_create_mode.py`) and 170 in `tests/`.
+- Two of my tests failed for reasons worth knowing. A function used as one plugin's hook and as
+  another's gate is refused by pluggy ("unknown hook 'when'"): marking a hook marks the function
+  object. And a plugin id needs more than one character.

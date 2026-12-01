@@ -206,6 +206,46 @@ class PluginRegistry:
                 break
         return answer
 
+    def prompt_sections(self, ctx: TurnContext, *, exclude: Sequence[str] = ()) -> List[Tuple[str, str]]:
+        """What the loaded plugins add to the system prompt of the loop ``ctx.peer`` this turn,
+        as ``(plugin id, text)`` in binding order.
+
+        Asked under the same conditions as ``resolve_tools``: a plugin whose gate is closed, or
+        that the caller switched off, adds nothing, so a section never describes tools the turn
+        does not have. A plugin that raises adds nothing and is logged."""
+        from agent_runtime.plugin_prefs import off_for_turn
+
+        user_off = off_for_turn()
+        sections: List[Tuple[str, str]] = []
+        for plugin, impl in self._impls("prompt_sections", ctx.peer):
+            if plugin.id in exclude or plugin.id in user_off:
+                continue
+            try:
+                if not plugin.when(ctx):
+                    continue
+                got = self._call(impl, ctx=ctx)
+            except Exception:  # noqa: BLE001 - one plugin's text must not cost the prompt
+                logger.exception("plugin %s: prompt_sections raised; it adds nothing this turn",
+                                 plugin.id)
+                continue
+            for text in ([got] if isinstance(got, str) else list(got or [])):
+                if isinstance(text, str) and text.strip():
+                    sections.append((plugin.id, text))
+        return sections
+
+    def has_after_tool(self) -> bool:
+        return bool(self._pm.hook.after_tool.get_hookimpls())
+
+    def after_tool(self, call: Dict[str, Any], result: Dict[str, Any], ctx: TurnContext) -> None:
+        """Show a tool call's result to every plugin that asked to see results. Like a guard,
+        asked whichever loop made the call and whatever the plugin's gate: the call has already
+        run. Nothing a plugin returns or raises changes the result."""
+        for plugin, impl in self._impls("after_tool"):
+            try:
+                self._call(impl, call=call, result=result, ctx=ctx)
+            except Exception:  # noqa: BLE001 - seeing a result must never cost the result
+                logger.exception("plugin %s: after_tool raised; ignored", plugin.id)
+
     def turn_end_checks(self, turn: Dict[str, Any], ctx: TurnContext,
                         *, fired: Iterable[str] = ()) -> Optional[Tuple[str, str]]:
         """The first observation a plugin's check raises about a finished answer, as

@@ -1285,7 +1285,9 @@ progress rule, identity and ownership, and the sandbox.
 2. **A durable event log per conversation.** *Built, behind `AGENT_CONVERSATION_LOG=1`
    (stage 135), and switched on for the deployment in `docker-compose.yml` (decided 2026-12-01).* The loop's history is derived from it, and survives a restart and a move to
    another process.
-3. **More attach points in the loop, and prompt sections from plugins.**
+3. **More attach points in the loop, and prompt sections from plugins.** *Prompt sections and
+   `after_tool` are built (stage 137). Declared request fields and stream events come with
+   step 4, which is what needs them.*
 4. **The map as one backend plugin.** Map delivery, map control, the map-claim check and the
    "no map here" note move behind the attach points of step 3. "Chat-only" becomes "the map plugin
    is not loaded" and stops being a check in the core.

@@ -2029,12 +2029,31 @@ def run_tool_with_memo(name: Any, args: Any, call_id: Optional[str],
         raise
     try:
         content = getattr(result, "content", result)
+        text = content if isinstance(content, str) else str(content)
         log.record_result(peer=peer, run=run_id, name=str(name), args=args, call_id=call_id,
-                          content=content if isinstance(content, str) else str(content),
-                          status=getattr(result, "status", None))
+                          content=text, status=getattr(result, "status", None))
     except Exception:  # noqa: BLE001
-        pass
+        return result
+    _show_result_to_plugins(log, peer, name, args, call_id, text, getattr(result, "status", None))
     return result
+
+
+def _show_result_to_plugins(log: Any, peer: str, name: Any, args: Any, call_id: Optional[str],
+                            content: str, status: Any) -> None:
+    """The ``after_tool`` stage of a tool call (stage 137): each plugin that asked sees the
+    result of a call that ran. Here, in the one path both loops' tool calls take, after the
+    result is recorded. Nothing a plugin does changes the result or costs the call."""
+    try:
+        from agent_runtime import plugins
+
+        registry = plugins.registry()
+        if not registry.has_after_tool():
+            return
+        registry.after_tool({"name": str(name), "args": args, "id": call_id},
+                            {"content": content, "status": status},
+                            plugins.TurnContext(peer=peer, thread_id=getattr(log, "thread_id", None)))
+    except Exception:  # noqa: BLE001
+        logger.exception("after_tool could not be run for %s", name)
 
 
 def _make_repeat_call_middleware() -> Any:

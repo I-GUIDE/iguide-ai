@@ -14,6 +14,27 @@ from agent_runtime.plugins.host import PluginRegistry, registry, reset_registry
 
 
 
+def with_sections(prompt: str, ctx: TurnContext, *, exclude=()) -> str:
+    """A loop's system prompt for this turn: *prompt*, then what each loaded plugin adds
+    (``prompt_sections``), then the host's own note about built-ins the caller switched off.
+
+    The base prompt always comes first and unchanged, so the part every turn shares stays the
+    same bytes (the provider's prompt cache keys on a prefix). Never raises: a registry that
+    cannot be read returns the prompt as it was."""
+    try:
+        from agent_runtime import plugin_prefs
+
+        parts = [text for _, text in registry().prompt_sections(ctx, exclude=exclude)]
+        parts.append(plugin_prefs.note_for_turn())
+    except Exception:  # noqa: BLE001
+        import logging
+
+        logging.getLogger(__name__).exception("prompt sections could not be read; the prompt "
+                                              "goes without them")
+        return prompt
+    return prompt + "".join(p if p.startswith("\n") else "\n" + p for p in parts if p)
+
+
 def tools_flagged(flag: str) -> frozenset:
     """The names of the loaded plugins' tools carrying *flag* (a ``ToolFlags`` field). Empty when
     the registry cannot be read: a filter built on it then removes nothing extra."""
@@ -24,4 +45,4 @@ def tools_flagged(flag: str) -> frozenset:
 
 
 __all__ = ["Plugin", "PluginError", "PluginRegistry", "ToolFlags", "TurnContext", "hookimpl",
-           "registry", "reset_registry", "tools_flagged"]
+           "registry", "reset_registry", "tools_flagged", "with_sections"]

@@ -31,6 +31,21 @@ class HookSpecs:
         as a deny."""
 
     @hookspec
+    def prompt_sections(self, ctx):
+        """Text this plugin adds to the loop's system prompt for the turn ``ctx`` describes: a
+        string, a list of strings, or ``None``. Asked only while the plugin's gate is open, so a
+        section never describes tools the turn does not have. The base prompt comes first and is
+        not a plugin's to change. A raising implementation adds nothing."""
+
+    @hookspec
+    def after_tool(self, call, result, ctx):
+        """Called once after a tool call ran and returned: ``call`` is ``{"name", "args", "id"}``
+        and ``result`` is ``{"content", "status"}`` as the model will read it. For what a plugin
+        does WITH a result (the map draws a layer from one). The return value is ignored: a
+        plugin cannot change what the model reads. Not called for a call that was refused, or
+        answered from the turn's log without running. A raising implementation costs nothing."""
+
+    @hookspec
     def turn_end_check(self, turn, ctx):
         """Called when the model has written its answer. Return an observation (text handed back
         to the model for one retry) or ``None``. ``turn`` is ``{"answer", "tool_calls",

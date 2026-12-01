@@ -21,6 +21,10 @@ CODE = frozenset({"code"})
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
 
 
+#: The hooks a manifest may supply, by the name of its field and of the specification.
+HOOKS = ("tools", "before_tool", "turn_end_check", "prompt_sections", "after_tool")
+
+
 class PluginError(Exception):
     """A plugin that cannot be loaded, or a tool list that cannot be resolved."""
 
@@ -174,6 +178,10 @@ class Plugin:
     loud: bool = False
     before_tool: Optional[Callable[..., Any]] = None
     turn_end_check: Optional[Callable[..., Any]] = None
+    #: ``prompt_sections(ctx)``: text added to the loop's system prompt while the gate is open.
+    prompt_sections: Optional[Callable[..., Any]] = None
+    #: ``after_tool(call, result, ctx)``: sees each result of a call that ran. Changes nothing.
+    after_tool: Optional[Callable[..., Any]] = None
     #: A panel the map UI draws for this plugin (``validate_panel``); None for none.
     panel: Optional[Mapping[str, Any]] = None
     api_version: int = API_VERSION
@@ -202,7 +210,7 @@ class Plugin:
             validate_panel(self.id, self.panel)
         # pluggy finds an implementation by its marker, so the hooks a manifest supplies are
         # marked here and the ones it does not supply are simply absent from the object.
-        for hook in ("tools", "before_tool", "turn_end_check"):
+        for hook in HOOKS:
             fn = getattr(self, hook)
             if fn is None:      # pluggy skips an attribute that is not a routine
                 continue

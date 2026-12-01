@@ -123,12 +123,24 @@ def test_submit_stores_a_draft_that_is_not_installed():
     assert user_skills.installed_plugins(alice) == [], "a plugin an agent wrote is not active"
 
 
+def _prompt(**kw):
+    """The single loop's system prompt for a turn (stage 137: the note is its plugin's section)."""
+    return single_loop.system_prompt(plugins.TurnContext(peer="analyze", thread_id="t", **kw))
+
+
 def test_the_single_loop_is_told(on):
-    assert "CREATE MODE IS ON" in single_loop.persona()
+    assert "CREATE MODE IS ON" in _prompt(code_exec=True)
 
 
 def test_the_single_loop_is_not_told_otherwise():
-    assert "CREATE MODE IS ON" not in single_loop.persona()
+    assert "CREATE MODE IS ON" not in _prompt(code_exec=True)
+
+
+def test_the_note_comes_with_the_tools_or_not_at_all(on):
+    # A draft is tested in the sandbox, so with code execution off the draft tools are not
+    # bound. The note used to be added whenever create mode was on, tools or no tools.
+    assert "CREATE MODE IS ON" not in _prompt(code_exec=False)
+    assert "CREATE MODE IS ON" not in _prompt(code_exec=True, depth=1)      # never a subagent
 
 
 def _write_all(t, tests=TESTS):
@@ -239,7 +251,7 @@ def test_the_new_tools_bind_with_the_others(on):
     names = [t.name for t in plugins.registry().resolve_tools(
         plugins.TurnContext(peer="analyze", thread_id="t", code_exec=True))]
     assert {"plugin_gallery_search", "plugin_draft_from_conversation"} <= set(names)
-    assert "plugin_gallery_search" in single_loop.persona() and "plugin_draft_from_conversation" in single_loop.persona()
+    assert "plugin_gallery_search" in _prompt(code_exec=True) and "plugin_draft_from_conversation" in _prompt(code_exec=True)
 
 
 def test_the_draft_test_summary_keeps_what_a_failing_case_was_called_with():

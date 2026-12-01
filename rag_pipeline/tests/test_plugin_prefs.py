@@ -107,11 +107,14 @@ def test_the_shared_list_describes_the_deployment_not_the_caller():
 def test_the_single_loop_is_told_what_the_user_switched_off():
     from agent_runtime import single_loop
 
+    from agent_runtime import plugins
+
+    turn = plugins.TurnContext(peer="analyze", thread_id="t")
     token = identity.set_user(ALICE)
     try:
-        assert "switched off" not in single_loop.persona()
+        assert "switched off" not in single_loop.system_prompt(turn)
         pp.set_on(ALICE, "terrain", False)
-        text = single_loop.persona()
+        text = single_loop.system_prompt(turn)
     finally:
         identity.reset_user(token)
     assert "switched off these built-in tools" in text and "terrain (" in text

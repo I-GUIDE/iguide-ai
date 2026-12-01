@@ -154,12 +154,16 @@ def persona() -> str:
 
     if client_profile.chat_only():
         text += client_profile.CHAT_ONLY_NOTE + "\n"
-    from agent_runtime import create_mode, plugin_prefs
-
-    if create_mode.on():
-        text += create_mode.NOTE
-    text += plugin_prefs.note_for_turn()
     return text
+
+
+def system_prompt(turn: Any) -> str:
+    """The loop's system prompt for one turn: the persona, then what the turn's plugins add
+    (create mode's note while it is on) and the host's note about built-ins the caller switched
+    off (``plugins.with_sections``, stage 137). Those two were appended here by name."""
+    from agent_runtime import plugins
+
+    return plugins.with_sections(persona(), turn, exclude=EXCLUDED_PLUGINS)
 
 
 # --- a refusal that still hands over a figure -------------------------------------------------
@@ -277,7 +281,7 @@ def make_loop_fn(*, llm: Optional[Any], input_file_ids: Optional[List[str]] = No
             if note:
                 parts.append(note)
         session = code_loop.open_session(
-            llm=llm, tools=tools, system_prompt_override=persona(),
+            llm=llm, tools=tools, system_prompt_override=system_prompt(turn),
             thread_key=child_thread_id(thread_id, THREAD_ROLE), skill_roots=skill_roots,
             task=query, map_on_screen=_map_delivered_earlier(prior),
             agent_name="agent", trimmed_schemas=trimmed_schemas())

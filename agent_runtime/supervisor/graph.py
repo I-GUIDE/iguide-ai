@@ -4827,7 +4827,10 @@ def default_analyze_fn(*, llm: Optional[Any] = None, include_mcp_tools: bool = T
         requests = turn.handles.get("capability_requests") or []
         from agent_runtime.code_execution import is_code_exec_enabled
         executor = build_agent_executor(
-            llm=llm, preloaded_tools=tools, system_prompt_override=ANALYSIS_WORKFLOW_PROMPT,
+            llm=llm, preloaded_tools=tools,
+            # What this turn's plugins add to the prompt (stage 137). Nothing on a turn with
+            # no plugin section and no switched-off built-in: the prompt is then these bytes.
+            system_prompt_override=plugins.with_sections(ANALYSIS_WORKFLOW_PROMPT, turn),
             agent_name="analysis_agent", skill_roots=skill_roots,
         )
         q = query
@@ -5198,7 +5201,7 @@ def default_code_fn(*, llm: Optional[Any] = None, skill_roots: Optional[List[str
         tools = plugins.registry().resolve_tools(turn)
         requests = turn.handles.get("capability_requests") or []
         from agent_runtime.code_execution import is_code_exec_enabled
-        _code_prompt = CODE_PEER_PROMPT + _sandbox_note()
+        _code_prompt = plugins.with_sections(CODE_PEER_PROMPT + _sandbox_note(), turn)
         # AGENT_CODE_LOOP=own runs these same tools in the peer's own loop (stage 94,
         # agent_runtime/code_loop.py) instead of a create_agent graph. The same swap point as
         # AGENT_CODE_PEER above: the tools, the prompt, the thread key and the session's face

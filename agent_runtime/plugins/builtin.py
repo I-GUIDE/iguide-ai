@@ -316,6 +316,13 @@ def _create_mode_on(ctx) -> bool:
     return create_mode.on() and _code_exec_on(ctx) and int(getattr(ctx, "depth", 0) or 0) == 0
 
 
+def _create_mode_note(ctx):
+    # Asked only while the gate above is open, so the note and the draft tools arrive together.
+    from agent_runtime import create_mode
+
+    return create_mode.NOTE
+
+
 def _subagents(ctx):
     from agent_runtime.subagents import make_subagent_tools
 
@@ -575,6 +582,7 @@ def builtin_plugins() -> List[Plugin]:
         # Create mode (stage 122): drafting a tool plugin, only when the user switched it on.
         # None idempotent: each write, test and submit acts, and a read must see the latest write.
         Plugin(id="create_mode", peers=BOTH, order=250, tools=_create_mode_tools, when=_create_mode_on,
+               prompt_sections=_create_mode_note,
                flags={name: ToolFlags(idempotent=False) for name in
                       ("plugin_draft_write", "plugin_draft_read", "plugin_draft_test",
                        "plugin_draft_submit", "plugin_gallery_search",
