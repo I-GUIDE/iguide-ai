@@ -1186,6 +1186,23 @@ ownership check, the daily limit refusal, CORS origins, the SSE writer) moved ou
 - **The route functions did not move.** The front still answers storage and `/agent/whoami` with
   the agent's own view functions, taken from its URL map.
 
+## Admin mode
+
+Admin mode (`docs/plugin-system-plan.md`, Phase 3) lets an agent propose a change to this
+repository as a draft pull request. **The grader is outside what the change can touch**, and
+`agent_runtime/admin_gate.py` (stage 133) is that grader. It reads two commits and takes nothing the
+change says about itself:
+
+- **Scope is decided from paths.** The first scope allowed is one plugin package
+  (`agent_runtime/plugins/packages/<id>/`, its tests, and lines added to the architecture doc).
+- **The tests that grade a change are the BASE commit's.** Every test directory, the harness, and
+  every `conftest.py` and pytest configuration file is restored from the base before the run, so a
+  change cannot edit, delete or skip its way to a pass.
+- **If you add a path that grades, guards or deploys, add it to `PROTECTED`** in that file. A path
+  missing from the list is a change nobody is asked to review.
+
+The gate does not open pull requests and does not run the agent; those come in later stages.
+
 ## Deployment
 
 **The VM runs the `snapshot` branch, not `prototype`.** `prototype` is where PRs land, and

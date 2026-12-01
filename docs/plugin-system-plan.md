@@ -1183,6 +1183,12 @@ Routes 1 and 2 do not wait for stage 2: they work with one shared agent.
 
 ## Phase 3: admin mode
 
+**Status.** Two parts are built: a built-in plugin can live in a package directory, so "one
+plugin" is a set of paths ([stage 131](agent-architecture-changes.md#stage-131)), and the host's
+gate grades a proposed change from outside it
+([stage 133](agent-architecture-changes.md#stage-133)). Not built: the run that produces a change,
+the harness subset in the grade, opening the pull request, and the admin's entry point.
+
 **Who and where.** Role 2 or lower (`_require_admin` in `api/server.py`), token mode only, plus
 local mode for development. Never demo.
 

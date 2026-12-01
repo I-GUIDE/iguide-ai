@@ -128,6 +128,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 129 | [A tool's file reaches it where it looks, and a failing test says what it was handed](#stage-129) | 2026-12-01 | The harness passes a file parameter's path in `args[param]` as well as `files[param]`; a failing or crashing case reports `called_with`; `read_workspace_file`/`edit_workspace_file` name the draft's `plugin_draft/` copy. Live: a drafted DET card tool failed its test five times on 'got missing' |
 | 130 | [Subagent definitions users keep, share and install](#stage-130) | 2026-12-01 | A definition is one `AGENT.md` in the skills store (kind `agent`); the turn's user gets their installed ones beside the built-in. It only narrows. Found: the built-in reader named two tools that do not exist, and every child was given the skill tools whatever its definition said |
 | 131 | [A built-in plugin can live in a package directory](#stage-131) | 2026-12-01 | `agent_runtime/plugins/packages/<id>/` with `PLUGIN`, discovered at boot beside `builtin.py`'s manifests; its tests under `rag_pipeline/tests/plugin_packages/<id>/`. The first step of admin mode: a plugin-only change is recognisable from its paths |
+| 133 | [The admin gate: a change is graded from outside it](#stage-133) | 2026-12-01 | `admin_gate.py` reads two commits: scope by paths (one plugin package), protected-path labels, the architecture-entry rule, and the BASE commit's tests run on the change's code. Real runs on this repository: a gated example package passes, an always-on one fails on the one test that should catch it |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -15092,3 +15093,83 @@ tool never goes here. It runs in the sandbox (stage 121).
 - a package without `PLUGIN`, and one that fails to import, each stopping with its name;
 - a duplicate id refused;
 - the shipped tree resolving exactly `builtin.py`'s plugins.
+
+## Stage 133 — The admin gate: a change is graded from outside it {#stage-133}
+
+**Why.** [plugin-system-plan.md, "Phase 3: admin mode"](plugin-system-plan.md#phase-3-admin-mode):
+admin mode will let an agent propose a change to this repository as a draft pull request, and "the
+grader is outside what the change can touch". The grader is built first, before anything that
+produces a change, so that it exists independently of the agent it will judge.
+
+**Change** (`agent_runtime/admin_gate.py`). `gate(repo, base, head)` reads two commits and returns a
+report. It takes nothing the change says about itself.
+- **Scope, from the paths** (`classify`). The first scope allowed (decided 2026-11-30) is one plugin
+  package (stage 131):
+  - `agent_runtime/plugins/packages/<id>/`;
+  - that package's tests under `rag_pipeline/tests/plugin_packages/<id>/`;
+  - lines added to `docs/agent-architecture-changes.md`.
+  - Anything else fails by path, as does a second package, and so does a `conftest.py`, a pytest
+    configuration file or a `.pth` file anywhere, including inside the package.
+- **Protected paths** (`PROTECTED`). A path is labelled with whose review it needs: identity,
+  deployment mode, thread scoping, the sandbox, the answer checks, the harness, the tests, CI, the
+  dependency lock, the plugin host, the gateway, and this gate. In the plugin scope such a path is
+  already outside it. The labels are for the reviewer, and for the later scope that allows core
+  changes.
+- **The record of why** (`doc_rule`). A change under `agent_runtime/` with no added entry in the
+  architecture doc fails, which is this repository's own rule. A change that removes or rewrites
+  an earlier entry fails too.
+- **The tests, from the base commit** (`prepare_tree`, `run_tests`):
+  - The change is checked out in a temporary worktree.
+  - Every grading file is then put back to the base commit's: `rag_pipeline/tests`, `tests` and
+    `gis_harness`. Files the change edited or deleted come back, and files it added are removed,
+    except the package's own tests.
+  - Any `conftest.py`, pytest configuration or start-up file the base does not have is removed.
+  - The base's suite is run, with the package's own tests excluded. That is the grade.
+  - The package's own tests are run separately. They have to pass and exist, and they are not the
+    grade.
+  - The run's environment has every credential-shaped variable removed (`scrubbed_env`).
+- **A change already outside its scope is not tested:** a passing suite could add nothing.
+- **`render(report)`** is the text attached to a pull request. It says the report is the host's and
+  not the change's account.
+- **A branch that does not descend from the base is refused.**
+
+**What it does not defend against.** The branch's own code runs when the tests import it, so a
+package could behave differently under test. Scope keeps that code to one reviewed directory, the
+report says so, and a person merges. The run happens in a scrubbed process here. The admin run (a
+later stage) gives it a container with no network.
+
+**Real runs on this repository,** each a clone with one proposed commit adding an example package
+(`area_units`: one tool, three tests, an architecture entry), with the whole suite as the grade.
+They took three rounds, and the first two found real problems:
+- **Round 1: both variants failed, one for a wrong reason.** Two tests of mine from stage 110
+  (`test_plugin_catalog.py`) compared the plugin list with `builtin.py`'s manifests alone, so any
+  new package failed them. The plugin-only scope could not have been passed by anything. They now
+  expect the packages too.
+- **Round 2: the gate's own tests errored inside a gate run.** `scrubbed_env` removed
+  `GIT_CONFIG_KEY_0` (the name holds "KEY") and left `GIT_CONFIG_COUNT`, so every `git` command in
+  the scrubbed process died on "missing config key". The whole `GIT_CONFIG_*` family is now
+  removed together. It can carry an authorization header, so none of it belonged there.
+- **Round 3:**
+  - **The package gated behind a flag passed.** The base suite gave 5436 passed and 0 failed in
+    428 s, and its own 3 tests passed. The whole gate took 436 s.
+  - **The package bound on every turn failed, for the one right reason.** The base suite's
+    `test_ask_user.py::test_it_is_bound_last_so_switching_it_on_moves_no_other_tool` failed,
+    because the new tool was bound after `ask_user`. So the base suite does notice a changed tool
+    surface.
+
+`rag_pipeline/tests/test_admin_gate.py` (14), each on a small git repository laid out like this one:
+- a plugin-only change passing, with no worktree left behind;
+- six changes failing by path, with their labels: a core file, identity, an existing test, a
+  `conftest.py` inside the package, a second package, CI;
+- the architecture entry required, and a rewritten earlier entry refused;
+- **the adversarial case:** the change breaks core, rewrites the test that would notice, adds
+  another test and a root `conftest.py` that empties the collection. The base's test still runs
+  and fails;
+- a deleted test coming back;
+- a package that breaks a base test, and a package with no tests, both failing;
+- a branch that does not descend from the base;
+- the scrubbed environment, including the `GIT_CONFIG_*` family;
+- this repository's own protected paths.
+
+**Not done.** The run that produces a change (the CLI peer in a container on a fresh clone), the
+harness subset as part of the grade, opening the draft pull request, and the admin's entry point.

@@ -8,6 +8,15 @@ import pytest
 from agent_runtime import plugins
 from agent_runtime.plugins import catalog
 from agent_runtime.plugins.builtin import builtin_plugins
+from agent_runtime.plugins.packages import discover
+
+
+def every_plugin_id() -> set:
+    """builtin.py's manifests and each plugin that lives in a package directory (stage 131). These
+    two tests compared against builtin.py alone, so ANY new package failed them: found by the
+    first real run of the admin gate (stage 133), where it made the plugin-only scope impossible
+    to pass."""
+    return {p.id for p in builtin_plugins()} | {p.id for p in discover()}
 
 
 @pytest.fixture(autouse=True)
@@ -28,7 +37,7 @@ def rows():
 
 def test_every_plugin_has_a_row_and_a_line_saying_what_it_is():
     listed = rows()
-    assert set(listed) == {p.id for p in builtin_plugins()}
+    assert set(listed) == every_plugin_id()
     for row in listed.values():
         assert row["state"] in ("on", "off", "disabled")
         assert row["about"].strip(), f"{row['id']} has nothing to tell a reader"
@@ -110,7 +119,7 @@ def test_the_endpoint_serves_the_list(monkeypatch):
     body = server.app.test_client().get("/agent/plugins")
     assert body.status_code == 200
     data = body.get_json()
-    assert {r["id"] for r in data["plugins"]} == {p.id for p in builtin_plugins()}
+    assert {r["id"] for r in data["plugins"]} == every_plugin_id()
     assert data["disabled_setting"] == "AGENT_PLUGINS_DISABLED"
 
 
