@@ -96,17 +96,17 @@ def test_the_map_profile_still_binds_them(monkeypatch):
 
 
 def _emitted_events(monkeypatch, on: bool):
-    from agent_runtime import map_layers, streaming_trace as st
+    from agent_runtime import executor_factory as ef, map_layers, streaming_trace as st
 
     monkeypatch.setattr(map_layers, "build_map_layers",
                         lambda name, output, **_kw: [{"kind": "map_layer", "id": "x"}])
     events = []
     token = cp.set_chat_only(on)
     try:
+        # A tool call that ran, through the path every loop's calls take: the map plugin sees
+        # its result there (stage 138; it was a block in the trace callback).
         with st.trace_context(lambda e: events.append(e), agent_dev=True):
-            handler = st.active_callback_handler()
-            handler.on_tool_start({"name": "overpass_search"}, "{}", run_id="r1")
-            handler.on_tool_end('{"ok": true}', run_id="r1")
+            ef.run_tool_with_memo("overpass_search", {}, "call_1", lambda: '{"ok": true}')
     finally:
         cp.reset_chat_only(token)
     return [e.get("event") for e in events]

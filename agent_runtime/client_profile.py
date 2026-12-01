@@ -18,6 +18,10 @@ a map can use:
 * the answer writer is told the reply is shown without a map, and an answer that still claims a
   map gets a marked correction.
 
+Those five are about the map and read ``has_map()``, which is also false when the deployment left
+the map plugin out (stage 138). What is about the platform as a client (which searches run, which
+evidence it can draw) reads ``chat_only()``.
+
 A turn is chat-only when any of these holds, checked per request:
 
 * the request sets ``chatOnly: true`` (``chat_only``);
@@ -73,6 +77,25 @@ _CHAT_ONLY: ContextVar[bool] = ContextVar("agent_chat_only", default=False)
 def chat_only() -> bool:
     """True when the current turn is for a client with no map."""
     return bool(_CHAT_ONLY.get())
+
+
+def has_map() -> bool:
+    """True when this turn's client can be shown a layer: the turn is not chat-only, and a loaded
+    plugin draws layers (the map plugin declares the ``map_layer`` event, stage 138).
+
+    "Chat-only" is two things, and they come apart here. The platform's restrictions (which
+    searches run, which evidence it can draw) belong to that client and stay on ``chat_only()``.
+    Having no map is also true of a deployment that left the map plugin out
+    (``AGENT_PLUGINS_DISABLED=map``): nothing draws a layer, so the map-only tools are not
+    offered, the loop and the answer writer are told there is no map, and an answer that claims
+    one is corrected. Everything about the MAP reads this; everything about the platform client
+    reads ``chat_only()``.
+    """
+    if chat_only():
+        return False
+    from agent_runtime import plugins
+
+    return "map_layer" in plugins.stream_events()
 
 
 def graph_search_allowed() -> bool:
@@ -232,7 +255,7 @@ VALIDATION_OFF_FINDING = ("not checked: answer validation is turned off for this
                           "statement in it was compared with the turn's record")
 
 
-__all__ = ["MAP_ONLY_TOOLS", "CHAT_ONLY_BLOCKED_TOOLS", "CHAT_ONLY_SEARCH_METHODS",
+__all__ = ["has_map", "MAP_ONLY_TOOLS", "CHAT_ONLY_BLOCKED_TOOLS", "CHAT_ONLY_SEARCH_METHODS",
            "PLATFORM_ELEMENT_TYPES", "chat_only_search_methods", "platform_elements_only",
            "graph_search_allowed", "search_agents_allowed",
            "agent_kb_allowed", "chat_only", "set_chat_only", "reset_chat_only", "wants_chat_only",

@@ -134,6 +134,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 135 | [A conversation's durable log, and the loop's history derived from it](#stage-135) | 2026-12-01 | Behind `AGENT_CONVERSATION_LOG=1` (off by default). One append-only file per conversation holds each loop thread's messages, its compaction and saved long results, and session memory's turns, files and ledger; the stores write through it and read it back. A test sends 16 requests with a restart between every turn and gets the same 16. Live: the turn after a restart continued from 17 messages and answered with no tool call, against 2 messages and no answer without the log |
 | 136 | [The tabs are plugins' too: Tools, create mode and Workflows leave the shell](#stage-136) | 2026-12-01 | Four more shell slots (`tabs`, `composer.top`, `composer.above`, `chat.starters`); `src/plugins/tools/` and `src/plugins/workflows/` fill them, and the tools plugin declares `panel.widgets` itself. `App.tsx` 839 to 758 lines, `ChatPanel.tsx` 802 to 778; the shell 53 files to 38. The 12 recorded turns replay unchanged, and the live page behaves the same with each plugin on and left out |
 | 137 | [Two more attach points: a plugin's text in the prompt, and the result of a call that ran](#stage-137) | 2026-12-01 | `prompt_sections(ctx)` and `after_tool(call, result, ctx)` join the host's hooks. Create mode's note becomes its plugin's section and the switched-off note the host's, applied by `plugins.with_sections` in the single loop and both peers. A turn with neither is sent the prompt it was; the single loop's prompt is the same bytes in all four combinations |
+| 138 | [The map's delivery is a plugin's, and no map plugin means no map](#stage-138) | 2026-12-01 | `agent_runtime/plugins/packages/map/`: its `after_tool` sends the layers a result carries and applies `map_action`, where a block in the trace callback did. A manifest declares its stream events and the server forwards declared events by registry, not by name. `client_profile.has_map()` separates "no map" from the platform's client profile. Live: with the plugin 45 tools and layer events; with `AGENT_PLUGINS_DISABLED=map` 42 tools, no events, no map claim |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -15652,3 +15653,82 @@ for something that needs it.
 - Two of my tests failed for reasons worth knowing. A function used as one plugin's hook and as
   another's gate is refused by pluggy ("unknown hook 'when'"): marking a hook marks the function
   object. And a plugin id needs more than one character.
+
+## Stage 138 — The map's delivery is a plugin's, and no map plugin means no map {#stage-138}
+
+**Why.** [plugin-system-plan.md, "A small core, and everything else a plugin"](plugin-system-plan.md#a-small-core-and-everything-else-a-plugin),
+step 4. Three places in the core knew the map by name on the path every tool result takes:
+
+- `streaming_trace.on_tool_end` built the layers a result carries, recorded them as delivered and
+  emitted `map_layer` and `map_action`;
+- `streaming_trace._STATUS_TIER_EVENTS` listed both names, so they reach a client that did not
+  ask for the detailed trace;
+- `api/server.py` forwarded each by an `if event_name == …` of its own.
+
+**Change.**
+- **A plugin package, `agent_runtime/plugins/packages/map/`.** Its `after_tool` (stage 137) is
+  the block that was in the trace callback: build the layers, note each as delivered so a later
+  `map_action` can name it, emit them, and emit the change a `map_action` result asks for. It
+  reads the whole result where the call returns. It binds no tool. The map's tools stay their own
+  plugins (`map_delivery`, `map_control`), with the ids deployments and users' switches refer to.
+- **A manifest declares the stream events it sends** (`Plugin.events`). The registry refuses, at
+  boot, a name that is not a lowercase identifier, an event two plugins declare, and a name the
+  host uses (`streaming_trace.HOST_EVENTS`: `completed`, `error`, `question`, `tool_call` and the
+  rest), because the server would send the plugin's payload in place of the host's.
+- **The server forwards a declared event as it is** (`plugins.stream_events()`), and a declared
+  event is always sent, as `map_layer` was. Neither file names an event of the map's.
+- **`after_tool` runs outside a supervisor turn too.** `run_tool_with_memo` returned early with no
+  turn log, which would have ended layer delivery on any path that has none (`graph_runtime`
+  without the supervisor). The trace callback never depended on the log.
+- **No map plugin means no map** (`client_profile.has_map()`). With the plugin left out, the first
+  live run sent no layer and the answer still said "is now on the map": the core counted the
+  layer as delivered and nothing told the model otherwise. "Chat-only" turned out to be two
+  questions under one name:
+
+  | Question | Asked by | Read through |
+  |---|---|---|
+  | Can this client be shown a layer? | the map-only tools filter, the no-map note to the loop and the writer, the peers' prompt substitution, the map retry, the map-claim check, the "there is no map" correction, the CLI peers' layer delivery | `has_map()`: not chat-only, and a loaded plugin declares `map_layer` |
+  | Is this the platform's client? | which search methods run, graph and agent-KB search, the evidence filter, `chatOnly` in the reply | `chat_only()`, unchanged |
+
+  So leaving the map plugin out removes the map without applying the platform's search limits.
+
+**What changes for a turn.** With the plugin loaded, nothing a client can see: the same events in
+the same order after the same tool result. Not for a client, but for a test: one that captures
+`emit_trace_event` now sees `map_layer` when its fake tool returns a layer, because the plugin
+sends it through that function and the callback sent it through its own. Two tests in
+`test_code_loop.py` asserted that no such event came and now name it.
+
+**Tests** (`rag_pipeline/tests/plugin_packages/map/`, 17, with two tests moved onto the new path
+and two updated).
+- The package is discovered, declares its two events, and offers no switch.
+- A result's layer is sent with and without the detailed trace, and joins what the agent is told
+  is on the map, so a `map_action` in the same turn names it.
+- A repeat answered from the turn's log sends no second layer. A chat-only turn is sent nothing.
+  A result with no layer, or one that is not JSON, sends nothing and comes back as it was.
+- The server forwards a made-up plugin's declared event as it is and drops `map_layer` when no
+  loaded plugin declares it. Under the built-in registry it forwards both of the map's.
+- Event names: one owner, never the host's, a lowercase identifier.
+- Without the plugin: `has_map()` is false and `chat_only()` is not; the three map-only tools are
+  not offered and the rest are; graph search is still allowed; the loop and the peers are told
+  there is no map; an answer that claims one is corrected.
+- The whole suites, in a clean worktree: 5349 passed in `rag_pipeline/tests/` (5332 before, plus
+  these 17) and 170 in `tests/`. The first full run, before `has_map()`, had the two
+  `test_code_loop.py` failures described above and nothing else.
+
+**Measured live** (local agent, Lumen deepseek-v4-flash, the single loop, `agent_dev` off so only
+always-sent events arrive). "Show the boundary of Champaign County, Illinois on the map."
+
+| | `map_layer` events | Tools bound | The answer |
+|---|---|---|---|
+| The map plugin loaded | 2 (the boundary, then the same layer restyled) | 45 | "is now on the map" |
+| `AGENT_PLUGINS_DISABLED=map`, before `has_map()` | 0 | 45 | "is now on the map" |
+| `AGENT_PLUGINS_DISABLED=map` | 0 | 42 | says it has the boundary file, and claims no map |
+
+A second turn with the plugin, "Hide the Champaign County layer on the map", sent `map_action`
+events naming the layer the first turn drew.
+
+**Still in the core.** The map-claim checks themselves (`supervisor/graph.py`, `code_loop.py`),
+the no-map note's text and the peers' prompt substitution (`client_profile`, `prompts.py`), and
+the `mapState` request field (`map_control.requested` in the chat routes). The plan's line "no
+file under `agent_runtime/supervisor/` or `api/` names a map tool or a map event" does not hold
+yet. Most of what remains in `supervisor/graph.py` is the peers' and goes when they do (step 5).

@@ -35,6 +35,15 @@ def with_sections(prompt: str, ctx: TurnContext, *, exclude=()) -> str:
     return prompt + "".join(p if p.startswith("\n") else "\n" + p for p in parts if p)
 
 
+def stream_events() -> frozenset:
+    """The stream events the loaded plugins declare (the map's ``map_layer`` and ``map_action``).
+    The server forwards these to the client as they are. Empty when the registry cannot be read."""
+    try:
+        return registry().stream_events()
+    except Exception:  # noqa: BLE001
+        return frozenset()
+
+
 def tools_flagged(flag: str) -> frozenset:
     """The names of the loaded plugins' tools carrying *flag* (a ``ToolFlags`` field). Empty when
     the registry cannot be read: a filter built on it then removes nothing extra."""
@@ -45,4 +54,4 @@ def tools_flagged(flag: str) -> frozenset:
 
 
 __all__ = ["Plugin", "PluginError", "PluginRegistry", "ToolFlags", "TurnContext", "hookimpl",
-           "registry", "reset_registry", "tools_flagged", "with_sections"]
+           "registry", "reset_registry", "stream_events", "tools_flagged", "with_sections"]

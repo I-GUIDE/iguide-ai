@@ -39,7 +39,7 @@ from agent_runtime.supervisor.evidence_subgraph import (
     extract_documents_from_search_evidence,
 )
 from agent_runtime.streaming_trace import emit_trace_event
-from agent_runtime.client_profile import CHAT_ONLY_CORRECTION, CHAT_ONLY_NOTE, chat_only
+from agent_runtime.client_profile import CHAT_ONLY_CORRECTION, CHAT_ONLY_NOTE, chat_only, has_map
 from agent_runtime import agreement as turn_agreement
 from agent_runtime.client_profile import VALIDATION_OFF_FINDING, validation_enabled
 from agent_runtime import facts as turn_facts
@@ -2425,7 +2425,7 @@ def _correct_artifact_claims(answer: str, *contexts: Any,
                 f"other model, not the layer you were given — which was computed here by {ran}."
             )
 
-    if chat_only():
+    if not has_map():
         # No map in this client (client_profile). The usual note below would point the user
         # at a layer they cannot see, so it is replaced by the opposite correction, made only
         # when the answer itself talks about a map.
@@ -4924,7 +4924,7 @@ def default_analyze_fn(*, llm: Optional[Any] = None, include_mcp_tools: bool = T
         wants_map = bool(_WANTS_MAP_RE.search(query or "")
                          or _affirms_map(result["summary"] or ""))
         # Skipped for a chat-only client: it has no map to deliver to (client_profile).
-        if input_file_ids and wants_map and not on_map and not caps and not chat_only():
+        if input_file_ids and wants_map and not on_map and not caps and has_map():
             emit_trace_event(
                 "map_layer_not_delivered",
                 {"stage": "analyze",
@@ -5499,7 +5499,7 @@ def default_synthesize_fn(llm: Optional[Any] = None) -> SynthesizeFn:
 
             active = build_default_llm()
         parts = [SYNTHESIS_PROMPT]
-        if chat_only():
+        if not has_map():
             # Shown without a map (client_profile). Stated as the client's capability; the
             # deterministic correction in _correct_artifact_claims checks what comes back.
             parts.append(CHAT_ONLY_NOTE)

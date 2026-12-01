@@ -1288,7 +1288,9 @@ progress rule, identity and ownership, and the sandbox.
 3. **More attach points in the loop, and prompt sections from plugins.** *Prompt sections and
    `after_tool` are built (stage 137). Declared request fields and stream events come with
    step 4, which is what needs them.*
-4. **The map as one backend plugin.** Map delivery, map control, the map-claim check and the
+4. **The map as one backend plugin.** *Started (stage 138): delivery and its two stream events are
+   the `map` plugin's, and no map plugin means no map. Still in the core: the map-claim checks,
+   the no-map note's wording, and the `mapState` request field.* Map delivery, map control, the map-claim check and the
    "no map here" note move behind the attach points of step 3. "Chat-only" becomes "the map plugin
    is not loaded" and stops being a check in the core.
 5. **The single loop as the default,** after its outstanding measurements (knowledge-search turns,

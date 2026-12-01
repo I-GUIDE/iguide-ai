@@ -66,6 +66,8 @@ def _kind(plugin: Plugin) -> str:
         return "tools"
     if getattr(plugin, "before_tool", None):
         return "guard"
+    if getattr(plugin, "after_tool", None):
+        return "delivery"
     return "check"
 
 

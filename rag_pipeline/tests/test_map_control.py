@@ -105,20 +105,22 @@ def test_the_event_is_read_from_a_successful_result_only(on_map):
 
 
 def test_the_stream_sends_a_map_action_event_and_none_on_a_chat_only_turn(on_map):
-    from agent_runtime import client_profile
-    from agent_runtime.streaming_trace import StreamingTraceCallbackHandler
+    from agent_runtime import client_profile, executor_factory as ef, streaming_trace as st
 
     seen = []
-    handler = StreamingTraceCallbackHandler()
-    handler._emit = lambda name, payload, **kw: seen.append((name, payload))
     output = json.dumps(map_control.apply("hide", ["lyr_dem"]))
-    handler.on_tool_end(output, run_id="r1", name="map_action")
-    assert ("map_action", {"action": "hide", "ids": ["lyr_dem"]}) in seen
+    # The call ran, through the path every loop's calls take; the map plugin sends the event
+    # from its result (stage 138; it was a block in the trace callback).
+    with st.trace_context(lambda e: seen.append((e.get("event"), e.get("data"))), agent_dev=False):
+        ef.run_tool_with_memo("map_action", {"action": "hide"}, "call_1", lambda: output)
+    assert [(n, {k: d.get(k) for k in ("action", "ids")}) for n, d in seen if n == "map_action"] == [
+        ("map_action", {"action": "hide", "ids": ["lyr_dem"]})]
 
     seen.clear()
     token = client_profile.set_chat_only(True)
     try:
-        handler.on_tool_end(output, run_id="r2", name="map_action")
+        with st.trace_context(lambda e: seen.append((e.get("event"), e.get("data"))), agent_dev=False):
+            ef.run_tool_with_memo("map_action", {"action": "hide"}, "call_2", lambda: output)
     finally:
         client_profile.reset_chat_only(token)
     assert not [s for s in seen if s[0] == "map_action"]

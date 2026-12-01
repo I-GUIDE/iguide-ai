@@ -1994,7 +1994,14 @@ def run_tool_with_memo(name: Any, args: Any, call_id: Optional[str],
 
     log = turn_log.active()
     if log is None:
-        return run()
+        # No log to answer a repeat from or to record in, but a call that ran is still shown to
+        # the plugins that see results: the map draws a layer whichever path made the call.
+        result = run()
+        content = getattr(result, "content", result)
+        _show_result_to_plugins(None, "peer", name, args, call_id,
+                                content if isinstance(content, str) else str(content),
+                                getattr(result, "status", None))
+        return result
     peer, run_id = turn_log.active_peer() or "peer", turn_log.active_run()
     refused = _refused_before_tool(log, peer, run_id, name, args, call_id)
     if refused is not None:
@@ -2221,15 +2228,19 @@ def prepare_peer_tools(preloaded_tools: Optional[List[Any]], *,
             tools = filtered
     # A chat-only client has no map, so the tools whose only output is a map layer are not
     # offered at all (client_profile). Every peer is built here, so this is the one place to do it.
-    from agent_runtime.client_profile import CHAT_ONLY_BLOCKED_TOOLS, MAP_ONLY_TOOLS, chat_only
+    from agent_runtime.client_profile import CHAT_ONLY_BLOCKED_TOOLS, MAP_ONLY_TOOLS, chat_only, has_map
 
+    from agent_runtime import plugins
+
+    # A plugin's tool joins either set by saying so in its manifest (ToolFlags).
+    blocked: frozenset = frozenset()
+    if not has_map():
+        # Chat-only, or a deployment with the map plugin left out (stage 138): nothing draws.
+        blocked |= MAP_ONLY_TOOLS | plugins.tools_flagged("map_only")
     if chat_only():
         # Nor graph or agent-KB search: their hits do not fit the platform frontend's elements.
-        # A plugin's tool joins either set by saying so in its manifest (ToolFlags).
-        from agent_runtime import plugins
-
-        blocked = (MAP_ONLY_TOOLS | CHAT_ONLY_BLOCKED_TOOLS
-                   | plugins.tools_flagged("map_only") | plugins.tools_flagged("chat_only_blocked"))
+        blocked |= CHAT_ONLY_BLOCKED_TOOLS | plugins.tools_flagged("chat_only_blocked")
+    if blocked:
         tools = [tool for tool in tools if getattr(tool, "name", "") not in blocked]
     # With answer validation off, a peer is not offered the audit tool either.
     from agent_runtime.client_profile import VALIDATION_TOOLS, validation_enabled
@@ -2240,11 +2251,11 @@ def prepare_peer_tools(preloaded_tools: Optional[List[Any]], *,
 
 
 def peer_system_prompt(system_prompt_override: Optional[str] = None) -> str:
-    """A peer's system prompt, with the chat-only substitution applied."""
-    from agent_runtime.client_profile import chat_only
+    """A peer's system prompt, with the no-map substitution applied."""
+    from agent_runtime.client_profile import has_map
 
     system_prompt = system_prompt_override or DEFAULT_AGENT_PROMPT
-    if chat_only():
+    if not has_map():
         # The peers' prompts carry a paragraph about the live map; a chat-only peer gets the
         # same facts for a client with none, so it is not told about a tool it does not have.
         from agent_runtime.supervisor.prompts import CHAT_ONLY_DISPLAY_RULE, VISUALIZATION_ROUTES_RULE

@@ -73,6 +73,22 @@ class PluginRegistry:
                 raise PluginError(f"plugin {plugin_id}: {exc}") from exc
             self._plugins[plugin_id] = plugin
         self._pm.check_pending()
+        # An event belongs to one plugin, and never to the host: a plugin that declared `error`
+        # or `completed` would have its payload sent to the client in place of the host's.
+        from agent_runtime.streaming_trace import HOST_EVENTS
+
+        owner: Dict[str, str] = {}
+        for plugin_id in sorted(self._plugins):
+            for event in sorted(self._plugins[plugin_id].events):
+                if event in HOST_EVENTS:
+                    raise PluginError(f"plugin {plugin_id}: {event!r} is one of the host's own "
+                                      "stream events")
+                if event in owner:
+                    raise PluginError(f"plugins {owner[event]} and {plugin_id} both declare the "
+                                      f"stream event {event!r}")
+                owner[event] = plugin_id
+        #: The stream events the loaded plugins declare, each with its plugin.
+        self.event_owner: Dict[str, str] = owner
 
     # ------------------------------------------------------------------ inventory
 
@@ -232,6 +248,10 @@ class PluginRegistry:
                 if isinstance(text, str) and text.strip():
                     sections.append((plugin.id, text))
         return sections
+
+    def stream_events(self) -> frozenset:
+        """The names of the stream events the loaded plugins send."""
+        return frozenset(self.event_owner)
 
     def has_after_tool(self) -> bool:
         return bool(self._pm.hook.after_tool.get_hookimpls())

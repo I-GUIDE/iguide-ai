@@ -48,9 +48,6 @@ _STATUS_TIER_EVENTS = frozenset(
         "final_answer",
         "completed",
         "error",
-        # Plottable geometry from geo tools (e.g. overpass_search). Status-tier so a
-        # map client receives it even when detail-tier tracing (agent_dev) is off.
-        "map_layer",
         # A code run's heartbeat (elapsed time, the concurrent review's state) and that review's
         # verdict. Status tier: someone waiting on a three-minute run needs to see it is alive
         # whether or not they asked for the detailed trace.
@@ -61,9 +58,6 @@ _STATUS_TIER_EVENTS = frozenset(
         # The question a turn ends on (agent_runtime/ask_user.py). Status tier: it is what the
         # user has to answer, not a detail of how the turn ran.
         "question",
-        # A change to the layers already on the map (agent_runtime/map_control.py). Status tier,
-        # like map_layer: it is what the user sees happen.
-        "map_action",
     }
 )
 
@@ -76,9 +70,25 @@ def is_agent_dev() -> bool:
     return (os.getenv("AGENT_DEV") or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+#: The host's own event names: its status tier, and the detailed ones the server gives a meaning
+#: of its own. A plugin may not declare one of these (the registry refuses it at boot).
+HOST_EVENTS = _STATUS_TIER_EVENTS | frozenset({
+    "tool_call", "tool_result", "tool_error", "tool_retry", "tool_plan", "tool_recovered",
+    "tool_dead_end", "llm_start", "llm_end", "llm_error", "llm_message", "llm_usage", "response",
+    "result", "answer", "artifact", "file", "route_trace", "routing", "decision", "agent_trace",
+    "memory_loaded", "memory_saved", "warning", "verification_result", "message", "node",
+})
+
+
 def is_status_tier_event(event: str) -> bool:
-    """Whether *event* is a coarse status event that is always emitted."""
-    return event in _STATUS_TIER_EVENTS
+    """Whether *event* is always emitted: one of the host's coarse status events, or an event a
+    loaded plugin declares (the map's ``map_layer``: a map client receives it whether or not it
+    asked for the detailed trace)."""
+    if event in _STATUS_TIER_EVENTS:
+        return True
+    from agent_runtime import plugins
+
+    return event in plugins.stream_events()
 
 
 @dataclass
@@ -558,24 +568,9 @@ class StreamingTraceCallbackHandler(BaseCallbackHandler):
                  "message": f"{tool_name} succeeded on attempt {attempts} — "
                             f"the first failed with: {_short_text(prior['error'], limit=400)}"},
             )
-        # Geometry-bearing results (e.g. overpass_search) also stream as an untruncated
-        # `map_layer` event so a map client can plot them live; the `content` above is
-        # truncated and not reliably parseable.
-        try:
-            from agent_runtime.client_profile import chat_only
-            from agent_runtime.map_layers import build_map_layers
-
-            # A chat-only client draws nothing, so no layer is sent to it (client_profile).
-            from agent_runtime import map_control
-
-            for layer in ([] if chat_only() else build_map_layers(tool_name, output)):
-                map_control.note_delivered(layer)
-                self._emit("map_layer", layer)
-            action = None if chat_only() else map_control.event_from_output(output)
-            if action:
-                self._emit("map_action", action)
-        except Exception:  # pragma: no cover - never let map extraction break the stream
-            logger.debug("map_layer extraction failed for %s", tool_name, exc_info=True)
+        # What a plugin does with a result (the map draws the layers it carries) is the plugin's
+        # `after_tool`, run where the call returns (executor_factory.run_tool_with_memo), with the
+        # whole result. The `content` above is cut for display and is not reliably parseable.
 
     def on_tool_error(self, error: BaseException, **kwargs: Any) -> None:
         run_key = self._tool_run_key(kwargs.get("run_id"))

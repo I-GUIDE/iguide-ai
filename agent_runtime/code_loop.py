@@ -638,7 +638,7 @@ class OwnPeerSession:
         """
         if not checks_enabled():
             return None
-        from agent_runtime.client_profile import chat_only
+        from agent_runtime.client_profile import has_map
         from agent_runtime.runtime_utils import extract_final_answer, extract_search_artifacts
         from agent_runtime.streaming_trace import emit_trace_event
         from agent_runtime.supervisor import graph as g
@@ -679,7 +679,7 @@ class OwnPeerSession:
                         message=f"{', '.join(sorted(stuck))} failed repeatedly; handing the "
                                 "peer the observation and an alternative route; continuing the run")
             if (CHECK_MAP_CLAIM not in fired and not blocked and not self.map_on_screen
-                    and names & set(g._MAP_DELIVERY_TOOLS) and not chat_only()
+                    and names & set(g._MAP_DELIVERY_TOOLS) and has_map()
                     and g._affirms_map(answer)
                     and not g._map_delivered_this_turn(turn)):
                 return failed(

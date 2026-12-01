@@ -267,8 +267,12 @@ model from whether a call succeeded.
 and shows only text and sources. A turn is chat-only when the request sets `chatOnly: true`, or it
 presents a key in `AGENT_CHAT_ONLY_KEYS`, or it comes from a source in `AGENT_CHAT_ONLY_SOURCES`
 (nginx's `X-Real-IP`). Such a turn binds no map-only tool, emits no `map_layer`, skips the map
-retry, and is told there is no map (`agent_runtime/client_profile.py`, Stage 63). A new
-map-specific behaviour must check `client_profile.chat_only()` too.
+retry, and is told there is no map (`agent_runtime/client_profile.py`, Stage 63).
+
+**"No map" and "the platform's client" are two questions since stage 138.** A new map-specific
+behaviour checks `client_profile.has_map()`, which is false on a chat-only turn and also when the
+deployment left the map plugin out (`AGENT_PLUGINS_DISABLED=map`). What is about the platform as a
+client (which searches run, which evidence it can draw) checks `chat_only()`.
 
 An analysis result reaches the user as an **interactive map layer**, not a file path in prose:
 
@@ -280,9 +284,13 @@ An analysis result reaches the user as an **interactive map layer**, not a file 
   disagrees with the pixels draws a plausible layer in the wrong place and nothing downstream
   can check it (`rag_pipeline/tests/test_raster_routing.py`). Both of these are interactive: the
   client can pan and zoom them.
-- Both travel as a `map_layer` SSE event, forwarded verbatim by `api/server.py` (search
-  `event_name == "map_layer"`). The event is **additive** — no existing SSE event changed —
-  so a chat-only client that ignores unknown event types is unaffected.
+- Both travel as a `map_layer` SSE event. The event is **additive** — no existing SSE event
+  changed — so a chat-only client that ignores unknown event types is unaffected.
+- **The map plugin sends it** (`agent_runtime/plugins/packages/map/`, stage 138): its `after_tool`
+  builds the layers a result carries and emits them, and its manifest declares the events
+  (`events`). `api/server.py` forwards any event a loaded plugin declares and names none of them.
+  A new event a client should receive is declared the same way; a name the host uses is refused
+  at boot.
 - **The agent can change layers already on the map** (`agent_runtime/map_control.py`, stage 117).
   The map UI sends `mapState` (ids, labels, kinds, visibility; never geometry), and `map_action`
   shows, hides, removes, renames, reorders or zooms them; a success travels as a `map_action` SSE
@@ -411,7 +419,8 @@ its tools; it is read-only (`agent_runtime/plugins/catalog.py`, stage 110).
 
 **A plugin attaches to the loop at five points** (`agent_runtime/plugins/hookspecs.py`): it binds
 `tools`, guards a call (`before_tool`), sees a result (`after_tool`, stage 137), adds text to the
-system prompt (`prompt_sections`, stage 137) and checks the answer (`turn_end_check`).
+system prompt (`prompt_sections`, stage 137) and checks the answer (`turn_end_check`). It may also
+declare stream events it sends (`Plugin.events`, stage 138).
 
 - **Text for the prompt is a plugin's section, not a line appended in `single_loop.py` or a peer's
   builder.** `plugins.with_sections(prompt, ctx)` is what the single loop and both peers call. A
@@ -419,7 +428,10 @@ system prompt (`prompt_sections`, stage 137) and checks the answer (`turn_end_ch
   does not have. The base prompt comes first and unchanged.
 - **`after_tool` sees a result and cannot change it.** It runs in `run_tool_with_memo`, the one
   path both loops' calls take, only for a call that ran: not for a refusal, and not for a repeat
-  answered from the turn's log.
+  answered from the turn's log. It runs outside a supervisor turn too.
+- **A test that captures `emit_trace_event` now sees `map_layer`** when its fake tool returns a
+  layer: the map plugin sends it through that function, where the trace callback used to send it
+  through its own.
 
 **Users' skills are stored per user and reach only their own turns** (`agent_runtime/user_skills.py`,
 stage 115). Listed is not installed: a public skill is in nobody's turn until they install it,

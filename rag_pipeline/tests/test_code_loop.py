@@ -589,7 +589,8 @@ def test_a_false_map_claim_continues_the_run_once_then_finishes(events):
     assert run.answer == "The 3 schools are on the map."
     assert session.steps == 3
     assert _humans(run) == ["find the schools", sg._MAP_NOT_DELIVERED_OBSERVATION]
-    assert [n for n, _ in events] == ["map_layer_not_delivered"]
+    # The retry's add_map_layer then delivers its layer, which the map plugin sends (stage 138).
+    assert [n for n, _ in events] == ["map_layer_not_delivered", "map_layer"]
     assert session.checks_handled == {code_loop.CHECK_MAP_CLAIM}
 
 
@@ -602,7 +603,8 @@ def test_a_map_claim_is_left_alone_when_a_layer_was_delivered_or_is_already_on_s
                              CHECK_TOOLS, "test", "t2", map_on_screen=True)
     run, _, _ = _in_turn(lambda: earlier.run("make it red"))
     assert run.answer == "It is on the map."
-    assert events == []
+    # No check fired in either run. The one event is the first run's layer being delivered.
+    assert [n for n, _ in events] == ["map_layer"]
 
 
 def test_a_map_claim_is_left_alone_for_a_chat_only_client_or_without_a_layer_tool(events, monkeypatch):

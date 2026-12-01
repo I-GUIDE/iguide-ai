@@ -152,7 +152,7 @@ def persona() -> str:
     # the map tools were withheld and the answer still said "shown on the map".
     from agent_runtime import client_profile
 
-    if client_profile.chat_only():
+    if not client_profile.has_map():
         text += client_profile.CHAT_ONLY_NOTE + "\n"
     return text
 

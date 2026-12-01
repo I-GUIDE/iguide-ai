@@ -198,9 +198,13 @@ def test_a_repeat_answered_from_the_log_and_a_refused_call_are_not_shown(seen):
     assert [c["id"] for c, _, _, _ in seen] == ["call_1"]
 
 
-def test_outside_a_turn_nothing_is_shown(seen):
+def test_a_call_that_ran_outside_a_turn_is_shown_too(seen):
+    # No turn log to record in or to answer a repeat from, and no guard is asked, but the call
+    # ran: the map draws a layer whichever path made the call (stage 138).
     _run("Urbana", "call_1")
-    assert seen == []
+    _run("Urbana", "call_2")
+    assert [(c["id"], peer, thread) for c, _, peer, thread in seen] == [("call_1", "peer", None),
+                                                                      ("call_2", "peer", None)]
 
 
 def test_a_registry_with_no_watcher_is_not_asked(monkeypatch):

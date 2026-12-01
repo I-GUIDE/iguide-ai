@@ -19,6 +19,7 @@ BOTH = PEERS
 ANALYZE = frozenset({"analyze"})
 CODE = frozenset({"code"})
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
+_EVENT_RE = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
 
 
 #: The hooks a manifest may supply, by the name of its field and of the specification.
@@ -182,6 +183,10 @@ class Plugin:
     prompt_sections: Optional[Callable[..., Any]] = None
     #: ``after_tool(call, result, ctx)``: sees each result of a call that ran. Changes nothing.
     after_tool: Optional[Callable[..., Any]] = None
+    #: Stream events this plugin sends to the client, by name (the map's ``map_layer``). The
+    #: server forwards an event a loaded plugin declares, as it is, to every client: a declared
+    #: event is something the user sees happen, not a detail of how the turn ran.
+    events: FrozenSet[str] = frozenset()
     #: A panel the map UI draws for this plugin (``validate_panel``); None for none.
     panel: Optional[Mapping[str, Any]] = None
     api_version: int = API_VERSION
@@ -208,6 +213,11 @@ class Plugin:
                 raise PluginError(f"plugin {self.id}: flags[{name!r}] is not a ToolFlags")
         if self.panel is not None:
             validate_panel(self.id, self.panel)
+        self.events = frozenset(self.events)
+        for event in self.events:
+            if not isinstance(event, str) or not _EVENT_RE.match(event):
+                raise PluginError(f"plugin {self.id}: event name {event!r} is not a lowercase "
+                                  "identifier")
         # pluggy finds an implementation by its marker, so the hooks a manifest supplies are
         # marked here and the ones it does not supply are simply absent from the object.
         for hook in HOOKS:

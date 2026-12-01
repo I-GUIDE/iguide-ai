@@ -3320,15 +3320,12 @@ def agent_chat_stream():
                         yield _sse_event(event_name, payload)
                         continue
 
-                    if event_name == "map_layer":
-                        # Untruncated plottable geometry from a geo tool (overpass_search, ...).
-                        # Forwarded verbatim so a map client can add it as a live layer.
-                        yield _sse_event("map_layer", payload)
-
-                    if event_name == "map_action":
-                        # A change to layers already on the map: show, hide, remove, rename,
-                        # reorder, zoom (agent_runtime/map_control.py). Additive, as map_layer was.
-                        yield _sse_event("map_action", payload)
+                    if event_name in _plugins.stream_events():
+                        # An event a loaded plugin declares (stage 138), forwarded as it is: the
+                        # map's `map_layer` (a layer to draw, with its whole geometry) and
+                        # `map_action` (a change to layers already there). Additive: a client
+                        # that ignores an event it does not know is unaffected.
+                        yield _sse_event(event_name, payload)
                         continue
 
                     if event_name == "question":
