@@ -1226,12 +1226,12 @@ documents), not from memory.
 | | Harness | Here |
 |---|---|---|
 | The loop | call the model, run its tools, repeat | The same, about 1,300 lines (`code_loop.py`, `single_loop.py`) |
-| The record of a conversation | A durable log; the model's history is derived from it | The working history is in process memory (`code_loop.ThreadStore`) and is lost on a restart. Only the question and answer text is stored durably |
-| Where a plugin attaches | Before a step, at the model request, at three points around a tool call, at the turn's end | Three points: add tools, approve a tool call, check the answer |
-| The system prompt | Sections contributed by plugins | One text, with notes joined in code |
+| The record of a conversation | A durable log; the model's history is derived from it, and "model-visible means logged" is a rule | A durable log since stage 135, written through from process memory: a failed write is a warning and the turn goes on. It serves the loop engine, not the peers' LangGraph checkpoints |
+| Where a plugin attaches | Before a step, at the model request, at four points around a tool call, at the turn's end, and between turns | Five hooks since stage 137: add tools, add prompt text, approve a tool call, see a result, check the answer ([mount points](#mount-points-what-is-open-what-is-not-and-what-each-would-change)) |
+| The system prompt | Sections contributed by plugins; a plugin may also replace the whole assembly | The base prompt, then sections plugins append (stage 137). The base is not a plugin's to change |
 | Tool calls | Up to 10 in parallel; a turn can be steered while it runs | One at a time; a question ends the turn |
 | Checking the answer | Nothing built in | Checks at the loop's end and outside it, and the gateway's judges |
-| Repeat and stall protection | None found in the core | The repeat memo and the progress rule (`turn_log`) |
+| Repeat and stall protection | Not in the core. A plugin (`repeat-tool-reminder`) adds an advisory note at set repeat counts and never blocks a call | The repeat memo answers an identical call from the record, and the progress rule ends a run (`turn_log`). Neither depends on the model reading a note |
 | Users | One trusted user | Many: identity, ownership and the sandbox are built in |
 
 **The map is in the core on both sides.** `supervisor/graph.py` (6,518 lines) refers to map
@@ -1279,6 +1279,163 @@ progress rule, identity and ownership, and the sandbox.
   hosts their level allows, so a shared in-loop plugin needs declared permissions and a review
   before it can be public ([stages](#stages), stage 3).
 - **The gateway's judges run whatever a plugin does to the loop.**
+
+### Mount points: what is open, what is not, and what each would change
+
+Notes of 2026-12-01, from reading both sides at source: this repository at stage 138 (`f265338f`)
+and DeepSeek Harness at v0.2.3-alpha.3 (`docs/architecture.md`, `docs/tool-execution-pipeline.md`,
+`docs/event-producer-consumer.md` and the packages they name).
+
+**What a plugin mounts today** (`agent_runtime/plugins/manifest.py`, `host.py`):
+
+| Hook | When the loop calls it | What it can do | If it raises |
+|---|---|---|---|
+| `tools(ctx)` | Start of the turn, while `when(ctx)` is open | Add tools | Its tools are left out; the turn goes on |
+| `prompt_sections(ctx)` | When the system prompt is built, same gate | Append text after the base prompt | Nothing is added |
+| `before_tool(call, ctx)` | Before every tool call, in either loop | Allow, ask or deny; deny beats ask beats allow | The call is denied |
+| `after_tool(call, result, ctx)` | After a call that ran | See the result; it cannot change what the model reads | No effect |
+| `turn_end_check(turn, ctx)` | When the model has written its answer | Return an observation, which gives one retry | Read as no observation |
+
+- `turn_end_check` runs only where the own loop writes the answer: the single loop, and the code
+  peer under `AGENT_CODE_LOOP=own`. The LangChain peers do not run it.
+- A plugin also declares data the host acts on: the `when` gate, `order`, per-tool `flags`, stream
+  `events`, and a `panel`.
+- Its text reaches the model in three places: tool names, descriptions and schemas (about 17,700
+  schema tokens a step in the single loop's runs of 2026-12-01); prompt sections; and the `summary`
+  clause the peers' decider reads.
+
+**The same turn on both sides:**
+
+| Point in a turn | Harness | Here |
+|---|---|---|
+| Tool list | `ctx.tools.register`; `restrict` (remove only) | `tools` and `when`; a user's own off switches |
+| System prompt | `ctx.systemPrompt.section`; `system-prompt/assemble` may replace the assembly | `prompt_sections`, append only |
+| Before a model step | `agent/pre-step`: accept, rewrite or reject what enters the step | Closed |
+| The model request | `agent/request-error` (retry, compaction on overflow); `llm/stream` wraps the stream | Closed |
+| Before a tool call | `tools/pre-execute` (allow, ask, deny, rewrite), then deny-only guards | `before_tool` |
+| Around a tool call | `tools/execute` wraps the dispatch | Closed |
+| After a tool call | `tools/post-execute` may replace the result or add context; `tools/result` observes | `after_tool`, observe only |
+| End of the turn | `agent/turn-stopping` may keep the turn going | `turn_end_check`, one retry a check |
+| Between turns | `agent.inject()` adds context; `followup()` wakes the agent | Closed |
+
+**What Harness mounts on the points that are closed here.** These are plugins there and core code
+here: compaction and tool-result pruning (`compaction-basic`, `compaction-tool-result-pruner`),
+long-result spill (`spill-policy`), per-tool time limits (`timeout-policy`), model retry
+(`llm-retry`), a clock in context (`time-context`), the repeat reminder
+(`repeat-tool-reminder`), and standing instructions (`agent-instructions`).
+
+**What outside evidence says moves an agent** (read 2026-12-01; links under
+[Sources](#sources)). It is weaker than its headlines.
+Published studies compare whole harnesses, and none of the four papers read in full isolates one
+component.
+- **The harness moves cost more reliably than success.** With the model fixed, pass rates across
+  three harnesses differed by 0 to 8 points while tokens per solved task differed about 40 times
+  (arXiv 2607.22585). Another study reports 13 points from harness changes against 2.5 to 5 from
+  changing the model (arXiv 2605.23950).
+- **Context management has the strongest signal.** That 13-point gain came from bundles: context
+  compression with a minimal tool schema, then self-checking with rollback. Chroma's 18-model study
+  found reliability falls as input grows, with even one distractor.
+- **Tool surface matters.** Selection accuracy fell from 92.4% at 15 tools to 78.2% at 640 in one
+  benchmark, and similar tools are confused most.
+- **Verification is mixed.** An independent verification loop added 7.7 F1 points in one domain
+  study; agents writing their own tests made no difference in another (65.3% against 66.2%).
+
+**Each closed point: what the core does there, what a plugin could change, and what it would cost.**
+
+1. **Before a model step: what the model is sent.**
+   - *Today.* `OwnPeerSession._request_messages` repairs the history, sends a tool result over
+     16,000 characters as head and tail (`_inline`), and either trims to a derived budget every
+     step or, under `AGENT_CODE_LOOP_CONTEXT=stable`, compacts once. The task's brief rides in the
+     system message. All of it changes the request and never the record.
+   - *What it changes.* This is the largest lever on both cost and accuracy. Stage 103 measured
+     the first call of each later turn 97 to 99% cached against 0 to 3%, and uncached prompt tokens
+     down 72 to 75%. The prior-actions ledger turned a follow-up that spent 49 searches into an
+     answer with none.
+   - *Risk.* A plugin that edits the request can break the cached prefix, hide the evidence a check
+     reads, or make a restarted turn differ from the one it continues.
+   - *Proposal.* Open it in two steps, to reviewed plugins only. First `step_context(ctx)`: text
+     appended as a marked message and written to the conversation log. Later a hook that shapes the
+     sent view, which is what lets compaction and spill leave the core. The record stays whole in
+     both.
+
+2. **The model request and its errors.**
+   - *Today.* `self._bound.invoke`, with an empty completion re-asked twice, one client retry, a
+     240-second timeout (stage 85) and Lumen's failover. A context-length refusal is not recovered:
+     the budget is an estimate, and the turn fails on the provider's 400.
+   - *What it changes.* Reliability, not accuracy. A turn that would die on an overflow or a
+     provider fault could compact and try again.
+   - *Risk.* Retries multiply cost, and a plugin that changed the model or its reasoning effort
+     would undo "which model answers", which a deployment validates.
+   - *Proposal.* Open `on_request_error(error, ctx)` to reviewed plugins, answering retry, compact
+     or fail, with the host capping attempts. Model and effort stay the request's and the
+     deployment's.
+
+3. **Around a tool call.**
+   - *Today.* `executor_factory.run_tool_with_memo`: guard, repeat memo, run, record, `after_tool`.
+     There is no time limit in this path. Individual tools carry their own (a code run has 180
+     seconds), and a tool that hangs holds one of the server's four threads.
+   - *What it changes.* Latency and availability more than accuracy: Overpass's serial retries
+     took about 140 seconds to fail, and rs-embed has answered 200 while wedged. A bounded retry on
+     a transient error also recovers tasks: stage 105 lost one of 23 to an Overpass 504.
+   - *Risk.* Retrying a call with an effect, and a Python thread that cannot be killed. Harness
+     states the same limit: its timeout is cooperative.
+   - *Proposal.* Declared data before a function: `timeout_s` and `retry` on `ToolFlags`, honoured
+     by the host for tools that are `idempotent`. Running calls in parallel belongs here too, as a
+     `concurrency_safe` flag and a measured change of its own.
+
+4. **Rewriting a call or its result.**
+   - *Today.* The host rewrites in fixed places: a null optional becomes its default
+     (`tool_args`), a file parameter's path is put in `args` (stage 129), and tools write their own
+     `next` sentences. `after_tool` cannot change a result, by decision (stage 137).
+   - *What it changes.* This is where error text lives, and error text changes behaviour: stage
+     132's `next` took one request from five failing test runs to a pass in three. A plugin could
+     attach guidance to any tool's result.
+   - *Risk.* The highest of the six. The number scan, the grounding audit and the map-delivery
+     predicate read results, so a rewritten result is evidence a plugin wrote. For a user's plugin
+     it is a prompt-injection channel.
+   - *Proposal.* Only an appended note, marked as the plugin's and logged, to reviewed plugins. The
+     record keeps the original, and the checks read the original. No replacement, and nothing for
+     users' plugins.
+
+5. **Narrowing the tool list.**
+   - *Today.* The list is resolved once a turn (`resolve_tools`) from `when` gates and the user's
+     switches. The single loop bound 54 to 62 tools in the runs of 2026-12-01.
+   - *What it changes.* Schema tokens on every step, and confusion between similar tools: one
+     GeoTIFF took four calls while `add_map_layer` and `add_raster_layer` each refused it once.
+   - *Risk.* A tool removed that a later step needs. `admin_boundary` once sat behind the wrong
+     gate, every model fell back to a rectangle around a centroid, and "two rounds of
+     tool-description tuning could not fix a tool that was absent". Changing the list mid-turn also
+     breaks the prompt cache.
+   - *Proposal.* A remove-only `restrict(ctx, names)` for reviewed plugins, once a turn and never
+     per step, shipped with a harness comparison.
+
+6. **Between turns: waking the agent.**
+   - *Today.* A turn starts only from a request. `ask_user` ends the turn on a question. Nothing
+     continues work in the background or reports back when a long job ends.
+   - *What it changes.* Autonomy, more than any other point: long sweeps that report back, and
+     goals that continue until met.
+   - *Risk.* Turns nobody asked for spend a quota that is shared with production, need an identity
+     to run as, and hold server threads.
+   - *Proposal.* Not in this round. It belongs with an agent per user and the gateway's credit
+     limit. The first form would be a finished job's note joining the next turn the user starts,
+     with no wake.
+
+**Three rules for whatever is opened.**
+- **The weakest mechanism that works.** Harness orders its points this way: remove-only
+  (`restrict`), deny-only (`guard`), rewrite (waterfalls), replace (`system-prompt/assemble`). Offer
+  the weaker form first, and declared data before a function.
+- **What the model sees is logged.** A hook that adds to a request writes it to the conversation
+  log, or a turn continued after a restart is not the turn that was running.
+- **An opened point ships with a measurement.** Effects depend on the model and show in cost before
+  accuracy, so a plugin on points 1 to 5 comes with a harness comparison against the same plugin
+  left out.
+
+**Kept closed:** the base prompt, the checks outside the loop, identity and ownership, and the log
+itself.
+
+**Order proposed:** `step_context` (point 1, first half), then the time-limit and retry flags
+(point 3), then `on_request_error` (point 2), then `restrict` (point 5) and the appended note
+(point 4). Point 6 waits for Phase 4.
 
 ### Steps
 
@@ -1470,6 +1627,18 @@ does all of the above: host-owned hook specifications, signature checks at regis
   report, Cursor `improve`.
 - Security: Invariant Labs on tool poisoning, Snyk's skill scan, the SpAIware memory injection,
   MINJA.
+
+**What moves an agent** (read 2026-12-01, for
+[mount points](#mount-points-what-is-open-what-is-not-and-what-each-would-change)):
+- Read in full: [The Scaffold Effect in Coding Agents](https://arxiv.org/html/2607.22585);
+  [arXiv 2605.23950](https://arxiv.org/html/2605.23950) (harness against model changes);
+  [Identical Runs, Different Results](https://arxiv.org/html/2609.33812);
+  [a survey of agent system and harness design](https://arxiv.org/html/2606.20683).
+- From search summaries only, so quoted as reported and not relied on for a decision:
+  [Chroma's context rot report](https://research.trychroma.com/context-rot);
+  [tool access at cloud scale](https://arxiv.org/pdf/2607.15593) (accuracy against tool count);
+  [a verification ablation on clinical protocols](https://arxiv.org/pdf/2610.18507);
+  [Stack Overflow on agents grading their own work](https://stackoverflow.blog/2026/11/13/your-coding-agent-shouldn-t-grade-its-own-homework/).
 
 Three claims in that survey came from search summaries, not the source itself, and are not relied
 on here: AlphaEvolve's frozen evaluator blocks, SkillsBench's figure for self-generated skills, and
