@@ -1498,9 +1498,10 @@ been caught by opening the page headless with a fake bridge and reporting its co
    `after_tool` are built (stage 137). Declared request fields and stream events come with
    step 4, which is what needs them.*
 4. **The map as one backend plugin.** *Started (stage 138): delivery and its two stream events are
-   the `map` plugin's, and no map plugin means no map. Stage 149: in the single loop, what the
-   model is told about the map and the in-loop map-claim check are the plugin's, and the loop's
-   core prompt names no map. Stage 151: request fields are declared, and `mapState` is the map
+   the `map` plugin's, and no map plugin means no map. Stage 149: in the single loop the in-loop
+   map-claim check is the plugin's. The map paragraph of the loop's prompt stays in the core:
+   appended as the plugin's section it cost 27% more model calls on map turns, so moving it needs a
+   placement that keeps it where it was. Stage 151: request fields are declared, and `mapState` is the map
    plugin's. Still in the core: the checks
    after the answer is written (`_correct_artifact_claims`), which the frozen peers share.* Map delivery, map control, the map-claim check and the
    "no map here" note move behind the attach points of step 3. "Chat-only" becomes "the map plugin

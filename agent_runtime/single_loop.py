@@ -146,37 +146,23 @@ def persona() -> str:
     if marker in text:
         head, tail = text.split(marker, 1)
         text = head + (tail.split("re-run you.", 1)[1] if "re-run you." in tail else "")
-    # What the page shows is the core's to say only as far as the shell goes: text, sources,
-    # images, files. The map's paragraph is the map plugin's section, added on a turn that has a
-    # map (stage 149). Before, the map paragraph stayed in the prompt of a turn with no map, and
-    # the no-map note was appended after it: one prompt said both.
-    from agent_runtime.supervisor.prompts import VISUALIZATION_ROUTES_RULE
-
-    text = text.replace(VISUALIZATION_ROUTES_RULE, OUTPUT_DISPLAY_RULE)
-    text = text + CANNOT_ANSWER_RULE + EARLIER_WORK_RULE
-    # The platform's own client is a fact about the caller, not the map plugin (stage 138): it is
-    # told so, as the peers' answer writer is (stage 63).
+    # On a turn with no map the live-map paragraph is replaced by the text-only one, as the peers'
+    # prompts are (peer_system_prompt). Before stage 149 it stayed, and the no-map note below was
+    # appended after it, so one prompt said both. On a turn with a map the prompt is unchanged:
+    # stage 149 first moved the map paragraph into the map plugin's section, at the prompt's end,
+    # and that cost 27% more model calls on the map turns it measured (the record has it).
     from agent_runtime import client_profile
+    from agent_runtime.supervisor.prompts import CHAT_ONLY_DISPLAY_RULE, VISUALIZATION_ROUTES_RULE
 
-    if client_profile.chat_only():
+    if not client_profile.has_map():
+        text = text.replace(VISUALIZATION_ROUTES_RULE, CHAT_ONLY_DISPLAY_RULE)
+    text = text + CANNOT_ANSWER_RULE + EARLIER_WORK_RULE
+    # The peers' answer writer is told a chat-only client has no map (stage 63). The loop
+    # writes the answer here, so it is told too. Found on the prototype server (stage 112):
+    # the map tools were withheld and the answer still said "shown on the map".
+    if not client_profile.has_map():
         text += client_profile.CHAT_ONLY_NOTE + "\n"
     return text
-
-
-# The page as the shell draws it, with no plugin: what replaces VISUALIZATION_ROUTES_RULE in the
-# loop's persona (stage 149). It names no map: a plugin that adds something to the page says so
-# in its own section, and where none does, nothing else is there.
-OUTPUT_DISPLAY_RULE = (
-    "HOW YOUR OUTPUT IS DISPLAYED (facts about this environment):\n"
-    "  \u2022 The user sees your answer, the sources it cites, and the files you produce, each as a "
-    "download linked in the answer. A GeoJSON, GeoTIFF or CSV you produce reaches them that way; "
-    "`vector_to_geojson` and files returned from execute_code register as such files.\n"
-    "  \u2022 A PNG artifact is shown as a static image: right for a figure, a chart, a printable "
-    "map or a plot.\n"
-    "Anything else this page can show is described in its own section below; where no section "
-    "describes it, it is not there. Describe a spatial result by what it contains (counts, extents, "
-    "values) and link its file.\n"
-)
 
 
 def system_prompt(turn: Any) -> str:

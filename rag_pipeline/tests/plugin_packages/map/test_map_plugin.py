@@ -205,17 +205,14 @@ def _loop_prompt():
     return single_loop.system_prompt(turn)
 
 
-def test_without_the_plugin_the_loop_is_told_only_what_the_shell_shows(without_the_map):
-    """Since stage 149 the loop's core names no map: the shell's paragraph says what the page
-    shows and that anything else has its own section. With no map plugin there is none."""
-    from agent_runtime import single_loop
-    from agent_runtime.plugins.packages.map import MAP_DISPLAY_SECTION
-    from agent_runtime.supervisor.prompts import VISUALIZATION_ROUTES_RULE
+def test_without_the_plugin_the_loop_is_told_there_is_no_map_and_not_the_opposite(without_the_map):
+    """The live-map paragraph is replaced, as in the peers' prompts, not followed by a note that
+    contradicts it (stage 149)."""
+    from agent_runtime.supervisor.prompts import CHAT_ONLY_DISPLAY_RULE, VISUALIZATION_ROUTES_RULE
 
     prompt = _loop_prompt()
-    assert single_loop.OUTPUT_DISPLAY_RULE in prompt
-    assert VISUALIZATION_ROUTES_RULE not in prompt and MAP_DISPLAY_SECTION not in prompt
-    assert "interactive map" not in prompt
+    assert CHAT_ONLY_DISPLAY_RULE in prompt and client_profile.CHAT_ONLY_NOTE in prompt
+    assert VISUALIZATION_ROUTES_RULE not in prompt and "interactive map, which they" not in prompt
 
 
 def test_without_the_plugin_the_peers_are_told_there_is_no_map(without_the_map):
@@ -225,31 +222,30 @@ def test_without_the_plugin_the_peers_are_told_there_is_no_map(without_the_map):
     assert CHAT_ONLY_DISPLAY_RULE in prompt and VISUALIZATION_ROUTES_RULE not in prompt
 
 
-def test_with_the_plugin_the_loop_is_told_about_the_map_once_and_after_the_shell():
+def test_with_the_plugin_the_loops_prompt_is_what_it_was():
+    """Unchanged on a turn with a map: moving the map paragraph to a plugin section at the end
+    cost 27% more model calls on the map turns stage 149 measured, and was withdrawn."""
     from agent_runtime import single_loop
-    from agent_runtime.plugins.packages.map import MAP_DISPLAY_SECTION
-    from agent_runtime.supervisor.prompts import VISUALIZATION_ROUTES_RULE
+    from agent_runtime.supervisor.prompts import (
+        ANALYSIS_WORKFLOW_PROMPT, CHAT_ONLY_DISPLAY_RULE, VISUALIZATION_ROUTES_RULE)
 
     prompt = _loop_prompt()
-    assert prompt.count(MAP_DISPLAY_SECTION) == 1 and VISUALIZATION_ROUTES_RULE not in prompt
-    assert prompt.index(single_loop.OUTPUT_DISPLAY_RULE) < prompt.index(MAP_DISPLAY_SECTION)
+    assert prompt.count(VISUALIZATION_ROUTES_RULE) == 1 and CHAT_ONLY_DISPLAY_RULE not in prompt
     assert client_profile.CHAT_ONLY_NOTE not in prompt
+    # The paragraph stays where the analyze prompt has it, not moved to the end.
+    head = ANALYSIS_WORKFLOW_PROMPT.split(VISUALIZATION_ROUTES_RULE)[1][:60]
+    assert prompt.index(VISUALIZATION_ROUTES_RULE) < prompt.index(head)
+    assert single_loop.persona() in prompt
 
 
-def test_the_peers_are_not_given_the_maps_section():
-    from agent_runtime.plugins.packages.map import MAP_DISPLAY_SECTION
-
-    peer_turn = plugins.TurnContext(peer="analyze", thread_id="t")
-    assert MAP_DISPLAY_SECTION not in plugins.with_sections("BASE", peer_turn)
-
-
-def test_a_chat_only_turn_of_the_loop_gets_no_map_and_the_platforms_note(monkeypatch):
-    from agent_runtime.plugins.packages.map import MAP_DISPLAY_SECTION
+def test_a_chat_only_turn_of_the_loop_is_told_there_is_no_map(monkeypatch):
+    from agent_runtime.supervisor.prompts import CHAT_ONLY_DISPLAY_RULE, VISUALIZATION_ROUTES_RULE
 
     monkeypatch.setattr(client_profile, "chat_only", lambda: True)
     monkeypatch.setattr(client_profile, "has_map", lambda: False)
     prompt = _loop_prompt()
-    assert MAP_DISPLAY_SECTION not in prompt and client_profile.CHAT_ONLY_NOTE in prompt
+    assert CHAT_ONLY_DISPLAY_RULE in prompt and client_profile.CHAT_ONLY_NOTE in prompt
+    assert VISUALIZATION_ROUTES_RULE not in prompt
 
 
 def _claim_turn(**over):

@@ -291,13 +291,12 @@ An analysis result reaches the user as an **interactive map layer**, not a file 
   (`events`). `api/server.py` forwards any event a loaded plugin declares and names none of them.
   A new event a client should receive is declared the same way; a name the host uses is refused
   at boot.
-- **In the single loop the map plugin also owns what the model is told about the map and the
-  check of its claims** (stage 149). The loop's core prompt says only what the shell shows (text,
-  sources, images, files; `single_loop.OUTPUT_DISPLAY_RULE`) and names no map. The map plugin adds
-  `MAP_DISPLAY_SECTION` on a turn with a map, and its `turn_end_check` hands back the "no layer was
-  delivered" observation. Both act only on a turn marked `handles["single_loop"]`, because the
-  peers share the `analyze` name and keep their own copies (`VISUALIZATION_ROUTES_RULE`, the code
-  loop's `CHECK_MAP_CLAIM`), frozen.
+- **In the single loop the map plugin checks the answer's map claims** (stage 149): its
+  `turn_end_check` hands back the "no layer was delivered" observation, only on a turn marked
+  `handles["single_loop"]`, because the peers share the `analyze` name and keep the code loop's
+  `CHECK_MAP_CLAIM`. The map paragraph of the loop's prompt stays in the core: as the plugin's
+  section, appended at the end, it cost 27% more model calls on map turns and was withdrawn. A
+  prompt change on map turns is measured before it ships.
 - **A plugin's request fields are declared** (`Plugin.request_fields`, `read_request`,
   `bind_request`, stage 151). The server binds them for the turn and the gateway front forwards
   what the plugins read; neither names a plugin's field. A field the host reads itself
