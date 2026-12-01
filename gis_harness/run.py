@@ -236,13 +236,19 @@ def rescore(path: Path) -> Dict[str, Any]:
     return record
 
 
+# Files a run writes about itself, beside its turns. Every other .json under a run is a turn.
+# toolsets.json (the tool lists bound, a list) was missing here, so --summarise and --compare
+# raised on every run made after it was added (architecture stage 143).
+RUN_FILES = frozenset({"summary.json", "toolsets.json"})
+
+
 def compare(base_dir: Path, new_dir: Path, trials: Optional[int] = None) -> Dict[str, Any]:
     """Per-model metrics for two runs, over the task trials both have. A baseline with three
     trials compared against an after-run with two compares only trials 0 and 1 of each."""
     def load(d: Path) -> List[Dict[str, Any]]:
         out = []
         for p in sorted(d.rglob("*.json")):
-            if p.name == "summary.json" or "_data" in p.parts:
+            if p.name in RUN_FILES or "_data" in p.parts:
                 continue
             r = rescore(p) if p.with_name(p.name[:-5] + ".events.jsonl").exists() else \
                 json.loads(p.read_text())
@@ -392,7 +398,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if a.summarise:
         recs = [rescore(p) for p in sorted(a.summarise.rglob("*.json"))
-                if p.name != "summary.json" and "_data" not in p.parts]
+                if p.name not in RUN_FILES and "_data" not in p.parts]
         summary = summarise(recs)
         (a.summarise / "summary.json").write_text(json.dumps(summary, indent=2))
         print_summary(summary)

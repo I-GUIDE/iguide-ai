@@ -16057,8 +16057,34 @@ from elsewhere as the deployment's. The left-out arm's answer differs from stage
 same setup (that one said it could not get the list): one turn per arm, so read the answers as
 examples and the times as the size of the effect.
 
-**Harness comparison**: running when this entry was written; its result is added in the next
-commit.
+**Harness comparison** (`gis_harness`, the six built-in examples × 3 trials, single loop, Lumen
+deepseek-v4-flash, `--parallel 3`, `RS_EMBED_URL` on a closed port: the container has no embedding
+service, so the plugin left the ten tools out of every turn of its arm; runs
+`s143-restrict-off` and `s143-restrict-on`, not kept in the repository):
+
+| | scored turns correct | tools bound | schema tokens a step | model calls | input tokens | tool calls | seconds, summed |
+|---|---|---|---|---|---|---|---|
+| left out | 5 of 15 | 48 | 16,092 | 274 | 7.90M | 290 | 5,617 |
+| loaded | 5 of 15 | 38 | 11,049 | 264 | 6.38M | 246 | 3,147 |
+
+The same tasks passed in both arms (T03 three times, T12 twice). Neither arm called a
+satellite-embedding tool, so the only difference between them is the ten schemas: 31% fewer schema
+tokens a step and 19% fewer input tokens over the run, with no change in what was answered
+correctly. The time difference is not attributable to the plugin: most of it is T05 (2,877 s
+against 974 s over three trials), whose turns vary that much on their own, with three tasks sharing
+one Lumen account at once.
+
+Read the scores as this container's, not the agent's. T13's dataset is not in the container (all
+six turns are harness errors, left out of the table), it has no Docker daemon, so every
+`execute_code` failed, and the Census hosts T01 needs did not answer. Stage 109 measured the same
+six examples 18 of 18 on the development machine. What this comparison can show is that leaving
+the tools out changed no outcome here and cost fewer tokens; it cannot show the plugin's effect on a
+task that needs the service, which the single-turn measurement above covers.
+
+`python -m gis_harness.run --summarise` raised on these runs: it reads every `.json` under a run
+as a turn except `summary.json`, and `toolsets.json`, which a run also writes, holds a list.
+`--compare` had the same gap. Both now skip the run's own files (`RUN_FILES` in
+`gis_harness/run.py`).
 
 **Tests** (`rag_pipeline/tests/test_restrict.py`, 8, and
 `rag_pipeline/tests/plugin_packages/unreachable_services/`, 6): no plugin restricting leaves the
