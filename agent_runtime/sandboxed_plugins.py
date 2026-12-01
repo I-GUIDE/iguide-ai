@@ -180,6 +180,8 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
         for p, path in (case.get("files") or {}).items():
             if path not in files:
                 error(f"test {i}: file {path!r} for {p} is not in the plugin")
+        if case.get("reproduces") is not None:
+            _check_reproduces(i, case, m.get("provenance"), error)
     if tests and not any(isinstance(c, dict) and c.get("expect") for c in tests):
         warn("no test checks a value (expect), so the plugin can be kept but not listed")
     cases = [c for c in tests if isinstance(c, dict)]
@@ -229,6 +231,25 @@ def _check_provenance(value: Any, error: Any) -> Dict[str, str]:
     if unknown:
         error(f"provenance has unknown fields: {', '.join(unknown)}")
     return out
+
+
+def _check_reproduces(i: int, case: Mapping[str, Any], provenance: Any, error: Any) -> None:
+    """The shape of a case's claim to reproduce a result its source reports (stage 128). Whether
+    the claim is TRUE is checked against the source itself (``plugin_sources.verify_reproduction``)."""
+    claim = case.get("reproduces")
+    if (not isinstance(claim, dict) or not isinstance(claim.get("path"), str)
+            or not isinstance(claim.get("quote"), str) or not claim["path"].strip()
+            or not 0 < len(claim["quote"].strip()) <= 300):
+        error(f"test {i}: reproduces must be {{\"path\": a file of the source repository, "
+              "\"quote\": its own words holding the result (at most 300 characters)}")
+        return
+    if not case.get("expect"):
+        error(f"test {i}: a case that reproduces a reported result needs expect, with that result")
+    prov = provenance if isinstance(provenance, dict) else {}
+    if (prov.get("from") != "repository" or not str(prov.get("repo") or "").count("/") == 1
+            or not re.match(r"^[0-9a-f]{40}$", str(prov.get("commit") or ""))):
+        error(f"test {i}: reproduces needs provenance with from \"repository\", repo "
+              "\"owner/name\" and the full 40-character commit, so the host can read the file")
 
 
 # --- hooks (stage 123) ----------------------------------------------------------------------

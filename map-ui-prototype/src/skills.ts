@@ -9,7 +9,14 @@ import { authErrorFrom, isAuthStatus, withTokenRetry } from './auth';
 
 export interface SkillIssue { level: 'error' | 'warning'; message: string }
 
-export interface PluginVerification { grade?: 1 | 2 | 3 | null; ran_at?: string; cases?: { name: string; ok: boolean }[] }
+export interface PluginVerification {
+  grade?: 1 | 2 | 3 | null; ran_at?: string; cases?: { name: string; ok: boolean }[];
+  /** Grade 1 (stage 128): results the source itself reports, which the host found in the source at
+   *  this commit and a passing test checks. */
+  reproduces?: { repo: string; commit: string; claims: { case: string; path: string; quote: string }[] };
+  /** A claim the host could not check because the source could not be reached. */
+  reproduction_unchecked?: string;
+}
 
 export interface SkillView {
   id: string;

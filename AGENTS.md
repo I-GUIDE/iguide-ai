@@ -428,7 +428,11 @@ not installed, and installing it in the Tools tab is the approval. A second subm
 same draft until it is installed, and never replaces an installed plugin. It can start from this
 conversation (`plugin_draft_from_conversation`: the saved scripts and the ledger) and searches
 existing tools first (`plugin_gallery_search`). `provenance` in `plugin.json` is the author's
-statement, not something the host verified (stage 127).
+statement, not something the host verified (stage 127). It can also wrap a method from a public
+GitHub repository (`plugin_source_repository`, `agent_runtime/plugin_sources.py`, stage 128). The
+host keeps its own record of what was read, outside the model-writable workspace, and stamps the
+repository and its licence at submit. Grade 1 means the host read the quoted result in the source
+at the declared commit and a passing test checks that number; never take the plugin's word for it.
 
 **A user's guards and checks run in the sandbox too** (`agent_runtime/sandboxed_hooks.py`, stage 123).
 A plugin may declare a `before_tool` guard for the tools it names (no wildcard) and an `answer_check`.

@@ -582,7 +582,7 @@ def builtin_plugins() -> List[Plugin]:
                flags={name: ToolFlags(idempotent=False) for name in
                       ("plugin_draft_write", "plugin_draft_read", "plugin_draft_test",
                        "plugin_draft_submit", "plugin_gallery_search",
-                       "plugin_draft_from_conversation")},
+                       "plugin_draft_from_conversation", "plugin_source_repository")},
                about="writing a tool plugin for the user: draft, test in the sandbox, submit as a "
                      "draft they read and install",
                enabled_by="create mode, which only the user switches on (the composer's Create "

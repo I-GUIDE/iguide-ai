@@ -82,7 +82,11 @@ PACKAGE_SPEC = (
     "\"task\", \"tool_calls\"}; a test case for a hook has \"hook\" and \"call\" or \"turn\". "
     "plugin.json may also carry \"provenance\": {\"from\": \"description|conversation|repository|"
     "paper\", \"note\": \"where the method and the expected values come from\", and where they "
-    "apply \"repo\", \"commit\", \"path\", \"doi\"}; the user reads it before installing.")
+    "apply \"repo\", \"commit\", \"path\", \"doi\"}; the user reads it before installing. A test "
+    "case for a result the source repository itself reports (in its README, a notebook output, a "
+    "test) may add \"reproduces\": {\"path\": \"file in the repository\", \"quote\": \"that "
+    "file's exact words holding the number\"}: the host reads that file at provenance.commit, and "
+    "a plugin whose case passes on a result its source reports is graded 1.")
 
 NOTE = (
     "\nCREATE MODE IS ON: the user switched it on to have you write a tool plugin for them. First "
@@ -91,7 +95,9 @@ NOTE = (
     "one only if they still want it or none fits. To turn work from THIS conversation into a tool "
     "(\"make what you just did reusable\"), call plugin_draft_from_conversation: it returns the "
     "scripts that ran here and what each tool produced; wrap that code, and use those produced "
-    "values as the tests' expected values, since the user has already seen them. Draft it "
+    "values as the tests' expected values, since the user has already seen them. To wrap a "
+    "method from a public GitHub repository, call plugin_source_repository with its address: it "
+    "returns the commit, the licence, and which functions can be called on their own. Draft it "
     "with plugin_draft_write, read it back with plugin_draft_read, run the host's tests with "
     "plugin_draft_test and fix what fails, then submit with plugin_draft_submit. Submitting stores "
     "it as a draft for the user to read and install; it is not active until they install it. Ask "
@@ -173,6 +179,37 @@ def _earlier_draft(user: Any, files: Mapping[str, bytes]) -> Optional[Dict[str, 
                 and (item.get("source") or {}).get("kind") == "create_mode"):
             return item
     return None
+
+
+def _stamped_source(session: Optional[str], files: Mapping[str, bytes]) -> Dict[str, Any]:
+    """The stored record's source, decided by the host. When create mode read a repository in this
+    conversation, the plugin has to say which one it derives from, and the HOST's record of that
+    fetch (commit, licence) is what is kept: the licence must travel with the code whatever the
+    plugin's own manifest says."""
+    from agent_runtime import plugin_sources, sandboxed_plugins
+
+    source: Dict[str, Any] = {"kind": "create_mode"}
+    fetched = plugin_sources.fetched_for(session)
+    if not fetched:
+        return source
+    try:
+        provenance = sandboxed_plugins.manifest_of(files).get("provenance") or {}
+    except sandboxed_plugins.PluginPackageError:
+        provenance = {}
+    named = str(provenance.get("repo") or "").strip().lower() if isinstance(provenance, dict) else ""
+    read = ", ".join(f"{r['repo']} at {r['commit'][:10]}" for r in fetched)
+    match = next((r for r in fetched if r["repo"].lower() == named), None)
+    if not isinstance(provenance, dict) or provenance.get("from") != "repository" or match is None:
+        raise ValueError(f"this conversation read {read} in create mode. Say which repository the "
+                         "plugin derives from in plugin.json: \"provenance\": {\"from\": "
+                         "\"repository\", \"repo\": \"owner/name\", \"commit\": the full "
+                         "commit}, so its licence is kept with the plugin.")
+    declared = str(provenance.get("commit") or "")
+    if declared and declared != match["commit"]:
+        raise ValueError(f"provenance.commit is not the commit that was read ({match['commit']})")
+    source.update(derived=True, repo=match["repo"], commit=match["commit"],
+                  license=match.get("license") or "", url=match.get("url") or "")
+    return source
 
 
 MAX_RUNS_SHOWN = 8
@@ -302,12 +339,12 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                                    "next": "This exact draft was already submitted and waits under "
                                            "Tools > Installed for the user to read and install."},
                                   default=str)
+            source = _stamped_source(session, files)
             if earlier is not None:
                 # A revision of a draft nobody has installed yet: a new version of the same item.
-                record = user_skills.update(user, earlier["id"], files, source={"kind": "create_mode"})
+                record = user_skills.update(user, earlier["id"], files, source=source)
             else:
-                record = user_skills.create(user, files, install=False, draft=True,
-                                            source={"kind": "create_mode"})
+                record = user_skills.create(user, files, install=False, draft=True, source=source)
         except user_skills.SignInRequired:
             return json.dumps({"ok": False, "error": "the user is not signed in, so there is no one to "
                                "keep the plugin for; the draft stays in the workspace"})
@@ -317,7 +354,16 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
         except ValueError as exc:
             return json.dumps({"ok": False, "error": str(exc)})
         v = record.get("verification") or {}
-        return json.dumps({"ok": True, "submitted": record["id"], "name": record["name"],
+        extra: Dict[str, Any] = {}
+        if v.get("reproduces"):
+            extra["reproduces"] = v["reproduces"]["claims"]
+        if v.get("reproduction_unchecked"):
+            extra["reproduction_unchecked"] = v["reproduction_unchecked"]
+        src = record.get("source") or {}
+        if src.get("derived") and not src.get("license"):
+            extra["sharing"] = (f"{src.get('repo')} has no licence, so this can be kept and used "
+                                "privately but not shared or listed. Tell the user.")
+        return json.dumps({"ok": True, "submitted": record["id"], "name": record["name"], **extra,
                            "tool": record.get("tool"), "grade": v.get("grade"), "cases": v.get("cases"),
                            "next": "It is stored as a draft and is NOT active. The user reads it under "
                                    "Tools > Installed (marked draft) and installs it to use it."},
@@ -342,6 +388,28 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                                    "from `produced`, and set provenance.from to \"conversation\"."},
                           ensure_ascii=True, default=str)
 
+    def plugin_source_repository(url: str, path: str = "", ref: str = "") -> str:
+        from agent_runtime import plugin_sources, skill_sources
+
+        try:
+            got = plugin_sources.fetch_for_draft(session or "", url, path=path, ref=ref)
+        except (skill_sources.SourceError, plugin_sources.SourceRefused, ValueError) as exc:
+            return json.dumps({"ok": False, "error": str(exc)})
+        licence = got["license"]
+        return json.dumps({
+            "ok": True, "notice": plugin_sources.UNTRUSTED, **got,
+            "license_note": (f"Licensed {licence}: say so in plugin.json's license." if licence else
+                             "The repository has NO licence: a plugin made from it can be kept and "
+                             "used privately but not shared. Leave plugin.json's license empty "
+                             "(\"\"), since you cannot grant one, and tell the user."),
+            "next": ("Read files with read_workspace_file (paths as listed); a code run can import "
+                     f"them from /work/{got['snapshot']}. Copy the code you wrap INTO tool.py: the "
+                     "plugin has to be self-contained. Set provenance to {\"from\": \"repository\", "
+                     f"\"repo\": \"{got['repo']}\", \"commit\": \"{got['commit']}\", \"path\": the "
+                     "file you wrapped}. If the repository reports a result for this method, test "
+                     "it with \"reproduces\"."),
+        }, ensure_ascii=True, default=str)
+
     def make(fn: Any, desc: str) -> Any:
         return StructuredTool.from_function(func=accept_null_defaults(fn), name=fn.__name__, description=desc)
 
@@ -350,6 +418,11 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
              "public ones, by a few words. Call it before writing a new tool."),
         make(plugin_draft_from_conversation, "What this conversation already did, to turn into a "
              "tool: the scripts that ran here (with their code) and what each tool produced."),
+        make(plugin_source_repository, "Read a public GitHub repository to wrap one of its methods "
+             "as a tool: give its address (owner/repo or a github.com URL), and optionally a "
+             "directory and a branch, tag or commit. Returns the pinned commit, the licence, its "
+             "files (copied into the workspace to read) and which functions can be called on "
+             "their own."),
         make(plugin_draft_write, "Write one file of the tool plugin you are drafting (create mode). "
              + PACKAGE_SPEC),
         make(plugin_draft_read, "List the files of the plugin draft (no path), or read one file."),

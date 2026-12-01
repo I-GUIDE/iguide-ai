@@ -175,6 +175,19 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where }: {
                       ))}
                     </ul>
                   ) : null}
+                  {detail.verification?.reproduces?.claims?.length ? (
+                    <ul className="skill-issues">
+                      {detail.verification.reproduces.claims.map((c) => (
+                        <li key={c.case} className="is-ok"
+                            title={`The host read ${c.path} of ${detail.verification!.reproduces!.repo} at ${detail.verification!.reproduces!.commit.slice(0, 10)} and found these words; the test "${c.case}" checks that number and passes.`}>
+                          reproduces {c.path}: “{c.quote}”
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {detail.verification?.reproduction_unchecked ? (
+                    <div className="plugin-when">A claim to reproduce its source was not checked: {detail.verification.reproduction_unchecked}</div>
+                  ) : null}
                   {detail.provenance?.from ? (
                     <div className="plugin-when" title="As its author declared it. The host verified the tests above, not this statement.">
                       Made from {detail.provenance.from === 'conversation' ? 'a conversation' : `a ${detail.provenance.from}`}

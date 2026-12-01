@@ -637,8 +637,23 @@ def _verify(checked: Mapping[str, Any], files: Mapping[str, bytes]) -> Optional[
         if report.get("error"):
             issues.append({"level": "error", "message": str(report["error"])[:1200]})
         raise Invalid("the plugin's tests did not pass when the host ran them", issues)
-    return {"grade": report["grade"], "ran_at": _now(),
-            "cases": [{"name": r.get("name"), "ok": bool(r.get("ok"))} for r in report["results"]]}
+    out = {"grade": report["grade"], "ran_at": _now(),
+           "cases": [{"name": r.get("name"), "ok": bool(r.get("ok"))} for r in report["results"]]}
+    # Grade 1 (stage 128): a case claims to reproduce a result its source reports, and the host
+    # read the source at the declared commit and found it. A false claim refuses the plugin; a
+    # source that cannot be reached leaves the claim unchecked and the grade where it was.
+    from agent_runtime import plugin_sources
+
+    found = plugin_sources.verify_reproduction(files, checked)
+    if found["status"] == "refused":
+        raise Invalid("a test's claim to reproduce its source's result did not hold",
+                      [{"level": "error", "message": found["reason"]}])
+    if found["status"] == "verified":
+        out["grade"] = 1
+        out["reproduces"] = {"repo": found["repo"], "commit": found["commit"], "claims": found["claims"]}
+    elif found["status"] == "unchecked":
+        out["reproduction_unchecked"] = found["reason"][:300]
+    return out
 
 
 def create(user: Any, files: Mapping[str, bytes], *, author: str = "",
@@ -812,12 +827,16 @@ def _unlicensed_repo_copy(record: Mapping[str, Any]) -> bool:
     own. It may be kept and used privately, but not shared: the plan takes only openly licensed
     text, and a public repository is not the same as a licence to republish it."""
     source = record.get("source") or {}
+    if source.get("derived"):
+        # Written from a repository's code (create mode, stage 128). The licence that matters is the
+        # repository's, as the host read it, whatever the plugin's own manifest says.
+        return not source.get("license")
     return (source.get("kind") == "github" and not source.get("license")
             and not record.get("license"))
 
 
-UNLICENSED = ("this skill came from a repository with no licence, and its SKILL.md names none, so "
-              "it can be kept and used privately but not shared or listed")
+UNLICENSED = ("this came from a repository with no licence (and, for a skill, its SKILL.md names "
+              "none), so it can be kept and used privately but not shared or listed")
 
 
 def share(user: Any, skill_id: str, *, rotate: bool = False) -> str:
