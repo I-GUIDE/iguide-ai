@@ -1484,10 +1484,10 @@ been caught by opening the page headless with a fake bridge and reporting its co
    the no-map note's wording, and the `mapState` request field.* Map delivery, map control, the map-claim check and the
    "no map here" note move behind the attach points of step 3. "Chat-only" becomes "the map plugin
    is not loaded" and stops being a check in the core.
-5. **The single loop as the default,** *The peers are frozen from 2026-12-01 (maintainer): they
-   stay selectable and tested, and new work is for the single loop only.* after its outstanding measurements (knowledge-search turns,
-   and a model other than Lumen's), and the peers retired. Until then every new attach point has to
-   work in both.
+5. **The single loop as the default,** after its outstanding measurements (knowledge-search turns,
+   and a model other than Lumen's), and the peers retired. *The peers are frozen from 2026-12-01
+   (maintainer): they stay selectable and tested, and new work is for the single loop only, so a
+   new attach point no longer has to work in both.*
 6. **Profiles:** a deployment is a named list of plugins.
 
 **Status of step 1** (stages 134 and 136): the shell and its slots, with the map, the Tools tab
