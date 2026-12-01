@@ -892,7 +892,11 @@ both. Once the run phase has network, the run container should use a stronger ru
 
 **Order:**
 1. The proxy, host allowlist only, and the run phase on the internal network. Admin-set levels.
-2. The per-user record, its settings panel, and the approval for a new host.
+   **Built in G2** ([Stage G2](agent-architecture-changes.md#stage-g2)).
+2. The per-user record, its settings panel, and the approval for a new host. **The record, the
+   panel and the approval are built** ([stage 124](agent-architecture-changes.md#stage-124)).
+   `compute_env.effective()` is the interface. The proxy applying it per run is the gateway
+   track's part.
 3. The per-user setup script and package cache.
 4. Decryption in the proxy, for keys and GET-only.
 5. gVisor for networked runs.

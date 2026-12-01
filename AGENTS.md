@@ -433,6 +433,12 @@ Only the turn's own user's installed hooks run, and each sees only its payload. 
 out or fails denies; a failing check is silent. Per-turn state is keyed by the turn's log, because
 every tool call builds a fresh `TurnContext`.
 
+**Each user has a compute environment** (`agent_runtime/compute_env.py`, stage 124): a network level
+at or below the deployment's `AGENT_CODE_EXEC_EGRESS`, and hosts they added (public names only;
+`AGENT_CODE_EXEC_EGRESS_BLOCK` wins). The agent's `request_network_host` always goes to the user's
+approval card. `effective()` is what the egress side reads. Until the proxy applies it
+(`policy.PER_USER`), runs get the deployment's level, and the panel and the tool say so.
+
 **A plugin's panel is declared in its manifest** (`Plugin.panel`, stage 118): a widget the map UI
 ships, named, or elements the UI draws (text, input, choice, a button that stages a prompt). It is
 validated at boot and served in `GET /agent/plugins`. Do not add a plugin id to frontend code to give
