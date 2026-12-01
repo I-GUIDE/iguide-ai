@@ -154,6 +154,10 @@ def persona() -> str:
 
     if client_profile.chat_only():
         text += client_profile.CHAT_ONLY_NOTE + "\n"
+    from agent_runtime import create_mode
+
+    if create_mode.on():
+        text += create_mode.NOTE
     return text
 
 

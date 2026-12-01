@@ -176,6 +176,9 @@ interface Props {
   onStop: () => void;
   onClearRegion: () => void;
   onToggleMap: () => void;
+  /** Create mode (stage 122): the agent writes a tool plugin. Only the user switches it on. */
+  createMode?: boolean;
+  onToggleCreate?: () => void;
   onUpload: (files: File[]) => void;
   onSetMode: (m: Mode) => void;
   onSetCfg: (c: AgentCfg) => void;
@@ -1013,6 +1016,13 @@ export function ChatPanel(p: Props) {
       )}
 
       <div className="composer">
+        {p.createMode && (
+          <div className="createbanner" role="status">
+            <strong>Create mode</strong>: describe a tool and the agent writes it as a plugin, tests it
+            in the sandbox, and leaves it under Plugins &gt; Installed as a draft for you to read and
+            install. Nothing it writes is active until you install it.
+          </div>
+        )}
         <div className="box">
           {/* Map lives with the composer controls, left of Attach: it is a thing you reach
               for while composing, and selecting a region needs the map open first. */}
@@ -1026,6 +1036,17 @@ export function ChatPanel(p: Props) {
               <path d="M9 3.5v15M15 5.5v15" />
             </svg>
           </button>
+          {p.onToggleCreate && p.mode === 'live' && (
+            <button type="button" className={`circle create ${p.createMode ? 'on' : ''}`}
+                    onClick={p.onToggleCreate} aria-pressed={!!p.createMode}
+                    aria-label={p.createMode ? 'Leave create mode' : 'Create a plugin'}
+                    title={p.createMode ? 'Leave create mode' : 'Create mode: have the agent write a tool plugin for you'}>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8"
+                   strokeLinecap="round" strokeLinejoin="round">
+                <path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3h7Z" />
+              </svg>
+            </button>
+          )}
           <label className="circle attach" title="Attach files">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.5l-8.5 8.5a5 5 0 01-7-7l9-9a3.5 3.5 0 015 5l-9 9a2 2 0 01-3-3l8-8" /></svg>
             <input type="file" multiple style={{ display: 'none' }} onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) p.onUpload(fs); (e.target as HTMLInputElement).value = ''; }} />

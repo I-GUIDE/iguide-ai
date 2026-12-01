@@ -118,6 +118,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 119 | [Rules written as data, applied by the host](#stage-119) | 2026-11-30 | Tool rules (ask/deny on matching arguments) and answer rules (must mention), from `AGENT_RULES_FILE` and each user's own list; a rule never allows. A Rules section in the Plugins tab. First live approval from a plugin |
 | 120 | [The loop can hand reading to a subagent](#stage-120) | 2026-11-30 | `spawn_subagent` (off by default): a child loop with its own context, the parent's tools filtered, its guards and log, no recursion, a step cap. Live: works, but the child spent the turn's shared web budget |
 | 121 | [Users' own tools, run only in the sandbox](#stage-121) | 2026-12-01 | Sandboxed tool plugins: `plugin.json`, `tool.py`, `tests.json`; the host runs the tests in the sandbox and grades them; stored, shared and installed like skills; installed tools run in their owner's turns. Live: uploaded, verified, called in a turn |
+| 122 | [Create mode: the agent writes a tool for its user](#stage-122) | 2026-12-01 | Entered only by a user toggle; four draft tools (write, read, test, submit) in the workspace; the host checks and tests; a submitted plugin is a draft until its owner installs it. Live: drafted, graded 2, installed, used in the next turn |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 
@@ -13987,3 +13988,76 @@ test files, `approx` and `contains`, the store's rules, and the gate and tool in
 
 **Not done.** Create mode, which writes these packages (stage 122), and grade 1.
 
+## Stage 122 — Create mode: the agent writes a tool for its user {#stage-122}
+
+**Why.** Phase 2 of [plugin-system-plan.md](plugin-system-plan.md#phase-2-create-mode): stage 121
+made a sandboxed tool something the host can check, test, store and bind. Create mode lets a user's
+own agent write one, with the plan's two conditions: only the user enters the mode, and nothing an
+agent writes is active until the user installs it.
+
+**Change.**
+- **Entering it.** `createMode: true` on the request (`agent_runtime/create_mode.py`), set by a
+  toggle in the chat box that only the user can press. The model has no way to turn it on, so text
+  the agent merely read cannot cause a plugin to be written (plan, "The flow", step 1). The flag is
+  per turn, a context variable like `chatOnly`, reset when the turn ends.
+- **Four tools,** bound by the `create_mode` plugin only in create mode, only with code execution
+  on, and never in a subagent (`depth` 0). All four are flagged not idempotent, so the turn's memo
+  never answers one from an earlier call.
+  - `plugin_draft_write(path, content)` writes one file of the draft into the conversation's
+    workspace at `plugin_draft/`. Paths go through the skills store's path rule (no `..`, no hidden
+    parts) and must stay inside the draft. Files are capped at 256 KB, and a draft at 40 files.
+  - `plugin_draft_read(path)` lists the draft, or reads one file.
+  - `plugin_draft_test()` runs stage 121's static checks, then the host's test run in the sandbox.
+    It returns `stage: "checks"` with the issues, or `stage: "tests"` with each case's result,
+    expected and actual values, and the grade. The agent's account of its own tests is not evidence.
+    This is.
+  - `plugin_draft_submit()` runs the checks and tests again, and stores the plugin for its owner as
+    a draft: `user_skills.create(install=False, draft=True, source={"kind": "create_mode"})`. Nobody
+    signed in means no owner, so it refuses and the draft stays in the workspace.
+- **Submitting again revises the draft.** A second submit with the same name updates the owner's
+  create-mode draft while it is still a draft. Identical content answers `unchanged`. Once the owner
+  installs it, submit refuses to replace it, because an update moves the owner's own install to the
+  new version, and that would make agent-written code active without the user.
+- **The single loop is told** (`single_loop.persona`): the package format, the four tools, that a
+  submission is a draft, and what the answer should say (what the tool does, the host's grade and
+  cases, and where it waits).
+- **The map UI:**
+  - a "create" toggle beside the send button (live mode only), with a banner while it is on;
+  - the request carries `createMode`;
+  - the draft appears under Plugins > Installed marked "draft", with the manifest, the code, the
+    tests and each case's result (stage 121's detail view);
+  - Install is the approval.
+
+**Measured, in the browser.** Token mode with a local cookie, Lumen deepseek-v4-flash as the process
+default, the single loop, and the real sandbox image.
+- **The create turn (100 s).** With create mode on, the request was "Make me a tool that gives the
+  great-circle distance in km between two points… Check it with a case you can verify by hand: one
+  degree of latitude along a meridian is 111.19 km."
+  - The agent wrote, tested and submitted `great-circle-distance`, with three cases:
+    - one degree along a meridian, 111.1949 km;
+    - identical points, 0;
+    - antipodes, 20015.09 km.
+  - The host graded it 2.
+  - The answer showed the cases and said the plugin waits under Plugins > Installed.
+- **The Plugins tab** showed "great-circle-distance · tool · draft · passes its tests · private".
+  Install turned it into "installed".
+- **The next turn (16 s), create mode off.** Asked "Using my distance tool, how far is it from
+  Chicago (41.8781, −87.6298) to Urbana (40.1106, −88.2073)?", the agent called
+  `great_circle_distance` and answered 202.42 km. There were no page errors.
+- **Found in the same run, and fixed.** The create turn's answer opened "The draft already exists".
+  The re-grounding pass flagged one sentence ("it validates that latitudes are within −90…90"),
+  re-ran the loop, and the loop submitted the same draft again, which the store refused for a
+  duplicate name. That led to the revision rule above.
+
+`rag_pipeline/tests/test_create_mode.py` (8 tests) covers:
+- only the request turns the mode on;
+- the gate (on, off, in a subagent) and the flags;
+- path escapes;
+- the test tool's two stages, with a failing expectation's values;
+- submit with nobody signed in and with an owner, stored as a draft and not installed;
+- revising, an unchanged submit, and the refusal once the plugin is installed;
+- the single loop's note.
+
+**Not done.** Starting from a repository or a paper (the extraction pipeline as a library), from
+this conversation's runs, searching the gallery first, and the peers' path: the peers bind the tools
+but their prompts do not carry the note.

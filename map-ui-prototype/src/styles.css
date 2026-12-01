@@ -800,3 +800,8 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .pluginpanel .grade-2, .pluginpanel .grade-1 { color: var(--link); }
 .pluginpanel .grade-3, .pluginpanel .grade-none { color: #8a6d00; }
 .pluginpanel .skill-issues .is-ok { color: var(--link); }
+
+/* Create mode (stage 122). */
+.createbanner { margin: 0 0 6px; padding: 7px 10px; border: 1px solid #6b5bd2; border-radius: 10px;
+  background: #f4f2ff; color: #3a2f8f; font-size: 12.5px; line-height: 1.45; }
+.circle.create.on { background: #6b5bd2; border-color: #6b5bd2; color: #fff; }

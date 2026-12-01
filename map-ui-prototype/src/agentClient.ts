@@ -520,6 +520,8 @@ export interface StreamOpts {
   /** The layers on the map, without geometry (layerHost.mapStateOf). Sent so the agent can
    *  act on them; absent means this client has no map to describe. */
   mapState?: MapStateLayer[];
+  /** Create mode (stage 122): only sent when the user switched it on. */
+  createMode?: boolean;
 }
 
 export async function streamChat(
@@ -543,6 +545,7 @@ export async function streamChat(
     enabled_search_methods: opts.enabledSearchMethods ?? null,
     verbose: false,
     ...(opts.mapState ? { mapState: opts.mapState } : {}),
+    ...(opts.createMode ? { createMode: true } : {}),
     // Only sent when chosen: absent model AND provider means the agent uses its configured
     // default (OpenAI gpt-4o here), which is what every older client does.
     ...(cfg.model ? { model: cfg.model } : {}),

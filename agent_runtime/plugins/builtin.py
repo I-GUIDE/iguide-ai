@@ -304,6 +304,20 @@ def _user_plugins_when(ctx) -> bool:
         return False
 
 
+def _create_mode_tools(ctx):
+    from agent_runtime.create_mode import make_create_tools
+
+    return make_create_tools(ctx.child_thread("codeexec") if ctx.thread_id else None)
+
+
+def _create_mode_on(ctx) -> bool:
+    # Only the user enters create mode (the request's createMode); never a subagent; and a draft is
+    # tested in the sandbox, so code execution must be on.
+    from agent_runtime import create_mode
+
+    return create_mode.on() and _code_exec_on(ctx) and int(getattr(ctx, "depth", 0) or 0) == 0
+
+
 def _subagents(ctx):
     from agent_runtime.subagents import make_subagent_tools
 
@@ -518,6 +532,16 @@ def builtin_plugins() -> List[Plugin]:
                about="tools the signed-in user installed, written by them or shared with them; "
                      "their code runs only in the sandbox",
                enabled_by="code execution, and a signed-in user who installed a tool plugin"),
+        # Create mode (stage 122): drafting a tool plugin, only when the user switched it on.
+        # None idempotent: each write, test and submit acts, and a read must see the latest write.
+        Plugin(id="create_mode", peers=BOTH, order=250, tools=_create_mode_tools, when=_create_mode_on,
+               flags={name: ToolFlags(idempotent=False) for name in
+                      ("plugin_draft_write", "plugin_draft_read", "plugin_draft_test",
+                       "plugin_draft_submit")},
+               about="writing a tool plugin for the user: draft, test in the sandbox, submit as a "
+                     "draft they read and install",
+               enabled_by="create mode, which only the user switches on (the composer's Create "
+                          "toggle)"),
         # A child loop for long reading (stage 120). Off unless AGENT_SUBAGENTS is on; never at
         # depth 1, so a subagent cannot start another. Not idempotent: each call is a new run.
         Plugin(id="subagents", peers=ANALYZE, order=235, tools=_subagents, when=_subagents_on,

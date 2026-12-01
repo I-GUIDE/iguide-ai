@@ -1,0 +1,262 @@
+"""Create mode: the agent writes a tool plugin for its user (plugin-system-plan.md, "Phase 2:
+create mode"; architecture stage 122).
+
+**Only the user enters it.** The request carries ``createMode: true``, set by a control the user
+switched on; the model cannot enter it on its own, so text the agent merely read cannot cause a
+persistent plugin to be written (plan, "The flow", step 1).
+
+The agent drafts in the conversation's workspace, at ``plugin_draft/`` (the directory every code run
+carries into ``/work``, so ``execute_code`` can try the draft too), with four tools:
+
+- ``plugin_draft_write(path, content)``: write one file of the draft;
+- ``plugin_draft_read(path)``: list the draft, or read one file;
+- ``plugin_draft_test()``: the host's checks and its test run in the sandbox
+  (``sandboxed_plugins``), with each case's result. The agent's account of its own tests is not
+  evidence; this is;
+- ``plugin_draft_submit()``: the same checks and tests again, then the draft is stored for its owner
+  as a *draft*, not installed (``user_skills.create(install=False, draft=True)``).
+
+The owner reads it in the Plugins tab (the manifest, the code, the tests and what the host found)
+and installs it, or deletes it. Installing is the approval (plan, step 5). A plugin is never active
+because an agent wrote it.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from contextvars import ContextVar, Token
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional
+
+logger = logging.getLogger(__name__)
+
+DRAFT_DIR = "plugin_draft"
+MAX_FILE_BYTES = 256 * 1024
+MAX_DRAFT_FILES = 40
+
+_ON: ContextVar[bool] = ContextVar("agent_create_mode", default=False)
+
+
+def requested(body: Optional[Mapping[str, Any]]) -> bool:
+    if not isinstance(body, Mapping):
+        return False
+    value = body.get("createMode", body.get("create_mode"))
+    return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def set_on(on: bool) -> Token:
+    return _ON.set(bool(on))
+
+
+def reset(token: Optional[Token]) -> None:
+    if token is None:
+        return
+    try:
+        _ON.reset(token)
+    except (ValueError, LookupError):
+        pass
+
+
+def on() -> bool:
+    return _ON.get()
+
+
+PACKAGE_SPEC = (
+    "A tool plugin is a folder: plugin.json, tool.py, tests.json, and files the tests use under "
+    "tests/. plugin.json = {\"name\": \"lowercase-hyphenated\", \"description\": \"…\", "
+    "\"license\": \"MIT\", \"requirements\": [pip names, only if the sandbox lacks them], \"tool\": "
+    "{\"name\": \"snake_case_tool_name\", \"description\": \"what it computes and when to use "
+    "it\", \"parameters\": {\"param\": {\"type\": \"string|number|integer|boolean|file\", "
+    "\"description\": \"…\", \"default\": optional}}}}. A file parameter is a conversation file id; "
+    "the tool receives its local path. tool.py defines run(args: dict, files: dict) -> dict, returns "
+    "JSON-serialisable values, and writes any output files under out/ (a GeoJSON there reaches the "
+    "map). It runs in the sandbox with no network. tests.json = [{\"name\": \"…\", \"args\": {…}, "
+    "\"files\": {\"param\": \"tests/x.geojson\"}, \"expect\": {\"key\": value, \"other.key\": "
+    "{\"approx\": 1.23, \"tol\": 0.01}}}]. At least one case needs an expected value you know is "
+    "right (a worked example, a hand calculation, or a number the user gave): the host runs the "
+    "cases and keeps the plugin only if they pass. Measure distances and areas in a metric (UTM) "
+    "projection, never in degrees.")
+
+NOTE = (
+    "\nCREATE MODE IS ON: the user switched it on to have you write a tool plugin for them. Draft it "
+    "with plugin_draft_write, read it back with plugin_draft_read, run the host's tests with "
+    "plugin_draft_test and fix what fails, then submit with plugin_draft_submit. Submitting stores "
+    "it as a draft for the user to read and install; it is not active until they install it. Ask "
+    "the user (or state your assumption) when the method or a parameter is unclear. In your answer, "
+    "say what the tool does, how it was verified (the host's grade and cases), and that it waits "
+    "under Plugins > Installed for the user to read and install.\n" + PACKAGE_SPEC + "\n")
+
+
+# --- the draft ------------------------------------------------------------------------------
+
+def _draft_root(session: Optional[str]) -> Path:
+    from agent_runtime.code_execution import session_workspace_dir
+
+    workspace = session_workspace_dir(session) if session else None
+    if workspace is None:
+        raise ValueError("no code-execution workspace is available for this conversation")
+    root = workspace / DRAFT_DIR
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _safe(root: Path, path: str) -> Path:
+    from agent_runtime.user_skills import _clean_path
+
+    clean = _clean_path(path)
+    if clean is None:
+        raise ValueError(f"{path!r} is not a path inside the draft (no hidden parts, no '..')")
+    target = (root / clean).resolve()
+    if root.resolve() not in target.parents:
+        raise ValueError(f"{path!r} leaves the draft")
+    return target
+
+
+def draft_files(session: Optional[str]) -> Dict[str, bytes]:
+    root = _draft_root(session)
+    return {p.relative_to(root).as_posix(): p.read_bytes()
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def _summary(report: Mapping[str, Any]) -> Dict[str, Any]:
+    rows = []
+    for r in report.get("results") or []:
+        row = {"name": r.get("name"), "ok": bool(r.get("ok"))}
+        if r.get("failed"):
+            row["failed"] = r["failed"]
+        if r.get("error"):
+            row["error"] = str(r["error"])[-1200:]
+        if "result" in r:
+            row["result"] = r["result"]
+        rows.append(row)
+    out = {"ok": bool(report.get("ok")), "grade": report.get("grade"), "cases": rows}
+    if report.get("error"):
+        out["error"] = str(report["error"])[-1500:]
+    if report.get("issues"):
+        out["issues"] = report["issues"]
+    return out
+
+
+def _earlier_draft(user: Any, files: Mapping[str, bytes]) -> Optional[Dict[str, Any]]:
+    """The owner's create-mode draft with this draft's name, while it is still a draft.
+
+    Submitting again revises it: the re-grounding pass re-runs the loop, and a user asks for a fix
+    in a later turn, and both should land on the same item. An item the owner installed, or one
+    from elsewhere, is never replaced from here: an update would move the owner's own install to
+    code an agent wrote, which is the approval this mode leaves to the user."""
+    from agent_runtime import sandboxed_plugins, user_skills
+
+    if user is None:
+        return None
+    name = (sandboxed_plugins.check(files).get("name") or "").strip()
+    if not name:
+        return None
+    try:
+        mine = user_skills.list_for(user).get("mine") or []
+    except user_skills.SkillStoreError:
+        return None
+    for item in mine:
+        if (item.get("name") == name and item.get("draft")
+                and (item.get("source") or {}).get("kind") == "create_mode"):
+            return item
+    return None
+
+
+def make_create_tools(session: Optional[str]) -> List[Any]:
+    from langchain_core.tools import StructuredTool
+
+    from agent_runtime import identity, sandboxed_plugins, user_skills
+    from agent_runtime.tool_args import accept_null_defaults
+
+    def plugin_draft_write(path: str, content: str) -> str:
+        try:
+            root = _draft_root(session)
+            target = _safe(root, path)
+            data = str(content or "").encode("utf-8")
+            if len(data) > MAX_FILE_BYTES:
+                return json.dumps({"ok": False, "error": f"a draft file is at most {MAX_FILE_BYTES // 1024} KB"})
+            if not target.exists() and len(draft_files(session)) >= MAX_DRAFT_FILES:
+                return json.dumps({"ok": False, "error": f"a draft has at most {MAX_DRAFT_FILES} files"})
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            return json.dumps({"ok": True, "wrote": target.relative_to(root).as_posix(), "bytes": len(data),
+                               "draft_files": sorted(draft_files(session))})
+        except ValueError as exc:
+            return json.dumps({"ok": False, "error": str(exc)})
+
+    def plugin_draft_read(path: str = "") -> str:
+        try:
+            files = draft_files(session)
+            if not path:
+                return json.dumps({"ok": True, "files": {p: len(b) for p, b in files.items()}})
+            target = _safe(_draft_root(session), path)
+            if not target.is_file():
+                return json.dumps({"ok": False, "error": f"no {path!r} in the draft", "files": sorted(files)})
+            return json.dumps({"ok": True, "path": path, "content": target.read_text("utf-8", errors="replace")})
+        except ValueError as exc:
+            return json.dumps({"ok": False, "error": str(exc)})
+
+    def plugin_draft_test() -> str:
+        try:
+            files = draft_files(session)
+        except ValueError as exc:
+            return json.dumps({"ok": False, "error": str(exc)})
+        checked = sandboxed_plugins.check(files)
+        if not checked["ok"]:
+            return json.dumps({"ok": False, "stage": "checks", "issues": checked["issues"]}, default=str)
+        report = sandboxed_plugins.run_tests(files)
+        out = _summary(report)
+        out["stage"] = "tests"
+        if checked["issues"]:
+            out["warnings"] = [i["message"] for i in checked["issues"] if i["level"] == "warning"]
+        return json.dumps(out, ensure_ascii=True, default=str)
+
+    def plugin_draft_submit() -> str:
+        try:
+            files = draft_files(session)
+            user = identity.current_user()
+            earlier = _earlier_draft(user, files)
+            if earlier is not None and earlier.get("version") == user_skills.content_version(files):
+                v = earlier.get("verification") or {}
+                return json.dumps({"ok": True, "submitted": earlier["id"], "name": earlier["name"],
+                                   "unchanged": True, "grade": v.get("grade"),
+                                   "next": "This exact draft was already submitted and waits under "
+                                           "Plugins > Installed for the user to read and install."},
+                                  default=str)
+            if earlier is not None:
+                # A revision of a draft nobody has installed yet: a new version of the same item.
+                record = user_skills.update(user, earlier["id"], files, source={"kind": "create_mode"})
+            else:
+                record = user_skills.create(user, files, install=False, draft=True,
+                                            source={"kind": "create_mode"})
+        except user_skills.SignInRequired:
+            return json.dumps({"ok": False, "error": "the user is not signed in, so there is no one to "
+                               "keep the plugin for; the draft stays in the workspace"})
+        except user_skills.SkillStoreError as exc:
+            return json.dumps({"ok": False, "error": str(exc),
+                               "issues": getattr(exc, "issues", None)}, default=str)
+        except ValueError as exc:
+            return json.dumps({"ok": False, "error": str(exc)})
+        v = record.get("verification") or {}
+        return json.dumps({"ok": True, "submitted": record["id"], "name": record["name"],
+                           "tool": record.get("tool"), "grade": v.get("grade"), "cases": v.get("cases"),
+                           "next": "It is stored as a draft and is NOT active. The user reads it under "
+                                   "Plugins > Installed (marked draft) and installs it to use it."},
+                          default=str)
+
+    def make(fn: Any, desc: str) -> Any:
+        return StructuredTool.from_function(func=accept_null_defaults(fn), name=fn.__name__, description=desc)
+
+    return [
+        make(plugin_draft_write, "Write one file of the tool plugin you are drafting (create mode). "
+             + PACKAGE_SPEC),
+        make(plugin_draft_read, "List the files of the plugin draft (no path), or read one file."),
+        make(plugin_draft_test, "Run the host's checks and the draft's own test cases in the sandbox. "
+             "Returns each case's result and what failed; fix and run again until every case passes."),
+        make(plugin_draft_submit, "Submit the draft. The host checks and tests it again and stores it "
+             "for the user as a draft, not installed; the user reads it and installs it."),
+    ]
+
+
+__all__ = ["DRAFT_DIR", "NOTE", "PACKAGE_SPEC", "draft_files", "make_create_tools", "on", "requested",
+           "reset", "set_on"]

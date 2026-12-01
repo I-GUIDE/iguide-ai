@@ -152,6 +152,8 @@ export default function App() {
   // The plugin whose panel is open (Plugins tab), with the panel its manifest declares (stage 118).
   // The rs-embed operations are one such panel, a widget this page ships.
   const [openPanel, setOpenPanel] = useState<{ id: string; panel: PanelDecl } | null>(null);
+  // Create mode (stage 122): only this control turns it on; the agent cannot.
+  const [createMode, setCreateMode] = useState(false);
   const rsTools = openPanel?.panel.widget === 'rs-embed-operations';
   const [selected, setSelected] = useState<SelectedFeature | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -739,6 +741,7 @@ export default function App() {
         enabledSearchMethods: spatial ? null : CHAT_ONLY_METHODS,
         // What is on the map now, so the agent can show, hide or reorder it (stage 117).
         mapState: mapStateOf(layersRef.current),
+        createMode,
       }, asAgentConfig(), {
         onTrace: (l) => addTrace(l),
         onToolCall: (name, args) => {
@@ -916,7 +919,7 @@ export default function App() {
     // the deps or goes in a ref. Declaring it fixed every turn that STARTED after ui-config
     // answered; the effect that now takes the snapshot reads the callback of the render that
     // ends the turn, which also covers a turn already running when it answered.
-  }, [asAgentConfig, putLayer, fitView, resolveUrl, spatial, drawnRegion, loadVectorArtifacts]);
+  }, [asAgentConfig, putLayer, fitView, resolveUrl, spatial, drawnRegion, loadVectorArtifacts, createMode]);
 
   const drawFromToolArgs = useCallback((name: string, args: any) => {
     if (!args || typeof args !== 'object') return;
@@ -1282,6 +1285,7 @@ export default function App() {
         <ChatPanel
           messages={messages} busy={busy} tab={tab} hasRegion={!!drawnRegion} layers={layers}
           mapVisible={mapVisible} onToggleMap={() => setMapVisible((v) => !v)}
+          createMode={createMode} onToggleCreate={() => setCreateMode((v) => !v)}
           models={models}
           rsTools={tab === 'plugins' && rsTools}
           declaredPanel={tab === 'plugins' && openPanel?.panel.slot === 'composer' && openPanel.panel.elements

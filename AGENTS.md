@@ -421,6 +421,12 @@ sandbox before any version is kept (grade 2: passes a checked value; 3: only run
 is stored, shared and installed through `user_skills` (kind `plugin`), and `user_plugins` binds the
 installed ones for their owner. Its code never runs in the agent's process.
 
+**Create mode is the user's to enter** (`agent_runtime/create_mode.py`, stage 122). The request's
+`createMode`, set by a toggle the user presses, binds four draft tools (write, read, test, submit) on
+a draft in the workspace's `plugin_draft/`. The model cannot enter it. Submit stores a draft that is
+not installed, and installing it in the Plugins tab is the approval. A second submit revises the
+same draft until it is installed, and never replaces an installed plugin.
+
 **A plugin's panel is declared in its manifest** (`Plugin.panel`, stage 118): a widget the map UI
 ships, named, or elements the UI draws (text, input, choice, a button that stages a prompt). It is
 validated at boot and served in `GET /agent/plugins`. Do not add a plugin id to frontend code to give
