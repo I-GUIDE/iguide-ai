@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, Generator, List, Mapping, Optional, Sequence
 from uuid import uuid4
 
-from . import identity, thread_scope
+from . import identity, pushed_memory, thread_scope
 from .file_store import get_file_record
 from .graph_runtime import run_agent_query, stream_agent_query_events
 from .runtime_utils import sanitize_answer_links
@@ -517,9 +517,17 @@ def stream_agent_chat_events(
         },
     }
 
+    # The gateway's copy of the conversation, when it answers storage (G3b); else None and the
+    # store is read and written here, as before.
+    pushed = pushed_memory.current() if use_persistent_memory else None
     if use_persistent_memory:
         try:
-            if effective_memory_id:
+            if pushed is not None:
+                if pushed.load_error:
+                    raise RuntimeError(pushed.load_error)
+                effective_memory_id = pushed.memory_id
+                memory_doc = {"chat_history": list(pushed.history)}
+            elif effective_memory_id:
                 memory_doc = get_or_create_memory(effective_memory_id)
             else:
                 effective_memory_id = create_memory(conversation_name or "agent-chat")
@@ -639,25 +647,30 @@ def stream_agent_chat_events(
     # Beside the conversation, not inside it: the snapshot has a 5 MB cap and is fetched to
     # render a sidebar. Deliberately unable to fail the turn — save_turn_trace swallows its own
     # errors, because diagnostics are the least important thing happening here.
+    if pushed is not None:
+        pushed.memory_id = effective_memory_id      # where the gateway writes, as below
     if use_persistent_memory and effective_memory_id and trace_events:
-        stored = save_turn_trace(
-            effective_memory_id, thread_id=effective_thread_id, query=user_input,
-            events=trace_events, answer=answer, model=llm_model, provider=llm_provider,
-            usage=turn_cost)
-        if stored.get("stored"):
-            yield {"event": "trace_saved", "data": stored}
+        trace_args = dict(thread_id=effective_thread_id, query=user_input, events=trace_events,
+                          answer=answer, model=llm_model, provider=llm_provider, usage=turn_cost)
+        if pushed is not None:
+            # The gateway writes it (G3b), after the stream; trace_saved is not a client event.
+            pushed.trace = trace_args
+        else:
+            stored = save_turn_trace(effective_memory_id, **trace_args)
+            if stored.get("stored"):
+                yield {"event": "trace_saved", "data": stored}
 
     persisted_to_opensearch = False
     if use_persistent_memory and effective_memory_id:
         try:
-            update_memory(
-                effective_memory_id,
-                user_query=user_input,
-                message_id=message_id,
-                answer=answer,
-                elements=[],
-                usage=turn_cost,
-            )
+            memory_args = dict(user_query=user_input, message_id=message_id, answer=answer,
+                               elements=[], usage=turn_cost)
+            if pushed is not None:
+                # Left for the gateway, which writes it when the stream ends. A write that then
+                # fails is reported by the gateway as the warning this branch would have sent.
+                pushed.memory = memory_args
+            else:
+                update_memory(effective_memory_id, **memory_args)
             persisted_to_opensearch = True
             yield {
                 "event": "memory_saved",

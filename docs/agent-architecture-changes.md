@@ -125,6 +125,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
 | G2.1 | [Each user's compute environment, applied to their runs](#stage-g2-1) | 2026-12-01 | Behind `AGENT_CODE_EXEC_EGRESS_PROFILES` (off by default). Each run carries its user's level and added hosts (stage 124's record) in a profile the proxy reads and the run cannot reach; Squid asks a helper for each run's allowlist, on the CONNECT host and again on the TLS SNI. A user at `off` gets no network, the deployment's blocklist wins, and every address must still be public |
+| G3b | [Storage answered at the gateway, and history pushed into the turn](#stage-g3b) | 2026-12-01 | Behind `AGENT_GATEWAY_STORAGE` on the front (off by default). The front answers conversations, traces, files, examples and the admin usage routes with the agent's own view functions, loads each turn's history after the agent's ownership check and sends it with the turn, and writes the turn's record that the agent hands back as the stream's last event. With history pushed, the agent makes no read or write of the conversation store for the turn |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -14341,4 +14342,80 @@ one signed-in user, the real executor):
 **Not done.** Steps 3 to 5 of the plan (the per-user setup script and package cache, keys added by
 the proxy, gVisor). The direct-mode agent needs the profiles directory shared with the proxy;
 compose wires it for the service only.
+
+
+## Stage G3b — Storage answered at the gateway, and history pushed into the turn {#stage-g3b}
+
+The second slice of G3, as agreed with the Phase 2 session. Off by default: with
+`AGENT_GATEWAY_STORAGE` unset the front forwards the storage routes and sends no history, and the
+agent reads and writes the conversation store itself, as in G3a
+(`test_storage_is_off_by_default_and_history_is_not_pushed`).
+
+**Why.** G3d takes the OpenSearch credentials out of the agent. Before it can, nothing in the agent
+may need the conversation store. Before this stage the agent used it in two places: the storage
+routes, and every turn, which loaded the history at the start and saved the trace and the answer at
+the end.
+
+**Change.**
+- **Storage routes at the front.** Every agent route under `/agent/conversations`, `/agent/files`,
+  `/agent/examples` and `/agent/admin/users` is answered at the front by the agent's own view
+  function. The front takes them from `api.server`'s URL map, not from a list kept beside them, so a
+  route added there is answered here too (`test_front_answers_storage_routes_itself_when_on` holds
+  the two sets equal). The functions read and write the stores the agent uses: the conversation
+  store, and the file store, examples and usage ledger, which all live on the `agent_chat_files`
+  volume both containers mount. They need no state from the agent's process: none of them touches
+  `session_memory`.
+- **History pushed in.** For a turn with persistence on, the front repeats the agent's own steps in
+  the agent's order:
+  1. `_assert_chat_memory_owner`. A refusal is the agent's SSE frame, word for word.
+  2. The load the service would make: `memoryId or threadId`, or a new conversation when the turn
+     names neither.
+  3. The history goes to the agent in the body as `gatewayMemory`. A load that fails goes as
+     `loadError`, and the agent warns and falls back to in-process memory, as it does when its own
+     load fails.
+  The new conversation's id travels only in `gatewayMemory`, never as `memoryId`, because the agent
+  derives the thread id from `memoryId`, and the thread id keys the workspace.
+- **The agent's side** is `agent_runtime/pushed_memory.py`, a context variable the internal route
+  sets while the stream runs. It has to be set then, not while the view returns, because the service
+  reads it inside the generator, which the server iterates after the route has returned. With it set,
+  `stream_agent_chat_events` reads the history from it, and it leaves the arguments of
+  `save_turn_trace` and `update_memory` there instead of making the calls. The internal route then
+  appends them as the stream's last event, `gateway_turn_record`. The front writes them, with the
+  caller's identity set as the agent would have had it, and never relays that event. To cut the
+  event out, the front holds back only bytes that could begin its marker, so no event waits for the
+  next chunk. Only the internal route reads `gatewayMemory`, and the front strips a client's own copy:
+  otherwise a client could write its own past into the turn
+  (`test_only_the_internal_route_reads_the_history_key`).
+- **SSE events unchanged.** The agent still sends `memory_loaded` and `memory_saved` ("Augmenting
+  question", "Updating memory"). One order differs: if the gateway's write fails, the warning the
+  agent would have sent before `result` arrives after it, because the write happens when the stream
+  ends.
+- **No edit to `api/server.py`.** The front calls the existing functions, and the agent side lives
+  in `api/internal_routes.py` and the service.
+
+**Measured** (2026-12-01, this container). The real agent and the real front ran as two processes
+in dev mode. Each had a file-backed stand-in for the conversation store (`configure_opensearch_client`)
+that logged every call with the process that made it. The model was Lumen deepseek-v4-flash.
+- **Turn 1** ("My favourite river is the Kaskaskia"). Every store call was the front's: the
+  ownership read, the create, the load, the trace write and the conversation update. The agent made
+  none, and `gateway_turn_record` did not appear in the client's stream.
+- **Turn 4.** After restarting the agent, so that its process held nothing from the earlier turns,
+  "Which river did I say was my favourite?" through the front, on the default peer loop, answered
+  "Kaskaskia". The only place that could come from was the history the front pushed. The agent again
+  made no store call.
+- **Storage routes.** An upload, then `GET /agent/conversations/<id>`, both through the front: the
+  agent's log has neither request.
+- **A gap that is not this stage's.** In single-loop mode (`agentLoop: "single"`), after the same
+  restart, the agent answered that it had no record of earlier turns, through the front and straight
+  to the agent alike. Both paths gave it the stored history; the single loop does not use it once
+  its own in-process thread is gone. Reported to the Phase 2 session, which owns `single_loop.py`.
+- 14 new tests (`test_gateway_storage.py`). The agent's service is tested with the store made to
+  fail on any use.
+
+**Not done.**
+- The agent still runs its own `_assert_chat_memory_owner` inside the stream view, a read of the
+  store on each turn. It goes in G3e, when the view moves, or in G3d.
+- `/agent/chat` (non-streamed, being retired) is forwarded and keeps its own reads and writes.
+- The action ledger (`session_memory._ACTIONS`) is still process-local to the agent, as before; it
+  was never in the store, so there is nothing to push yet.
 

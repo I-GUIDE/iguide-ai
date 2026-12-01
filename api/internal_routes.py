@@ -19,6 +19,14 @@ returns the gateway's principal, and ``api.server._require_user`` and
 only the gateway holds besides the agent. A wrong or missing token is answered 404, the same as a
 route that does not exist, so the route cannot be probed. The agent's port is published on
 loopback only, and in compose only the gateway is meant to call this route.
+
+**G3b, history pushed in.** When the gateway answers storage, the body also carries
+``gatewayMemory``: ``{memoryId, history, loadError}``, the conversation the gateway loaded after its
+own ownership check. The service reads the history from there instead of the store
+(``agent_runtime/pushed_memory.py``), and leaves the two writes it would have made. They come back to
+the gateway as the stream's last event, ``gateway_turn_record``, which the gateway writes and never
+relays. Without ``gatewayMemory`` the agent reads and writes the store itself, as before. Only this
+route reads the key; the public route ignores it, and the gateway strips a client's own copy.
 """
 from __future__ import annotations
 
@@ -28,15 +36,20 @@ import logging
 import os
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Iterator, Optional
 
 from flask import Blueprint, Response, abort, request
+
+from agent_runtime import pushed_memory
 
 logger = logging.getLogger(__name__)
 
 TOKEN_ENV = "AGENT_GATEWAY_TOKEN"
 TOKEN_HEADER = "X-Iguide-Gateway-Token"
 PRINCIPAL_HEADER = "X-Iguide-Principal"
+# G3b: the history the gateway loaded, in the turn's body, and the record it takes back.
+MEMORY_KEY = "gatewayMemory"
+RECORD_EVENT = "gateway_turn_record"
 
 
 @dataclass(frozen=True)
@@ -97,16 +110,49 @@ def make_blueprint(stream_view: Callable[[], Response]) -> Blueprint:
         except (ValueError, TypeError) as exc:
             logger.error("gateway sent an unreadable principal: %s", exc)
             abort(400)
+        try:
+            pushed = pushed_memory.from_envelope(
+                (request.get_json(silent=True) or {}).get(MEMORY_KEY))
+        except ValueError as exc:
+            logger.error("gateway sent unreadable history: %s", exc)
+            abort(400)
         token = _FORWARDED.set(ForwardedCaller(user))
         try:
             # The view decides everything before it returns its streaming response; the caller
             # is captured then, so the variable is needed only for the duration of this call.
-            return stream_view()
+            response = stream_view()
         finally:
             _FORWARDED.reset(token)
+        if pushed is not None:
+            response.response = _with_turn_record(response.response, pushed)
+        return response
 
     return bp
 
 
-__all__ = ["TOKEN_ENV", "TOKEN_HEADER", "PRINCIPAL_HEADER", "ForwardedCaller", "enabled",
+def _with_turn_record(inner: Iterable[Any], pushed: "pushed_memory.PushedTurn") -> Iterator[Any]:
+    """The view's stream with the gateway's history in reach of the service, and the turn's record
+    appended as the last event (``gateway_turn_record``) for the gateway to write and drop.
+
+    The history must be set while the stream RUNS, not while the view returns: the service reads
+    it from inside the generator, which the server iterates after this route has returned."""
+    token = pushed_memory.push(pushed)
+    try:
+        for chunk in inner:
+            yield chunk
+    finally:
+        try:
+            pushed_memory.reset(token)
+        except ValueError:
+            pass                    # closed from another context (a dropped client, at GC)
+        close = getattr(inner, "close", None)
+        if callable(close):
+            close()
+    record = pushed.record()
+    if record is not None:
+        yield ("event: " + RECORD_EVENT + "\ndata: "
+               + json.dumps(record, ensure_ascii=False, default=str) + "\n\n")
+
+
+__all__ = ["TOKEN_ENV", "TOKEN_HEADER", "PRINCIPAL_HEADER", "MEMORY_KEY", "RECORD_EVENT", "ForwardedCaller", "enabled",
            "forwarded_caller", "parse_principal", "make_blueprint"]

@@ -1106,6 +1106,16 @@ route to the agent unchanged.
 - **A relayed turn is attributed by `gateway/turns.py`,** and the model proxy prefers it to the
   agent's header (`attribution` in each call record).
 
+**G3b, storage** (`AGENT_GATEWAY_STORAGE=1` on the front, Stage G3b). The front answers the storage
+routes (conversations, traces, files, examples, admin usage) with the agent's own view functions,
+taken from its URL map. It loads each turn's history and pushes it in as `gatewayMemory`, and it
+writes the record the agent sends back as the stream's last event, `gateway_turn_record`.
+
+- **With history pushed, the agent must not touch the conversation store for that turn.** A new read
+  or write of a conversation in `stream_agent_chat_events` goes through `pushed_memory` like the
+  two that are there, or G3d breaks it.
+- **`gatewayMemory` is read only by the internal route,** and the front strips a client's copy.
+
 ## Deployment
 
 **The VM runs the `snapshot` branch, not `prototype`.** `prototype` is where PRs land, and

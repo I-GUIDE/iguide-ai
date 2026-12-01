@@ -230,6 +230,8 @@ services:
   # unbuffered. Every other route is forwarded to agent-api unchanged. nginx's /agent/* upstream
   # moves from 127.0.0.1:3500 to 127.0.0.1:3501 when this is in use. AGENT_GATEWAY_TOKEN (in .env)
   # must be the same here and on agent-api; on agent-api it is what enables the internal route.
+  # G3b: AGENT_GATEWAY_STORAGE=1 (in .env) makes the front answer the storage routes and push each
+  # turn's history in; it needs the conversation store's settings and the agent_chat_files volume.
   gateway:
     profiles: ["gateway"]
     build:

@@ -21,9 +21,18 @@ agent"). The front answers one route itself and forwards every other one:
     (``gateway/turns.py``), so the model proxy attributes the turn's calls by the gateway's own
     sign-in.
 
+Storage (G3b, ``AGENT_GATEWAY_STORAGE=1``)
+    Conversations, traces, file upload and download, examples and the admin usage routes are
+    answered here, by the agent's own view functions (taken from ``api.server``'s URL map, so a
+    route added there is answered here too). They read and write the same stores the agent does:
+    the conversation store, and the file store's volume, which both containers mount. With storage
+    on, the front also loads the turn's conversation, after the agent's own ownership check, and
+    pushes the history into the turn (``gatewayMemory``). The agent leaves the two writes it would
+    have made and sends them back as the stream's last event, which the front writes and does not
+    relay (``api/internal_routes.py``). With the flag unset these routes are forwarded, as in G3a.
+
 Every other route (``/agent/*``, ``/query``, ``/query/batch``)
-    Forwarded unchanged, credentials included, so the agent decides them exactly as today. Storage
-    moves to the gateway in G3b; until then these are the agent's.
+    Forwarded unchanged, credentials included, so the agent decides them exactly as today.
 
 ``GET /health`` is the front's own.
 
@@ -50,6 +59,13 @@ logger = logging.getLogger("gateway.front")
 AGENT_URL_ENV = "AGENT_GATEWAY_AGENT_URL"
 DEFAULT_AGENT_URL = "http://127.0.0.1:5002"
 DEFAULT_PORT = 5080
+STORAGE_ENV = "AGENT_GATEWAY_STORAGE"
+# The agent's routes the front answers when storage is on (G3b): every rule under these prefixes.
+STORAGE_PREFIXES = ("/agent/conversations", "/agent/files", "/agent/examples",
+                    "/agent/admin/users")
+MEMORY_KEY = "gatewayMemory"            # api/internal_routes.MEMORY_KEY
+RECORD_EVENT = "gateway_turn_record"    # api/internal_routes.RECORD_EVENT
+_RECORD_MARK = ("event: " + RECORD_EVENT + "\n").encode()
 
 # Hop-by-hop headers (RFC 9110 7.6.1) are the connection's, never forwarded.
 _HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
@@ -63,7 +79,17 @@ def _install_cors() -> None:
     routes keep the agent's headers as they come back, so nothing is sent twice."""
     from flask_cors import CORS
 
-    CORS(app, resources={r"/agent/chat/stream": {"origins": _agent()._cors_origins()}})
+    origins = _agent()._cors_origins()
+    resources = {r"/agent/chat/stream": {"origins": origins}}
+    # The storage routes too, for when the front answers them. A forwarded response already
+    # carries the agent's headers, and flask_cors leaves a response that has them alone.
+    for prefix in STORAGE_PREFIXES:
+        resources[prefix + r"(/.*)?$"] = {"origins": origins}
+    CORS(app, resources=resources)
+
+
+def storage_enabled() -> bool:
+    return (os.getenv(STORAGE_ENV) or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _agent_url() -> str:
@@ -105,7 +131,9 @@ def decide_turn(data: Dict[str, Any], user: Any) -> Dict[str, Any]:
     chat_only = bool(agent_api._request_chat_only(data))
     service_key = bool(agent_api._service_key_presented())
     wants_create = create_mode.requested(data)
-    for key in ("chatOnly", "chat_only", "createMode", "create_mode", "mapState", "map_state"):
+    # gatewayMemory is the front's alone: a client's own copy would put words in the user's past.
+    for key in ("chatOnly", "chat_only", "createMode", "create_mode", "mapState", "map_state",
+                MEMORY_KEY):
         out.pop(key, None)
     out["chatOnly"] = chat_only
     if wants_create and not chat_only and not service_key and (
@@ -139,6 +167,96 @@ def _turn_id_in(buf: bytes) -> Optional[str]:
     return None
 
 
+_NOT_YOURS = {"error": "No conversation found for that id.", "reason": "not_your_conversation"}
+
+
+def load_history(data: Dict[str, Any], user: Any):
+    """``(gatewayMemory, body_changes, refusal)`` for a turn, when storage is on.
+
+    The agent's own steps, in its order: ``_assert_chat_memory_owner`` (a refusal is the agent's
+    SSE frame, word for word), then the load the service would make (``memoryId or threadId``, or
+    a new conversation when the turn named neither). A store that cannot be read for the ownership
+    check turns persistence off for the turn, as the agent does. A load that fails is passed on as
+    ``loadError``, so the agent warns and falls back to in-process memory exactly as when its own
+    load fails."""
+    from agent_runtime import identity
+    from rag_pipeline import memory_module
+
+    agent_api = _agent()
+    try:
+        normalized = agent_api._normalize_agent_chat_request(data)
+    except Exception:  # noqa: BLE001 - a malformed request is the agent's to answer
+        return None, {}, None
+    if not normalized.get("use_persistent_memory"):
+        return None, {}, None
+    token = identity.set_user(user)
+    try:
+        try:
+            agent_api._assert_chat_memory_owner(normalized)
+        except memory_module.MemoryAccessDenied:
+            return None, {}, _NOT_YOURS
+        if not normalized.get("use_persistent_memory"):
+            return None, {"usePersistentMemory": False}, None
+        memory_id = normalized.get("memory_id") or normalized.get("thread_id")
+        try:
+            if not memory_id:
+                memory_id = memory_module.create_memory(
+                    normalized.get("conversation_name") or "agent-chat")
+            doc = memory_module.get_or_create_memory(memory_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Conversation %s could not be loaded: %s", memory_id, exc)
+            return {"memoryId": normalized.get("memory_id"), "loadError": str(exc)}, {}, None
+        return {"memoryId": memory_id, "history": list((doc or {}).get("chat_history") or [])}, \
+            {}, None
+    finally:
+        identity.reset_user(token)
+
+
+def write_record(record: Dict[str, Any], user: Any) -> Optional[str]:
+    """The turn's two writes, as the agent would have made them. Returns the warning the agent
+    would have sent when the conversation write fails; the trace write swallows its own errors
+    there too."""
+    from agent_runtime import identity
+    from rag_pipeline import memory_module
+
+    memory_id = record.get("memory_id")
+    if not memory_id:
+        return None
+    token = identity.set_user(user)
+    try:
+        if isinstance(record.get("trace"), dict):
+            memory_module.save_turn_trace(memory_id, **record["trace"])
+        if isinstance(record.get("memory"), dict):
+            try:
+                memory_module.update_memory(memory_id, **record["memory"])
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Failed to persist agent chat turn for %s: %s", memory_id, exc)
+                return f"persistent_memory_update_failed: {exc}"
+    finally:
+        identity.reset_user(token)
+    return None
+
+
+def _parse_record(raw: bytes) -> Optional[Dict[str, Any]]:
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        if line.startswith("data:"):
+            try:
+                value = json.loads(line[5:].strip())
+            except ValueError:
+                return None
+            return value if isinstance(value, dict) else None
+    return None
+
+
+def _held_tail(buf: bytes) -> int:
+    """How many bytes at the end of ``buf`` could begin the record's marker. Only those are held
+    back; a finished event ends in a blank line, which never begins it, so no event waits."""
+    for n in range(min(len(buf), len(_RECORD_MARK) - 1), 0, -1):
+        if _RECORD_MARK.startswith(buf[-n:]):
+            return n
+    return 0
+
+
 @app.route("/agent/chat/stream", methods=["POST"])
 def chat_stream():
     from agent_runtime import identity
@@ -163,6 +281,15 @@ def chat_stream():
             return _sse_error(refusal)
     # (A missing query is the agent's to answer, so its message stays exactly its own.)
     body = decide_turn(data, user)
+    if storage_enabled() and str(query or "").strip():
+        memory, changes, refusal = load_history(data, user)
+        if refusal:
+            return _sse_error(refusal)
+        if changes:
+            body.pop("use_persistent_memory", None)
+            body.update(changes)
+        if memory is not None:
+            body[MEMORY_KEY] = memory
     headers = {"Content-Type": "application/json",
                "X-Iguide-Gateway-Token": (os.getenv("AGENT_GATEWAY_TOKEN") or "").strip(),
                "X-Iguide-Principal": principal_header(user)}
@@ -182,10 +309,26 @@ def chat_stream():
     def relay() -> Iterator[bytes]:
         seen = b""
         registered = False
+        pending = b""            # bytes held back: at most a partial record marker
+        record_raw = None        # from the record's marker to the end of the stream
         try:
             for chunk in upstream.iter_content(chunk_size=None):
                 if not chunk:
                     continue
+                if record_raw is not None:
+                    record_raw += chunk
+                    continue
+                pending += chunk
+                at = pending.find(_RECORD_MARK)
+                if at >= 0:
+                    out, record_raw = pending[:at], pending[at:]
+                    pending = b""
+                else:
+                    keep = _held_tail(pending)
+                    out, pending = (pending[:-keep], pending[-keep:]) if keep else (pending, b"")
+                if not out:
+                    continue
+                chunk = out
                 yield chunk
                 if not registered:
                     seen += chunk
@@ -196,11 +339,43 @@ def chat_stream():
                             from gateway import turns
 
                             turns.register(turn, user)
+            if pending:
+                yield pending
+            if record_raw is not None:
+                record = _parse_record(record_raw)
+                warning = write_record(record, user) if record else \
+                    "persistent_memory_update_failed: the turn's record was unreadable"
+                if warning:
+                    # The agent sends this as a warning, which its route words as a status.
+                    yield agent_api._sse_event("status", {"status": warning}).encode()
         finally:
             upstream.close()
 
     return Response(stream_with_context(relay()), status=upstream.status_code,
                     headers=out_headers)
+
+
+def _storage_view(view):
+    def handler(**kwargs):
+        if not storage_enabled():
+            return forward(None)
+        return view(**kwargs)
+
+    return handler
+
+
+def _install_storage_routes() -> None:
+    """Every agent route under ``STORAGE_PREFIXES``, answered by the agent's own view function
+    when storage is on and forwarded when it is off. Read from the agent's URL map rather than
+    listed here, because a list beside the routes drifts from them."""
+    agent_api = _agent()
+    for rule in agent_api.app.url_map.iter_rules():
+        if not rule.rule.startswith(STORAGE_PREFIXES):
+            continue
+        methods = sorted((rule.methods or set()) - {"HEAD", "OPTIONS"})
+        app.add_url_rule(rule.rule, endpoint="storage:" + rule.endpoint,
+                         view_func=_storage_view(agent_api.app.view_functions[rule.endpoint]),
+                         methods=methods)
 
 
 @app.route("/health", methods=["GET"])
@@ -256,5 +431,7 @@ def main(argv: Optional[list] = None) -> None:
 
 
 _install_cors()
+_install_storage_routes()
 
-__all__ = ["app", "decide_turn", "principal_header", "main"]
+__all__ = ["app", "decide_turn", "principal_header", "load_history", "write_record",
+           "storage_enabled", "STORAGE_ENV", "main"]
