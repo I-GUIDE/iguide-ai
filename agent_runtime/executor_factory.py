@@ -1992,6 +1992,7 @@ def run_tool_with_memo(name: Any, args: Any, call_id: Optional[str],
 
     from agent_runtime import turn_log
 
+    run = _limited(name, call_id, run)
     log = turn_log.active()
     if log is None:
         # No log to answer a repeat from or to record in, but a call that ran is still shown to
@@ -2043,6 +2044,28 @@ def run_tool_with_memo(name: Any, args: Any, call_id: Optional[str],
         return result
     _show_result_to_plugins(log, peer, name, args, call_id, text, getattr(result, "status", None))
     return result
+
+
+def _limited(name: Any, call_id: Optional[str], run: Callable[[], Any]) -> Callable[[], Any]:
+    """``run`` under the tool's declared time limit and retries (stage 141, ``tool_limits``).
+    Unchanged when the tool declares neither, which no built-in does."""
+    from langchain_core.messages import ToolMessage
+
+    from agent_runtime import plugins, tool_limits
+
+    try:
+        flags = plugins.registry().flags(str(name))
+    except Exception:  # noqa: BLE001 - no registry, no declared limits; the operator's still apply
+        flags = None
+    if tool_limits.limits_for(str(name), flags) == (None, 0, getattr(flags, "idempotent", True)):
+        return run
+
+    def limited() -> Any:
+        return tool_limits.run_limited(
+            str(name), run, flags,
+            on_error=lambda text: ToolMessage(content=text, tool_call_id=call_id, name=str(name),
+                                              status="error"))
+    return limited
 
 
 def _show_result_to_plugins(log: Any, peer: str, name: Any, args: Any, call_id: Optional[str],

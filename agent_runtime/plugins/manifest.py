@@ -46,6 +46,11 @@ class ToolFlags:
     chat_only_blocked: bool = False
     #: Needs a vector file: dropped when every upload is tabular.
     vector_only: bool = False
+    #: Seconds a call may take before the turn goes on without it (stage 141, ``tool_limits``).
+    #: None for no limit beyond the tool's own. ``AGENT_TOOL_TIMEOUTS`` overrides it per tool.
+    timeout_s: Optional[float] = None
+    #: Times a call that RAISED is tried again, for an idempotent tool only (at most 2).
+    retries: int = 0
 
 
 def _always(ctx: Any) -> bool:

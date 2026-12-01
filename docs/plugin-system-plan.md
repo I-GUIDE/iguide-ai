@@ -1401,11 +1401,14 @@ component.
      took about 140 seconds to fail, and rs-embed has answered 200 while wedged. A bounded retry on
      a transient error also recovers tasks: stage 105 lost one of 23 to an Overpass 504.
    - *Risk.* Retrying a call with an effect, and a Python thread that cannot be killed. Harness
-     states the same limit: its timeout is cooperative. Here a timed-out call stops holding the
-     turn but keeps holding one of the server's four threads until it returns, so a limit that
-     frees the thread needs the tool run in another process, which is more than a flag.
+     states the same limit: its timeout is cooperative. Here the call runs on a helper thread, so
+     a timed-out call frees the turn and the server's request thread at once; only the helper
+     keeps running until the tool returns, and the host caps how many may (stage 141). Killing
+     the work itself would need the tool run in another process.
    - *Proposal.* Declared data before a function: `timeout_s` and `retry` on `ToolFlags`, honoured
-     by the host for tools that are `idempotent`. Running calls in parallel belongs here too, as a
+     by the host for tools that are `idempotent`. *Built (stage 141): `timeout_s` and `retries`,
+     and `AGENT_TOOL_TIMEOUTS` / `AGENT_TOOL_RETRIES` for the operator. No built-in declares one;
+     against a service that never answered, a 15 s limit took one turn from 687 s to 134 s.* Running calls in parallel belongs here too, as a
      `concurrency_safe` flag and a measured change of its own.
 
 4. **Rewriting a call or its result.**

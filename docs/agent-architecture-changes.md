@@ -137,6 +137,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 138 | [The map's delivery is a plugin's, and no map plugin means no map](#stage-138) | 2026-12-01 | `agent_runtime/plugins/packages/map/`: its `after_tool` sends the layers a result carries and applies `map_action`, where a block in the trace callback did. A manifest declares its stream events and the server forwards declared events by registry, not by name. `client_profile.has_map()` separates "no map" from the platform's client profile. Live: with the plugin 45 tools and layer events; with `AGENT_PLUGINS_DISABLED=map` 42 tools, no events, no map claim |
 | 139 | [A user's plugin can carry a view, and a CSV editor is made that way](#stage-139) | 2026-12-01 | `view.html` in a plugin, shown in two nested sandboxed frames; three declared capabilities; served only to its author who installed it, and not shareable yet. A create-mode fix to an installed plugin is a new version the user updates to. Case study: a user's CSV editor written in two create-mode turns (106 s, then 101 s to fix its one bug), then used end to end; a probe view reached nothing outside |
 | 140 | [A plugin's text before each step of the single loop](#stage-140) | 2026-12-01 | `step_context(ctx)`: the plan's mount point 1, first half. The text is appended as a marked message, stored and logged, and added only when it changes, so the cached prefix holds. Only the single loop asks. No built-in uses it yet: with none, the model is sent the same requests, held by a test |
+| 141 | [A tool's time limit, declared](#stage-141) | 2026-12-01 | `ToolFlags.timeout_s` and `retries`, and `AGENT_TOOL_TIMEOUTS` / `AGENT_TOOL_RETRIES` for the operator: the plan's mount point 3. A timed-out call frees the turn; its helper thread is capped at two per tool. Against a satellite-embedding service that never answers, one turn took 687 s without a limit and 134 s with 15 s. No built-in declares a limit |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -15867,3 +15868,61 @@ giving its session the turn; the note in the conversation log after a restart; c
 it inside its turn.
 The whole suites, in a clean worktree: 5389 passed in `rag_pipeline/tests/` (5380 before, plus
 these 9) and 170 in `tests/`.
+
+## Stage 141 — A tool's time limit, declared {#stage-141}
+
+**Why.** [plugin-system-plan.md, mount point 3](plugin-system-plan.md#mount-points-what-is-open-what-is-not-and-what-each-would-change),
+second in the proposed order. Nothing on the path every tool call takes
+(`executor_factory.run_tool_with_memo`) limited its time. Each tool carried its own: a code run
+180 s, a satellite-embedding request `RS_EMBED_TIMEOUT_S`, Overpass its mirrors and attempts. A
+service that accepts a connection and never answers held the turn for the whole of that, on every
+call the model made to it, and rs-embed has been seen answering 200 while wedged.
+
+**Change.**
+- **Declared data, not a function.** `ToolFlags.timeout_s` (seconds; None for none beyond the
+  tool's own) and `ToolFlags.retries` (at most 2) on a plugin's manifest. An operator sets or
+  overrides either per tool with `AGENT_TOOL_TIMEOUTS` and `AGENT_TOOL_RETRIES`, `name=value` pairs
+  separated by commas (`agent_runtime/tool_limits.py`).
+- **No built-in declares one.** A limit picked without the tool's measured durations would cut off
+  its legitimate long calls (a 1,140-tile `embed_zones` sweep, a long code run). With nothing set,
+  `_limited` returns the call unchanged, so the path is the one it was.
+- **A limit frees the turn.** The call runs on a daemon helper thread with the caller's context
+  variables copied, so the turn's log, cancellation and caller headers are what they were. When it
+  has not returned in time the turn gets an error result naming the limit, and the server's request
+  thread is the turn's again. This corrects the plan's first wording, which said a timed-out call
+  would keep holding one of the server's four threads: the request thread is freed, and only the
+  helper runs on.
+- **The helper cannot be stopped from Python**, and runs until the tool returns; its result is
+  dropped. So that a service that has stopped answering cannot collect threads, a tool with two
+  (`MAX_ABANDONED`) such calls still running is refused at once, with a reason that says the service
+  is very likely not answering. The count falls as each one returns.
+- **A retry is for a call that raised, on an idempotent tool only.** A call with an effect is never
+  sent twice. A call that answered with an error answered, and a call that timed out is not retried,
+  since it may still be running. The time spent counts against the limit of the next attempt, and a
+  cancelled turn stops retrying.
+- Runs at the top of `run_tool_with_memo`, so both loops and a subagent get it, and a repeat
+  answered from the turn's record never starts a thread.
+
+**Measured** (local mode, single loop, Lumen deepseek-v4-flash; a stand-in satellite-embedding
+service on `RS_EMBED_URL` that accepts each connection and never answers, with
+`RS_EMBED_TIMEOUT_S=120`; one turn each, "Which satellite embedding models can I use?"):
+
+| | turn | model steps | calls to the hanging service | waiting on it |
+|---|---|---|---|---|
+| no limit | 687 s | 7 | 5 (`list_embedding_models` ×4, `list_prediction_heads` ×1), each 120 s | ~600 s |
+| `list_embedding_models=15,embed_region=15` | 134 s | 10 | 2 timed out at 15 s, a third refused at once | ~31 s |
+
+Both answers opened by saying the service had not answered (the harness kept the first 160
+characters of each, so the rest of either answer is not checked here). With the time back, the limited turn spent it on web searches and fetches (its web-fetch budget ran out),
+so the difference is not all saved time: of 134 s, about 100 s was model steps and the web. A
+single turn per arm, so read it as the size of the effect, not its spread. `list_prediction_heads`
+was not limited in the second run and was not called in it.
+
+**Tests** (`rag_pipeline/tests/test_tool_limits.py`, 8): no limit is the call unchanged; the
+operator's setting over the declaration, and a bad value ignored; a hanging call answered with the
+limit's error inside it and the turn going on; the third call refused while two are running, with
+the reason; a raise retried for an idempotent tool and not for one with an
+effect; an error answer and a time-out not retried; context variables seen by the helper; the
+result recorded in the turn's log through `run_tool_with_memo`.
+The whole suites, in a clean worktree: 5397 passed in `rag_pipeline/tests/` (5389 before, plus
+these 8) and 170 in `tests/`.

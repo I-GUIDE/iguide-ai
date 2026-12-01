@@ -435,6 +435,12 @@ events it sends (`Plugin.events`, stage 138). New attach points are for the sing
 - **`after_tool` sees a result and cannot change it.** It runs in `run_tool_with_memo`, the one
   path both loops' calls take, only for a call that ran: not for a refusal, and not for a repeat
   answered from the turn's log. It runs outside a supervisor turn too.
+- **A tool's time limit and retries are declared data** (`ToolFlags.timeout_s`, `retries`,
+  `agent_runtime/tool_limits.py`, stage 141), or set per tool by the operator
+  (`AGENT_TOOL_TIMEOUTS`, `AGENT_TOOL_RETRIES`). No built-in declares one: choose a limit from that
+  tool's measured durations. A timed-out call frees the turn and leaves a helper thread running
+  until the tool returns; a tool with two such threads is refused for the rest of their run. A
+  retry is only for a call that raised, on an idempotent tool.
 - **A test that captures `emit_trace_event` now sees `map_layer`** when its fake tool returns a
   layer: the map plugin sends it through that function, where the trace callback used to send it
   through its own.
