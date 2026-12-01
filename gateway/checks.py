@@ -20,9 +20,9 @@ A judge only appends a marked correction, in the agent's own banner (``agent_run
 so an answer still carries at most one. It never retries: a retry needs the loop, and the gateway
 runs none. A correction the agent already made is not made twice.
 
-The rules themselves are imported from where they live (``_DENIES_MAP_RE``, ``_claims_map_in_text``,
-``CHAT_ONLY_CORRECTION``), so the gateway and the agent cannot disagree about what a claim is. They
-move to a shared module in G3e, by agreement with the Phase 2 session.
+The rules themselves are shared, so the gateway and the agent cannot disagree about what a claim
+is: ``_DENIES_MAP_RE`` and ``_claims_map_in_text`` in ``agent_runtime/answer_checks.py`` (moved
+there from the supervisor in G3e), and ``CHAT_ONLY_CORRECTION`` in ``client_profile``.
 
 **Validation off means the judges are off.** The agent skips its checks when the turn's validation
 is off (the request's ``validation``, else ``AGENT_VALIDATION``), and whether the chat-only
@@ -112,14 +112,14 @@ def notes(answer: str, facts: TurnFacts) -> List[str]:
     text = str(answer or "")
     if not text.strip() or not facts.validation:
         return []
+    from agent_runtime import answer_checks
     from agent_runtime.client_profile import CHAT_ONLY_CORRECTION
-    from agent_runtime.supervisor import graph
 
     out: List[str] = []
     if facts.chat_only:
-        if graph._claims_map_in_text(_body_of(text)):
+        if answer_checks._claims_map_in_text(_body_of(text)):
             out.append(CHAT_ONLY_CORRECTION)
-    elif graph._DENIES_MAP_RE.search(text) and (facts.map_delivered or facts.map_before):
+    elif answer_checks._DENIES_MAP_RE.search(text) and (facts.map_delivered or facts.map_before):
         out.append(MAP_ALREADY_NOTE)
     if facts.code_runs_known and facts.code_runs is not None \
             and _CLAIMS_CODE_RAN_RE.search(_body_of(text)):

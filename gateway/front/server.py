@@ -48,8 +48,10 @@ Sign-in for every route (G3d, ``AGENT_GATEWAY_SIGNIN=1``)
 
 ``GET /health`` is the front's own.
 
-The agent's helpers are imported from where they live (``api.server``), so the front and the agent
-cannot disagree about a caller. G3e moves them into the gateway. Settings: ``AGENT_GATEWAY_AGENT_URL``
+Sign-in and the request rules live in the gateway since G3e (``gateway/signin.py``,
+``gateway/request_contract.py``); the agent imports them back, so the front and the agent cannot
+disagree about a caller. The route functions the front answers for storage are still the agent's,
+taken from its URL map. Settings: ``AGENT_GATEWAY_AGENT_URL``
 (where the agent listens, default ``http://127.0.0.1:5002``) and ``AGENT_GATEWAY_TOKEN`` (shared
 with the agent; it enables the internal route there).
 
@@ -66,7 +68,7 @@ from typing import Any, Dict, Iterator, Optional
 import requests
 from flask import Flask, Response, jsonify, request, stream_with_context
 
-from gateway import checks
+from gateway import checks, request_contract, signin
 
 logger = logging.getLogger("gateway.front")
 
@@ -98,7 +100,7 @@ def _install_cors() -> None:
     routes keep the agent's headers as they come back, so nothing is sent twice."""
     from flask_cors import CORS
 
-    origins = _agent()._cors_origins()
+    origins = request_contract._cors_origins()
     resources = {r"/agent/chat/stream": {"origins": origins}}
     # The storage routes too, for when the front answers them. A forwarded response already
     # carries the agent's headers, and flask_cors leaves a response that has them alone.
@@ -139,10 +141,9 @@ _SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connect
 
 def _sse_error(payload: Dict[str, Any]) -> Response:
     """An SSE response holding one ``error`` event, exactly as the agent answers these."""
-    agent_api = _agent()
 
     def one():
-        yield agent_api._sse_event("error", payload)
+        yield request_contract._sse_event("error", payload)
 
     return Response(stream_with_context(one()), mimetype="text/event-stream", headers=_SSE_HEADERS)
 
@@ -151,10 +152,9 @@ def decide_turn(data: Dict[str, Any], user: Any) -> Dict[str, Any]:
     """The body the agent receives: ``chatOnly``, ``createMode`` and ``mapState`` decided here."""
     from agent_runtime import create_mode, deployment_mode, map_control
 
-    agent_api = _agent()
     out = dict(data)
-    chat_only = bool(agent_api._request_chat_only(data))
-    service_key = bool(agent_api._service_key_presented())
+    chat_only = bool(signin._request_chat_only(data))
+    service_key = bool(signin._service_key_presented())
     wants_create = create_mode.requested(data)
     # gatewayMemory is the front's alone: a client's own copy would put words in the user's past.
     for key in ("chatOnly", "chat_only", "createMode", "create_mode", "mapState", "map_state",
@@ -207,9 +207,8 @@ def load_history(data: Dict[str, Any], user: Any):
     from agent_runtime import identity
     from rag_pipeline import memory_module
 
-    agent_api = _agent()
     try:
-        normalized = agent_api._normalize_agent_chat_request(data)
+        normalized = request_contract._normalize_agent_chat_request(data)
     except Exception:  # noqa: BLE001 - a malformed request is the agent's to answer
         return None, {}, None
     if not normalized.get("use_persistent_memory"):
@@ -217,7 +216,7 @@ def load_history(data: Dict[str, Any], user: Any):
     token = identity.set_user(user)
     try:
         try:
-            agent_api._assert_chat_memory_owner(normalized)
+            request_contract._assert_chat_memory_owner(normalized)
         except memory_module.MemoryAccessDenied:
             return None, {}, _NOT_YOURS
         if not normalized.get("use_persistent_memory"):
@@ -288,14 +287,13 @@ def _held_tail(buf: bytes) -> int:
 def chat_stream():
     from agent_runtime import identity
 
-    agent_api = _agent()
     # The same order as the agent's route: identity first, then the key, then the limit.
     try:
-        user = agent_api._require_user()
+        user = signin._require_user()
     except identity.IdentityError as exc:
-        return agent_api._identity_error_response(exc)
+        return signin._identity_error_response(exc)
     try:
-        agent_api._require_agent_chat_api_key(user)
+        signin._require_agent_chat_api_key(user)
     except PermissionError as exc:
         return jsonify({"error": str(exc)}), 403
     except RuntimeError:
@@ -303,7 +301,7 @@ def chat_stream():
     data = request.get_json(silent=True) or {}
     query = data.get("userQuery") if data.get("userQuery") is not None else data.get("user_input")
     if str(query or "").strip():
-        refusal = agent_api._daily_limit_refusal(user)
+        refusal = request_contract._daily_limit_refusal(user)
         if refusal:
             return _sse_error(refusal)
     # (A missing query is the agent's to answer, so its message stays exactly its own.)
@@ -335,7 +333,7 @@ def chat_stream():
 
     judge = None
     if checks.enabled():
-        judge = checks.StreamJudge(checks.facts_for(body, data), agent_api._sse_event)
+        judge = checks.StreamJudge(checks.facts_for(body, data), request_contract._sse_event)
 
     def relay() -> Iterator[bytes]:
         seen = b""
@@ -388,7 +386,7 @@ def chat_stream():
                     "persistent_memory_update_failed: the turn's record was unreadable"
                 if warning:
                     # The agent sends this as a warning, which its route words as a status.
-                    yield agent_api._sse_event("status", {"status": warning}).encode()
+                    yield request_contract._sse_event("status", {"status": warning}).encode()
         finally:
             upstream.close()
 
@@ -444,7 +442,7 @@ def forward(rest: Optional[str]):
         from api import internal_routes
 
         try:
-            principal = principal_header(_agent()._require_user())
+            principal = principal_header(signin._require_user())
         except identity.IdentityError as exc:
             principal = internal_routes.refusal_header(exc)
         headers["X-Iguide-Gateway-Token"] = (os.getenv("AGENT_GATEWAY_TOKEN") or "").strip()

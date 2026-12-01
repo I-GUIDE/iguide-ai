@@ -1117,9 +1117,9 @@ agent needs no Docker socket (`docker-compose.gateway.yml`).
 `AGENT_GATEWAY_TOKEN` set on both, the front answers `/agent/chat/stream` and forwards every other
 route to the agent unchanged.
 
-- **The front signs callers in with the agent's own functions, imported from `api.server`.** Do not
-  copy them into the gateway: a refusal must stay the agent's, byte for byte, until G3e moves them
-  by agreement.
+- **Sign-in has one copy, and since G3e it lives in the gateway** (`gateway/signin.py`). The front
+  calls it and `api/server.py` imports it back, so a refusal is the same bytes whichever answers.
+  Do not write a second one on either side.
 - **The agent believes `X-Iguide-Principal` only with the gateway's token,** on the internal turn
   route and, since G3d, on any route the front forwards. With a wrong or missing token the request
   is a 404. The header is read in `api/internal_routes.py` only; do not read it anywhere else.
@@ -1143,9 +1143,9 @@ G3c). The relayed answer is checked against the gateway's own records: its chat-
 `map_layer` events it relayed, and the code runs its service started
 (`gateway/code_exec/records.py`). A judge only appends a correction to the agent's one banner.
 
-- **The rules are imported from `supervisor/graph.py` and `client_profile.py`.** Renaming
-  `_DENIES_MAP_RE`, `_claims_map_in_text` or `CHAT_ONLY_CORRECTION` breaks the gateway until G3e
-  moves them to a shared module.
+- **The rules are shared, not copied:** `_DENIES_MAP_RE` and `_claims_map_in_text` in
+  `agent_runtime/answer_checks.py` (moved out of `supervisor/graph.py` in G3e, which imports them
+  back) and `CHAT_ONLY_CORRECTION` in `client_profile.py`.
 - **A new judge needs a record the gateway holds itself.** The agent's word, relayed, is not one.
   That is why there is no embedding-model judge.
 - **The judges follow the turn's validation setting,** like the agent's own checks.
@@ -1166,6 +1166,19 @@ still holds a secret from starting. `docker-compose.gateway-secrets.yml` wires a
   body for that reason; keep that check if the policy changes.
 - **`AGENT_SEARCH_PROXY_INDICES` and a tiered `OPENSEARCH_NODE_<TIER>`:** the tiered name outranks
   `OPENSEARCH_NODE` on the agent, so the secrets override empties it.
+
+**G3e, the code moved** (Stage G3e). Who the caller is (`gateway/signin.py`) and what a chat
+request means (`gateway/request_contract.py`: the normaliser, the persistence switch, the turn's
+ownership check, the daily limit refusal, CORS origins, the SSE writer) moved out of
+`api/server.py`, unchanged. `api/server.py` imports each name back.
+
+- **A new sign-in or request rule goes in those two modules,** not in `api/server.py`.
+- **Patch where it is used.** A test that replaces `server._require_user` still reaches the agent's
+  routes, which read the name from `api.server`. It does not reach a function inside
+  `gateway/signin.py` that calls `_require_user` itself. `require_api_key` and `_require_admin`
+  stayed in `api/server.py` for that reason: they wrap the two.
+- **The route functions did not move.** The front still answers storage and `/agent/whoami` with
+  the agent's own view functions, taken from its URL map.
 
 ## Deployment
 

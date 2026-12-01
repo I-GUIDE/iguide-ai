@@ -27,6 +27,7 @@ from flask import Flask, Response  # noqa: E402
 import api.server as server  # noqa: E402
 from agent_runtime import pushed_memory  # noqa: E402
 from api import internal_routes  # noqa: E402
+from gateway import request_contract  # noqa: E402
 from rag_pipeline import memory_module  # noqa: E402
 
 SECRET = "s" * 64
@@ -243,7 +244,7 @@ def store(monkeypatch):
         if doc is not None and doc.get("owner_id") != USER:
             raise memory_module.MemoryAccessDenied(mid)
 
-    monkeypatch.setattr(server, "_assert_chat_memory_owner", owner_check)
+    monkeypatch.setattr(request_contract, "_assert_chat_memory_owner", owner_check)
     monkeypatch.setattr(memory_module, "get_or_create_memory",
                         lambda mid: docs.setdefault(mid, {"chat_history": []}))
     monkeypatch.setattr(memory_module, "create_memory",

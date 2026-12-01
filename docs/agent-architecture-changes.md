@@ -133,6 +133,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | G3b | [Storage answered at the gateway, and history pushed into the turn](#stage-g3b) | 2026-12-01 | Behind `AGENT_GATEWAY_STORAGE` on the front (off by default). The front answers conversations, traces, files, examples and the admin usage routes with the agent's own view functions, loads each turn's history after the agent's ownership check and sends it with the turn, and writes the turn's record that the agent hands back as the stream's last event. With history pushed, the agent makes no read or write of the conversation store for the turn |
 | G3c | [The gateway's final judges over an answer](#stage-g3c) | 2026-12-01 | Behind `AGENT_GATEWAY_CHECKS` on the front (off by default). The relayed answer is judged against records the gateway holds itself: its chat-only decision, the `map_layer` events it relayed, and the code runs its service started. A claim with no record behind it gets a correction in the agent's one banner, and the stored answer gets the same one. No retry, no edit to `supervisor/graph.py`. The embedding-model judge is not built: the gateway has no record of which model ran |
 | G3d | [The agent's secrets out](#stage-g3d) | 2026-12-01 | The agent can run with no platform signing secret, no OpenSearch credential and no model key. The front signs callers in on every forwarded route (`AGENT_GATEWAY_SIGNIN`) and the agent believes it; a new read-only search proxy (`gateway/search_proxy`) holds the search cluster's credentials and serves only knowledge-base reads; the model keys were already in the model proxy (G1). `AGENT_GATEWAY_NO_SECRETS=1` makes the agent refuse to start while it still holds one. All off by default |
+| G3e | [Sign-in and the request rules moved into the gateway](#stage-g3e) | 2026-12-01 | Twenty-two functions and three constants moved out of `api/server.py` unchanged, into `gateway/signin.py` and `gateway/request_contract.py`, and the map-claim rules moved out of `supervisor/graph.py` into `agent_runtime/answer_checks.py`. Each file imports its names back, so a deployment without the gateway is unchanged. `api/server.py` went from 3,995 to 3,545 lines. The route functions did not move |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -14921,4 +14922,59 @@ the process default.
   needs the remaining direct services proxied first.
 - `skill_sources.py` still fetches GitHub from the agent. The proxy for it, agreed with the Phase 2
   session, belongs with that network step.
+
+
+## Stage G3e — Sign-in and the request rules moved into the gateway {#stage-g3e}
+
+The last slice of G3, done while the Phase 2 session held `api/server.py` still (confirmed by the
+maintainer, 2026-12-01). It changes where code lives, not what it does, and has no flag.
+
+**Why.** From G3a on, the gateway's front decided who a caller was by importing private functions
+out of the agent's HTTP module (`api.server._require_user` and nine others). That kept one copy,
+which was the point, but it had the dependency backwards: the trusted layer reached into the
+module that serves the agent. The same was true of the judges in G3c, which imported the
+map-claim rules from the supervisor's 6,000-line module. This stage puts each rule where the
+gateway owns it and has the agent import it.
+
+**Change.** A script moved each function with the comment block above it, so the text is
+unchanged.
+- **`gateway/signin.py`** (10 names): the API-key gate (`_get_agent_chat_api_key`,
+  `_extract_presented_api_key`, `_require_agent_chat_api_key`, `_service_key_presented`), token
+  sign-in (`_token_strict`, `_extract_user_token`, `_require_user`), the refusal's wording
+  (`_identity_reason`, `_identity_error_response`) and the chat-only decision
+  (`_request_chat_only`).
+- **`gateway/request_contract.py`** (15 names): `_normalize_agent_chat_request` and what it reads
+  (`_coalesce`, `_demo_mode`, `_demo_model`, `_client_may_choose_the_model`, the two demo
+  defaults), the persistence switch, `_assert_chat_memory_owner`, `_daily_limit_refusal`,
+  `_parse_mcp_modules`, `_parse_enabled_search_methods`, `_cors_origins` and `_sse_event`.
+- **`agent_runtime/answer_checks.py`**: `_MAP_CLAIM_MARKERS`, the affordance patterns,
+  `_claims_map_in_text` and `_DENIES_MAP_RE`, out of `supervisor/graph.py`. This is the one edit to
+  that file in the whole of G3, agreed with the Phase 2 session at the start.
+- `api/server.py` and `supervisor/graph.py` import every name back, so their own code, and every
+  test that reads `server._require_user`, is unchanged. The front and `gateway/checks.py` now
+  import from the new modules and no longer reach into `api.server` for any of these.
+
+**Two functions stayed, because of how tests replace things.** `require_api_key` and
+`_require_admin` call `_require_user` and the key gate. Tests replace `server._require_user` to
+sign a user in (`test_admin_usage_limits.py`, `test_lumen_failover_and_daily_limit.py`). A
+replacement on `api.server` reaches code that reads the name from `api.server`, and would not
+reach a wrapper living in `gateway/signin.py`. Moving the two wrappers would have made those tests
+pass a real sign-in they meant to replace.
+
+**Not moved: the route functions.** The draft for G3 listed the storage routes, `/agent/whoami`
+and the stream's event-shaping helpers as moving too. They stay in `api/server.py`. The front
+already answers the storage routes with those functions, taken from the agent's URL map (G3b), so
+moving their text would change nothing a deployment can observe, and it is about 1,400 lines that
+Phase 2 is still adding to. It is worth doing when the agent stops serving those routes at all,
+which needs its network cut first (Stage G3d, "Not done").
+
+**Measured** (2026-12-01, this container).
+- `api/server.py`: 3,995 lines before, 3,545 after. `supervisor/graph.py`: 76 lines out, 6 in.
+- After the move, an agent alone in local mode answered a real turn (Lumen deepseek-v4-flash).
+- Six sign-in and key cases returned the same status and body from an agent in token mode and from
+  the front before it: no cookie (403), an expired token (401), a role that is not permitted (403),
+  a valid token (200), a wrong service key (403) and the right one (the agent's own "Missing
+  userQuery" event).
+- 3 new tests (`test_gateway_move.py`): the agent's names are the gateway's objects, neither side
+  defines a second copy, and the front no longer reaches into `api.server` for them.
 
