@@ -347,6 +347,7 @@ except Exception:
 else:
     for _c in _CALLS:
         _row = {"name": _c.get("name")}
+        _called = None
         try:
             if _c.get("hook"):
                 _r = getattr(_mod, _c["function"])(dict(_c.get("input") or {}))
@@ -356,16 +357,25 @@ else:
                     _res = {"observation": str(_r) if _r else None}
             else:
                 _files = {k: (os.path.join(_ROOT, v) if _c.get("packaged") else v) for k, v in (_c.get("files") or {}).items()}
-                _res = _mod.run(dict(_c.get("args") or {}), _files)
+                # A file parameter's local path reaches the tool in args as well as in files, so a
+                # tool that reads args[param] works too (stage 129: one that did never saw its file).
+                _args = dict(_c.get("args") or {})
+                _args.update({k: v for k, v in _files.items() if v})
+                _called = {"args": sorted(_args), "files": _files}
+                _res = _mod.run(_args, _files)
             json.dumps(_res, default=str)
             _row["result"] = _res
             _fails = [k for k, v in (_c.get("expect") or {}).items() if not _check(_get(_res, k), v)]
             _row["ok"] = not _fails
             if _fails:
                 _row["failed"] = {k: {"expected": _c["expect"][k], "got": _get(_res, k)} for k in _fails}
+                if _called:
+                    _row["called_with"] = _called
         except Exception:
             _row["ok"] = False
             _row["error"] = traceback.format_exc()[-1500:]
+            if _called:
+                _row["called_with"] = _called
         _out.append(_row)
 shutil.rmtree(_ROOT, ignore_errors=True)
 print(%(mark)r + json.dumps(_out, default=str))

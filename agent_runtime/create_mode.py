@@ -68,7 +68,8 @@ PACKAGE_SPEC = (
     "{\"name\": \"snake_case_tool_name\", \"description\": \"what it computes and when to use "
     "it\", \"parameters\": {\"param\": {\"type\": \"string|number|integer|boolean|file\", "
     "\"description\": \"…\", \"default\": optional}}}}. A file parameter is a conversation file id; "
-    "the tool receives its local path. tool.py defines run(args: dict, files: dict) -> dict, returns "
+    "the tool receives its local path, the same in args[param] and files[param]. tool.py defines "
+    "run(args: dict, files: dict) -> dict, returns "
     "JSON-serialisable values, and writes any output files under out/ (a GeoJSON there reaches the "
     "map). It runs in the sandbox with no network. tests.json = [{\"name\": \"…\", \"args\": {…}, "
     "\"files\": {\"param\": \"tests/x.geojson\"}, \"expect\": {\"key\": value, \"other.key\": "
@@ -150,6 +151,8 @@ def _summary(report: Mapping[str, Any]) -> Dict[str, Any]:
             row["failed"] = r["failed"]
         if r.get("error"):
             row["error"] = str(r["error"])[-1200:]
+        if r.get("called_with"):
+            row["called_with"] = r["called_with"]   # what the tool was handed (stage 129)
         if "result" in r:
             row["result"] = r["result"]
         rows.append(row)

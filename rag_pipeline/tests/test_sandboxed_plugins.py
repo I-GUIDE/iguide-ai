@@ -193,3 +193,41 @@ def test_the_gate_opens_only_for_a_caller_with_a_plugin_and_the_tool_runs(local,
     finally:
         identity.reset_user(token)
     assert "count_words_tool" not in [t.name for t in reg.resolve_tools(ctx())], "Alice's tool is hers"
+
+
+# --- stage 129: a file parameter reaches the tool in args too -------------------------------
+
+ARGS_READER = b'''
+def run(args, files):
+    path = args.get("doc")
+    if not path:
+        return {"count": None}
+    return {"count": len(open(path).read().split()), "same": path == files.get("doc")}
+'''
+
+
+def test_a_file_parameter_reaches_the_tool_in_args_as_well_as_files(local, tmp_path):
+    """Live, 2026-12-01: a drafted tool gated its file on args["file"], the host passed the path
+    only in files, and five test runs failed with 'expected 3, got missing' and nothing else."""
+    r = sp.run_tests(package(**{"tool.py": ARGS_READER, "tests.json": json.dumps(
+        [{"args": {}, "files": {"doc": "tests/doc.txt"}, "expect": {"count": 2, "same": True}}]).encode()}))
+    assert r["ok"], r
+    # The turn path hands the harness a staged path (not packaged): the same rule holds there.
+    staged = tmp_path / "staged.txt"
+    staged.write_text("a b c")
+    out = local.execute(sp._harness(package(**{"tool.py": ARGS_READER}), "tool.py",
+                                    [{"name": "t", "args": {}, "files": {"doc": str(staged)}}]))
+    assert sp._parse(out.stdout)[0]["result"] == {"count": 3, "same": True}
+
+
+def test_a_failing_case_says_what_the_tool_was_called_with(local):
+    r = sp.run_tests(package(**{"tests.json": json.dumps(
+        [{"name": "w", "args": {"text": "a b"}, "files": {"doc": "tests/doc.txt"},
+          "expect": {"count": 3}}]).encode()}))
+    row = r["results"][0]
+    assert not r["ok"] and row["called_with"]["args"] == ["doc", "text"]
+    assert row["called_with"]["files"]["doc"].endswith("tests/doc.txt")
+    crash = sp.run_tests(package(**{"tool.py": b"def run(a, f):\n    raise ValueError('nope')\n"}))
+    assert crash["results"][0]["called_with"] == {"args": ["text"], "files": {}}
+    passing = sp.run_tests(package())
+    assert "called_with" not in passing["results"][0]

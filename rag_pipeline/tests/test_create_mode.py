@@ -240,3 +240,14 @@ def test_the_new_tools_bind_with_the_others(on):
         plugins.TurnContext(peer="analyze", thread_id="t", code_exec=True))]
     assert {"plugin_gallery_search", "plugin_draft_from_conversation"} <= set(names)
     assert "plugin_gallery_search" in single_loop.persona() and "plugin_draft_from_conversation" in single_loop.persona()
+
+
+def test_the_draft_test_summary_keeps_what_a_failing_case_was_called_with():
+    """Stage 129: without it the model saw 'expected 3, got missing' and could not tell that its
+    tool never looked where the host put the file."""
+    called = {"args": ["file", "title"], "files": {"file": "/work/_iguide_plugin/tests/x.geojson"}}
+    out = create_mode._summary({"ok": False, "results": [
+        {"name": "c", "ok": False, "failed": {"n": {"expected": 3, "got": ["__missing__"]}},
+         "called_with": called}]})
+    assert out["cases"][0]["called_with"] == called
+    assert "args[param] and files[param]" in create_mode.PACKAGE_SPEC
