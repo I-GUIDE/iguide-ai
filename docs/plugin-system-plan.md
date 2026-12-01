@@ -1234,9 +1234,17 @@ documents), not from memory.
 | Repeat and stall protection | Not in the core. A plugin (`repeat-tool-reminder`) adds an advisory note at set repeat counts and never blocks a call | The repeat memo answers an identical call from the record, and the progress rule ends a run (`turn_log`). Neither depends on the model reading a note |
 | Users | One trusted user | Many: identity, ownership and the sandbox are built in |
 
-**The map is in the core on both sides.** `supervisor/graph.py` (6,518 lines) refers to map
-behaviour in 63 places and `api/server.py` in 21. `App.tsx` (1,335 lines) owns the map, the layers,
-the chat wiring and the tabs. Of 33 built-in plugins, two declare a panel.
+**The map was in the core on both sides, and mostly is not now.** When this section was written,
+`supervisor/graph.py` referred to map behaviour in 63 places and `api/server.py` in 21, and
+`App.tsx` (1,335 lines) owned the map, the layers, the chat wiring and the tabs. Since then:
+- the page is a shell, and the map, the Tools and Workflows tabs, create mode, rs-embed's panel and
+  users' views are frontend plugins (stages 134, 136, 139; `App.tsx` is 800 lines);
+- delivering a layer and the `map_layer` and `map_action` events are the `map` backend plugin's,
+  and the server forwards declared events without naming them (stage 138);
+- what remains in the core is the map-claim checks, the no-map note's wording and the `mapState`
+  request field. Most of it is in the peers' code, which is frozen.
+
+Of 34 built-in plugins, two declare a panel.
 
 **The two loops measure the same.** Stage 100: six examples × 3 trials, Harness's loop 18/18 in
 1,366 s and the own loop 18/18 in 1,187 s, "the loop engine is within noise, the single loop is the
@@ -1272,8 +1280,11 @@ progress rule, identity and ownership, and the sandbox.
 "Everything is a plugin" is a statement about attach points, not about trust.
 - **Plugins this repository reviews** (built-in ones, and what admin mode proposes) may use every
   attach point, on the server and in the page.
-- **Plugins a user makes** stay in the sandbox, and their interface is data the page draws
-  ([declared panels](#level-1-declared-panels)), while one agent process serves every user.
+- **Plugins a user makes** stay in the sandbox while one agent process serves every user. Their
+  interface is data the page draws ([declared panels](#level-1-declared-panels)), or, since stage
+  139, a view: a page of their own in a sandboxed frame that reaches the app only for the
+  capabilities it declares ([level 3](#level-3-custom-views)). A view is its author's only until
+  shared plugins are reviewed.
 - **With an agent per user,** a user's own plugins may use the attach points in their own agent. A
   plugin someone else shared can then read the installer's files, spend their quota and reach the
   hosts their level allows, so a shared in-loop plugin needs declared permissions and a review
@@ -1285,6 +1296,15 @@ progress rule, identity and ownership, and the sandbox.
 Notes of 2026-12-01, from reading both sides at source: this repository at stage 138 (`f265338f`)
 and DeepSeek Harness at v0.2.3-alpha.3 (`docs/architecture.md`, `docs/tool-execution-pipeline.md`,
 `docs/event-producer-consumer.md` and the packages they name).
+
+**This section is about the agent's loop.** The page has attach points of its own, the shell's
+slots (`map-ui-prototype/src/shell/plugin.ts`, `SHELL_SLOTS`) and those plugins declare (the tools
+plugin's `panel.widgets` and `tools.item.actions`), and a user's plugin reaches the page only as a
+declared panel or a view ([level 3](#level-3-custom-views)).
+
+**Single loop only.** The supervisor-over-peers path is frozen (maintainer, 2026-12-01): whatever
+is opened below is built for the single loop, and the peers need not honour it. The peers already
+skip `turn_end_check`; under the freeze that is the rule, not a gap.
 
 **What a plugin mounts today** (`agent_runtime/plugins/manifest.py`, `host.py`):
 
@@ -1346,7 +1366,8 @@ component.
    - *Today.* `OwnPeerSession._request_messages` repairs the history, sends a tool result over
      16,000 characters as head and tail (`_inline`), and either trims to a derived budget every
      step or, under `AGENT_CODE_LOOP_CONTEXT=stable`, compacts once. The task's brief rides in the
-     system message. All of it changes the request and never the record.
+     system message under the default trim, and in a reminder message stored in the history under
+     the stable context. All of it changes the request and never the record.
    - *What it changes.* This is the largest lever on both cost and accuracy. Stage 103 measured
      the first call of each later turn 97 to 99% cached against 0 to 3%, and uncached prompt tokens
      down 72 to 75%. The prior-actions ledger turned a follow-up that spent 49 searches into an
@@ -1378,7 +1399,9 @@ component.
      took about 140 seconds to fail, and rs-embed has answered 200 while wedged. A bounded retry on
      a transient error also recovers tasks: stage 105 lost one of 23 to an Overpass 504.
    - *Risk.* Retrying a call with an effect, and a Python thread that cannot be killed. Harness
-     states the same limit: its timeout is cooperative.
+     states the same limit: its timeout is cooperative. Here a timed-out call stops holding the
+     turn but keeps holding one of the server's four threads until it returns, so a limit that
+     frees the thread needs the tool run in another process, which is more than a flag.
    - *Proposal.* Declared data before a function: `timeout_s` and `retry` on `ToolFlags`, honoured
      by the host for tools that are `idempotent`. Running calls in parallel belongs here too, as a
      `concurrency_safe` flag and a measured change of its own.
@@ -1418,7 +1441,8 @@ component.
      to run as, and hold server threads.
    - *Proposal.* Not in this round. It belongs with an agent per user and the gateway's credit
      limit. The first form would be a finished job's note joining the next turn the user starts,
-     with no wake.
+     with no wake. The conversation log (stage 135) already carries that: a job appends an event,
+     and the next turn reads it.
 
 **Three rules for whatever is opened.**
 - **The weakest mechanism that works.** Harness orders its points this way: remove-only
@@ -1436,6 +1460,10 @@ itself.
 **Order proposed:** `step_context` (point 1, first half), then the time-limit and retry flags
 (point 3), then `on_request_error` (point 2), then `restrict` (point 5) and the appended note
 (point 4). Point 6 waits for Phase 4.
+
+**Not a loop attach point, but next beside them: the host checks a user's view before its user
+does.** The CSV case study's one bug ([case study](case-studies/csv-view-editor.md)) would have
+been caught by opening the page headless with a fake bridge and reporting its console errors.
 
 ### Steps
 
