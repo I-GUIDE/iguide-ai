@@ -16691,6 +16691,17 @@ nothing about which deployment they described or why.
 
 and its `/agent/plugins` listed the three as "left out by the text-only profile".
 
+**Corrected the same day: the profiles were not in the image.** Found by the prototype server's
+session, building the agent's image from this stage and running `AGENT_PROFILE=text-only` in a
+throwaway container: `PluginError: profile /app/deploy/profiles/text-only.json: no such file`.
+`rag_pipeline/Dockerfile` copies a list of directories and `deploy/` was not on it, and
+`.dockerignore` leaves every `*.json` out of the build context, so a `COPY` alone would have copied
+nothing. The suite passed because it reads the checkout. The Dockerfile now copies
+`deploy/profiles/` (only the profiles: the watchdog in `deploy/` runs on the host), `.dockerignore`
+lets `deploy/profiles/*.json` back in, and `test_profiles.py` reads both files and fails if either
+is undone (checked by removing each). The gateway front and the model proxy build from the same
+Dockerfile. Unset, `AGENT_PROFILE` reads nothing, so the deployed server was unaffected.
+
 **Tests** (`rag_pipeline/tests/test_profiles.py`, 20): no profile loads everything; by path and by
 name; enabled as the complete list; extends merging, with the nearest enabled and every disabled;
 a later enabled starting again; the environment on top, and the plugin list naming who left each

@@ -104,6 +104,13 @@ COPY extractors/ ./extractors/
 # test_image_skill_roots.py fails if either line is dropped or sends a root elsewhere.
 COPY skills/ ./skills/
 COPY .agents/ ./.agents/
+# The deployment profiles AGENT_PROFILE names (stage 153), read at boot from /app/deploy/profiles
+# (agent_runtime/plugins/profile.py DIRECTORY). Only the profiles: deploy/ also holds the watchdog,
+# which runs on the host. Missing, every AGENT_PROFILE stopped the boot with "no such file", while
+# the suite, run from a checkout, passed (found by building the image on the prototype server).
+# .dockerignore excludes *.json and lets these back in. rag_pipeline/tests/test_profiles.py fails
+# if either line goes.
+COPY deploy/profiles/ ./deploy/profiles/
 # The two scripts a deployer runs INSIDE this container when turning the extraction bundle on
 # (docker-compose.extraction.yml). The build writes where AGENT_METHOD_LIBRARY_DIR points, and the
 # smoke test drives the real executor, so it sees the sandbox's library mount exactly as a turn

@@ -152,3 +152,29 @@ def test_the_text_only_profile_has_no_map(monkeypatch):
     reg = _use(monkeypatch, "text-only")
     assert not {"map", "map_control", "map_delivery"} & {p.id for p in reg.plugins()}
     assert client_profile.has_map() is False
+
+
+def test_the_agents_image_carries_the_profiles():
+    """The suite reads deploy/profiles from the checkout; a container reads it from the image. The
+    first image built with stage 153 had no profiles, and any AGENT_PROFILE stopped its boot. Both
+    halves: the Dockerfile copies the directory to where profile.DIRECTORY points inside /app, and
+    .dockerignore, which excludes *.json, lets the profiles into the build context."""
+    import fnmatch
+
+    root = prof.ROOT
+    rel = prof.DIRECTORY.relative_to(root).as_posix()            # deploy/profiles
+    dockerfile = (root / "rag_pipeline" / "Dockerfile").read_text(encoding="utf-8")
+    assert "WORKDIR /app" in dockerfile
+    assert f"COPY {rel}/ ./{rel}/" in dockerfile
+    ignore = [ln.strip() for ln in (root / ".dockerignore").read_text(encoding="utf-8").splitlines()
+              if ln.strip() and not ln.strip().startswith("#")]
+    for shipped in sorted(prof.DIRECTORY.glob("*.json")):
+        path = shipped.relative_to(root).as_posix()
+        excluded = False
+        for pattern in ignore:          # last match wins, as Docker reads it
+            negate = pattern.startswith("!")
+            pat = pattern[1:] if negate else pattern
+            pat = pat.lstrip("/")
+            if fnmatch.fnmatch(path, pat) or fnmatch.fnmatch(path.rsplit("/", 1)[-1], pat):
+                excluded = not negate
+        assert not excluded, f"{path} is left out of the build context by .dockerignore"

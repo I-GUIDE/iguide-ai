@@ -101,6 +101,9 @@ run_integration_check.py
 *.json
 !package.json
 !package-lock.json
+# A deployment's plugin profiles (stage 153) are read by the agent at boot: without them in the
+# context, every AGENT_PROFILE stopped the boot in a container ("no such file").
+!deploy/profiles/*.json
 
 # Coverage reports
 .coverage
