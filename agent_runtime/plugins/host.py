@@ -311,6 +311,48 @@ class PluginRegistry:
             return got, plugin.id
         return None
 
+    def restrict(self, tools: Sequence[Any], ctx: TurnContext,
+                 *, exclude: Sequence[str] = ()) -> List[Any]:
+        """``tools`` without those the loaded plugins leave out this turn (stage 143).
+
+        Remove-only, and asked once a turn. Each plugin is shown the names still in the list, in
+        binding order, under ``prompt_sections``'s conditions; a name it returns that is not in
+        the list is ignored. What went, by which plugin, is recorded in
+        ``ctx.handles["restricted"]`` (name -> plugin id) and logged. A plugin that raises
+        removes nothing."""
+        from agent_runtime.plugin_prefs import off_for_turn
+
+        kept = list(tools)
+        removed: Dict[str, str] = dict(ctx.handles.get("restricted") or {})
+        impls = self._impls("restrict", ctx.peer)
+        if not impls:
+            return kept
+        user_off = off_for_turn()
+        for plugin, impl in impls:
+            if plugin.id in exclude or plugin.id in user_off:
+                continue
+            names = [str(getattr(t, "name", "")) for t in kept]
+            try:
+                if not plugin.when(ctx):
+                    continue
+                got = self._call(impl, ctx=ctx, names=list(names))
+            except Exception:  # noqa: BLE001 - a plugin that cannot decide removes nothing
+                logger.exception("plugin %s: restrict raised; it removes nothing this turn",
+                                 plugin.id)
+                continue
+            if isinstance(got, str):
+                got = [got]
+            drop = {str(n) for n in (got or [])} & set(names)
+            if not drop:
+                continue
+            for name in sorted(drop):
+                removed[name] = plugin.id
+            kept = [t for t in kept if str(getattr(t, "name", "")) not in drop]
+            logger.info("plugin %s left out %d tool(s) this turn: %s", plugin.id, len(drop),
+                        ", ".join(sorted(drop)))
+        ctx.handles["restricted"] = removed
+        return kept
+
     def has_after_tool(self) -> bool:
         return bool(self._pm.hook.after_tool.get_hookimpls())
 

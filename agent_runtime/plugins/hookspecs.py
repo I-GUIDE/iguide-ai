@@ -56,6 +56,15 @@ class HookSpecs:
         with a word and changes nothing itself. A raising implementation counts as ``None``."""
 
     @hookspec
+    def restrict(self, ctx, names):
+        """Names of tools to leave out of this turn, out of ``names``, the tools the turn
+        resolved: an iterable of names, or ``None``. Asked once a turn, after the tools are
+        resolved and before the prompt is built, in the single loop, while the plugin's gate is
+        open. Remove-only: a name not in ``names`` is ignored, and nothing can be added. What was
+        left out, and by which plugin, is in ``ctx.handles["restricted"]`` for the prompt
+        sections that follow. A raising implementation removes nothing."""
+
+    @hookspec
     def after_tool(self, call, result, ctx):
         """Called once after a tool call ran and returned: ``call`` is ``{"name", "args", "id"}``
         and ``result`` is ``{"content", "status"}`` as the model will read it. For what a plugin

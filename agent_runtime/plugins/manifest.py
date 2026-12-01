@@ -24,7 +24,7 @@ _EVENT_RE = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
 
 #: The hooks a manifest may supply, by the name of its field and of the specification.
 HOOKS = ("tools", "before_tool", "turn_end_check", "prompt_sections", "after_tool", "step_context",
-         "on_request_error")
+         "on_request_error", "restrict")
 
 
 class PluginError(Exception):
@@ -52,6 +52,10 @@ class ToolFlags:
     timeout_s: Optional[float] = None
     #: Times a call that RAISED is tried again, for an idempotent tool only (at most 2).
     retries: int = 0
+    #: The outside service every call of this tool needs ("rs_embed"), or "" for none. A plugin
+    #: that knows the service's health may leave the tool out of a turn while it is down (stage
+    #: 143, ``unreachable_services``).
+    service: str = ""
 
 
 def _always(ctx: Any) -> bool:
@@ -194,6 +198,9 @@ class Plugin:
     #: ``on_request_error(error, ctx)``: ``retry``, ``compact`` or ``fail`` for a failed model
     #: request of the single loop (stage 142, ``request_errors``).
     on_request_error: Optional[Callable[..., Any]] = None
+    #: ``restrict(ctx, names)``: names of this turn's tools to leave out, once a turn, in the
+    #: single loop (stage 143). It can only remove.
+    restrict: Optional[Callable[..., Any]] = None
     #: Stream events this plugin sends to the client, by name (the map's ``map_layer``). The
     #: server forwards an event a loaded plugin declares, as it is, to every client: a declared
     #: event is something the user sees happen, not a detail of how the turn ran.

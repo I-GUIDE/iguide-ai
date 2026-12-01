@@ -70,6 +70,8 @@ def _kind(plugin: Plugin) -> str:
         return "delivery"
     if getattr(plugin, "on_request_error", None):
         return "recovery"
+    if getattr(plugin, "restrict", None):
+        return "narrowing"
     return "check"
 
 

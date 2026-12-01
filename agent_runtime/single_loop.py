@@ -271,7 +271,11 @@ def make_loop_fn(*, llm: Optional[Any], input_file_ids: Optional[List[str]] = No
             skill_roots=skill_roots, enabled_search_methods=enabled_search_methods,
             unified=True)
         turn.handles["llm"] = llm   # a subagent runs on the turn's own model (stage 120)
-        tools = plugins.registry().resolve_tools(turn, exclude=EXCLUDED_PLUGINS)
+        registry = plugins.registry()
+        tools = registry.resolve_tools(turn, exclude=EXCLUDED_PLUGINS)
+        # Once a turn, before the prompt is built, so a plugin's section can say what went and
+        # why (stage 143). Remove-only; the frozen peers do not ask.
+        tools = registry.restrict(tools, turn, exclude=EXCLUDED_PLUGINS)
         prior = _prior_actions(state)
         # The task as the analyze peer receives it: the request, what earlier turns did (the
         # ledger outlives the context trim), and on a re-grounding pass what was unsupported.

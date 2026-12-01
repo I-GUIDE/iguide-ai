@@ -139,6 +139,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 140 | [A plugin's text before each step of the single loop](#stage-140) | 2026-12-01 | `step_context(ctx)`: the plan's mount point 1, first half. The text is appended as a marked message, stored and logged, and added only when it changes, so the cached prefix holds. Only the single loop asks. No built-in uses it yet: with none, the model is sent the same requests, held by a test |
 | 141 | [A tool's time limit, declared](#stage-141) | 2026-12-01 | `ToolFlags.timeout_s` and `retries`, and `AGENT_TOOL_TIMEOUTS` / `AGENT_TOOL_RETRIES` for the operator: the plan's mount point 3. A timed-out call frees the turn; its helper thread is capped at two per tool. Against a satellite-embedding service that never answers, one turn took 687 s without a limit and 134 s with 15 s. No built-in declares a limit |
 | 142 | [A failed model request, answered by a plugin](#stage-142) | 2026-12-01 | `on_request_error(error, ctx)` answers retry, compact or fail (the plan's mount point 2), capped at two per request, never for a time-out. The first plugin, `context_overflow`, compacts after a provider's "too long". Against gemma's real refusal the turn that failed now answers, correctly under the stable compaction and wrongly under the default sliding trim, which dropped the oldest message |
+| 143 | [A plugin leaves tools out of a turn](#stage-143) | 2026-12-01 | `restrict(ctx, names)`, remove-only, once a turn, in the single loop (the plan's mount point 5). The first plugin, `unreachable_services`, leaves out the tools that declare a service (`ToolFlags.service`) while it does not answer a 3 s probe. Against a hanging satellite-embedding service one turn took 916 s without it and 92 s with it; with the service up, the same 45 tools |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16006,3 +16007,63 @@ other failures not; the plugin on `openai`'s real exception classes with Lumen's
 discovered as a recovery that binds nothing.
 The whole suites, in a clean worktree: 5423 passed in `rag_pipeline/tests/` (5397 before, plus
 these 26) and 170 in `tests/`.
+
+## Stage 143 — A plugin leaves tools out of a turn {#stage-143}
+
+**Why.** [plugin-system-plan.md, mount point 5](plugin-system-plan.md#mount-points-what-is-open-what-is-not-and-what-each-would-change),
+fourth in the proposed order. A turn's tools were decided by `when` gates and the user's switches
+alone. A tool that cannot work this turn was still offered, and a model offered it calls it: in
+stage 141, against a satellite-embedding service that accepts connections and never answers, one
+turn called it five times at 120 s each.
+
+**Change.**
+- **`restrict(ctx, names)`** (`plugins/hookspecs.py`, `Plugin.restrict`, `PluginRegistry.restrict`).
+  The plugin is shown the names of the tools the turn resolved and returns the ones to leave out.
+  Remove-only: a name not in the list is ignored, and nothing can be added. Plugins are asked in
+  binding order, each seeing what earlier ones left, under `prompt_sections`'s conditions. A raise
+  removes nothing. What went, and which plugin removed it, is in `ctx.handles["restricted"]` and
+  the log.
+- **Once a turn, in the single loop**, after `resolve_tools` and before the system prompt is built,
+  so a plugin's prompt section can say what went. Never per step: the list a turn starts with is
+  the list it keeps, and the provider's prompt cache with it. The frozen peers do not ask.
+- **`ToolFlags.service`**: the outside service every call of a tool needs. Declared for the nine
+  rs-embed tools and `embed_zones`; not for `align_embedding_colors` (it recolours packages in the
+  file store) or `fit_zone_model` (its fit runs in this process), checked by reading which module
+  functions each tool's code reaches.
+- **The first user, `unreachable_services`** (`agent_runtime/plugins/packages/unreachable_services/`).
+  Once a turn it asks each service it can check (rs-embed's `/api/models` today) with a 3 s limit
+  (`AGENT_SERVICE_PROBE_TIMEOUT_S`), keeps an answer five minutes when up and one minute when down,
+  and leaves out the tools that declare a service that did not answer. Its prompt section says
+  which service did not answer and why, so the model can tell the user. A service it has no probe
+  for counts as up: it removes only what it has seen fail.
+- The test suite answers the probe "up" with no request (`conftest._no_live_services`), so the
+  suite stays offline and every other test binds the tools it did.
+
+**Measured** (local mode, single loop, Lumen deepseek-v4-flash, one turn each, "Which satellite
+embedding models can I use?", no tool time limits):
+
+| rs-embed | `unreachable_services` | tools bound | schema tokens | turn | calls to rs-embed | answer |
+|---|---|---|---|---|---|---|
+| accepts, never answers | left out | 45 | 14,830 | 916 s | 9 (`list_embedding_models` ×7, `list_prediction_heads` ×2): 6 waited the full 120 s (the last read from when the turn ended), 3 came back at once, as repeats answered from the turn's record | a list of models gathered from the web and the knowledge base (it opens with TESSERA), presented as what the user can use |
+| accepts, never answers | loaded | 35 | 9,787 | 92 s | 0 (the probe waited 3 s) | says the service is not answering and that its model list is the authoritative answer |
+| answers | loaded | 45 | 14,830 | 31 s | 1 | the service's own list (`gse`, `clay`) |
+
+With the service up the turn binds what it bound before. With it down the turn is ten times
+shorter, sends a third fewer schema tokens on every step, and the answer no longer presents a list
+from elsewhere as the deployment's. The left-out arm's answer differs from stage 141's run of the
+same setup (that one said it could not get the list): one turn per arm, so read the answers as
+examples and the times as the size of the effect.
+
+**Harness comparison**: running when this entry was written; its result is added in the next
+commit.
+
+**Tests** (`rag_pipeline/tests/test_restrict.py`, 8, and
+`rag_pipeline/tests/plugin_packages/unreachable_services/`, 6): no plugin restricting leaves the
+list; only names in the list go and none can be added; a later plugin sees what an earlier left; a
+raise, a closed gate, another loop and a plugin switched off remove nothing; the single loop binds
+the restricted list and builds its prompt after it; with the service up nothing goes and nothing is
+said; with it down the ten tools go, the two that work without it stay, and the section says why;
+the answer kept for its time; a socket that accepts and never answers read as down within the
+probe's limit; the package discovered as a narrowing that binds nothing.
+The whole suites, in a clean worktree: 5437 passed in `rag_pipeline/tests/` (5423 before, plus
+these 14) and 170 in `tests/`.

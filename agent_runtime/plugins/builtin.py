@@ -419,6 +419,14 @@ def _unified_retrieval(ctx):
 
 # Needs a vector file to do anything. add_map_layer and render_map_image are deliberately absent:
 # they work from geometry the peer already holds.
+# The remote-sensing tools whose every call goes to the rs-embed service (stage 143). Not
+# align_embedding_colors, which recolours packages already in the file store, and not
+# fit_zone_model, whose fit runs in this process.
+RS_EMBED_SERVICE_FLAGS = {name: ToolFlags(service="rs_embed") for name in (
+    "list_embedding_models", "embed_region", "segment_region", "embedding_change",
+    "compare_regions", "list_prediction_heads", "list_embedding_packages", "predict_for_region",
+    "predict_from_package")}
+
 GEO_VECTOR_FLAGS = {name: ToolFlags(vector_only=True) for name in
                      ("inspect_vector", "reproject_vector", "vector_spatial_join",
                       "vector_to_geojson")}
@@ -524,7 +532,7 @@ def builtin_plugins() -> List[Plugin]:
         # too particular to say as elements. The manifest declares it, so the UI keeps no list of
         # plugin ids (stage 118).
         Plugin(id="rs_embed", peers=BOTH, order=170, tools=_rs_embed, loud=True,
-               factory="make_rs_embed_tools",
+               factory="make_rs_embed_tools", flags=RS_EMBED_SERVICE_FLAGS,
                summary="remote-sensing foundation-model embeddings for a map region",
                summary_order=110,
                panel={"title": "Satellite embeddings", "slot": "composer",
@@ -554,6 +562,7 @@ def builtin_plugins() -> List[Plugin]:
                ]}),
         Plugin(id="rs_embed_zonal", peers=BOTH, order=190, tools=_rs_embed_zonal,
                factory="make_rs_embed_zonal_tools",
+               flags={"embed_zones": ToolFlags(service="rs_embed")},
                summary="segmenting a region into look-alike zones from those embeddings",
                summary_order=120),
         Plugin(id="code_exec", peers=BOTH, order=200, tools=_code_exec, when=_code_exec_on,

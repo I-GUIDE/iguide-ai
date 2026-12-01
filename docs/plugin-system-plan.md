@@ -1315,6 +1315,7 @@ skip `turn_end_check`; under the freeze that is the rule, not a gap.
 | `before_tool(call, ctx)` | Before every tool call, in either loop | Allow, ask or deny; deny beats ask beats allow | The call is denied |
 | `after_tool(call, result, ctx)` | After a call that ran | See the result; it cannot change what the model reads | No effect |
 | `step_context(ctx)` | Before each model step of the single loop, same gate | Append a marked note to the history, stored and logged, only when it changed (stage 140) | Nothing is added |
+| `restrict(ctx, names)` | Once a turn in the single loop, after `tools` and before the prompt, same gate | Name tools to leave out of the turn; it cannot add one (stage 143) | Nothing is removed |
 | `on_request_error(error, ctx)` | When a model request of the single loop fails, same gate | Answer retry, compact or fail; the host caps it at two per request (stage 142) | Read as no opinion |
 | `turn_end_check(turn, ctx)` | When the model has written its answer | Return an observation, which gives one retry | Read as no observation |
 
@@ -1441,7 +1442,10 @@ component.
      tool-description tuning could not fix a tool that was absent". Changing the list mid-turn also
      breaks the prompt cache.
    - *Proposal.* A remove-only `restrict(ctx, names)` for reviewed plugins, once a turn and never
-     per step, shipped with a harness comparison.
+     per step, shipped with a harness comparison. *Built (stage 143), with its first plugin,
+     `unreachable_services`: the tools that declare a service (`ToolFlags.service`) are left out
+     while it does not answer. Against a hanging satellite-embedding service one turn took 916 s
+     without it and 92 s with it.*
 
 6. **Between turns: waking the agent.**
    - *Today.* A turn starts only from a request. `ask_user` ends the turn on a question. Nothing
