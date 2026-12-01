@@ -153,6 +153,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 154 | [A view's errors reach its user, and the agent on request](#stage-154) | 2026-12-01 | The host's helper in a view's frame reports the view's uncaught errors and rejected promises, with the line in the author's page; the pane shows them as text, with "Ask the agent to fix it". The CSV case study's bug would have shown on first open |
 | 155 | [A layer appearing does not take the pane from a view](#stage-155) | 2026-12-01 | A view that saved a GeoJSON lost the pane: the map drew the upload and opened itself over the view. The map now opens by itself only when the pane is closed or already the map |
 | 156 | [A measurement for knowledge-search turns](#stage-156) | 2026-12-01 | The single loop as default waits on knowledge-search turns, and the harness had none: `gis_harness/kb_turns.py` asks ten questions in either loop and scores each answer against the answer writer's citation contract (grounded, invented, contradicting, on topic), from the turn's own sources |
+| 157 | [An upload's map id is the map plugin's; api/ names no map](#stage-157) | 2026-12-01 | `Plugin.upload_fields` adds to the upload route's record; the map stamps its `layer_id` there, which the route did itself. A test holds that no code under `api/` names a map tool, event or module, the plan's step 4 "done when" for `api/` |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16813,3 +16814,30 @@ contradiction, only off-topic citations, and a stretched or invented answer to t
 question fail; a url from a tool result is not invented and not a source either; OpenGeoData records
 match by url, landing link, DOI and the platform's page; a saved run is scored again; the compare
 table.
+
+## Stage 157 — An upload's map id is the map plugin's; `api/` names no map {#stage-157}
+
+**Why.** [plugin-system-plan.md, step 4](plugin-system-plan.md#steps), done when "no file under
+`agent_runtime/supervisor/` or `api/` names a map tool or a map event". After stage 151 one piece of
+map code was left in `api/server.py`: the upload route stamped every stored file with
+`map_layers.file_layer_id(file_id)`, the id the map UI gives its preview of an upload so that the
+agent's later layer of the same file replaces it (stage 134's no-duplicate rule). A log line also
+named `map_layer` events.
+
+**Change.**
+- **`Plugin.upload_fields(record)`** returns fields to add to the record the upload route returns
+  for each stored file; a field the record has is kept, a plugin that raises adds nothing
+  (`PluginRegistry.add_upload_fields`). The map plugin's adds `layer_id`. Without the map plugin an
+  upload has none, which is right: nothing previews it.
+- `api/server.py` calls the registry and names no map module; the chat-only log line now says
+  "no map for this turn".
+- **The done-when line for `api/` is held by a test** (`test_upload_fields.py`): the code of every
+  file under `api/`, with comments and docstrings dropped, names no map tool, event, request field or
+  module. Run on the previous `api/server.py` it finds `map_layer` and `map_layers`.
+- **`agent_runtime/supervisor/` is not held.** Its map names are the frozen peers' code and the
+  checks the plan keeps closed ("Kept closed: … the checks outside the loop"), so the line can only
+  become true there when the peers retire (step 5). The plan's step 4 says so.
+
+**Tests** (`rag_pipeline/tests/test_upload_fields.py`, 4): the map gives an upload its layer's id; a
+field the record has is kept and a raise adds nothing; without the map no `layer_id`; no code under
+`api/` names the map. The 1,701 tests that touch uploads pass.

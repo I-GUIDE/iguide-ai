@@ -297,6 +297,8 @@ An analysis result reaches the user as an **interactive map layer**, not a file 
   `CHECK_MAP_CLAIM`. The map paragraph of the loop's prompt stays in the core: as the plugin's
   section, appended at the end, it cost 27% more model calls on map turns and was withdrawn. A
   prompt change on map turns is measured before it ships.
+- **No code under `api/` names the map** (stage 157, `test_upload_fields.py`): a plugin adds to an
+  upload's record through `Plugin.upload_fields` (the map's `layer_id`). Comments may explain.
 - **A plugin's request fields are declared** (`Plugin.request_fields`, `read_request`,
   `bind_request`, stage 151). The server binds them for the turn and the gateway front forwards
   what the plugins read; neither names a plugin's field. A field the host reads itself

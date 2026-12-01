@@ -235,6 +235,10 @@ class Plugin:
     #: ``bind_request(fields) -> undo``: bind what ``read_request`` returned for the turn; the
     #: host calls the returned function when the turn ends.
     bind_request: Optional[Callable[..., Any]] = None
+    #: ``upload_fields(record) -> Mapping``: fields this plugin adds to the record the upload route
+    #: returns for each stored file (the map's ``layer_id``, stage 157). A field the record already
+    #: has is not replaced.
+    upload_fields: Optional[Callable[..., Any]] = None
     #: A panel the map UI draws for this plugin (``validate_panel``); None for none.
     panel: Optional[Mapping[str, Any]] = None
     api_version: int = API_VERSION

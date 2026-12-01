@@ -325,6 +325,22 @@ class PluginRegistry:
                     logger.exception("a plugin's request binding could not be undone")
         return release
 
+    def add_upload_fields(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        """The upload route's record of one stored file, with what the loaded plugins add to it
+        (stage 157). A field the record has is kept; a plugin that raises adds nothing."""
+        for plugin_id in sorted(self._plugins):
+            fn = self._plugins[plugin_id].upload_fields
+            if fn is None:
+                continue
+            try:
+                extra = dict(fn(dict(record)) or {})
+            except Exception:  # noqa: BLE001 - an upload must not fail over a plugin's field
+                logger.exception("plugin %s: upload_fields raised; it adds nothing", plugin_id)
+                continue
+            for key, value in extra.items():
+                record.setdefault(key, value)
+        return record
+
     def has_step_context(self) -> bool:
         return bool(self._pm.hook.step_context.get_hookimpls())
 

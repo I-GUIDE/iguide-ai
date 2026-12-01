@@ -68,6 +68,17 @@ def bind_request(fields: Mapping[str, Any]) -> Any:
     return lambda: map_control.reset_state(token)
 
 
+def upload_fields(record: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The id the agent's layer of an uploaded file will carry (one layer per source file,
+    ``map_layers.file_layer_id``). The map UI draws its own preview of an upload under it, so an
+    agent layer of the same upload replaces the preview in place instead of drawing it twice.
+    The upload route stamped it itself until stage 157."""
+    from agent_runtime.map_layers import file_layer_id
+
+    file_id = record.get("file_id")
+    return {"layer_id": file_layer_id(file_id)} if file_id else {}
+
+
 def deliver(call: Mapping[str, Any], result: Mapping[str, Any], ctx: Any) -> None:
     """Send the layers a tool result delivers, and the change a ``map_action`` result asks for.
 
@@ -101,6 +112,7 @@ PLUGIN = Plugin(
     # The map UI sends the layers on screen; the server and the front name no field (stage 151).
     request_fields=frozenset({"mapState", "map_state"}),
     read_request=read_request, bind_request=bind_request,
+    upload_fields=upload_fields,
     about="draws the layers tools produce on the user's map, and applies changes to layers "
           "already there",
     enabled_by="a client with a map (not a chat-only turn)",

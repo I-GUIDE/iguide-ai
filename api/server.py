@@ -1754,18 +1754,11 @@ def upload_agent_files():
         _session_token = set_file_store_session(thread_id)
         try:
             uploaded = [save_uploaded_file(file_storage) for file_storage in files]
-            # The id the agent's layer of this file will carry (one layer per source file,
-            # map_layers.file_layer_id). The map UI draws its own preview of an upload, so it
-            # takes this id for it; an agent layer of the same upload then replaces the preview
-            # in place instead of drawing the same polygons twice.
-            from agent_runtime.map_layers import file_layer_id
-
+            # What the loaded plugins add to each record (the map's id for its preview of the
+            # upload, stage 157).
             for record in uploaded:
-                if isinstance(record, dict) and record.get("file_id"):
-                    try:
-                        record["layer_id"] = file_layer_id(record["file_id"])
-                    except Exception:  # noqa: BLE001 - the preview keeps its own id
-                        pass
+                if isinstance(record, dict):
+                    _plugins.registry().add_upload_fields(record)
         finally:
             reset_file_store_session(_session_token)
             identity.reset_user(_upload_token)
@@ -1783,7 +1776,7 @@ def upload_agent_files():
 
 
 # The largest .geojson the download route reads into memory to make strict. Map layers are far
-# smaller (add_map_layer caps their features); a bigger file is sent as stored, and the map says
+# smaller (the layer tools cap their features); a bigger file is sent as stored, and the map says
 # so if it cannot parse it.
 _STRICT_GEOJSON_MAX_BYTES = 64 * 1024 * 1024
 
@@ -3164,7 +3157,7 @@ def agent_chat_stream():
         logger.info(f"Streaming agent chat: {user_query[:100]}...")
         _stream_chat_only = _request_chat_only(data)
         if _stream_chat_only:
-            logger.info("Chat-only turn: map tools and map_layer events are off")
+            logger.info("Chat-only turn: no map for this turn")
         _stream_validation = requested_validation(data)
         _stream_loop = single_loop.requested(data)
         _stream_create = create_mode.requested(data)

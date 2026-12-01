@@ -1502,7 +1502,11 @@ been caught by opening the page headless with a fake bridge and reporting its co
    map-claim check is the plugin's. The map paragraph of the loop's prompt stays in the core:
    appended as the plugin's section it cost 27% more model calls on map turns, so moving it needs a
    placement that keeps it where it was. Stage 151: request fields are declared, and `mapState` is the map
-   plugin's. Still in the core: the checks
+   plugin's. Stage 157: an upload's map `layer_id` is the map plugin's, and no code under `api/`
+   names a map tool, event or module (held by a test). Done as far as the plan allows: the
+   "done when" line also names `agent_runtime/supervisor/`, which holds the frozen peers and the
+   checks this plan keeps closed ("the checks outside the loop"), so it stays there until the peers
+   retire. Still in the core: the checks
    after the answer is written (`_correct_artifact_claims`), which the frozen peers share.* Map delivery, map control, the map-claim check and the
    "no map here" note move behind the attach points of step 3. "Chat-only" becomes "the map plugin
    is not loaded" and stops being a check in the core.
