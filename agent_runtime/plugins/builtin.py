@@ -284,6 +284,8 @@ def _user_plugins(ctx):
     session = ctx.child_thread("codeexec") if ctx.thread_id else None
     tools = []
     for record, files in user_skills.installed_plugins(identity.current_user()):
+        if not record.get("tool"):
+            continue  # hooks only (stage 123): it guards or checks, and binds no tool
         try:
             tools.append(sandboxed_plugins.make_tool(record, files, session))
         except Exception:  # noqa: BLE001 - one broken plugin must not take the turn's tools down
@@ -354,6 +356,20 @@ def _rules_answer_check(turn):
     from agent_runtime import rules
 
     return rules.answer_observation(turn, rules.rules_for_turn())
+
+
+def _user_hooks_before_tool(call, ctx):
+    from agent_runtime import sandboxed_hooks
+    from agent_runtime.plugins.host import Decision
+
+    found = sandboxed_hooks.before_tool(call, ctx)
+    return Decision(found[0], found[1], f"user_hooks:{found[2]}") if found else None
+
+
+def _user_hooks_answer_check(turn, ctx):
+    from agent_runtime import sandboxed_hooks
+
+    return sandboxed_hooks.answer_check(turn, ctx)
 
 
 def _stand_in_check(turn):
@@ -566,6 +582,13 @@ def builtin_plugins() -> List[Plugin]:
                about="rules written as data: ask before or refuse a tool call whose arguments "
                      "match, or check that the answer mentions something after a tool ran",
                enabled_by="AGENT_RULES_FILE, and each signed-in user's own rules (Plugins tab)"),
+        # Users' hooks (stage 123): guards and answer checks from plugins the signed-in user
+        # installed, run in the sandbox. A guard that fails denies; a check that fails is silent.
+        Plugin(id="user_hooks", peers=BOTH, order=920, before_tool=_user_hooks_before_tool,
+               turn_end_check=_user_hooks_answer_check,
+               about="guards and answer checks the signed-in user installed as plugins; their code "
+                     "runs only in the sandbox",
+               enabled_by="a signed-in user who installed a plugin with hooks"),
         Plugin(id="stand_in_answer", peers=BOTH, order=900, turn_end_check=_stand_in_check,
                about="a check on the finished answer: when it says the request cannot be met "
                      "and still gives a figure for a different question, the model gets one "

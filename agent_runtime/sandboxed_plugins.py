@@ -112,35 +112,44 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
     if not description or len(description) > MAX_DESCRIPTION:
         error(f"description needs 1 to {MAX_DESCRIPTION} characters")
     tool = m.get("tool")
-    if not isinstance(tool, dict):
-        error(f"{MANIFEST} needs a tool object: name, description, parameters")
+    hooks = m.get("hooks")
+    if tool is None and not hooks:
+        error(f"{MANIFEST} needs a tool object (name, description, parameters), hooks, or both")
         return out
-    tname = str(tool.get("name") or "")
-    if not TOOL_NAME_RE.match(tname):
-        error(f"tool name {tname!r} must be 3 to 48 lowercase letters, digits and underscores")
-    elif tname in _builtin_tool_names():
-        error(f"tool name {tname!r} is a tool this agent already has; choose another")
-    tdesc = str(tool.get("description") or "").strip()
-    if not tdesc or len(tdesc) > 1024:
-        error("the tool's description needs 1 to 1024 characters; the model reads it to choose")
-    params = tool.get("parameters") or {}
-    if not isinstance(params, dict) or len(params) > MAX_PARAMS:
-        error(f"parameters must be an object of at most {MAX_PARAMS} entries")
-        params = {}
-    for pname, spec in params.items():
-        if not PARAM_RE.match(str(pname)):
-            error(f"parameter {pname!r} must be a lowercase identifier")
-        elif not isinstance(spec, dict) or spec.get("type") not in PARAM_TYPES:
-            error(f"parameter {pname}: type must be one of {', '.join(PARAM_TYPES)}")
-        elif not str(spec.get("description") or "").strip():
-            warn(f"parameter {pname} has no description; the model has only its name to go by")
+    if tool is not None and not isinstance(tool, dict):
+        error(f"{MANIFEST}: tool must be an object: name, description, parameters")
+        return out
+    tool = tool or {}
+    has_tool = bool(tool)
+    tname, tdesc, params = "", "", {}
+    if has_tool:
+        tname = str(tool.get("name") or "")
+        if not TOOL_NAME_RE.match(tname):
+            error(f"tool name {tname!r} must be 3 to 48 lowercase letters, digits and underscores")
+        elif tname in _builtin_tool_names():
+            error(f"tool name {tname!r} is a tool this agent already has; choose another")
+        tdesc = str(tool.get("description") or "").strip()
+        if not tdesc or len(tdesc) > 1024:
+            error("the tool's description needs 1 to 1024 characters; the model reads it to choose")
+        params = tool.get("parameters") or {}
+        if not isinstance(params, dict) or len(params) > MAX_PARAMS:
+            error(f"parameters must be an object of at most {MAX_PARAMS} entries")
+            params = {}
+        for pname, spec in params.items():
+            if not PARAM_RE.match(str(pname)):
+                error(f"parameter {pname!r} must be a lowercase identifier")
+            elif not isinstance(spec, dict) or spec.get("type") not in PARAM_TYPES:
+                error(f"parameter {pname}: type must be one of {', '.join(PARAM_TYPES)}")
+            elif not str(spec.get("description") or "").strip():
+                warn(f"parameter {pname} has no description; the model has only its name to go by")
     entry = str(m.get("entry") or "tool.py")
     if not entry.endswith(".py") or entry not in files:
         error(f"the entry file {entry!r} is not in the plugin")
     else:
         src = files[entry].decode("utf-8", "replace")
-        if not re.search(r"^def run\(", src, re.M):
+        if has_tool and not re.search(r"^def run\(", src, re.M):
             error(f"{entry} must define run(args, files)")
+        out["hooks"] = _check_hooks(hooks, src, entry, error) if hooks is not None else {}
     reqs = m.get("requirements") or []
     if not isinstance(reqs, list) or not all(isinstance(r, str) for r in reqs):
         error("requirements must be a list of package names")
@@ -157,18 +166,81 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
     if not isinstance(tests, list) or not 0 < len(tests) <= MAX_TESTS:
         error(f"{TESTS} must list 1 to {MAX_TESTS} cases")
         tests = []
+    declared = out.get("hooks") or {}
     for i, case in enumerate(tests):
         if not isinstance(case, dict) or not isinstance(case.get("args", {}), dict):
             error(f"test {i}: a case is an object with args, files and expect")
+            continue
+        if case.get("hook") is not None:
+            if case["hook"] not in declared:
+                error(f"test {i}: hook {case['hook']!r} is not one the plugin declares")
+            elif not isinstance(case.get(_HOOK_INPUT[case["hook"]], {}), dict):
+                error(f"test {i}: {_HOOK_INPUT[case['hook']]} must be an object")
             continue
         for p, path in (case.get("files") or {}).items():
             if path not in files:
                 error(f"test {i}: file {path!r} for {p} is not in the plugin")
     if tests and not any(isinstance(c, dict) and c.get("expect") for c in tests):
         warn("no test checks a value (expect), so the plugin can be kept but not listed")
-    out["tool"] = {"name": tname, "description": tdesc, "parameters": params}
+    cases = [c for c in tests if isinstance(c, dict)]
+    if has_tool and cases and not any(c.get("hook") is None for c in cases):
+        error("no test calls the tool itself; add a case without a hook")
+    for kind in declared:
+        if cases and not any(c.get("hook") == kind for c in cases):
+            error(f"no test exercises the {kind} hook; add a case with \"hook\": \"{kind}\"")
+    out["tool"] = {"name": tname, "description": tdesc, "parameters": params} if has_tool else None
     out["entry"] = entry
     out["ok"] = not any(i["level"] == "error" for i in issues)
+    return out
+
+
+# --- hooks (stage 123) ----------------------------------------------------------------------
+#
+# A plugin may also take part in the loop through two hook points, run in the sandbox like its tool
+# (plugin-system-plan.md, "Four ways a plugin can take part in the loop", route 2):
+#
+#   "hooks": {"before_tool": {"tools": ["embed_zones"], "function": "before_tool"},
+#             "answer_check": {"function": "answer_check"}}
+#
+# before_tool(call) gets {"name", "args"} for a call to one of the named tools and returns
+# {"decision": "allow" | "ask" | "deny", "reason": "..."} or None. answer_check(turn) gets
+# {"answer", "task", "tool_calls"} and returns an observation for one retry, or None. A test case
+# exercises a hook with "hook": kind and "call" or "turn" as its input.
+
+HOOK_KINDS = ("before_tool", "answer_check")
+_HOOK_INPUT = {"before_tool": "call", "answer_check": "turn"}
+MAX_GUARDED_TOOLS = 10
+_FUNC_RE = re.compile(r"^[a-z_][a-z0-9_]{0,47}$")
+
+
+def _check_hooks(hooks: Any, src: str, entry: str, error: Any) -> Dict[str, Any]:
+    if not isinstance(hooks, dict) or not hooks:
+        error("hooks must be an object naming before_tool, answer_check or both")
+        return {}
+    out: Dict[str, Any] = {}
+    for kind, spec in hooks.items():
+        if kind not in HOOK_KINDS:
+            error(f"hook {kind!r} is not one of {', '.join(HOOK_KINDS)}")
+            continue
+        spec = spec if isinstance(spec, dict) else {}
+        func = str(spec.get("function") or kind)
+        if not _FUNC_RE.match(func):
+            error(f"hook {kind}: function {func!r} is not a Python identifier")
+            continue
+        if not re.search(rf"^def {re.escape(func)}\(", src, re.M):
+            error(f"hook {kind}: {entry} must define {func}(...)")
+        row: Dict[str, Any] = {"function": func}
+        if kind == "before_tool":
+            # Each guarded call costs a sandbox run, so a guard names the tools it guards; there is
+            # no wildcard.
+            tools = spec.get("tools")
+            if (not isinstance(tools, list) or not 0 < len(tools) <= MAX_GUARDED_TOOLS
+                    or not all(isinstance(t, str) and TOOL_NAME_RE.match(t) for t in tools)):
+                error(f"hook before_tool: tools must list 1 to {MAX_GUARDED_TOOLS} tool names it "
+                      "guards (no wildcard: every guarded call costs a sandbox run)")
+                continue
+            row["tools"] = sorted(set(tools))
+        out[kind] = row
     return out
 
 
@@ -218,8 +290,15 @@ else:
     for _c in _CALLS:
         _row = {"name": _c.get("name")}
         try:
-            _files = {k: (os.path.join(_ROOT, v) if _c.get("packaged") else v) for k, v in (_c.get("files") or {}).items()}
-            _res = _mod.run(dict(_c.get("args") or {}), _files)
+            if _c.get("hook"):
+                _r = getattr(_mod, _c["function"])(dict(_c.get("input") or {}))
+                if _c["hook"] == "before_tool":
+                    _res = _r if isinstance(_r, dict) else {"decision": None}
+                else:
+                    _res = {"observation": str(_r) if _r else None}
+            else:
+                _files = {k: (os.path.join(_ROOT, v) if _c.get("packaged") else v) for k, v in (_c.get("files") or {}).items()}
+                _res = _mod.run(dict(_c.get("args") or {}), _files)
             json.dumps(_res, default=str)
             _row["result"] = _res
             _fails = [k for k, v in (_c.get("expect") or {}).items() if not _check(_get(_res, k), v)]
@@ -266,9 +345,16 @@ def run_tests(files: Mapping[str, bytes], *, timeout: int = 180) -> Dict[str, An
         return {"ok": False, "grade": None, "results": [], "error": "the package did not pass its checks",
                 "issues": checked["issues"]}
     tests = _json_file(files, TESTS)
-    calls = [{"name": c.get("name") or f"case {i + 1}", "args": c.get("args") or {},
-              "files": c.get("files") or {}, "expect": c.get("expect") or {}, "packaged": True}
-             for i, c in enumerate(tests)]
+    hooks = checked.get("hooks") or {}
+    calls = []
+    for i, c in enumerate(tests):
+        row = {"name": c.get("name") or f"case {i + 1}", "expect": c.get("expect") or {}}
+        if c.get("hook"):
+            row.update(hook=c["hook"], function=hooks[c["hook"]]["function"],
+                       input=c.get(_HOOK_INPUT[c["hook"]]) or {})
+        else:
+            row.update(args=c.get("args") or {}, files=c.get("files") or {}, packaged=True)
+        calls.append(row)
     result = _executor().execute(_harness(files, checked["entry"], calls), timeout=timeout,
                                  dependencies=checked.get("requirements") or None,
                                  label=f"test_{checked['name']}")
@@ -283,6 +369,30 @@ def run_tests(files: Mapping[str, bytes], *, timeout: int = 180) -> Dict[str, An
     ok = bool(rows) and all(r.get("ok") for r in rows)
     checks_values = any(c["expect"] for c in calls)
     return {"ok": ok, "grade": (2 if checks_values else 3) if ok else None, "results": rows}
+
+
+def run_hook(record: Mapping[str, Any], files: Mapping[str, bytes], kind: str,
+             payload: Mapping[str, Any], *, timeout: int) -> Tuple[bool, Any, str]:
+    """Run one of an installed plugin's hooks in the sandbox (stage 123): ``(ok, value, error)``.
+    ``value`` is the hook's dict for before_tool and its observation (or None) for answer_check.
+    No conversation file and no workspace: the hook sees only the payload it is handed."""
+    m = manifest_of(files)
+    spec = (m.get("hooks") or {}).get(kind) or {}
+    func = str(spec.get("function") or kind)
+    entry = str(m.get("entry") or "tool.py")
+    requirements = [r for r in (m.get("requirements") or []) if isinstance(r, str)]
+    result = _executor().execute(
+        _harness(files, entry, [{"name": kind, "hook": kind, "function": func, "input": dict(payload)}]),
+        timeout=timeout, dependencies=requirements or None,
+        label=f"hook_{record.get('name') or 'plugin'}")
+    rows = _parse(result.stdout)
+    if not rows:
+        return False, None, (result.error or "the hook printed no result") + " " + (result.stderr or "")[-600:]
+    row = rows[0]
+    if "error" in row:
+        return False, None, str(row["error"])[-800:]
+    res = row.get("result") or {}
+    return True, (res if kind == "before_tool" else res.get("observation")), ""
 
 
 # --- the tool, in a turn --------------------------------------------------------------------
@@ -379,5 +489,5 @@ def make_tool(record: Mapping[str, Any], files: Mapping[str, bytes], session: Op
                                         args_schema=schema)
 
 
-__all__ = ["MANIFEST", "PluginPackageError", "TESTS", "check", "is_package", "make_tool",
-           "manifest_of", "run_tests"]
+__all__ = ["HOOK_KINDS", "MANIFEST", "PluginPackageError", "TESTS", "check", "is_package",
+           "make_tool", "manifest_of", "run_hook", "run_tests"]

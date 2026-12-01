@@ -19,6 +19,9 @@ export interface SkillView {
   tool?: string;
   /** What the host found when it ran the plugin's own tests. */
   verification?: PluginVerification;
+  /** Hooks a plugin declares (stage 123): a guard asked before calls to the named tools, and a
+   *  check on the finished answer. Both run only in the sandbox. */
+  hooks?: { before_tool?: { function: string; tools?: string[] }; answer_check?: { function: string } };
   /** Submitted by create mode and not yet installed by its owner. */
   draft?: boolean;
   pluginJson?: string;

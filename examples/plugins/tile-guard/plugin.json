@@ -1,0 +1,9 @@
+{
+  "name": "tile-guard",
+  "description": "Keeps satellite-embedding sweeps within a budget: asks before an uncapped or large embed_zones sweep, refuses one over 2000 tiles, and checks that an answer about embeddings names its date range.",
+  "license": "MIT",
+  "hooks": {
+    "before_tool": {"tools": ["embed_zones"]},
+    "answer_check": {}
+  }
+}

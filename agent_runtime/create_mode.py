@@ -75,7 +75,11 @@ PACKAGE_SPEC = (
     "{\"approx\": 1.23, \"tol\": 0.01}}}]. At least one case needs an expected value you know is "
     "right (a worked example, a hand calculation, or a number the user gave): the host runs the "
     "cases and keeps the plugin only if they pass. Measure distances and areas in a metric (UTM) "
-    "projection, never in degrees.")
+    "projection, never in degrees. Instead of (or beside) a tool, plugin.json may declare \"hooks\": "
+    "{\"before_tool\": {\"tools\": [tool names]}} with before_tool(call) returning {\"decision\": "
+    "\"allow|ask|deny\", \"reason\": …} for calls {\"name\", \"args\"} to those tools, and/or "
+    "{\"answer_check\": {}} with answer_check(turn) returning a note or None for {\"answer\", "
+    "\"task\", \"tool_calls\"}; a test case for a hook has \"hook\" and \"call\" or \"turn\".")
 
 NOTE = (
     "\nCREATE MODE IS ON: the user switched it on to have you write a tool plugin for them. Draft it "

@@ -427,6 +427,12 @@ a draft in the workspace's `plugin_draft/`. The model cannot enter it. Submit st
 not installed, and installing it in the Plugins tab is the approval. A second submit revises the
 same draft until it is installed, and never replaces an installed plugin.
 
+**A user's guards and checks run in the sandbox too** (`agent_runtime/sandboxed_hooks.py`, stage 123).
+A plugin may declare a `before_tool` guard for the tools it names (no wildcard) and an `answer_check`.
+Only the turn's own user's installed hooks run, and each sees only its payload. A guard that times
+out or fails denies; a failing check is silent. Per-turn state is keyed by the turn's log, because
+every tool call builds a fresh `TurnContext`.
+
 **A plugin's panel is declared in its manifest** (`Plugin.panel`, stage 118): a widget the map UI
 ships, named, or elements the UI draws (text, input, choice, a button that stages a prompt). It is
 validated at boot and served in `GET /agent/plugins`. Do not add a plugin id to frontend code to give

@@ -1,0 +1,20 @@
+[
+  {"name": "a capped small sweep runs", "hook": "before_tool",
+   "call": {"name": "embed_zones", "args": {"max_tiles": 50}}, "expect": {"decision": "allow"}},
+  {"name": "an uncapped sweep asks", "hook": "before_tool",
+   "call": {"name": "embed_zones", "args": {"zone_id_field": "GEOID"}},
+   "expect": {"decision": "ask", "reason": {"contains": "no max_tiles"}}},
+  {"name": "a huge sweep is refused", "hook": "before_tool",
+   "call": {"name": "embed_zones", "args": {"max_tiles": 5000}},
+   "expect": {"decision": "deny", "reason": {"contains": "2000"}}},
+  {"name": "named zones run", "hook": "before_tool",
+   "call": {"name": "embed_zones", "args": {"zone_ids": ["17019000100"]}}, "expect": {"decision": "allow"}},
+  {"name": "an answer without dates is sent back", "hook": "answer_check",
+   "turn": {"answer": "Here are the embeddings for the tracts.", "task": "",
+            "tool_calls": [{"name": "embed_zones", "args": {}}]},
+   "expect": {"observation": {"contains": "date range"}}},
+  {"name": "an answer with its year passes", "hook": "answer_check",
+   "turn": {"answer": "Embeddings for 2024, 48 tracts.", "task": "",
+            "tool_calls": [{"name": "embed_zones", "args": {}}]},
+   "expect": {"observation": null}}
+]

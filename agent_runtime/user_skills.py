@@ -534,6 +534,7 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
         out["tool"] = record.get("tool") or ""
         out["verification"] = record.get("verification") or {}
         out["draft"] = bool(record.get("draft"))
+        out["hooks"] = record.get("hooks") or {}
     if full:
         try:
             out["skillMd"] = _skill_md_text(record["id"], latest, record.get("name") or "")
@@ -603,6 +604,7 @@ def _apply(record: Dict[str, Any], checked: Mapping[str, Any], files: Mapping[st
     if record["kind"] == "plugin":
         record["tool"] = (checked.get("tool") or {}).get("name") or ""
         record["entry"] = checked.get("entry") or "tool.py"
+        record["hooks"] = dict(checked.get("hooks") or {})
     record.update(
         name=checked["name"], description=checked["description"], version=version,
         files=[{"path": p, "bytes": len(files[p])} for p in sorted(files)],

@@ -119,6 +119,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 120 | [The loop can hand reading to a subagent](#stage-120) | 2026-11-30 | `spawn_subagent` (off by default): a child loop with its own context, the parent's tools filtered, its guards and log, no recursion, a step cap. Live: works, but the child spent the turn's shared web budget |
 | 121 | [Users' own tools, run only in the sandbox](#stage-121) | 2026-12-01 | Sandboxed tool plugins: `plugin.json`, `tool.py`, `tests.json`; the host runs the tests in the sandbox and grades them; stored, shared and installed like skills; installed tools run in their owner's turns. Live: uploaded, verified, called in a turn |
 | 122 | [Create mode: the agent writes a tool for its user](#stage-122) | 2026-12-01 | Entered only by a user toggle; four draft tools (write, read, test, submit) in the workspace; the host checks and tests; a submitted plugin is a draft until its owner installs it. Live: drafted, graded 2, installed, used in the next turn |
+| 123 | [A user's guards and checks, run in the sandbox](#stage-123) | 2026-12-01 | Route 2: a sandboxed plugin may declare a `before_tool` guard for named tools and an `answer_check`; the host tests them and runs them in the sandbox, only in their owner's turns. A guard that fails denies. 0.26 s a run |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 
@@ -14061,3 +14062,77 @@ default, the single loop, and the real sandbox image.
 **Not done.** Starting from a repository or a paper (the extraction pipeline as a library), from
 this conversation's runs, searching the gallery first, and the peers' path: the peers bind the tools
 but their prompts do not carry the note.
+
+## Stage 123 — A user's guards and checks, run in the sandbox {#stage-123}
+
+**Why.** Route 2 of [plugin-system-plan.md](plugin-system-plan.md#four-ways-a-plugin-can-take-part-in-the-loop):
+code a user wrote takes part in the loop at the hook points, but runs in the sandbox, not in the
+shared agent process. Route 1 (stage 119) covers what a rule written as data can express. A guard
+that has to compute (a budget from two arguments, a check that reads the answer) needs code.
+
+**Change.**
+- **The package** (stage 121's format) may declare `hooks` beside a tool, or instead of one
+  (`sandboxed_plugins.check`):
+  - `before_tool` with `tools`: 1 to 10 names, and no wildcard, because every guarded call costs a
+    sandbox run. `before_tool(call)` gets `{"name", "args"}` and returns
+    `{"decision": "allow" | "ask" | "deny", "reason"}` or None.
+  - `answer_check`: `answer_check(turn)` gets `{"answer", "task", "tool_calls"}` and returns an
+    observation for one retry, or None.
+  - The function names default to the hook's name. The entry file must define them, and `run` only
+    when there is a tool.
+  - Every declared hook needs a test case (`"hook"`, plus `"call"` or `"turn"`), and a tool needs a
+    case of its own. The host runs them in the sandbox and grades them as it grades a tool.
+- **In a turn** (`agent_runtime/sandboxed_hooks.py`, the `user_hooks` plugin at order 920):
+  - Only plugins the turn's own signed-in user installed run. A guard is asked only for the tools it
+    names, so any other call costs nothing.
+  - Each run gets the payload and nothing else: no conversation files, no workspace. It runs through
+    `sandboxed_plugins.run_hook` with `AGENT_USER_HOOK_TIMEOUT` (default 30 s).
+  - **A guard fails closed.** A timeout, a crash, no result, a verdict that is not allow, ask or deny,
+    or code execution switched off denies the call. The reason names the guard and the cause.
+  - **An answer check fails open:** a broken one raises nothing.
+  - An ask goes through stage 108's approval, as a rule's does.
+  - The installed hooks are read once per turn, and each distinct call is asked once per turn. Both
+    are keyed by the turn's event log, because every call builds a fresh `TurnContext`.
+- **A hooks-only plugin binds no tool.** `user_plugins` skips it, the store records `hooks`, and the
+  view shows them.
+- **Create mode can write hooks:** its package spec gains one sentence about them.
+- **The map UI** labels such a plugin "guard" and/or "check", and lists the tools it guards.
+- **`examples/plugins/tile-guard`**, a reference package:
+  - it asks before an `embed_zones` sweep with no `max_tiles`, or more than 300;
+  - it refuses one over 2000, and allows named `zone_ids`;
+  - it sends back an answer about embeddings that names no date range.
+
+**Measured in the real sandbox** (the `iguide-codeexec` image): `tile-guard`'s six cases passed in
+3.1 s (grade 2), the image probe included. A guard run took **0.26 s** (five runs, 0.26–0.27 s). The
+plan had expected "hundreds of milliseconds to seconds" and a warm container per user. At this cost
+that is not needed yet.
+
+**Checked in the browser,** in token mode with a local cookie, Lumen deepseek-v4-flash, the single
+loop and the real sandbox image:
+- Uploading `tile-guard.zip` stored it after the host's tests in 4 s. The row read "tile-guard ·
+  guard · check · passes its tests · installed", with "guards `embed_zones`".
+- **The request:** "Compute satellite embeddings for the census tracts of Champaign County,
+  Illinois with embed_zones, using max_tiles 5000." The agent fetched the 48 tracts, and the guard
+  denied `embed_zones(max_tiles=5000)`.
+- **The model's next move was to drop the cap and call again,** asking for an uncapped sweep, which
+  is larger. The guard answered ask, and the turn ended on an approval card: "u-c5acb9/tile-guard:
+  this sweep has no max_tiles…", with Approve and Decline. There were no page errors.
+- **Fixed after the run:** the card did not tell the user that their 5000-tile request had been
+  refused first, because only the model saw the deny. A denied call is now noted on the turn's
+  log, and an approval card later in the same turn names up to three of them ("Refused earlier in
+  this turn: embed_zones (… over this guard's limit of 2000 …)"). This holds for rules
+  (stage 119) as well as users' guards, since both go through `_refused_before_tool`.
+
+`rag_pipeline/tests/test_sandboxed_hooks.py` (9 tests) covers:
+- the checks: named tools, no wildcard, a defined function, a test per hook, a known hook kind;
+- the host running hook cases, including a failing one;
+- a hooks-only plugin binding no tool;
+- the registry taking deny and ask only for the named tools, at no cost for other tools;
+- another user's guard never running;
+- a failing guard denying, and an invalid verdict denying;
+- one run per distinct call in a turn;
+- the answer check's observation reaching `turn_end_checks`, and a failing check staying silent;
+- an approval card naming a refusal earlier in the turn.
+
+**Not done.** A hook on other points (`tools`, which would let a plugin change the tool list), and a
+warm container per user per turn, which the measured cost does not yet call for.

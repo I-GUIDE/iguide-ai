@@ -943,8 +943,10 @@ it serves one person, who is the only one at risk.
 - **Route 1 is built** ([stage 119](agent-architecture-changes.md#stage-119)): tool rules and answer
   rules from the deployment's file and each user's own list, applied through approvals (stage 108)
   and `turn_end_check`.
-- **Route 2 costs a container start per call,** from hundreds of milliseconds to seconds. A warm
-  hook container per user per turn keeps it down.
+- **Route 2 is built** ([stage 123](agent-architecture-changes.md#stage-123)): a sandboxed plugin's
+  `before_tool` guard (for the tools it names) and `answer_check`, tested by the host, run only in
+  their owner's turns. A guard that fails denies. Each run costs a container start, measured at
+  0.26 s on the sandbox image, so the warm hook container this plan expected is not needed yet.
 - **Route 3 is small** and could be built at any time.
 - **WebAssembly** could confine code inside the process, but Python on it is still heavy and
   immature, so this plan does not count on it.

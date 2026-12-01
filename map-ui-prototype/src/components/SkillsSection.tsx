@@ -75,7 +75,9 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where }: {
     <li className={`plugin-row skill-row${skill.takenDown ? ' is-off' : ''}`}>
       <div className="plugin-head">
         <code className="plugin-id">{skill.name}</code>
-        {skill.kind === 'plugin' && <span className="plugin-state skill-tool" title={`Tool ${skill.tool}; its code runs only in the sandbox`}>tool</span>}
+        {skill.kind === 'plugin' && skill.tool && <span className="plugin-state skill-tool" title={`Tool ${skill.tool}; its code runs only in the sandbox`}>tool</span>}
+        {skill.hooks?.before_tool && <span className="plugin-state skill-tool" title={`Asked before every call to ${skill.hooks.before_tool.tools?.join(', ')}; it can allow, ask you, or refuse. It runs only in the sandbox`}>guard</span>}
+        {skill.hooks?.answer_check && <span className="plugin-state skill-tool" title="Reads each finished answer and can send it back once for a fix. It runs only in the sandbox">check</span>}
         {skill.draft && <span className="plugin-state skill-update" title="Submitted by create mode; read it, then install it">draft</span>}
         {skill.kind === 'plugin' && <GradeBadge v={skill.verification} />}
         {skill.mine
@@ -86,6 +88,9 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where }: {
         <span className="plugin-count" title={`version ${skill.version}`}>v{short(skill.installedVersion || skill.version)}</span>
       </div>
       <div className="plugin-about">{skill.description}</div>
+      {skill.hooks?.before_tool?.tools?.length ? (
+        <div className="plugin-when">guards {skill.hooks.before_tool.tools.map((t) => <code key={t}>{t}</code>).reduce((a: any, b: any) => [a, ', ', b] as any)}</div>
+      ) : null}
       {skill.source?.kind === 'github' && skill.source.url && (
         <div className="plugin-when">
           from <a href={skill.source.url} target="_blank" rel="noreferrer">

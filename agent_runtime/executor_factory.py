@@ -1953,11 +1953,26 @@ def _refused_before_tool(log: Any, peer: str, run_id: Optional[str], name: Any, 
         if ask_user.approved(thread_id, key):
             ask_user.use_approval(thread_id, key)
             return None
-        asked = ask_user.set_pending(ask_user.approval_question(call, decision.reason, key))
+        # A refusal earlier in this turn reached only the model. When the model then tries another
+        # way and the turn ends on this card, the user would never learn the first request was
+        # refused (stage 123, measured: a guard denied max_tiles=5000, the model dropped the cap,
+        # and the card asked about an uncapped sweep). So the card names it.
+        refused = list(getattr(log, "refused_calls", None) or [])
+        reason = decision.reason
+        if refused:
+            reason = (f"{reason}\n\nRefused earlier in this turn: " + "; ".join(refused[-3:])).strip()
+        asked = ask_user.set_pending(ask_user.approval_question(call, reason, key))
         content = NOT_RUN_ASKED if asked else NOT_RUN_WAITING
     else:
         content = NOT_RUN_DENIED.format(
             reason=decision.reason or "this deployment does not allow this call")
+        try:
+            refused = getattr(log, "refused_calls", None)
+            if refused is None:
+                refused = log.refused_calls = []
+            refused.append(f"{name} ({decision.reason or 'not allowed'})"[:400])
+        except Exception:  # noqa: BLE001 - a note for the card, never the turn's failure
+            pass
     logger.info("tool call %s not run: %s by plugin %s", name, decision.verdict, decision.plugin)
     try:
         log.record_call(peer=peer, run=run_id, name=str(name), args=args, call_id=call_id)
