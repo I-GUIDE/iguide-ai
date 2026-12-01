@@ -1306,6 +1306,12 @@ does all of the above: host-owned hook specifications, signature checks at regis
   of agent-written bundles; a composition test through the real loader.
 - Avoided: warn-and-skip on a bad patch target; order from load order; whole-config replacement;
   the fail-open size limit; the uncapped steer; in-process third-party code.
+- Read again at v0.2.3-alpha.3 (2026-12-01), for its creator mode
+  ([stage 132](agent-architecture-changes.md#stage-132)). Copied: copyable template packages; a
+  `nextStep` sentence on every result that is not plainly applied; authoring guidance as a skill
+  with reference files read on demand, in place of prompt text. Not copied: installing
+  agent-written code with host permissions, which its own approval text says "runs outside the
+  workspace sandbox", and verifying only after install, by use.
 
 **Other systems.**
 - Plugin contracts: Claude Code plugins and hooks, OpenCode, pi, Codex CLI hooks, OpenAI Agents SDK

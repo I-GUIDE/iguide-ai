@@ -1,0 +1,20 @@
+[
+  {
+    "name": "a buffer over the limit asks",
+    "hook": "before_tool",
+    "call": {"name": "qgis_metric_buffer", "args": {"distance_meters": 80000}},
+    "expect": {"decision": "ask", "reason": {"contains": "80 km"}}
+  },
+  {
+    "name": "a buffer within the limit is allowed",
+    "hook": "before_tool",
+    "call": {"name": "qgis_metric_buffer", "args": {"distance_meters": 500}},
+    "expect": {"decision": "allow"}
+  },
+  {
+    "name": "a call with no distance is allowed",
+    "hook": "before_tool",
+    "call": {"name": "qgis_metric_buffer", "args": {}},
+    "expect": {"decision": "allow"}
+  }
+]

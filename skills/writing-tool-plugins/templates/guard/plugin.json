@@ -1,0 +1,12 @@
+{
+  "name": "long-buffer-guard",
+  "description": "Asks the user before a buffer wider than 50 km is drawn. A template guard: replace the rule and keep the shape.",
+  "license": "MIT",
+  "hooks": {
+    "before_tool": {"tools": ["qgis_metric_buffer"]}
+  },
+  "provenance": {
+    "from": "description",
+    "note": "The 50 km limit is the template's own example, not a rule of the tool it guards."
+  }
+}

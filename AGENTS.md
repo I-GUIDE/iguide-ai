@@ -437,6 +437,17 @@ host keeps its own record of what was read, outside the model-writable workspace
 repository and its licence at submit. Grade 1 means the host read the quoted result in the source
 at the declared commit and a passing test checks that number; never take the plugin's word for it.
 
+**Create mode's guide is a shipped skill, and its prompt holds only the core contract** (stage 132).
+`skills/writing-tool-plugins/` has the guide (`SKILL.md`), six reference files and three template
+packages. `plugin_draft_start` copies a template into the draft and returns the guide;
+`plugin_guide(topic)` reads one reference. Both read the files from disk, so they do not depend on
+the skills plugin being bound. `test_create_mode_guide.py` runs both templates through the host's
+checks and tests: change the package contract and that test says the template is stale. The guide
+is prose about `sandboxed_plugins.py`, so a rule changed there has to be changed in
+`references/` too; only the limits (parameters, cases, types, provenance sources) are held by a
+test. Every failing draft result carries `next` (`create_mode.next_step`), derived from the failure,
+and a failure repeated in the same conversation says it is a repeat.
+
 **A user's guards and checks run in the sandbox too** (`agent_runtime/sandboxed_hooks.py`, stage 123).
 A plugin may declare a `before_tool` guard for the tools it names (no wildcard) and an `answer_check`.
 Only the turn's own user's installed hooks run, and each sees only its payload. A guard that times
