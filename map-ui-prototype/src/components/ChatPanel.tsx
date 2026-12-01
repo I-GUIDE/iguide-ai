@@ -1,15 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ComponentType } from 'react';
 import { describeCall, type AgentQuestion } from '../question';
 import type { CodeProgress, FileRecord, ModelCatalogue, TraceLine } from '../agentClient';
 import { runBarTitle } from '../codeRun';
 import { SUGGESTIONS } from '../suggestions';
-import type { AppTab } from '../uiVariant';
 import { groupedSources, sourceHref, sourceThumb, type SourceGroup } from '../answerFormat';
 import { hiddenNote } from '../modelChoice';
-import { DeclaredPanel } from './DeclaredPanel';
-import type { PanelDecl } from '../panels';
 import { host } from '../shell/host';
-import { SlotList } from '../shell/ShellContext';
+import { SlotList, useShell } from '../shell/ShellContext';
 import type { ComposerApi } from '../shell/plugin';
 
 export interface ChatMessage {
@@ -44,22 +42,13 @@ const COMPOSER_MAX_ROWS = 4;
 interface Props {
   messages: ChatMessage[];
   busy: boolean;
-  tab: AppTab;
   models: ModelCatalogue | null;
-  /** The widget of the plugin panel that is open (Tools > Installed), when it names one. A
-   *  frontend plugin draws it, from the `panel.widgets` slot. */
-  widget: string | null;
-  /** A panel a plugin declared as elements, shown above the composer (stage 118). */
-  declaredPanel?: PanelDecl | null;
   mode: Mode;
   cfg: AgentCfg;
   showSettings: boolean;
   resolveUrl: (u: string) => string;
   onSend: (text: string) => void;
   onStop: () => void;
-  /** Create mode (stage 122): the agent writes a tool plugin. Only the user switches it on. */
-  createMode?: boolean;
-  onToggleCreate?: () => void;
   onUpload: (files: File[]) => void;
   onSetMode: (m: Mode) => void;
   onSetCfg: (c: AgentCfg) => void;
@@ -428,7 +417,11 @@ const BOTTOM_SLACK_PX = 32;
 export function ChatPanel(p: Props) {
   const [text, setText] = useState('');
   const [sent, setSent] = useState(0);
-  const widget = host.keyed('panel.widgets', p.widget);
+  const shell = useShell();
+  // The chat's own starter questions, unless a plugin has others for what is open now (a
+  // panel's), and not on a tab that brings its own (the Workflows steps).
+  const starters = host.list('chat.starters').map((pick) => pick(shell)).find((x) => x) ?? SUGGESTIONS;
+  const showStarters = host.keyed('tabs', shell.tab)?.starters !== false;
   const composer: ComposerApi = {
     busy: p.busy, sent,
     stage: (t) => setText(t),
@@ -736,42 +729,25 @@ export function ChatPanel(p: Props) {
         {p.busy && !p.messages.some((m) => m.streaming) && <div className="turn"><div className="ai-label">I-GUIDE AI<span className="spin" /></div></div>}
       </div>
 
-      {p.messages.length <= 1 && p.tab !== 'demos' && (
+      {p.messages.length <= 1 && showStarters && (
         <div className="suggest">
-          {(widget?.suggestions ?? SUGGESTIONS).map((s) => (
+          {starters.map((s) => (
             <button key={s} className="chip" onClick={() => send(s)}>{s}</button>
           ))}
         </div>
       )}
 
-      {p.declaredPanel && (
-        <DeclaredPanel panel={p.declaredPanel} busy={p.busy}
-                       onPrompt={(t) => { setText(t); taRef.current?.focus(); }} />
-      )}
-      {/* A widget a frontend plugin ships, named by the open panel: directly above the composer,
-          where the eye already is when you go to type. */}
-      {widget && <widget.Component composer={composer} />}
+      {/* Panels a plugin puts directly above the composer, where the eye already is when you go
+          to type (the Tools plugin's open panel). */}
+      {host.slots.entries('composer.above').map((e, i) => {
+        const Above = (e.item as { Component: ComponentType<{ composer: ComposerApi }> }).Component;
+        return <Above key={`${e.plugin}:${i}`} composer={composer} />;
+      })}
+
       <div className="composer">
-        {p.createMode && (
-          <div className="createbanner" role="status">
-            <strong>Create mode</strong>: describe a tool and the agent writes it, tests it
-            in the sandbox, and leaves it under Tools &gt; Installed as a draft for you to read and
-            install. Nothing it writes is active until you install it.
-          </div>
-        )}
+        <SlotList name="composer.top" />
         <div className="box">
           <SlotList name="composer.buttons" />
-          {p.onToggleCreate && p.mode === 'live' && (
-            <button type="button" className={`circle create ${p.createMode ? 'on' : ''}`}
-                    onClick={p.onToggleCreate} aria-pressed={!!p.createMode}
-                    aria-label={p.createMode ? 'Leave create mode' : 'Create a tool'}
-                    title={p.createMode ? 'Leave create mode' : 'Create mode: have the agent write a tool for you'}>
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8"
-                   strokeLinecap="round" strokeLinejoin="round">
-                <path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3h7Z" />
-              </svg>
-            </button>
-          )}
           <label className="circle attach" title="Attach files">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.5l-8.5 8.5a5 5 0 01-7-7l9-9a3.5 3.5 0 015 5l-9 9a2 2 0 01-3-3l8-8" /></svg>
             <input type="file" multiple style={{ display: 'none' }} onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) p.onUpload(fs); (e.target as HTMLInputElement).value = ''; }} />

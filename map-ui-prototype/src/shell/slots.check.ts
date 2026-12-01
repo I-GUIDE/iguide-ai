@@ -75,6 +75,25 @@ const half: FrontendPlugin = {
 throws('a plugin with a bad registration fails to install', () => host.install(half), /no slot named "composer.buttns"/);
 eq('...and leaves nothing behind', [host.list('composer.buttons').length, host.installed], [1, ['good']]);
 throws('a plugin installs once', () => host.install(good), /already installed/);
+// A plugin's own slot, and a tab.
+const owner: FrontendPlugin = {
+  id: 'owner',
+  setup(h) {
+    (h.declare as any)('owner.extras', { kind: 'keyed', about: '' });
+    h.add('tabs', { label: 'Notes', title: 'n', Sidebar: None, starters: false }, { key: 'notes', order: 30 });
+    h.add('tabs', { label: 'First', title: 'f', Sidebar: None }, { key: 'first', order: 5 });
+  },
+};
+host.install(owner);
+eq('tabs come back in order, by key', [host.slots.entries('tabs').map((e) => e.key), host.keyed('tabs', 'notes')?.starters,
+   host.keyed('tabs', 'chat')], [['first', 'notes'], false, null]);
+const filler: FrontendPlugin = { id: 'filler', setup(h) { (h.add as any)('owner.extras', 1, { key: 'x' }); } };
+host.install(filler);
+host.remove('owner');
+throws('a slot goes with the plugin that declared it', () => host.slots.entries('owner.extras'), /no slot named/);
+eq('...and so do its tabs', host.slots.entries('tabs').length, 0);
+host.remove('filler');
+
 const two: FrontendPlugin = { id: 'two', setup(h) { h.add('main', { Component: None }); } };
 const three: FrontendPlugin = { id: 'three', setup(h) { h.add('main', { Component: None }); } };
 host.install(two);
@@ -85,13 +104,14 @@ eq('removing a plugin frees its slot for another', host.installed, ['good', 'thr
 throws('the shell is not there before it renders', () => host.shell(), /has not rendered/);
 
 // --- which plugins load
-const avail = [{ id: 'map' }, { id: 'rs-embed', needs: ['map'] }, { id: 'notes' }];
-eq('everything loads by default', plan(avail, new Set()), { load: ['map', 'rs-embed', 'notes'], leftOut: [] });
+const avail = [{ id: 'map' }, { id: 'tools' }, { id: 'notes' }, { id: 'rs-embed', needs: ['map', 'tools'] }];
+eq('everything loads by default', plan(avail, new Set()), { load: ['map', 'tools', 'notes', 'rs-embed'], leftOut: [] });
 eq('a plugin whose need is left out is left out too', plan(avail, new Set(['map'])), {
-  load: ['notes'],
+  load: ['tools', 'notes'],
   leftOut: [{ id: 'map', why: 'left out of this page' }, { id: 'rs-embed', why: 'needs map, which is not loaded' }],
 });
-eq('leaving one out leaves the others', plan(avail, new Set(['rs-embed'])).load, ['map', 'notes']);
+eq('...whichever need it is', plan(avail, new Set(['tools'])).leftOut[1], { id: 'rs-embed', why: 'needs tools, which is not loaded' });
+eq('leaving one out leaves the others', plan(avail, new Set(['rs-embed'])).load, ['map', 'tools', 'notes']);
 
 if (failed) { console.error(`\n${failed} failed`); process.exit(1); }
 console.log('\nall slot checks passed');

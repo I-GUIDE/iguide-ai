@@ -483,8 +483,6 @@ export interface StreamOpts {
   enabledSearchMethods?: string[] | null; // spatial toggle -> restrict retrieval tools
   /** More fields of the request body, from the page's plugins (the map's `mapState`). */
   extra?: Record<string, unknown>;
-  /** Create mode (stage 122): only sent when the user switched it on. */
-  createMode?: boolean;
 }
 
 export async function streamChat(
@@ -508,7 +506,6 @@ export async function streamChat(
     enabled_search_methods: opts.enabledSearchMethods ?? null,
     verbose: false,
     ...(opts.extra || {}),
-    ...(opts.createMode ? { createMode: true } : {}),
     // Only sent when chosen: absent model AND provider means the agent uses its configured
     // default (OpenAI gpt-4o here), which is what every older client does.
     ...(cfg.model ? { model: cfg.model } : {}),

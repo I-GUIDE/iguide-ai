@@ -12,7 +12,8 @@ const FORBIDDEN = [
   /node_modules\/maplibre-gl\//, /node_modules\/@deck\.gl\//, /node_modules\/react-map-gl\//,
   /node_modules\/@turf\//, /node_modules\/@luma\.gl\//,
   /^src\/plugins\/[^/]+\//,                     // a plugin's own files
-  /^src\/components\/(AgentMap|LeftPanel)\.tsx$/,
+  /^src\/components\/(AgentMap|LeftPanel|DemoPanel|ExampleEditor|PluginPanel|SkillsSection|RulesSection|ComputeEnvSection|DeclaredPanel)\.tsx$/,
+  /^src\/(demos|userExamples|skills|toolSwitches|computeEnv|panels)\.ts$/,
   /^src\/(toDeckLayer|analysis|overpass|mockKb|layerLoad|mapFit|layerHost|agentBrain|palette|routeGeometry)\.ts$/,
 ];
 

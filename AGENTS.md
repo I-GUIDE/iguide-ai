@@ -1108,7 +1108,13 @@ upload are all registered in `src/plugins/map/index.tsx`.
   outside React. `host.shell()` is the shell for such code, and `useShell()` for a component.
 - **A plugin here is code this repository ships.** A user's plugin never runs in the page. Its
   interface is a declared panel the page draws (`src/panels.ts`).
-- The Workflows and Tools tabs and create mode are still in the shell.
+- **A tab is a plugin's too** (the `tabs` slot, stage 136). Tools (`src/plugins/tools/`, with
+  create mode and the panels backend plugins declare) and Workflows (`src/plugins/workflows/`) are
+  plugins. The shell's own tab is Chat. Their ids stay `plugins` and `demos`, which share links
+  and saved state use.
+- **A slot a plugin declares is its own** (`panel.widgets` is the tools plugin's): it adds the
+  type by module augmentation of `SlotTypes`, and a plugin that fills it lists the owner in
+  `needs` (`src/plugins/index.ts`), so it is left out when the owner is.
 
 ## The gateway
 

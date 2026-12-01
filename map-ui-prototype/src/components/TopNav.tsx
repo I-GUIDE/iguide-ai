@@ -16,14 +16,13 @@ export interface TopNavProps {
   onToggleHistory: () => void;
   sessionCount: number;
   tab: AppTab;
+  /** The tabs beside Chat, from the page's plugins, in order. */
+  tabs?: { id: AppTab; label: string; title: string }[];
   onSetTab: (t: AppTab) => void;
 }
 
-const TABS: { id: AppTab; label: string; title: string }[] = [
-  { id: 'chat', label: 'Chat', title: 'Ask anything — the map opens when an answer needs it' },
-  { id: 'plugins', label: 'Tools', title: 'What this agent can do: your skills and tools, built-in tools, and tools people have shared' },
-  { id: 'demos', label: 'Workflows', title: 'Step-by-step spatial analysis workflows: start one, then ask its steps' },
-];
+// Chat is the shell's own tab. The others are plugins' (the `tabs` slot, stage 136).
+const CHAT_TAB = { id: 'chat', label: 'Chat', title: 'Ask anything — the map opens when an answer needs it' };
 
 // The header for the rs-embed deployment (issue #20). This used to mirror the I-GUIDE platform
 // chrome with non-functional placeholders — Collections / Apps / Support / a search box — which
@@ -99,7 +98,7 @@ function TopNavRsEmbed(p: TopNavProps) {
               <span key={p.tab} className="tabglass-lens" />
             </span>
           )}
-          {TABS.map((t) => (
+          {[CHAT_TAB, ...(p.tabs || [])].map((t) => (
             <button key={t.id} role="tab" type="button" title={t.title}
               aria-selected={p.tab === t.id}
               className={`tab ${p.tab === t.id ? 'on' : ''}`}

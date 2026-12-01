@@ -13,7 +13,9 @@ interface Available { id: string; needs?: string[]; load: () => Promise<{ plugin
 
 export const AVAILABLE: Available[] = [
   { id: 'map', load: () => import('./map') },
-  { id: 'rs-embed', needs: ['map'], load: () => import('./rs-embed') },
+  { id: 'tools', load: () => import('./tools') },
+  { id: 'workflows', load: () => import('./workflows') },
+  { id: 'rs-embed', needs: ['map', 'tools'], load: () => import('./rs-embed') },
 ];
 
 const split = (v: string | null | undefined) => (v || '').split(',').map((x) => x.trim()).filter(Boolean);

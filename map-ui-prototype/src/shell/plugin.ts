@@ -8,10 +8,9 @@
 // the page: its interface is a declared panel the page draws (src/panels.ts).
 import type { ComponentType } from 'react';
 import type { AgentConfig, FileRecord, StreamOpts, StreamResult, TraceLine } from '../agentClient';
-import type { ChatMessage, Mode } from '../components/ChatPanel';
+import type { AgentCfg, ChatMessage, Mode } from '../components/ChatPanel';
 import type { ReplayMeta } from '../replay';
 import type { StoredSession } from '../sessionStore';
-import type { AppTab } from '../uiVariant';
 import type { SlotDecl } from './slots';
 
 /** The shell as a plugin sees it: what is true now, and what it may do. The same object reaches
@@ -22,12 +21,30 @@ export interface Shell {
   live: boolean;
   demoMode: boolean;
   tokenMode: boolean;
-  tab: AppTab;
+  /** The tab that is open: `chat`, or the key of an entry in the `tabs` slot. */
+  tab: string;
+  /** Whether the server knows who this is. `none`: the deployment identifies nobody (dev,
+   *  demo). `unknown` until it has answered. */
+  signIn: 'unknown' | 'none' | 'signed-out' | 'signed-in';
+  /** The connection settings as saved. The same object until one of them changes, so it is safe
+   *  in an effect's dependencies; `agentConfig()` is what a request uses. */
+  cfg: AgentCfg;
   /** Whether the pane beside the chat (the `main` slot) is on screen. */
   mainOpen: boolean;
   /** The replayed recording, in a replay build; null otherwise. `turnsEnded` counts finished turns. */
   replay: { meta: ReplayMeta | null; turnsEnded: number } | null;
 
+  setTab(id: string): void;
+  /** Fold the open tab's sidebar to its rail. */
+  hideSidebar(): void;
+  /** On a narrow window the sidebar is a drawer over the chat: fold it so the answer shows. */
+  foldSidebarIfNarrow(): void;
+  /** Hand the composer a question: put there for the user to read, or sent as if typed. */
+  ask(text: string, send: boolean): void;
+  /** Start a new conversation: the transcript, the thread and every plugin's part of it. */
+  newConversation(): void;
+  /** Attach files as if the user had picked them. Resolves when they are attached. */
+  upload(files: File[]): Promise<void>;
   openMain(): void;
   closeMain(): void;
   toggleMain(): void;
@@ -105,35 +122,49 @@ export interface UploadHooks {
   offlineNote?: string;
 }
 
-/** What each slot the shell declares takes. A plugin that declares a slot of its own adds to
- *  this interface by module augmentation. */
-export interface SlotTypes {
+/** What each slot the shell declares takes. */
+export interface ShellSlotTypes {
+  'tabs': {
+    label: string;
+    title: string;
+    /** The tab's left column, mounted while the tab is open. */
+    Sidebar: ComponentType;
+    /** True when the page's address asks for this tab (a share link it handles). */
+    opensAtLoad?(): boolean;
+    /** False hides the chat's starter questions on this tab. */
+    starters?: boolean;
+  };
   'main': { Component: ComponentType; onResizeEnd?(): void };
   'app.effects': { Component: ComponentType };
   'composer.buttons': { Component: ComponentType };
+  'composer.top': { Component: ComponentType };
+  'composer.above': { Component: ComponentType<{ composer: ComposerApi }> };
+  /** Starter questions in place of the chat's own, or null to leave them. First answer wins. */
+  'chat.starters': (shell: Shell) => string[] | null;
   'chat.toolbar': { Component: ComponentType };
   'settings.rows': { Component: ComponentType };
   'answer.sections': { has(m: ChatMessage): boolean; Component: ComponentType<{ m: ChatMessage }> };
-  'panel.widgets': {
-    Component: ComponentType<{ composer: ComposerApi }>;
-    /** Starter questions shown while this widget's panel is open. */
-    suggestions?: string[];
-    onOpen?(shell: Shell): void;
-  };
   'turn': (turn: TurnCtx) => TurnHooks | void;
   'session': SessionHooks;
   'upload': (files: File[], shell: Shell) => Promise<UploadHooks | void>;
   'chat.offline': (text: string, shell: Shell) => Promise<void>;
 }
 
-export const SHELL_SLOTS: Record<keyof SlotTypes, SlotDecl> = {
+/** Every slot, the shell's and the plugins' own. A plugin that declares a slot adds what it takes
+ *  here by module augmentation (the tools plugin's `panel.widgets`). */
+export interface SlotTypes extends ShellSlotTypes {}
+
+export const SHELL_SLOTS: Record<keyof ShellSlotTypes, SlotDecl> = {
+  'tabs': { kind: 'keyed', about: 'A tab beside Chat, with the left column it opens. The key is the tab\'s id.' },
   'main': { kind: 'single', about: 'The pane beside the chat. The shell owns whether it is open, its width and the seam.' },
   'app.effects': { kind: 'list', about: 'Components that are always mounted and draw nothing: a plugin\'s effects.' },
   'composer.buttons': { kind: 'list', about: 'Round buttons in the composer, left of Attach.' },
+  'composer.top': { kind: 'list', about: 'Notices inside the composer, above the box.' },
+  'composer.above': { kind: 'list', about: 'Panels directly above the composer, which can put a question in it.' },
+  'chat.starters': { kind: 'list', about: 'Starter questions in place of the chat\'s own.' },
   'chat.toolbar': { kind: 'list', about: 'Controls above the transcript.' },
   'settings.rows': { kind: 'list', about: 'Rows at the end of the connection settings.' },
   'answer.sections': { kind: 'list', about: 'Sections of an answer card, after the answer text.' },
-  'panel.widgets': { kind: 'keyed', about: 'A panel a backend plugin names as its `widget`, drawn above the composer.' },
   'turn': { kind: 'list', about: 'Take part in a turn: add to the request, handle stream events, hold the turn open.' },
   'session': { kind: 'list', about: 'Save, restore and reset a plugin\'s part of a conversation.' },
   'upload': { kind: 'list', about: 'See files as they are attached.' },
@@ -144,7 +175,7 @@ export interface PluginHost {
   readonly id: string;
   add<K extends keyof SlotTypes>(slot: K, item: SlotTypes[K], opts?: { order?: number; key?: string }): void;
   /** Declare a slot of this plugin's own, for other plugins to fill. */
-  declare(slot: string, decl: SlotDecl): void;
+  declare(slot: Exclude<keyof SlotTypes, keyof ShellSlotTypes>, decl: SlotDecl): void;
   shell(): Shell;
 }
 

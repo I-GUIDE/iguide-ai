@@ -132,6 +132,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 133 | [The admin gate: a change is graded from outside it](#stage-133) | 2026-12-01 | `admin_gate.py` reads two commits: scope by paths (one plugin package), protected-path labels, the architecture-entry rule, and the BASE commit's tests run on the change's code. Real runs on this repository: a gated example package passes, an always-on one fails on the one test that should catch it |
 | 134 | [The page is a shell with slots, and the map is its first plugin](#stage-134) | 2026-12-01 | `map-ui-prototype/src/shell/` declares eleven slots; `src/plugins/map/` and `src/plugins/rs-embed/` fill them, each its own chunk. `App.tsx` 1,335 to 839 lines with no map import. 12 recorded turns replay to the same layers and pixels; with the map left out the page fetches no map code and the turn is `chatOnly` (37 tools bound against 50) |
 | 135 | [A conversation's durable log, and the loop's history derived from it](#stage-135) | 2026-12-01 | Behind `AGENT_CONVERSATION_LOG=1` (off by default). One append-only file per conversation holds each loop thread's messages, its compaction and saved long results, and session memory's turns, files and ledger; the stores write through it and read it back. A test sends 16 requests with a restart between every turn and gets the same 16. Live: the turn after a restart continued from 17 messages and answered with no tool call, against 2 messages and no answer without the log |
+| 136 | [The tabs are plugins' too: Tools, create mode and Workflows leave the shell](#stage-136) | 2026-12-01 | Four more shell slots (`tabs`, `composer.top`, `composer.above`, `chat.starters`); `src/plugins/tools/` and `src/plugins/workflows/` fill them, and the tools plugin declares `panel.widgets` itself. `App.tsx` 839 to 758 lines, `ChatPanel.tsx` 802 to 778; the shell 53 files to 38. The 12 recorded turns replay unchanged, and the live page behaves the same with each plugin on and left out |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -15499,3 +15500,82 @@ once more, as each one before it did. From the next turn on they are logged.
 - A conversation's lineage graph (`lineage._GRAPHS`), which is also held in memory. A file's own
   lineage is in its file record and survives.
 - A local-mode or anonymous conversation has no delete route, so only the sweep removes its log.
+
+## Stage 136 — The tabs are plugins' too: Tools, create mode and Workflows leave the shell {#stage-136}
+
+**Why.** Stage 134 left the Workflows and Tools tabs and create mode in the shell, so the plan's
+"a plugin package adds a tab, a composer button and an answer-card section with no edit to the
+shell" did not hold: a tab was three places in `App.tsx` and a fixed list in `TopNav.tsx`.
+
+**Change.**
+- **Four more slots in the shell** (`src/shell/plugin.ts`):
+
+  | Slot | Takes | Used for |
+  |---|---|---|
+  | `tabs` | keyed by the tab's id | a tab beside Chat and its left column. An entry may say its share link is in the address (`opensAtLoad`) and that the chat's starter questions do not belong on it (`starters: false`) |
+  | `composer.top` | list | a notice inside the composer (create mode's banner) |
+  | `composer.above` | list | a panel directly above the composer that can put a question in it |
+  | `chat.starters` | list | starter questions in place of the chat's own, for what is open now |
+
+- **The shell draws a tab's column once, for whichever tab is open:** the fold to a rail, the
+  rail's words and the "hidden, not unmounted" rule were written out twice, once per tab.
+- **More of the shell is offered to a plugin** (`Shell`): the open tab and `setTab`, the sign-in
+  state, the saved connection settings, `ask` (hand the composer a question), `newConversation`,
+  `upload`, and folding the sidebar.
+- **`src/plugins/tools/`**: the Tools tab and its sidebar, the plugin list and when it is
+  fetched, which panel is open, the declared panel and the widget above the composer, and create
+  mode (its button, its banner and the `createMode` request field, which is now sent through a
+  turn's `request` hook like the map's fields).
+- **`src/plugins/workflows/`**: the Workflows tab, starting a case in a new conversation, and
+  the example share link.
+- **`panel.widgets` is the tools plugin's slot, not the shell's.** The plugin declares it and adds
+  its type by module augmentation. rs-embed's panel now needs both `map` and `tools`
+  (`src/plugins/index.ts`), and is left out when either is.
+- **`TopNav` takes its tabs as a prop.** Chat is the shell's own. `AppTab` is a string: `chat`, or
+  the key a plugin registered. The Tools and Workflows tabs keep the ids `plugins` and `demos`,
+  which share links and saved state use.
+
+**One behaviour differs, on an address nobody generates.** With both `?skill=` and `?example=` in
+the address the page opened Workflows. It now opens the first tab in display order whose link is
+there, which is Tools.
+
+**Tests.**
+- `check:slots` (26 checks): tabs come back in order by key, a slot goes with the plugin that
+  declared it and takes what others put in it, and a plugin with two needs is left out when
+  either is missing.
+- `check:shell`: the tabs' components and their modules are on the list of files the shell must
+  not reach. The shell is 38 files and 1.18 MB unminified of 5.46 MB, from 53 and 1.30 MB, with
+  four plugin chunks.
+- The other 21 check scripts and `tsc` pass unchanged.
+- No Python changed. The 473 tests in the files that read the frontend or these documents pass.
+
+**Measured.**
+- **Recorded turns** (the same 12 as stage 134, against the screenshots from before it): the same
+  layers in all 12. Seven are identical pixel for pixel below the replay strip, and five differ in
+  2 to 152 pixels, in basemap tiles and one tab's edge. One screenshot came out with the top of
+  the page repeated across its lower third. Captured again from the same build it was identical,
+  so it was the capture.
+- **Live** (local agent, Lumen deepseek-v4-flash, the single loop), no page errors:
+  - Tabs `Chat, Tools, Workflows`, and the composer's buttons in the old order: map, create,
+    attach, send.
+  - Tools: 33 rows. Opening rs_embed's panel opens the map and swaps the starter questions. The
+    panel is gone on Chat and still open on return. The column folds to a rail and back. terrain's
+    declared panel is drawn above the composer and stages its question.
+  - Create mode: the banner shows, the request carries `createMode: true`, and after switching it
+    off the next request does not.
+  - Workflows: six cards and no starter questions. Starting the first case gave a new
+    conversation, three files uploaded, the map open with a layer, and a step staged in the
+    composer.
+  - With a plugin left out:
+
+    | Address | Tabs | Composer buttons |
+    |---|---|---|
+    | `?ui-without=tools` | Chat, Workflows | map, attach, send |
+    | `?ui-without=workflows` | Chat, Tools | map, create, attach, send |
+    | `?ui-without=map` | Chat, Tools, Workflows | create, attach, send |
+
+    Without tools, none of the Tools tab's code or rs-embed's was fetched.
+  - `?skill=…` opens the page on Tools and `?example=…` on Workflows.
+
+**Not moved.** History, the connection settings and the model picker are the shell's own. The
+map's older files still sit outside `src/plugins/map/`.

@@ -21,7 +21,11 @@ export const isPlatformVariant = import.meta.env.VITE_UI_VARIANT === 'platform';
 //
 // The satellite-embedding operations had a tab of their own, `rs`. rs-embed is a plugin, so its
 // panel now opens from its row under Plugins > Installed.
-export type AppTab = 'chat' | 'plugins' | 'demos';
+//
+// The tabs beside Chat come from frontend plugins now (the `tabs` slot, stage 136), so a tab's id
+// is a string: `chat`, or the key a plugin registered. `plugins` and `demos` are the ids the
+// Tools and Workflows plugins keep.
+export type AppTab = string;
 
 export type UiVariant = 'platform' | 'rsembed';
 export const UI_VARIANT: UiVariant = isPlatformVariant ? 'platform' : 'rsembed';

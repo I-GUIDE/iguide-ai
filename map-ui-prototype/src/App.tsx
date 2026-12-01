@@ -1,18 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { loadDemoFiles, type DemoCase } from './demos';
-import { DemoPanel, type ExampleIdentity } from './components/DemoPanel';
-import { PluginPanel } from './components/PluginPanel';
-import { type UserExample, isUserExample, loadUserExampleFiles, shareTokenFrom,
-  withoutShareToken } from './userExamples';
-import { skillTokenFrom, withoutSkillToken } from './skills';
 import type { CSSProperties } from 'react';
 import { ChatPanel, type ChatMessage, type Mode, type AgentCfg } from './components/ChatPanel';
 import { TopNav } from './components/TopNav';
 import { Splitter } from './components/Splitter';
-import type { PanelDecl } from './panels';
 import {
-  streamChat, cancelTurn, uploadFiles, absoluteUrl, newThreadId, fetchModels, fetchPlugins, fetchUiConfig,
-  type AgentConfig, type FileRecord, type ModelCatalogue, type PluginList,
+  streamChat, cancelTurn, uploadFiles, absoluteUrl, newThreadId, fetchModels, fetchUiConfig,
+  type AgentConfig, type FileRecord, type ModelCatalogue,
   type TraceLine } from './agentClient';
 import { host } from './shell/host';
 import { ShellProvider, SlotList } from './shell/ShellContext';
@@ -23,7 +16,6 @@ import { fetchWhoAmI, listConversations, putConversation, getConversation, delet
 import { renderMarkdown } from './markdown';
 import { describeToolCall } from './toolPhrases';
 import { unavailableChoice } from './modelChoice';
-import type { AppTab } from './uiVariant';
 import { REPLAY_KEY, ReplayStrip, type ReplayVerdict } from './components/ReplayStrip';
 import { layerVerdicts, type ReplayMeta } from './replay';
 import {
@@ -90,15 +82,13 @@ export default function App() {
   // open, how wide it is and the seam between the two are the shell's.
   const [mainOpen, setMainOpen] = useState(false);
   const mainPane = host.single('main');
-  // A share link (`?example=<token>`) opens the Workflows tab on the example it names.
-  // The token stays in state until the panel has opened it, then leaves the address bar too.
-  const [shareToken, setShareToken] = useState<string | null>(() => shareTokenFrom());
-  // A skill's share link opens the Tools tab, where the skill is shown to read and install.
-  const [skillToken, setSkillToken] = useState<string | null>(() => skillTokenFrom());
-  const [tab, setTab] = useState<AppTab>(() => (shareTokenFrom() ? 'demos' : skillTokenFrom() ? 'plugins' : 'chat'));
+  // The tabs beside Chat are plugins' (the `tabs` slot). One whose share link is in the page's
+  // address is the tab the page opens on.
+  const [tab, setTab] = useState<string>(() =>
+    host.slots.entries('tabs').find((e) => (e.item as { opensAtLoad?(): boolean }).opensAtLoad?.())?.key ?? 'chat');
   // A demo step on its way to the composer (see ChatPanel's `seed`).
   const [demoSeed, setDemoSeed] = useState<{ text: string; n: number; send: boolean } | null>(null);
-  // The Demos sidebar can fold to a rail. On a narrow window it is a drawer over the chat, so it
+  // A tab's sidebar can fold to a rail. On a narrow window it is a drawer over the chat, so it
   // folds itself once a case starts or a step is asked: the answer is what you came to see.
   const [demoOpen, setDemoOpen] = useState(true);
   const foldIfNarrow = useCallback(() => {
@@ -108,15 +98,6 @@ export default function App() {
   // Which models this agent will accept. Fetched once so the picker offers what is actually
   // served rather than a hardcoded list that drifts; null just means "agent default only".
   const [models, setModels] = useState<ModelCatalogue | null>(null);
-  // The agent's plugins, for the Tools tab. `undefined` until the first answer; null when the
-  // agent could not be asked.
-  const [plugins, setPlugins] = useState<PluginList | null | undefined>(undefined);
-  // The rs-embed plugin's operations panel (it was a tab of its own; see uiVariant.AppTab).
-  // The plugin whose panel is open (Plugins tab), with the panel its manifest declares (stage 118).
-  // The rs-embed operations are one such panel, a widget this page ships.
-  const [openPanel, setOpenPanel] = useState<{ id: string; panel: PanelDecl } | null>(null);
-  // Create mode (stage 122): only this control turns it on; the agent cannot.
-  const [createMode, setCreateMode] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     { role: 'agent', text: greeting() },
   ]);
@@ -177,7 +158,7 @@ export default function App() {
   const [me, setMe] = useState<WhoAmI | null>(null);
   // What the examples panel needs to know about identity: whether it may offer to write and
   // share examples. 'unknown' until /agent/ui-config (and in token mode /agent/whoami) answers.
-  const [exampleIdentity, setExampleIdentity] = useState<ExampleIdentity>('unknown');
+  const [exampleIdentity, setExampleIdentity] = useState<Shell['signIn']>('unknown');
   const [viewer, setViewer] = useState<string | null>(null);
   const viewerRef = useRef<string | null>(null);
   useEffect(() => { viewerRef.current = viewer; }, [viewer]);
@@ -211,14 +192,6 @@ export default function App() {
     void fetchModels(asAgentConfig()).then((m) => { if (live) setModels(m); });
     return () => { live = false; };
   }, [mode, cfg.endpoint, cfg.apiKey]);   // re-ask when the target or credential changes
-  // The plugin list is asked for when the Tools tab opens, and again each time it does: the
-  // server caches it, and a list read at page load would go stale across a redeploy.
-  const refreshPlugins = useCallback(() => {
-    setPlugins((prev) => (prev === null ? undefined : prev));
-    void fetchPlugins(asAgentConfig()).then(setPlugins);
-  }, [asAgentConfig]);
-  useEffect(() => { if (tab === 'plugins' && mode === 'live') refreshPlugins(); },
-            [tab, mode, cfg.endpoint, cfg.apiKey, refreshPlugins]);
   const resolveUrl = useCallback((u: string) => absoluteUrl(u, asAgentConfig()), [asAgentConfig]);
 
   const pushMsg = useCallback((m: ChatMessage) => setMessages((prev) => [...prev, m]), []);
@@ -477,7 +450,6 @@ export default function App() {
         fileIds: pendingFileIds.current, agentDev: true,
         ...req.opts,
         extra: req.extra,
-        createMode,
       }, asAgentConfig(), {
         // A plugin that handles an event owns it (the map's map_layer and map_action).
         onEvent: (name, payload) => {
@@ -570,7 +542,7 @@ export default function App() {
     // the deps or goes in a ref. Declaring it fixed every turn that STARTED after ui-config
     // answered; the effect that now takes the snapshot reads the callback of the render that
     // ends the turn, which also covers a turn already running when it answered.
-  }, [asAgentConfig, resolveUrl, createMode]);
+  }, [asAgentConfig, resolveUrl]);
 
   // Offline mode is a plugin's (the map's deterministic mock). Without one, say so.
   const runLocal = useCallback(async (text: string) => {
@@ -631,24 +603,6 @@ export default function App() {
     }
   }, [mode, asAgentConfig, pushMsg]);
 
-  // The Demos tab: a case runs in a NEW conversation, so an earlier question's files and layers
-  // cannot leak into it, with its data attached through the same upload path as a file the
-  // visitor picked by hand. The map opens because every case ends on it.
-  //
-  // A user's example runs the same way: its files come from the agent (with this page's
-  // credentials) instead of the static catalogue, and are uploaded into the new conversation
-  // like any other file, so they land in the runner's own file store.
-  const startDemo = useCallback(async (c: DemoCase | UserExample) => {
-    // Fetched BEFORE the reset, so a file that cannot be read leaves the current conversation
-    // as it was instead of an empty one that says the example started.
-    const files = !c.files.length ? []
-      : isUserExample(c) ? await loadUserExampleFiles(c, asAgentConfig()) : await loadDemoFiles(c);
-    resetConversation();
-    setMainOpen(true);
-    pushMsg({ role: 'agent', text: c.blurb ? `${c.title}. ${c.blurb}` : `${c.title}.` });
-    if (files.length) await onUpload(files);
-  }, [resetConversation, pushMsg, onUpload, asAgentConfig]);
-
   // The shell as plugins see it. The actions are stable; the object is rebuilt when something a
   // plugin can read changes, and handed to the host so a stream handler reads the same one.
   const openMain = useCallback(() => setMainOpen(true), []);
@@ -657,8 +611,14 @@ export default function App() {
   const isResizing = useCallback(() => resizingRef.current, []);
   const setPref = useCallback((key: string, value: unknown) => setPrefs((p) => ({ ...p, [key]: value })), []);
   const reportDrawn = useCallback((ids: string[]) => setDrawnIds(ids), []);
+  const hideSidebar = useCallback(() => setDemoOpen(false), []);
+  const ask = useCallback((text: string, send: boolean) =>
+    setDemoSeed((s) => ({ text, n: (s?.n ?? 0) + 1, send })), []);
   const shell: Shell = useMemo(() => ({
     busy, mode, live: mode === 'live', demoMode, tokenMode, tab, mainOpen,
+    signIn: exampleIdentity, cfg,
+    setTab, hideSidebar, foldSidebarIfNarrow: foldIfNarrow, ask,
+    newConversation: resetConversation, upload: onUpload,
     replay: REPLAY_KEY ? { meta: replayMeta, turnsEnded } : null,
     openMain, closeMain, toggleMain, isResizing,
     push: pushMsg, setBusy,
@@ -666,8 +626,10 @@ export default function App() {
     pref: <T,>(key: string, fallback: T): T => (key in prefs ? (prefs[key] as T) : fallback),
     setPref, reportDrawn,
   }), [busy, mode, demoMode, tokenMode, tab, mainOpen, replayMeta, turnsEnded, prefs,
+       exampleIdentity, cfg, hideSidebar, foldIfNarrow, ask, resetConversation, onUpload,
        openMain, closeMain, toggleMain, isResizing, pushMsg, asAgentConfig, resolveUrl, setPref, reportDrawn]);
   host.publish(shell);
+  const sidebar = host.keyed('tabs', tab);
   // Only a pane that exists can be open: without a plugin in `main` the page stays a chat page.
   const mapVisible = mainOpen && !!mainPane;
 
@@ -681,6 +643,7 @@ export default function App() {
         onToggleHistory={() => { setShowHistory((v) => !v); void refreshSessions(); }}
         sessionCount={sessions.length}
         tab={tab}
+        tabs={host.slots.entries('tabs').map((e) => ({ id: e.key!, ...(e.item as { label: string; title: string }) }))}
         onSetTab={(t) => { setTab(t); if (t !== 'chat') setDemoOpen(true); }} />
       {showHistory && (
         <div className="history" role="dialog" aria-label="Past conversations">
@@ -737,60 +700,21 @@ export default function App() {
         </div>
       )}
       <div className="workspace" style={{ '--chat-w': `${chatW}px` } as CSSProperties}>
-        {/* The Demos tab's steps live in their own column on the LEFT, not above the composer:
-            there they took half the chat column and crowded the answers they produce. */}
-        {tab === 'demos' && (
-          <aside className={`demoside${demoOpen ? '' : ' closed'}`} aria-label="Workflows">
-            {/* Hidden, not unmounted, when folded: the open case and the steps already asked
-                are the panel's own state, and folding must not throw them away. */}
+        {/* A tab's column sits on the LEFT, not above the composer: there it took half the chat
+            column and crowded the answers it produces. The conversation keeps its room, and
+            carries across the tabs. */}
+        {sidebar && (
+          <aside key={tab} className={`demoside${demoOpen ? '' : ' closed'}`} aria-label={sidebar.label}>
+            {/* Hidden, not unmounted, when folded: what is open in the column is its own state,
+                and folding must not throw it away. */}
             <div hidden={!demoOpen}>
-              <DemoPanel busy={busy} live={mode === 'live'} cfg={asAgentConfig()} identity={exampleIdentity}
-                shareToken={shareToken}
-                onShareHandled={() => {
-                  setShareToken(null);
-                  try { history.replaceState(history.state, '', withoutShareToken()); } catch { /* */ }
-                }}
-                onStart={async (c) => { await startDemo(c); foldIfNarrow(); }}
-                onRun={(t) => { setDemoSeed((s) => ({ text: t, n: (s?.n ?? 0) + 1, send: true })); foldIfNarrow(); }}
-                onStage={(t) => { setDemoSeed((s) => ({ text: t, n: (s?.n ?? 0) + 1, send: false })); foldIfNarrow(); }}
-                onHide={() => setDemoOpen(false)} />
+              <sidebar.Sidebar />
             </div>
             {!demoOpen && (
               <button type="button" className="demorail" onClick={() => setDemoOpen(true)}
-                      title="Show the workflows" aria-label="Show the workflows">
-                <span>Workflows</span>
-              </button>
-            )}
-          </aside>
-        )}
-        {/* The Tools tab's list sits in the same left column the Workflows tab uses, for the
-            same reason: the conversation keeps its room, and carries across the tabs. */}
-        {tab === 'plugins' && (
-          <aside className={`demoside${demoOpen ? '' : ' closed'}`} aria-label="Tools">
-            <div hidden={!demoOpen}>
-              <PluginPanel list={plugins ?? null} loading={plugins === undefined && mode === 'live'}
-                openPanelId={openPanel?.id ?? null}
-                onTogglePanel={(row) => {
-                  const opening = openPanel?.id !== row.id && !!row.panel;
-                  setOpenPanel(opening ? { id: row.id, panel: row.panel! } : null);
-                  if (!opening || !row.panel?.widget) return;
-                  // A widget says what opening it needs (rs-embed's operations open the map).
-                  host.keyed('panel.widgets', row.panel.widget)?.onOpen?.(shell);
-                  foldIfNarrow();
-                }}
-                onPrompt={(t) => setDemoSeed((s) => ({ text: t, n: (s?.n ?? 0) + 1, send: false }))}
-                onRefresh={refreshPlugins}
-                onHide={() => setDemoOpen(false)}
-                cfg={cfg} live={mode === 'live'} skillToken={skillToken}
-                onSkillTokenUsed={() => {
-                  setSkillToken(null);
-                  try { history.replaceState(history.state, '', withoutSkillToken()); } catch { /* */ }
-                }} />
-            </div>
-            {!demoOpen && (
-              <button type="button" className="demorail" onClick={() => setDemoOpen(true)}
-                      title="Show the tools" aria-label="Show the tools">
-                <span>Tools</span>
+                      title={`Show the ${sidebar.label.toLowerCase()}`}
+                      aria-label={`Show the ${sidebar.label.toLowerCase()}`}>
+                <span>{sidebar.label}</span>
               </button>
             )}
           </aside>
@@ -816,12 +740,8 @@ export default function App() {
           />
         )}
         <ChatPanel
-          messages={messages} busy={busy} tab={tab}
-          createMode={createMode} onToggleCreate={() => setCreateMode((v) => !v)}
+          messages={messages} busy={busy}
           models={models}
-          widget={tab === 'plugins' ? openPanel?.panel.widget ?? null : null}
-          declaredPanel={tab === 'plugins' && openPanel?.panel.slot === 'composer' && openPanel.panel.elements
-            ? openPanel.panel : null}
           mode={mode} cfg={cfg} showSettings={showSettings && !demoMode && !tokenMode} resolveUrl={resolveUrl}
           onSend={runAgent}
         onStop={stopTurn}

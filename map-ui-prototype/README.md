@@ -49,14 +49,21 @@ GeoJSON shapes produced by the fixed `../embedding-server/reindex_wkt_spatial.py
 
 ## The shell and its plugins
 
-The page is a chat shell (`src/shell/`) with named slots, and each kind of result is a plugin
-under `src/plugins/<id>/` that fills them. The map is one (`src/plugins/map/`), and rs-embed's
-operations panel another (`src/plugins/rs-embed/`, which needs the map).
+The page is a chat shell (`src/shell/`) with named slots, and everything else is a plugin under
+`src/plugins/<id>/` that fills them:
+
+| Plugin | What it adds | Needs |
+| --- | --- | --- |
+| `map` | the pane beside the chat, the Map button, layer events, the offline demo | |
+| `tools` | the Tools tab, the panels backend plugins declare, create mode | |
+| `workflows` | the Workflows tab | |
+| `rs-embed` | the satellite-embedding operations panel | `map`, `tools` |
 
 ```sh
 npm run check:slots    # the slot registry's rules
 npm run check:shell    # the shell reaches no plugin code by a static import
 VITE_UI_WITHOUT=map npm run build     # a chat page; or add ?ui-without=map to the address
+                                      # several: ?ui-without=map,tools,workflows
 ```
 
 - A plugin exports `plugin: { id, setup(host) }` from its `index.tsx` and is listed in
