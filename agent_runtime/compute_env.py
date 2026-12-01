@@ -7,7 +7,7 @@ be public. This module is the per-user half, after Claude Code's cloud environme
 
 - **A record per signed-in user:** a level, and hosts they added. The level can only be at or below
   the deployment's (the ceiling); asking for more is refused, not clipped silently.
-- **Hosts are added by the user,** in the Plugins tab, or **by the agent with the user's approval**:
+- **Hosts are added by the user,** in the Tools tab, or **by the agent with the user's approval**:
   ``request_network_host`` always asks first (the stage-108 approval card, bound to that exact
   call), so text the model read cannot widen anyone's network. Removing a host needs no approval.
 - **The deployment's blocklist** (``AGENT_CODE_EXEC_EGRESS_BLOCK``, comma-separated, ``.`` prefix
@@ -252,7 +252,7 @@ def approval(call: Dict[str, Any]) -> Optional[str]:
     host = str(args.get("host") or "").strip()
     reason = str(args.get("reason") or "").strip()[:300]
     return (f"Let your code runs reach {host}? {reason}".strip()
-            + " It is added to your compute environment (Plugins > Compute environment), where you "
+            + " It is added to your compute environment (Tools > Compute environment), where you "
               "can remove it.")
 
 

@@ -121,6 +121,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 122 | [Create mode: the agent writes a tool for its user](#stage-122) | 2026-12-01 | Entered only by a user toggle; four draft tools (write, read, test, submit) in the workspace; the host checks and tests; a submitted plugin is a draft until its owner installs it. Live: drafted, graded 2, installed, used in the next turn |
 | 123 | [A user's guards and checks, run in the sandbox](#stage-123) | 2026-12-01 | Route 2: a sandboxed plugin may declare a `before_tool` guard for named tools and an `answer_check`; the host tests them and runs them in the sandbox, only in their owner's turns. A guard that fails denies. 0.26 s a run |
 | 124 | [Each user's compute environment: the record, the panel, and asking for a host](#stage-124) | 2026-12-01 | A per-user network level (within the deployment's egress ceiling) and added hosts; the agent may ask for a host, and only the user's approval adds it. `compute_env.effective()` is what the egress proxy will read; until it does, the panel says the record is not applied |
+| 125 | [The tab says Tools, and a user can switch a built-in off for themselves](#stage-125) | 2026-12-01 | UI "Plugins" becomes "Tools" (plugin stays the package's name in code and API); a per-user switch removes a built-in's tools from that user's turns, and the loop is told. Found on the way: the shared plugin list leaked the caller's state, and a refusal mentioning the map triggered the map retry |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 
@@ -14216,3 +14217,81 @@ accepted as a host. The refusal is now raised outside the `try`.
 - The per-user setup script and package cache (step 3).
 - Keys added by the proxy (step 4).
 - gVisor (step 5).
+
+## Stage 125 — The tab says Tools, and a user can switch a built-in off for themselves {#stage-125}
+
+**Why.** Two requests from the user (2026-12-01):
+- Call these things "tools", as users do.
+- Add a way for a user to turn a built-in on or off.
+
+**The rename.** In the UI, "Plugins" became "Tools".
+- **What changed:**
+  - the top tab and the sidebar rail;
+  - the headings: "Your skills and tools", "Rules", "Compute environment", "Built-in tools";
+  - the create-mode banner and button, which say "tool" and no longer say "plugin";
+  - the strings the agent says to users ("Tools > Installed", "Tools > Compute environment").
+- **"Plugin" stays the package's name** in the code, the API (`GET /agent/plugins`, `plugin.json`,
+  `AGENT_PLUGINS_DISABLED`) and these docs. A plugin binds zero or more tools, and may add a panel,
+  a guard or a check, and the registry, installs and versions all work on that unit.
+- **A stale line in the Market was corrected.** "Sharing plugins that add tools comes later" had not
+  been true since stage 121.
+
+**The switch** (`agent_runtime/plugin_prefs.py`):
+- **What it does.** A signed-in user may switch off a built-in that binds tools.
+  `PluginRegistry.resolve_tools` leaves its tools out of that user's turns, from the next one, so
+  the model never sees them.
+- **What it replaces.** The only way before was a rule that refused the tool. That rule still
+  offered the tool to the model, and cost a step every time it was called.
+- **What it leaves alone:**
+  - Guards and checks are not switchable, since they are the deployment's policy. The switch removes
+    tools only, so `compute_env`'s guard still asks for a host even with its tool off.
+  - The deployment always wins: a user cannot switch on what it left off.
+  - `user_plugins` and `create_mode` are switched elsewhere (installs, and the composer's toggle).
+- **Routes:** `GET /agent/tool-switches` and `PUT /agent/tool-switches/<id>` `{on}`, in a blueprint
+  registered in one line. A switch on each built-in row ("On for me" / "Off for me"), and an "off
+  for you" badge.
+- **The single loop is told** which built-ins the user switched off, and where to switch them back
+  on (`plugin_prefs.note_for_turn`).
+
+**Found on the way, and fixed:**
+- **The shared plugin list leaked the caller's state.**
+  - `catalog.describe()` is cached for everyone, but it was built inside whichever request missed
+    the cache.
+  - Built for a user who had switched `terrain` off, it would have shown terrain as "binds no tool
+    here" to every caller. The same was already true of `user_plugins` and its installs.
+  - It is now built with no signed-in user (`identity.set_user(None)`), so it describes the
+    deployment.
+- **Not telling the model cost time.** With terrain off, "compute the slope map around Urbana and
+  put it on the map" spent 105 s on workarounds: a geodata search, then code that tried to fetch
+  elevation.
+- **Telling it exposed an older bug.** The model then declined, writing roughly "I cannot put a
+  slope map on the map…".
+  - `_CLAIMS_MAP_RE` matches "on the map" anywhere, so the map check took the refusal for a claim
+    and handed back "This turn has no add_map_layer record…".
+  - The retry's final message was the model deliberating, ending in a quote of that observation
+    (111 s).
+  - The fix is `graph._affirms_map`: a sentence counts only if it does not negate itself or
+    condition it (not, cannot, nothing, if, would, will…). Both the single loop's check and the
+    peers' summary check use it.
+  - The re-run: the map check did not fire, and the turn took 51 s.
+- **Still open: the model narrates.** The final message still opened with narration ("Let me
+  confirm my understanding…"), which deepseek-v4-flash also does without the switch. It is not
+  addressed here.
+
+**Checked in the browser,** in token mode with a local cookie, Lumen deepseek-v4-flash and the single
+loop:
+- the tabs read Chat · Tools · Workflows, and the four headings are renamed;
+- 24 built-ins carry a switch;
+- switching `terrain` off showed "off for you", and the turn bound 46 tools instead of 50, with no
+  terrain call;
+- switching it back on cleared the badge. There were no page errors.
+
+**Tests:**
+- `rag_pipeline/tests/test_plugin_prefs.py` (7) covers:
+  - which plugins can be switched;
+  - tools leaving that user's turns and no one else's;
+  - guards still answering;
+  - refusals, and the routes;
+  - the shared list built as nobody;
+  - the loop's note.
+- `rag_pipeline/tests/test_map_claim_negation.py` (8 cases) covers the map-claim fix.

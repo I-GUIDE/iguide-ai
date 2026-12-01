@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { AgentConfig } from '../agentClient';
 import { type ComputeEnv, type Level, fetchComputeEnv, saveComputeEnv } from '../computeEnv';
 
-// The user's compute environment in the Plugins tab (stage 124): how much network their code runs
+// The user's compute environment in the Tools tab (stage 124): how much network their code runs
 // get, up to the deployment's ceiling, and the hosts they added. The agent can ask to add a host,
 // and only the user's approval on the card adds it; removing one needs no approval.
 

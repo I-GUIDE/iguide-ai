@@ -4521,6 +4521,25 @@ _CLAIMS_MAP_RE = re.compile(
     r"\binteractive\s+map\b|\bon\s+the\s+map\b|\bmap\s+beside\b|\bheat\s+layer\b|\bmap\s+layer\b",
     re.I,
 )
+# A sentence that names the map while saying it is NOT there (or only would be, if) is a refusal or
+# an offer, not a claim. Found
+# live (stage 125): with the terrain tools switched off, "I cannot put a slope map on the map"
+# matched _CLAIMS_MAP_RE, the check handed back "This turn has no add_map_layer record…", and the
+# retry's final message was the model deliberating in front of the user.
+_MAP_NEGATION_RE = re.compile(
+    r"\b(?:not|no|cannot|can't|can not|couldn't|could not|unable|nothing|without|isn't|wasn't|"
+    r"won't|didn't|did not|never|instead of|if|once|would|could|will)\b|n't\b", re.I)
+
+
+def _affirms_map(text: str) -> bool:
+    """Whether some sentence of *text* says a result IS on the map: it matches _CLAIMS_MAP_RE and
+    does not negate itself."""
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", str(text or "")):
+        if _CLAIMS_MAP_RE.search(sentence) and not _MAP_NEGATION_RE.search(sentence):
+            return True
+    return False
+
+
 _MAP_NOT_DELIVERED_OBSERVATION = (
     "This turn has no add_map_layer record, so the user's interactive map received nothing. "
     "A PNG from heatmap_image / choropleth_image / render_map_image is a static picture: it "
@@ -4970,7 +4989,7 @@ def default_analyze_fn(*, llm: Optional[Any] = None, include_mcp_tools: bool = T
         # nothing however promising its name.
         on_map = _map_delivered_this_turn(artifacts)
         wants_map = bool(_WANTS_MAP_RE.search(query or "")
-                         or _CLAIMS_MAP_RE.search(result["summary"] or ""))
+                         or _affirms_map(result["summary"] or ""))
         # Skipped for a chat-only client: it has no map to deliver to (client_profile).
         if input_file_ids and wants_map and not on_map and not caps and not chat_only():
             emit_trace_event(

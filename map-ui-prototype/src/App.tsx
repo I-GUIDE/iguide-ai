@@ -127,7 +127,7 @@ export default function App() {
   // A share link (`?example=<token>`) opens the Workflows tab on the example it names.
   // The token stays in state until the panel has opened it, then leaves the address bar too.
   const [shareToken, setShareToken] = useState<string | null>(() => shareTokenFrom());
-  // A skill's share link opens the Plugins tab, where the skill is shown to read and install.
+  // A skill's share link opens the Tools tab, where the skill is shown to read and install.
   const [skillToken, setSkillToken] = useState<string | null>(() => skillTokenFrom());
   const [tab, setTab] = useState<AppTab>(() => (shareTokenFrom() ? 'demos' : skillTokenFrom() ? 'plugins' : 'chat'));
   // A demo step on its way to the composer (see ChatPanel's `seed`).
@@ -145,7 +145,7 @@ export default function App() {
   // Which models this agent will accept. Fetched once so the picker offers what is actually
   // served rather than a hardcoded list that drifts; null just means "agent default only".
   const [models, setModels] = useState<ModelCatalogue | null>(null);
-  // The agent's plugins, for the Plugins tab. `undefined` until the first answer; null when the
+  // The agent's plugins, for the Tools tab. `undefined` until the first answer; null when the
   // agent could not be asked.
   const [plugins, setPlugins] = useState<PluginList | null | undefined>(undefined);
   // The rs-embed plugin's operations panel (it was a tab of its own; see uiVariant.AppTab).
@@ -276,7 +276,7 @@ export default function App() {
     void fetchModels(asAgentConfig()).then((m) => { if (live) setModels(m); });
     return () => { live = false; };
   }, [mode, cfg.endpoint, cfg.apiKey]);   // re-ask when the target or credential changes
-  // The plugin list is asked for when the Plugins tab opens, and again each time it does: the
+  // The plugin list is asked for when the Tools tab opens, and again each time it does: the
   // server caches it, and a list read at page load would go stale across a redeploy.
   const refreshPlugins = useCallback(() => {
     setPlugins((prev) => (prev === null ? undefined : prev));
@@ -1191,10 +1191,10 @@ export default function App() {
             )}
           </aside>
         )}
-        {/* The Plugins tab's list sits in the same left column the Workflows tab uses, for the
+        {/* The Tools tab's list sits in the same left column the Workflows tab uses, for the
             same reason: the conversation keeps its room, and carries across the tabs. */}
         {tab === 'plugins' && (
-          <aside className={`demoside${demoOpen ? '' : ' closed'}`} aria-label="Plugins">
+          <aside className={`demoside${demoOpen ? '' : ' closed'}`} aria-label="Tools">
             <div hidden={!demoOpen}>
               <PluginPanel list={plugins ?? null} loading={plugins === undefined && mode === 'live'}
                 openPanelId={openPanel?.id ?? null}
@@ -1222,8 +1222,8 @@ export default function App() {
             </div>
             {!demoOpen && (
               <button type="button" className="demorail" onClick={() => setDemoOpen(true)}
-                      title="Show the plugins" aria-label="Show the plugins">
-                <span>Plugins</span>
+                      title="Show the tools" aria-label="Show the tools">
+                <span>Tools</span>
               </button>
             )}
           </aside>

@@ -1961,6 +1961,10 @@ app.register_blueprint(_rules_blueprint(_examples_caller))
 from api.compute_env_routes import make_blueprint as _compute_env_blueprint  # noqa: E402
 
 app.register_blueprint(_compute_env_blueprint(_examples_caller))
+# Each user's on/off switches on built-in tools (stage 125), the same way.
+from api.plugin_prefs_routes import make_blueprint as _plugin_prefs_blueprint  # noqa: E402
+
+app.register_blueprint(_plugin_prefs_blueprint(_examples_caller))
 
 
 @app.route('/agent/plugins', methods=['GET'])

@@ -151,8 +151,13 @@ class PluginRegistry:
         """
         tools: List[Any] = []
         owner: Dict[str, str] = {}
+        # Built-ins the signed-in caller switched off for their own turns (stage 125): their tools
+        # are not bound, so the model never sees them. Guards and checks are not affected.
+        from agent_runtime.plugin_prefs import off_for_turn
+
+        user_off = off_for_turn()
         for plugin, impl in self._impls("tools", ctx.peer):
-            if plugin.id in exclude:
+            if plugin.id in exclude or plugin.id in user_off:
                 continue
             try:
                 if not plugin.when(ctx):

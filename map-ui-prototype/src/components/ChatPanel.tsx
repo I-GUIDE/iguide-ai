@@ -162,7 +162,7 @@ interface Props {
   hasRegion: boolean;
   mapVisible: boolean;
   models: ModelCatalogue | null;
-  /** The rs-embed plugin's operations panel is open (Plugins > Installed > rs_embed). */
+  /** The rs-embed plugin's operations panel is open (Tools > Installed > rs_embed). */
   rsTools: boolean;
   /** A panel a plugin declared as elements, shown above the composer (stage 118). */
   declaredPanel?: PanelDecl | null;
@@ -1018,8 +1018,8 @@ export function ChatPanel(p: Props) {
       <div className="composer">
         {p.createMode && (
           <div className="createbanner" role="status">
-            <strong>Create mode</strong>: describe a tool and the agent writes it as a plugin, tests it
-            in the sandbox, and leaves it under Plugins &gt; Installed as a draft for you to read and
+            <strong>Create mode</strong>: describe a tool and the agent writes it, tests it
+            in the sandbox, and leaves it under Tools &gt; Installed as a draft for you to read and
             install. Nothing it writes is active until you install it.
           </div>
         )}
@@ -1039,8 +1039,8 @@ export function ChatPanel(p: Props) {
           {p.onToggleCreate && p.mode === 'live' && (
             <button type="button" className={`circle create ${p.createMode ? 'on' : ''}`}
                     onClick={p.onToggleCreate} aria-pressed={!!p.createMode}
-                    aria-label={p.createMode ? 'Leave create mode' : 'Create a plugin'}
-                    title={p.createMode ? 'Leave create mode' : 'Create mode: have the agent write a tool plugin for you'}>
+                    aria-label={p.createMode ? 'Leave create mode' : 'Create a tool'}
+                    title={p.createMode ? 'Leave create mode' : 'Create mode: have the agent write a tool for you'}>
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8"
                    strokeLinecap="round" strokeLinejoin="round">
                 <path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3h7Z" />
