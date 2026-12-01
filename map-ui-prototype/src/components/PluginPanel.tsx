@@ -2,11 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 
 import type { AgentConfig, PluginList, PluginRow } from '../agentClient';
 import { drawable } from '../panels';
+import { host } from '../shell/host';
+
 import { type ToolSwitches, fetchToolSwitches, setToolSwitch } from '../toolSwitches';
 import { DeclaredPanel } from './DeclaredPanel';
 import { ComputeEnvSection } from './ComputeEnvSection';
 import { RulesSection } from './RulesSection';
 import { SkillsSection } from './SkillsSection';
+
+// A widget is offered only when the frontend plugin that draws it is on this page.
+const LOADED_WIDGETS = { has: (name: string) => !!host.keyed('panel.widgets', name) };
 
 // The Tools tab (stage 125; "Plugins" before): what this agent can do, and what people have shared.
 // Users think in tools, so the tab says tools; "plugin" stays the word for the installable package
@@ -105,7 +110,7 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
                 {row.state === 'on' ? [row.when, row.note].filter(Boolean).join(' · ') : row.note}
               </div>
             )}
-            {row.state === 'on' && drawable(row.panel) && (
+            {row.state === 'on' && drawable(row.panel, LOADED_WIDGETS) && (
               <button type="button" className="demoback plugin-open" aria-pressed={openPanelId === row.id}
                       onClick={() => onTogglePanel(row)}
                       title={`${row.panel!.title}: ${row.panel!.slot === 'composer' ? 'shown above the message box' : 'shown here'}`}>

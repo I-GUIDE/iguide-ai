@@ -11,7 +11,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { streamChat, type AgentConfig, type FileRecord, type MapLayerEvent } from './agentClient';
+import { streamChat, type AgentConfig, type FileRecord } from './agentClient';
+import { parseMapLayer, type MapLayerEvent } from './plugins/map/events';
 import { layerVerdicts, normaliseRecording, parseJsonl, queryOf, replayLayers, toSse, withRecordedAnswer,
   type RecordedEvent } from './replay';
 import { replayHandler } from '../scripts/replay-server';
@@ -154,7 +155,12 @@ const seen: MapLayerEvent[] = [];
 let files: FileRecord[] = [];
 const tools: string[] = [];
 const res = await streamChat('How many schools within 1 mile?', { threadId: 't' }, cfg, {
-  onMapLayer: (l) => seen.push(l), onFile: (f) => { files = f; }, onToolCall: (n) => tools.push(n),
+  onEvent: (name, p) => {
+    if (name !== 'map_layer') return false;
+    const l = parseMapLayer(p); if (l) seen.push(l);
+    return true;
+  },
+  onFile: (f) => { files = f; }, onToolCall: (n) => tools.push(n),
 });
 eq('streamChat: the answer arrives', res.answer, '**20 schools.**\n\n⚠️ Check this answer.');
 eq('streamChat: the tool call arrives', tools, ['overpass_search']);

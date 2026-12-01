@@ -130,6 +130,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 131 | [A built-in plugin can live in a package directory](#stage-131) | 2026-12-01 | `agent_runtime/plugins/packages/<id>/` with `PLUGIN`, discovered at boot beside `builtin.py`'s manifests; its tests under `rag_pipeline/tests/plugin_packages/<id>/`. The first step of admin mode: a plugin-only change is recognisable from its paths |
 | 132 | [Create mode starts from a template, reads a guide on demand, and is told what a failure means](#stage-132) | 2026-12-01 | A shipped skill (`skills/writing-tool-plugins`) holds the guide, six references and three templates the host accepts; `plugin_draft_start` copies one, `plugin_guide` reads a topic, and every failing draft result carries `next`. Create-mode prompt 8,496 to 5,573 characters with two more tools |
 | 133 | [The admin gate: a change is graded from outside it](#stage-133) | 2026-12-01 | `admin_gate.py` reads two commits: scope by paths (one plugin package), protected-path labels, the architecture-entry rule, and the BASE commit's tests run on the change's code. Real runs on this repository: a gated example package passes, an always-on one fails on the one test that should catch it |
+| 134 | [The page is a shell with slots, and the map is its first plugin](#stage-134) | 2026-12-01 | `map-ui-prototype/src/shell/` declares eleven slots; `src/plugins/map/` and `src/plugins/rs-embed/` fill them, each its own chunk. `App.tsx` 1,335 to 839 lines with no map import. 12 recorded turns replay to the same layers and pixels; with the map left out the page fetches no map code and the turn is `chatOnly` (37 tools bound against 50) |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -15305,3 +15306,95 @@ They took three rounds, and the first two found real problems:
 
 **Not done.** The run that produces a change (the CLI peer in a container on a fresh clone), the
 harness subset as part of the grade, opening the draft pull request, and the admin's entry point.
+
+## Stage 134 — The page is a shell with slots, and the map is its first plugin {#stage-134}
+
+**Why.** [plugin-system-plan.md, "A small core, and everything else a plugin"](plugin-system-plan.md#a-small-core-and-everything-else-a-plugin),
+step 1 (the maintainer's direction of 2026-12-01: keep a basic loop and make every add-on a plugin,
+"including the map ui and future frontend changes"). Before this stage the map was the page:
+`App.tsx` (1,335 lines) held the layer list, the drawn region, the map's part of every turn, of
+every saved conversation and of every upload, and `ChatPanel.tsx` took eight props about it. A
+page without a map could not be built, and a frontend change of another kind had nowhere to go
+but the same two files.
+
+**Change.**
+- **The shell** (`map-ui-prototype/src/shell/`):
+  - `slots.ts` is the registry. A slot is declared with how many entries it takes (one, a list in
+    order, or one per key). An entry for a slot nobody declared fails when the plugin is installed,
+    as does a second entry for a single slot or a repeated key. Removing a plugin removes what it
+    added and the slots it declared.
+  - `plugin.ts` declares the shell's eleven slots with what each takes, and `Shell`, what a plugin
+    may read and do.
+  - `host.ts` installs plugins, all of a plugin or none of it.
+  - `store.ts` is a small store for a plugin's state, shared by its components and its stream
+    handlers.
+- **The slots:**
+
+  | Slot | Takes | Filled by the map with |
+  |---|---|---|
+  | `main` | one | the pane beside the chat. The shell owns whether it is open, its width and the seam |
+  | `app.effects` | list | opening the pane when the first layer arrives |
+  | `composer.buttons` | list | the Map button |
+  | `chat.toolbar` | list | "Clear region" |
+  | `settings.rows` | list | the "Spatial tools" setting |
+  | `answer.sections` | list | "this layer did not draw" on the answer card |
+  | `panel.widgets` | keyed | (rs-embed's operations, by the name its backend manifest gives) |
+  | `turn` | list | request fields, the `map_layer` and `map_action` events, and the wait for layer downloads |
+  | `session` | list | the layers and region of a saved conversation |
+  | `upload` | list | the preview of an uploaded GeoJSON |
+  | `chat.offline` | one | the offline demo |
+
+- **The map plugin** (`src/plugins/map/`): the code that was in `App.tsx`, moved without a change
+  in behaviour. `turn.ts` is its part of a turn, `session.ts` its part of a saved conversation and
+  an upload, `offline.ts` the offline demo, `events.ts` the parsing of its two stream events.
+- **The rs-embed plugin** (`src/plugins/rs-embed/`): the operations panel that was 240 lines of
+  `ChatPanel.tsx`. It needs the map, and is left out when the map is.
+- **The stream client names no event of the map's.** `streamChat` takes `onEvent(name, payload)`
+  and `extra` request fields. A plugin that handles an event owns it.
+- **A turn is chat-only unless a plugin says otherwise.** The shell starts each request with
+  `chatOnly: true`, and the map removes it and sends `mapState`. So "this client has no map" is
+  now "the map plugin is not loaded", decided in one place.
+- **Each plugin is its own chunk** (`src/plugins/index.ts`). `VITE_UI_WITHOUT=map` at build, or
+  `?ui-without=map` in the address, leaves it out, and with it every plugin that needs it.
+- **A widget is offered only when its plugin is on the page.** The Tools tab asked a fixed list
+  (`panels.KNOWN_WIDGETS`) whether a panel could be drawn. It now asks the `panel.widgets` slot.
+
+**What did not move, and why.** The map's files outside `src/plugins/map/` (`AgentMap.tsx`,
+`LeftPanel.tsx`, `toDeckLayer.ts`, `layerHost.ts` and six more) stay where they are, so their
+check scripts and their history stay put. `npm run check:shell` holds the property that matters
+instead: none of them is reachable from the shell by a static import. The Workflows and Tools tabs
+and create mode are still in the shell. They are the next step, and the tab and sidebar slots are
+declared when they move.
+
+**Tests.**
+- `npm run check:slots` (22 checks): the registry's rules, install-all-or-nothing, and which
+  plugins load when one is left out.
+- `npm run check:shell`: bundles the page as a build does and reads which files the entry reaches
+  by static import. The shell is 53 files and 1.30 MB of 5.45 MB unminified. On its first run it
+  failed, correctly: `ChatPanel` imported the starter questions from `agentBrain.ts`, which pulled
+  in `overpass.ts`. The questions moved to `suggestions.ts`.
+- `check:files` read `App.tsx` for a bare `fetch(resolveUrl(`. Those call sites moved, so it now
+  reads the shell and every plugin file.
+- The other 21 check scripts pass unchanged, except `check:replay`, which now parses `map_layer`
+  with the plugin's parser through `onEvent`.
+- The Python suites are unchanged by this stage (it edits a comment and two docstrings there):
+  5290 passed in `rag_pipeline/tests/`, 170 in `tests/`.
+
+**Measured.**
+- **Recorded turns, before and after** (`gis_harness.screenshots`, 12 turns from three recorded
+  conversations, each replayed through the page built from the commit before and from this one):
+  the same layers drawn in all 12 (32 of 32). Below the replay strip, whose text names the run
+  directory, 8 screenshots are identical pixel for pixel and 4 differ in 28 to 152 pixels of
+  1.9 to 3.0 million, all inside basemap tiles.
+- **Live, with the map** (local agent, Lumen deepseek-v4-flash, the single loop): a county
+  boundary drawn in 21 s; a right-drag region carried in the next request with the layer in
+  `mapState`; an uploaded GeoJSON previewed; the pane hidden and shown; the setting saved under
+  its old key; a new conversation, then the first one reopened with "1 layer(s) restored"; the
+  rs-embed panel staging and re-staging a question. No page errors.
+- **Live, with `?ui-without=map`:** 0 requests for map code against 13 with it, no Map button and
+  no "Spatial tools" setting, the rs_embed row offers no panel, and the request carries
+  `chatOnly: true`. The server bound 37 tools for that turn against 50 with the map.
+
+**Not done.** A plugin cannot yet add a tab. The shell still holds two strings about the map: the greeting
+used when a plugin fills the main pane, and the Stop message. The page waits for the map's chunk before its first paint, as it did when
+the map was in the main bundle.

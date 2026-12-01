@@ -101,7 +101,7 @@ async function shoot(key: string, ev: string): Promise<void> {
   let status = 'done';
   try {
     await page.goto(`${base}/?replay=${key}`, { waitUntil: 'domcontentloaded' });
-    // The turn ends when its layers have downloaded (or LAYER_WAIT_MS in App.tsx gave up on them).
+    // The turn ends when its layers have downloaded (or LAYER_WAIT_MS in src/plugins/map/turn.ts gave up on them).
     await page.waitForFunction(() => !!document.documentElement.dataset.replay, null, { timeout: 60_000 })
       .catch(() => { status = 'timeout'; });
     if (status === 'done') status = await page.evaluate(() => document.documentElement.dataset.replay || 'timeout');

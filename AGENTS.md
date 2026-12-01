@@ -1073,6 +1073,27 @@ module-level comments for the current, dated state rather than trusting a value 
 `docs/persistent-state.md` is the reference for what each store holds and who reclaims it,
 companion to the history below.
 
+## The page is a shell, and the map is a plugin
+
+`map-ui-prototype/src/shell/` is a chat page with named slots (stage 134). Everything about a kind
+of result is a frontend plugin under `src/plugins/<id>/` that fills them. The map is the first:
+its pane, its composer button, its stream events, its part of a saved conversation and of an
+upload are all registered in `src/plugins/map/index.tsx`.
+
+- **The shell must not import a plugin's code.** `npm run check:shell` bundles the page and fails
+  if a map file or library is reachable from the entry by a static import. A type-only import is
+  fine. This is what lets `?ui-without=map` (or `VITE_UI_WITHOUT=map`) fetch no map code.
+- **A new region, button, event handler or saved field is a slot entry, not an edit to `App.tsx`
+  or `ChatPanel.tsx`.** If no slot fits, declare one in `shell/plugin.ts` (`SlotTypes` and
+  `SHELL_SLOTS` together). An entry for an undeclared slot fails at load, on purpose.
+- **A turn is chat-only unless a plugin removes the flag.** The shell sends `chatOnly: true`. The
+  map's `request` hook deletes it and adds `mapState`. Do not send map fields from the shell.
+- **A plugin's state lives in its own store** (`shell/store.ts`), because its stream handlers run
+  outside React. `host.shell()` is the shell for such code, and `useShell()` for a component.
+- **A plugin here is code this repository ships.** A user's plugin never runs in the page. Its
+  interface is a declared panel the page draws (`src/panels.ts`).
+- The Workflows and Tools tabs and create mode are still in the shell.
+
 ## The gateway
 
 The gateway (`gateway/`) is the trusted layer between the frontend and the agent that

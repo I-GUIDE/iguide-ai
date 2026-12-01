@@ -19,7 +19,7 @@ URBANA = [-88.212, 40.108, -88.200, 40.119]
 
 
 def _client_layer_id(label: str) -> str:
-    """Mirrors map-ui-prototype/src/App.tsx: ``artifact-${label.toLowerCase().replace(...)}``.
+    """Mirrors map-ui-prototype/src/plugins/map/turn.ts: ``artifact-${label.toLowerCase().replace(...)}``.
 
     The client then replaces an existing layer whose id matches, so two labels that reduce to
     one id means one of the two rasters never reaches the map.

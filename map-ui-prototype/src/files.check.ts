@@ -7,7 +7,7 @@
  * agent.i-guide.io on 2026-10-04: four layer downloads in one turn, all 403 `not_signed_in`,
  * from a browser whose chat and upload calls had both gone through on the same key.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { fetchAgentFile, type AgentConfig } from './agentClient';
 
 let bad = 0;
@@ -63,8 +63,11 @@ eq('the abort signal is kept', seen.init?.signal === ctl.signal, true);
 
 // The class, not the instance: three call sites in App.tsx had each fetched an agent file bare.
 // npm runs this from the package root, so the source is read from there.
-const bare = readFileSync('src/App.tsx', 'utf8').match(/\bfetch\(resolveUrl\(/g) || [];
-eq('App.tsx fetches no agent file bare', bare.length, 0);
+// Those call sites are the map plugin's now, so the shell and every plugin file are read.
+const sources = ['src/App.tsx', ...readdirSync('src/plugins', { recursive: true })
+  .map((f) => `src/plugins/${f}`).filter((f) => /\.tsx?$/.test(f))];
+const bare = sources.flatMap((f) => readFileSync(f, 'utf8').match(/\bfetch\((shell\.)?resolveUrl\(/g) || []);
+eq('the shell and the plugins fetch no agent file bare', [sources.length > 5, bare.length], [true, 0]);
 
 console.log(bad ? `\n${bad} FAILED` : '\nall passed');
 process.exit(bad ? 1 : 0);

@@ -949,8 +949,8 @@ def _visible_state_lines(rows: List[Dict[str, Any]]) -> List[str]:
 # describing the map it had just filled.
 #
 # Every clause is true of the deployed client: MapLibre supplies drag-pan and scroll-zoom, the
-# layers panel toggles and removes each layer (App.tsx toggleLayer/removeLayerById), and the
-# deck.gl overlay is wired with getTooltip and onClick over pickable vector layers
+# layers panel toggles and removes each layer (toggleLayer/removeLayerById in the map plugin,
+# map-ui-prototype/src/plugins/map/MapPane.tsx), and the deck.gl overlay is wired with getTooltip and onClick over pickable vector layers
 # (components/AgentMap.tsx). Heatmap and raster layers are deliberately NOT pickable, hence
 # "vector" — do not widen this line past what the client does, since its whole purpose is to be
 # a span the auditor can trust.

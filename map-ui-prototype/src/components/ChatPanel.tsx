@@ -1,14 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { describeCall, type AgentQuestion } from '../question';
-import type { LayerArtifact } from '../contracts';
 import type { CodeProgress, FileRecord, ModelCatalogue, TraceLine } from '../agentClient';
 import { runBarTitle } from '../codeRun';
-import { SUGGESTIONS } from '../agentBrain';
+import { SUGGESTIONS } from '../suggestions';
 import type { AppTab } from '../uiVariant';
 import { groupedSources, sourceHref, sourceThumb, type SourceGroup } from '../answerFormat';
 import { hiddenNote } from '../modelChoice';
 import { DeclaredPanel } from './DeclaredPanel';
 import type { PanelDecl } from '../panels';
+import { host } from '../shell/host';
+import { SlotList } from '../shell/ShellContext';
+import type { ComposerApi } from '../shell/plugin';
 
 export interface ChatMessage {
   role: 'user' | 'agent';
@@ -22,9 +24,6 @@ export interface ChatMessage {
   layers?: { id: string; label: string; source: string }[];
   response?: any;
   streaming?: boolean;
-  /** Layers the agent sent this turn that did not draw, one sentence each (layerLoad.ts). On
-   *  the card because the answer may say they are on the map, and the trace is folded. */
-  mapWarnings?: string[];
   /** The question this turn ended on, when it ended on one (question.ts). Its options are
    *  buttons while it is the last message; once the user has replied it is just text. */
   question?: AgentQuestion;
@@ -38,151 +37,32 @@ export interface AgentCfg { endpoint: string; uploadEndpoint: string; apiKey: st
                             codePeer?: string; codePeerModel?: string; orchestration?: string;
                             validation?: string }
 
-// The satellite-embedding models the service actually offers, grouped the way the choice
-// matters: a precomputed model answers in seconds, an on-the-fly one runs the encoder. Six of
-// the twenty, chosen to be worth demonstrating rather than exhaustive — "Which satellite
-// embedding models can I use?" asks the agent for the full list, live.
-const RS_MODELS: { group: string; ids: string[] }[] = [
-  { group: 'Precomputed — answers in seconds', ids: ['gse', 'copernicus', 'tessera'] },
-  { group: 'On the fly — runs the encoder', ids: ['clay', 'prithvi', 'terramind'] },
-];
-
-const RS_YEARS = ['2024', '2023', '2022', '2021', '2020', '2019', '2018'];
-
-// embed_region truncates to _MAX_MODELS_PER_CALL SILENTLY (rs_embed_tools._MAX_MODELS_PER_CALL), so a
-// sixth pick would vanish without a word. Stop at the cap in the UI, where it can be explained.
-const RS_MAX_MODELS = 5;
 // How tall the composer may grow before it starts scrolling. Four lines holds every staged
 // operation question, and stops a pasted wall of text from eating the conversation above it.
 const COMPOSER_MAX_ROWS = 4;
-// The second group runs the encoder at request time. Every model in one embed_region call shares
-// a SINGLE 600s budget (rs_embed_tools._TIMEOUT_S, 600s), so two of these together can blow it and lose the
-// whole call — including the models that had already finished.
-const RS_ONTHEFLY = ['clay', 'prithvi', 'terramind'];
-
-// Written as the phrase that goes INTO the question, so the composed prompt reads like some-
-// thing a person would type rather than a form serialised into a sentence. `over` is the same
-// window across SEVERAL years, for the Change question.
-const RS_SEASONS: { id: string; label: string; phrase: (y: string) => string; over: (ys: string) => string }[] = [
-  { id: 'summer', label: 'Jun–Sep',    phrase: (y) => `June–September ${y}`,     over: (ys) => `June–September of ${ys}` },
-  { id: 'spring', label: 'Mar–May',    phrase: (y) => `March–May ${y}`,          over: (ys) => `March–May of ${ys}` },
-  { id: 'autumn', label: 'Sep–Nov',    phrase: (y) => `September–November ${y}`, over: (ys) => `September–November of ${ys}` },
-  { id: 'year',   label: 'whole year', phrase: (y) => `the whole of ${y}`,       over: (ys) => `the whole of ${ys}` },
-];
-
-/** The years the Change question compares: `year` and two before it, two apart where there is
- *  room. Naively year-4/year-2 both clamp to the 2017 floor (GSE's first year), so 2018 and 2019
- *  each asked about "2017, 2017 and 2019" — and now that every year is put on the map, that is
- *  two identical layers, not just a clumsy sentence. Fill upward instead, and return however many
- *  distinct years actually exist: at 2018 there are only two. */
-function rsChangeYears(year: string): string[] {
-  const y = Number(year);
-  const lo = 2017;
-  const seen = new Set<number>();
-  for (const v of [y - 4, y - 2, y]) seen.add(Math.max(lo, v));
-  for (let v = lo; seen.size < 3 && v <= y; v++) seen.add(v);
-  return [...seen].sort((a, b) => a - b).map(String);
-}
-
-/** "a", "a and b", "a, b and c" — the question has to read like English, not a serialised array. */
-function listJoin(items: string[]): string {
-  if (items.length < 2) return items[0] || '';
-  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
-}
-
-// The four operations, composed from the current model and period rather than frozen. The
-// point of the demo is that these ARE parameters — a fixed "gse, June–September 2022" shows
-// one cell of the space and hides that the rest exists.
-function rsActions(models: string[], year: string, season: string) {
-  const sn = RS_SEASONS.find((s) => s.id === season) || RS_SEASONS[0];
-  const when = sn.phrase(year);
-  const changeYears = rsChangeYears(year);
-  // Only Embed takes several, and the reason is real rather than historical: embed_region sends
-  // the whole list to /api/embed in ONE request and gets a layer back per model. The other three
-  // are composed from ONE embedding — clustering it, differencing it across periods, running a
-  // head on it — and each of those is defined against a single latent space, so a second model
-  // would mean a second, separate analysis rather than a richer one. The rest read the first pick.
-  // (There are no segment/change/predict tools to check against; see the composition contract in
-  // embed_region's docstring.)
-  const model = models[0] || 'gse';
-  const many = models.length > 1;
-  const modelList = listJoin(models);
-  return [
-    // Deliberately NOT "side by side" or "on a shared basis" for several models: that is the
-    // documented trigger for align_embedding_colors, which REFUSES across models — each has its
-    // own dimension and its own arbitrary frame (gse 64, tessera 128, terramind 384,
-    // copernicus/prithvi 768), so a shared PCA basis is undefined, not merely unimplemented.
-    // Each model gets its own layer and its own colours, and the sentence promises nothing more.
-    { label: 'Embed',
-      prompt: many
-        // Every model renders the SAME footprint at opacity .85, so the layers stack and only the
-        // top one shows — without being told, that reads as "only one model ran". Asking for the
-        // list is what turns the stack into something navigable with the layer-list eye toggles.
-        ? `Embed this drawn region with the ${modelList} models for ${when}, put each model's embedding on the map as its own layer, and list them — they cover the same ground, so only the top one is visible until I toggle the rest.`
-        : `Embed this drawn region with the ${model} model for ${when} and put the embedding on the map.` },
-    // Every operation below the first is COMPOSED from the embedding rather than naming a
-    // one-shot tool, because those tools no longer exist: the agent embeds, then writes the
-    // clustering / differencing / prediction against the package in code. The questions are
-    // worded as outcomes, not as tool calls, so they keep working as the composition changes.
-    { label: 'Segment',
-      prompt: `Embed this drawn region with the ${model} model for ${when}, then cluster that embedding into 6 look-alike zones and put the zones on the map.` },
-    // Composed rather than asking for a change tool, which returned a CSV and NO layer and threw
-    // its per-year embeddings away — it told you THAT the place changed, not what changed.
-    // Embedding each year instead puts them all on the map (start/end are part of the layer id,
-    // so they do not collide), leaves reusable packages behind, and makes the change readable as
-    // colour change. Here a shared basis IS meaningful: one model, one space, and
-    // align_embedding_colors already numbers same-region repeats.
-    { label: 'Change',
-      prompt: `Embed this drawn region with the ${model} model for ${sn.over(listJoin(changeYears))}, put each year's embedding on the map on one shared colour basis, and work out from them how much the region changed year to year.` },
-    { label: 'Predict',
-      prompt: `Embed this drawn region with the ${model} model for ${when}, then run whatever pretrained heads cover ${model} on that embedding and report each prediction with its validation score. If no head covers ${model}, say so and tell me which models do.` },
-  ];
-}
-
-// Starter questions for the remote-sensing tab. None of these needs a region drawn first — a
-// starter that fails until you have done something else teaches the wrong thing about the tab.
-const RS_SUGGESTIONS = [
-  'Which satellite embedding models can I use?',
-  'Embed Urbana, Illinois with the GSE model',
-  'What can you do with satellite embeddings?',
-  // Was "Compare Champaign and Urbana on a shared PCA basis" — the heaviest thing on the page
-  // sitting where the lightest ought to be. It embedded two WHOLE cities (~30 km² each, tens of
-  // thousands of tiles) before it could align anything, so the one starter a visitor is most
-  // likely to click ran for minutes and spent imagery quota on the deployment's credential.
-  // A 1 km box each keeps the point of it — one shared basis is what makes two regions
-  // comparable by colour at all — at roughly a thirtieth of the ground, and names GSE, which
-  // is precomputed and returns in seconds rather than being computed on the fly.
-  'Compare 1 km boxes in Champaign and Urbana with GSE on a shared colour basis',
-];
 
 interface Props {
   messages: ChatMessage[];
   busy: boolean;
   tab: AppTab;
-  hasRegion: boolean;
-  mapVisible: boolean;
   models: ModelCatalogue | null;
-  /** The rs-embed plugin's operations panel is open (Tools > Installed > rs_embed). */
-  rsTools: boolean;
+  /** The widget of the plugin panel that is open (Tools > Installed), when it names one. A
+   *  frontend plugin draws it, from the `panel.widgets` slot. */
+  widget: string | null;
   /** A panel a plugin declared as elements, shown above the composer (stage 118). */
   declaredPanel?: PanelDecl | null;
-  layers: LayerArtifact[];
   mode: Mode;
   cfg: AgentCfg;
-  spatial: boolean;
   showSettings: boolean;
   resolveUrl: (u: string) => string;
   onSend: (text: string) => void;
   onStop: () => void;
-  onClearRegion: () => void;
-  onToggleMap: () => void;
   /** Create mode (stage 122): the agent writes a tool plugin. Only the user switches it on. */
   createMode?: boolean;
   onToggleCreate?: () => void;
   onUpload: (files: File[]) => void;
   onSetMode: (m: Mode) => void;
   onSetCfg: (c: AgentCfg) => void;
-  onSetSpatial: (v: boolean) => void;
   /** A question handed in from outside the composer (the Demos sidebar): put in the composer,
    *  or sent as if typed when `send` is set. `n` changes on every hand-off, so the same question
    *  twice is two hand-offs. */
@@ -469,6 +349,8 @@ function AgentTurn({ m, resolveUrl, onStop, onAnswer, awaiting }: {
   const imgs = (m.artifacts || []).filter(isImg).filter((f) => !(m.html || '').includes(f.file_id));
   const files = (m.artifacts || []).filter((f) => !isImg(f));
   const hasBody = m.html || m.text;
+  // What plugins add to this card (the map's "this layer did not draw").
+  const sections = host.list('answer.sections').filter((sec) => sec.has(m));
   return (
     <div className="turn">
       <div className="ai-label">I-GUIDE AI{m.streaming && <span className="spin" />}</div>
@@ -492,18 +374,14 @@ function AgentTurn({ m, resolveUrl, onStop, onAnswer, awaiting }: {
         </details>
       )}
       {m.streaming && m.progress && <CodeRunBar progress={m.progress} onStop={onStop} />}
-      {(hasBody || imgs.length > 0 || m.response || m.mapWarnings?.length) && (
+      {(hasBody || imgs.length > 0 || m.response || sections.length > 0) && (
         <div className="answer-card">
           {m.html ? <div className="md" dangerouslySetInnerHTML={{ __html: m.html }} /> : m.text ? <div className="md"><p>{m.text}</p></div> : null}
           {m.streaming && !m.html && <span className="cursor">▋</span>}
           {m.question && awaiting && !m.streaming && onAnswer && (
             <QuestionChoices q={m.question} onAnswer={onAnswer} disabled={false} />
           )}
-          {m.mapWarnings?.length ? (
-            <div className="map-warn" role="status">
-              {m.mapWarnings.map((w, i) => <p key={i}>⚠ {w.replace(/^map: /, '')}</p>)}
-            </div>
-          ) : null}
+          {sections.map((sec, i) => <sec.Component key={i} m={m} />)}
           {imgs.length > 0 && (
             <div className="art-imgs">
               {imgs.map((f) => (
@@ -549,61 +427,12 @@ const BOTTOM_SLACK_PX = 32;
 
 export function ChatPanel(p: Props) {
   const [text, setText] = useState('');
-  // Which operation is STAGED. Clicking one does not fire it: it writes the composed question
-  // into the composer and opens the settings that built it, so the question can be read, tuned
-  // and edited before it is asked. null means nothing is staged and the settings stay closed —
-  // three selects above every conversation, for an operation nobody has chosen yet, is a form
-  // where an offer belongs.
-  const [rsOp, setRsOp] = useState<string | null>(null);
-  // A LIST, because Embed takes several models in one call and returns a layer each. The other
-  // three operations read the first entry — see rsActions.
-  const [rsModels, setRsModels] = useState<string[]>(['gse']);
-  const [rsYear, setRsYear] = useState('2022');
-  const [rsSeason, setRsSeason] = useState('summer');
-
-  // Stage an operation, or re-stage the current one after a setting changes.
-  const stageRs = (label: string | null, models = rsModels, year = rsYear, season = rsSeason) => {
-    if (!label) return;
-    // Switching to an operation that takes ONE model drops the extra picks instead of leaving
-    // a selection lit that the composed question will not use.
-    const use = label === 'Embed' ? models : models.slice(0, 1);
-    const action = rsActions(use, year, season).find((a) => a.label === label);
-    if (!action) return;
-    if (use.length !== models.length) setRsModels(use);
-    setRsOp(label);
-    setText(action.prompt);
-  };
-
-  // A setting changed: rewrite the staged question so the composer always shows what will
-  // actually be sent. Only while something IS staged — otherwise changing a select would put
-  // text into an empty composer the user never asked for.
-  const setRsOption = (which: 'year' | 'season', value: string) => {
-    const next = { year: rsYear, season: rsSeason, [which]: value } as
-      { year: string; season: string };
-    if (which === 'year') setRsYear(value);
-    if (which === 'season') setRsSeason(value);
-    stageRs(rsOp, rsModels, next.year, next.season);
-  };
-
-  // Only Embed composes a question about several models, so only Embed selects several. On any
-  // other operation the chips behave as a radio group — the extra picks would be silently
-  // dropped by a scalar-model tool, and a control that ignores what you told it is worse than
-  // one that never offered.
-  const rsMultiOk = rsOp === 'Embed';
-  const toggleRsModel = (id: string) => {
-    let next: string[];
-    if (!rsMultiOk) next = [id];
-    else if (rsModels.includes(id)) {
-      // Never empty: a question needs a model, and the composer would read "with the  models".
-      next = rsModels.length > 1 ? rsModels.filter((m) => m !== id) : rsModels;
-    } else {
-      if (rsModels.length >= RS_MAX_MODELS) return;   // the cap is enforced on the button too
-      // Keep the declared order, so the sentence reads the same however they were clicked.
-      const order = RS_MODELS.flatMap((g) => g.ids);
-      next = order.filter((m) => m === id || rsModels.includes(m));
-    }
-    setRsModels(next);
-    stageRs(rsOp, next, rsYear, rsSeason);
+  const [sent, setSent] = useState(0);
+  const widget = host.keyed('panel.widgets', p.widget);
+  const composer: ComposerApi = {
+    busy: p.busy, sent,
+    stage: (t) => setText(t),
+    focus: () => taRef.current?.focus(),
   };
   const scrollRef = useRef<HTMLDivElement>(null);
   // The composer grows with what is in it, to a ceiling of COMPOSER_MAX_ROWS lines. It was a
@@ -712,9 +541,9 @@ export function ChatPanel(p: Props) {
     const v = t.trim();
     if (!v || p.busy) return;
     setText('');
-    // The question has been asked, so nothing is staged any more — a later change to a select
-    // must not rewrite a composer the user has moved on from.
-    setRsOp(null);
+    // A panel above the composer hears that the question was asked, so it can forget what it
+    // had staged.
+    setSent((n) => n + 1);
     // Sending re-attaches. You asked the question; you want to watch the answer arrive, even
     // if you had scrolled up to re-read something before hitting enter.
     pinnedRef.current = true;
@@ -885,23 +714,11 @@ export function ChatPanel(p: Props) {
               <input value={p.cfg.endpoint} onChange={(e) => p.onSetCfg({ ...p.cfg, endpoint: e.target.value })} />
             </label>
           </div>
-          <label className="chk"><input type="checkbox" checked={p.spatial} onChange={(e) => p.onSetSpatial(e.target.checked)} /> Spatial tools (maps, OSM/Overpass, geo search) — off = pure chat</label>
+          <SlotList name="settings.rows" />
         </div>
       )}
 
-      {p.spatial && (
-        <>
-          {/* Only the control that DOES something. The hint that used to sit here repeated
-              what the greeting and the numbered steps already say, and "◇ spatial on" reported
-              a setting rather than offering an action — two lines of chrome above every
-              conversation to say nothing new. An empty bar is not rendered at all. */}
-          {p.hasRegion && (
-            <div className="toolbar">
-              <button onClick={p.onClearRegion}>Clear region</button>
-            </div>
-          )}
-        </>
-      )}
+      <SlotList name="chat.toolbar" />
 
       <div className="transcript" ref={scrollRef}
         onScroll={onScroll}
@@ -921,100 +738,19 @@ export function ChatPanel(p: Props) {
 
       {p.messages.length <= 1 && p.tab !== 'demos' && (
         <div className="suggest">
-          {(p.rsTools ? RS_SUGGESTIONS : SUGGESTIONS).map((s) => (
+          {(widget?.suggestions ?? SUGGESTIONS).map((s) => (
             <button key={s} className="chip" onClick={() => send(s)}>{s}</button>
           ))}
         </div>
       )}
 
-      {/* The satellite-embedding operations belong to the RS-EMBED DEMO tab and appear only
-          there. They sit directly above the composer, where the eye already is when you go to
-          type; above the transcript they scrolled off the top of a long conversation and were
-          never seen again. On that tab they are always on screen, disabled until a region
-          exists, with the two steps spelled out: the tab exists to SHOW what can be done, and a
-          hidden control demonstrates nothing.
-
-          They used to appear on the Chat tab too, once a region had been drawn. Drawing a
-          region is not the same as asking for satellite embeddings — you may have drawn it to
-          ask any other question about the place — and the panel then sat between the
-          conversation and the composer for the rest of the session. */}
       {p.declaredPanel && (
         <DeclaredPanel panel={p.declaredPanel} busy={p.busy}
                        onPrompt={(t) => { setText(t); taRef.current?.focus(); }} />
       )}
-      {p.spatial && p.rsTools && (
-        <div className="rspanel demo">
-          <ol className="rssteps">
-            <li className={p.hasRegion ? 'done' : ''}>
-              {p.mapVisible ? 'Right-click or right-drag on the map to draw a region'
-                            : 'Open the map, then right-click or right-drag to draw a region'}
-            </li>
-            <li className={p.hasRegion ? '' : 'muted'}>Pick an operation</li>
-          </ol>
-          <div className="rsrow">
-            {rsActions(rsModels, rsYear, rsSeason).map((a) => (
-              <button key={a.label} className={`rsbtn ${rsOp === a.label ? 'on' : ''}`}
-                disabled={p.busy || !p.hasRegion}
-                aria-pressed={rsOp === a.label}
-                title={p.hasRegion ? a.prompt : `Draw a region on the map first — then: ${a.prompt}`}
-                onClick={() => stageRs(a.label)}>{a.label}</button>
-            ))}
-          </div>
-
-          {/* The settings that BUILT the staged question, shown only once there is one. They
-              sit below the operations and above the composer, between the choice they belong
-              to and the text they rewrite. */}
-          {rsOp && (
-            <div className="rsopts">
-              {/* Chips, not a <select>. The composer cannot be the readout of what is picked:
-                  .box textarea is a fixed 40px with no auto-grow, so at a 380px pane it shows
-                  about 22 characters and the model names sit well past that. The control has to
-                  carry the selection itself, and a popover would hide it again. Its own full
-                  width line, so adding models pushes nothing else around. */}
-              <div className="rsmodels" role="group"
-                   aria-label={rsMultiOk ? `Models — up to ${RS_MAX_MODELS}` : 'Model'}>
-                {/* No visible label: it costs ~45px, which is exactly what pushes the six chips
-                    from one line to three at the default 460px pane. The model ids are self-
-                    identifying beside "year" and "months", each chip's title names its group, and
-                    the group carries the accessible name. */}
-                {RS_MODELS.flatMap((g) => g.ids).map((id) => {
-                  const on = rsModels.includes(id);
-                  const full = rsMultiOk && !on && rsModels.length >= RS_MAX_MODELS;
-                  const group = RS_MODELS.find((g) => g.ids.includes(id))?.group ?? '';
-                  return (
-                    <button key={id} type="button"
-                      className={`rschip ${on ? 'on' : ''}`}
-                      // A radio group when the operation takes one model, a checkbox set when it
-                      // takes several — so the semantics match what clicking actually does.
-                      role={rsMultiOk ? 'checkbox' : 'radio'} aria-checked={on}
-                      disabled={full}
-                      title={full
-                        ? `The service takes at most ${RS_MAX_MODELS} models in one call`
-                        : `${id} — ${group}`}
-                      onClick={() => toggleRsModel(id)}>{id}</button>
-                  );
-                })}
-                {rsMultiOk && rsModels.filter((m) => RS_ONTHEFLY.includes(m)).length > 1 && (
-                  <span className="rswarn" role="status">
-                    two encoders share one 10-minute budget — if it runs out you lose the whole call
-                  </span>
-                )}
-              </div>
-              <label>year
-                <select value={rsYear} onChange={(e) => setRsOption('year', e.target.value)}>
-                  {RS_YEARS.map((y) => <option key={y} value={y}>{y}</option>)}
-                </select>
-              </label>
-              <label>months
-                <select value={rsSeason} onChange={(e) => setRsOption('season', e.target.value)}>
-                  {RS_SEASONS.map((sn) => <option key={sn.id} value={sn.id}>{sn.label}</option>)}
-                </select>
-              </label>
-            </div>
-          )}
-        </div>
-      )}
-
+      {/* A widget a frontend plugin ships, named by the open panel: directly above the composer,
+          where the eye already is when you go to type. */}
+      {widget && <widget.Component composer={composer} />}
       <div className="composer">
         {p.createMode && (
           <div className="createbanner" role="status">
@@ -1024,18 +760,7 @@ export function ChatPanel(p: Props) {
           </div>
         )}
         <div className="box">
-          {/* Map lives with the composer controls, left of Attach: it is a thing you reach
-              for while composing, and selecting a region needs the map open first. */}
-          <button type="button" className={`circle map ${p.mapVisible ? 'on' : ''}`}
-                  onClick={p.onToggleMap} aria-label={p.mapVisible ? 'Hide map' : 'Show map'}
-                  title={p.mapVisible ? 'Hide the map'
-                                 : 'Show the map, then right-click or right-drag on it to draw a region'}>
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
-                 strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M9 3.5 3.4 5.6a1 1 0 0 0-.65.94v13.2a.7.7 0 0 0 .95.65L9 18.5l6 2 5.6-2.1a1 1 0 0 0 .65-.94V4.26a.7.7 0 0 0-.95-.65L15 5.5Z" />
-              <path d="M9 3.5v15M15 5.5v15" />
-            </svg>
-          </button>
+          <SlotList name="composer.buttons" />
           {p.onToggleCreate && p.mode === 'live' && (
             <button type="button" className={`circle create ${p.createMode ? 'on' : ''}`}
                     onClick={p.onToggleCreate} aria-pressed={!!p.createMode}

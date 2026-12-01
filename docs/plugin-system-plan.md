@@ -1276,7 +1276,7 @@ progress rule, identity and ownership, and the sandbox.
 
 ### Steps
 
-1. **A frontend shell with slots.** The shell declares regions (tabs, sidebar, main area, composer
+1. **A frontend shell with slots.** *Built for the map (stage 134); the tabs are next.* The shell declares regions (tabs, sidebar, main area, composer
    buttons, answer-card sections) and a handler per stream event. The map becomes the first
    frontend plugin: it fills the main area, handles `map_layer` and `map_action`, adds the map
    button and attaches the map's state to requests. A text-only page is the same shell without it.
@@ -1292,6 +1292,11 @@ progress rule, identity and ownership, and the sandbox.
    and a model other than Lumen's), and the peers retired. Until then every new attach point has to
    work in both.
 6. **Profiles:** a deployment is a named list of plugins.
+
+**Status of step 1** (stage 134): the shell, eleven slots, and the map and rs-embed's panel as
+plugins. The first two "done when" lines below hold: 12 recorded turns replay to the same layers
+and pixels, and `?ui-without=map` is a chat page that fetches no map code. Still in the shell: the
+Workflows and Tools tabs and create mode, so a plugin cannot add a tab yet.
 
 Steps 1 and 2 are independent of each other and of the rest. An agent per user (Phase 4) needs
 step 2 and can be built beside steps 3 to 6.

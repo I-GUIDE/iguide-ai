@@ -35,7 +35,7 @@ def lattice(monkeypatch, tmp_path):
 
 def _on_screen(*results):
     """What the map shows: the client replaces a layer whose id matches and adds one that does
-    not (map-ui-prototype App.tsx), after every result crosses build_map_layers."""
+    not (map-ui-prototype src/plugins/map/turn.ts), after every result crosses build_map_layers."""
     from agent_runtime.map_layers import build_map_layers
 
     shown = {}

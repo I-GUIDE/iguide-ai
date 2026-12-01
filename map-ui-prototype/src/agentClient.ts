@@ -5,7 +5,6 @@
 // local deterministic agentBrain.
 import type { AuthReason } from './auth';
 import { parseQuestion, type AgentQuestion } from './question';
-import { parseMapAction, type LayerAction, type MapStateLayer } from './layerHost';
 import { AuthError, authErrorFrom, isAuthStatus, refreshAccessToken, setRefreshUrl, setSigninUrl,
   withTokenRetry } from './auth';
 export interface AgentConfig {
@@ -74,7 +73,7 @@ export interface ModelCatalogue {
 export interface UiConfig {
   /** What this deployment is for. Absent on a server built before modes existed. `local` is a
    *  developer's own machine: dev access, and nothing written to a shared store. Not to be
-   *  confused with this app's own MOCK mode, which App.tsx also calls "local" (`runLocal`). */
+   *  confused with this app's own MOCK mode, which App.tsx also calls "local" (`runLocal`, the map plugin's offline demo). */
   mode?: 'dev' | 'demo' | 'token' | 'local';
   demo_mode: boolean;
   api_key_required: boolean;
@@ -317,12 +316,12 @@ export interface StreamHandlers {
   onToolCall?: (name: string, args: any) => void;      // e.g. spatial_search({bbox})
   onToolResult?: (name: string, parsed: any, raw: any) => void;
   onFile?: (files: FileRecord[]) => void;              // artifacts as they appear (deduped)
-  onMapLayer?: (layer: MapLayerEvent) => void;         // untruncated geometry to plot live
   onAnswerChunk?: (text: string) => void;              // answer text when it arrives
   /** The turn ends on a question for the user: its text and options (question.ts). */
   onQuestion?: (q: AgentQuestion) => void;
-  /** The agent changed layers already on the map: show, hide, remove, rename, reorder, zoom. */
-  onMapAction?: (a: LayerAction) => void;
+  /** Every event, by name, before the client's own handling. Returning true claims it: a
+   *  plugin that handles an event (the map's `map_layer`) owns it, and nothing else is done. */
+  onEvent?: (name: string, payload: any) => boolean | void;
   onIds?: (ids: { threadId?: string; memoryId?: string }) => void;
   /** The id Stop cancels on the server (cancelTurn). First event of every stream. */
   onTurn?: (turnId: string) => void;
@@ -360,41 +359,6 @@ export async function cancelTurn(cfg: AgentConfig, turnId: string): Promise<bool
   } catch {
     return false;
   }
-}
-
-export interface MapLayerEvent {
-  id: string;
-  source: string;
-  label: string;
-  count?: number;
-  geojson?: import('geojson').FeatureCollection;
-  url?: string;                 // fetch instead of inlining (large layers)
-  render?: string;              // 'heatmap' | 'choropleth' | 'categories' | 'points' | 'shapes' | 'network' | 'route'
-  outline?: boolean;            // boundary only, so anything drawn beneath stays visible
-  fillOpacity?: number;         // 0..1, the model's choice for a layer that frames others
-  beneath?: boolean;            // draw under the other analysis layers
-  styleBy?: string;             // property to shade by (numeric, or a class name for 'categories')
-  legend?: { label: string; color?: [number, number, number, number] }[];
-  color?: [number, number, number, number]; // the whole layer's colour, set when the user asked
-  style_by?: string;            // snake_case as the agent sends it
-  sampled?: boolean;            // true when the layer is a subset of the data
-  total?: number;               // full population size when sampled
-  bounds?: [number, number, number, number];  // raster footprint [minLon,minLat,maxLon,maxLat]
-  opacity?: number;             // raster draping opacity
-  // The vectors this picture was made FROM. An embedding raster is a 3-colour projection and
-  // answers nothing by itself; every later question about it ("predict from this layer",
-  // "compare it with that one") needs the real package. Carried on the layer so it survives
-  // into the session store and outlives the turn that produced it.
-  embedding?: EmbeddingRef;
-}
-
-export interface EmbeddingRef {
-  file_id: string;
-  filename?: string;
-  model?: string;               // which model inside the package this layer draws
-  months?: string;
-  models_in_package?: string[];
-  recoloured_on_shared_basis?: boolean;
 }
 
 export interface StreamResult {
@@ -517,9 +481,8 @@ export interface StreamOpts {
   conversationName?: string;
   includeMcpTools?: boolean;              // spatial toggle -> MCP geo tools on/off
   enabledSearchMethods?: string[] | null; // spatial toggle -> restrict retrieval tools
-  /** The layers on the map, without geometry (layerHost.mapStateOf). Sent so the agent can
-   *  act on them; absent means this client has no map to describe. */
-  mapState?: MapStateLayer[];
+  /** More fields of the request body, from the page's plugins (the map's `mapState`). */
+  extra?: Record<string, unknown>;
   /** Create mode (stage 122): only sent when the user switched it on. */
   createMode?: boolean;
 }
@@ -544,7 +507,7 @@ export async function streamChat(
     file_ids: (opts.fileIds || []).filter((id) => id && !id.startsWith('tmp:')),
     enabled_search_methods: opts.enabledSearchMethods ?? null,
     verbose: false,
-    ...(opts.mapState ? { mapState: opts.mapState } : {}),
+    ...(opts.extra || {}),
     ...(opts.createMode ? { createMode: true } : {}),
     // Only sent when chosen: absent model AND provider means the agent uses its configured
     // default (OpenAI gpt-4o here), which is what every older client does.
@@ -626,6 +589,8 @@ export async function streamChat(
     if (memoryId) state.memoryId = memoryId;
     if (threadId || memoryId) h.onIds?.({ threadId: state.threadId, memoryId: state.memoryId });
 
+    if (h.onEvent?.(eventName, p) === true) return;
+
     switch (eventName) {
       case 'tool_call': {
         const name = p.name || p.tool_calls?.[0]?.name || 'tool';
@@ -702,45 +667,6 @@ export async function streamChat(
       case 'question': {
         const q = parseQuestion(p);
         if (q) { state.question = q; h.onQuestion?.(q); }
-        break;
-      }
-      case 'map_action': {
-        const a = parseMapAction(p);
-        if (a) h.onMapAction?.(a);
-        break;
-      }
-      case 'map_layer': {
-        const layer = (p.geojson || p.url ? p : p.detail) || {};
-        if (layer.url && !layer.geojson) {
-          h.onMapLayer?.({
-            id: layer.id || 'agent-layer', source: layer.source || 'analysis',
-            label: layer.label || 'Agent layer', count: layer.count,
-            url: layer.url, render: layer.render, styleBy: layer.style_by ?? layer.styleBy,
-            legend: _legend(layer), color: _rgba(layer.color), outline: layer.outline === true,
-            fillOpacity: _share(layer.fill_opacity), beneath: layer.beneath === true,
-            sampled: !!layer.sampled, total: layer.total,
-            // A raster layer is an image + its footprint; without bounds it cannot be placed.
-            bounds: Array.isArray(layer.bounds) && layer.bounds.length === 4
-              ? (layer.bounds.map(Number) as [number, number, number, number]) : undefined,
-            opacity: typeof layer.opacity === 'number' ? layer.opacity : undefined,
-            // Second of two field-by-field rebuilds between the tool and the layer list (the
-            // other is the server's build_map_layer). A field missing from EITHER is gone, so
-            // the pointer to the layer's vectors has to be named in both.
-            embedding: layer.embedding && layer.embedding.file_id ? layer.embedding : undefined,
-          });
-        } else if (layer.geojson && Array.isArray(layer.geojson.features)) {
-          h.onMapLayer?.({
-            id: layer.id || 'agent-layer',
-            source: layer.source || 'analysis',
-            label: layer.label || 'Agent layer',
-            count: layer.count,
-            geojson: layer.geojson,
-            render: layer.render, styleBy: layer.style_by ?? layer.styleBy,
-            legend: _legend(layer), color: _rgba(layer.color), outline: layer.outline === true,
-            fillOpacity: _share(layer.fill_opacity), beneath: layer.beneath === true,
-            sampled: !!layer.sampled, total: layer.total,
-          });
-        }
         break;
       }
       case 'response':
@@ -823,70 +749,4 @@ export async function streamChat(
 
   state.downloads = [...downloads.values()];
   return state;
-}
-
-// Best-effort geometry extraction: scan a payload for anything plottable so the map
-// can show KB/spatial results if the backend surfaces coordinates (defensive: the
-// current contract usually does NOT include element geometry -- see agent-api-contract).
-import type { Feature, FeatureCollection, Geometry } from 'geojson';
-
-/** A share from 0 to 1, or undefined: an out-of-range opacity is ignored, not clamped. */
-function _share(v: any): number | undefined {
-  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
-  return Number.isFinite(n) && n >= 0 && n <= 1 ? n : undefined;
-}
-
-function _rgba(c: any): [number, number, number, number] | undefined {
-  if (!Array.isArray(c) || c.length < 3 || !c.slice(0, 4).every((v: any) => Number.isFinite(Number(v)))) return undefined;
-  return [Number(c[0]), Number(c[1]), Number(c[2]), c.length > 3 ? Number(c[3]) : 255];
-}
-
-/** A categorical layer's classes, each with its colour where the tool sent one. A class without
- *  a colour is coloured by the map's palette (palette.ts). An entry without a label is dropped.
- *  A categorical layer is only categorical if its legend survives the wire: App keys the
- *  'categories' render off `legend?.length`, so an omitted legend silently becomes a flat fill. */
-function _legend(layer: any): { label: string; color?: [number, number, number, number] }[] | undefined {
-  const raw = layer?.legend;
-  if (!Array.isArray(raw)) return undefined;
-  const out = raw
-    .filter((e: any) => e && typeof e.label === 'string')
-    .map((e: any) => {
-      const color = _rgba(e.color);
-      return color ? { label: String(e.label), color } : { label: String(e.label) };
-    });
-  return out.length ? out : undefined;
-}
-
-export function extractFeatures(payload: any): FeatureCollection {
-  const feats: Feature[] = [];
-  const seen = new Set<any>();
-  const visit = (v: any) => {
-    if (!v || typeof v !== 'object' || seen.has(v)) return;
-    seen.add(v);
-    if (Array.isArray(v)) { v.forEach(visit); return; }
-    // Direct GeoJSON geometry container
-    const geom = pickGeometry(v);
-    if (geom) {
-      feats.push({ type: 'Feature', geometry: geom, properties: { name: v.title || v.name || v.doc_id || v.id || '(item)', ...flatProps(v) } });
-    }
-    Object.values(v).forEach(visit);
-  };
-  visit(payload);
-  return { type: 'FeatureCollection', features: feats };
-}
-
-function pickGeometry(v: any): Geometry | null {
-  const g = v['spatial-geometry'] || v['spatial-bounding-box'] || v.geometry || v.geom;
-  if (g && typeof g === 'object' && g.type && g.coordinates) return g as Geometry;
-  const c = v['spatial-centroid'] || v.centroid;
-  if (c && c.type === 'Point' && Array.isArray(c.coordinates)) return c as Geometry;
-  const lat = v.lat ?? v.latitude, lon = v.lon ?? v.lng ?? v.longitude;
-  if (typeof lat === 'number' && typeof lon === 'number') return { type: 'Point', coordinates: [lon, lat] };
-  return null;
-}
-
-function flatProps(v: any): Record<string, any> {
-  const out: Record<string, any> = {};
-  for (const k of ['title', 'resource-type', 'source', 'doc_id', 'id', 'score']) if (v[k] != null) out[k] = v[k];
-  return out;
 }

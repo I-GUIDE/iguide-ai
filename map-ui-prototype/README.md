@@ -38,7 +38,7 @@ This prototype is deliberately structured so each mock swaps 1:1 for production:
 
 | File | Prototype (mock) | Production |
 |---|---|---|
-| `src/agentBrain.ts` | keyword intent parser | the real I-GUIDE agent (LLM + tools) |
+| `src/agentBrain.ts` | keyword intent parser (the map plugin's offline demo) | the real I-GUIDE agent (LLM + tools) |
 | `src/mockKb.ts` `searchKb()` | in-memory + turf filter | OpenSearch kNN + `geo_shape` filter (Contract 2) |
 | `src/analysis.ts` | turf in the browser | agent's sandboxed Python (GeoPandas/rasterio) |
 | `src/contracts.ts` | `LayerArtifact` / `SpatialFilter` | **unchanged** — the wire contract |
@@ -46,6 +46,26 @@ This prototype is deliberately structured so each mock swaps 1:1 for production:
 
 The KB spatial fields (`spatial-centroid`, `spatial-bounding-box`) use the same
 GeoJSON shapes produced by the fixed `../embedding-server/reindex_wkt_spatial.py`.
+
+## The shell and its plugins
+
+The page is a chat shell (`src/shell/`) with named slots, and each kind of result is a plugin
+under `src/plugins/<id>/` that fills them. The map is one (`src/plugins/map/`), and rs-embed's
+operations panel another (`src/plugins/rs-embed/`, which needs the map).
+
+```sh
+npm run check:slots    # the slot registry's rules
+npm run check:shell    # the shell reaches no plugin code by a static import
+VITE_UI_WITHOUT=map npm run build     # a chat page; or add ?ui-without=map to the address
+```
+
+- A plugin exports `plugin: { id, setup(host) }` from its `index.tsx` and is listed in
+  `src/plugins/index.ts`. `setup` runs once, before the first render, and makes every registration.
+- `host.add(slot, entry)` fills a slot. `src/shell/plugin.ts` lists the slots and what each takes.
+  An entry for a slot that is not declared fails when the page loads.
+- A plugin is loaded as its own chunk. One that is left out is never fetched, and the plugins that
+  need it are left out too.
+- Without the map the page sends `chatOnly: true`, so the agent binds no map tool and draws no layer.
 
 ## Running against a LOCAL agent
 

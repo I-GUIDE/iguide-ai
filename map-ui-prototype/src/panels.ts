@@ -19,12 +19,15 @@ export interface PanelDecl {
   elements?: PanelElement[];
 }
 
-/** The widgets this page ships. A panel naming any other is not drawn. */
+/** The widgets this repository ships as frontend plugins. A panel naming any other is not
+ *  drawn. The page passes what it actually loaded (the `panel.widgets` slot), so a widget whose
+ *  plugin was left out of the page is not offered either. */
 export const KNOWN_WIDGETS = new Set(['rs-embed-operations']);
 
-export function drawable(panel: PanelDecl | undefined | null): boolean {
+export function drawable(panel: PanelDecl | undefined | null,
+                         widgets: { has(name: string): boolean } = KNOWN_WIDGETS): boolean {
   if (!panel) return false;
-  if (panel.widget) return KNOWN_WIDGETS.has(panel.widget);
+  if (panel.widget) return widgets.has(panel.widget);
   return Array.isArray(panel.elements) && panel.elements.length > 0;
 }
 
