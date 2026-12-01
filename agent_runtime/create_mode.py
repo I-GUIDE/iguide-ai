@@ -218,7 +218,7 @@ def make_create_tools(session: Optional[str]) -> List[Any]:
     def plugin_draft_submit() -> str:
         try:
             files = draft_files(session)
-            user = identity.current_user()
+            user = identity.personal_user()
             earlier = _earlier_draft(user, files)
             if earlier is not None and earlier.get("version") == user_skills.content_version(files):
                 v = earlier.get("verification") or {}

@@ -208,7 +208,7 @@ def rules_for_turn() -> List[Dict[str, Any]]:
     from agent_runtime import identity
 
     out = deployment_rules()
-    out.extend({**r, "id": f"user:{r['id']}"} for r in user_rules(identity.current_user_id()))
+    out.extend({**r, "id": f"user:{r['id']}"} for r in user_rules(getattr(identity.personal_user(), "id", None)))
     return out
 
 

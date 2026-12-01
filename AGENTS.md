@@ -446,6 +446,13 @@ A signed-in user can switch a built-in off for their own turns (`agent_runtime/p
 cached for every caller must be built as nobody: `catalog.describe()` once leaked the first
 caller's switches and installs to everyone.
 
+**A dev or local deployment can give the personal stores one shared owner** (`AGENT_DEV_USER`,
+`identity.personal_user()`, stage 126). It applies in local mode, and in dev mode only with
+`AGENT_CHAT_API_KEY` set; never in token or demo mode. It owns skills, tools, drafts, guards, rules,
+the compute environment and switches, and is never an identity. Read `personal_user()` only for
+those stores. Conversations, files, thread scoping and ownership read `current_user()`, which stays
+None.
+
 **A plugin's panel is declared in its manifest** (`Plugin.panel`, stage 118): a widget the map UI
 ships, named, or elements the UI draws (text, input, choice, a button that stages a prompt). It is
 validated at boot and served in `GET /agent/plugins`. Do not add a plugin id to frontend code to give

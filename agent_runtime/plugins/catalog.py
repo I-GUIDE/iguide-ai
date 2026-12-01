@@ -110,11 +110,10 @@ def _build() -> Dict[str, Any]:
     # installed tools would otherwise leak into everyone's list for the cache's lifetime.
     from agent_runtime import identity
 
-    user_token = identity.set_user(None)
     try:
-        return _build_rows(registry)
+        with identity.as_nobody():
+            return _build_rows(registry)
     finally:
-        identity.reset_user(user_token)
         map_control.reset_state(map_token)
 
 

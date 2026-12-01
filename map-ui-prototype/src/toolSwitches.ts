@@ -5,7 +5,11 @@
 import { type AgentConfig, CREDENTIALS, absoluteUrl, authHeaders } from './agentClient';
 import { authErrorFrom, isAuthStatus, withTokenRetry } from './auth';
 
-export interface ToolSwitches { disabled: string[]; switchable: string[]; canEdit: boolean }
+export interface ToolSwitches {
+  disabled: string[]; switchable: string[]; canEdit: boolean;
+  /** The shared dev profile's name, when nobody is signed in and the deployment set one (stage 126). */
+  standIn?: string;
+}
 
 async function call(cfg: AgentConfig, path: string, init: RequestInit = {}, json = false): Promise<any> {
   return withTokenRetry(async () => {

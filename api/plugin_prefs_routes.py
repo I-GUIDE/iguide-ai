@@ -18,8 +18,15 @@ def make_blueprint(caller: Callable[[], Tuple[Any, Optional[Any]]]) -> Blueprint
     bp = Blueprint("plugin_prefs", __name__)
 
     def view(user: Any):
-        return {"disabled": plugin_prefs.disabled(user), "switchable": plugin_prefs.switchable(),
-                "canEdit": bool(getattr(user, "id", None))}
+        from agent_runtime import identity
+
+        out = {"disabled": plugin_prefs.disabled(user), "switchable": plugin_prefs.switchable(),
+               "canEdit": bool(getattr(user, "id", None))}
+        if identity.is_stand_in(user):
+            # The shared dev profile (stage 126): the Tools tab says so, since everyone holding
+            # this deployment's key shares these settings.
+            out["standIn"] = str(user.id).split(":", 1)[1]
+        return out
 
     @bp.route("/agent/tool-switches", methods=["GET"])
     def tool_switches():

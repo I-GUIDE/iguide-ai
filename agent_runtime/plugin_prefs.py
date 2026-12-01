@@ -98,7 +98,7 @@ def off_for_turn() -> frozenset:
     from agent_runtime import identity
 
     try:
-        return frozenset(disabled(identity.current_user()))
+        return frozenset(disabled(identity.personal_user()))
     except Exception:  # noqa: BLE001 - the switches unreadable: nothing is switched off, logged
         logger.warning("plugin_prefs: could not read the caller's switches", exc_info=True)
         return frozenset()
