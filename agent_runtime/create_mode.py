@@ -86,7 +86,12 @@ PACKAGE_SPEC = (
     "case for a result the source repository itself reports (in its README, a notebook output, a "
     "test) may add \"reproduces\": {\"path\": \"file in the repository\", \"quote\": \"that "
     "file's exact words holding the number\"}: the host reads that file at provenance.commit, and "
-    "a plugin whose case passes on a result its source reports is graded 1.")
+    "a plugin whose case passes on a result its source reports is graded 1. To define a SUBAGENT "
+    "instead of a tool (a helper with its own context that the main agent can hand reading or "
+    "searching to), the draft is ONE file, AGENT.md: front matter with name (lowercase-hyphenated), "
+    "description (when to use it), optional tools (comma-separated names of your tools it may use; "
+    "omit for all) and max_steps, then the instructions it works by. It runs no code, so there are "
+    "no tests.")
 
 NOTE = (
     "\nCREATE MODE IS ON: the user switched it on to have you write a tool plugin for them. First "
@@ -167,7 +172,7 @@ def _earlier_draft(user: Any, files: Mapping[str, bytes]) -> Optional[Dict[str, 
 
     if user is None:
         return None
-    name = (sandboxed_plugins.check(files).get("name") or "").strip()
+    name = (user_skills.check(files).get("name") or "").strip()
     if not name:
         return None
     try:
@@ -317,6 +322,13 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
             files = draft_files(session)
         except ValueError as exc:
             return json.dumps({"ok": False, "error": str(exc)})
+        if not sandboxed_plugins.is_package(files) and any(p.lower() == "agent.md" for p in files):
+            # A subagent definition (stage 130): data, checked and not run.
+            found = user_skills.check(files)
+            return json.dumps({"ok": found["ok"], "stage": "checks", "kind": "subagent",
+                               "issues": found["issues"],
+                               "note": "A subagent definition runs no code, so there is nothing "
+                                       "to test; these are the host's checks."}, default=str)
         checked = sandboxed_plugins.check(files)
         if not checked["ok"]:
             return json.dumps({"ok": False, "stage": "checks", "issues": checked["issues"]}, default=str)

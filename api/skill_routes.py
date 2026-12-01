@@ -60,6 +60,10 @@ def make_blueprint(caller: Caller) -> Blueprint:
         if upload is not None:
             return user_skills.files_from_zip(upload.stream)
         data = request.get_json(silent=True) or {}
+        # A subagent definition pasted as its AGENT.md (stage 130).
+        agent = (data.get("agentMd") if isinstance(data, dict) else None) or request.form.get("agentMd")
+        if agent:
+            return user_skills.files_from_agent_md(agent)
         text = data.get("skillMd") if isinstance(data, dict) else None
         text = text or request.form.get("skillMd")
         if not text:
@@ -74,8 +78,12 @@ def make_blueprint(caller: Caller) -> Blueprint:
         ``file``, or ``skillMd`` text), installed for its owner; 201 with the skill."""
         if request.method == "GET":
             groups = user_skills.list_for(user)
+            from agent_runtime import subagents
+
             return jsonify({**{k: [user_skills.view(r, user) for r in v] for k, v in groups.items()},
-                            "canCreate": user is not None, "limits": user_skills.limits()})
+                            "canCreate": user is not None, "limits": user_skills.limits(),
+                            # Whether an installed subagent definition is used at all here.
+                            "subagentsEnabled": subagents.enabled()})
         record = user_skills.create(user, submitted_files())
         logger.info("Skill %s created (%s)", record["id"], record.get("name"))
         return jsonify(user_skills.view(record, user, full=True)), 201

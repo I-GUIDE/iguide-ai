@@ -125,6 +125,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 126 | [A shared dev profile for the personal stores](#stage-126) | 2026-12-01 | `AGENT_DEV_USER` gives skills, tools, rules, compute environment and switches one owner in local mode and in dev mode behind the API key; never an identity, so conversations and files are unchanged. Live: dev mode, key only, a tool uploaded and used |
 | 127 | [Create mode starts from this conversation, and searches before it writes](#stage-127) | 2026-12-01 | `plugin_draft_from_conversation` (the scripts that ran here and what each tool produced), `plugin_gallery_search` (the user's and the public tools), and a `provenance` record in `plugin.json`. Live: an analysis turn became a graded tool whose tests use that run's values |
 | 128 | [Create mode wraps a repository's method, and grade 1 is checked against the source](#stage-128) | 2026-12-01 | `plugin_source_repository` (pinned fetch, licence, which functions run on their own); the host stamps the repository and licence at submit; a `reproduces` claim is verified by the host reading the file at the commit. Live: grade 1 in 86 s, and an unlicensed source refused for listing |
+| 130 | [Subagent definitions users keep, share and install](#stage-130) | 2026-12-01 | A definition is one `AGENT.md` in the skills store (kind `agent`); the turn's user gets their installed ones beside the built-in. It only narrows. Found: the built-in reader named two tools that do not exist, and every child was given the skill tools whatever its definition said |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 
@@ -14515,3 +14516,80 @@ loop and the real sandbox image:
 
 **Not done.** A paper as a starting point (the extractor and an open-access lookup exist, and need
 network this environment does not have), and a repository's notebooks as units.
+
+## Stage 130 — Subagent definitions users keep, share and install {#stage-130}
+
+**Why.** [plugin-system-plan.md, "Subagent definitions: shareable, like skills"](plugin-system-plan.md#subagent-definitions-shareable-like-skills):
+step 2 of that section's order. Stage 120 built the mechanism with one built-in definition. A
+definition is data, so a user can write one as they write a skill.
+
+**Change.**
+- **A definition is one file, `AGENT.md`** (`user_skills._check_agent`): front matter with `name`
+  and `description`, optionally `tools` and `max_steps`, then the instructions the child loop works
+  by.
+  - **The shape is Claude Code's subagent file,** so a definition written for it can be pasted.
+    `model` is accepted and ignored: a child runs on the turn's own model.
+  - **Checks:** the skills' name rule; a description (the main agent reads it to choose); up to
+    8,000 characters of instructions; up to 40 tool names; `max_steps` from 1 to 50; no other file
+    beside it.
+  - **Warnings, not refusals:** a tool name this agent does not have, which is ignored; no `tools`
+    at all, which means every tool the turn has.
+  - **A built-in definition's name is refused,** at the check and again at install.
+- **The store is the skills store,** with a third kind, `agent`. Sharing, pinned installs, takedown,
+  the unlicensed rule and GitHub import (which now finds `AGENT.md` too) apply unchanged. A pasted
+  definition goes through `POST /agent/skills` as `agentMd`.
+- **In a turn** (`subagents.definitions_for`): the built-in definitions, then the ones the turn's
+  user installed (`identity.personal_user()`, at most 12). `spawn_subagent`'s description lists
+  them, marking the user's as "installed by the user".
+- **A definition only narrows:**
+  - its tools are intersected with the parent turn's, and never include the tools no child may have
+    (`NEVER`: asking the user, the map, another subagent);
+  - its `max_steps` cannot exceed the deployment's (`AGENT_SUBAGENT_MAX_STEPS`);
+  - its instructions come first in the child's system prompt, and the host's report rule comes
+    last.
+- **Create mode can write one.** The package spec says a subagent draft is one `AGENT.md`.
+  `plugin_draft_test` answers with the host's checks (there is no code to test), and submit stores
+  it as a draft the user installs.
+- **The map UI:** a "subagent" badge, the definition's text in the detail view, a checkbox on the
+  paste form ("The pasted text defines a subagent"), and "not in use here" on a definition when the
+  deployment has subagents off (`subagentsEnabled` in the listing).
+
+**Two bugs found on the way, both older than this stage:**
+- **The built-in `reader` named two tools that do not exist.** Its definition (stage 120) listed
+  `read_conversation_file` and `inspect_file`. No plugin binds either, so the reader could list a
+  conversation's files and not read one. The new check warned about the same two names in my own
+  test definition, which is how it surfaced. They are now `read_text_file`,
+  `inspect_file_for_analysis` and `inspect_vector`, and a test holds every built-in definition to
+  tool names that exist.
+- **Every child was given the skill tools, whatever its definition said.**
+  `executor_factory.prepare_peer_tools` adds `list_available_skills` and `load_skill` to any tool
+  list it prepares. Live, a definition listing four file tools ran with six. `run_child` now
+  prepares the child's tools and keeps only the names its definition resolved to. My first test
+  compared the tools handed to the session, not the tools the session bound, so it passed while
+  this was wrong. It now reads the session's own list, and fails without the fix.
+
+**Checked in the browser,** in token mode with a local cookie, `AGENT_SUBAGENTS=1`, Lumen
+deepseek-v4-flash and the single loop:
+- **Pasting a definition** (`file-inspector`: four file tools plus `ask_user`, `max_steps: 6`) stored
+  it and showed "file-inspector · subagent · private · installed".
+- **The turn (26 s):** "Hand the attached file to my file-inspector subagent and tell me what it
+  reports."
+  - The parent called `spawn_subagent`. The child ran with a 6-step cap.
+  - The answer relayed its report: a GeoJSON FeatureCollection of 2 polygons named small and big,
+    EPSG:4326, bounding box [10.0, 0.0, 10.12, 0.02]. There were no page errors.
+- **An outage in between.** The first attempt failed with Lumen answering 503, "No healthy endpoints
+  for model", for all four text models. A direct "Say OK" confirmed it was the provider, and the
+  turn was re-run when it came back.
+
+`rag_pipeline/tests/test_subagent_definitions.py` (6) covers:
+- the checks, with the warning for tools that do not exist and the refusal of a built-in's name;
+- the store keeping, sharing and installing a definition, and one user's definitions not reaching
+  another;
+- the turn offering the user's definitions, the tool intersection, and a definition with no tools;
+- a child running on a user's definition within the deployment's step cap, with exactly its
+  definition's tools bound and the report rule last;
+- create mode writing one as a draft;
+- every built-in definition naming only tools that exist.
+
+**Not done.** A plugin bundling definitions (the plan's `agents` manifest field), names under
+`author/name`, and parallel children.

@@ -690,7 +690,10 @@ compatibility is promised.
 
 **Order.**
 1. The mechanism, with one built-in definition used by create mode to read a repository or paper.
-2. Definitions in the store and the gallery, after skills.
+   **Built** ([stage 120](agent-architecture-changes.md#stage-120)).
+2. Definitions in the store and the gallery, after skills. **Built**
+   ([stage 130](agent-architecture-changes.md#stage-130)): one `AGENT.md`, kept, shared and
+   installed through the skills store. A plugin bundling definitions is not built.
 3. Parallel children, after a measurement.
 
 **Done when:**

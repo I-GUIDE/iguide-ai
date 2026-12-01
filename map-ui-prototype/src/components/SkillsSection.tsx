@@ -41,9 +41,9 @@ function GradeBadge({ v }: { v?: { grade?: number | null } }) {
   return <span className={`plugin-kind grade-${g ?? 'none'}`} title="What the host found when it ran the plugin's own tests in the sandbox">{text}</span>;
 }
 
-function SkillRow({ skill, cfg, onChanged, open, onToggle, where }: {
+function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff }: {
   skill: SkillView; cfg: AgentConfig; onChanged: (note?: string) => void;
-  open: boolean; onToggle: () => void; where: Where;
+  open: boolean; onToggle: () => void; where: Where; subagentsOff?: boolean;
 }) {
   const [detail, setDetail] = useState<SkillView | null>(null);
   const [busy, setBusy] = useState(false);
@@ -75,6 +75,8 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where }: {
     <li className={`plugin-row skill-row${skill.takenDown ? ' is-off' : ''}`}>
       <div className="plugin-head">
         <code className="plugin-id">{skill.name}</code>
+        {skill.kind === 'agent' && <span className="plugin-state skill-tool" title={`A subagent definition: a helper the agent can hand reading or searching to. It may use ${skill.agent?.tools ? skill.agent.tools.join(', ') || 'no tools' : 'every tool the turn has'}, within the turn's own tools.`}>subagent</span>}
+        {skill.kind === 'agent' && subagentsOff && <span className="plugin-state is-off" title="This deployment has subagents switched off (AGENT_SUBAGENTS), so the definition is kept but not used">not in use here</span>}
         {skill.kind === 'plugin' && skill.tool && <span className="plugin-state skill-tool" title={`Tool ${skill.tool}; its code runs only in the sandbox`}>tool</span>}
         {skill.hooks?.before_tool && <span className="plugin-state skill-tool" title={`Asked before every call to ${skill.hooks.before_tool.tools?.join(', ')}; it can allow, ask you, or refuse. It runs only in the sandbox`}>guard</span>}
         {skill.hooks?.answer_check && <span className="plugin-state skill-tool" title="Reads each finished answer and can send it back once for a fix. It runs only in the sandbox">check</span>}
@@ -207,7 +209,7 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where }: {
                   {detail.skillMd ? <><div className="plugin-when">SKILL.md</div><pre className="skill-md">{detail.skillMd}</pre></> : null}
                 </>
               ) : (
-                /* The whole SKILL.md, because it is what the model will read once this is installed. */
+                /* The whole SKILL.md (or AGENT.md), because it is what the model will read once this is installed. */
                 <pre className="skill-md">{detail.skillMd}</pre>
               )}
             </>
@@ -287,6 +289,8 @@ function AddSkill({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [issues, setIssues] = useState<SkillIssue[]>([]);
+  // The pasted text is a subagent definition (AGENT.md, stage 130), not a SKILL.md.
+  const [asAgent, setAsAgent] = useState(false);
 
   if (!open) {
     return <button type="button" className="demoback skill-add" onClick={() => setOpen(true)}>Add a skill</button>;
@@ -294,7 +298,7 @@ function AddSkill({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string) 
   const submit = async () => {
     setBusy(true); setError(''); setIssues([]);
     try {
-      const made = await createSkill(cfg, file || text);
+      const made = await createSkill(cfg, file || text, asAgent && !file);
       setOpen(false); setText(''); setFile(null);
       onAdded(`Added ${made.name}. It is installed for you, and private until you share it.`);
     } catch (e: any) {
@@ -330,7 +334,13 @@ function AddSkill({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string) 
         Zip file <input type="file" accept=".zip,application/zip"
                         onChange={(e) => setFile(e.target.files?.[0] || null)} />
       </label>
-      <textarea rows={8} placeholder={'---\nname: my-skill\ndescription: What it does and when to use it.\n---\n\nSteps…'}
+      <label className="tool-switch" title="A subagent is a helper with its own context that the agent can hand reading or searching to. Its definition is one file: a name, a description, optionally the tools it may use, then its instructions.">
+        <input type="checkbox" checked={asAgent} disabled={!!file} onChange={(e) => setAsAgent(e.target.checked)} />
+        <span>The pasted text defines a subagent</span>
+      </label>
+      <textarea rows={8} placeholder={asAgent
+                  ? '---\nname: my-reader\ndescription: When the agent should hand work to it.\ntools: web_search, web_fetch\n---\n\nHow it works, and what its report holds…'
+                  : '---\nname: my-skill\ndescription: What it does and when to use it.\n---\n\nSteps…'}
                 value={text} disabled={!!file} onChange={(e) => setText(e.target.value)} />
       {error && <p className="skill-error" role="alert">{error}</p>}
       <Issues issues={issues} />
@@ -379,6 +389,7 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
   }
   const row = (s: SkillView) => (
     <SkillRow key={s.id} skill={s} cfg={cfg} where={where} onChanged={refresh}
+              subagentsOff={listing.subagentsEnabled === false}
               open={openId === s.id} onToggle={() => setOpenId(openId === s.id ? null : s.id)} />
   );
   if (where === 'market') {

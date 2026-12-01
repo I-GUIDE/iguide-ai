@@ -272,6 +272,22 @@ def files_from_skill_md(text: str) -> Dict[str, bytes]:
     return {"SKILL.md": str(text or "").encode("utf-8")}
 
 
+AGENT_FILE = "AGENT.md"
+MAX_AGENT_INSTRUCTIONS = 8000
+MAX_AGENT_TOOLS = 40
+_TOOL_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+
+
+def files_from_agent_md(text: str) -> Dict[str, bytes]:
+    """A subagent definition, pasted as text (stage 130)."""
+    return {AGENT_FILE: str(text or "").encode("utf-8")}
+
+
+def _agent_md_name(files: Mapping[str, bytes]) -> Optional[str]:
+    matches = [p for p in files if p.lower() == AGENT_FILE.lower()]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _skill_md_name(files: Mapping[str, bytes]) -> Optional[str]:
     matches = [p for p in files if p.lower() == "skill.md"]
     return matches[0] if len(matches) == 1 else None
@@ -339,7 +355,102 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
                                      "a skill this deployment ships; choose another name"})
             result["ok"] = False
         return result
+    if _agent_md_name(files) is not None and _skill_md_name(files) is None:
+        return _check_agent(files)
     return _check_skill(files)
+
+
+def _builtin_agent_names() -> set:
+    try:
+        from agent_runtime import subagents
+
+        return set(subagents.DEFINITIONS)
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def _check_agent(files: Mapping[str, bytes]) -> Dict[str, Any]:
+    """The checks on a subagent definition (stage 130): one ``AGENT.md`` whose front matter names it
+    and whose body is the instructions the child loop works by. The shape is Claude Code's subagent
+    file (name, description, optional ``tools``), so a definition written for it can be pasted;
+    ``model`` is accepted and ignored, since a child runs on the turn's own model.
+
+    A definition only NARROWS a subagent: its tools are intersected with the parent turn's, and a
+    name this agent does not have is ignored (a warning here says which)."""
+    from agent_runtime.skills import SkillError, _parse_tool_list, parse_frontmatter
+
+    issues: List[Dict[str, str]] = []
+
+    def error(message: str) -> None:
+        issues.append({"level": "error", "message": message})
+
+    def warn(message: str) -> None:
+        issues.append({"level": "warning", "message": message})
+
+    result: Dict[str, Any] = {"ok": False, "issues": issues, "name": "", "description": "",
+                              "kind": "agent"}
+    extra = sorted(p for p in files if p.lower() != AGENT_FILE.lower())
+    if extra:
+        error(f"a subagent definition is one {AGENT_FILE}; remove {', '.join(extra[:5])}")
+    raw = files[_agent_md_name(files)]
+    if len(raw) > MAX_SKILL_MD_BYTES:
+        error(f"{AGENT_FILE} is larger than {MAX_SKILL_MD_BYTES // 1024} KB")
+        return result
+    try:
+        front, body = parse_frontmatter(raw.decode("utf-8"), skill_file=Path(AGENT_FILE))
+    except UnicodeDecodeError:
+        error(f"{AGENT_FILE} is not UTF-8 text")
+        return result
+    except SkillError as exc:
+        error(str(exc).replace(f" in {AGENT_FILE}", ""))
+        return result
+    name = str(front.get("name") or "").strip()
+    description = str(front.get("description") or "").strip()
+    result.update(name=name, description=description)
+    if not name or len(name) > MAX_NAME or not NAME_RE.match(name):
+        error(f"the name {name!r} is not valid: up to {MAX_NAME} lowercase letters, digits and "
+              "single hyphens")
+    elif name in _builtin_agent_names():
+        error(f"{name!r} is the name of a subagent this deployment ships; choose another name")
+    if not description:
+        error("the front matter has no description; the main agent reads it to decide when to "
+              "use this subagent")
+    elif len(description) > MAX_DESCRIPTION:
+        error(f"the description has {len(description)} characters; the limit is {MAX_DESCRIPTION}")
+    instructions = body.strip()
+    if not instructions:
+        error("there are no instructions under the front matter")
+    elif len(instructions) > MAX_AGENT_INSTRUCTIONS:
+        error(f"the instructions have {len(instructions)} characters; the limit is "
+              f"{MAX_AGENT_INSTRUCTIONS}")
+    tools: Optional[List[str]] = None
+    if front.get("tools") is not None:
+        tools = list(_parse_tool_list(front.get("tools")))
+        bad = [t for t in tools if not _TOOL_NAME_RE.match(t)]
+        if bad or len(tools) > MAX_AGENT_TOOLS:
+            error(f"tools must be at most {MAX_AGENT_TOOLS} tool names" + (f"; not names: {', '.join(bad[:5])}" if bad else ""))
+        known = _known_tool_names()
+        missing = [t for t in tools if known and t not in known and t not in bad]
+        if missing:
+            warn("tools names tools this agent does not have, which are ignored: "
+                 + ", ".join(missing[:12]) + ("…" if len(missing) > 12 else ""))
+        if tools and known and not [t for t in tools if t in known]:
+            warn("none of its tools exist here, so this subagent could only reason, not look "
+                 "anything up")
+    else:
+        warn("no tools are listed, so it may use every tool the turn has (never asking the user, "
+             "the map, or another subagent)")
+    max_steps = front.get("max_steps", front.get("max-steps"))
+    if max_steps is not None and (isinstance(max_steps, bool) or not isinstance(max_steps, int)
+                                  or not 1 <= max_steps <= 50):
+        error("max_steps must be a whole number from 1 to 50")
+        max_steps = None
+    if front.get("model"):
+        warn("model is ignored: a subagent runs on the turn's own model")
+    result["agent"] = {"tools": tools, "max_steps": max_steps, "instructions": instructions}
+    result["license"] = str(front.get("license") or "").strip()
+    result["ok"] = not any(i["level"] == "error" for i in issues)
+    return result
 
 
 def _check_skill(files: Mapping[str, bytes]) -> Dict[str, Any]:
@@ -530,6 +641,9 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
     if mine:
         out["shareToken"] = record.get("share_token")
         out["takenDown"] = bool(record.get("taken_down"))
+    if out["kind"] == "agent":
+        out["agent"] = record.get("agent") or {}
+        out["draft"] = bool(record.get("draft"))
     if out["kind"] == "plugin":
         out["tool"] = record.get("tool") or ""
         out["verification"] = record.get("verification") or {}
@@ -554,9 +668,10 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
 
 def _skill_md_text(skill_id: str, version: str, name: str) -> str:
     base = _version_dir(skill_id, version) / name
-    for candidate in base.iterdir() if base.is_dir() else []:
-        if candidate.is_file() and candidate.name.lower() == "skill.md":
-            return candidate.read_text(encoding="utf-8")
+    found = {c.name.lower(): c for c in (base.iterdir() if base.is_dir() else []) if c.is_file()}
+    for wanted in ("skill.md", AGENT_FILE.lower()):
+        if wanted in found:
+            return found[wanted].read_text(encoding="utf-8")
     raise NotFound("unknown skill version")
 
 
@@ -607,6 +722,9 @@ def _apply(record: Dict[str, Any], checked: Mapping[str, Any], files: Mapping[st
         record["entry"] = checked.get("entry") or "tool.py"
         record["hooks"] = dict(checked.get("hooks") or {})
         record["provenance"] = dict(checked.get("provenance") or {})
+    if record["kind"] == "agent":
+        spec = checked.get("agent") or {}
+        record["agent"] = {"tools": spec.get("tools"), "max_steps": spec.get("max_steps")}
     record.update(
         name=checked["name"], description=checked["description"], version=version,
         files=[{"path": p, "bytes": len(files[p])} for p in sorted(files)],
@@ -794,6 +912,8 @@ def install(user: Any, skill_id: str, version: Optional[str] = None) -> Dict[str
                            "uninstall it first")
         if record.get("name") in _builtin_skill_names():
             raise Conflict(f"{record['name']!r} is the name of a skill this deployment ships")
+        if record.get("kind") == "agent" and record.get("name") in _builtin_agent_names():
+            raise Conflict(f"{record['name']!r} is the name of a subagent this deployment ships")
         if record.get("kind") == "plugin" and record.get("tool"):
             clash = [r for r in _all_defs() if r["id"] != skill_id and r.get("tool") == record["tool"]
                      and _install_of(uid, r["id"]) and _can_view(r, user)]
@@ -990,6 +1110,31 @@ def installed_roots(user: Any) -> List[Path]:
     return roots
 
 
+def installed_agents(user: Any) -> List[Dict[str, Any]]:
+    """The subagent definitions *user* installed and may still see, each read from the version they
+    installed (stage 130): ``{name, description, instructions, tools, max_steps, author}``."""
+    uid = _uid(user)
+    if not uid:
+        return []
+    out: List[Dict[str, Any]] = []
+    for entry in _installs(uid):
+        try:
+            record = _read_def(entry["id"])
+            if record.get("kind") != "agent" or not _can_view(record, user):
+                continue
+            text = _skill_md_text(record["id"], str(entry.get("version") or ""), str(record.get("name") or ""))
+        except NotFound:
+            continue
+        checked = _check_agent(files_from_agent_md(text))
+        if not checked["ok"]:
+            continue
+        spec = checked["agent"]
+        out.append({"name": checked["name"], "description": checked["description"],
+                    "instructions": spec["instructions"], "tools": spec["tools"],
+                    "max_steps": spec["max_steps"], "author": record.get("author") or ""})
+    return out
+
+
 def has_installed_plugins(user: Any) -> bool:
     """Whether *user* has a tool plugin installed: the user_plugins gate's question, without
     reading any plugin's files."""
@@ -1030,7 +1175,7 @@ def installed_plugins(user: Any) -> List[Tuple[Dict[str, Any], Dict[str, bytes]]
 __all__ = [
     "installed_plugins",
     "create_from_github", "github_check", "github_update",
-    "Conflict", "Invalid", "LimitReached", "NotFound", "SignInRequired", "SkillStoreError",
+    "AGENT_FILE", "Conflict", "Invalid", "LimitReached", "NotFound", "SignInRequired", "SkillStoreError",
     "check", "content_version", "create", "delete", "export_zip", "file_bytes", "files_from_skill_md",
     "files_from_zip", "get", "install", "installed_roots", "is_moderator", "limits", "list_for",
     "open_shared", "set_public", "set_taken_down", "share", "uninstall", "unshare", "update",

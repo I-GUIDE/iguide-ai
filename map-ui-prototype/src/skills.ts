@@ -21,7 +21,9 @@ export interface PluginVerification {
 export interface SkillView {
   id: string;
   /** A skill (text) or a sandboxed tool plugin (code that runs in the sandbox, stage 121). */
-  kind: 'skill' | 'plugin';
+  kind: 'skill' | 'plugin' | 'agent';
+  /** A subagent definition's tools (null: every tool the turn has) and step cap (stage 130). */
+  agent?: { tools?: string[] | null; max_steps?: number | null };
   /** A plugin's tool name. */
   tool?: string;
   /** What the host found when it ran the plugin's own tests. */
@@ -90,6 +92,8 @@ export interface SkillListing {
   market: SkillView[];
   canCreate: boolean;
   limits?: Record<string, number>;
+  /** Whether this deployment uses subagents at all; an installed definition is idle when not. */
+  subagentsEnabled?: boolean;
 }
 
 /** A refusal that carries the checks' reasons, so the panel can list them. */
@@ -129,9 +133,10 @@ export async function getSkill(cfg: AgentConfig, id: string): Promise<SkillView>
 }
 
 /** A new skill from a zip of its directory, or from pasted SKILL.md text. */
-export async function createSkill(cfg: AgentConfig, source: File | string): Promise<SkillView> {
+export async function createSkill(cfg: AgentConfig, source: File | string, asAgent = false): Promise<SkillView> {
   if (typeof source === 'string') {
-    return call(cfg, '/agent/skills', { method: 'POST', body: JSON.stringify({ skillMd: source }) }, true);
+    const body = asAgent ? { agentMd: source } : { skillMd: source };
+    return call(cfg, '/agent/skills', { method: 'POST', body: JSON.stringify(body) }, true);
   }
   const fd = new FormData();
   fd.append('file', source, source.name);

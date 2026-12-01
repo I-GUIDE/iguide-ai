@@ -474,7 +474,9 @@ from `AGENT_RULES_FILE` (validated at boot; a bad file stops it) and each signed
 `AGENT_SUBAGENTS=1`): the parent's tools filtered to its definition, never `ask_user`, map tools or
 `spawn_subagent`, at `TurnContext.depth=1`, on the turn's own model, through the same
 `run_tool_with_memo` path. Its calls count against the turn's caps, so it can spend the parent's
-web budget.
+web budget. A user's own definitions are one `AGENT.md` each in the skills store (kind `agent`,
+stage 130) and only narrow a child. `prepare_peer_tools` adds the skill tools to any list it is
+given, so `run_child` filters after preparing; check what a session BOUND, not what it was handed.
 
 **Asking the user is one mechanism with two entrances** (`agent_runtime/ask_user.py`, stage 108).
 The model may call `ask_user` (off unless `AGENT_ASK_USER=1`), and a plugin's `before_tool` hook

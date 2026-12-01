@@ -319,7 +319,7 @@ def candidates(paths: Any, path: str) -> List[str]:
     scoped = _under({p: b"" for p in paths}, path)
     # A skill has a SKILL.md; a sandboxed tool plugin has a plugin.json (stage 121), and may have
     # both, in which case it is one plugin.
-    markers = ("skill.md", "plugin.json")
+    markers = ("skill.md", "plugin.json", "agent.md")   # agent.md: a subagent definition (stage 130)
     if any(p.lower() in markers for p in scoped):
         return [path]
     found = sorted({p.rsplit("/", 1)[0] for p in scoped

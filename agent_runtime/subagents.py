@@ -24,7 +24,11 @@ The host enforces the limits:
 - **Off by default** (``AGENT_SUBAGENTS=1``), until a measurement says it helps.
 
 Definitions are data: a name, a description the parent reads to choose, instructions, and the
-tools the child may use. ``reader`` is built in. User definitions follow skills (plan, Phase 2).
+tools the child may use. ``reader`` is built in. A user's own definitions are kept, shared and
+installed through the skills store (kind ``agent``, one ``AGENT.md``; stage 130), and the ones the
+turn's user installed are offered beside the built-in. A definition only narrows: its tools are
+intersected with the parent's, its step cap cannot exceed the deployment's, and its instructions
+come before the host's report rule, which has the last word.
 """
 from __future__ import annotations
 
@@ -63,8 +67,11 @@ DEFINITIONS: Dict[str, Dict[str, Any]] = {
                         "the source gives them and name the source of each.",
         "tools": ["agent_kb_search", "get_kb_block", "kb_method_search", "get_method_contract",
                   "keyword_search", "semantic_search", "web_search", "web_fetch",
-                  "list_conversation_files", "read_conversation_file", "inspect_file",
-                  "load_skill", "list_available_skills"],
+                  # The file tools' real names. Until stage 130 this listed
+                  # "read_conversation_file" and "inspect_file", which no plugin binds, so the
+                  # reader could list a conversation's files and not read one.
+                  "list_conversation_files", "read_text_file", "inspect_file_for_analysis",
+                  "inspect_vector", "load_skill", "list_available_skills"],
     },
 }
 
@@ -105,16 +112,43 @@ def _note_spawn() -> int:
     return n
 
 
+MAX_USER_DEFINITIONS = 12
+
+
+def definitions_for(user: Any = None) -> Dict[str, Dict[str, Any]]:
+    """The definitions a turn may use: the built-in ones, then the ones its user installed. A
+    built-in name is never shadowed (the store refuses the name, and this skips it regardless)."""
+    out: Dict[str, Dict[str, Any]] = dict(DEFINITIONS)
+    try:
+        from agent_runtime import identity, user_skills
+
+        mine = user_skills.installed_agents(user if user is not None else identity.personal_user())
+    except Exception:  # noqa: BLE001 - the store unreadable: the built-ins still work
+        logger.warning("subagents: the user's definitions could not be read", exc_info=True)
+        mine = []
+    for d in mine[:MAX_USER_DEFINITIONS]:
+        if d["name"] in out:
+            continue
+        out[d["name"]] = {"description": d["description"], "instructions": d["instructions"],
+                          "tools": d["tools"], "max_steps": d.get("max_steps"),
+                          "author": d.get("author") or "", "user": True}
+    return out
+
+
 def child_tools(parent: Any, definition: Mapping[str, Any]) -> List[Any]:
-    """The parent turn's tools, resolved again at depth 1 and filtered to the definition."""
+    """The parent turn's tools, resolved again at depth 1 and filtered to the definition. A
+    definition that lists no tools gets all of them; none ever gets a tool in ``NEVER``."""
     from dataclasses import replace
 
     from agent_runtime import plugins
 
     ctx = replace(parent, depth=1, handles={})
-    wanted = set(definition.get("tools") or []) - NEVER
-    return [t for t in plugins.registry().resolve_tools(ctx)
-            if getattr(t, "name", "") in wanted]
+    listed = definition.get("tools")
+    resolved = [t for t in plugins.registry().resolve_tools(ctx) if getattr(t, "name", "") not in NEVER]
+    if listed is None:
+        return resolved
+    wanted = set(listed)
+    return [t for t in resolved if getattr(t, "name", "") in wanted]
 
 
 def run_child(parent: Any, agent: str, task: str, files: Optional[List[str]] = None) -> Dict[str, Any]:
@@ -123,10 +157,11 @@ def run_child(parent: Any, agent: str, task: str, files: Optional[List[str]] = N
     from agent_runtime.executor_factory import child_thread_id
     from agent_runtime.runtime_utils import extract_final_answer
 
-    definition = DEFINITIONS.get(str(agent or "").strip())
+    known = definitions_for()
+    definition = known.get(str(agent or "").strip())
     if definition is None:
         return {"ok": False, "error": f"no subagent named {agent!r}",
-                "agents": {k: v["description"] for k, v in DEFINITIONS.items()}}
+                "agents": {k: v["description"] for k, v in known.items()}}
     task = str(task or "").strip()
     if not task:
         return {"ok": False, "error": "give the subagent a task"}
@@ -139,10 +174,23 @@ def run_child(parent: Any, agent: str, task: str, files: Optional[List[str]] = N
     brief = task
     if files:
         brief += "\n\nFiles the caller pointed to: " + ", ".join(str(f) for f in files[:20])
+    allowed = {getattr(t, "name", "") for t in tools}
+
+    def prepare(found: List[Any], **kwargs: Any) -> List[Any]:
+        # The peers' preparation adds the skill tools to every list it is given. A child binds
+        # exactly its definition's tools: measured live (stage 130), a definition listing four
+        # file tools ran with six, list_available_skills and load_skill among them.
+        from agent_runtime.executor_factory import prepare_peer_tools
+
+        return [t for t in prepare_peer_tools(found, **kwargs) if getattr(t, "name", "") in allowed]
+
     session = code_loop.open_session(
-        llm=llm, tools=tools, system_prompt_override=definition["instructions"] + REPORT_RULE,
+        llm=llm, tools=tools, prepare=prepare,
+        system_prompt_override=definition["instructions"] + REPORT_RULE,
         thread_key=child_thread_id(parent.thread_id, f"sub-{agent}-{n}") if parent.thread_id else None,
-        task=task, agent_name=f"subagent_{agent}", step_limit=step_limit())
+        task=task, agent_name=f"subagent_{agent}",
+        # A definition may ask for fewer steps than the deployment allows, never more.
+        step_limit=min(int(definition.get("max_steps") or step_limit()), step_limit()))
     run = session.run(brief)
     report = (extract_final_answer(run.resp) or "").strip()
     calls = run.artifacts.get("tool_calls") or []
@@ -178,10 +226,13 @@ def make_subagent_tools(parent: Any) -> List[Any]:
             result = {"ok": False, "agent": agent, "error": f"{type(exc).__name__}: {exc}"}
         return json.dumps(result, ensure_ascii=True, default=str)
 
-    catalog = "; ".join(f"{name}: {d['description']}" for name, d in DEFINITIONS.items())
+    catalog = "; ".join(
+        f"{name}: {str(d['description'])[:300]}" + (" (installed by the user)" if d.get("user") else "")
+        for name, d in definitions_for().items())
     return [StructuredTool.from_function(func=accept_null_defaults(spawn_subagent), name=TOOL,
                                          description=DESCRIPTION_HEAD + catalog)]
 
 
-__all__ = ["DEFINITIONS", "ENV", "NEVER", "TOOL", "child_tools", "enabled", "make_subagent_tools",
+__all__ = ["DEFINITIONS", "ENV", "NEVER", "TOOL", "child_tools", "definitions_for", "enabled",
+           "make_subagent_tools",
            "per_turn", "run_child", "step_limit"]
