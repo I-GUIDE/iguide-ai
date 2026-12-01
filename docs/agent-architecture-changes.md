@@ -146,6 +146,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 147 | [The left panel is a drawer where three columns do not fit](#stage-147) | 2026-12-01 | Step 3 of the layout redesign. The panel moves beside `.workspace`, so the seam and the chat's clamp measure only the map and the chat; before, they counted the column's width and clipped the send button up to 243 px past the window between 760 and 1,018 px with the map open. The panel is a drawer at 760 px and below, and below 1,018 px while the pane is open (the brief's 760 px proved wrong there), with a scrim, focus and Escape, closed by opening a conversation or asking a step. Nothing overflows from 1,440 to 700 px; the 12 recorded turns draw the same 32 layers |
 | 148 | [The panel's toggle sits with the panel](#stage-148) | 2026-12-01 | The maintainer's revision of stage 146: the toggle is left of the section tabs while the panel is shown, and in the top bar only while it is hidden. The bar keeps its height either way (it moved the page 12 px on each toggle), and at 1,180 px and below the tabs are tightened so "Workflows" is not cut |
 | 149 | [In the single loop, the map plugin says what the map is and checks claims about it](#stage-149) | 2026-12-01 | Step 4 of the plan, for the single loop: the loop's core prompt names no map, the map plugin adds the map's paragraph on a turn with a map, and the in-loop "no layer was delivered" check is the plugin's `turn_end_check`. Fixes a prompt that, on a turn with no map, described the live map and then said there was none. The peers keep their copies |
+| 150 | [The top bar is flush, and the panel's toggle is back in it](#stage-150) | 2026-12-01 | The maintainer's revision of stage 148: the toggle beside the section tabs read as awkward, so it is at the left of the logo in both states, and the bar is drawn as the design draft drew it: full width, on the panel's surface, a hairline under it, so the bar, the left panel and the chat column are one frame. Stage 148's tighter tabs at 1,180 px are removed; the 56 px floor stays |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16494,3 +16495,48 @@ held that the loop's prompt carried the chat-only note without the plugin, now h
 contract.
 The whole suites, in a clean worktree: 5464 passed in `rag_pipeline/tests/` (5452 before, plus
 these 12) and 170 in `tests/`.
+
+## Stage 150 — The top bar is flush, and the panel's toggle is back in it {#stage-150}
+
+**Why.** The maintainer's revision of stage 148, after using it on the prototype server: the
+toggle beside the section tabs "is a bit awkward", and the page should look like the design draft,
+with the top bar and the columns on either side as one piece, and the toggle back at the left of
+the logo. Stage 148 moved the toggle into the panel because the maintainer asked for it there;
+this records that the request was withdrawn after seeing it, not that stage 148 was built wrong.
+The draft (design A in `docs/frontend-layout-redesign.md`) never had a floating bar: the page
+kept the rounded, shadowed card from before the redesign, with 12 px of page ground above it and
+18 px between it and the panel, so the bar read as a separate object sitting over the layout.
+
+**Change.**
+- **The toggle is in the bar, always.** `TopNav.tsx` draws `PanelToggle` before the brand whether
+  the panel is shown or hidden; `App.tsx` no longer draws one in `.sidepanel-head`. One button,
+  one place, `aria-pressed` for the state. Focus no longer has to be handed between two copies:
+  the only rule left is that when the panel hides and focus was in it (or on nothing), focus goes
+  to the bar's toggle. Opening a drawer still focuses its chosen section (stage 147).
+- **The bar is flush.** `<header class="bar flush">`: no outer padding, full width, the panel's
+  surface (`--panel`), a 1 px hairline under it; `.bar-inner` loses its card (border, radius,
+  shadow, 1,400 px cap). The bar's left padding is the panel head's 12 px, so the toggle sits
+  over the left edge of the section tabs. `.flush` is a modifier because `TopNav.platform.tsx`
+  shares `.bar` and `.bar-inner` and keeps its card.
+- **Stage 148's tab tightening is removed.** With the toggle out of the panel's head, the three
+  tabs at their usual 14 px padding fit the 270 px docked panel, so the `max-width: 1180px` rule
+  that cut segment padding to 9 px is gone. The 56 px floor on `.bar-inner` stays: the toggle is
+  always there now, but other builds and modes hold less in the bar.
+
+**Checked** (the built bundle on the prototype server, Chrome, 1,512 px; narrower widths in a
+same-origin frame of fixed width, with real key presses):
+- The bar is 57 px (56 + the hairline) at every width and in both states, full width, with no
+  radius or shadow; `.shellbody` starts at y = 57 with the panel shown and hidden, so nothing
+  moves on a toggle. Before: the workspace started at 74 px.
+- One toggle, in the bar at x = 12; the brand starts at x = 62 in both states. The panel starts
+  at y = 57, 320 px wide, tabs at x = 15, 81, 145.
+- Enter on the toggle hides and shows the panel with focus staying on the toggle. The hidden
+  state survives a reload. Opening and closing the map does not change the panel.
+- 1,100 px, with and without the map: the panel is 270 px, "Chats" 15–79, "Tools" 81–143,
+  "Workflows" 145–238, none clipped, no horizontal scroll.
+- 900 px with the map open: the panel is a drawer; Enter on the bar's toggle opens it (330 px,
+  scrim, focus inside the panel), Escape closes it with focus back on the bar's toggle.
+- `npm run build` and all 25 `npm run check:*` pass.
+
+**Not checked.** The platform build's header (`TopNav.platform.tsx`) was not opened in a browser;
+it is held unchanged by the selector only. Dark theme was not looked at.

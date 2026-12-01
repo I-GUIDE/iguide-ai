@@ -62,8 +62,8 @@ The page is a chat shell (`src/shell/`) with named slots, and everything else is
 
 The left panel holds Chats (the shell's own: the saved conversations, a search over their
 titles, New conversation), then a section per `tabs` entry, under one segmented control. The
-toggle left of the section tabs hides it to no width; while it is hidden, the same toggle is at the
-left of the top bar. Where three columns do not fit (760 px
+toggle at the left of the top bar, before the logo, hides it to no width and shows it again; the
+bar is flush with the panel (full width, a hairline under it). Where three columns do not fit (760 px
 and below, or below 1,018 px while the map is open) it is a drawer over the page, closed until
 asked for.
 

@@ -30,12 +30,18 @@ export interface TopNavProps {
 // did nothing here.
 //
 // Since stage 146 the bar holds no tabs and no History button: Chats, Tools and Workflows are
-// sections of the left panel. Since stage 148 the bar holds the panel's toggle only while the
-// panel is hidden; shown, the toggle is beside the section tabs.
-/** The left panel's toggle (stages 146 and 148). One component in two places: beside the section
- *  tabs while the panel is shown, at the left of the top bar while it is hidden, so it is always
- *  where the panel is or would be. The lens when the panel is shown; the icon and the name stay
- *  the same in both states, and aria-pressed is the state. */
+// sections of the left panel. The panel's toggle is at the left of the bar, before the mark, in
+// both states (stage 150). Stage 148 moved it beside the section tabs while the panel was shown;
+// in use that read as a button that jumps between two places, and the maintainer asked for it
+// back.
+//
+// The bar is flush (stage 150): full width, on the left panel's surface, a hairline under it, so
+// the bar, the left panel and the chat column read as one frame around the pane. It was a floating
+// rounded card, which the design draft never drew. `.flush` is this header's only: the platform
+// build's header (TopNav.platform.tsx) keeps the card.
+/** The left panel's toggle, at the left of the top bar (stages 146 and 150). The lens when the
+ *  panel is shown; the icon and the name stay the same in both states, and aria-pressed is the
+ *  state. */
 export function PanelToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
     <button type="button" className="circle paneltoggle" aria-pressed={open}
@@ -54,11 +60,9 @@ export function PanelToggle({ open, onToggle }: { open: boolean; onToggle: () =>
 
 function TopNavRsEmbed(p: TopNavProps) {
   return (
-    <header className="bar">
+    <header className="bar flush">
       <div className="bar-inner">
-        {/* The panel's toggle is here only while the panel is hidden: shown, it sits beside the
-            section tabs at the top of the panel (stage 148). */}
-        {!p.panelOpen && <PanelToggle open={false} onToggle={p.onTogglePanel} />}
+        <PanelToggle open={p.panelOpen} onToggle={p.onTogglePanel} />
         <div className="brand">
           <a className="marklink" href="https://platform.i-guide.io" target="_blank"
              rel="noopener noreferrer" aria-label="Back to the I-GUIDE Platform"

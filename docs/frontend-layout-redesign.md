@@ -36,7 +36,10 @@ Three things on the page are inconsistent. Each was read off the live page, not 
   has no "Hide" button of its own. *Revised by the maintainer on 2026-12-01, after it was built:
   while the panel is shown, the toggle sits at the top of the panel, left of the section tabs;
   only while it is hidden is the toggle in the top bar, at the same left edge
-  ([stage 148](agent-architecture-changes.md#stage-148)).*
+  ([stage 148](agent-architecture-changes.md#stage-148)). Revised again the same day, after
+  using that: the toggle is back at the left of the top bar in both states, as first decided, and
+  the top bar is flush with the panel and the chat column, as the draft drew it
+  ([stage 150](agent-architecture-changes.md#stage-150)).*
 - **"New conversation" sits directly below the search box** in the Chats section, full width. It
   is not in the top bar. With the panel hidden, or on another section, there is no visible way to
   start a conversation, and the maintainer declined a fallback (a top-bar icon or a shortcut).

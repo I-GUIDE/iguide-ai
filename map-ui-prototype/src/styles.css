@@ -84,9 +84,17 @@ a { color: var(--link); }
 /* top nav bar (reference chrome; nav items are placeholders) */
 .bar { padding: 12px 16px 6px; }
 .bar-inner { max-width: 1400px; margin: 0 auto; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); display: flex; align-items: center; gap: 18px; padding: 8px 16px; }
-/* As tall with the panel shown as with it hidden (stage 148): the panel's 38 px toggle is in the
-   bar only while the panel is hidden, and without this floor the page moved 12 px on each toggle. */
+/* One height whatever the bar holds (stage 148): without this floor the page moved 12 px when the
+   bar gained or lost the 38 px toggle. The toggle is always in the bar now (stage 150); the floor
+   stays, for the builds and modes whose bar holds less. */
 .app > .bar .bar-inner { min-height: 56px; }
+/* The flush bar (stage 150, TopNav.tsx): full width, on the left panel's surface, a hairline
+   under it. The bar, the left panel and the chat column then read as one frame around the pane,
+   as the design draft drew them; the floating rounded card above is the platform build's. The
+   bar's left padding is the panel head's, so the toggle sits over the section tabs' left edge. */
+.bar.flush { padding: 0; background: var(--panel); border-bottom: 1px solid var(--line); }
+.bar.flush .bar-inner { max-width: none; margin: 0; background: transparent; border: 0; border-radius: 0;
+                        box-shadow: none; padding: 8px 18px 8px 12px; }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; }
 /* The mark is the link home, so it gets a real affordance. Sized by HEIGHT: the official
    asset is 208x240, so fixing width would squash it. */
@@ -619,18 +627,11 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .sidepanel { flex: 0 0 320px; height: 100%; min-width: 0; background: var(--panel);
              border-right: 1px solid var(--line); display: flex; flex-direction: column; }
 .sidepanel[hidden] { display: none; }
-/* The panel's toggle, then the section tabs on its right (stage 148). The tabs take what is
-   left and scroll past it (SegmentedControl); the toggle never shrinks. */
+/* The section tabs, alone in the panel's head since the toggle went back to the bar (stage 150).
+   They take the head's width and scroll past it (SegmentedControl). With the toggle gone the
+   three fit the 270 px panel at their usual padding, so stage 148's tighter segments went too. */
 .sidepanel-head { flex: none; padding: 12px 16px 8px 12px; display: flex; align-items: center; gap: 8px; }
 .sidepanel-head > .seg { flex: 0 1 auto; min-width: 0; }
-.sidepanel-head .paneltoggle { flex: none; }
-/* The docked panel is 270 px at 1,180 px and below: with the toggle beside them, the three tabs at
-   their usual 14 px padding needed 226 px of the 196 left, and "Workflows" scrolled out of view.
-   Tighter segments there keep all three whole; the 320 px panel and the drawer are unchanged. */
-@media (max-width: 1180px) {
-  .sidepanel:not(.drawer) .sidepanel-head { padding-right: 12px; }
-  .sidepanel:not(.drawer) .sidepanel-head .seg-item { padding-left: 9px; padding-right: 9px; }
-}
 .sidepanel-body { flex: 1; min-height: 0; overflow-y: auto; }
 @media (max-width: 1180px) { .sidepanel { flex-basis: 270px; } }
 /* Where three columns do not fit, a drawer over the pane and the chat rather than a column that
@@ -645,8 +646,9 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 @keyframes scrim-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .sidepanel.drawer, .sidepanel-scrim { animation: none; } }
 
-/* The panel toggle, at the left of the top bar: the composer's toggle circle, a size down so the
-   bar keeps its height. Its on state is the shared lens (.circle[aria-pressed="true"]). */
+/* The panel toggle, at the left of the top bar in both states (stage 150): the composer's toggle
+   circle, a size down so the bar keeps its height. Its on state is the shared lens
+   (.circle[aria-pressed="true"]). */
 .circle.paneltoggle { width: 38px; height: 38px; }
 .bar .circle.paneltoggle { margin-right: -6px; }
 .circle.paneltoggle:not([aria-pressed="true"]) { color: #5b6168; }
