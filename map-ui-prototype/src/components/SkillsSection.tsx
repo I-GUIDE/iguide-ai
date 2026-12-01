@@ -175,6 +175,16 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where }: {
                       ))}
                     </ul>
                   ) : null}
+                  {detail.provenance?.from ? (
+                    <div className="plugin-when" title="As its author declared it. The host verified the tests above, not this statement.">
+                      Made from {detail.provenance.from === 'conversation' ? 'a conversation' : `a ${detail.provenance.from}`}
+                      {detail.provenance.repo ? ` · ${detail.provenance.repo}` : ''}
+                      {detail.provenance.commit ? ` @ ${detail.provenance.commit.slice(0, 10)}` : ''}
+                      {detail.provenance.path ? ` · ${detail.provenance.path}` : ''}
+                      {detail.provenance.doi ? ` · doi ${detail.provenance.doi}` : ''}
+                      {detail.provenance.note ? `. ${detail.provenance.note}` : ''}
+                    </div>
+                  ) : null}
                   <div className="plugin-when">plugin.json</div>
                   <pre className="skill-md">{detail.pluginJson}</pre>
                   <div className="plugin-when">code</div>

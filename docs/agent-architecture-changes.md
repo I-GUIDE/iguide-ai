@@ -123,6 +123,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 124 | [Each user's compute environment: the record, the panel, and asking for a host](#stage-124) | 2026-12-01 | A per-user network level (within the deployment's egress ceiling) and added hosts; the agent may ask for a host, and only the user's approval adds it. `compute_env.effective()` is what the egress proxy will read; until it does, the panel says the record is not applied |
 | 125 | [The tab says Tools, and a user can switch a built-in off for themselves](#stage-125) | 2026-12-01 | UI "Plugins" becomes "Tools" (plugin stays the package's name in code and API); a per-user switch removes a built-in's tools from that user's turns, and the loop is told. Found on the way: the shared plugin list leaked the caller's state, and a refusal mentioning the map triggered the map retry |
 | 126 | [A shared dev profile for the personal stores](#stage-126) | 2026-12-01 | `AGENT_DEV_USER` gives skills, tools, rules, compute environment and switches one owner in local mode and in dev mode behind the API key; never an identity, so conversations and files are unchanged. Live: dev mode, key only, a tool uploaded and used |
+| 127 | [Create mode starts from this conversation, and searches before it writes](#stage-127) | 2026-12-01 | `plugin_draft_from_conversation` (the scripts that ran here and what each tool produced), `plugin_gallery_search` (the user's and the public tools), and a `provenance` record in `plugin.json`. Live: an analysis turn became a graded tool whose tests use that run's values |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 
@@ -14362,3 +14363,61 @@ the tool switches. The user could not test stages 115 to 125 on the VM (2026-12-
 
 **To use it on the VM:** add `AGENT_DEV_USER=team` (any short lowercase name) to the VM's `.env`
 beside its `AGENT_CHAT_API_KEY`, and recreate `agent-api`.
+
+## Stage 127 — Create mode starts from this conversation, and searches before it writes {#stage-127}
+
+**Why.** [plugin-system-plan.md, "What a plugin can be created from"](plugin-system-plan.md#phase-2-create-mode)
+lists five starting points, and stage 122 built the first (a description). The second is the one a
+user reaches for most: "make what you just did reusable". The plan also says create mode searches
+the gallery first, so an existing tool is offered before a new one is written.
+
+**Change** (`agent_runtime/create_mode.py`, two tools added to the `create_mode` plugin):
+- **`plugin_draft_from_conversation()`** returns what this conversation already did:
+  - **`scripts`:** each `execute_code` run's source, which `code_execution._persist_source` already
+    saves as a conversation file. Up to 8, newest first, 6,000 characters each. Found through
+    `find_files(suffix=".py", include_unowned=False)`, so only this conversation's own files.
+  - **`produced`:** the action ledger's lines for the thread (`_ledger_lines`): which tool ran with
+    which arguments and what it produced.
+  - The agent wraps the script as `run(args, files)`, and takes the tests' expected values from
+    `produced`. Those are values the user has already seen, which is where the plan says this
+    starting point's expected values come from.
+- **`plugin_gallery_search(query)`** ranks the caller's own tools and skills, the ones they
+  installed, and the public ones, by how many of the query's words their name, tool name and
+  description hold. Another user's private item is never found. The result says that installing is
+  the user's own step.
+- **The single loop's note** tells the model to search first, and to use the conversation tool for
+  "make what you just did reusable".
+- **`provenance` in `plugin.json`** (`sandboxed_plugins._check_provenance`):
+  - `from` is one of description, conversation, repository or paper;
+  - `note`, `repo`, `commit`, `path`, `doi` and `url` are optional, each with a length cap, and an
+    unknown field is refused;
+  - the store keeps it, and the detail view shows it above the manifest ("Made from a
+    conversation. …");
+  - it is the author's statement, labelled as such. The host verified the tests, not this.
+
+**Checked in the browser,** in token mode with a local cookie, Lumen deepseek-v4-flash, the single
+loop and the real sandbox image:
+- **Turn 1, create mode off (43 s).** "Write and run code to compute the perimeter in km of each
+  polygon in the file I attached" ran `execute_code` and answered 4.437 and 8.874 km (EPSG:32632).
+- **Turn 2, create mode on (102 s).** "Make what you just did a reusable tool."
+  - The agent searched the gallery, read the conversation's script, and wrote `polygon-perimeters`
+    with a copy of the attached file as its test fixture.
+  - The host's two cases passed at grade 2, expecting 4.436787 and 8.873877 km, "the values computed
+    earlier in this conversation".
+  - The model generalised one thing on its own: the script's fixed UTM zone became one chosen from
+    the data's centroid.
+- **The Tools tab** showed "polygon-perimeters · tool · draft · passes its tests". Its detail read
+  "Made from a conversation. Method from the polygon_perimeters_km.py script run in this
+  conversation…". There were no page errors.
+- **Calls made.** The server log shows the search, the conversation read and the submit three times
+  each across the turn's runs. Stage 122's revision rule absorbed the repeated submits.
+
+`rag_pipeline/tests/test_create_mode.py` (12, four new) covers:
+- the search finding the caller's own and public tools, and not another user's private one;
+- the conversation tool returning only this conversation's scripts and the ledger's lines, and
+  refusing when there is nothing to build from;
+- provenance checked, kept and shown;
+- the new tools binding with the others, and the note naming them.
+
+**Not done.** A repository and a paper as starting points, and grade 1 (reproducing a result the
+source reports).

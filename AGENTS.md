@@ -425,7 +425,10 @@ installed ones for their owner. Its code never runs in the agent's process.
 `createMode`, set by a toggle the user presses, binds four draft tools (write, read, test, submit) on
 a draft in the workspace's `plugin_draft/`. The model cannot enter it. Submit stores a draft that is
 not installed, and installing it in the Tools tab is the approval. A second submit revises the
-same draft until it is installed, and never replaces an installed plugin.
+same draft until it is installed, and never replaces an installed plugin. It can start from this
+conversation (`plugin_draft_from_conversation`: the saved scripts and the ledger) and searches
+existing tools first (`plugin_gallery_search`). `provenance` in `plugin.json` is the author's
+statement, not something the host verified (stage 127).
 
 **A user's guards and checks run in the sandbox too** (`agent_runtime/sandboxed_hooks.py`, stage 123).
 A plugin may declare a `before_tool` guard for the tools it names (no wildcard) and an `answer_check`.

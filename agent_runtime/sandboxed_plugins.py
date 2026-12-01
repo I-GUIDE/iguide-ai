@@ -189,8 +189,45 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
         if cases and not any(c.get("hook") == kind for c in cases):
             error(f"no test exercises the {kind} hook; add a case with \"hook\": \"{kind}\"")
     out["tool"] = {"name": tname, "description": tdesc, "parameters": params} if has_tool else None
+    out["provenance"] = _check_provenance(m.get("provenance"), error)
     out["entry"] = entry
     out["ok"] = not any(i["level"] == "error" for i in issues)
+    return out
+
+
+# --- provenance (stage 127) -----------------------------------------------------------------
+#
+# Where a plugin's method and its tests' expected values come from, declared by its author (in
+# create mode, the agent) and shown to whoever reads the plugin before installing it. It is a
+# statement, not something the host verified; the grade is what the host verified.
+
+PROVENANCE_FROM = ("description", "conversation", "repository", "paper")
+_PROVENANCE_TEXT = {"note": 600, "repo": 200, "commit": 64, "path": 300, "doi": 200, "url": 300}
+
+
+def _check_provenance(value: Any, error: Any) -> Dict[str, str]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        error("provenance must be an object: from, note, and repo/commit/path or doi where they apply")
+        return {}
+    out: Dict[str, str] = {}
+    origin = str(value.get("from") or "").strip().lower()
+    if origin not in PROVENANCE_FROM:
+        error(f"provenance.from must be one of {', '.join(PROVENANCE_FROM)}")
+    else:
+        out["from"] = origin
+    for key, cap in _PROVENANCE_TEXT.items():
+        text = value.get(key)
+        if text is None or text == "":
+            continue
+        if not isinstance(text, str) or len(text) > cap:
+            error(f"provenance.{key} must be text of at most {cap} characters")
+            continue
+        out[key] = text.strip()
+    unknown = sorted(set(value) - set(_PROVENANCE_TEXT) - {"from"})
+    if unknown:
+        error(f"provenance has unknown fields: {', '.join(unknown)}")
     return out
 
 

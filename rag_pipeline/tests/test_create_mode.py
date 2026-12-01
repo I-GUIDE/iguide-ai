@@ -161,3 +161,82 @@ def test_submitting_again_revises_the_same_draft_until_it_is_installed():
         assert refused["ok"] is False and "already have" in refused["error"]
     finally:
         identity.reset_user(token)
+
+
+# --- stage 127: other starting points ------------------------------------------------------
+
+def test_gallery_search_finds_own_and_public_tools_and_not_private_ones_of_others():
+    from agent_runtime import sandboxed_plugins as sp
+
+    alice, bob = identity.User(id=ALICE, role=4), identity.User(id="http://cilogon.org/serverE/users/2", role=4)
+    files = {"tool.py": TOOL_PY.encode(), "plugin.json": json.dumps(MANIFEST).encode(),
+             "tests.json": json.dumps(TESTS).encode()}
+    mine = user_skills.create(alice, files)
+    other = dict(MANIFEST, name="tripler", description="Triples a number.",
+                 tool=dict(MANIFEST["tool"], name="triple_a_number"))
+    theirs = user_skills.create(bob, {**files, "plugin.json": json.dumps(other).encode()})
+    hits = create_mode.gallery_search(alice, "double a number")
+    assert [h["name"] for h in hits] == ["doubler"] and hits[0]["by"] == "you" and hits[0]["verified_grade"] == 2
+    assert create_mode.gallery_search(alice, "triples") == [], "another user's private tool is not found"
+    user_skills.set_public(bob, theirs["id"], True)
+    found = create_mode.gallery_search(alice, "triples numbers")
+    assert found and found[0]["name"] == "tripler" and found[0]["installed"] is False
+    assert create_mode.gallery_search(alice, "a") == [], "no usable word"
+    assert sp and mine
+
+
+def test_from_conversation_returns_this_conversations_scripts_and_what_was_produced(monkeypatch, tmp_path):
+    from agent_runtime import file_store, session_memory
+
+    token = file_store.set_session("conv-1")
+    try:
+        file_store.create_output_file("slope_stats.py", "import numpy as np\nprint(np.mean([1, 2, 3]))\n")
+        file_store.create_output_file("notes.txt", "not code")
+    finally:
+        file_store.reset_session(token)
+    other = file_store.set_session("conv-2")
+    try:
+        file_store.create_output_file("someone_elses.py", "print('other conversation')\n")
+        session_memory.append_session_actions("thread-1", [
+            {"tool": "execute_code", "args": {"label": "slope stats"}, "facts": {"mean": 2.0}}])
+        token = file_store.set_session("conv-1")
+        try:
+            t = {x.name: x for x in create_mode.make_create_tools("conv-1::codeexec", "thread-1")}
+            out = call(t["plugin_draft_from_conversation"])
+        finally:
+            file_store.reset_session(token)
+    finally:
+        file_store.reset_session(other)
+    assert out["ok"] and [s["filename"] for s in out["scripts"]] == ["slope_stats.py"]
+    assert "np.mean" in out["scripts"][0]["code"]
+    assert any("execute_code" in line for line in out["produced"])
+    empty = {x.name: x for x in create_mode.make_create_tools("conv-9::codeexec", "thread-9")}
+    token = file_store.set_session("conv-9")
+    try:
+        assert call(empty["plugin_draft_from_conversation"])["ok"] is False
+    finally:
+        file_store.reset_session(token)
+
+
+def test_provenance_is_checked_kept_and_shown():
+    from agent_runtime import sandboxed_plugins as sp
+
+    def files(prov):
+        return {"tool.py": TOOL_PY.encode(), "tests.json": json.dumps(TESTS).encode(),
+                "plugin.json": json.dumps(dict(MANIFEST, provenance=prov)).encode()}
+
+    errors = lambda prov: [i["message"] for i in sp.check(files(prov))["issues"] if i["level"] == "error"]  # noqa: E731
+    assert errors({"from": "conversation", "note": "the slope run of this chat"}) == []
+    assert any("provenance.from" in m for m in errors({"from": "a dream"}))
+    assert any("unknown fields" in m for m in errors({"from": "paper", "trust_me": "yes"}))
+    assert any("at most 64" in m for m in errors({"from": "repository", "commit": "x" * 80}))
+    alice = identity.User(id=ALICE, role=4)
+    rec = user_skills.create(alice, files({"from": "repository", "repo": "owner/name", "commit": "abc123"}))
+    assert user_skills.view(rec, alice)["provenance"] == {"from": "repository", "repo": "owner/name", "commit": "abc123"}
+
+
+def test_the_new_tools_bind_with_the_others(on):
+    names = [t.name for t in plugins.registry().resolve_tools(
+        plugins.TurnContext(peer="analyze", thread_id="t", code_exec=True))]
+    assert {"plugin_gallery_search", "plugin_draft_from_conversation"} <= set(names)
+    assert "plugin_gallery_search" in single_loop.persona() and "plugin_draft_from_conversation" in single_loop.persona()

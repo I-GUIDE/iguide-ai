@@ -79,10 +79,19 @@ PACKAGE_SPEC = (
     "{\"before_tool\": {\"tools\": [tool names]}} with before_tool(call) returning {\"decision\": "
     "\"allow|ask|deny\", \"reason\": …} for calls {\"name\", \"args\"} to those tools, and/or "
     "{\"answer_check\": {}} with answer_check(turn) returning a note or None for {\"answer\", "
-    "\"task\", \"tool_calls\"}; a test case for a hook has \"hook\" and \"call\" or \"turn\".")
+    "\"task\", \"tool_calls\"}; a test case for a hook has \"hook\" and \"call\" or \"turn\". "
+    "plugin.json may also carry \"provenance\": {\"from\": \"description|conversation|repository|"
+    "paper\", \"note\": \"where the method and the expected values come from\", and where they "
+    "apply \"repo\", \"commit\", \"path\", \"doi\"}; the user reads it before installing.")
 
 NOTE = (
-    "\nCREATE MODE IS ON: the user switched it on to have you write a tool plugin for them. Draft it "
+    "\nCREATE MODE IS ON: the user switched it on to have you write a tool plugin for them. First "
+    "call plugin_gallery_search with a few words for what they want: if a tool that does it "
+    "already exists, tell them which and that they can install it under Tools, and write a new "
+    "one only if they still want it or none fits. To turn work from THIS conversation into a tool "
+    "(\"make what you just did reusable\"), call plugin_draft_from_conversation: it returns the "
+    "scripts that ran here and what each tool produced; wrap that code, and use those produced "
+    "values as the tests' expected values, since the user has already seen them. Draft it "
     "with plugin_draft_write, read it back with plugin_draft_read, run the host's tests with "
     "plugin_draft_test and fix what fails, then submit with plugin_draft_submit. Submitting stores "
     "it as a draft for the user to read and install; it is not active until they install it. Ask "
@@ -166,7 +175,73 @@ def _earlier_draft(user: Any, files: Mapping[str, bytes]) -> Optional[Dict[str, 
     return None
 
 
-def make_create_tools(session: Optional[str]) -> List[Any]:
+MAX_RUNS_SHOWN = 8
+MAX_CODE_CHARS = 6000
+MAX_GALLERY_HITS = 8
+
+
+def conversation_material(thread_id: Optional[str]) -> Dict[str, Any]:
+    """What this conversation already did, for wrapping as a tool: the scripts ``execute_code`` ran
+    (each run's source is saved as a conversation file) and the action ledger's lines (which tool
+    ran with which arguments and what it produced). Both are this conversation's own records,
+    read through the file store's and the ledger's own scoping."""
+    from agent_runtime import session_memory
+    from agent_runtime.file_store import find_files, resolve_file_id
+
+    runs: List[Dict[str, Any]] = []
+    try:
+        for rec in find_files(suffix=".py", limit=MAX_RUNS_SHOWN, include_unowned=False):
+            try:
+                code = resolve_file_id(str(rec.get("file_id"))).read_text("utf-8", errors="replace")
+            except Exception:  # noqa: BLE001 - one unreadable script must not hide the others
+                continue
+            runs.append({"file_id": rec.get("file_id"), "filename": rec.get("filename"),
+                         "chars": len(code), "code": code[:MAX_CODE_CHARS],
+                         **({"cut": True} if len(code) > MAX_CODE_CHARS else {})})
+    except Exception:  # noqa: BLE001
+        logger.warning("create mode: the conversation's scripts could not be listed", exc_info=True)
+    produced: List[str] = []
+    try:
+        from agent_runtime.supervisor.graph import _ledger_lines
+
+        produced = _ledger_lines(session_memory.get_session_actions(thread_id))
+    except Exception:  # noqa: BLE001
+        logger.warning("create mode: the conversation's ledger could not be read", exc_info=True)
+    return {"scripts": runs, "produced": produced}
+
+
+def gallery_search(user: Any, query: str) -> List[Dict[str, Any]]:
+    """The caller's own tools and skills and the public ones, ranked by how many of the query's
+    words their name, tool name and description hold."""
+    import re as _re
+
+    from agent_runtime import user_skills
+
+    words = [w for w in _re.findall(r"[a-z0-9]+", str(query or "").lower()) if len(w) > 2]
+    if not words:
+        return []
+    listing = user_skills.list_for(user)
+    seen, hits = set(), []
+    for where in ("mine", "installed", "market"):
+        for rec in listing.get(where) or []:
+            if rec.get("id") in seen:
+                continue
+            seen.add(rec.get("id"))
+            text = " ".join(str(rec.get(k) or "") for k in ("name", "tool", "description")).lower()
+            score = sum(1 for w in set(words) if w in text)
+            if not score:
+                continue
+            row = user_skills.view(rec, user)
+            hits.append((score, {
+                "id": row["id"], "name": row["name"], "kind": row.get("kind"), "tool": row.get("tool"),
+                "description": row["description"][:300], "by": "you" if row["mine"] else row["author"],
+                "installed": row["installed"], "draft": bool(row.get("draft")),
+                "verified_grade": (row.get("verification") or {}).get("grade")}))
+    hits.sort(key=lambda h: (-h[0], h[1]["name"]))
+    return [h for _, h in hits[:MAX_GALLERY_HITS]]
+
+
+def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -> List[Any]:
     from langchain_core.tools import StructuredTool
 
     from agent_runtime import identity, sandboxed_plugins, user_skills
@@ -248,10 +323,33 @@ def make_create_tools(session: Optional[str]) -> List[Any]:
                                    "Tools > Installed (marked draft) and installs it to use it."},
                           default=str)
 
+    def plugin_gallery_search(query: str) -> str:
+        hits = gallery_search(identity.personal_user(), query)
+        return json.dumps({"ok": True, "matches": hits,
+                           "note": ("Installing is the user's own step, under Tools: you cannot "
+                                    "install one for them." if hits else
+                                    "Nothing the user has or that is public matches these words.")},
+                          default=str)
+
+    def plugin_draft_from_conversation() -> str:
+        material = conversation_material(thread_id)
+        if not material["scripts"] and not material["produced"]:
+            return json.dumps({"ok": False, "error": "this conversation has no code run and no tool "
+                               "result to build from yet; ask the user what the tool should do"})
+        return json.dumps({"ok": True, **material,
+                           "next": "Wrap the script as tool.py's run(args, files), turning what was "
+                                   "fixed in it into parameters. Take the tests' expected values "
+                                   "from `produced`, and set provenance.from to \"conversation\"."},
+                          ensure_ascii=True, default=str)
+
     def make(fn: Any, desc: str) -> Any:
         return StructuredTool.from_function(func=accept_null_defaults(fn), name=fn.__name__, description=desc)
 
     return [
+        make(plugin_gallery_search, "Search the tools and skills the user already has, and the "
+             "public ones, by a few words. Call it before writing a new tool."),
+        make(plugin_draft_from_conversation, "What this conversation already did, to turn into a "
+             "tool: the scripts that ran here (with their code) and what each tool produced."),
         make(plugin_draft_write, "Write one file of the tool plugin you are drafting (create mode). "
              + PACKAGE_SPEC),
         make(plugin_draft_read, "List the files of the plugin draft (no path), or read one file."),
@@ -262,5 +360,5 @@ def make_create_tools(session: Optional[str]) -> List[Any]:
     ]
 
 
-__all__ = ["DRAFT_DIR", "NOTE", "PACKAGE_SPEC", "draft_files", "make_create_tools", "on", "requested",
-           "reset", "set_on"]
+__all__ = ["DRAFT_DIR", "NOTE", "PACKAGE_SPEC", "conversation_material", "draft_files",
+           "gallery_search", "make_create_tools", "on", "requested", "reset", "set_on"]

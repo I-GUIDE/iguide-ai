@@ -309,7 +309,7 @@ def _user_plugins_when(ctx) -> bool:
 def _create_mode_tools(ctx):
     from agent_runtime.create_mode import make_create_tools
 
-    return make_create_tools(ctx.child_thread("codeexec") if ctx.thread_id else None)
+    return make_create_tools(ctx.child_thread("codeexec") if ctx.thread_id else None, ctx.thread_id)
 
 
 def _create_mode_on(ctx) -> bool:
@@ -581,7 +581,8 @@ def builtin_plugins() -> List[Plugin]:
         Plugin(id="create_mode", peers=BOTH, order=250, tools=_create_mode_tools, when=_create_mode_on,
                flags={name: ToolFlags(idempotent=False) for name in
                       ("plugin_draft_write", "plugin_draft_read", "plugin_draft_test",
-                       "plugin_draft_submit")},
+                       "plugin_draft_submit", "plugin_gallery_search",
+                       "plugin_draft_from_conversation")},
                about="writing a tool plugin for the user: draft, test in the sandbox, submit as a "
                      "draft they read and install",
                enabled_by="create mode, which only the user switches on (the composer's Create "
