@@ -28,7 +28,7 @@ library. The VM then ran `prototype` at `23cfd02`, which includes the extraction
 | Files | Docker volume at `/app/agent_chat_files` | uploads, outputs, QGIS jobs | `owner_id` in the record | `AGENT_FILE_RETENTION_DAYS` (**disabled**) |
 | User examples | the same volume, `/app/agent_chat_files/examples/` | examples users wrote for the Spatial Analysis tab: definitions, their data files, each user's "Shared with me" list | `owner_id` on the definition; share token; `published` (Stage 73) | only the owner's delete; capped at `AGENT_EXAMPLES_MAX_PER_USER` |
 | Code workspaces | `/tmp/iguide_codeexec`, bind-mounted | one working dir per conversation | keyed by conversation and caller (S9.15) | 72-hour TTL |
-| Conversation log | the files volume, `/app/agent_chat_files/conversation_log/` | what a conversation needs to continue: each loop thread's messages, its compaction, the turns, attached file ids and the ledger. **Off unless `AGENT_CONVERSATION_LOG=1`** (Stage 135) | the file is named by a digest of the owner's thread key (S9.15) | its conversation's delete; `AGENT_CONVERSATION_LOG_TTL_DAYS` (30) since the last write |
+| Conversation log | the files volume, `/app/agent_chat_files/conversation_log/` | what a conversation needs to continue: each loop thread's messages, its compaction, the turns, attached file ids and the ledger. On where `AGENT_CONVERSATION_LOG=1`, which `docker-compose.yml` sets (Stage 135) | the file is named by a digest of the owner's thread key (S9.15) | its conversation's delete; `AGENT_CONVERSATION_LOG_TTL_DAYS` (30) since the last write |
 | Browser cache | IndexedDB `iguide-map-ui` | the client's own copy | `ownerId` on the record | never (per browser) |
 | Operational records | host journal; `/var/log/iguide-agent/incidents/` | container logs; one evidence bundle per watchdog incident | host access only | journal capped at 3 GB; newest 60 bundles |
 | Agent KB record | Postgres, compose service `agent-db`, volume `agent_db_data` | what extraction produced: elements, notebook blocks, method units, publication specs, dataset files | none: a shared corpus the agent only reads | nothing; nothing writes it either |
@@ -476,7 +476,10 @@ entirely** — nothing here is ever deleted. ~7.3 GB, of which `outputs/` is 6.6
 ### The conversation log (since 2026-12-01, Stage 135)
 
 `conversation_log/<digest>.jsonl`, one append-only file per conversation, written only when
-`AGENT_CONVERSATION_LOG=1` (`agent_runtime/conversation_log.py`). **Not set on the deployment.**
+`AGENT_CONVERSATION_LOG=1` (`agent_runtime/conversation_log.py`). The code's default is off.
+**`docker-compose.yml` sets it to 1 for `agent-api`** (the maintainer's decision, 2026-12-01), so
+a deployment built from that file stores it from its next recreate; `AGENT_CONVERSATION_LOG=0`
+in `.env` turns it off.
 
 - **What it holds.** Everything the agent kept in process memory to continue a conversation: each
   loop thread's messages in full (tool results included), its compaction, the pointers to long

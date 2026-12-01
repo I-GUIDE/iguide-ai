@@ -15485,6 +15485,12 @@ The first two rows differ in length because their first turns did: one took 7 mo
 other 3, the model's own variation. In each, turn 2 began with everything turn 1 left plus the
 brief and the question (15 + 2 and 7 + 2). The two turns of the first row wrote a 30 KB log.
 
+**Switched on for the deployment** (the maintainer, 2026-12-01: "Store it"). `docker-compose.yml`
+sets `AGENT_CONVERSATION_LOG=1` for `agent-api`, with the 30-day sweep, and `.env` can set it to 0.
+The code's default stays off, so a local run and the suites write nothing. It takes effect at the
+deployment's next recreate of `agent-api`. That recreate ends every conversation's working history
+once more, as each one before it did. From the next turn on they are logged.
+
 **What it does not cover.**
 - A process killed part-way through a turn loses that turn. A run's messages are written when
   the run ends, which includes one ended by Stop or a model failure.

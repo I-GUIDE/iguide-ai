@@ -645,7 +645,8 @@ too, so a layer added in an earlier turn still counts as delivered when a later 
 to it.
 
 **All of it is process memory unless `AGENT_CONVERSATION_LOG=1`** (`agent_runtime/conversation_log.py`,
-stage 135, off by default). With the flag, each conversation has an append-only log in the file
+stage 135). The code's default is off, so a local run and the tests write nothing;
+`docker-compose.yml` sets it to 1 for the deployment (the maintainer's decision, 2026-12-01). With the flag, each conversation has an append-only log in the file
 store, and the stores that held this state write through it and read it back: the loop's history
 (`code_loop.THREADS`), its compaction and saved long results, and session memory's turns, files
 and ledger. A turn after a restart then sends the model the same request as without one.
