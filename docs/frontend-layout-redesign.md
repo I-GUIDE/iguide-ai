@@ -191,13 +191,27 @@ store and turn handling, every backend file.
 
 ## Open questions for the maintainer
 
-These were asked on 2026-12-01 and not answered. The drafts show the first option of each.
+Asked on 2026-12-01. Two are answered.
 
-1. **The first section's label.** "Chats" is drawn, because "Conversations" does not fit a
-   three-way control in 320 px. Is "Chats" acceptable?
-2. **Create mode's colour.** Purple is kept for it, as a mode. Or should every toggle be green?
-3. **Four or more sections.** The control is drawn for three. `tabs` is open ended. With four,
-   each label has about 72 px. Beyond that it needs a rule: scroll the control, or a "More" entry.
+1. **The first section's label.** Open. "Chats" is drawn, because "Conversations" does not fit a
+   three-way control in 320 px (about 96 px a segment with three, 72 px with four). Recommended:
+   keep "Chats". "History" names only the past, and the section is also where a conversation
+   starts; "Recent" stops being true once you search; "Threads" is the code's word. "Chats" is
+   closest to today's "Chat" and to the shell's id `chat`. The tooltip and the accessible name can
+   say "Conversations", where width does not matter. Awaiting the maintainer's confirmation.
+2. **Create mode's colour. Decided (maintainer, 2026-12-01): purple stays.** Green for something
+   shown, purple for a mode, as under "Toggle button".
+3. **Four or more sections. Decided (maintainer, 2026-12-01): the control scrolls horizontally.**
+   How it is built (the builder's reading of that decision, not part of it):
+   - a segment keeps the width of its label: no label is cut or shrunk to make room;
+   - the track scrolls sideways under the pointer, a wheel, a trackpad and touch, with no visible
+     scrollbar;
+   - the open segment is scrolled into view when it is chosen, at load, and when the window
+     narrows;
+   - the clipped edge fades, so it reads as more to the side;
+   - the lens travels within the scrolled track, and the arrow keys move between segments, as a
+     `tablist` does.
+   With three sections nothing scrolls, so the first two steps of the work look as drawn.
 
 ## Later, and not part of this change
 
