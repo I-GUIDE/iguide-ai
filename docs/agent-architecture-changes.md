@@ -152,6 +152,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 153 | [A deployment's profile](#stage-153) | 2026-12-01 | Step 6 of the plan: `AGENT_PROFILE` names a JSON profile (`deploy/profiles/`) with the plugins it enables or leaves out, per-tool limits and `extends`. A misread profile stops the boot; the banner and the plugin list name the profile; `deploy/` is protected in the admin gate |
 | 154 | [A view's errors reach its user, and the agent on request](#stage-154) | 2026-12-01 | The host's helper in a view's frame reports the view's uncaught errors and rejected promises, with the line in the author's page; the pane shows them as text, with "Ask the agent to fix it". The CSV case study's bug would have shown on first open |
 | 155 | [A layer appearing does not take the pane from a view](#stage-155) | 2026-12-01 | A view that saved a GeoJSON lost the pane: the map drew the upload and opened itself over the view. The map now opens by itself only when the pane is closed or already the map |
+| 156 | [A measurement for knowledge-search turns](#stage-156) | 2026-12-01 | The single loop as default waits on knowledge-search turns, and the harness had none: `gis_harness/kb_turns.py` asks ten questions in either loop and scores each answer against the answer writer's citation contract (grounded, invented, contradicting, on topic), from the turn's own sources |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16773,3 +16774,42 @@ to the map, and the view's own "saved" line never appeared because its frame was
 view stayed in the pane and showed "saved points.geojson", no map was mounted, and pressing Map
 showed the map with the points layer. With the pane closed, attaching a GeoJSON still opened the map
 by itself. Every `npm run check:*` and the build pass.
+
+## Stage 156 — A measurement for knowledge-search turns {#stage-156}
+
+**Why.** [plugin-system-plan.md, step 5](plugin-system-plan.md#steps): the single loop becomes the
+default after two measurements, and one is knowledge-search turns (AGENTS.md: "the knowledge base
+was not reachable where this was built"). `gis_harness` has twenty tasks, all analysis or refusal,
+none a search of the knowledge base. So the measurement did not exist to be run.
+
+**Change: `gis_harness/kb_turns.py`.**
+- **Ten questions** of the kind the platform's users ask (datasets on flooding in Houston,
+  notebooks on accessibility, educational resources, …), one the corpus should not cover (penguin
+  migration in Antarctica). Each names the words a relevant source's title would contain.
+- **Run once per loop** against a server (`--loop single|peers`, sent as the request's
+  `agentLoop`, honoured in every mode), with the server's default model or `--model`.
+- **Scored against the answer writer's contract** (`supervisor/prompts.py`), from the turn's own
+  sources, with no reference values: a markdown link whose url is one of the turn's sources is
+  *grounded*; one in none of its sources or tool results is *invented*; an answer that opens by
+  saying nothing was found and then cites sources *contradicts itself*; a grounded link whose title
+  has a topic word is *on topic*. A turn is OK with an on-topic citation, nothing invented, no
+  contradiction; for the uncoverable question, with nothing on topic cited and nothing invented.
+- **A turn's sources are its `elements` and its `opengeodata_results`**, both in the `result`
+  event, matched by url, landing links, DOI and the platform's own record page. The first version
+  read `elements` alone and scored seven real OpenGeoData links "invented"; the record is in the
+  tests. `--rescore` scores saved runs again from their events, and `--compare` lines two runs up
+  question by question.
+
+**Smoke run here** (two questions per loop, local mode, Lumen deepseek-v4-flash; the knowledge
+base is not reachable from this container and no search cluster is configured): the peers' search
+failed on `OPENSEARCH_NODE` and their answer said so (3 model calls, 7 s); the single loop reached
+OpenGeoData and cited eight records, all grounded, seven on topic (11 model calls, 121 s), and
+answered the uncoverable question with nothing cited (14 calls, 168 s). That compares two
+environments, not two loops; it shows the kit reads and scores real turns. The measurement itself
+runs on the prototype server, where the knowledge base is.
+
+**Tests** (`rag_pipeline/tests/test_kb_turns.py`, 9): a good answer passes; an invented url, a
+contradiction, only off-topic citations, and a stretched or invented answer to the uncoverable
+question fail; a url from a tool result is not invented and not a source either; OpenGeoData records
+match by url, landing link, DOI and the platform's page; a saved run is scored again; the compare
+table.

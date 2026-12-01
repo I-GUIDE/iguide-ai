@@ -1507,7 +1507,10 @@ been caught by opening the page headless with a fake bridge and reporting its co
    "no map here" note move behind the attach points of step 3. "Chat-only" becomes "the map plugin
    is not loaded" and stops being a check in the core.
 5. **The single loop as the default,** after its outstanding measurements (knowledge-search turns,
-   and a model other than Lumen's), and the peers retired. *The peers are frozen from 2026-12-01
+   and a model other than Lumen's), and the peers retired. *The knowledge-search measurement is
+   built (stage 156, `gis_harness/kb_turns.py`): ten questions, scored against the answer
+   writer's citation contract, run once per loop. It runs where the knowledge base is reachable,
+   which is the prototype server.* *The peers are frozen from 2026-12-01
    (maintainer): they stay selectable and tested, and new work is for the single loop only, so a
    new attach point no longer has to work in both.*
 6. **Profiles:** a deployment is a named list of plugins. *Built (stage 153): `AGENT_PROFILE`

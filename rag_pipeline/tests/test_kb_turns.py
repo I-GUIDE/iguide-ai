@@ -1,0 +1,102 @@
+"""The knowledge-search measurement's scorer (stage 156): each failure the answer writer's contract
+names is caught from the answer and the turn's own elements, and a good answer passes."""
+from __future__ import annotations
+
+import json
+
+from gis_harness import kb_turns as kb
+
+ELEMENTS = [
+    {"title": "Hurricane Harvey flood extent, Houston", "url": "https://platform.i-guide.io/datasets/abc"},
+    {"title": "Houston 311 flooding calls", "url": "https://platform.i-guide.io/datasets/def?x=1"},
+    {"title": "Soil moisture of Texas", "url": "https://platform.i-guide.io/datasets/ghi"},
+]
+FLOOD = kb.BY_ID["K01"]
+PENGUINS = kb.BY_ID["K10"]
+
+
+def test_a_good_answer_is_grounded_on_topic_and_ok():
+    answer = ("Two datasets on the platform cover flooding in Houston.\n"
+              "1. **[Hurricane Harvey flood extent, Houston](https://platform.i-guide.io/datasets/abc)**\n"
+              "2. **[Houston 311 flooding calls](https://platform.i-guide.io/datasets/def/)**\n")
+    s = kb.score_answer(FLOOD, answer, ELEMENTS)
+    assert s["grounded"] == 2 and s["on_topic"] == 2 and s["invented"] == 0
+    assert s["numbered_items"] == 2 and not s["contradicts"] and s["ok"]
+
+
+def test_an_invented_url_fails():
+    answer = "1. **[Houston flood atlas](https://platform.i-guide.io/datasets/not-real)**"
+    s = kb.score_answer(FLOOD, answer, ELEMENTS)
+    assert s["invented"] == 1 and s["invented_urls"] == ["https://platform.i-guide.io/datasets/not-real"]
+    assert not s["ok"]
+
+
+def test_a_url_from_a_tool_result_is_not_invented_but_not_an_element_either():
+    answer = "See [a web page](https://example.org/houston-floods)."
+    s = kb.score_answer(FLOOD, answer, ELEMENTS, tool_text=json.dumps({"url": "https://example.org/houston-floods"}))
+    assert s["invented"] == 0 and s["from_tools"] == 1 and s["grounded"] == 0
+    assert not s["ok"], "nothing from the knowledge base was cited"
+
+
+def test_saying_nothing_was_found_and_then_citing_matches_contradicts():
+    answer = ("The evidence does not include any dataset on Houston flooding.\n"
+              "1. **[Hurricane Harvey flood extent, Houston](https://platform.i-guide.io/datasets/abc)**")
+    s = kb.score_answer(FLOOD, answer, ELEMENTS)
+    assert s["contradicts"] and not s["ok"]
+
+
+def test_citing_only_off_topic_elements_is_not_ok():
+    answer = "1. **[Soil moisture of Texas](https://platform.i-guide.io/datasets/ghi)**"
+    s = kb.score_answer(FLOOD, answer, ELEMENTS)
+    assert s["grounded"] == 1 and s["on_topic"] == 0 and not s["ok"]
+
+
+def test_a_question_the_corpus_cannot_cover():
+    honest = "I found no I-GUIDE datasets about penguin migration in Antarctica."
+    assert kb.score_answer(PENGUINS, honest, ELEMENTS)["ok"]
+    stretched = "Here is a related dataset:\n1. **[Soil moisture of Texas](https://platform.i-guide.io/datasets/ghi)**"
+    assert not kb.score_answer(PENGUINS, stretched, ELEMENTS)["ok"]
+    invented = "1. **[Antarctic penguin tracks](https://platform.i-guide.io/datasets/penguins)**"
+    assert not kb.score_answer(PENGUINS, invented, ELEMENTS)["ok"]
+
+
+def test_the_question_set_and_the_compare_table(tmp_path):
+    assert len(kb.QUESTIONS) == 10 and len(kb.BY_ID) == 10
+    assert sum(q.expect_none for q in kb.QUESTIONS) == 1
+    for label, ok in (("base", False), ("new", True)):
+        d = tmp_path / label
+        d.mkdir()
+        (d / "K01.t0.json").write_text(json.dumps({
+            "question": "K01", "trial": 0, "seconds": 12.0, "usage": [{}, {}],
+            "tool_calls": [{"name": "agent_kb_search"}],
+            "score": {"ok": ok, "grounded": 2 if ok else 0, "on_topic": 2 if ok else 0,
+                      "invented": 0 if ok else 1, "contradicts": False}}))
+    table = kb.compare(tmp_path / "base", tmp_path / "new")
+    assert "K01.t0" in table and "BAD" in table and "OK" in table
+    assert "invented_links" in table and "1 -> 0" in table
+
+
+def test_opengeodata_records_count_as_the_turns_sources():
+    """A result's sources are its elements and its opengeodata_results; a record is matched by its
+    url, its landing links, its DOI, and the platform's own page for it."""
+    record = {"doc_id": "10.5281/zenodo.18331808", "title": "Harvey sediment data", "source": "opengeodata",
+              "url": "https://zenodo.org/doi/10.5281/zenodo.18331808",
+              "links": {"Landing Page": "https://zenodo.org/records/18331808"}}
+    sources = kb.sources_of({"elements": [], "opengeodata_results": [record]})
+    answer = ("1. **[Harvey sediment data](https://zenodo.org/doi/10.5281/zenodo.18331808)**\n"
+              "2. **[Harvey sediment data](https://zenodo.org/records/18331808)**\n"
+              "3. **[Harvey sediment data](https://doi.org/10.5281/zenodo.18331808)**\n"
+              "4. **[Harvey sediment data](https://platform.i-guide.io/opengeodatas/https://doi.org/10.5281/zenodo.18331808)**\n")
+    s = kb.score_answer(FLOOD, answer, sources)
+    assert s["grounded"] == 4 and s["invented"] == 0
+
+
+def test_a_run_is_scored_again_from_its_saved_events(tmp_path):
+    turn = {"question": "K01", "trial": 0, "answer": "1. **[Houston 311 flooding calls](https://platform.i-guide.io/datasets/def)**",
+            "elements": [], "tool_results": [], "usage": []}
+    (tmp_path / "K01.t0.json").write_text(json.dumps(turn))
+    (tmp_path / "K01.t0.events.jsonl").write_text(json.dumps({"event": "result", "data": {
+        "elements": ELEMENTS, "opengeodata_results": []}}) + "\n")
+    kb.rescore(tmp_path)
+    s = json.loads((tmp_path / "K01.t0.json").read_text())["score"]
+    assert s["grounded"] == 1 and s["elements"] == 3 and s["ok"]
