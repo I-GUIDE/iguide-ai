@@ -141,6 +141,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 142 | [A failed model request, answered by a plugin](#stage-142) | 2026-12-01 | `on_request_error(error, ctx)` answers retry, compact or fail (the plan's mount point 2), capped at two per request, never for a time-out. The first plugin, `context_overflow`, compacts after a provider's "too long". Against gemma's real refusal the turn that failed now answers, correctly under the stable compaction and wrongly under the default sliding trim, which dropped the oldest message |
 | 145 | [One segmented control, one lens: the page's switches made one style](#stage-145) | 2026-12-01 | Step 1 of the layout redesign. `SegmentedControl` is the top bar's switcher made a shared component, used in the top bar and the three `.subtabs` places, and it scrolls sideways past what fits. The map and create toggles take the lens when on (`aria-pressed`), and a built-in tool's "on for me" is a drawn switch. No layout change: the 12 recorded turns draw the same 32 layers; the 3 with no map are identical pixel for pixel, and the others differ in the Map button's new on state |
 | 146 | [One left panel: Chats, Tools and Workflows, hidden from the top bar](#stage-146) | 2026-12-01 | Step 2 of the layout redesign. The sections are one panel under the segmented control; the top bar holds a panel toggle and no tabs or History. History is the Chats section: a title search in the page, New conversation under it, Today / Yesterday / Earlier. A hidden panel takes no width (no rail, no Hide buttons) and stays hidden across a reload. The 12 recorded turns draw the same 32 layers on new baselines; live, a county boundary drew with the panel shown and hidden, and hiding it kept the same map and camera |
+| 147 | [The left panel is a drawer where three columns do not fit](#stage-147) | 2026-12-01 | Step 3 of the layout redesign. The panel moves beside `.workspace`, so the seam and the chat's clamp measure only the map and the chat; before, they counted the column's width and clipped the send button up to 243 px past the window between 760 and 1,018 px with the map open. The panel is a drawer at 760 px and below, and below 1,018 px while the pane is open (the brief's 760 px proved wrong there), with a scrim, focus and Escape, closed by opening a conversation or asking a step. Nothing overflows from 1,440 to 700 px; the 12 recorded turns draw the same 32 layers |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16180,3 +16181,83 @@ search box, with no fallback elsewhere.
 **Not changed here.** Below about 1,020 px with the map open, three columns do not fit (270 + 360 +
 8 + 380) and the chat is clipped on its right, exactly as it was with the Workflows or Tools column
 open before this stage. Step 3 makes the panel a drawer there.
+
+## Stage 147 — The left panel is a drawer where three columns do not fit {#stage-147}
+
+**Why.** Step 3 of [the layout redesign](frontend-layout-redesign.md): below the width where three
+columns fit, the left panel is a drawer over the pane and the chat, with a scrim behind it, and it
+closes when a conversation is opened, a workflow step is asked, or the scrim is pressed. The brief
+said to keep today's breakpoints (1,180 px for a narrower column, 760 px for the drawer) unless they
+proved wrong. With the map open, 760 px proved wrong, and the reason was older than this redesign.
+
+**What was wrong.** The panel (the Tools or Workflows column before it) sat inside `.workspace`,
+and everything that sizes the map and the chat measures `.workspace`: the seam's limits
+(`Splitter.tsx`), the chat's `clamp()` ceiling and the map's floor. So they counted the column's
+width as theirs. Three columns need 270 + 360 + 8 + 380 = 1,018 px (the narrow panel, the map's
+floor, the seam, the chat's floor), and below that the map held its floor and pushed the chat out
+of the window, where `.app { overflow: hidden }` cut it off with no scrollbar. Measured on the page
+before this stage, with the Workflows column and the map open: the send button 71 px past the
+window at 1,000 px, 171 px at 900 and 243 px at 800, unreachable. Step 2's panel inherited it
+unchanged.
+
+**Change.**
+- **The panel sits beside `.workspace`, not in it** (`App.tsx`, `.shellbody`): an outer row holds
+  the panel and the workspace, and the workspace holds the map, the seam and the chat as it did
+  before the columns existed. Every width measured there is again the map's and the chat's alone,
+  so the splitter, the chat's rules and the pane are unchanged (the brief leaves them alone).
+- **Where the panel is a drawer** (the deviation from the brief's breakpoints, smallest that
+  works): at 760 px and below, as before, and also below 1,018 px while the pane beside the chat is
+  open (`THREE_COLUMNS` in `App.tsx`, from the same constants as the floors). With the pane closed
+  the chat has no floor beside the panel and the panel stays docked down to 761 px. App decides it
+  from two media queries and whether the pane is open, and the stylesheet follows its class
+  (`.sidepanel.drawer`), so the script and the styles cannot disagree. 1,180 px still narrows the
+  docked panel to 270 px.
+- **A drawer has its own open state, not saved**: it starts closed, and the docked panel's saved
+  state is left as it was. Opening the map on a 950 px window turns a docked panel into a closed
+  drawer, and closing it docks the panel again; narrowing a window never throws a drawer over what
+  was being read, and a drawer opened on a phone does not come back docked over a desktop's map.
+  A share link that opens a section opens the drawer at 760 px and below.
+- **The drawer**: `min(330px, 88vw)` over the pane and the chat, a scrim behind it that closes it
+  when pressed, a short slide in (none with reduced motion). It takes the focus on its chosen
+  section when it opens; Escape inside it closes it and gives the focus back to the toggle. The
+  toggle in the top bar shows its state as it does for the docked panel.
+- **`foldSidebarIfNarrow` closes the drawer** and leaves a docked panel alone: opening a
+  conversation, starting a new one, starting a workflow, staging or asking a step, and opening a
+  plugin's panel or view all call it, as before.
+
+**Checked** (`s3check.js` in the session's scratchpad; Chromium on the dev page, a local agent in
+local mode), no page errors:
+- **Twelve widths**, the panel asked for, with the map closed and open:
+
+  | width | map closed | map open | map / chat with the map open |
+  |---|---|---|---|
+  | 1,440 | docked 320 px | docked | 652 / 460 px |
+  | 1,180 | docked 270 px | docked | 442 / 460 |
+  | 1,100 | docked 270 | docked | 362 / 460 |
+  | 1,019 | docked 270 | docked | 360 / 381 |
+  | 1,017 | docked 270 | drawer | 549 / 460 |
+  | 1,000, 900, 800, 761 | docked 270 | drawer | 532 to 360 / 460 to 393 |
+  | 760, 700 | drawer 330 | drawer | no map (one column, as before) |
+
+  At every width from 1,440 down to 700 px nothing overflows and the send button is inside the
+  window. At 390 px the chat is 466 px wide in a 390 px window, and the page before this redesign
+  measured exactly the same: the chat column's own content (the starter questions and the composer)
+  sets that floor, and the brief leaves the chat column alone.
+- **The drawer**, at 900 px with the map open and at 700 px: it starts closed; the toggle opens it
+  at the left edge with a scrim, takes the focus to "Chats", and at 900 px the map under it keeps
+  its 432 px (it covers, it does not push); pressing the scrim closes it; Escape closes it and the
+  focus is back on the toggle; opening a conversation from Chats closes it and the conversation
+  shows; starting a workflow closes it; reopened, the Workflows section still shows the started
+  case; staging a step closes it with the step in the composer.
+- **Live** (Lumen deepseek-v4-flash, the single loop): at 900 px with the map open, the
+  "Measuring area and distance correctly" step asked from the drawer closed it, and the turn drew
+  "Champaign County" in a 432 px map in 64 s, with the send button inside the window.
+- **Resizing**: 1,300 to 950 to 1,300 px with the map open goes docked, a closed drawer, docked.
+- **Recorded turns**: the same layers in all 12 (32 of 32). At 1,440 px this step changes nothing
+  on screen: against step 2's screenshots 10 are identical pixel for pixel and 2 differ in 47 and
+  19 pixels.
+- **Step 2's checks** (`s2check.js`, `s2extra.js`) pass again on the new structure, and the
+  platform build at load is identical pixel for pixel to the page before the redesign at 1,440 and
+  700 px.
+- **The page's checks:** `tsc` and the build, and all 25 `npm run check:*` scripts pass.
+- No Python changed.

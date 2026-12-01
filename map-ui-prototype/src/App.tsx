@@ -38,6 +38,16 @@ const DEFAULT_CFG: AgentCfg = {
 const CHAT_W_DEFAULT = 460;   // the width the remote-sensing row was tuned against
 const CHAT_W_MIN = 380;       // below this the composer's three 42px circles crowd the textarea out
 const MAP_W_MIN = 360;        // the main pane's floor: the map's layer panel floats over it and needs 312 (288 + gutters)
+// The left panel's width at 1,180 px and below (styles.css, .sidepanel), and the narrowest window
+// in which it, the pane, the seam and the chat fit side by side: 270 + 360 + 8 + 380 = 1,018.
+// Below that, with the pane open, the panel is a drawer (stage 147). With the pane closed the
+// chat needs no floor beside it, and the panel is a drawer at 760 px and below, as before.
+const PANEL_W_NARROW = 270;
+const SPLIT_W = 8;
+const THREE_COLUMNS = PANEL_W_NARROW + MAP_W_MIN + SPLIT_W + CHAT_W_MIN;
+const DRAWER_ALWAYS = '(max-width: 760px)';
+const DRAWER_WITH_PANE = `(max-width: ${THREE_COLUMNS - 1}px)`;
+const matches = (q: string) => typeof window !== 'undefined' && !!window.matchMedia?.(q).matches;
 
 // The first thing anyone reads, and it has to be actionable by the person reading it. It names
 // nothing that DEMO_MODE hides (the settings gear), so the same text serves both modes.
@@ -55,8 +65,7 @@ const CHATS_SEGMENT = { id: CHATS, label: 'Chats', title: 'Conversations', ariaL
 // Whether the left panel is shown on a first visit: on a wide window, yes; on one where it would
 // be a drawer over the chat, no. The platform build's header has no panel toggle (its History
 // button opens the panel on Chats), so it starts as it always looked, with no column.
-const panelShownByDefault = () => !isPlatformVariant
-  && !(typeof window !== 'undefined' && window.matchMedia?.('(max-width: 760px)').matches);
+const panelShownByDefault = () => !isPlatformVariant && !matches(DRAWER_ALWAYS);
 
 // Everything in the saved record that is not the shell's own is a plugin's setting (the map's
 // `spatial`), kept under the key it always had so a returning visitor's choice still holds.
@@ -115,17 +124,32 @@ export default function App() {
   // A replay shows the panel as a first visit would, whatever this browser saved.
   const [panelOpen, setPanelOpen] = useState<boolean>(() =>
     !!atLoad || (REPLAY_KEY ? panelShownByDefault() : init.panelOpen ?? panelShownByDefault()));
+  // Where three columns do not fit, the panel is a drawer over the pane and the chat (stage 147),
+  // with its own open state: closed until asked for, and never saved, so a drawer opened on a
+  // phone does not come back docked over a desktop's map, and narrowing a window does not throw a
+  // drawer over what was being read. Which of the two applies is decided below, from the window
+  // and whether the pane is open.
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(() => !!atLoad && matches(DRAWER_ALWAYS));
+  const [narrow, setNarrow] = useState(() => ({ always: matches(DRAWER_ALWAYS), withPane: matches(DRAWER_WITH_PANE) }));
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const qs = [window.matchMedia(DRAWER_ALWAYS), window.matchMedia(DRAWER_WITH_PANE)];
+    const on = () => setNarrow({ always: qs[0].matches, withPane: qs[1].matches });
+    for (const q of qs) q.addEventListener?.('change', on);
+    return () => { for (const q of qs) q.removeEventListener?.('change', on); };
+  }, []);
+  // Read by callbacks that outlive a render; set where the decision is made, below.
+  const drawerRef = useRef(false);
+  const showPanel = useCallback((on: boolean) => (drawerRef.current ? setDrawerOpen(on) : setPanelOpen(on)), []);
   const setTab = useCallback((id: string) => {
     setTabState(id === CHATS || host.keyed('tabs', id) ? id : CHATS);
-    setPanelOpen(true);
-  }, []);
+    showPanel(true);
+  }, [showPanel]);
   // A demo step on its way to the composer (see ChatPanel's `seed`).
   const [demoSeed, setDemoSeed] = useState<{ text: string; n: number; send: boolean } | null>(null);
-  // On a narrow window the panel is a drawer over the chat, so it hides itself once a
-  // conversation is opened, a case starts or a step is asked: the answer is what you came to see.
-  const foldIfNarrow = useCallback(() => {
-    if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 760px)').matches) setPanelOpen(false);
-  }, []);
+  // As a drawer the panel covers the chat, so it closes once a conversation is opened, a case
+  // starts or a step is asked: the answer is what you came to see. A docked panel stays.
+  const foldIfNarrow = useCallback(() => setDrawerOpen(false), []);
   const [showSettings, setShowSettings] = useState(false);
   // Which models this agent will accept. Fetched once so the picker offers what is actually
   // served rather than a hardcoded list that drifts; null just means "agent default only".
@@ -455,7 +479,7 @@ export default function App() {
   useEffect(() => { void refreshSessions(); }, [refreshSessions, viewer]);
   // Opening the Chats section asks again, as opening the History overlay did: another tab of the
   // page, or another browser in token mode, may have saved a conversation since.
-  useEffect(() => { if (panelOpen && tab === CHATS) void refreshSessions(); }, [panelOpen, tab, refreshSessions]);
+  useEffect(() => { if ((panelOpen || drawerOpen) && tab === CHATS) void refreshSessions(); }, [panelOpen, drawerOpen, tab, refreshSessions]);
 
   // ---- LIVE: drive the real agent over SSE, updating the map from events ----
   const runLive = useCallback(async (text: string) => {
@@ -687,7 +711,7 @@ export default function App() {
   const isResizing = useCallback(() => resizingRef.current, []);
   const setPref = useCallback((key: string, value: unknown) => setPrefs((p) => ({ ...p, [key]: value })), []);
   const reportDrawn = useCallback((ids: string[]) => setDrawnIds(ids), []);
-  const hideSidebar = useCallback(() => setPanelOpen(false), []);
+  const hideSidebar = useCallback(() => showPanel(false), [showPanel]);
   const ask = useCallback((text: string, send: boolean) =>
     setDemoSeed((s) => ({ text, n: (s?.n ?? 0) + 1, send })), []);
   const shell: Shell = useMemo(() => ({
@@ -702,12 +726,24 @@ export default function App() {
     pref: <T,>(key: string, fallback: T): T => (key in prefs ? (prefs[key] as T) : fallback),
     setPref, reportDrawn,
   }), [busy, mode, demoMode, tokenMode, tab, mainOpen, mainKey, files, readFile, replayMeta, turnsEnded, prefs,
-       exampleIdentity, cfg, hideSidebar, foldIfNarrow, ask, resetConversation, onUpload,
+       exampleIdentity, cfg, setTab, hideSidebar, foldIfNarrow, ask, resetConversation, onUpload,
        openMain, closeMain, toggleMain, isResizing, pushMsg, asAgentConfig, resolveUrl, setPref, reportDrawn]);
   host.publish(shell);
   const sidebar = host.keyed('tabs', tab);
   // Only a pane that exists can be open: without a plugin in `main` the page stays a chat page.
   const mapVisible = mainOpen && !!mainPane;
+  // The panel is a drawer where three columns do not fit: always at 760 px and below, and below
+  // 1,018 px while the pane is open. Opening the map on a mid-width window therefore turns a
+  // docked panel into a closed drawer, and closing it docks the panel again as it was.
+  const drawer = narrow.always || (mapVisible && narrow.withPane);
+  drawerRef.current = drawer;
+  const shown = drawer ? drawerOpen : panelOpen;
+  // A drawer that opens takes the focus, on its chosen section, so the keyboard is where the eye
+  // is; Escape inside it closes it and gives the focus back to the toggle.
+  const drawerShown = drawer && shown;
+  useEffect(() => {
+    if (drawerShown) document.querySelector<HTMLElement>('.sidepanel-head [role=tab][aria-selected=true]')?.focus();
+  }, [drawerShown]);
 
   return (
     <ShellProvider shell={shell}>
@@ -716,17 +752,27 @@ export default function App() {
       {REPLAY_KEY && <ReplayStrip meta={replayMeta} verdict={replayVerdict} error={replayError} />}
       <TopNav demoMode={demoMode || tokenMode} me={tokenMode ? me : null}
         onToggleSettings={() => setShowSettings((s) => !s)}
-        panelOpen={panelOpen} onTogglePanel={() => setPanelOpen((v) => !v)}
+        panelOpen={shown} onTogglePanel={() => showPanel(!shown)}
         // The platform build's header keeps its History button: it opens the panel on Chats, or
         // hides it when that is what it shows.
-        onToggleHistory={() => (panelOpen && tab === CHATS ? setPanelOpen(false) : setTab(CHATS))}
+        onToggleHistory={() => (shown && tab === CHATS ? showPanel(false) : setTab(CHATS))}
         sessionCount={sessions.length} />
-      <div className="workspace" style={{ '--chat-w': `${chatW}px` } as CSSProperties}>
+      {/* The panel sits OUTSIDE .workspace, beside it: the seam, the chat's clamp() and the map's
+          floor all measure .workspace, and with the panel inside it they counted the panel's
+          width as theirs, so between about 760 and 1,020 px three columns overflowed and the
+          chat was clipped on its right (stage 147). */}
+      <div className={`shellbody${drawer ? ' has-drawer' : ''}`}>
         {/* The left panel, on the LEFT and not above the composer: there a column took half the
             chat and crowded the answers it produces. Hidden, it takes no width; hidden, not
             unmounted, because what is open in a section is its own state and hiding the panel
             must not throw it away. */}
-        <aside id="sidepanel" className="sidepanel" hidden={!panelOpen} aria-label="Side panel">
+        {drawer && shown && (
+          // Pressing beside the drawer closes it. A pointer target, not a control: the toggle and
+          // Escape are the keyboard's way.
+          <div className="sidepanel-scrim" aria-hidden="true" onClick={() => setDrawerOpen(false)} />
+        )}
+        <aside id="sidepanel" className={`sidepanel${drawer ? ' drawer' : ''}`} hidden={!shown} aria-label="Side panel"
+               onKeyDown={(e) => { if (drawer && e.key === 'Escape') { setDrawerOpen(false); document.querySelector<HTMLElement>('.paneltoggle')?.focus(); } }}>
           <div className="sidepanel-head">
             <SegmentedControl label="Sections" value={tab} onChange={setTab}
               items={[CHATS_SEGMENT, ...host.slots.entries('tabs').map((e) => {
@@ -746,6 +792,7 @@ export default function App() {
             ) : sidebar && <sidebar.Sidebar />}
           </div>
         </aside>
+      <div className="workspace" style={{ '--chat-w': `${chatW}px` } as CSSProperties}>
         {/* MOUNT the main pane only while it is shown. Hiding a map with display:none left it
             mounted at ~40x30 and MapLibre never fired `load`. */}
         {mapVisible && mainPane && <mainPane.Component />}
@@ -776,6 +823,7 @@ export default function App() {
           onSetMode={setMode} onSetCfg={setCfg}
           seed={demoSeed}
         />
+      </div>
       </div>
     </div>
     </ShellProvider>

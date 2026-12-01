@@ -1177,7 +1177,9 @@ upload are all registered in `src/plugins/map/index.tsx`.
   and Workflows (`src/plugins/workflows/`) are plugins. The shell's own section is Chats (History,
   moved), always first. Their ids stay `plugins` and `demos`, which share links and saved state
   use. The panel is hidden and shown from the top bar's toggle and has no Hide of its own; which
-  section is open and whether it is shown are saved with the page's settings.
+  section is open and whether it is shown are saved with the page's settings. It sits beside
+  `.workspace`, not in it (stage 147), because the seam and the chat's `clamp()` measure
+  `.workspace`; where three columns do not fit it is a drawer, decided in `App.tsx`.
 - **One of several views is `SegmentedControl`** (`src/components/SegmentedControl.tsx`, stage
   145), on or off is a `.circle` toggle with `aria-pressed`, and a setting that stays is an
   `<input type="checkbox" role="switch">` inside `.tool-switch`. All three draw the same lens

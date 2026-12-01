@@ -1509,9 +1509,10 @@ composer button, and the map an answer-card section, through slots alone. Not mo
 connection settings and the model picker are the shell's own, and the map's older files still sit
 outside `src/plugins/map/`.
 
-**Next for the page: a layout redesign** (decided 2026-12-01; step 1, the shared segmented control,
-built in [stage 145](agent-architecture-changes.md#stage-145); step 2, the left panel, in
-[stage 146](agent-architecture-changes.md#stage-146)). One left panel holds
+**The page's layout redesign** (decided 2026-12-01, built: the shared segmented control in
+[stage 145](agent-architecture-changes.md#stage-145), the left panel in
+[stage 146](agent-architecture-changes.md#stage-146), the narrow-window drawer in
+[stage 147](agent-architecture-changes.md#stage-147)). One left panel holds
 Chats, Tools and Workflows under one segmented control, History becomes the Chats section, and
 every switch on the page uses the same glass lens. The brief is
 [frontend-layout-redesign.md](frontend-layout-redesign.md): the decisions, the design, the files

@@ -1,7 +1,11 @@
 # Frontend layout redesign: the brief
 
-**Status:** decided by the maintainer on 2026-12-01. Being built: steps 1 and 2 are built
-([stage 145](agent-architecture-changes.md#stage-145), [stage 146](agent-architecture-changes.md#stage-146)). This document is the whole brief
+**Status:** decided by the maintainer on 2026-12-01. Built: step 1 in
+[stage 145](agent-architecture-changes.md#stage-145), step 2 in
+[stage 146](agent-architecture-changes.md#stage-146), step 3 in
+[stage 147](agent-architecture-changes.md#stage-147). One measured change to this brief: with the
+map open, the drawer starts below 1,018 px (where three columns stop fitting), not 760 px; stage
+147 has the measurements. This document is the whole brief
 for whoever builds it: the decisions, the design, the code it touches, the order of work and how
 to check it. It was written against `dsh` at stage 141 (`178c90e9`) and the page deployed on the
 prototype server at `60d0d3d6`.
@@ -243,7 +247,8 @@ Each step leaves a working page and can be deployed on its own.
    History overlay stay as they are.
 2. **The left panel.** *Built: [stage 146](agent-architecture-changes.md#stage-146).* Move the control from the top bar to the panel, add the panel toggle, turn
    History into the Chats section, remove the rail and the "Hide" button.
-3. **The narrow-window drawer,** checked at the existing breakpoints.
+3. **The narrow-window drawer,** *built: [stage 147](agent-architecture-changes.md#stage-147),
+   with the drawer below 1,018 px while the map is open.* Checked at the existing breakpoints.
 
 ## How to check it
 
