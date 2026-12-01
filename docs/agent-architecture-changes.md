@@ -147,6 +147,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 148 | [The panel's toggle sits with the panel](#stage-148) | 2026-12-01 | The maintainer's revision of stage 146: the toggle is left of the section tabs while the panel is shown, and in the top bar only while it is hidden. The bar keeps its height either way (it moved the page 12 px on each toggle), and at 1,180 px and below the tabs are tightened so "Workflows" is not cut |
 | 149 | [In the single loop, the map plugin says what the map is and checks claims about it](#stage-149) | 2026-12-01 | Step 4 of the plan, for the single loop: the loop's core prompt names no map, the map plugin adds the map's paragraph on a turn with a map, and the in-loop "no layer was delivered" check is the plugin's `turn_end_check`. Fixes a prompt that, on a turn with no map, described the live map and then said there was none. The peers keep their copies |
 | 150 | [The top bar is flush, and the panel's toggle is back in it](#stage-150) | 2026-12-01 | The maintainer's revision of stage 148: the toggle beside the section tabs read as awkward, so it is at the left of the logo in both states, and the bar is drawn as the design draft drew it: full width, on the panel's surface, a hairline under it, so the bar, the left panel and the chat column are one frame. Stage 148's tighter tabs at 1,180 px are removed; the 56 px floor stays |
+| 151 | [A plugin's fields of the chat request](#stage-151) | 2026-12-01 | Step 4 of the plan: `Plugin.request_fields` with `read_request` and `bind_request`. The map's `mapState` is the map plugin's; the server and the gateway front bind and forward declared fields and name none. A host field, or one two plugins declare, stops the boot |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16540,3 +16541,43 @@ same-origin frame of fixed width, with real key presses):
 
 **Not checked.** The platform build's header (`TopNav.platform.tsx`) was not opened in a browser;
 it is held unchanged by the selector only. Dark theme was not looked at.
+
+## Stage 151 — A plugin's fields of the chat request {#stage-151}
+
+**Why.** [plugin-system-plan.md, step 4](plugin-system-plan.md#steps): after stage 149 the last map
+thing the host named was the request field `mapState`. `api/server.py` bound it in both chat
+routes (`map_control.set_state(map_control.requested(data))`), and the gateway front stripped it
+and forwarded a cleaned copy by name. Stage 138 declared the stream events a plugin sends; the
+plan said "declared request fields and stream events come with step 4". This is the other half.
+
+**Change.**
+- **`Plugin.request_fields`**: the body fields a plugin reads, every spelling, with two functions:
+  `read_request(body)` returns its fields cleaned, keyed as they are to be forwarded, and
+  `bind_request(fields)` binds them for the turn and returns how to undo it. A name that is not an
+  identifier, or fields without the two functions, are refused when the manifest is made.
+- **The registry owns the fields.** `request_fields()`, `read_request(body)` (only declared keys,
+  from each plugin's own read) and `bind_request(body)`, which returns one release for the turn. A
+  plugin that raises reading, binding or releasing costs nothing else. A field two plugins declare,
+  or one of the host's own (`manifest.HOST_REQUEST_FIELDS`: `chatOnly`, `createMode`,
+  `gatewayMemory`, the thread and model fields, the switches), stops the boot: a plugin that took
+  `chatOnly` could turn the platform's client into a map client.
+- **The map declares `mapState` and `map_state`.** Its `read_request` is `map_control.requested`
+  (ids, labels, kinds, visibility; never geometry); its `bind_request` is `set_state`, released at
+  the turn's end.
+- **The server and the front name none.** Both chat routes call `bind_request(data)` and release in
+  their `finally`; the server no longer imports `map_control`. The front strips every declared
+  spelling and, except on a chat-only turn, forwards what `read_request` returns. What the front
+  does with `chatOnly`, `createMode` and `gatewayMemory` is unchanged: those are the host's.
+- Unchanged in behaviour: the existing map-control and gateway-front tests (126) pass as they were.
+
+**Checked live** (local mode, single loop, Lumen deepseek-v4-flash): a turn whose request carried
+`mapState` with two layers, asked "Hide the Champaign tracts layer on my map", called `map_action`
+and streamed `map_action: hide ["tracts-1"]`; the answer said the tracts were hidden and the
+schools still shown. The state reached the tool only through the map plugin's binding.
+
+**Tests** (`rag_pipeline/tests/test_request_fields.py`, 10): a bad name and fields without their
+functions refused; a host field and a field two plugins declare refused; only declared keys read,
+and a raising plugin dropped; fields bound and released; a raising bind or release costs nothing;
+the map's field binds the map's state through the registry, geometry dropped, and is released; the
+front strips a declared field and forwards the plugin's reading, and drops it on a chat-only turn;
+neither the server nor the front's code names `mapState` or `map_control`.

@@ -1500,7 +1500,8 @@ been caught by opening the page headless with a fake bridge and reporting its co
 4. **The map as one backend plugin.** *Started (stage 138): delivery and its two stream events are
    the `map` plugin's, and no map plugin means no map. Stage 149: in the single loop, what the
    model is told about the map and the in-loop map-claim check are the plugin's, and the loop's
-   core prompt names no map. Still in the core: the `mapState` request field, and the checks
+   core prompt names no map. Stage 151: request fields are declared, and `mapState` is the map
+   plugin's. Still in the core: the checks
    after the answer is written (`_correct_artifact_claims`), which the frozen peers share.* Map delivery, map control, the map-claim check and the
    "no map here" note move behind the attach points of step 3. "Chat-only" becomes "the map plugin
    is not loaded" and stops being a check in the core.

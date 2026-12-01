@@ -20,6 +20,23 @@ ANALYZE = frozenset({"analyze"})
 CODE = frozenset({"code"})
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
 _EVENT_RE = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
+_REQUEST_FIELD_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{1,47}$")
+
+#: The chat request's fields the host reads itself (``gateway/request_contract.py``, the
+#: server's routes, the switches each module reads), in both spellings. A plugin may not declare
+#: one (stage 151): it would be handed, and could rebind, what the host decides.
+HOST_REQUEST_FIELDS = frozenset("""
+    user_input userQuery thread_id threadId memory_id memoryId turn_id turnId
+    chatOnly chat_only createMode create_mode gatewayMemory agentLoop agent_loop validation
+    model provider reasoning_effort reasoningEffort llmModel llm_model llmProvider llm_provider
+    file_ids fileIds filePaths file_paths codeExec code_exec codePeer code_peer codePeerModel
+    code_peer_model includeMcpTools include_mcp_tools mcpModules mcp_modules enabledSearchMethods
+    enabled_search_methods toolStrategy tool_strategy usePersistentMemory use_persistent_memory
+    smartToolRouting smart_tool_routing skillPaths skill_paths skillRoots skill_roots
+    availableSkills available_skills agentDev agent_dev verbose forcedIntent forced_intent
+    unifiedPeer unified_peer conversationName conversation_name recentK recent_k reactHistory
+    react_history keepFiles
+""".split())
 
 
 #: The hooks a manifest may supply, by the name of its field and of the specification.
@@ -208,6 +225,16 @@ class Plugin:
     #: server forwards an event a loaded plugin declares, as it is, to every client: a declared
     #: event is something the user sees happen, not a detail of how the turn ran.
     events: FrozenSet[str] = frozenset()
+    #: Fields of the chat request body this plugin reads (the map's ``mapState``), every spelling
+    #: (stage 151). The server and the gateway front name none of them: the front strips them and
+    #: forwards what ``read_request`` returns, and the agent binds that with ``bind_request``.
+    request_fields: FrozenSet[str] = frozenset()
+    #: ``read_request(body) -> Mapping``: this plugin's fields from a request body, cleaned, keyed
+    #: by the spelling to forward. Empty when the body has none.
+    read_request: Optional[Callable[..., Any]] = None
+    #: ``bind_request(fields) -> undo``: bind what ``read_request`` returned for the turn; the
+    #: host calls the returned function when the turn ends.
+    bind_request: Optional[Callable[..., Any]] = None
     #: A panel the map UI draws for this plugin (``validate_panel``); None for none.
     panel: Optional[Mapping[str, Any]] = None
     api_version: int = API_VERSION
@@ -234,6 +261,13 @@ class Plugin:
                 raise PluginError(f"plugin {self.id}: flags[{name!r}] is not a ToolFlags")
         if self.panel is not None:
             validate_panel(self.id, self.panel)
+        self.request_fields = frozenset(self.request_fields)
+        for name in self.request_fields:
+            if not isinstance(name, str) or not _REQUEST_FIELD_RE.match(name):
+                raise PluginError(f"plugin {self.id}: request field {name!r} is not an identifier")
+        if self.request_fields and not (callable(self.read_request) and callable(self.bind_request)):
+            raise PluginError(f"plugin {self.id}: request fields need read_request and "
+                              "bind_request")
         self.events = frozenset(self.events)
         for event in self.events:
             if not isinstance(event, str) or not _EVENT_RE.match(event):

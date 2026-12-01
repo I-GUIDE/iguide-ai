@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import pluggy
 
@@ -89,6 +89,22 @@ class PluginRegistry:
                 owner[event] = plugin_id
         #: The stream events the loaded plugins declare, each with its plugin.
         self.event_owner: Dict[str, str] = owner
+        # A request field belongs to one plugin, and never to the host: a plugin that declared
+        # `chatOnly` could otherwise turn the platform's own client into a map client (stage 151).
+        from agent_runtime.plugins.manifest import HOST_REQUEST_FIELDS
+
+        fields: Dict[str, str] = {}
+        for plugin_id in sorted(self._plugins):
+            for name in sorted(self._plugins[plugin_id].request_fields):
+                if name in HOST_REQUEST_FIELDS:
+                    raise PluginError(f"plugin {plugin_id}: {name!r} is one of the host's own "
+                                      "request fields")
+                if name in fields:
+                    raise PluginError(f"plugins {fields[name]} and {plugin_id} both declare the "
+                                      f"request field {name!r}")
+                fields[name] = plugin_id
+        #: The request fields the loaded plugins declare, each with its plugin.
+        self.request_field_owner: Dict[str, str] = fields
 
     # ------------------------------------------------------------------ inventory
 
@@ -252,6 +268,56 @@ class PluginRegistry:
     def stream_events(self) -> frozenset:
         """The names of the stream events the loaded plugins send."""
         return frozenset(self.event_owner)
+
+    def request_fields(self) -> frozenset:
+        """Every request field a loaded plugin declares, in every spelling."""
+        return frozenset(self.request_field_owner)
+
+    def read_request(self, body: Any) -> Dict[str, Any]:
+        """The loaded plugins' fields from a request body, cleaned by each plugin, keyed as they
+        are to be forwarded (stage 151). A plugin that raises contributes nothing."""
+        out: Dict[str, Any] = {}
+        if not isinstance(body, dict):
+            return out
+        for plugin_id in sorted(self._plugins):
+            plugin = self._plugins[plugin_id]
+            if not plugin.request_fields:
+                continue
+            try:
+                got = plugin.read_request(body) or {}
+            except Exception:  # noqa: BLE001 - one plugin's field must not cost the request
+                logger.exception("plugin %s: read_request raised; its fields are dropped", plugin_id)
+                continue
+            for key, value in dict(got).items():
+                if key in plugin.request_fields:
+                    out[key] = value
+        return out
+
+    def bind_request(self, body: Any) -> Callable[[], None]:
+        """Bind each loaded plugin's request fields for the turn; returns the undo for all of
+        them, which never raises. A plugin that raises binds nothing."""
+        undo: List[Callable[[], None]] = []
+        fields = self.read_request(body)
+        for plugin_id in sorted(self._plugins):
+            plugin = self._plugins[plugin_id]
+            if not plugin.request_fields:
+                continue
+            mine = {k: v for k, v in fields.items() if k in plugin.request_fields}
+            try:
+                done = plugin.bind_request(mine)
+            except Exception:  # noqa: BLE001
+                logger.exception("plugin %s: bind_request raised; its fields are not bound", plugin_id)
+                continue
+            if callable(done):
+                undo.append(done)
+
+        def release() -> None:
+            for fn in reversed(undo):
+                try:
+                    fn()
+                except Exception:  # noqa: BLE001 - ending a turn must not raise
+                    logger.exception("a plugin's request binding could not be undone")
+        return release
 
     def has_step_context(self) -> bool:
         return bool(self._pm.hook.step_context.get_hookimpls())

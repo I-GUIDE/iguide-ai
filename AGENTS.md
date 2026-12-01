@@ -298,8 +298,14 @@ An analysis result reaches the user as an **interactive map layer**, not a file 
   delivered" observation. Both act only on a turn marked `handles["single_loop"]`, because the
   peers share the `analyze` name and keep their own copies (`VISUALIZATION_ROUTES_RULE`, the code
   loop's `CHECK_MAP_CLAIM`), frozen.
+- **A plugin's request fields are declared** (`Plugin.request_fields`, `read_request`,
+  `bind_request`, stage 151). The server binds them for the turn and the gateway front forwards
+  what the plugins read; neither names a plugin's field. A field the host reads itself
+  (`manifest.HOST_REQUEST_FIELDS`) or one two plugins declare stops the boot. A new field a client
+  sends for a plugin is declared the same way.
 - **The agent can change layers already on the map** (`agent_runtime/map_control.py`, stage 117).
-  The map UI sends `mapState` (ids, labels, kinds, visibility; never geometry), and `map_action`
+  The map UI sends `mapState` (ids, labels, kinds, visibility; never geometry; the map plugin's
+  declared field since stage 151), and `map_action`
   shows, hides, removes, renames, reorders or zooms them; a success travels as a `map_action` SSE
   event, additive like `map_layer`. The tool binds only when map state was sent and never on a
   chat-only turn. In the UI every layer change goes through `layerHost.applyLayerAction`.

@@ -78,6 +78,23 @@ def map_claim_check(turn: Mapping[str, Any], ctx: Any) -> Any:
     return g._MAP_NOT_DELIVERED_OBSERVATION
 
 
+def read_request(body: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The map's state from a request body, cleaned (ids, labels, kinds, visibility; never
+    geometry), as the field to forward. Nothing when the client sent no map state."""
+    from agent_runtime import map_control
+
+    layers = map_control.requested(body)
+    return {} if layers is None else {"mapState": {"layers": layers}}
+
+
+def bind_request(fields: Mapping[str, Any]) -> Any:
+    """Bind the map's state for the turn, so ``map_action`` is offered and knows the layers."""
+    from agent_runtime import map_control
+
+    token = map_control.set_state(map_control.requested(fields))
+    return lambda: map_control.reset_state(token)
+
+
 def deliver(call: Mapping[str, Any], result: Mapping[str, Any], ctx: Any) -> None:
     """Send the layers a tool result delivers, and the change a ``map_action`` result asks for.
 
@@ -109,6 +126,9 @@ PLUGIN = Plugin(
     prompt_sections=prompt_section,
     turn_end_check=map_claim_check,
     events=frozenset({MAP_LAYER, MAP_ACTION}),
+    # The map UI sends the layers on screen; the server and the front name no field (stage 151).
+    request_fields=frozenset({"mapState", "map_state"}),
+    read_request=read_request, bind_request=bind_request,
     about="draws the layers tools produce on the user's map, and applies changes to layers "
           "already there",
     enabled_by="a client with a map (not a chat-only turn)",

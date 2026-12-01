@@ -13,7 +13,9 @@ agent"). The front answers one route itself and forwards every other one:
     - ``createMode``: kept only from the user's own request body, and only for a signed-in user
       or in local mode. It is dropped on a chat-only turn and on a service-key call (agreed with
       the Phase 2 session).
-    - ``mapState``: cleaned by ``map_control.requested``, and dropped on a chat-only turn.
+    - A plugin's request fields (the map's ``mapState``): every spelling a loaded plugin declares
+      is stripped, and what the plugins' ``read_request`` returns is forwarded, except on a
+      chat-only turn (stage 151). The front names no plugin's field.
 
     It forwards the turn to the agent's internal route (``api/internal_routes.py``) with the
     principal it resolved, and relays the stream unbuffered: each chunk read is written before the
@@ -150,24 +152,23 @@ def _sse_error(payload: Dict[str, Any]) -> Response:
 
 def decide_turn(data: Dict[str, Any], user: Any) -> Dict[str, Any]:
     """The body the agent receives: ``chatOnly``, ``createMode`` and ``mapState`` decided here."""
-    from agent_runtime import create_mode, deployment_mode, map_control
+    from agent_runtime import create_mode, deployment_mode, plugins
 
     out = dict(data)
     chat_only = bool(signin._request_chat_only(data))
     service_key = bool(signin._service_key_presented())
     wants_create = create_mode.requested(data)
     # gatewayMemory is the front's alone: a client's own copy would put words in the user's past.
-    for key in ("chatOnly", "chat_only", "createMode", "create_mode", "mapState", "map_state",
-                MEMORY_KEY):
+    registry = plugins.registry()
+    for key in ("chatOnly", "chat_only", "createMode", "create_mode", MEMORY_KEY,
+                *registry.request_fields()):
         out.pop(key, None)
     out["chatOnly"] = chat_only
     if wants_create and not chat_only and not service_key and (
             user is not None or deployment_mode.is_local()):
         out["createMode"] = True
     if not chat_only:
-        layers = map_control.requested(data)
-        if layers is not None:
-            out["mapState"] = {"layers": layers}
+        out.update(registry.read_request(data))
     return out
 
 
