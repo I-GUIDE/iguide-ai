@@ -16130,8 +16130,24 @@ appended note, marked and logged, that the checks never read.
   runs: one turn sent eight `execute_code` calls that all failed with "Cannot connect to the Docker
   daemon", and 15 turns made 81 failed calls.
 
-**Measured**: the harness comparison was running when this entry was written; its result is added
-in the next commit.
+**Measured** (`gis_harness`, five built-in examples × 3, T13 left out because its dataset is not
+in this container; single loop, Lumen deepseek-v4-flash, `--parallel 3`, both arms at once on
+separate servers; runs `s144-note-off` and `s144-note-on`, not kept in the repository). This
+container has no Docker daemon, so every `execute_code` fails the same way: the condition the
+plugin is for, in abundance.
+
+| | correct | tool calls | failed calls | model calls | input tokens | seconds, summed |
+|---|---|---|---|---|---|---|
+| left out | 4 of 15 | 303 | 73 | 248 | 6.93M | 5,644 |
+| loaded | 5 of 15 | 228 | 67 | 260 | 6.45M | 5,452 |
+
+The note was added 42 times, 40 of them to `execute_code`. With it the turns made 25% fewer tool
+calls and 7% fewer input tokens, and 8% fewer failed calls; they made 5% more model calls, and the
+time is about the same. The extra correct turn is one turn of fifteen (T12, three of three against
+two of three) and is within what these tasks vary by on their own. So the note changes what the
+model does after a repeated failure (it stops re-sending the same call sooner and spends fewer
+calls) without a measured change in what it gets right here. In a container where code runs, the
+note would fire far less; this measures the case it is for, not a typical turn.
 
 **Tests** (`rag_pipeline/tests/test_result_notes.py`, 10, and
 `rag_pipeline/tests/plugin_packages/repeated_failure/`, 5): no plugin noting sends what was sent;

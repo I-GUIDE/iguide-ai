@@ -1431,7 +1431,9 @@ component.
      it is a prompt-injection channel.
    - *Proposal.* Only an appended note, marked as the plugin's and logged, to reviewed plugins. The
      record keeps the original, and the checks read the original. No replacement, and nothing for
-     users' plugins.
+     users' plugins. *Built (stage 144), with its first plugin, `repeated_failure`: from the second
+     same failure of a tool in a turn, the model is told so. Measured where every code run failed:
+     25% fewer tool calls, 7% fewer input tokens, no change in correct answers beyond one turn.*
 
 5. **Narrowing the tool list.**
    - *Today.* The list is resolved once a turn (`resolve_tools`) from `when` gates and the user's
