@@ -35,7 +35,7 @@ export function ComputeEnvSection({ cfg, live }: { cfg: AgentConfig; live: boole
       </p>
       {!env.enforced && (
         <p className="plugin-when skill-note" role="status">
-          Saved, but not yet applied: this deployment's network proxy does not read per-user settings yet, so your
+          Saved, but not applied here: this deployment is not set up to apply per-user network settings, so your
           runs get the deployment's level.
         </p>
       )}

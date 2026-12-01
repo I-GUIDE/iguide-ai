@@ -443,8 +443,9 @@ every tool call builds a fresh `TurnContext`.
 **Each user has a compute environment** (`agent_runtime/compute_env.py`, stage 124): a network level
 at or below the deployment's `AGENT_CODE_EXEC_EGRESS`, and hosts they added (public names only;
 `AGENT_CODE_EXEC_EGRESS_BLOCK` wins). The agent's `request_network_host` always goes to the user's
-approval card. `effective()` is what the egress side reads. Until the proxy applies it
-(`policy.PER_USER`), runs get the deployment's level, and the panel and the tool say so.
+approval card. `effective()` is what the egress side reads, and the proxy applies it per run when
+`AGENT_CODE_EXEC_EGRESS_PROFILES` is set (Stage G2.1). Where it is not, runs get the deployment's
+level, and the panel and the tool say so (`enforced()`).
 
 **The UI says "Tools"; the code says "plugin"** (stage 125). A plugin is the installable package and
 binds zero or more tools. Keep "plugin" in code, the API and docs, and "tool" in what users read.

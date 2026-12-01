@@ -17,8 +17,9 @@ be public. This module is the per-user half, after Claude Code's cloud environme
 
 ``effective(user)`` is the interface for the egress side (``code_execution.egress_args`` and the
 proxy's policy, owned by the gateway track): the level in force for this user's runs and the hosts
-added to it. Until the proxy applies it per run (``enforced()``), the record is kept and shown, and
-the panel says it is not yet applied.
+added to it. The proxy applies it per run when the deployment turns that on
+(``AGENT_CODE_EXEC_EGRESS_PROFILES``, Stage G2.1; ``enforced()`` reports it). Where it is off, the
+record is kept and shown, and the panel and the tool say runs get the deployment's level.
 """
 from __future__ import annotations
 
@@ -230,8 +231,8 @@ def make_tools() -> List[Any]:
         # reach it" and then the caveat. Whether runs can reach it is a field of its own.
         reachable = enforced() and eff["level"] in ("packages", "geodata")
         note = ("Code runs from now on can reach it." if reachable
-                else "Saved only. Code runs CANNOT reach it yet: this deployment does not apply "
-                     "per-user hosts to code runs. Until it does, fetch this host's data with "
+                else "Saved only. Code runs CANNOT reach it yet: this deployment is not set up "
+                     "to apply per-user hosts to code runs. Fetch this host's data with "
                      "fetch_public_data or a tool for it, not from code.")
         return json.dumps({"ok": True, "saved_host": check_host(host),
                            "code_runs_can_reach_it_now": reachable, "note": note,
