@@ -145,6 +145,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 146 | [One left panel: Chats, Tools and Workflows, hidden from the top bar](#stage-146) | 2026-12-01 | Step 2 of the layout redesign. The sections are one panel under the segmented control; the top bar holds a panel toggle and no tabs or History. History is the Chats section: a title search in the page, New conversation under it, Today / Yesterday / Earlier. A hidden panel takes no width (no rail, no Hide buttons) and stays hidden across a reload. The 12 recorded turns draw the same 32 layers on new baselines; live, a county boundary drew with the panel shown and hidden, and hiding it kept the same map and camera |
 | 147 | [The left panel is a drawer where three columns do not fit](#stage-147) | 2026-12-01 | Step 3 of the layout redesign. The panel moves beside `.workspace`, so the seam and the chat's clamp measure only the map and the chat; before, they counted the column's width and clipped the send button up to 243 px past the window between 760 and 1,018 px with the map open. The panel is a drawer at 760 px and below, and below 1,018 px while the pane is open (the brief's 760 px proved wrong there), with a scrim, focus and Escape, closed by opening a conversation or asking a step. Nothing overflows from 1,440 to 700 px; the 12 recorded turns draw the same 32 layers |
 | 148 | [The panel's toggle sits with the panel](#stage-148) | 2026-12-01 | The maintainer's revision of stage 146: the toggle is left of the section tabs while the panel is shown, and in the top bar only while it is hidden. The bar keeps its height either way (it moved the page 12 px on each toggle), and at 1,180 px and below the tabs are tightened so "Workflows" is not cut |
+| 149 | [In the single loop, the map plugin says what the map is and checks claims about it](#stage-149) | 2026-12-01 | Step 4 of the plan, for the single loop: the loop's core prompt names no map, the map plugin adds the map's paragraph on a turn with a map, and the in-loop "no layer was delivered" check is the plugin's `turn_end_check`. Fixes a prompt that, on a turn with no map, described the live map and then said there was none. The peers keep their copies |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16444,3 +16445,52 @@ them; hidden, the toggle is in the bar and the bar is 56 px in both states, with
 top at 74 px in both; Enter on the panel's toggle hides the panel and focus lands on the bar's,
 Enter there shows it and focus lands on the panel's (on the chosen section in a drawer); Escape
 in the drawer closes it with focus on the bar's toggle. Every `npm run check:*` passes.
+
+## Stage 149 — In the single loop, the map plugin says what the map is and checks claims about it {#stage-149}
+
+**Why.** [plugin-system-plan.md, step 4](plugin-system-plan.md#steps): "Map delivery, map control,
+the map-claim check and the 'no map here' note move behind the attach points." Stage 138 moved
+delivery and its two events. In the single loop two map things were still the core's:
+
+- **The prompt.** The loop's persona is the analyze peer's prompt, which carries
+  `VISUALIZATION_ROUTES_RULE` ("A GeoJSON artifact is loaded as a live layer on the user's
+  interactive map …"). The peers swap that paragraph for `CHAT_ONLY_DISPLAY_RULE` when there is no
+  map (`peer_system_prompt`); the single loop never did. On a turn with no map it kept the live-map
+  paragraph and appended `CHAT_ONLY_NOTE` ("there is no map beside it") after it: one prompt said
+  both.
+- **The in-loop check** that hands back "no layer was delivered" when an answer claims one
+  (`code_loop.CHECK_MAP_CLAIM`, stage 98) was written into the code loop.
+
+**Change** (single loop only; the peers are frozen and keep both of theirs).
+- **The core prompt names no map.** `single_loop.persona()` replaces `VISUALIZATION_ROUTES_RULE`
+  with `OUTPUT_DISPLAY_RULE`: the user sees the answer, its sources, images and files; "anything
+  else this page can show is described in its own section below; where no section describes it, it
+  is not there." `CHAT_ONLY_NOTE` is appended only for the platform's client (`chat_only()`), a
+  fact about the caller, not about the map plugin (stage 138's distinction).
+- **The map plugin's section** (`MAP_DISPLAY_SECTION`, from `VISUALIZATION_ROUTES_RULE`'s facts) is
+  added on a turn with a map, after the core's paragraph.
+- **The map plugin's `turn_end_check`** (`map_claim_check`) is the in-loop check, with its
+  conditions: the turn has a map, the loop could deliver a layer, none was on screen from an
+  earlier turn, the run did not stop for another capability, the answer affirms a map, and no
+  layer was delivered this turn. It returns the same observation. The code loop's own copy now
+  runs only in a session not given the single loop's turn, which is the frozen code peer's.
+- **How a plugin tells the single loop's turn from a peer's:** both are `peer="analyze"`, so
+  `make_loop_fn` marks its turn `handles["single_loop"] = True`, and the code loop hands plugin
+  checks that turn context, with `tools_bound`, `map_on_screen` and `blocked` beside the answer.
+  Without the mark the peers' prompts would get the map paragraph twice.
+
+**Measured**: a harness comparison against the code before this stage (map turns) and a set of
+no-map turns were running when this entry was written; their results are added in the next commit.
+
+**Tests** (`rag_pipeline/tests/plugin_packages/map/test_map_plugin.py`, 12 more): without the map
+plugin the loop's prompt holds the shell's paragraph and nothing that says "interactive map", and
+the peers' prompts are unchanged; with it, the map section once, after the shell's, and no
+chat-only note; a peer's prompt is not given the section; a chat-only turn of the loop gets no map
+and the platform's note; the check returns the observation for an undelivered claim, and stays
+quiet for a peer's session, no claim, a layer on screen, a blocked run, a loop that could not
+deliver, and a delivered layer; in a real session the claim is handed back once, by the map plugin
+in the single loop and by the code loop's own check in a peer's session. One stage-138 test, which
+held that the loop's prompt carried the chat-only note without the plugin, now holds the new
+contract.
+The whole suites, in a clean worktree: 5464 passed in `rag_pipeline/tests/` (5452 before, plus
+these 12) and 170 in `tests/`.

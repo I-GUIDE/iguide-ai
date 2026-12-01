@@ -146,15 +146,37 @@ def persona() -> str:
     if marker in text:
         head, tail = text.split(marker, 1)
         text = head + (tail.split("re-run you.", 1)[1] if "re-run you." in tail else "")
+    # What the page shows is the core's to say only as far as the shell goes: text, sources,
+    # images, files. The map's paragraph is the map plugin's section, added on a turn that has a
+    # map (stage 149). Before, the map paragraph stayed in the prompt of a turn with no map, and
+    # the no-map note was appended after it: one prompt said both.
+    from agent_runtime.supervisor.prompts import VISUALIZATION_ROUTES_RULE
+
+    text = text.replace(VISUALIZATION_ROUTES_RULE, OUTPUT_DISPLAY_RULE)
     text = text + CANNOT_ANSWER_RULE + EARLIER_WORK_RULE
-    # The peers' answer writer is told a chat-only client has no map (stage 63). The loop
-    # writes the answer here, so it is told too. Found on the prototype server (stage 112):
-    # the map tools were withheld and the answer still said "shown on the map".
+    # The platform's own client is a fact about the caller, not the map plugin (stage 138): it is
+    # told so, as the peers' answer writer is (stage 63).
     from agent_runtime import client_profile
 
-    if not client_profile.has_map():
+    if client_profile.chat_only():
         text += client_profile.CHAT_ONLY_NOTE + "\n"
     return text
+
+
+# The page as the shell draws it, with no plugin: what replaces VISUALIZATION_ROUTES_RULE in the
+# loop's persona (stage 149). It names no map: a plugin that adds something to the page says so
+# in its own section, and where none does, nothing else is there.
+OUTPUT_DISPLAY_RULE = (
+    "HOW YOUR OUTPUT IS DISPLAYED (facts about this environment):\n"
+    "  \u2022 The user sees your answer, the sources it cites, and the files you produce, each as a "
+    "download linked in the answer. A GeoJSON, GeoTIFF or CSV you produce reaches them that way; "
+    "`vector_to_geojson` and files returned from execute_code register as such files.\n"
+    "  \u2022 A PNG artifact is shown as a static image: right for a figure, a chart, a printable "
+    "map or a plot.\n"
+    "Anything else this page can show is described in its own section below; where no section "
+    "describes it, it is not there. Describe a spatial result by what it contains (counts, extents, "
+    "values) and link its file.\n"
+)
 
 
 def system_prompt(turn: Any) -> str:
@@ -271,6 +293,9 @@ def make_loop_fn(*, llm: Optional[Any], input_file_ids: Optional[List[str]] = No
             skill_roots=skill_roots, enabled_search_methods=enabled_search_methods,
             unified=True)
         turn.handles["llm"] = llm   # a subagent runs on the turn's own model (stage 120)
+        # Plugins that act only in this loop ask for this (stage 149): the peers share its
+        # `peer` name and must not get, say, the map's prompt section twice.
+        turn.handles["single_loop"] = True
         registry = plugins.registry()
         tools = registry.resolve_tools(turn, exclude=EXCLUDED_PLUGINS)
         # Once a turn, before the prompt is built, so a plugin's section can say what went and

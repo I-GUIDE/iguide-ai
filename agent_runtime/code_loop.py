@@ -819,7 +819,10 @@ class OwnPeerSession:
                         tools=sorted(stuck),
                         message=f"{', '.join(sorted(stuck))} failed repeatedly; handing the "
                                 "peer the observation and an alternative route; continuing the run")
-            if (CHECK_MAP_CLAIM not in fired and not blocked and not self.map_on_screen
+            # The single loop's map check is the map plugin's (stage 149); this one is the frozen
+            # peers'.
+            if (CHECK_MAP_CLAIM not in fired and self.step_context_turn is None
+                    and not blocked and not self.map_on_screen
                     and names & set(g._MAP_DELIVERY_TOOLS) and has_map()
                     and g._affirms_map(answer)
                     and not g._map_delivered_this_turn(turn)):
@@ -844,11 +847,16 @@ class OwnPeerSession:
 
             task = self.task if self.task is not None else (
                 history[start].content if len(history) > start else "")
+            # The single loop's own turn context when there is one, so a check can tell its loop
+            # (stage 149); and what a map check reads beside the answer.
+            ctx = self.step_context_turn or plugins.TurnContext(
+                peer=turn_log.active_peer() or "code",
+                thread_id=getattr(turn_log.active(), "thread_id", None))
             raised = plugins.registry().turn_end_checks(
-                {"answer": answer, "task": str(task or ""), **turn},
-                plugins.TurnContext(peer=turn_log.active_peer() or "code",
-                                    thread_id=getattr(turn_log.active(), "thread_id", None)),
-                fired=fired)
+                {"answer": answer, "task": str(task or ""), **turn,
+                 "tools_bound": sorted(names), "map_on_screen": self.map_on_screen,
+                 "blocked": blocked},
+                ctx, fired=fired)
             if raised is not None:
                 return failed(raised[0], "turn_end_check", raised[1], raised_by=raised[0],
                               message=f"{raised[0]} raised an observation; continuing the run")

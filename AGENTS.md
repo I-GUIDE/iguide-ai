@@ -291,6 +291,13 @@ An analysis result reaches the user as an **interactive map layer**, not a file 
   (`events`). `api/server.py` forwards any event a loaded plugin declares and names none of them.
   A new event a client should receive is declared the same way; a name the host uses is refused
   at boot.
+- **In the single loop the map plugin also owns what the model is told about the map and the
+  check of its claims** (stage 149). The loop's core prompt says only what the shell shows (text,
+  sources, images, files; `single_loop.OUTPUT_DISPLAY_RULE`) and names no map. The map plugin adds
+  `MAP_DISPLAY_SECTION` on a turn with a map, and its `turn_end_check` hands back the "no layer was
+  delivered" observation. Both act only on a turn marked `handles["single_loop"]`, because the
+  peers share the `analyze` name and keep their own copies (`VISUALIZATION_ROUTES_RULE`, the code
+  loop's `CHECK_MAP_CLAIM`), frozen.
 - **The agent can change layers already on the map** (`agent_runtime/map_control.py`, stage 117).
   The map UI sends `mapState` (ids, labels, kinds, visibility; never geometry), and `map_action`
   shows, hides, removes, renames, reorders or zooms them; a success travels as a `map_action` SSE

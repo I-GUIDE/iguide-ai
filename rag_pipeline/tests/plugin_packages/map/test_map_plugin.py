@@ -196,19 +196,106 @@ def test_with_the_plugin_the_map_only_tools_are_offered():
     assert {"add_map_layer", "admin_boundary"} <= set(kept)
 
 
-def test_without_the_plugin_the_loop_and_the_peers_are_told_there_is_no_map(without_the_map):
+def _loop_prompt():
+    """The single loop's system prompt for a turn, as make_loop_fn builds it."""
     from agent_runtime import single_loop
+
+    turn = plugins.TurnContext(peer="analyze", thread_id="t")
+    turn.handles["single_loop"] = True
+    return single_loop.system_prompt(turn)
+
+
+def test_without_the_plugin_the_loop_is_told_only_what_the_shell_shows(without_the_map):
+    """Since stage 149 the loop's core names no map: the shell's paragraph says what the page
+    shows and that anything else has its own section. With no map plugin there is none."""
+    from agent_runtime import single_loop
+    from agent_runtime.plugins.packages.map import MAP_DISPLAY_SECTION
+    from agent_runtime.supervisor.prompts import VISUALIZATION_ROUTES_RULE
+
+    prompt = _loop_prompt()
+    assert single_loop.OUTPUT_DISPLAY_RULE in prompt
+    assert VISUALIZATION_ROUTES_RULE not in prompt and MAP_DISPLAY_SECTION not in prompt
+    assert "interactive map" not in prompt
+
+
+def test_without_the_plugin_the_peers_are_told_there_is_no_map(without_the_map):
     from agent_runtime.supervisor.prompts import CHAT_ONLY_DISPLAY_RULE, VISUALIZATION_ROUTES_RULE
 
-    assert client_profile.CHAT_ONLY_NOTE in single_loop.persona()
     prompt = ef.peer_system_prompt("before " + VISUALIZATION_ROUTES_RULE + " after")
     assert CHAT_ONLY_DISPLAY_RULE in prompt and VISUALIZATION_ROUTES_RULE not in prompt
 
 
-def test_with_the_plugin_they_are_not():
+def test_with_the_plugin_the_loop_is_told_about_the_map_once_and_after_the_shell():
     from agent_runtime import single_loop
+    from agent_runtime.plugins.packages.map import MAP_DISPLAY_SECTION
+    from agent_runtime.supervisor.prompts import VISUALIZATION_ROUTES_RULE
 
-    assert client_profile.CHAT_ONLY_NOTE not in single_loop.persona()
+    prompt = _loop_prompt()
+    assert prompt.count(MAP_DISPLAY_SECTION) == 1 and VISUALIZATION_ROUTES_RULE not in prompt
+    assert prompt.index(single_loop.OUTPUT_DISPLAY_RULE) < prompt.index(MAP_DISPLAY_SECTION)
+    assert client_profile.CHAT_ONLY_NOTE not in prompt
+
+
+def test_the_peers_are_not_given_the_maps_section():
+    from agent_runtime.plugins.packages.map import MAP_DISPLAY_SECTION
+
+    peer_turn = plugins.TurnContext(peer="analyze", thread_id="t")
+    assert MAP_DISPLAY_SECTION not in plugins.with_sections("BASE", peer_turn)
+
+
+def test_a_chat_only_turn_of_the_loop_gets_no_map_and_the_platforms_note(monkeypatch):
+    from agent_runtime.plugins.packages.map import MAP_DISPLAY_SECTION
+
+    monkeypatch.setattr(client_profile, "chat_only", lambda: True)
+    monkeypatch.setattr(client_profile, "has_map", lambda: False)
+    prompt = _loop_prompt()
+    assert MAP_DISPLAY_SECTION not in prompt and client_profile.CHAT_ONLY_NOTE in prompt
+
+
+def _claim_turn(**over):
+    turn = {"answer": "The tracts are now shown on the map.", "tool_calls": [], "tool_results": [],
+            "task": "show the tracts", "tools_bound": ["add_map_layer", "admin_boundary"],
+            "map_on_screen": False, "blocked": False}
+    turn.update(over)
+    return turn
+
+
+def _single_ctx():
+    ctx = plugins.TurnContext(peer="analyze")
+    ctx.handles["single_loop"] = True
+    return ctx
+
+
+def test_the_maps_check_returns_the_observation_for_an_undelivered_claim():
+    from agent_runtime.plugins.packages.map import map_claim_check
+    from agent_runtime.supervisor import graph as g
+
+    assert map_claim_check(_claim_turn(), _single_ctx()) == g._MAP_NOT_DELIVERED_OBSERVATION
+
+
+@pytest.mark.parametrize("over,single", [
+    ({}, False),                                                  # a peer's session: its own check
+    ({"answer": "Here are the tract counts: 48."}, True),         # no claim
+    ({"map_on_screen": True}, True),                              # a layer from an earlier turn
+    ({"blocked": True}, True),                                    # stopped for another capability
+    ({"tools_bound": ["admin_boundary"]}, True),                  # could not deliver one anyway
+], ids=["peer", "no-claim", "on-screen", "blocked", "cannot-deliver"])
+def test_the_maps_check_stays_quiet(over, single):
+    from agent_runtime.plugins.packages.map import map_claim_check
+
+    ctx = _single_ctx() if single else plugins.TurnContext(peer="analyze")
+    assert map_claim_check(_claim_turn(**over), ctx) is None
+
+
+def test_the_maps_check_stays_quiet_when_a_layer_was_delivered():
+    from agent_runtime.plugins.packages.map import map_claim_check
+
+    # The descriptor shape test_map_delivery.py holds the delivery boundary to.
+    layer = json.dumps({"ok": True, "map_layer": {"url": "/agent/files/file_a1/download",
+                                                  "label": "Tracts", "render": "shapes", "count": 48}})
+    turn = _claim_turn(tool_calls=[{"name": "add_map_layer", "args": {}, "id": "c1"}],
+                       tool_results=[{"name": "add_map_layer", "tool_call_id": "c1", "content": layer}])
+    assert map_claim_check(turn, _single_ctx()) is None
 
 
 def test_without_the_plugin_an_answer_that_claims_a_map_is_corrected(without_the_map):
@@ -217,3 +304,46 @@ def test_without_the_plugin_an_answer_that_claims_a_map_is_corrected(without_the
     said = "The county boundary is now on your interactive map; pan and zoom to explore it."
     out = g._correct_artifact_claims(said, {"tool_calls": [], "tool_results": []}, "show the county")
     assert client_profile.CHAT_ONLY_CORRECTION in out
+
+
+def _loop_session(turn, script):
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.tools import StructuredTool
+
+    from agent_runtime.code_loop import OwnPeerSession
+
+    seen: list = []
+
+    class Fake(GenericFakeChatModel):
+        def bind_tools(self, tools, **kwargs):  # noqa: ANN001, ANN003
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):  # noqa: ANN001
+            seen.append(list(messages))
+            return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+    tool = StructuredTool.from_function(func=lambda: "ok", name="add_map_layer", description="x")
+    return OwnPeerSession(Fake(messages=iter(script)), [tool], "SYSTEM", "conv::single",
+                          step_context=turn), seen
+
+
+@pytest.mark.parametrize("single", [True, False], ids=["single-loop", "peer-session"])
+def test_in_a_session_the_claim_is_handed_back_once_by_the_right_check(monkeypatch, tmp_path, single):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from agent_runtime import code_loop
+    from agent_runtime.supervisor import graph as g
+
+    monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path))
+    code_loop.THREADS.clear()
+    turn = _single_ctx() if single else None
+    session, seen = _loop_session(turn, [AIMessage(content="The tracts are on the map."),
+                                         AIMessage(content="Here are the tract counts.")])
+    with turn_log.bind(turn_log.new_log(), "analyze", None):
+        run = session.run("show the tracts on the map")
+    assert run.answer == "Here are the tract counts."
+    handed = [m.content for m in seen[1] if isinstance(m, HumanMessage)]
+    assert handed[-1] == g._MAP_NOT_DELIVERED_OBSERVATION
+    # The single loop's came from the map plugin; a peer's from the loop's own check.
+    assert session.checks_handled == ({"plugin:map"} if single else {code_loop.CHECK_MAP_CLAIM})
+    code_loop.THREADS.clear()
