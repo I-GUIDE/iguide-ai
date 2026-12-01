@@ -120,7 +120,7 @@ function CreateButton() {
   return (
     <button type="button" className={`circle create ${on ? 'on' : ''}`}
             onClick={() => store.set((s) => ({ ...s, createMode: !s.createMode }))} aria-pressed={on}
-            aria-label={on ? 'Leave create mode' : 'Create a tool'}
+            aria-label="Create mode"
             title={on ? 'Leave create mode' : 'Create mode: have the agent write a tool for you'}>
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8"
            strokeLinecap="round" strokeLinejoin="round">

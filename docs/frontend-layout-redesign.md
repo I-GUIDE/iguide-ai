@@ -1,6 +1,7 @@
 # Frontend layout redesign: the brief
 
-**Status:** decided by the maintainer on 2026-12-01. Not built. This document is the whole brief
+**Status:** decided by the maintainer on 2026-12-01. Being built: step 1 is built
+([stage 145](agent-architecture-changes.md#stage-145)). This document is the whole brief
 for whoever builds it: the decisions, the design, the code it touches, the order of work and how
 to check it. It was written against `dsh` at stage 141 (`178c90e9`) and the page deployed on the
 prototype server at `60d0d3d6`.
@@ -237,7 +238,7 @@ them off.
 
 Each step leaves a working page and can be deployed on its own.
 
-1. **The shared segmented control.** Extract it from `TopNav.tsx` and use it for the three
+1. **The shared segmented control.** *Built: [stage 145](agent-architecture-changes.md#stage-145).* Extract it from `TopNav.tsx` and use it for the three
    `.subtabs` places. Restyle the toggles and the switch. No layout change: the top bar and the
    History overlay stay as they are.
 2. **The left panel.** Move the control from the top bar to the panel, add the panel toggle, turn

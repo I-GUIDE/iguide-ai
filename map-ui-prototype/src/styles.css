@@ -3,6 +3,13 @@
   --soft:#f4f5f6; --soft2:#eceef0; --brand:#1aa37a; --link:#1f7a4d;
   --user-a:#4e9a51; --user-b:#a8b400;
   --shadow:0 1px 3px rgba(0,0,0,.06),0 8px 24px rgba(0,0,0,.05);
+  /* The lens: the one selected/on state, shared by the segmented control, the toggle buttons and
+     (its green) the switch. Green for something shown, purple for a mode that changes what the
+     agent does (create mode). The green stops' contrast is explained at .seg-lens. */
+  --lens-green:linear-gradient(180deg,#158664,#127658);
+  --lens-purple:linear-gradient(180deg,#6b5bd2,#5747b8);
+  --lens-shadow:0 1px 2px rgba(16,24,40,.10),0 0 0 .5px rgba(16,24,40,.06),
+                inset 0 1px 0 rgba(255,255,255,.35),inset 0 -1px 0 rgba(16,24,40,.12);
 }
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; }
@@ -156,11 +163,9 @@ code.acctval { font-size: 11px; background: var(--soft); border-radius: 6px; pad
 
 /* composer attach + footer */
 .circle.attach { color: #6b7280; }
-/* Map toggle, left of Attach in the composer. Filled when the map is open so the
-   control reflects state without needing a label. */
+/* Map toggle, left of Attach in the composer. The on state is the shared toggle's, below
+   (.circle[aria-pressed="true"]), so the control reflects state without needing a label. */
 .circle.map { color: #6b7280; }
-.circle.map.on { background: var(--brand); border-color: var(--brand); color: #fff; }
-.circle.map.on:hover { filter: brightness(1.06); background: var(--brand); }
 .footline { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
 .footline .conn { border: 0; background: none; box-shadow: none; color: #9aa0a6; font-size: 12px; padding: 0; cursor: pointer; }
 .footline .conn:hover { text-decoration: underline; background: none; }
@@ -390,6 +395,18 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .circle.send { background: var(--brand); border-color: var(--brand); color: #fff; }
 .circle.send:hover:not(:disabled) { filter: brightness(1.06); background: var(--brand); }
 .circle.send:disabled { background: #cdd3da; border-color: #cdd3da; }
+/* A toggle button (stage 145): off is the white circle above; on is the lens, the same material
+   as the segmented control's selection, with its top highlight and dark underside. Keyed on
+   aria-pressed, so a toggle is styled by saying what it is. Green for something shown (the map,
+   the left panel); purple for a mode that changes what the agent does (create mode). */
+.circle[aria-pressed="true"] { background: var(--lens-green); border-color: transparent; color: #fff;
+  box-shadow: var(--lens-shadow); }
+.circle[aria-pressed="true"]:hover:not(:disabled) { background: var(--lens-green); filter: brightness(1.06); }
+.circle.create[aria-pressed="true"], .circle.create[aria-pressed="true"]:hover:not(:disabled) { background: var(--lens-purple); }
+.circle:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+@media (forced-colors: active) {
+  .circle[aria-pressed="true"] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+}
 .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-size: 12px; color: #9aa0a6; }
 
 .maplibregl-ctrl-attrib { font-size: 10px; }
@@ -452,61 +469,73 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .hdanger { color: #b42318; border-color: #f1b5ae; }
 .herr { flex-basis: 100%; margin: 0 8px 8px; font-size: 12px; color: #b42318; }
 
-/* ---- workspace tabs -------------------------------------------------------------------
-   A temporary demo surface beside the ordinary chat. Understated on purpose: this is a
-   switch between two setups of one page, not a second application. */
-.tabs { display: flex; gap: 2px; margin-left: 18px; background: var(--soft); padding: 3px; border-radius: 999px; position: relative; }
-.tab { font-size: 13px; font-weight: 600; padding: 5px 14px; border: 0; border-radius: 999px;
-       background: transparent; color: #5b6167; cursor: pointer; white-space: nowrap;
+/* ---- the segmented control (components/SegmentedControl.tsx, stage 145) --------------------
+   One of several views. The top bar's switcher made into the one control every such choice
+   uses, so a selected state looks the same wherever it appears. The outer element is the track
+   (its grey, its round ends); the inner one scrolls sideways when the segments do not fit, and
+   the lens travels inside it, so the lens scrolls with the segment it marks. */
+.seg { display: flex; width: fit-content; max-width: 100%; min-width: 0; background: var(--soft);
+       border-radius: 999px; }
+.seg-track { display: flex; gap: 2px; padding: 3px; position: relative; min-width: 0; }
+/* A scroll container only once the segments overflow it (the component measures): one that fits
+   is drawn exactly as the top bar's switcher always was, segment shadows and all, where a
+   scroll container would clip them. */
+.seg.scrolls { overflow: hidden; }
+.seg.scrolls .seg-track { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.seg-track::-webkit-scrollbar { display: none; }
+/* The clipped edge fades into the track, so a cut-off row reads as more to the side. */
+.seg.fade-r .seg-track { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+                         mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.seg.fade-l .seg-track { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px);
+                         mask-image: linear-gradient(to right, transparent, #000 28px); }
+.seg.fade-l.fade-r .seg-track {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+/* In the top bar, after the mark. */
+.seg.topnav-seg { margin-left: 18px; flex: 0 1 auto; }
+/* Inside a section (Installed/Market, the kind of rule, where a skill comes from): left aligned. */
+.seg.sub { margin: 8px 0 10px; }
+.seg-item { font-size: 13px; font-weight: 600; padding: 5px 14px; border: 0; border-radius: 999px;
+       background: transparent; color: #5b6167; cursor: pointer; white-space: nowrap; flex: none;
+       position: relative; z-index: 1;
        /* Matches the lens's own transition below, so the label's colour arrives WITH the lens
           instead of snapping the instant React flips the .on class — a plain class swap beat
           the travelling lens by the full 460ms. */
        transition: color 460ms cubic-bezier(.22, 1.18, .36, 1); }
-.tab:hover:not(.on) { color: var(--ink); }
+.seg-item:hover:not(.on) { color: var(--ink); }
 /* The generic `button:hover:not(:disabled) { background: var(--soft) }` above is specificity
-   (0,2,1) and outranks `.tab.on`'s (0,2,0) `background: none`, so hovering the SELECTED tab
-   painted solid grey OVER the lens. Invisible while the lens is white on a grey track, which is
-   why it shipped; worst right after a click, with the cursor still sitting there while the lens
-   travels. Unselected tabs lose nothing — that hover fill is the same grey as the track, and
-   the affordance is the label darkening on the line above. */
-.tab:hover:not(:disabled) { background: none; }
-/* The selected tab no longer paints its own background: the lens behind it is the selection,
+   (0,2,1) and outranks `.seg-item.on`'s (0,2,0) `background: none`, so hovering the SELECTED
+   segment painted solid grey OVER the lens. Worst right after a click, with the cursor still
+   sitting there while the lens travels. Unselected segments lose nothing — that hover fill is the
+   same grey as the track, and the affordance is the label darkening on the line above. */
+.seg-item:hover:not(:disabled) { background: none; }
+/* The selected segment does not paint its own background: the lens behind it is the selection,
    and two of them would double the highlight during the travel. */
-.tab.on { background: none; color: #fff; box-shadow: none; }
-.tab { position: relative; z-index: 1; }
+.seg-item.on { background: none; color: #fff; box-shadow: none; }
+.seg-item:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 
-/* Liquid glass. The lens is a real translucent material rather than a white pill: it blurs and
-   saturates the track behind it, carries a specular highlight along its top edge and a thin
-   dark underside, and deforms as it travels. Two elements, because the travel and the stretch
-   have to run on different timings — the parent translates and resizes with a transition, the
+/* The lens. A real material rather than a flat chip: a specular highlight along its top edge, a
+   thin dark underside, and it deforms as it travels. Two elements, because the travel and the
+   stretch run on different timings — the parent translates and resizes with a transition, the
    child squashes with a keyframe that peaks mid-flight. Composed into one transform they would
    fight, and the keyframe would win and teleport the lens. */
-.tabglass {
+.seg-glass {
   position: absolute; top: 3px; bottom: 3px; left: 0;
   pointer-events: none;
-  /* width and transform come from the component, which measures the active tab. */
+  /* width and transform come from the component, which measures the chosen segment. */
   transition: transform 460ms cubic-bezier(.22, 1.18, .36, 1),
               width 460ms cubic-bezier(.22, 1.18, .36, 1);
 }
-.tabglass-lens {
+.seg-lens {
   position: absolute; inset: 0; border-radius: 999px;
-  /* Brand green, matching every other active-state control (send, the spatial toggle) rather
-     than being the one selected state that reads as a different material. No backdrop-filter:
-     the fill is opaque, so nothing shows through it — blurring a backdrop nobody can see costs
-     a compositing layer for no picture. The specular top and dark underside stay, dialled back
-     for a dark ground: they are what keeps it reading as a lens rather than a flat chip. */
   /* A shade below --brand (#1aa37a), and deliberately: the label is 13px text, which WCAG AA
      holds to 4.5:1, and white on --brand is 3.20:1. Both ends of the gradient have to clear it
      because the text spans the pill — #158664 is 4.54:1 and #127658 is 5.59:1. The send button
-     keeps the exact brand green and is fine there: an icon is a graphic, held to 3:1. Revert
-     these two stops to #1db386/var(--brand) to match the swatch exactly and lose the contrast. */
-  background: linear-gradient(180deg, #158664, #127658);
-  box-shadow: 0 1px 2px rgba(16, 24, 40, .10),
-              0 0 0 .5px rgba(16, 24, 40, .06),
-              inset 0 1px 0 rgba(255, 255, 255, .35),
-              inset 0 -1px 0 rgba(16, 24, 40, .12);
+     keeps the exact brand green and is fine there: an icon is a graphic, held to 3:1. */
+  background: var(--lens-green);
+  box-shadow: var(--lens-shadow);
 }
-.tabglass.travelling .tabglass-lens { animation: tab-lens 460ms cubic-bezier(.4, 0, .2, 1); }
+.seg-glass.travelling .seg-lens { animation: tab-lens 460ms cubic-bezier(.4, 0, .2, 1); }
 @keyframes tab-lens {
   0%, 100% { transform: scaleX(1); }
   45% { transform: scaleX(1.07); }
@@ -514,10 +543,15 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 /* Reduced motion keeps the material and drops the movement: the lens still marks the selection,
    it simply arrives instead of travelling. */
 @media (prefers-reduced-motion: reduce) {
-  .tabglass { transition: none; }
-  .tabglass.travelling .tabglass-lens { animation: none; }
+  .seg-glass { transition: none; }
+  .seg-glass.travelling .seg-lens { animation: none; }
+  .seg-item { transition: none; }
 }
-.tab:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+/* A background-only selection disappears under forced colours; the system's own highlight
+   marks the chosen segment there instead. */
+@media (forced-colors: active) {
+  .seg-item.on { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+}
 
 /* ---- the satellite-embedding operations, above the composer ---------------------------- */
 .rspanel { padding: 0 18px 10px; }
@@ -616,10 +650,6 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .demopanel { padding: 14px 16px 18px; }
 /* The Plugins tab (components/PluginPanel.tsx): the server's list, read-only, and the market. */
 .pluginpanel .pluginhead { position: sticky; top: 0; z-index: 1; background: var(--bg); margin: -14px -16px 0; padding: 14px 16px 2px; }
-.pluginpanel .subtabs { display: flex; gap: 6px; margin: 8px 0 10px; }
-.pluginpanel .subtab { font-size: 13px; padding: 4px 12px; box-shadow: none; }
-.pluginpanel .subtab.on { background: var(--brand); border-color: var(--brand); color: #fff; }
-.pluginpanel .subtab:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .pluginpanel .plugintally { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
 .pluginpanel .pluginempty { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: #5b6168; }
 .pluginpanel .pluginempty p { margin: 0 0 6px; }
@@ -804,11 +834,30 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 /* Create mode (stage 122). */
 .createbanner { margin: 0 0 6px; padding: 7px 10px; border: 1px solid #6b5bd2; border-radius: 10px;
   background: #f4f2ff; color: #3a2f8f; font-size: 12.5px; line-height: 1.45; }
-.circle.create.on { background: #6b5bd2; border-color: #6b5bd2; color: #fff; }
+/* Create mode's on state is the shared toggle's, in purple (.circle.create[aria-pressed]). */
 
-/* The per-user switch on a built-in tool's row (stage 125). */
+/* The per-user switch on a built-in tool's row (stage 125), and the subagent checkbox of the
+   skill form, which shares the label's layout. */
 .tool-switch { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; cursor: pointer; }
 .tool-switch input { accent-color: var(--accent, #1b7f5a); }
+/* A setting that stays is a switch (stage 145): a 44 x 24 track, a 20 px white knob that travels
+   20 px on the lens's curve. Drawn on the real checkbox (it already says role="switch"), so its
+   keyboard, its label and its checked state are the browser's. The knob is a background
+   gradient, not a pseudo-element, which a form control does not reliably get. */
+.tool-switch input[role="switch"] {
+  -webkit-appearance: none; appearance: none; margin: 0; flex: none; cursor: pointer;
+  width: 44px; height: 24px; border-radius: 999px; border: 0;
+  background-color: #c3c9cf;
+  background-image: radial-gradient(circle closest-side, #fff 0 calc(100% - .5px), transparent 100%);
+  background-size: 20px 20px; background-repeat: no-repeat; background-position: 2px 50%;
+  box-shadow: inset 0 1px 2px rgba(16, 24, 40, .12);
+  transition: background-position 320ms cubic-bezier(.22, 1.18, .36, 1), background-color 320ms ease;
+}
+.tool-switch input[role="switch"]:checked { background-color: #158664; background-position: 22px 50%; }
+.tool-switch input[role="switch"]:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .tool-switch input[role="switch"] { transition: none; } }
+/* Forced colours drop backgrounds, and a track with no knob says nothing: the system checkbox. */
+@media (forced-colors: active) { .tool-switch input[role="switch"] { -webkit-appearance: auto; appearance: auto; width: auto; height: auto; } }
 
 /* A plugin's view (src/plugins/views/): the pane beside the chat when it shows a view instead of
    the map. The same place in the layout as .mapwrap, so the seam and the chat's width behave the

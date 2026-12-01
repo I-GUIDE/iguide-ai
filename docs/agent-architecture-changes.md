@@ -139,6 +139,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 140 | [A plugin's text before each step of the single loop](#stage-140) | 2026-12-01 | `step_context(ctx)`: the plan's mount point 1, first half. The text is appended as a marked message, stored and logged, and added only when it changes, so the cached prefix holds. Only the single loop asks. No built-in uses it yet: with none, the model is sent the same requests, held by a test |
 | 141 | [A tool's time limit, declared](#stage-141) | 2026-12-01 | `ToolFlags.timeout_s` and `retries`, and `AGENT_TOOL_TIMEOUTS` / `AGENT_TOOL_RETRIES` for the operator: the plan's mount point 3. A timed-out call frees the turn; its helper thread is capped at two per tool. Against a satellite-embedding service that never answers, one turn took 687 s without a limit and 134 s with 15 s. No built-in declares a limit |
 | 142 | [A failed model request, answered by a plugin](#stage-142) | 2026-12-01 | `on_request_error(error, ctx)` answers retry, compact or fail (the plan's mount point 2), capped at two per request, never for a time-out. The first plugin, `context_overflow`, compacts after a provider's "too long". Against gemma's real refusal the turn that failed now answers, correctly under the stable compaction and wrongly under the default sliding trim, which dropped the oldest message |
+| 145 | [One segmented control, one lens: the page's switches made one style](#stage-145) | 2026-12-01 | Step 1 of the layout redesign. `SegmentedControl` is the top bar's switcher made a shared component, used in the top bar and the three `.subtabs` places, and it scrolls sideways past what fits. The map and create toggles take the lens when on (`aria-pressed`), and a built-in tool's "on for me" is a drawn switch. No layout change: the 12 recorded turns draw the same 32 layers; the 3 with no map are identical pixel for pixel, and the others differ in the Map button's new on state |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16006,3 +16007,76 @@ other failures not; the plugin on `openai`'s real exception classes with Lumen's
 discovered as a recovery that binds nothing.
 The whole suites, in a clean worktree: 5423 passed in `rag_pipeline/tests/` (5397 before, plus
 these 26) and 170 in `tests/`.
+
+## Stage 145 — One segmented control, one lens: the page's switches made one style {#stage-145}
+
+**Why.** Step 1 of [the layout redesign](frontend-layout-redesign.md) (the maintainer's brief of
+2026-12-01). The page had two switch styles. The top bar's Chat/Tools/Workflows was a track with
+one travelling glass lens (`.tabglass`, 460 ms); Installed/Market, the kind of rule and where a
+skill comes from were loose pills (`.subtab`) with no lens and no motion, and the map and create
+toggles were flat fills of a third green and a purple. The brief's rule: one of several views is a
+segmented control, on or off is a toggle button, a setting that stays is a switch, and all three
+use the same lens. This step makes the controls one style and moves nothing; step 2 moves the
+control into a left panel.
+
+**Change.**
+- **`components/SegmentedControl.tsx`**, the top bar's switcher made a shared component: items, the
+  selected id, a change handler, the tablist's name. The measuring, the `travelling` state and the
+  `ResizeObserver` came with it, unchanged in what they draw. Used in four places: the top bar
+  (`TopNav.tsx`, now 71 lines from 129), Installed/Market (`PluginPanel.tsx`), the kind of rule
+  (`RulesSection.tsx`) and where a skill comes from (`SkillsSection.tsx`). The `.tabs`/`.tab`/
+  `.tabglass*` rules became `.seg*`; no `.subtab` rule is left.
+- **What the component adds** (the maintainer's decision that past three sections the control
+  scrolls, as the brief's builder reading spells it out): a segment keeps its label's width; when
+  they do not fit the track becomes a sideways scroll container with no scrollbar, the clipped edge
+  fades (a mask, so the grey track shows through), the chosen segment is scrolled into view when it
+  is chosen, at load and when the window narrows, and a vertical wheel and a mouse drag scroll it
+  (touch and a trackpad scroll it natively). A drag does not choose the segment it ends on. Arrow
+  keys, Home and End move and choose, and only the chosen segment is a tab stop, as in a `tablist`.
+- **The track is a scroll container only while it overflows** (`.seg.scrolls`, set from a
+  measurement). The first version always was one, and the replay showed it: the segments' faint
+  button shadow was clipped, 4,500 pixels around the top bar's control in every screenshot. A
+  control that fits is now the old switcher pixel for pixel.
+- **The lens is three tokens on `:root`**: `--lens-green` (the two stops the old lens had, 4.54:1
+  and 5.59:1 under white 13 px text), `--lens-purple`, `--lens-shadow` (its four shadows).
+- **Toggle buttons** (`.circle[aria-pressed="true"]`): the map toggle takes the green lens, create
+  mode the purple one (the maintainer kept purple for a mode). The map button now carries
+  `aria-pressed`, and both keep one accessible name ("Map", "Create mode") with the state in
+  `aria-pressed`, where it used to be in a name that changed ("Show map"/"Hide map").
+- **The switch** for a built-in tool's "on for me": the existing `<input type="checkbox"
+  role="switch">` drawn as a 44 x 24 px track with a 20 px knob that travels 20 px in 320 ms on the
+  lens's curve. The knob is a background gradient, because a form control does not reliably get a
+  pseudo-element. The "On for me"/"Off for me" text stays. A row with a switch no longer shows the
+  "on" and "off for you" chips (the brief: a switch in place of the checkbox and the chip); a row a
+  user cannot switch keeps its chip. The skill form's subagent checkbox shares the label class and
+  stays a checkbox: the switch style is keyed on `role="switch"`.
+- **Reduced motion and forced colours.** Reduced motion: the lens arrives without travelling or
+  squashing (as before), and the switch's knob jumps. Forced colours: the selected segment and an
+  on toggle use the system highlight, and the switch falls back to the system checkbox, because a
+  background-only state disappears there.
+
+**Checked.**
+- **Recorded turns** (`python -m gis_harness.screenshots`, the 12 turns of stage 134, replayed
+  through the page before and after this step): the same layers in all 12 (32 of 32). Below the
+  replay strip, the 3 turns that open no map are identical pixel for pixel; 7 differ only in the
+  composer's Map button (1,563 pixels: its on state is now the lens); the other 2 differ there and
+  in one row of basemap tiles (31,531 pixels in all), or in a capture glitch of the old run, whose
+  screenshot repeated the top of the page across its foot, as one did in stage 136.
+- **In a browser** (Chromium, the dev page on a local agent in local mode, `s1check.js` in the
+  session's scratchpad), no page errors: the top bar announces Chat/Tools/Workflows as tabs with
+  the selected one the only tab stop; ArrowRight, End and a wrap past the end move and choose, and
+  the next Tab leaves the control; the lens is mid-flight 30 ms after a click and under the chosen
+  segment after it; with reduced motion the transition is `0s`, the squash `none`, and the lens is
+  in place at once. The kind-of-rule control is 286 px of segments in a 265 px form, so it scrolls:
+  the right edge fades, a vertical wheel moves it 21 px, a mouse drag moves it and chooses nothing,
+  and choosing the clipped "Check the answer" scrolls it into view and shows its form. A switch
+  sends its PUT, reads "Off for me" at 44 x 24 px, and Space turns it back on. The map and create
+  toggles read `aria-pressed="true"` with the green and the purple gradient.
+- **The page's checks:** `tsc` and the build, and all 24 `npm run check:*` scripts pass.
+  `check:shell`: the shell is 39 files (38 before; the new component is the shell's, which the
+  tools plugin also imports), 1.19 MB unminified of 5.47 MB.
+- No Python changed.
+
+**Not changed.** The layout: the top bar, the History overlay and the tab columns are where they
+were. The control in the narrow rule form scrolls rather than fitting; at 320 px a three-section
+control fits (step 2), and shortening a label was not this step's to decide.

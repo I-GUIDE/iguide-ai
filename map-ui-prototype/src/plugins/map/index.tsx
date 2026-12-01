@@ -21,8 +21,9 @@ function MapButton() {
   const shell = useShell();
   const on = shell.mainOpen && shell.mainKey === 'map';
   return (
-    <button type="button" className={`circle map ${on ? 'on' : ''}`}
-            onClick={() => shell.toggleMain('map')} aria-label={on ? 'Hide map' : 'Show map'}
+    // A toggle button (stage 145): aria-pressed carries the state, so its name stays the same.
+    <button type="button" className={`circle map ${on ? 'on' : ''}`} aria-pressed={on}
+            onClick={() => shell.toggleMain('map')} aria-label="Map"
             title={on ? 'Hide the map'
                       : 'Show the map, then right-click or right-drag on it to draw a region'}>
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"

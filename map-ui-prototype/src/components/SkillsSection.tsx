@@ -4,6 +4,7 @@ import type { AgentConfig } from '../agentClient';
 import { host } from '../shell/host';
 import { useShell } from '../shell/ShellContext';
 import type { Shell } from '../shell/plugin';
+import { SegmentedControl } from './SegmentedControl';
 import {
   type GithubPreview, type SkillIssue, type SkillListing, type SkillView, SkillRefused, checkGithub,
   createSkill, deleteSkill, getSkill, importGithub, installSkill, listSkills, openSharedSkill,
@@ -350,14 +351,8 @@ function AddSkill({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string) 
         use). Upload the folder as a zip, paste just its <code>SKILL.md</code>, or fetch it from a
         public GitHub repository.
       </p>
-      <div className="subtabs skill-from" role="tablist" aria-label="Where the skill comes from">
-        {(['file', 'github'] as const).map((id) => (
-          <button key={id} type="button" role="tab" aria-selected={from === id}
-                  className={`subtab${from === id ? ' on' : ''}`} onClick={() => setFrom(id)}>
-            {id === 'file' ? 'Zip or SKILL.md' : 'From GitHub'}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl className="sub skill-from" label="Where the skill comes from" value={from} onChange={setFrom}
+        items={[{ id: 'file', label: 'Zip or SKILL.md' }, { id: 'github', label: 'From GitHub' }]} />
       {from === 'github' ? (
         <>
           <FromGithub cfg={cfg} onAdded={(m) => { close(); onAdded(m); }} />

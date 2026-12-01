@@ -8,6 +8,7 @@ import { type ToolSwitches, fetchToolSwitches, setToolSwitch } from '../toolSwit
 import { DeclaredPanel } from './DeclaredPanel';
 import { ComputeEnvSection } from './ComputeEnvSection';
 import { RulesSection } from './RulesSection';
+import { SegmentedControl } from './SegmentedControl';
 import { SkillsSection } from './SkillsSection';
 
 // A widget is offered only when the frontend plugin that draws it is on this page.
@@ -95,8 +96,10 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
           <li key={row.id} className={`plugin-row is-${offForMe && row.state === 'on' ? 'off' : row.state}`}>
             <div className="plugin-head">
               <code className="plugin-id">{row.id}</code>
-              <span className={`plugin-state is-${row.state}`}>{row.state}</span>
-              {offForMe && row.state === 'on' && <span className="plugin-state is-off">off for you</span>}
+              {/* A row with a switch says its state with the switch (stage 145); the chips are for
+                  the rows a user cannot switch. */}
+              {!canSwitch && <span className={`plugin-state is-${row.state}`}>{row.state}</span>}
+              {!canSwitch && offForMe && row.state === 'on' && <span className="plugin-state is-off">off for you</span>}
               {row.kind !== 'tools' && <span className="plugin-kind">{row.kind}</span>}
               {row.tools.length > 0 && (
                 <span className="plugin-count" title={row.tools.join(', ')}>
@@ -155,14 +158,8 @@ export function PluginPanel(p: Props) {
           <button type="button" className="demoback fold" onClick={p.onHide}
                   title="Hide the tools panel" aria-label="Hide the tools panel">Hide</button>
         </div>
-        <div className="subtabs" role="tablist" aria-label="Tools">
-          {(['installed', 'market'] as SubTab[]).map((id) => (
-            <button key={id} type="button" role="tab" aria-selected={sub === id}
-                    className={`subtab${sub === id ? ' on' : ''}`} onClick={() => setSub(id)}>
-              {id === 'installed' ? 'Installed' : 'Market'}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl className="sub" label="Tools" value={sub} onChange={setSub}
+          items={[{ id: 'installed', label: 'Installed' }, { id: 'market', label: 'Market' }]} />
       </div>
       {standIn && (
         <p className="plugin-when skill-note standin-note" role="status">
