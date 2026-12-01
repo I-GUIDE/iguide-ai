@@ -16816,6 +16816,33 @@ question fail; a url from a tool result is not invented and not a source either;
 match by url, landing link, DOI and the platform's page; a saved run is scored again; the compare
 table.
 
+**Correction (2026-12-01), from the first run on the prototype server.** The scorer was wrong,
+and its BAD verdicts were not the models'. The server session looked up every cited id: all 67
+platform links across the twenty answers (ten questions, both loops, Lumen deepseek-v4-flash) name
+an element that exists. The kit called them invented because it read the sources from `elements`
+and `opengeodata_results`. **`elements` is empty on every agent turn**: it is the legacy
+pipeline's field, and `agent_chat_service` never fills it (the API's own description says so). An
+agent turn's knowledge elements are the evidence in `agent_result.orchestration_result.evidence`,
+each already carrying the link the answer cites it at (`graph_runtime._with_citation_urls`, the
+production rule `platform.i-guide.io/<type>s/<id>`). The tool results could not stand in for it,
+because the stream keeps the first 1,203 characters of each. `sources_of` now reads that evidence
+too. The per-turn "elements" the server reported (peers 0,0,0,0,0,7,0,0,0,3; single
+8,0,0,0,0,0,36,0,0,3) were the OpenGeoData records alone.
+
+K10 was mislabelled: penguin tracking data is in the corpus, and the single loop found it. The
+uncoverable question is now one no geospatial platform holds (notebooks that transcribe piano
+recordings into sheet music).
+
+What the run measured regardless of the scorer: the single loop took 53 model calls and 479 s for
+the ten questions, the peers 99 and 894 s. Two failures of the single loop are real and are not the
+scorer's: on K01 its working note shipped as the answer, and on K04 it cited bold titles with no
+links. Both are turns where the loop called a tool that is not a retrieval, so its last message
+was passed through instead of going to the standard writer (stage 159).
+
+**Tests** (`test_kb_turns.py`, now 10): the evidence is a source, a document wrapped as
+`{"document": …}` included, with `elements` empty; a platform link to an id in the evidence is
+grounded and one to an id outside it is invented.
+
 ## Stage 157 — An upload's map id is the map plugin's; `api/` names no map {#stage-157}
 
 **Why.** [plugin-system-plan.md, step 4](plugin-system-plan.md#steps), done when "no file under

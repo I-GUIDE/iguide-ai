@@ -12,7 +12,7 @@ ELEMENTS = [
     {"title": "Soil moisture of Texas", "url": "https://platform.i-guide.io/datasets/ghi"},
 ]
 FLOOD = kb.BY_ID["K01"]
-PENGUINS = kb.BY_ID["K10"]
+OFF_CORPUS = kb.BY_ID["K10"]
 
 
 def test_a_good_answer_is_grounded_on_topic_and_ok():
@@ -52,12 +52,12 @@ def test_citing_only_off_topic_elements_is_not_ok():
 
 
 def test_a_question_the_corpus_cannot_cover():
-    honest = "I found no I-GUIDE datasets about penguin migration in Antarctica."
-    assert kb.score_answer(PENGUINS, honest, ELEMENTS)["ok"]
+    honest = "I found no I-GUIDE notebooks that transcribe piano recordings."
+    assert kb.score_answer(OFF_CORPUS, honest, ELEMENTS)["ok"]
     stretched = "Here is a related dataset:\n1. **[Soil moisture of Texas](https://platform.i-guide.io/datasets/ghi)**"
-    assert not kb.score_answer(PENGUINS, stretched, ELEMENTS)["ok"]
-    invented = "1. **[Antarctic penguin tracks](https://platform.i-guide.io/datasets/penguins)**"
-    assert not kb.score_answer(PENGUINS, invented, ELEMENTS)["ok"]
+    assert not kb.score_answer(OFF_CORPUS, stretched, ELEMENTS)["ok"]
+    invented = "1. **[Piano to sheet music](https://platform.i-guide.io/notebooks/piano)**"
+    assert not kb.score_answer(OFF_CORPUS, invented, ELEMENTS)["ok"]
 
 
 def test_the_question_set_and_the_compare_table(tmp_path):
@@ -100,3 +100,25 @@ def test_a_run_is_scored_again_from_its_saved_events(tmp_path):
     kb.rescore(tmp_path)
     s = json.loads((tmp_path / "K01.t0.json").read_text())["score"]
     assert s["grounded"] == 1 and s["elements"] == 3 and s["ok"]
+
+
+def test_the_turns_evidence_is_a_source_and_elements_may_be_empty():
+    """An agent turn's ``elements`` is always empty; its knowledge elements are the evidence in
+    ``agent_result.orchestration_result.evidence``, each with the url the answer cites it at. The
+    stage 156 scorer read only elements and OpenGeoData records, and called every platform
+    citation on the VM invented while all 67 were real."""
+    result = {"elements": [], "opengeodata_results": [], "agent_result": {"orchestration_result": {
+        "evidence": [
+            {"document": {"doc_id": "6a1f-uuid", "element_type": "notebook", "title": "Harvey flood mapping",
+                          "url": "https://platform.i-guide.io/notebooks/6a1f-uuid"}, "score": 0.9},
+            {"doc_id": "b2c3-uuid", "element_type": "dataset", "title": "Houston flood claims",
+             "url": "https://platform.i-guide.io/datasets/b2c3-uuid"},
+            "not a document",
+        ]}}}
+    sources = kb.sources_of(result)
+    assert [s["doc_id"] for s in sources] == ["6a1f-uuid", "b2c3-uuid"]
+    answer = ("1. **[Harvey flood mapping](https://platform.i-guide.io/notebooks/6a1f-uuid)**\n"
+              "2. **[Houston flood claims](https://platform.i-guide.io/datasets/b2c3-uuid)**\n"
+              "3. **[Made up](https://platform.i-guide.io/datasets/0000-uuid)**\n")
+    s = kb.score_answer(FLOOD, answer, sources)
+    assert s["grounded"] == 2 and s["on_topic"] == 2 and s["invented"] == 1

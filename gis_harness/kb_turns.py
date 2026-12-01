@@ -14,7 +14,10 @@ mechanically is the contract the answer writer is given (``supervisor/prompts.py
   knowledge elements) and its ``opengeodata_results`` (outside records the platform draws as cards
   of their own), both in the ``result`` event; a link to the platform's own page for an
   OpenGeoData record (``platform.i-guide.io/opengeodatas/<record url>``) counts as its record;
-- a link to a url that is in none of the turn's elements or tool results was **invented**;
+  The evidence the turn's answer was written from (``agent_result.orchestration_result.evidence``)
+  is a source too, and it is where an agent turn's knowledge elements are: ``elements`` is the
+  legacy pipeline's field and is empty on every agent turn;
+- a link to a url that is in none of the turn's sources or tool results was **invented**;
 - an answer that opens by saying nothing was found and then cites elements **contradicts itself**
   (the failure the prompt names);
 - a question the corpus cannot cover (``expect_none``) is answered without citing anything as if
@@ -73,8 +76,10 @@ QUESTIONS: List[KbQuestion] = [
                ("autocorrelation", "moran", "lisa", "hot spot", "hotspot")),
     KbQuestion("K09", "Find code or notebooks for hydrologic modeling of watersheds.",
                ("hydro", "watershed", "basin", "streamflow")),
-    KbQuestion("K10", "Find I-GUIDE datasets about penguin migration routes in Antarctica.",
-               ("penguin", "antarctic"), expect_none=True),
+    # Penguin tracking data turned out to be in the corpus (VM, 2026-12-01), so the question the
+    # corpus cannot cover is one no geospatial platform holds.
+    KbQuestion("K10", "Find I-GUIDE notebooks that transcribe piano recordings into sheet music.",
+               ("piano", "music", "sheet music", "transcri"), expect_none=True),
 ]
 BY_ID = {q.id: q for q in QUESTIONS}
 
@@ -196,8 +201,22 @@ def _turn(base_url: str, q: KbQuestion, loop: str, provider: Optional[str], mode
 
 
 def sources_of(result: Dict[str, Any]) -> List[Any]:
-    """A result event's sources: its elements, then its OpenGeoData records."""
-    return list(result.get("elements") or []) + list(result.get("opengeodata_results") or [])
+    """A result event's sources: its elements, its OpenGeoData records, and the turn's evidence.
+
+    ``elements`` is the legacy pipeline's field and is always empty on an agent turn
+    (``agent_chat_service`` never fills it). What the turn cited from is the evidence in
+    ``agent_result.orchestration_result.evidence``, each document already carrying the link the
+    answer writer cites it at (``graph_runtime._with_citation_urls``, the production rule for
+    ``platform.i-guide.io/<type>s/<id>``). Reading only the first two fields, the stage 156 scorer
+    called every platform citation invented while all 67 of them were real (VM, 2026-12-01)."""
+    out = list(result.get("elements") or []) + list(result.get("opengeodata_results") or [])
+    agent = result.get("agent_result")
+    orch = agent.get("orchestration_result") if isinstance(agent, dict) else None
+    for doc in (orch.get("evidence") if isinstance(orch, dict) else None) or []:
+        src = doc.get("document") if isinstance(doc, dict) and isinstance(doc.get("document"), dict) else doc
+        if isinstance(src, dict):
+            out.append(src)
+    return out
 
 
 def rescore(run_dir: Path) -> None:
