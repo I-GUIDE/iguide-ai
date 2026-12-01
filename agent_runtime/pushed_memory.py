@@ -31,6 +31,9 @@ class PushedTurn:
     memory_id: Optional[str]
     history: List[Dict[str, Any]] = field(default_factory=list)
     load_error: Optional[str] = None
+    # The conversation id whose ownership the gateway asserted for this turn (G3d). The agent's
+    # own assertion of exactly this id is then not repeated: `memory_module.assert_owner`.
+    checked: Optional[str] = None
     trace: Optional[Dict[str, Any]] = None
     memory: Optional[Dict[str, Any]] = None
 
@@ -69,9 +72,17 @@ def from_envelope(value: Any) -> Optional[PushedTurn]:
         raise ValueError("gatewayMemory.history must be a list")
     memory_id = value.get("memoryId")
     error = value.get("loadError")
+    checked = value.get("checked")
     return PushedTurn(memory_id=str(memory_id) if memory_id else None,
                       history=[h for h in history if isinstance(h, dict)],
-                      load_error=str(error) if error else None)
+                      load_error=str(error) if error else None,
+                      checked=str(checked) if checked else None)
 
 
-__all__ = ["PushedTurn", "current", "push", "reset", "from_envelope"]
+def owner_checked(memory_id: Any) -> bool:
+    """Whether the gateway asserted this conversation's ownership for the turn now running."""
+    turn = _PUSHED.get()
+    return bool(turn is not None and turn.checked and str(memory_id) == turn.checked)
+
+
+__all__ = ["PushedTurn", "current", "push", "reset", "from_envelope", "owner_checked"]

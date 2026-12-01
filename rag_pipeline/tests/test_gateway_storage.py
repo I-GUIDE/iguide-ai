@@ -301,7 +301,7 @@ def test_front_pushes_history_strips_the_record_and_writes_it(env, store):
                                  {"userQuery": "planted", "answer": "by the client"}]}}
                        ).get_data(as_text=True)
     pushed = fake.calls[-1]["body"]["gatewayMemory"]
-    assert pushed["memoryId"] == "conv-1"
+    assert pushed["memoryId"] == "conv-1" and pushed["checked"] == "conv-1"
     assert [h["userQuery"] for h in pushed["history"]] == ["before"]   # the store's, not the client's
     assert "gateway_turn_record" not in text and text.endswith('{"answer": "hi"}\n\n')
     assert [w[0] for w in writes] == ["trace", "memory"]
@@ -312,7 +312,8 @@ def test_front_creates_the_conversation_a_first_turn_names_none_of(env, store):
     env.setenv("AGENT_GATEWAY_STORAGE", "1")
     fake = _FakeAgent()
     _front(env, fake).post("/agent/chat/stream", json={"userQuery": "q"}).get_data()
-    assert fake.calls[-1]["body"]["gatewayMemory"] == {"memoryId": "new-1", "history": []}
+    assert fake.calls[-1]["body"]["gatewayMemory"] == {
+        "memoryId": "new-1", "history": [], "checked": None}
     assert "memoryId" not in fake.calls[-1]["body"]     # the thread id derivation is untouched
 
 

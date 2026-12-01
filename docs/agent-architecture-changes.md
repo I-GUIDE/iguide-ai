@@ -129,6 +129,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | G2.1 | [Each user's compute environment, applied to their runs](#stage-g2-1) | 2026-12-01 | Behind `AGENT_CODE_EXEC_EGRESS_PROFILES` (off by default). Each run carries its user's level and added hosts (stage 124's record) in a profile the proxy reads and the run cannot reach; Squid asks a helper for each run's allowlist, on the CONNECT host and again on the TLS SNI. A user at `off` gets no network, the deployment's blocklist wins, and every address must still be public |
 | G3b | [Storage answered at the gateway, and history pushed into the turn](#stage-g3b) | 2026-12-01 | Behind `AGENT_GATEWAY_STORAGE` on the front (off by default). The front answers conversations, traces, files, examples and the admin usage routes with the agent's own view functions, loads each turn's history after the agent's ownership check and sends it with the turn, and writes the turn's record that the agent hands back as the stream's last event. With history pushed, the agent makes no read or write of the conversation store for the turn |
 | G3c | [The gateway's final judges over an answer](#stage-g3c) | 2026-12-01 | Behind `AGENT_GATEWAY_CHECKS` on the front (off by default). The relayed answer is judged against records the gateway holds itself: its chat-only decision, the `map_layer` events it relayed, and the code runs its service started. A claim with no record behind it gets a correction in the agent's one banner, and the stored answer gets the same one. No retry, no edit to `supervisor/graph.py`. The embedding-model judge is not built: the gateway has no record of which model ran |
+| G3d | [The agent's secrets out](#stage-g3d) | 2026-12-01 | The agent can run with no platform signing secret, no OpenSearch credential and no model key. The front signs callers in on every forwarded route (`AGENT_GATEWAY_SIGNIN`) and the agent believes it; a new read-only search proxy (`gateway/search_proxy`) holds the search cluster's credentials and serves only knowledge-base reads; the model keys were already in the model proxy (G1). `AGENT_GATEWAY_NO_SECRETS=1` makes the agent refuse to start while it still holds one. All off by default |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -14630,4 +14631,97 @@ are shown on the map, zoom in to see them."
 
 **Not done.** The substitute-figure check (`stand_in_answer`) and the declarative answer rules stay
 in the agent, as agreed. The non-streamed `/agent/chat` is not judged.
+
+
+## Stage G3d — The agent's secrets out {#stage-g3d}
+
+The fourth slice of G3. Everything here is off by default: with `AGENT_GATEWAY_SIGNIN` and
+`AGENT_GATEWAY_NO_SECRETS` unset and `OPENSEARCH_NODE` unchanged, the agent verifies tokens and
+reaches OpenSearch itself, as before.
+
+**Why.** The agent's process runs model-written tool calls and, from Phase 2, users' plugins. It
+also held three secrets that are worth far more than the agent: the platform's signing secret,
+which mints a valid token for any user on the platform; the OpenSearch credentials, which read
+every user's conversations; and the model keys. G1 moved the keys. This stage moves the other two
+and adds a check that they are gone.
+
+**Change.**
+- **Sign-in on every forwarded route** (`AGENT_GATEWAY_SIGNIN=1` on the front). In G3a the front
+  signed callers in only for `/agent/chat/stream`. Now it runs the agent's own `_require_user` for
+  every route it forwards, and sends the result in `X-Iguide-Principal` with the gateway's token: a
+  user, nobody, or the refusal. The agent believes it on any route (a `before_app_request` hook in
+  `api/internal_routes.py`), so it verifies no token.
+  - A refusal travels as `{"refused": {type, message}}`. `ForwardedCaller.user` raises that same
+    `IdentityError` where the route asks who its caller is, so each route answers it as it always
+    did (`test_a_refusal_is_answered_by_the_agents_route_as_its_own` compares status and body for
+    four kinds).
+  - A principal with a wrong or missing gateway token is a 404 on every route. The front strips
+    both headers from what a client sends.
+  - `/agent/whoami` reads the token itself, so the front answers it with the agent's view
+    function, as it answers storage.
+- **The API-key gate stays in the agent on forwarded routes.** The G3a hook let any forwarded
+  request past that gate, which was right for the chat stream (the front had run it) and would
+  have been a bypass here. `ForwardedCaller.key_checked` now says which case it is. This is one
+  changed line in my own G3a hook in `api/server.py`, and the Phase 2 session was told.
+- **The search proxy** (`gateway/search_proxy/`, new, port 5058). The agent's OpenSearch clients
+  point at it (`OPENSEARCH_NODE`) with no username or password, and it adds the search cluster's
+  credentials. It serves what the agent's searches use and nothing else:
+  - `_search` on named indices (scroll included), one document, `HEAD` an index, its mapping;
+  - only indices in `AGENT_SEARCH_PROXY_INDICES` (default: the platform's knowledge-base index and
+    `iguide_agent_*`), named plainly: no wildcard, no `_all`, no index-less `_search` or `_msearch`;
+  - never the conversation store's indices, whatever the list says;
+  - a search BODY that names another index is refused too. A terms lookup reads a document from
+    any index the credential can read, which would have let a search for dams read a conversation
+    (`test_search_proxy_refuses_a_body_that_reads_another_index`).
+  A refusal is a 403 in OpenSearch's error shape with the reason, so the client's exception says
+  what was refused. It has no caller token: the agent's clients could only send one from a
+  credential in the agent's environment, which is what this removes. It has no published port.
+- **The agent's own ownership read is not repeated.** With history pushed (G3b), the stream view
+  still called `assert_owner`, a read of the conversation store. The front now sends the id it
+  asserted (`gatewayMemory.checked`), and `memory_module.assert_owner` returns for exactly that
+  id during that turn. Any other id is still checked.
+- **`AGENT_GATEWAY_NO_SECRETS=1`** on the agent: at boot it refuses to start while it holds any of
+  `JWT_ACCESS_TOKEN_SECRET`, an `OPENSEARCH_PASSWORD*`, or a model key (`SECRET_NAMES`), and names
+  which, never the value. It also refuses without `AGENT_GATEWAY_TOKEN`, because then nobody could
+  be identified.
+- **Compose.** A `search-proxy` service, and `docker-compose.gateway-secrets.yml`, which points
+  agent-api at it, sets the flag, and turns the front's sign-in and storage on. The secrets move
+  from `.env` to `gateway.env`, which only the gateway services read.
+
+**Measured** (2026-12-01, this container). Five processes in token mode: a stand-in search cluster
+that requires basic auth, the model proxy, the search proxy, the front (holding the signing secret)
+and the agent, started with `AGENT_GATEWAY_NO_SECRETS=1`. The model was Lumen deepseek-v4-flash as
+the process default.
+- The agent's environment (`/proc/<pid>/environ`) held none of the named secrets.
+- With a valid cookie, `GET /agent/rules` straight to the agent answered 500
+  `identity_not_configured`. The agent alone identifies nobody, and fails closed.
+- Through the front the same request answered 200 with the user's rules, and with no cookie 403
+  `not_signed_in`, the agent's own body.
+- A signed-in turn, "What does the knowledge base have about the National Inventory of Dams?",
+  answered from the document the stand-in cluster holds, with its citation. The cluster saw 3
+  searches, each carrying the credential the proxy added. The proxy refused nothing, so the agent
+  asked for nothing outside the knowledge base. All 9 model calls were recorded by the model proxy
+  with `attribution: gateway`. The conversation's reads and writes were all the front's.
+- An agent started with the flag and a model key in its environment exited at boot, naming the key.
+- 13 new tests (`test_gateway_secrets.py`). One drives the real `opensearchpy` client, built as
+  `rag_pipeline/search/keyword.py` builds it, through the proxy.
+
+**What the agent still holds, and why.**
+- `AGENT_GATEWAY_TOKEN`: shared with the gateway. It identifies the gateway to the agent, not a
+  user. Stage 2 of the plan (an agent per user) replaces it.
+- `AGENT_CHAT_API_KEY` and `AGENT_CHAT_ONLY_KEYS`: the key gate still runs in the agent on forwarded
+  routes. They go when the gate moves in G3e.
+- `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN`: Anthropic calls do not pass the model proxy yet
+  (G1).
+- The agent's own database password (`agent-db`) and the other services it calls directly (the
+  embedding service, Neo4j). Not in this stage's scope.
+
+**Not done.**
+- The non-streamed `/agent/chat` (being retired) reads and writes the conversation store itself.
+  In this arrangement it cannot, and it falls back to in-process memory with its usual warning.
+- The agent's network is not cut. It can still open a connection to the cluster; it has no
+  credential to use on it. Putting agent-api on an internal network is a deployment step that
+  needs the remaining direct services proxied first.
+- `skill_sources.py` still fetches GitHub from the agent. The proxy for it, agreed with the Phase 2
+  session, belongs with that network step.
 

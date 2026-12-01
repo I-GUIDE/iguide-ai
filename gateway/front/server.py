@@ -40,6 +40,12 @@ Answer checks (G3c, ``AGENT_GATEWAY_CHECKS=1``)
 Every other route (``/agent/*``, ``/query``, ``/query/batch``)
     Forwarded unchanged, credentials included, so the agent decides them exactly as today.
 
+Sign-in for every route (G3d, ``AGENT_GATEWAY_SIGNIN=1``)
+    The front signs the caller in on forwarded routes too, with the agent's own ``_require_user``,
+    and sends the result (a user, nobody, or the refusal) with the gateway's token. The agent
+    believes it and verifies no token, so it needs no signing secret. ``/agent/whoami`` reports on
+    the token itself, so the front answers it. The API-key gate stays where each route runs it.
+
 ``GET /health`` is the front's own.
 
 The agent's helpers are imported from where they live (``api.server``), so the front and the agent
@@ -71,6 +77,9 @@ STORAGE_ENV = "AGENT_GATEWAY_STORAGE"
 # The agent's routes the front answers when storage is on (G3b): every rule under these prefixes.
 STORAGE_PREFIXES = ("/agent/conversations", "/agent/files", "/agent/examples",
                     "/agent/admin/users")
+SIGNIN_ENV = "AGENT_GATEWAY_SIGNIN"
+# With sign-in on (G3d), identity routes the front answers itself, as it answers storage.
+SIGNIN_ROUTES = ("/agent/whoami",)
 MEMORY_KEY = "gatewayMemory"            # api/internal_routes.MEMORY_KEY
 RECORD_EVENT = "gateway_turn_record"    # api/internal_routes.RECORD_EVENT
 _RECORD_MARK = ("event: " + RECORD_EVENT + "\n").encode()
@@ -78,6 +87,8 @@ _RECORD_MARK = ("event: " + RECORD_EVENT + "\n").encode()
 # Hop-by-hop headers (RFC 9110 7.6.1) are the connection's, never forwarded.
 _HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
         "transfer-encoding", "upgrade", "host", "content-length"}
+
+_OWN_HEADERS = {"x-iguide-gateway-token", "x-iguide-principal"}
 
 app = Flask(__name__)
 
@@ -93,11 +104,17 @@ def _install_cors() -> None:
     # carries the agent's headers, and flask_cors leaves a response that has them alone.
     for prefix in STORAGE_PREFIXES:
         resources[prefix + r"(/.*)?$"] = {"origins": origins}
+    for route in SIGNIN_ROUTES:
+        resources[route] = {"origins": origins}
     CORS(app, resources=resources)
 
 
 def storage_enabled() -> bool:
     return (os.getenv(STORAGE_ENV) or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def signin_enabled() -> bool:
+    return (os.getenv(SIGNIN_ENV) or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _agent_url() -> str:
@@ -214,8 +231,10 @@ def load_history(data: Dict[str, Any], user: Any):
         except Exception as exc:  # noqa: BLE001
             logger.warning("Conversation %s could not be loaded: %s", memory_id, exc)
             return {"memoryId": normalized.get("memory_id"), "loadError": str(exc)}, {}, None
-        return {"memoryId": memory_id, "history": list((doc or {}).get("chat_history") or [])}, \
-            {}, None
+        # "checked": the id whose ownership the front just asserted, so the agent does not read
+        # the store to assert it again (G3d: it holds no credential for that store).
+        return {"memoryId": memory_id, "history": list((doc or {}).get("chat_history") or []),
+                "checked": normalized.get("memory_id") or normalized.get("thread_id")}, {}, None
     finally:
         identity.reset_user(token)
 
@@ -377,9 +396,9 @@ def chat_stream():
                     headers=out_headers)
 
 
-def _storage_view(view):
+def _storage_view(view, on=storage_enabled):
     def handler(**kwargs):
-        if not storage_enabled():
+        if not on():
             return forward(None)
         return view(**kwargs)
 
@@ -392,11 +411,15 @@ def _install_storage_routes() -> None:
     listed here, because a list beside the routes drifts from them."""
     agent_api = _agent()
     for rule in agent_api.app.url_map.iter_rules():
-        if not rule.rule.startswith(STORAGE_PREFIXES):
+        if rule.rule.startswith(STORAGE_PREFIXES):
+            kind, on = "storage:", storage_enabled
+        elif rule.rule in SIGNIN_ROUTES:
+            kind, on = "signin:", signin_enabled      # G3d: who the caller is, said by the front
+        else:
             continue
         methods = sorted((rule.methods or set()) - {"HEAD", "OPTIONS"})
-        app.add_url_rule(rule.rule, endpoint="storage:" + rule.endpoint,
-                         view_func=_storage_view(agent_api.app.view_functions[rule.endpoint]),
+        app.add_url_rule(rule.rule, endpoint=kind + rule.endpoint,
+                         view_func=_storage_view(agent_api.app.view_functions[rule.endpoint], on),
                          methods=methods)
 
 
@@ -410,7 +433,22 @@ def health():
 @app.route("/query/batch", methods=["POST", "OPTIONS"], defaults={"rest": None})
 def forward(rest: Optional[str]):
     """Any other public route, passed to the agent unchanged and streamed back."""
-    headers = {k: v for k, v in request.headers.items() if k.lower() not in _HOP}
+    # The gateway's own two headers are never a client's to send.
+    headers = {k: v for k, v in request.headers.items()
+               if k.lower() not in _HOP and k.lower() not in _OWN_HEADERS}
+    if signin_enabled():
+        # G3d: the front signs the caller in, with the agent's own function, and the agent
+        # believes the result instead of verifying a token. A refusal is forwarded too, and the
+        # agent's route answers it as its own.
+        from agent_runtime import identity
+        from api import internal_routes
+
+        try:
+            principal = principal_header(_agent()._require_user())
+        except identity.IdentityError as exc:
+            principal = internal_routes.refusal_header(exc)
+        headers["X-Iguide-Gateway-Token"] = (os.getenv("AGENT_GATEWAY_TOKEN") or "").strip()
+        headers["X-Iguide-Principal"] = principal
     # The agent reads the caller's address for the chat-only sources rule; keep the one nginx set,
     # or name the caller the front saw, never the front itself.
     headers["X-Real-IP"] = request.headers.get("X-Real-IP") or (request.remote_addr or "")
@@ -456,4 +494,4 @@ _install_cors()
 _install_storage_routes()
 
 __all__ = ["app", "decide_turn", "principal_header", "load_history", "write_record",
-           "storage_enabled", "STORAGE_ENV", "main"]
+           "storage_enabled", "STORAGE_ENV", "signin_enabled", "SIGNIN_ENV", "main"]

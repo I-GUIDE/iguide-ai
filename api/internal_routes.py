@@ -20,6 +20,14 @@ only the gateway holds besides the agent. A wrong or missing token is answered 4
 route that does not exist, so the route cannot be probed. The agent's port is published on
 loopback only, and in compose only the gateway is meant to call this route.
 
+**G3d, every forwarded route.** With the token, the gateway's principal is believed on any other
+route too (a ``before_app_request`` hook), so the agent verifies no token and holds no signing
+secret. A sign-in the gateway refused travels as ``{"refused": {...}}`` and is raised again where
+the route asks who its caller is, so the answer is the agent's own. The API-key gate still runs
+in the agent on these routes, on the forwarded key. ``AGENT_GATEWAY_NO_SECRETS=1`` makes the agent
+refuse to start while it still holds one of the secrets the gateway holds for it
+(``held_secrets``).
+
 **G3b, history pushed in.** When the gateway answers storage, the body also carries
 ``gatewayMemory``: ``{memoryId, history, loadError}``, the conversation the gateway loaded after its
 own ownership check. The service reads the history from there instead of the store
@@ -35,7 +43,6 @@ import json
 import logging
 import os
 from contextvars import ContextVar
-from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Iterator, Optional
 
 from flask import Blueprint, Response, abort, request
@@ -50,13 +57,32 @@ PRINCIPAL_HEADER = "X-Iguide-Principal"
 # G3b: the history the gateway loaded, in the turn's body, and the record it takes back.
 MEMORY_KEY = "gatewayMemory"
 RECORD_EVENT = "gateway_turn_record"
+_ENV_TOKEN = "iguide.gateway.forwarded_token"
 
 
-@dataclass(frozen=True)
 class ForwardedCaller:
-    """The caller as the gateway decided it. ``user`` is None for a service-key or anonymous
-    caller, which is what ``_require_user`` returns for those today."""
-    user: Any
+    """The caller as the gateway decided it.
+
+    ``user`` is None for a service-key or anonymous caller, which is what ``_require_user`` returns
+    for those today. When the gateway's sign-in REFUSED the caller (G3d: an expired token, a role
+    that is not permitted), reading ``user`` raises that same ``IdentityError``, so the agent's
+    route answers the refusal exactly as when it verified the token itself.
+
+    ``key_checked``: the gateway already ran the API-key gate for this request (the chat stream).
+    False on a route the gateway only forwards, where the agent runs its own gate on the forwarded
+    key as before."""
+
+    def __init__(self, user: Any = None, *, error: Optional[Exception] = None,
+                 key_checked: bool = True) -> None:
+        self._user = user
+        self._error = error
+        self.key_checked = key_checked
+
+    @property
+    def user(self) -> Any:
+        if self._error is not None:
+            raise self._error
+        return self._user
 
 
 _FORWARDED: ContextVar[Optional[ForwardedCaller]] = ContextVar("gateway_forwarded_caller",
@@ -65,6 +91,41 @@ _FORWARDED: ContextVar[Optional[ForwardedCaller]] = ContextVar("gateway_forwarde
 
 def enabled() -> bool:
     return bool((os.getenv(TOKEN_ENV) or "").strip())
+
+
+NO_SECRETS_ENV = "AGENT_GATEWAY_NO_SECRETS"
+# What the gateway holds so the agent need not (G3d): the platform's signing secret (the front
+# signs callers in), the search cluster's and the conversation store's credentials (the search
+# proxy and the front), and the model keys (the model proxy, G1).
+SECRET_NAMES = (
+    "JWT_ACCESS_TOKEN_SECRET",
+    "OPENSEARCH_PASSWORD", "OPENSEARCH_PASSWORD_DEV", "OPENSEARCH_PASSWORD_PROD",
+    "OPENAI_KEY", "OPENAI_API_KEY", "LUMEN_API_KEY", "ANVILGPT_KEY", "VLLM_API_KEY",
+)
+
+
+def held_secrets() -> list:
+    """The names in ``SECRET_NAMES`` this process holds a real value for. The model proxy's
+    placeholder key is not one."""
+    from agent_runtime import model_proxy
+
+    return [name for name in SECRET_NAMES
+            if (os.getenv(name) or "").strip() not in ("", model_proxy.PLACEHOLDER_KEY)]
+
+
+def assert_no_secrets() -> None:
+    """With ``AGENT_GATEWAY_NO_SECRETS=1``, refuse to start while a secret is still here. A
+    deployment that says the agent holds none should not run one that quietly does."""
+    if (os.getenv(NO_SECRETS_ENV) or "").strip().lower() not in {"1", "true", "yes", "on"}:
+        return
+    held = held_secrets()
+    if held:
+        raise RuntimeError(
+            f"{NO_SECRETS_ENV}=1 but this process still holds: {', '.join(held)}. Remove them "
+            "from the agent's environment (the gateway holds them), or unset the flag.")
+    if not enabled():
+        raise RuntimeError(f"{NO_SECRETS_ENV}=1 needs {TOKEN_ENV}: without the gateway's sign-in "
+                           "this agent could identify nobody.")
 
 
 def forwarded_caller() -> Optional[ForwardedCaller]:
@@ -76,6 +137,34 @@ def _token_ok() -> bool:
     want = (os.getenv(TOKEN_ENV) or "").strip()
     got = (request.headers.get(TOKEN_HEADER) or "").strip()
     return bool(want) and hmac.compare_digest(want.encode(), got.encode())
+
+
+_REFUSALS = ("TokenMissing", "TokenExpired", "TokenInvalid", "InsufficientRole",
+             "IdentityNotConfigured")
+
+
+def refusal_header(exc: Exception) -> str:
+    """The gateway's sign-in refusal, for ``X-Iguide-Principal`` (G3d)."""
+    out = {"type": type(exc).__name__, "message": str(exc)}
+    if hasattr(exc, "role") and hasattr(exc, "required"):
+        out.update(role=exc.role, required=exc.required)
+    return json.dumps({"refused": out})
+
+
+def parse_refusal(data: Any) -> Optional[Exception]:
+    """The ``IdentityError`` a ``{"refused": ...}`` principal stands for, or None when the
+    principal is not a refusal. An unknown kind is refused as invalid, never let through."""
+    from agent_runtime import identity
+
+    if not (isinstance(data, dict) and "refused" in data):
+        return None
+    info = data.get("refused")
+    kind = info.get("type") if isinstance(info, dict) else None
+    if kind == "InsufficientRole":
+        return identity.InsufficientRole(int(info.get("role")), int(info.get("required")))
+    if kind in _REFUSALS:
+        return getattr(identity, kind)(str(info.get("message") or ""))
+    return identity.TokenInvalid("the gateway refused this caller")
 
 
 def parse_principal(raw: Optional[str]) -> Any:
@@ -98,6 +187,7 @@ def parse_principal(raw: Optional[str]) -> Any:
 def make_blueprint(stream_view: Callable[[], Response]) -> Blueprint:
     """``stream_view`` is ``api.server.agent_chat_stream``, passed in to avoid a circular import."""
     bp = Blueprint("gateway_internal", __name__)
+    assert_no_secrets()
     if not enabled():
         return bp
 
@@ -127,6 +217,37 @@ def make_blueprint(stream_view: Callable[[], Response]) -> Blueprint:
             response.response = _with_turn_record(response.response, pushed)
         return response
 
+    @bp.before_app_request
+    def _forwarded_route():
+        """G3d: any other route the gateway forwards carries its sign-in too, so the agent
+        verifies no token and needs no signing secret. The principal is believed only with the
+        gateway's token; with a wrong or missing one the request is a 404, whatever the route."""
+        if request.path.startswith("/internal/") or PRINCIPAL_HEADER not in request.headers:
+            return None
+        if not _token_ok():
+            abort(404)
+        try:
+            data = json.loads((request.headers.get(PRINCIPAL_HEADER) or "null").strip() or "null")
+            error = parse_refusal(data)
+            user = None if error is not None else parse_principal(
+                request.headers.get(PRINCIPAL_HEADER))
+        except (ValueError, TypeError) as exc:
+            logger.error("gateway sent an unreadable principal: %s", exc)
+            abort(400)
+        # The route runs its own API-key gate on the forwarded key: the gateway did not run it.
+        request.environ[_ENV_TOKEN] = _FORWARDED.set(
+            ForwardedCaller(user, error=error, key_checked=False))
+        return None
+
+    @bp.teardown_app_request
+    def _forwarded_route_done(_exc):
+        token = request.environ.pop(_ENV_TOKEN, None)
+        if token is not None:
+            try:
+                _FORWARDED.reset(token)
+            except ValueError:
+                _FORWARDED.set(None)
+
     return bp
 
 
@@ -154,5 +275,6 @@ def _with_turn_record(inner: Iterable[Any], pushed: "pushed_memory.PushedTurn") 
                + json.dumps(record, ensure_ascii=False, default=str) + "\n\n")
 
 
-__all__ = ["TOKEN_ENV", "TOKEN_HEADER", "PRINCIPAL_HEADER", "MEMORY_KEY", "RECORD_EVENT", "ForwardedCaller", "enabled",
-           "forwarded_caller", "parse_principal", "make_blueprint"]
+__all__ = ["TOKEN_ENV", "TOKEN_HEADER", "PRINCIPAL_HEADER", "MEMORY_KEY", "RECORD_EVENT",
+           "NO_SECRETS_ENV", "SECRET_NAMES", "held_secrets", "assert_no_secrets", "ForwardedCaller", "enabled",
+           "forwarded_caller", "parse_principal", "parse_refusal", "refusal_header", "make_blueprint"]

@@ -199,8 +199,10 @@ def _require_agent_chat_api_key(user: Optional[Any] = None) -> None:
     # the two are ALTERNATIVES, never a pair.
     if user is not None:
         return
-    # Gateway G3a: a turn forwarded by the gateway was gated there (api/internal_routes.py).
-    if _internal_routes.forwarded_caller() is not None:
+    # Gateway G3a: a turn forwarded by the gateway was gated there (api/internal_routes.py). On a
+    # route it only forwards (G3d) it did not run this gate, so it runs here as before.
+    _forwarded = _internal_routes.forwarded_caller()
+    if _forwarded is not None and _forwarded.key_checked:
         return
     # Checked BEFORE the key is read, so a deployment can keep AGENT_CHAT_API_KEY configured and
     # simply stop enforcing it for the duration of a demo — rather than having to unset the

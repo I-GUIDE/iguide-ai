@@ -1113,8 +1113,9 @@ route to the agent unchanged.
 - **The front signs callers in with the agent's own functions, imported from `api.server`.** Do not
   copy them into the gateway: a refusal must stay the agent's, byte for byte, until G3e moves them
   by agreement.
-- **The agent believes `X-Iguide-Principal` only on `/internal/agent/chat/stream`, and only with the
-  token.** Anything else is a 404. Do not read that header anywhere else.
+- **The agent believes `X-Iguide-Principal` only with the gateway's token,** on the internal turn
+  route and, since G3d, on any route the front forwards. With a wrong or missing token the request
+  is a 404. The header is read in `api/internal_routes.py` only; do not read it anywhere else.
 - **`chatOnly`, `createMode` and `mapState` are decided at the front.** `createMode` survives only for
   a signed-in user (or local mode), never on a chat-only turn or a service-key call.
 - **A relayed turn is attributed by `gateway/turns.py`,** and the model proxy prefers it to the
@@ -1141,6 +1142,23 @@ G3c). The relayed answer is checked against the gateway's own records: its chat-
 - **A new judge needs a record the gateway holds itself.** The agent's word, relayed, is not one.
   That is why there is no embedding-model judge.
 - **The judges follow the turn's validation setting,** like the agent's own checks.
+
+**G3d, the agent's secrets out** (Stage G3d). With `AGENT_GATEWAY_SIGNIN=1` the front signs callers
+in on every forwarded route and the agent believes `X-Iguide-Principal` on any route that carries
+the gateway's token. The search proxy (`gateway/search_proxy/`) holds the search cluster's
+credentials and serves only knowledge-base reads. `AGENT_GATEWAY_NO_SECRETS=1` stops an agent that
+still holds a secret from starting. `docker-compose.gateway-secrets.yml` wires all three.
+
+- **A new agent route must ask who its caller is through `_require_user`** (or `_examples_caller` /
+  `_personal_caller`). A route that decodes a token itself fails closed in this arrangement,
+  because the agent has no secret; `/agent/whoami` does, which is why the front answers it.
+- **A new OpenSearch request from the agent must be one the search proxy serves**
+  (`gateway/search_proxy/policy.py`): a read, on a named knowledge-base index. Anything else is a
+  403 that names the reason. Never widen the policy to the conversation indices.
+- **A search body can read another index** (a terms lookup). The proxy checks every `index` in the
+  body for that reason; keep that check if the policy changes.
+- **`AGENT_SEARCH_PROXY_INDICES` and a tiered `OPENSEARCH_NODE_<TIER>`:** the tiered name outranks
+  `OPENSEARCH_NODE` on the agent, so the secrets override empties it.
 
 ## Deployment
 
