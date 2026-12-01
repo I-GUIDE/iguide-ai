@@ -100,6 +100,8 @@ def test_a_run_is_scored_again_from_its_saved_events(tmp_path):
     kb.rescore(tmp_path)
     s = json.loads((tmp_path / "K01.t0.json").read_text())["score"]
     assert s["grounded"] == 1 and s["elements"] == 3 and s["ok"]
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary == kb.summarise(kb.load(tmp_path))
 
 
 def test_the_turns_evidence_is_a_source_and_elements_may_be_empty():

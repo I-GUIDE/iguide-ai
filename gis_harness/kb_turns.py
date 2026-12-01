@@ -233,6 +233,8 @@ def rescore(run_dir: Path) -> None:
         turn["score"] = score_answer(q, turn.get("answer") or "", turn.get("elements") or [],
                                      json.dumps(turn.get("tool_results"), default=str))
         path.write_text(json.dumps(turn, indent=1, default=str))
+    # The run's totals are the turns' scores summed, so they are rewritten with them.
+    (Path(run_dir) / "summary.json").write_text(json.dumps(summarise(load(Path(run_dir))), indent=1))
 
 
 def _model_calls(turn: Dict[str, Any]) -> int:

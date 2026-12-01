@@ -3,6 +3,7 @@
 One loop in place of the decider and the three peers, inside the same supervisor graph, so
 every check after the answer is written is the one the peers' answers get.
 """
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -178,6 +179,45 @@ def test_a_retrieval_only_turn_is_written_by_the_answer_writer(monkeypatch):
     assert _synthesize(monkeypatch, _results("keyword_search"), docs) == "WRITTEN BY THE ANSWER WRITER"
     # Retrieval that found nothing: the loop's own account of that stands.
     assert _synthesize(monkeypatch, _results("keyword_search"), []) == "the loop's own account"
+
+
+def _ran(name, content):
+    return {"name": name, "tool_call_id": f"c-{name}", "content": json.dumps(content)}
+
+
+def test_a_failed_call_does_not_make_the_turn_one_that_computed(monkeypatch):
+    """Stage 159, K01 on the prototype server: six searches, then an execute_code that failed to
+    start, and the loop's working note shipped as the answer."""
+    failed = {**_results("keyword_search", "execute_code"), "tool_results": [
+        _ran("keyword_search", {"results": [{"title": "Harvey flood extent"}]}),
+        _ran("execute_code", {"ok": False, "error": "failed to connect to the docker API"})]}
+    assert single_loop._retrieval_only(failed)
+    docs = [{"title": "Harvey flood extent", "url": "https://platform.i-guide.io/datasets/x"}]
+    assert _synthesize(monkeypatch, failed, docs) == "WRITTEN BY THE ANSWER WRITER"
+    worked = {**failed, "tool_results": [failed["tool_results"][0],
+                                         _ran("execute_code", {"ok": True, "stdout": "12 rows"})]}
+    assert not single_loop._retrieval_only(worked)
+    assert _synthesize(monkeypatch, worked, docs) == "the loop's own account"
+    # Nothing looked up, one failed call: the loop's account of the failure stands.
+    only_failed = {**_results("execute_code"), "tool_results": [failed["tool_results"][1]]}
+    assert not single_loop._retrieval_only(only_failed)
+
+
+def test_the_answer_writer_gets_the_evidence_and_not_the_loops_draft(monkeypatch):
+    """Stage 159, K04 on the prototype server: handed 38 linked documents and the loop's draft of
+    bold titles, the writer followed the draft and cited no link."""
+    import agent_runtime.supervisor.graph as graph
+
+    seen = []
+    monkeypatch.setattr(graph, "default_synthesize_fn",
+                        lambda llm=None: (lambda *a, **k: seen.append(a) or "written"))
+    docs = [{"title": "Intro to GIS", "url": "https://platform.i-guide.io/oers/y"}]
+    synth = single_loop.make_synthesize_fn(object())
+    assert synth("q", docs, _results("semantic_search"), None, [], None) == "written"
+    assert seen[-1][1] == docs and seen[-1][2] is None
+    # A loop that left no text: the writer still gets the record, which is all there is.
+    synth("q", [], {"summary": "", "tool_calls": [{"name": "admin_boundary"}]}, None, [], None)
+    assert seen[-1][2] == {"summary": "", "tool_calls": [{"name": "admin_boundary"}]}
 
 
 def test_a_loop_that_left_no_text_falls_back_to_the_answer_writer(monkeypatch):

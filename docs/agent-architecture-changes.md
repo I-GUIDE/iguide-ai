@@ -16902,3 +16902,56 @@ profile, the map as before; with the agent down, the map as before. `check:slots
 
 **Tests:** `test_profiles.py` adds two: the brief list names what the profile left out without
 building the catalog, and the route serves it.
+
+## Stage 159 — Who writes a single-loop answer from documents {#stage-159}
+
+**Why.** The first knowledge-search run on the prototype server (stage 156, corrected; ten
+questions per loop, Lumen deepseek-v4-flash, 2026-12-01) found two single-loop answers that
+cited no link. The answer writer's contract cites each element as `[TITLE](url)`, and the
+platform draws its sources from those links. Stage 109's rule: the loop's last message is the
+answer unless the turn only retrieved documents, and then the standard writer writes. Both
+failures came through that rule, in different ways.
+
+- **K01, flooding in Houston.** Six searches gathered 42 documents. Then one `execute_code` call
+  failed to start (no Docker socket where the run was made). `execute_code` is not a retrieval,
+  so the turn counted as one that computed, and the loop's last message was passed through. It
+  was a working note: *"The docker sandbox isn't available, but I already have the key content
+  … I have sufficient information to answer the user's question. Let me compile the
+  findings."*, then nine items as bold titles with no link.
+- **K04, GIS for a beginner.** Every call was a retrieval, so the standard writer wrote, as
+  designed. It had 38 documents, every one with a url, and below them the loop's own draft, given
+  first and whole as "the peer's own words" (`_peer_result_for_writer`). The draft cited bold
+  titles. The answer cited six bold titles and no link. K02 (27 documents) went the same way and
+  linked, so the number of documents does not explain it. On the peers' search route, the writer
+  sees the evidence and no draft.
+
+**Change** (`agent_runtime/single_loop.py`):
+- **A failed call does not make a turn one that computed.** `_retrieval_only` reads each call's
+  result with `turn_log.parse_result`, the one reader of every tool's failure convention. A
+  turn whose calls are lookups, plus other calls that all failed, is retrieval-only. A turn
+  with no lookup is never retrieval-only, so a loop that tried one tool and failed still gives
+  its own account of the failure. Without `tool_results` (an older record) names decide, as
+  before.
+- **On a retrieval-only turn the writer gets the evidence and not the loop's draft**
+  (`analysis_results=None`), as on the peers' search route. When the writer answers for a loop
+  that left no text, or was stopped, it still gets the record, which is all there is.
+
+**Not measured yet.** This changes who writes, and what the writer sees, on single-loop turns
+that searched. The rerun of `kb_turns` on the server, with the deployed change, is what shows
+whether K01 and K04 now link, and whether the other eight still do. Analysis turns that never
+searched are unchanged, since their evidence is empty.
+
+**Also found, not changed here.** K08 (spatial autocorrelation, Moran's I) failed in both loops.
+The index holds nine documents that mention "moran", and neither loop cited one. Its cause is
+being measured on the server (the keyword query, and how the `contents` field tokenises "Moran's").
+K04's `get_kb_block` calls found none of three ids the same turn's searches returned. That is the
+backend mismatch AGENTS.md records ("The agent KB and extraction"), not new.
+
+**Kit.** `--rescore` now rewrites the run's `summary.json` with the turns' new scores; it left the
+old totals before.
+
+**Tests:** `test_single_loop.py` adds two. The K01 shape (a search plus a failed `execute_code`)
+goes to the writer, the same with a working `execute_code` stays the loop's, and a lone failed
+call stays the loop's. On a retrieval-only turn the writer is given the evidence and `None`
+for the draft. `test_kb_turns.py` checks the rewritten summary.
+

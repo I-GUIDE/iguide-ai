@@ -328,14 +328,30 @@ def make_loop_fn(*, llm: Optional[Any], input_file_ids: Optional[List[str]] = No
 
 def _retrieval_only(analysis_results: Any) -> bool:
     """Whether the loop's turn only LOOKED THINGS UP: every tool it called was a retrieval, a
-    method lookup, a page fetch or a skill load. A turn that ran any other tool computed or
-    delivered something, and its own last message is the account of that."""
+    method lookup, a page fetch or a skill load, or failed. A turn that ran any other tool and got
+    a result computed or delivered something, and its own last message is the account of that.
+
+    A failed call computed nothing (stage 159). On the prototype server's knowledge-search run
+    (2026-12-01, K01), six searches gathered 42 documents, then one ``execute_code`` call failed
+    to start; the call made the turn count as computing, and the loop's working note ("The docker
+    sandbox isn't available, but I already have the key content … Let me compile the findings.")
+    shipped as the answer, with bold titles and no links."""
     from agent_runtime.supervisor.graph import _METHOD_TOOLS, _RETRIEVAL_TOOLS
+    from agent_runtime.turn_log import parse_result
 
     lookups = _RETRIEVAL_TOOLS | _METHOD_TOOLS | {"web_fetch", "load_skill", "list_available_skills"}
-    calls = (analysis_results or {}).get("tool_calls") if isinstance(analysis_results, dict) else None
-    names = {str(c.get("name") or "") for c in (calls or []) if isinstance(c, dict)}
-    return bool(names) and names <= lookups
+    if not isinstance(analysis_results, dict):
+        return False
+    calls = [c for c in (analysis_results.get("tool_calls") or []) if isinstance(c, dict)]
+    names = {str(c.get("name") or "") for c in calls}
+    if not names or not (names & lookups):
+        return False
+    results = [r for r in (analysis_results.get("tool_results") or []) if isinstance(r, dict)]
+    if not results:
+        return names <= lookups
+    worked = {str(r.get("name") or "") for r in results
+              if parse_result(r.get("content"), r.get("status")).get("ok")}
+    return not (worked - lookups)
 
 
 def _is_stop_notice(text: str) -> bool:
@@ -353,8 +369,10 @@ def make_synthesize_fn(llm: Optional[Any] = None) -> Callable[..., str]:
     through, and the checks that follow hold it to the turn's record. The standard answer writer
     does when the turn only retrieved documents, because citing a knowledge element as a
     titled link, and the two-section layout for related elements, are a contract with the
-    platform's frontend that lives in ``SYNTHESIS_PROMPT``. It also writes when the loop left no
-    text at all, or was stopped by the host before it wrote an answer.
+    platform's frontend that lives in ``SYNTHESIS_PROMPT``; it is then given the evidence and not
+    the loop's draft, as the peers' search route gives it. A call that failed does not make a turn
+    one that computed. It also writes when the loop left no text at all, or was stopped by the
+    host before it wrote an answer.
     """
     from agent_runtime.supervisor.graph import default_synthesize_fn
 
@@ -365,9 +383,15 @@ def make_synthesize_fn(llm: Optional[Any] = None) -> Callable[..., str]:
            prior_actions_note: Optional[str] = None) -> str:
         summary = str((analysis_results or {}).get("summary") or "") \
             if isinstance(analysis_results, dict) else ""
-        if (summary.strip() and not _is_stop_notice(summary)
-                and not (evidence and _retrieval_only(analysis_results))):
+        retrieval = bool(evidence) and _retrieval_only(analysis_results)
+        if summary.strip() and not _is_stop_notice(summary) and not retrieval:
             return summary
+        if retrieval:
+            # The writer is given the evidence alone, as on the peers' search route. Handed the
+            # loop's own draft as well, it followed the draft: K04 on the prototype server
+            # (2026-12-01) had 38 documents, every one with a url, and a draft citing bold titles,
+            # and the sent answer cited bold titles with no link (stage 159).
+            return writer(query, evidence, None, code_result, chat_history, prior_actions_note)
         return writer(query, evidence, analysis_results, code_result, chat_history,
                       prior_actions_note)
 

@@ -691,7 +691,9 @@ is unchanged. That is the half of the section above that was worth keeping.
 
 The loop's last message is the answer when the turn computed or delivered something. A turn that
 only retrieved documents is still written by the standard answer writer, because the citation
-format is a contract with the platform's frontend. Measured beside the peers on the six examples
+format is a contract with the platform's frontend. The writer then gets the evidence and not the
+loop's draft, which it otherwise copies, links missing; and a call that failed does not make a
+turn one that computed (stage 159). Measured beside the peers on the six examples
 × 3: 18/18 against 17/18, 22% less time, 25% fewer model calls.
 
 Not yet measured, so do not make it the default on the strength of that table: knowledge-search
