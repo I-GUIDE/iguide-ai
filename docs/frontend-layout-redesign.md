@@ -189,16 +189,13 @@ store and turn handling, every backend file.
 - **The panel is shown by default on a wide window and hidden on a narrow one,** on a first visit.
 - **A section a plugin adds appears after Workflows.**
 
-## Open questions for the maintainer
+## Questions the maintainer answered
 
-Asked on 2026-12-01. Two are answered.
+Asked on 2026-12-01. All three are answered.
 
-1. **The first section's label.** Open. "Chats" is drawn, because "Conversations" does not fit a
-   three-way control in 320 px (about 96 px a segment with three, 72 px with four). Recommended:
-   keep "Chats". "History" names only the past, and the section is also where a conversation
-   starts; "Recent" stops being true once you search; "Threads" is the code's word. "Chats" is
-   closest to today's "Chat" and to the shell's id `chat`. The tooltip and the accessible name can
-   say "Conversations", where width does not matter. Awaiting the maintainer's confirmation.
+1. **The first section's label. Decided (maintainer, 2026-12-01): "Chats".** "Conversations" does
+   not fit a three-way control in 320 px (about 96 px a segment with three, 72 px with four). The
+   tooltip and the accessible name say "Conversations", where width does not matter.
 2. **Create mode's colour. Decided (maintainer, 2026-12-01): purple stays.** Green for something
    shown, purple for a mode, as under "Toggle button".
 3. **Four or more sections. Decided (maintainer, 2026-12-01): the control scrolls horizontally.**
