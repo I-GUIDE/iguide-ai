@@ -1,0 +1,4 @@
+{
+  "name": "full",
+  "about": "Every built-in plugin, nothing configured: what a deployment that names no profile runs. A base to extend."
+}

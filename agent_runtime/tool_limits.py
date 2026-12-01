@@ -55,10 +55,20 @@ def _pairs(env: str) -> Dict[str, str]:
 
 
 def limits_for(name: str, flags: Any = None) -> Tuple[Optional[float], int, bool]:
-    """``(timeout_s, retries, idempotent)`` for a tool: the operator's setting, else the plugin's
-    declaration, else no limit and no retry."""
+    """``(timeout_s, retries, idempotent)`` for a tool: the operator's setting, else the
+    deployment's profile (stage 153), else the plugin's declaration, else no limit and no retry."""
     timeout = getattr(flags, "timeout_s", None)
     retries = int(getattr(flags, "retries", 0) or 0)
+    try:
+        from agent_runtime import plugins
+
+        configured = plugins.registry().profile.tool(name)
+    except Exception:  # noqa: BLE001 - no registry, no profile; the rest still applies
+        configured = {}
+    if "timeout_s" in configured:
+        timeout = float(configured["timeout_s"])
+    if "retries" in configured:
+        retries = int(configured["retries"])
     idempotent = bool(getattr(flags, "idempotent", True))
     try:
         if name in _pairs(TIMEOUTS_ENV):

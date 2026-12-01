@@ -89,7 +89,12 @@ if deployment_mode.boot_warning():
 # instead of reading as a feature that went missing (stage 107). Let it raise.
 from agent_runtime import plugins as _plugins  # noqa: E402
 
+_profile = _plugins.registry().profile
+logger.info("Profile: %s", f"{_profile.name} ({', '.join(_profile.paths)})" if _profile.name
+            else "none (AGENT_PROFILE unset: every plugin, nothing configured)")
 logger.info("Plugins loaded: %s", ", ".join(p.id for p in _plugins.registry().plugins()))
+if _plugins.registry().left_out:
+    logger.info("Plugins left out: %s", ", ".join(sorted(_plugins.registry().left_out)))
 # A rules file the deployment names must be valid: rules meant to apply must not silently apply
 # nothing (agent_runtime/rules.py, stage 119). A bad file stops the boot, as a bad manifest does.
 from agent_runtime import rules as _rules  # noqa: E402

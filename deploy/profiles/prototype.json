@@ -1,0 +1,5 @@
+{
+  "name": "prototype",
+  "about": "The team's prototype server: every built-in plugin, with the map UI.",
+  "extends": "full"
+}

@@ -63,6 +63,8 @@ PROTECTED: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("the harness", ("gis_harness/*", "dsh_proof/*")),
     ("the tests", ("rag_pipeline/tests/*", "tests/*", "conftest.py", "*/conftest.py")),
     ("CI", (".github/*",)),
+    # What a deployment runs and how it is kept up: the plugin profiles (stage 153), the watchdog.
+    ("the deployment", ("deploy/*",)),
     ("the dependency lock", ("constraints.txt", "requirements.txt", "*/requirements*.txt",
                              "Dockerfile*", "*/Dockerfile*", "docker-compose*.yml")),
     ("the plugin host", ("agent_runtime/plugins/*.py",)),

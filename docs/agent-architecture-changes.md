@@ -149,6 +149,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 150 | [The top bar is flush, and the panel's toggle is back in it](#stage-150) | 2026-12-01 | The maintainer's revision of stage 148: the toggle beside the section tabs read as awkward, so it is at the left of the logo in both states, and the bar is drawn as the design draft drew it: full width, on the panel's surface, a hairline under it, so the bar, the left panel and the chat column are one frame. Stage 148's tighter tabs at 1,180 px are removed; the 56 px floor stays |
 | 151 | [A plugin's fields of the chat request](#stage-151) | 2026-12-01 | Step 4 of the plan: `Plugin.request_fields` with `read_request` and `bind_request`. The map's `mapState` is the map plugin's; the server and the gateway front bind and forward declared fields and name none. A host field, or one two plugins declare, stops the boot |
 | 152 | [Create mode is a page plugin of its own, shown only where the agent has it](#stage-152) | 2026-12-01 | The maintainer's request: create mode's toggle, banner and request flag leave the Tools plugin for `src/plugins/create/`, so `?ui-without=create` drops it, and the toggle shows only where `/agent/plugins` lists `create_mode` as on. The list read create mode as "off" on every deployment; it now reads its gate as a turn with the toggle pressed |
+| 153 | [A deployment's profile](#stage-153) | 2026-12-01 | Step 6 of the plan: `AGENT_PROFILE` names a JSON profile (`deploy/profiles/`) with the plugins it enables or leaves out, per-tool limits and `extends`. A misread profile stops the boot; the banner and the plugin list name the profile; `deploy/` is protected in the admin gate |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16500,6 +16501,13 @@ interactive map". "Not described, so not there" is too indirect for the model. S
 was withdrawn: 27% more model calls for nothing measured. Moving the paragraph out of the core
 needs a way to keep it where it was, which a plain appended section is not.
 
+**The no-map prompt as kept, measured the same way** (three map questions × 2, map plugin left out):
+2 of 6 answers claimed a map, against 1 of 6 before the stage and 2 of 6 with the neutral paragraph.
+At six turns the three are not distinguishable: the contradiction is gone from the prompt, and the
+claims did not measurably change with it. All of them were caught by the existing correction
+("There is no map in this view …"). Where they come from (a tool result's wording, the model's
+habit) was not separated; it is not the prompt's map paragraph alone.
+
 **Tests** (`rag_pipeline/tests/plugin_packages/map/test_map_plugin.py`): without the map plugin
 the loop's prompt says there is no map and not the opposite, and the peers' prompts are unchanged;
 with it, the prompt has the map paragraph once, where the analyze prompt has it, and no chat-only
@@ -16636,3 +16644,56 @@ the type check and every `npm run check:*` pass.
 
 **Tests:** `test_plugin_catalog.py` holds the three states and that reading the list leaves create
 mode off.
+
+## Stage 153 — A deployment's profile {#stage-153}
+
+**Why.** [plugin-system-plan.md, step 6](plugin-system-plan.md#steps): "a deployment is a named list
+of plugins", and under *Profiles*: "One file per deployment lists the enabled plugin ids and their
+config. An unknown id raises, config merges key by key, and the boot banner prints the resolved
+list." Until now a deployment's plugin set was `AGENT_PLUGINS_DISABLED` subtracted from everything,
+and a tool's limits were `AGENT_TOOL_TIMEOUTS` pairs (stage 141): environment values that said
+nothing about which deployment they described or why.
+
+**Change.**
+- **`AGENT_PROFILE`** names a profile: a name under `deploy/profiles/` (`prototype` reads
+  `deploy/profiles/prototype.json`) or a path (`agent_runtime/plugins/profile.py`). It has `name`,
+  `about`, `plugins` (`enabled`, the complete list, or `disabled`, left out of everything), `tools`
+  (`timeout_s` and `retries` per tool) and `extends`.
+- **Stacking.** `extends` names a profile this one builds on. Config merges key by key; for the
+  plugins, the nearest `enabled` list is the complete list and every `disabled` from there up the
+  stack is left out of it, so a base plus "and not this one" reads as it is written.
+- **A misread profile stops the boot.** An unknown key, both plugin lists in one file, a list that
+  is not ids, a tool setting that is not a number of 0 or more, a missing file, invalid JSON or a
+  cycle in `extends` raise at the registry's build, which the server makes its boot; an unknown
+  plugin id raises in the registry as it always did.
+- **The environment still has the last word.** `AGENT_PLUGINS_DISABLED` leaves more out on top of
+  the profile, and `AGENT_TOOL_TIMEOUTS`/`AGENT_TOOL_RETRIES` win over its `tools`, which win over
+  what a tool's plugin declares (`tool_limits.limits_for`).
+- **It is said where people look.** The boot banner prints `Profile: <name> (<files>)` and the
+  plugins left out; `GET /agent/plugins` carries `profile` and says whether a plugin was left out
+  by the profile or by `AGENT_PLUGINS_DISABLED`.
+- **Three ship:** `full` (every plugin, nothing configured, what an unset `AGENT_PROFILE` runs),
+  `prototype` (extends `full`; the team's server as it runs today) and `text-only` (extends `full`
+  without `map`, `map_control` and `map_delivery`). No deployment's `.env` is changed: setting
+  `AGENT_PROFILE` on the VM is the maintainer's to do, and `prototype` changes nothing there.
+- **`deploy/` is a protected path** for the admin gate (stage 133): a profile decides what a
+  deployment runs, so no agent-proposed change to it skips review. The watchdog was already there
+  and unprotected.
+- The frontend's counterpart is the build's `VITE_UI_WITHOUT` (stage 134). One file for both halves
+  is not built.
+
+**Checked:** each shipped profile loads against the real plugins (`full` and `prototype` 37 on,
+`text-only` 34 with the three map plugins out, `has_map()` false). A local server started with
+`AGENT_PROFILE=text-only` logged
+
+    Profile: text-only (deploy/profiles/text-only.json, deploy/profiles/full.json)
+    Plugins left out: map, map_control, map_delivery
+
+and its `/agent/plugins` listed the three as "left out by the text-only profile".
+
+**Tests** (`rag_pipeline/tests/test_profiles.py`, 20): no profile loads everything; by path and by
+name; enabled as the complete list; extends merging, with the nearest enabled and every disabled;
+a later enabled starting again; the environment on top, and the plugin list naming who left each
+plugin out; seven misread profiles, an unknown id, a missing file and a cycle refused; the tool
+limits in the right order; every shipped profile loads; `text-only` has no map. The conftest clears
+`AGENT_PROFILE`.

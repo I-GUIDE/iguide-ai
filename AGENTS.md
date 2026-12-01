@@ -425,7 +425,13 @@ already one tool out ten days later.
 Two peers, `analyze` and `code`, share nearly all of it; each manifest's `peers` says which. A
 tool takes part in a host behaviour by declaring a flag on its manifest (`ToolFlags`: not
 idempotent, map-only, vector-only), not by being added to a set of names somewhere else.
-`AGENT_PLUGINS_DISABLED` leaves plugins out by id, and a misspelt id stops the boot. `GET /agent/plugins`
+**A deployment's plugins are its profile** (`AGENT_PROFILE`, `agent_runtime/plugins/profile.py`,
+stage 153): a JSON file under `deploy/profiles/` (or a path) with `enabled` or `disabled` plugin
+ids, per-tool `timeout_s`/`retries`, and `extends`. Unset, every plugin loads, as before. A
+profile that cannot be read, or names no plugin, stops the boot; the boot banner prints the
+profile and what it left out. `deploy/` is a protected path for the admin gate.
+`AGENT_PLUGINS_DISABLED` leaves more plugins out on top of the profile, and a misspelt id stops the
+boot. `GET /agent/plugins`
 (and the map UI's Tools tab, under Installed > Built-in tools) lists every plugin with its state, the reason when it is off, and
 its tools; it is read-only (`agent_runtime/plugins/catalog.py`, stage 110).
 

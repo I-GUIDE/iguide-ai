@@ -60,6 +60,12 @@ class PluginRegistry:
                 raise PluginError(f"{name} names no plugin: {', '.join(unknown)}. "
                                   f"Known: {', '.join(sorted(known))}")
         wanted = set(known if enabled is None else enabled) - set(disabled)
+        #: The deployment's profile (stage 153), and the ids AGENT_PLUGINS_DISABLED named; set by
+        #: ``registry()``. A registry built directly, as in tests, has none.
+        from agent_runtime.plugins.profile import NONE
+
+        self.profile = NONE
+        self.disabled_by_env: frozenset = frozenset()
         #: Every plugin this registry was given, loaded or not, and the ids the profile left out.
         #: For the plugin list (`plugins.catalog`); nothing binds from these.
         self.known: Dict[str, Plugin] = dict(known)
@@ -486,8 +492,9 @@ _REGISTRY: Optional[PluginRegistry] = None
 def registry() -> PluginRegistry:
     """The process's registry: the built-in plugins, under the deployment's profile.
 
-    ``AGENT_PLUGINS_DISABLED`` is a comma-separated list of plugin ids to leave out. An id that
-    names no plugin raises here, at first use, which the server makes its boot.
+    The profile (``AGENT_PROFILE``, stage 153) says which plugins load; ``AGENT_PLUGINS_DISABLED``
+    is a comma-separated list of plugin ids left out on top of it. An id that names no plugin, or a
+    profile that cannot be read, raises here, at first use, which the server makes its boot.
     """
     global _REGISTRY
     with _LOCK:
@@ -497,11 +504,18 @@ def registry() -> PluginRegistry:
             from agent_runtime.plugins.builtin import builtin_plugins
             from agent_runtime.plugins.packages import discover
 
-            disabled = [p.strip() for p in (os.getenv("AGENT_PLUGINS_DISABLED") or "").split(",")
-                        if p.strip()]
+            from agent_runtime.plugins import profile as _profile
+
+            chosen = _profile.current()
+            by_env = [p.strip() for p in (os.getenv("AGENT_PLUGINS_DISABLED") or "").split(",")
+                      if p.strip()]
             # The manifests in builtin.py, then each plugin that lives in a package directory of
             # its own (stage 131). Two with one id is an error, as it always was.
-            _REGISTRY = PluginRegistry([*builtin_plugins(), *discover()], disabled=disabled)
+            _REGISTRY = PluginRegistry(
+                [*builtin_plugins(), *discover()], enabled=chosen.enabled,
+                disabled=[*chosen.disabled, *(i for i in by_env if i not in chosen.disabled)])
+            _REGISTRY.profile = chosen
+            _REGISTRY.disabled_by_env = frozenset(by_env)
             from agent_runtime import turn_log
 
             turn_log.mark_not_idempotent(*sorted(

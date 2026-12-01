@@ -1510,7 +1510,10 @@ been caught by opening the page headless with a fake bridge and reporting its co
    and a model other than Lumen's), and the peers retired. *The peers are frozen from 2026-12-01
    (maintainer): they stay selectable and tested, and new work is for the single loop only, so a
    new attach point no longer has to work in both.*
-6. **Profiles:** a deployment is a named list of plugins.
+6. **Profiles:** a deployment is a named list of plugins. *Built (stage 153): `AGENT_PROFILE`
+   names a JSON file in `deploy/profiles/` (`full`, `prototype`, `text-only` ship) with the plugins
+   it enables or leaves out, per-tool limits, and `extends`. The frontend's counterpart is the
+   build's `VITE_UI_WITHOUT`; one file for both is not built.*
 
 **Status of step 1** (stages 134 and 136): the shell and its slots, with the map, the Tools tab
 (with create mode and declared panels), the Workflows tab and rs-embed's panel as four plugins.

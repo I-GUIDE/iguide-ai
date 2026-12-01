@@ -166,7 +166,10 @@ def _build_rows(registry: Any) -> Dict[str, Any]:
             row["panel"] = dict(plugin.panel)
         gates = open_gate.get(plugin_id, set())
         if plugin_id in registry.left_out:
-            row.update(state=DISABLED, when="", note=f"left out by {DISABLED_ENV}")
+            name = getattr(registry.profile, "name", "")
+            by = (DISABLED_ENV if plugin_id in getattr(registry, "disabled_by_env", ()) or not name
+                  else f"the {name} profile")
+            row.update(state=DISABLED, when="", note=f"left out by {by}")
         elif kind != "tools":
             # A check or a guard binds no tool; whether it speaks is its own condition.
             row.update(state=ON, when=plugin.enabled_by or "every turn", note="")
@@ -189,7 +192,9 @@ def _build_rows(registry: Any) -> Dict[str, Any]:
             row["when"] = "on the turns the user switches it on (the composer's Create toggle)"
         rows.append(row)
     counts = {state: sum(1 for r in rows if r["state"] == state) for state in (ON, OFF, DISABLED)}
+    chosen = getattr(registry, "profile", None)
     return {"plugins": rows, "counts": counts, "disabled_setting": DISABLED_ENV,
+            "profile": {"name": chosen.name, "about": chosen.about} if chosen and chosen.name else None,
             "note": ("Read-only. A plugin is left out with "
                      f"{DISABLED_ENV}=<id>,<id> and a restart of the agent.")}
 

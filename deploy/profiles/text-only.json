@@ -1,0 +1,6 @@
+{
+  "name": "text-only",
+  "about": "A deployment whose clients show text and files only: no map, so no map tools, no map control and no layer events.",
+  "extends": "full",
+  "plugins": {"disabled": ["map", "map_control", "map_delivery"]}
+}
