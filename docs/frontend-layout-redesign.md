@@ -200,7 +200,10 @@ Asked on 2026-12-01. All three are answered.
 
 1. **The first section's label. Decided (maintainer, 2026-12-01): "Chats".** "Conversations" does
    not fit a three-way control in 320 px (about 96 px a segment with three, 72 px with four). The
-   tooltip and the accessible name say "Conversations", where width does not matter.
+   segment's accessible name is its visible label, "Chats", and "Conversations" is its tooltip: a
+   name that does not contain what the control shows fails WCAG 2.5.3 (raised when it was built,
+   changed by the maintainer's decision the same day). The regions around the list, which show no
+   label, are still named "Conversations".
 2. **Create mode's colour. Decided (maintainer, 2026-12-01): purple stays.** Green for something
    shown, purple for a mode, as under "Toggle button".
 3. **Four or more sections. Decided (maintainer, 2026-12-01): the control scrolls horizontally.**

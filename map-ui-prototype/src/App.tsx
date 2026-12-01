@@ -60,7 +60,9 @@ const greeting = () => (firstMain()?.item as { greeting?: string } | undefined)?
 // The left panel's own section (stage 146): History, moved. The sections after it are the `tabs`
 // slot's entries, a plugin's each.
 const CHATS = 'chats';
-const CHATS_SEGMENT = { id: CHATS, label: 'Chats', title: 'Conversations', ariaLabel: 'Conversations' };
+// Named by its visible label: a control's accessible name must contain what it shows (WCAG 2.5.3),
+// so "Conversations" is the tooltip only (maintainer, 2026-12-01).
+const CHATS_SEGMENT = { id: CHATS, label: 'Chats', title: 'Conversations' };
 
 // Whether the left panel is shown on a first visit: on a wide window, yes; on one where it would
 // be a drawer over the chat, no. The platform build's header has no panel toggle (its History

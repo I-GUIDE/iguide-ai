@@ -16197,7 +16197,9 @@ search box, with no fallback elsewhere.
   saved and shows a first visit's panel, so the screenshots do not depend on the profile.
 - **Chats is the shell's own section** (`components/ChatsSection.tsx`), always first; its
   segment says "Chats", its tooltip and accessible name "Conversations" (the maintainer's
-  decision). It is History, moved: open a conversation, delete with the confirmation line, the
+  decision). *Revised the same day, after this stage was built: a control's accessible name must
+  contain its visible label (WCAG 2.5.3), so the segment is named "Chats" and "Conversations"
+  stays as its tooltip, on the maintainer's say.* It is History, moved: open a conversation, delete with the confirmation line, the
   delete held while that conversation's answer is still coming, the empty state and its note on
   where conversations are kept. New: a 44 px search field and a full-width 44 px "New
   conversation" directly below it; groups Today, Yesterday and Earlier by last-updated time in the

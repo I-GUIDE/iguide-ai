@@ -22,7 +22,8 @@ export interface Segment<T extends string = string> {
   label: string;
   /** The tooltip. */
   title?: string;
-  /** The accessible name, when the label is a short form of it ("Chats" for Conversations). */
+  /** An accessible name other than the label. It must contain the visible label (WCAG 2.5.3);
+   *  a longer form belongs in `title`, as "Conversations" does for "Chats". */
   ariaLabel?: string;
 }
 
