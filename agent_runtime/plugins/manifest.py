@@ -23,7 +23,8 @@ _EVENT_RE = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
 
 
 #: The hooks a manifest may supply, by the name of its field and of the specification.
-HOOKS = ("tools", "before_tool", "turn_end_check", "prompt_sections", "after_tool", "step_context")
+HOOKS = ("tools", "before_tool", "turn_end_check", "prompt_sections", "after_tool", "step_context",
+         "on_request_error")
 
 
 class PluginError(Exception):
@@ -190,6 +191,9 @@ class Plugin:
     after_tool: Optional[Callable[..., Any]] = None
     #: ``step_context(ctx)``: text added before a model step of the single loop (stage 140).
     step_context: Optional[Callable[..., Any]] = None
+    #: ``on_request_error(error, ctx)``: ``retry``, ``compact`` or ``fail`` for a failed model
+    #: request of the single loop (stage 142, ``request_errors``).
+    on_request_error: Optional[Callable[..., Any]] = None
     #: Stream events this plugin sends to the client, by name (the map's ``map_layer``). The
     #: server forwards an event a loaded plugin declares, as it is, to every client: a declared
     #: event is something the user sees happen, not a detail of how the turn ran.

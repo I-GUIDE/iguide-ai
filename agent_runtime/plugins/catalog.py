@@ -68,6 +68,8 @@ def _kind(plugin: Plugin) -> str:
         return "guard"
     if getattr(plugin, "after_tool", None):
         return "delivery"
+    if getattr(plugin, "on_request_error", None):
+        return "recovery"
     return "check"
 
 

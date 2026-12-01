@@ -82,6 +82,7 @@ import logging
 import os
 import re
 import threading
+import time
 import uuid
 from collections import OrderedDict
 from types import SimpleNamespace
@@ -89,7 +90,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 
-from agent_runtime import conversation_log, turn_control, turn_log
+from agent_runtime import conversation_log, request_errors, turn_control, turn_log
 
 logger = logging.getLogger(__name__)
 
@@ -476,8 +477,9 @@ class OwnPeerSession:
                  trimmed_schemas: bool = False, step_limit: Optional[int] = None,
                  step_context: Optional[Any] = None) -> None:
         self.llm = llm
-        # The turn as plugins see it, when this session asks them for step context (stage 140).
-        # Only the single loop passes one: the peers are frozen, and a subagent is not asked.
+        # The turn as plugins see it, when this session asks them for step context (stage 140)
+        # and about a failed model request (stage 142). Only the single loop passes one: the
+        # peers are frozen, and a subagent is not asked.
         self.step_context_turn = step_context
         # A tighter cap than AGENT_CODE_MAX_STEPS for this session alone: a subagent's budget
         # (agent_runtime/subagents.py). None keeps the deployment's.
@@ -503,6 +505,10 @@ class OwnPeerSession:
         self.turn_artifacts: Dict[str, List[Dict[str, Any]]] = {"tool_calls": [], "tool_results": []}
         self.steps = 0          # model calls made by this session's runs
         self.empty_retries = 0  # re-asks after an empty completion
+        self.recoveries = 0     # failed model requests sent again on a plugin's answer (stage 142)
+        # A lower message budget than the derived one, set when a plugin answered a provider's
+        # "too long" with ``compact``. Kept for the rest of this session.
+        self.budget_cap: Optional[int] = None
         self._issued: set = set()       # tool call ids the model issued in this session
         self._dispatched: set = set()   # ...and those the loop actually started
         # For the in-loop checks. ``task`` is what the user asked (the model check reads the
@@ -585,24 +591,33 @@ class OwnPeerSession:
             self.steps += 1
             logger.info("code loop: step %d/%d, %d message(s), %d tool(s) bound",
                         step, limit, len(messages), len(self.tools))
-            record = self._instrumentation(system, messages)
-            try:
-                reply = self._bound.invoke([system, *messages], config=config)
-                # An empty completion is re-asked with the same request, nothing appended, up
-                # to empty_retries() times; each re-ask is a model call, counted in self.steps.
-                for attempt in range(empty_retries()):
-                    candidate = reply if isinstance(reply, AIMessage) else AIMessage(content=str(reply))
-                    if not is_empty_completion(candidate):
-                        break
-                    logger.warning("code loop: empty completion on step %d; re-asking (%d/%d)",
-                                   step, attempt + 1, empty_retries())
-                    self.empty_retries += 1
+            recoveries = 0
+            while True:
+                record = self._instrumentation(system, messages)
+                try:
+                    reply = self._ask(system, messages, config, step)
+                    break
+                except Exception as exc:
+                    finish_instrumentation(record, error=exc)
+                    action = self._recovery(exc, messages, recoveries)
+                    if action is None:
+                        raise
+                    recoveries += 1
+                    self.recoveries += 1
                     self.steps += 1
                     turn_control.raise_if_cancelled()
-                    reply = self._bound.invoke([system, *messages], config=config)
-            except Exception as exc:
-                finish_instrumentation(record, error=exc)
-                raise
+                    if action == request_errors.RETRY:
+                        time.sleep(request_errors.RETRY_PAUSE_S)
+                        turn_control.raise_if_cancelled()
+                    else:
+                        from agent_runtime.executor_factory import payload_cost
+
+                        smaller = self._request_messages(system, history)
+                        if payload_cost(smaller) >= payload_cost(messages):
+                            logger.warning("code loop: compaction left the request no smaller; "
+                                           "the failure stands")
+                            raise
+                        messages = smaller
             ai = reply if isinstance(reply, AIMessage) else AIMessage(content=str(reply))
             if self.agent_name and not ai.name:
                 ai.name = self.agent_name
@@ -632,6 +647,77 @@ class OwnPeerSession:
                 history.append(_with_id(self._run_call(call, config)))
         logger.warning("code loop run %s ended at its step limit (%d model calls)", run, limit)
         history.append(_with_id(AIMessage(content=step_limit_text(limit))))
+
+    def _ask(self, system: SystemMessage, messages: List[BaseMessage], config: Any,
+             step: int) -> Any:
+        """One model request. An empty completion is re-asked with the same request, nothing
+        appended, up to empty_retries() times; each re-ask is a model call, counted in
+        self.steps."""
+        reply = self._bound.invoke([system, *messages], config=config)
+        for attempt in range(empty_retries()):
+            candidate = reply if isinstance(reply, AIMessage) else AIMessage(content=str(reply))
+            if not is_empty_completion(candidate):
+                break
+            logger.warning("code loop: empty completion on step %d; re-asking (%d/%d)",
+                           step, attempt + 1, empty_retries())
+            self.empty_retries += 1
+            self.steps += 1
+            turn_control.raise_if_cancelled()
+            reply = self._bound.invoke([system, *messages], config=config)
+        return reply
+
+    def _recovery(self, exc: BaseException, messages: List[BaseMessage],
+                  attempt: int) -> Optional[str]:
+        """What to do about a failed model request (stage 142): ``retry`` or ``compact``, or None
+        to let the failure end the turn as it did before.
+
+        Asked only of the single loop's session, never about a fatal failure, and at most
+        ``MAX_RECOVERIES`` times for one request. ``compact`` lowers this session's budget to fit
+        the failure and is refused when the request could not get smaller: sending the same
+        thing again would fail the same way. Never raises."""
+        turn = self.step_context_turn
+        if turn is None or attempt >= request_errors.MAX_RECOVERIES or request_errors.fatal(exc):
+            return None
+        try:
+            from agent_runtime import plugins
+
+            registry = plugins.registry()
+            if not registry.has_request_error():
+                return None
+            error = request_errors.describe(exc)
+            turn.handles["attempt"] = attempt
+            answer = registry.request_error(error, turn)
+            if answer is None or answer[0] == request_errors.FAIL:
+                return None
+            action, plugin_id = answer
+            if action == request_errors.COMPACT:
+                from agent_runtime import executor_factory as ef
+
+                sent = ef.payload_cost(messages)
+                cap = request_errors.compacted_budget(error, sent)
+                if self.budget_cap is not None and cap >= self.budget_cap:
+                    cap = int(self.budget_cap * request_errors.COMPACT_BLIND)
+                if cap >= sent:
+                    logger.warning("code loop: %s asked to compact, but the request cannot get "
+                                   "smaller than it was; the failure stands", plugin_id)
+                    return None
+                self.budget_cap = cap
+            logger.warning("code loop: model request failed (%s %s); %s answered %s (%d of %d)%s",
+                           error["type"], error["status"] or "", plugin_id, action, attempt + 1,
+                           request_errors.MAX_RECOVERIES,
+                           f"; budget now {self.budget_cap}" if action == request_errors.COMPACT else "")
+            return action
+        except Exception:  # noqa: BLE001 - deciding must never replace the original failure
+            logger.exception("code loop: on_request_error could not be decided")
+            return None
+
+    def _budget(self, request: Any) -> int:
+        """The message budget for a request: the derived one, or less once a compaction was
+        asked for after a provider refused a request as too long (stage 142)."""
+        from agent_runtime import executor_factory as ef
+
+        budget = ef._derive_budget(request)
+        return min(budget, self.budget_cap) if self.budget_cap is not None else budget
 
     def _add_step_context(self, history: List[BaseMessage], start: int, step: int) -> None:
         """What plugins add before this step (stage 140), appended to the history as marked
@@ -804,7 +890,7 @@ class OwnPeerSession:
         try:
             request = SimpleNamespace(model=self.llm, system_message=system, tools=self.tools,
                                       messages=messages)
-            trimmed = ef.trim_to_budget(messages, ef._derive_budget(request))
+            trimmed = ef.trim_to_budget(messages, self._budget(request))
         except Exception:  # noqa: BLE001 - counting must never break a call
             logger.debug("code loop: budget trim skipped", exc_info=True)
             return messages
@@ -846,8 +932,8 @@ class OwnPeerSession:
             return out
 
         try:
-            budget = ef._derive_budget(SimpleNamespace(model=self.llm, system_message=system,
-                                                       tools=self.tools, messages=messages))
+            budget = self._budget(SimpleNamespace(model=self.llm, system_message=system,
+                                                  tools=self.tools, messages=messages))
             cost = ef.payload_cost
             sent = view()
             if cost(sent) <= budget:

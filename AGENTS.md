@@ -417,10 +417,11 @@ idempotent, map-only, vector-only), not by being added to a set of names somewhe
 (and the map UI's Tools tab, under Installed > Built-in tools) lists every plugin with its state, the reason when it is off, and
 its tools; it is read-only (`agent_runtime/plugins/catalog.py`, stage 110).
 
-**A plugin attaches to the loop at six points** (`agent_runtime/plugins/hookspecs.py`): it binds
+**A plugin attaches to the loop at seven points** (`agent_runtime/plugins/hookspecs.py`): it binds
 `tools`, guards a call (`before_tool`), sees a result (`after_tool`, stage 137), adds text to the
 system prompt (`prompt_sections`, stage 137), adds text before a model step of the single loop
-(`step_context`, stage 140) and checks the answer (`turn_end_check`). It may also declare stream
+(`step_context`, stage 140), answers a failed model request of the single loop
+(`on_request_error`, stage 142) and checks the answer (`turn_end_check`). It may also declare stream
 events it sends (`Plugin.events`, stage 138). New attach points are for the single loop only.
 
 - **Text for the prompt is a plugin's section, not a line appended in `single_loop.py` or a peer's
@@ -441,6 +442,13 @@ events it sends (`Plugin.events`, stage 138). New attach points are for the sing
   tool's measured durations. A timed-out call frees the turn and leaves a helper thread running
   until the tool returns; a tool with two such threads is refused for the rest of their run. A
   retry is only for a call that raised, on an idempotent tool.
+- **A failed model request of the single loop is a plugin's to answer** (`on_request_error`,
+  `agent_runtime/request_errors.py`, stage 142): `retry`, `compact` or `fail`, a word, never a
+  different model or effort. The host caps it at two per request, never asks about a time-out or a
+  model proxy refusal, and refuses a compaction that would not shrink the request. The built-in
+  `context_overflow` answers a provider's "too long" with `compact`. The plugin cannot do better
+  than the compaction under it: under the default sliding trim (`AGENT_CODE_LOOP_CONTEXT` unset)
+  the oldest messages go first, which measured lost the fact the question asked about.
 - **A test that captures `emit_trace_event` now sees `map_layer`** when its fake tool returns a
   layer: the map plugin sends it through that function, where the trace callback used to send it
   through its own.

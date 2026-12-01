@@ -138,6 +138,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 139 | [A user's plugin can carry a view, and a CSV editor is made that way](#stage-139) | 2026-12-01 | `view.html` in a plugin, shown in two nested sandboxed frames; three declared capabilities; served only to its author who installed it, and not shareable yet. A create-mode fix to an installed plugin is a new version the user updates to. Case study: a user's CSV editor written in two create-mode turns (106 s, then 101 s to fix its one bug), then used end to end; a probe view reached nothing outside |
 | 140 | [A plugin's text before each step of the single loop](#stage-140) | 2026-12-01 | `step_context(ctx)`: the plan's mount point 1, first half. The text is appended as a marked message, stored and logged, and added only when it changes, so the cached prefix holds. Only the single loop asks. No built-in uses it yet: with none, the model is sent the same requests, held by a test |
 | 141 | [A tool's time limit, declared](#stage-141) | 2026-12-01 | `ToolFlags.timeout_s` and `retries`, and `AGENT_TOOL_TIMEOUTS` / `AGENT_TOOL_RETRIES` for the operator: the plan's mount point 3. A timed-out call frees the turn; its helper thread is capped at two per tool. Against a satellite-embedding service that never answers, one turn took 687 s without a limit and 134 s with 15 s. No built-in declares a limit |
+| 142 | [A failed model request, answered by a plugin](#stage-142) | 2026-12-01 | `on_request_error(error, ctx)` answers retry, compact or fail (the plan's mount point 2), capped at two per request, never for a time-out. The first plugin, `context_overflow`, compacts after a provider's "too long". Against gemma's real refusal the turn that failed now answers, correctly under the stable compaction and wrongly under the default sliding trim, which dropped the oldest message |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -15926,3 +15927,82 @@ effect; an error answer and a time-out not retried; context variables seen by th
 result recorded in the turn's log through `run_tool_with_memo`.
 The whole suites, in a clean worktree: 5397 passed in `rag_pipeline/tests/` (5389 before, plus
 these 8) and 170 in `tests/`.
+
+## Stage 142 — A failed model request, answered by a plugin {#stage-142}
+
+**Why.** [plugin-system-plan.md, mount point 2](plugin-system-plan.md#mount-points-what-is-open-what-is-not-and-what-each-would-change),
+third in the proposed order. A failed model request in the single loop ended the turn whatever the
+failure. The client retries once and Lumen fails over, but a provider's refusal of a request that
+is too long was never recovered: the context budget is an estimate made before sending (a window
+configured per model, an approximate count), and when it is wrong the provider's 400 is what the
+user sees.
+
+**Change.**
+- **`on_request_error(error, ctx)`** (`plugins/hookspecs.py`, `Plugin.on_request_error`,
+  `PluginRegistry.request_error`). Asked when a model request of the single loop fails, under
+  `step_context`'s conditions (gate open, not switched off by the caller, a loop the plugin binds
+  to). It answers `retry`, `compact`, `fail` or nothing; the first answer in binding order wins; an
+  answer that is not one of those, or a raise, reads as no opinion.
+- **A word, not a change.** The plugin does not touch the model, its effort or the request. `retry`
+  sends the same request after a 2 s pause. `compact` lowers the session's budget and sends the
+  history fitted again by the loop's own mechanism (the trim, or the stable compaction under
+  `AGENT_CODE_LOOP_CONTEXT=stable`). The new budget comes from the refusal: the estimate of what was
+  sent, times the provider's own limit over its own count, times 0.85; without the two numbers,
+  0.6 of the estimate (`request_errors.compacted_budget`). The lowered budget holds for the rest of
+  the session.
+- **The host's limits.** At most two recoveries per model request. A time-out (`LLMCallTimeout`)
+  and a model proxy refusal (its subclass) are never asked about: both are fatal on purpose. A
+  compaction that leaves the request no smaller (the operator disabled fitting) ends the turn
+  without another call. Each recovery is a model call, counted in the session's steps, and the
+  failed request keeps its instrumentation record with the error.
+- **`error` is a plain description**, `{"type", "status", "code", "message"}`, so a plugin does not
+  depend on the SDK's exception classes.
+- **Only the single loop asks**, like `step_context`: the same `open_session(step_context=turn)`.
+- **The first user is a built-in package, `context_overflow`**
+  (`agent_runtime/plugins/packages/context_overflow/`). It answers `compact` to a provider's "too
+  long" and nothing else. Recognised in three providers' wording, each one seen: AnvilGPT's vLLM
+  ("Input length (66,275) exceeds model's maximum context length (65,536)"), Lumen's ("Input length
+  (140018 tokens) exceeds the maximum allowed length (136737 tokens)", measured for this stage) and
+  OpenAI's (`context_length_exceeded`). A 429, a 5xx or another 400 is left alone. The Tools tab
+  lists it with the kind `recovery`; it binds no tool, so there is nothing to switch off.
+
+**Measured** (one request each, real Lumen `gemma-4-31b-it`, whose window Lumen now publishes as
+136,737; the single loop's session with the turn, as the single loop opens it). To force the
+condition the budget is meant to prevent, the configured window was raised to 600,000 and the
+thread seeded with an earlier turn in which the user pasted a 60,000-word report "for Champaign
+County". The question: "In one short sentence: what county did I ask about first?"
+
+| context mode | `context_overflow` | requests | sent (provider's count) | outcome |
+|---|---|---|---|---|
+| trim (default) | left out | 1 | 233,521, refused | turn fails with the provider's 400 |
+| stable | left out | 1 | 233,521, refused | turn fails with the provider's 400 |
+| trim (default) | loaded | 2 | refused, then 79 | answers "You have not mentioned a specific county in this conversation yet." **Wrong** |
+| stable | loaded | 2 | refused, then 241 | answers "You asked about Champaign County." |
+
+Three things this shows. The recovery works: the turn that failed answers, in under two seconds.
+The recovery is only as good as the compaction under it: the sliding trim drops the oldest
+messages whole, here the paste that named the county, and the model then denied it had been told;
+the stable compaction folds that turn into its digest, which keeps the start of what was asked. And
+the estimate was far off on this text: 139,509 estimated (with the 1.8 safety factor) against
+233,521 counted, on random alphanumeric words. A configured window that is too large is the
+condition here; the undercount is how it would happen with a correct one.
+
+Not changed by this stage: which context mode is the default. The case for folding instead of
+dropping belongs to the second half of point 1, a hook that shapes the sent view.
+
+Lumen's published windows have also moved past the values in `_MODEL_WINDOWS` (gemma-4-31b-it
+136,737 against 46,790 recorded; deepseek-v4-flash 1,048,570 against 511,994). The recorded values
+are smaller, so the loop trims earlier than it needs to and never sends too much on their account.
+Left as it is here.
+
+**Tests** (`rag_pipeline/tests/test_request_errors.py`, 21, and
+`rag_pipeline/tests/plugin_packages/context_overflow/`, 5): no plugin answering is one request and
+the failure; `retry` sends the identical request again; `compact` sends a smaller one within the
+budget the refusal gives, with the question still last; a compaction that cannot shrink, a time-out
+and a session without the turn each leave the failure after one request; the cap; `fail`, a
+non-action, a raise, a closed gate and a plugin switched off each read as no recovery; the first
+answer in binding order wins; the three providers' wording recognised and their lengths read,
+other failures not; the plugin on `openai`'s real exception classes with Lumen's measured body, and
+discovered as a recovery that binds nothing.
+The whole suites, in a clean worktree: 5423 passed in `rag_pipeline/tests/` (5397 before, plus
+these 26) and 170 in `tests/`.

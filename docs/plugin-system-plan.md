@@ -1314,6 +1314,8 @@ skip `turn_end_check`; under the freeze that is the rule, not a gap.
 | `prompt_sections(ctx)` | When the system prompt is built, same gate | Append text after the base prompt | Nothing is added |
 | `before_tool(call, ctx)` | Before every tool call, in either loop | Allow, ask or deny; deny beats ask beats allow | The call is denied |
 | `after_tool(call, result, ctx)` | After a call that ran | See the result; it cannot change what the model reads | No effect |
+| `step_context(ctx)` | Before each model step of the single loop, same gate | Append a marked note to the history, stored and logged, only when it changed (stage 140) | Nothing is added |
+| `on_request_error(error, ctx)` | When a model request of the single loop fails, same gate | Answer retry, compact or fail; the host caps it at two per request (stage 142) | Read as no opinion |
 | `turn_end_check(turn, ctx)` | When the model has written its answer | Return an observation, which gives one retry | Read as no observation |
 
 - `turn_end_check` runs only where the own loop writes the answer: the single loop, and the code
@@ -1391,7 +1393,11 @@ component.
      would undo "which model answers", which a deployment validates.
    - *Proposal.* Open `on_request_error(error, ctx)` to reviewed plugins, answering retry, compact
      or fail, with the host capping attempts. Model and effort stay the request's and the
-     deployment's.
+     deployment's. *Built (stage 142), with the first plugin using it, `context_overflow`: a
+     provider's "too long" is compacted and sent again. Measured against gemma's real refusal, the
+     turn that failed now answers, but only the stable compaction kept what the question needed;
+     the default sliding trim dropped the oldest message and the answer was wrong. A recovery is
+     as good as the compaction under it, which is the case for the second half of point 1.*
 
 3. **Around a tool call.**
    - *Today.* `executor_factory.run_tool_with_memo`: guard, repeat memo, run, record, `after_tool`.

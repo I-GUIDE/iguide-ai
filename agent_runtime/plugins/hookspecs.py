@@ -47,6 +47,15 @@ class HookSpecs:
         adds nothing."""
 
     @hookspec
+    def on_request_error(self, error, ctx):
+        """A model request of the single loop failed. Answer ``"retry"``, ``"compact"``,
+        ``"fail"`` or ``None`` for no opinion. ``error`` is ``{"type", "status", "code",
+        "message"}``; ``ctx.handles["attempt"]`` counts the recoveries already made for this
+        request. The first answer in binding order wins. The host caps the attempts, never asks
+        about a time-out or a proxy refusal, and keeps the model and its effort: a plugin answers
+        with a word and changes nothing itself. A raising implementation counts as ``None``."""
+
+    @hookspec
     def after_tool(self, call, result, ctx):
         """Called once after a tool call ran and returned: ``call`` is ``{"name", "args", "id"}``
         and ``result`` is ``{"content", "status"}`` as the model will read it. For what a plugin

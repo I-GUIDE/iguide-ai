@@ -279,6 +279,38 @@ class PluginRegistry:
                 out.append((plugin.id, got))
         return out
 
+    def has_request_error(self) -> bool:
+        return bool(self._pm.hook.on_request_error.get_hookimpls())
+
+    def request_error(self, error: Dict[str, Any], ctx: TurnContext,
+                      *, exclude: Sequence[str] = ()) -> Optional[Tuple[str, str]]:
+        """``(action, plugin id)`` for a failed model request: the first answer a plugin gives,
+        in binding order, under ``step_context``'s conditions. ``None`` when none answers. An
+        answer that is not one of the actions is logged and read as no opinion."""
+        from agent_runtime.plugin_prefs import off_for_turn
+        from agent_runtime.request_errors import ACTIONS
+
+        user_off = off_for_turn()
+        for plugin, impl in self._impls("on_request_error", ctx.peer):
+            if plugin.id in exclude or plugin.id in user_off:
+                continue
+            try:
+                if not plugin.when(ctx):
+                    continue
+                got = self._call(impl, error=error, ctx=ctx)
+            except Exception:  # noqa: BLE001 - a plugin's answer must not cost the turn more
+                logger.exception("plugin %s: on_request_error raised; read as no opinion",
+                                 plugin.id)
+                continue
+            if got is None:
+                continue
+            if got not in ACTIONS:
+                logger.error("plugin %s: on_request_error answered %r, not one of %s; read as "
+                             "no opinion", plugin.id, got, ACTIONS)
+                continue
+            return got, plugin.id
+        return None
+
     def has_after_tool(self) -> bool:
         return bool(self._pm.hook.after_tool.get_hookimpls())
 
