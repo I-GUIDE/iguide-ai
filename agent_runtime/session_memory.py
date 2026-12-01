@@ -10,6 +10,11 @@ This is the session-local analogue of the durable OpenSearch store in
   switched OFF, follow-up turns ("show me the code", "explain that") still see the
   prior conversation.
 
+With ``AGENT_CONVERSATION_LOG=1`` (stage 135) every append here is also written to the
+conversation's durable log (``agent_runtime/conversation_log.py``), and a read takes the log's
+copy when it holds at least as much as this process does. The turns, the attached files and the
+ledger then survive a restart and are the same on every worker.
+
 Both layers store turns in the same shape — ``{"userQuery": ..., "answer": ...}`` —
 so ``agent_chat_service._build_chat_history`` can consume either one transparently.
 
@@ -92,6 +97,27 @@ def _max_threads() -> int:
         return _DEFAULT_MAX_THREADS
 
 
+def _logged(thread_id: str, field: str, held: int, cap: int) -> Optional[List[Any]]:
+    """The conversation log's copy of one of this module's lists, capped as memory is, when the
+    log holds at least as many entries as this process does. None otherwise: the log is off, has
+    nothing for this conversation, or missed a write this process still remembers."""
+    from agent_runtime import conversation_log
+
+    found = conversation_log.view(thread_id)
+    if found is None:
+        return None
+    rows = getattr(found, field)
+    if not rows or len(rows) < held:
+        return None
+    return list(rows[-cap:])
+
+
+def _log(thread_id: str, kind: str, data: Dict[str, Any]) -> None:
+    from agent_runtime import conversation_log
+
+    conversation_log.append(thread_id, kind, data)
+
+
 def get_session_history(thread_id: Optional[str]) -> List[Dict[str, Any]]:
     """Return a copy of the recorded turns for *thread_id* (oldest first).
 
@@ -101,10 +127,11 @@ def get_session_history(thread_id: Optional[str]) -> List[Dict[str, Any]]:
         return []
     with _LOCK:
         turns = _STORE.get(thread_id)
-        if not turns:
-            return []
-        _STORE.move_to_end(thread_id)  # mark as recently used
-        return [dict(turn) for turn in turns]
+        if turns:
+            _STORE.move_to_end(thread_id)  # mark as recently used
+        held = [dict(turn) for turn in turns or []]
+    logged = _logged(thread_id, "turns", len(held), _max_turns())
+    return [dict(t) for t in logged] if logged is not None else held
 
 
 def build_session_memory_doc(thread_id: Optional[str]) -> Dict[str, Any]:
@@ -141,6 +168,7 @@ def append_session_turn(thread_id: Optional[str], user_query: str, answer: str) 
         max_threads = _max_threads()
         while len(_STORE) > max_threads:
             _STORE.popitem(last=False)  # evict least-recently used
+    _log(thread_id, "turn", entry)
 
 
 def get_session_files(thread_id: Optional[str]) -> List[str]:
@@ -149,10 +177,11 @@ def get_session_files(thread_id: Optional[str]) -> List[str]:
         return []
     with _LOCK:
         ids = _FILES.get(thread_id)
-        if not ids:
-            return []
-        _FILES.move_to_end(thread_id)
-        return list(ids)
+        if ids:
+            _FILES.move_to_end(thread_id)
+        held = list(ids or [])
+    logged = _logged(thread_id, "files", len(held), _max_files())
+    return list(logged) if logged is not None else held
 
 
 def append_session_files(thread_id: Optional[str], file_ids: Optional[List[str]]) -> None:
@@ -169,9 +198,8 @@ def append_session_files(thread_id: Optional[str], file_ids: Optional[List[str]]
         if cur is None:
             cur = []
             _FILES[thread_id] = cur
-        for f in ids:
-            if f not in cur:
-                cur.append(f)
+        added = [f for f in dict.fromkeys(ids) if f not in cur]
+        cur.extend(added)
         max_files = _max_files()
         if len(cur) > max_files:
             del cur[: len(cur) - max_files]
@@ -179,6 +207,8 @@ def append_session_files(thread_id: Optional[str], file_ids: Optional[List[str]]
         max_threads = _max_threads()
         while len(_FILES) > max_threads:
             _FILES.popitem(last=False)
+    if added:
+        _log(thread_id, "files", {"ids": added})
 
 
 def get_session_actions(thread_id: Optional[str]) -> List[Dict[str, Any]]:
@@ -187,18 +217,19 @@ def get_session_actions(thread_id: Optional[str]) -> List[Dict[str, Any]]:
         return []
     with _LOCK:
         rows = _ACTIONS.get(thread_id)
-        if not rows:
-            return []
-        _ACTIONS.move_to_end(thread_id)
-        return [dict(r) for r in rows]
+        if rows:
+            _ACTIONS.move_to_end(thread_id)
+        held = [dict(r) for r in rows or []]
+    logged = _logged(thread_id, "actions", len(held), _max_actions())
+    return [dict(r) for r in logged] if logged is not None else held
 
 
 def append_session_actions(thread_id: Optional[str],
                            actions: Optional[List[Dict[str, Any]]]) -> None:
     """Record what this turn's tools did, so a later turn need not redo it.
 
-    Deliberately NOT the durable record: this is process-local working context for routing,
-    the same lifetime and bounds as the turn store beside it.
+    Working context for routing, with the same lifetime and bounds as the turn store beside it:
+    process-local unless the conversation log is on.
     """
     rows = [dict(a) for a in (actions or []) if isinstance(a, dict)]
     if not thread_id or not rows:
@@ -217,6 +248,7 @@ def append_session_actions(thread_id: Optional[str],
         max_threads = _max_threads()
         while len(_ACTIONS) > max_threads:
             _ACTIONS.popitem(last=False)
+    _log(thread_id, "actions", {"rows": rows})
 
 
 def clear_session(thread_id: Optional[str]) -> None:
@@ -227,6 +259,7 @@ def clear_session(thread_id: Optional[str]) -> None:
         _STORE.pop(thread_id, None)
         _FILES.pop(thread_id, None)
         _ACTIONS.pop(thread_id, None)
+    _log(thread_id, "cleared", {})
 
 
 def reset_all() -> None:

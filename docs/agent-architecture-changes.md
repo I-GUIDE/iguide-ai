@@ -131,6 +131,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 132 | [Create mode starts from a template, reads a guide on demand, and is told what a failure means](#stage-132) | 2026-12-01 | A shipped skill (`skills/writing-tool-plugins`) holds the guide, six references and three templates the host accepts; `plugin_draft_start` copies one, `plugin_guide` reads a topic, and every failing draft result carries `next`. Create-mode prompt 8,496 to 5,573 characters with two more tools |
 | 133 | [The admin gate: a change is graded from outside it](#stage-133) | 2026-12-01 | `admin_gate.py` reads two commits: scope by paths (one plugin package), protected-path labels, the architecture-entry rule, and the BASE commit's tests run on the change's code. Real runs on this repository: a gated example package passes, an always-on one fails on the one test that should catch it |
 | 134 | [The page is a shell with slots, and the map is its first plugin](#stage-134) | 2026-12-01 | `map-ui-prototype/src/shell/` declares eleven slots; `src/plugins/map/` and `src/plugins/rs-embed/` fill them, each its own chunk. `App.tsx` 1,335 to 839 lines with no map import. 12 recorded turns replay to the same layers and pixels; with the map left out the page fetches no map code and the turn is `chatOnly` (37 tools bound against 50) |
+| 135 | [A conversation's durable log, and the loop's history derived from it](#stage-135) | 2026-12-01 | Behind `AGENT_CONVERSATION_LOG=1` (off by default). One append-only file per conversation holds each loop thread's messages, its compaction and saved long results, and session memory's turns, files and ledger; the stores write through it and read it back. A test sends 16 requests with a restart between every turn and gets the same 16. Live: the turn after a restart continued from 17 messages and answered with no tool call, against 2 messages and no answer without the log |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -15398,3 +15399,97 @@ declared when they move.
 **Not done.** A plugin cannot yet add a tab. The shell still holds two strings about the map: the greeting
 used when a plugin fills the main pane, and the Stop message. The page waits for the map's chunk before its first paint, as it did when
 the map was in the main bundle.
+
+## Stage 135 — A conversation's durable log, and the loop's history derived from it {#stage-135}
+
+**Why.** [plugin-system-plan.md, "A small core, and everything else a plugin"](plugin-system-plan.md#a-small-core-and-everything-else-a-plugin),
+step 2, and the first of the three ideas taken from DeepSeek Harness's core: its session is an
+append-only log and the model's history is derived from it. Here, what a conversation needs to
+continue was held in process memory in five places:
+
+| What | Where | Lost at a restart |
+|---|---|---|
+| The loop's working history | `code_loop.THREADS` | every earlier question, tool call and result |
+| Its compaction (stage 103) | `code_loop.COMPACTIONS` | which results were pruned, and the digest |
+| Long results saved as files | `code_loop.SPILLS` | the pointer, so the result is saved again under a new file id |
+| Turns, attached file ids | `session_memory` | the chat history, and the files the tools load for |
+| The ledger of what tools did (stage 42) | `session_memory._ACTIONS` | what the conversation already did |
+
+A restart, an eviction, or a second worker each made the next turn start from the question alone.
+An agent per user (Phase 4) stops an idle agent, so there that is every conversation.
+
+**Change** (`agent_runtime/conversation_log.py`, new).
+- **One JSON-lines file per conversation** under `<file store>/conversation_log/`, named by a
+  digest of the conversation's thread key. That key is scoped to its signed-in owner (S9.15), so
+  the same client thread id under two users is two logs.
+- **Eight kinds of event:** `messages` and `reset` for a loop thread's history, `compaction`,
+  `spill`, `turn`, `files`, `actions`, and `cleared`. A loop thread is a *stream* of its
+  conversation: the key `<conversation>::single` is the stream `single`.
+- **Nothing is edited.** A run appends the messages it added. If what is stored is not the
+  beginning of what the run holds, the whole history is written as a `reset`.
+- **The views are derived** (`view()`): a read applies only the events written since the last one,
+  so it costs one `stat` when nothing changed, and a process that did not write an event still
+  sees it.
+- **The stores write through and read back:**
+  - `ThreadStore.put` records the history, and `get` returns the log's copy. Memory answers only
+    when it is the log's copy plus more, which is a run whose write failed.
+  - `COMPACTIONS.get` takes the log's compaction when it is later than this process's, and
+    `save` records one. It is called once per compaction, not per request.
+  - `_inline` looks in the log before saving a long result again.
+  - `session_memory` appends each turn, new file ids and ledger rows, and reads the log's copy
+    when it holds at least as many entries as memory does, under the caps memory applies.
+- **Deleting a conversation deletes its log** (`DELETE /agent/conversations/<id>`).
+  `delete_conversation` now returns the thread the conversation ran under, read from its stored
+  view, and the route scopes it to the owner. The reply is unchanged.
+- **A sweep** removes a log not written to for `AGENT_CONVERSATION_LOG_TTL_DAYS` (default 30).
+- **Messages are stored with LangChain's own `messages_to_dict`.** Checked before choosing it: a
+  history with a reminder marker, a named reply with a tool call, an invalid call, reasoning
+  text, usage and a tool error came back equal, and equal as an OpenAI request.
+
+**It is off unless `AGENT_CONVERSATION_LOG=1`,** as the gateway's slices are: with the flag unset
+nothing is written and nothing is read, and a test holds that.
+
+**It never costs a turn.** A log that cannot be written or read is a warning, and the turn goes on
+from memory. A last line cut short by a kill is skipped, and the next event is still read.
+
+**Tests** (`rag_pipeline/tests/test_conversation_log.py`, 24, and one in
+`test_conversation_delete.py`). A restart in them is every process-local store emptied, with only
+the log's files left.
+- **The plan's claim.** Eight turns on one thread, each with a 3,000-character tool result, under
+  the stable context with a budget small enough to compact: 16 requests. Run again with a restart
+  after every turn, the model is sent the same 16 requests, compared as OpenAI messages. The run
+  compacted, and each long result was saved once in both.
+- **The contrast.** Without the log, the third turn after a restart is the system message, the
+  brief and the question.
+- The rest: off by default; a torn or unreadable line; an event read once however often the view
+  is; a failing disk; another worker's turn seen; a missed write not lost; the caps; clearing;
+  the sweep; and that deleting a conversation removes its owner's log and not another user's log
+  of the same thread id.
+- My first version of two tests undid the fixture's environment with `monkeypatch.undo()` and
+  then wrote two logs into the repository's own file store. They passed. The directory showed it,
+  and they now use `monkeypatch.context()`.
+- The whole suites, in a clean worktree: 5315 passed in `rag_pipeline/tests/` (5290 before, plus
+  these 25) and 170 in `tests/`.
+
+**Measured live** (local mode, Lumen deepseek-v4-flash, the single loop, stable context). Turn 1:
+"Show the boundary of Champaign County, Illinois on the map." Turn 2: "What is the GEOID of the
+county boundary you drew, and its file id? Answer from what you already did."
+
+| | Turn 2's first request | Tool calls in turn 2 | Turn 2's answer |
+|---|---|---|---|
+| Log on, server restarted between the turns | 17 messages, 19,019 input tokens | none | GEOID 17019 and the file id |
+| Log on, no restart | 9 messages, 17,571 input tokens | none | GEOID 17019 and the file id |
+| Log off, server restarted between the turns | 2 messages, 15,348 input tokens | `list_conversation_files`, `agent_kb_search` | none: it said it would read the files, and stopped |
+
+The first two rows differ in length because their first turns did: one took 7 model calls and the
+other 3, the model's own variation. In each, turn 2 began with everything turn 1 left plus the
+brief and the question (15 + 2 and 7 + 2). The two turns of the first row wrote a 30 KB log.
+
+**What it does not cover.**
+- A process killed part-way through a turn loses that turn. A run's messages are written when
+  the run ends, which includes one ended by Stop or a model failure.
+- The peers' LangGraph checkpoints. The log serves the loop engine: the single loop, the code
+  peer's own loop and subagents.
+- A conversation's lineage graph (`lineage._GRAPHS`), which is also held in memory. A file's own
+  lineage is in its file record and survives.
+- A local-mode or anonymous conversation has no delete route, so only the sweep removes its log.

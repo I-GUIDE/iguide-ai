@@ -89,7 +89,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 
-from agent_runtime import turn_control, turn_log
+from agent_runtime import conversation_log, turn_control, turn_log
 
 logger = logging.getLogger(__name__)
 
@@ -269,7 +269,26 @@ class _CompactionStore:
             self._items.move_to_end(key)
             while len(self._items) > self.max_threads:
                 self._items.popitem(last=False)
-            return item
+        # The conversation's log may hold a later compaction than this process does: after a
+        # restart, or when another worker served the turn that compacted (conversation_log).
+        logged = conversation_log.stream_compaction(key)
+        if logged and logged["events"] > item.events:
+            item.replaced = dict(logged["replaced"])
+            item.elided = list(logged["elided"])
+            item.digest = logged["digest"]
+            item.events = logged["events"]
+        return item
+
+    def save(self, key: Optional[str]) -> None:
+        """Record the thread's compaction as it now stands, so the next process sends the same
+        view. Called once per compaction, never per request."""
+        if not key:
+            return
+        with self._lock:
+            item = self._items.get(key)
+        if item is not None:
+            conversation_log.save_compaction(key, replaced=item.replaced, elided=item.elided,
+                                             digest=item.digest, events=item.events)
 
     def clear(self) -> None:
         with self._lock:
@@ -380,9 +399,17 @@ def step_limit_text(limit: int) -> str:
 
 # --- the thread store -------------------------------------------------------------------------
 class ThreadStore:
-    """Each code thread's messages, process-local, least-recently-used threads evicted past a
-    cap. The same contract as ``BoundedInMemorySaver`` (``AGENT_CHECKPOINT_MAX_THREADS``,
-    default 500): multi-turn continuity needs sticky sessions across workers."""
+    """Each code thread's messages, least-recently-used threads evicted past a cap
+    (``AGENT_CHECKPOINT_MAX_THREADS``, default 500).
+
+    Process-local by default, the same contract as ``BoundedInMemorySaver``: multi-turn
+    continuity then needs sticky sessions across workers, and a restart ends every thread.
+
+    With ``AGENT_CONVERSATION_LOG=1`` the conversation's log is the record (stage 135): ``put``
+    appends what the run added, and ``get`` returns the log's history, so a thread continues
+    after a restart, after eviction, and on a worker that never served it. Memory is then only
+    what is used when the log cannot be read.
+    """
 
     def __init__(self, max_threads: Optional[int] = None) -> None:
         if max_threads is None:
@@ -399,7 +426,15 @@ class ThreadStore:
             messages = self._threads.get(key)
             if messages is not None:
                 self._threads.move_to_end(key)
-            return list(messages or [])
+            held = list(messages or [])
+        logged = conversation_log.stream_messages(key)
+        if logged is None:
+            return held
+        # Memory wins only when it is the log plus more: a run whose write to the log failed.
+        ids = lambda ms: [getattr(m, "id", None) for m in ms]  # noqa: E731
+        if len(held) > len(logged) and ids(held)[:len(logged)] == ids(logged):
+            return held
+        return logged
 
     def put(self, key: str, messages: Sequence[BaseMessage]) -> None:
         with self._lock:
@@ -407,6 +442,7 @@ class ThreadStore:
             self._threads.move_to_end(key)
             while len(self._threads) > self.max_threads:
                 self._threads.popitem(last=False)
+        conversation_log.save_messages(key, messages)
 
     def clear(self) -> None:
         with self._lock:
@@ -792,6 +828,7 @@ class OwnPeerSession:
             logger.info("code loop: compaction %d on %s: %d result(s) pruned, %d message(s) "
                         "folded; view %d of budget %d", state.events, self.thread_key,
                         len(state.replaced), len(state.elided), cost(sent), budget)
+            COMPACTIONS.save(self.thread_key)
             if cost(sent) > budget:
                 trimmed = ef.trim_to_budget(sent, budget)
                 return trimmed if trimmed is not None else sent
@@ -818,6 +855,11 @@ class OwnPeerSession:
         cid = str(msg.tool_call_id or uuid.uuid4())
         key = (self.thread_key or f"session-{id(self)}", cid)
         saved = SPILLS.get(key)
+        if saved is None and self.thread_key:
+            # Saved by an earlier process: the same file, so the request reads the same.
+            saved = conversation_log.stream_spill(self.thread_key, cid)
+            if saved is not None:
+                SPILLS.put(key, saved)
         if saved is None:
             try:
                 from agent_runtime import file_store
@@ -830,6 +872,8 @@ class OwnPeerSession:
                 logger.debug("code loop: could not save a long tool result", exc_info=True)
                 return msg
             SPILLS.put(key, saved)
+            if self.thread_key:
+                conversation_log.save_spill(self.thread_key, cid, saved)
         head = int(limit * _HEAD_SHARE)
         tail = max(0, limit - head)
         note = TRUNCATED_NOTE.format(omitted=len(content) - head - tail, **saved)

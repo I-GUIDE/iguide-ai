@@ -176,6 +176,7 @@ _CLEARED = (
     "AGENT_MIN_ROLE",
     "AGENT_CHAT_API_KEY",
     "AGENT_DEV_USER",   # the shared dev profile (stage 126): a dev .env must not give tests an owner
+    "AGENT_CONVERSATION_LOG",   # stage 135: a dev .env must not make every test write a log
     "PLATFORM_TIER",
     "PLATFORM_SIGNIN_URL",
     "PLATFORM_REFRESH_URL",

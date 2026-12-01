@@ -782,7 +782,8 @@ def delete_conversation(memory_id: str) -> Dict[str, Any]:
     """Delete one conversation for good: its recorded turns, then the conversation itself, whose
     document is replaced by a content-free tombstone so that the id cannot be re-created.
 
-    Caller must already own it. Returns ``{"deleted": bool, "traces": n}``; ``deleted`` is False
+    Caller must already own it. Returns ``{"deleted": bool, "traces": n}`` (and, when it was
+    deleted, the ``threadId`` it ran under); ``deleted`` is False
     only when the conversation was already gone. Raises if either store refuses, leaving the
     conversation in place so the same request can be retried.
 
@@ -828,7 +829,11 @@ def delete_conversation(memory_id: str) -> Dict[str, Any]:
     # it the conversation it just deleted comes straight back in the list.
     client.index(index=MEMORY_INDEX, id=memory_id, refresh="wait_for",
                  body={TOMBSTONE_FIELD: _now()})
-    return {"deleted": True, "traces": traces}
+    # The thread id the conversation ran under, so the caller can drop the agent's own durable
+    # log of it (agent_runtime/conversation_log.py), which is keyed by thread, not by memory id.
+    thread_id = existing.get("threadId")
+    return {"deleted": True, "traces": traces,
+            "threadId": thread_id if isinstance(thread_id, str) else None}
 
 
 def _needs_context(new_query: str) -> bool:

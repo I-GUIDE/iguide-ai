@@ -644,6 +644,21 @@ AND into `execution_context["prior_actions"]`, which both the LLM auditor
 too, so a layer added in an earlier turn still counts as delivered when a later answer refers
 to it.
 
+**All of it is process memory unless `AGENT_CONVERSATION_LOG=1`** (`agent_runtime/conversation_log.py`,
+stage 135, off by default). With the flag, each conversation has an append-only log in the file
+store, and the stores that held this state write through it and read it back: the loop's history
+(`code_loop.THREADS`), its compaction and saved long results, and session memory's turns, files
+and ledger. A turn after a restart then sends the model the same request as without one.
+
+- **New state a conversation needs to continue is an event in that log,** with a view derived in
+  `_apply`. Do not add another process-local dict keyed by thread id.
+- **The log never costs a turn.** A failed write or read is a warning and the turn goes on from
+  memory. Keep it that way: no call into it may raise.
+- **Nothing in it is edited.** A stream's history only grows (`messages`), or is replaced as a
+  whole when what is stored is not its beginning (`reset`).
+- A run's messages are written when the run ends, so a process killed mid-turn loses that turn.
+  The peers' LangGraph checkpoints are not in the log.
+
 Three things cost a deploy cycle each and are worth not rediscovering. `tool_results` entries
 are `{name, tool_call_id, content}` with content a JSON **string** — reading `output`/`result`
 yields empty payloads while every hand-written unit test passes, which is why these tests build

@@ -174,6 +174,28 @@ def test_the_owner_deletes_their_conversation(store):
     assert traces_of(store, mid) == []
 
 
+def test_the_agents_own_log_of_it_goes_too_and_nobody_elses(store, monkeypatch, tmp_path):
+    """Stage 135: the agent keeps a durable log per conversation, keyed by the owner's thread
+    key. Deleting the conversation deletes that log, and only that one."""
+    from agent_runtime import conversation_log, thread_scope
+
+    monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path))
+    monkeypatch.setenv(conversation_log.ENV, "1")
+    conversation_log.forget_cache()
+    mid = conversation(ALICE)
+    as_user(ALICE, lambda: mm.save_session_snapshot(mid, {"title": "Flood risk", "threadId": "thread-7",
+                                                         "messages": [], "layers": []}))
+    keys = {who: as_user(who, lambda: thread_scope.scoped("thread-7")) for who in (ALICE, BOB)}
+    assert keys[ALICE] != keys[BOB]
+    for key in keys.values():
+        conversation_log.append(key, "turn", {"userQuery": "secret question", "answer": "a"})
+    res = client_as(ALICE).delete(f"/agent/conversations/{mid}")
+    assert res.status_code == 200
+    assert res.get_json() == {"deleted": True, "memoryId": mid, "traces": 2}   # the reply is unchanged
+    assert not conversation_log.path_for(keys[ALICE]).exists()
+    assert conversation_log.path_for(keys[BOB]).exists()
+
+
 def test_it_is_gone_from_the_list_at_once(store):
     """The client re-lists the instant the delete returns; a delete is not searchable before a
     refresh, so without asking for one the row comes straight back."""
