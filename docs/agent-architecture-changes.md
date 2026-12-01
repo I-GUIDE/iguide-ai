@@ -151,6 +151,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 152 | [Create mode is a page plugin of its own, shown only where the agent has it](#stage-152) | 2026-12-01 | The maintainer's request: create mode's toggle, banner and request flag leave the Tools plugin for `src/plugins/create/`, so `?ui-without=create` drops it, and the toggle shows only where `/agent/plugins` lists `create_mode` as on. The list read create mode as "off" on every deployment; it now reads its gate as a turn with the toggle pressed |
 | 153 | [A deployment's profile](#stage-153) | 2026-12-01 | Step 6 of the plan: `AGENT_PROFILE` names a JSON profile (`deploy/profiles/`) with the plugins it enables or leaves out, per-tool limits and `extends`. A misread profile stops the boot; the banner and the plugin list name the profile; `deploy/` is protected in the admin gate |
 | 154 | [A view's errors reach its user, and the agent on request](#stage-154) | 2026-12-01 | The host's helper in a view's frame reports the view's uncaught errors and rejected promises, with the line in the author's page; the pane shows them as text, with "Ask the agent to fix it". The CSV case study's bug would have shown on first open |
+| 155 | [A layer appearing does not take the pane from a view](#stage-155) | 2026-12-01 | A view that saved a GeoJSON lost the pane: the map drew the upload and opened itself over the view. The map now opens by itself only when the pane is closed or already the map |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16752,3 +16753,23 @@ cleaned and capped; an empty report still reads as one. Every `npm run check:*` 
 
 **Still open:** the check before install (a draft's page served to its author before installing,
 or a browser where the host runs), and a check the agent can run itself in create mode.
+
+## Stage 155 — A layer appearing does not take the pane from a view {#stage-155}
+
+**Why.** Found on the prototype server by its session's tests (2026-12-01): a user's view that
+saves a GeoJSON (`files.save`, stage 139) lost its pane. The save is an upload; the map plugin's
+upload hook draws an uploaded GeoJSON as a layer; and `MapEffects` opens the map the first time a
+layer appears. The pane is one slot (`main`), so the map replaced the view, which the user had not
+asked for, and the view's frame was torn down mid-answer.
+
+**Change.** `MapEffects` (`src/plugins/map/MapPane.tsx`) opens the map on the first layer only when
+the pane is closed or already shows the map. With another entry in the pane (a view) the layer is
+still added and the Map button shows it; the effect stays armed, as before, for the next time.
+Restoring a saved conversation still opens the map, on purpose (`session.ts`).
+
+**Checked in the browser** (dev server and a local agent; the plugin listing faked as in stage 154):
+a view with `files.save` saved `points.geojson` from a button. Without the change the pane switched
+to the map, and the view's own "saved" line never appeared because its frame was gone. With it the
+view stayed in the pane and showed "saved points.geojson", no map was mounted, and pressing Map
+showed the map with the points layer. With the pane closed, attaching a GeoJSON still opened the map
+by itself. Every `npm run check:*` and the build pass.

@@ -96,8 +96,12 @@ export function MapEffects() {
   const layers = useMap((s) => s.layers);
   // Progressive map: auto-reveal ONCE the first time a layer appears, then respect the
   // manual show/hide toggle (don't fight the user). Re-arm after layers are cleared.
+  // Never over something else in the pane (stage 155): a view that saved a GeoJSON
+  // (files.save) had the map draw the upload and take the pane from it, though the user had not
+  // switched. The layer is still added; the Map button shows it.
   useEffect(() => {
-    if (layerCount && !refs.autoRevealed) { refs.autoRevealed = true; shell.openMain('map'); }
+    const otherInPane = shell.mainOpen && !!shell.mainKey && shell.mainKey !== 'map';
+    if (layerCount && !refs.autoRevealed && !otherInPane) { refs.autoRevealed = true; shell.openMain('map'); }
     if (!layerCount) refs.autoRevealed = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layerCount]);
