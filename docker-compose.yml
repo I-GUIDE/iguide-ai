@@ -232,6 +232,8 @@ services:
   # must be the same here and on agent-api; on agent-api it is what enables the internal route.
   # G3b: AGENT_GATEWAY_STORAGE=1 (in .env) makes the front answer the storage routes and push each
   # turn's history in; it needs the conversation store's settings and the agent_chat_files volume.
+  # G3c: AGENT_GATEWAY_CHECKS=1 (in .env) judges each relayed answer against the gateway's records.
+  # The code-run judge also needs AGENT_CODE_EXEC_SERVICE_URL here, as on agent-api.
   gateway:
     profiles: ["gateway"]
     build:
@@ -246,11 +248,13 @@ services:
     environment:
       - AGENT_GATEWAY_AGENT_URL=http://agent-api:5002
       - AGENT_FILE_STORAGE_ROOT=/app/agent_chat_files
+      - AGENT_CODE_RUNS_DIR=/var/lib/iguide-code-runs
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     env_file:
       - .env
     volumes:
       - agent_chat_files:/app/agent_chat_files
+      - code_runs:/var/lib/iguide-code-runs:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5080/health', timeout=5)"]
@@ -319,6 +323,7 @@ services:
       - AGENT_CODE_EXEC_EGRESS_PROFILES=${AGENT_CODE_EXEC_EGRESS_PROFILES:-}
       - AGENT_CODE_EXEC_EGRESS_BLOCK=${AGENT_CODE_EXEC_EGRESS_BLOCK:-}
       - AGENT_FILE_STORAGE_ROOT=/app/agent_chat_files
+      - AGENT_CODE_RUNS_DIR=/var/lib/iguide-code-runs
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     env_file:
       - path: gateway.env
@@ -328,6 +333,7 @@ services:
       - /tmp/iguide_codeexec:/tmp/iguide_codeexec
       - egress_log:/var/log/iguide-egress:ro
       - egress_profiles:/var/lib/iguide-egress/profiles
+      - code_runs:/var/lib/iguide-code-runs
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5057/health', timeout=5)"]
@@ -421,5 +427,6 @@ networks:
 volumes:
   egress_log:
   egress_profiles:
+  code_runs:
   agent_chat_files:
   agent_db_data:

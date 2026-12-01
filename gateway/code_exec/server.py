@@ -203,6 +203,10 @@ def start_run(request: Request, spec: Dict[str, Any]) -> JSONResponse:
     out = tempfile.NamedTemporaryFile(prefix=f"{name}_out_", delete=False)
     err = tempfile.NamedTemporaryFile(prefix=f"{name}_err_", delete=False)
     proc = fork_safe.popen(argv, stdout=out, stderr=err)
+    # The service's own record that this turn ran code (G3c: gateway/checks.py reads it).
+    from gateway.code_exec import records
+
+    records.note(_turn(spec), name)
     with _lock:
         _sweep()
         _runs[name] = {"proc": proc, "out": out.name, "err": err.name, "ended": None}

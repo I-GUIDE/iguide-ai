@@ -31,6 +31,12 @@ Storage (G3b, ``AGENT_GATEWAY_STORAGE=1``)
     have made and sends them back as the stream's last event, which the front writes and does not
     relay (``api/internal_routes.py``). With the flag unset these routes are forwarded, as in G3a.
 
+Answer checks (G3c, ``AGENT_GATEWAY_CHECKS=1``)
+    The relayed stream passes through ``gateway/checks.py``. The final answer is judged against the
+    gateway's own records (its chat-only decision, the map layers it relayed, the code runs its
+    service started), and a correction is appended in the agent's one banner when a claim has no
+    record behind it. The stored answer (G3b) gets the same correction.
+
 Every other route (``/agent/*``, ``/query``, ``/query/batch``)
     Forwarded unchanged, credentials included, so the agent decides them exactly as today.
 
@@ -53,6 +59,8 @@ from typing import Any, Dict, Iterator, Optional
 
 import requests
 from flask import Flask, Response, jsonify, request, stream_with_context
+
+from gateway import checks
 
 logger = logging.getLogger("gateway.front")
 
@@ -306,6 +314,10 @@ def chat_stream():
     out_headers = [(k, v) for k, v in upstream.raw.headers.items()
                    if k.lower() not in _HOP and not k.lower().startswith("access-control-")]
 
+    judge = None
+    if checks.enabled():
+        judge = checks.StreamJudge(checks.facts_for(body, data), agent_api._sse_event)
+
     def relay() -> Iterator[bytes]:
         seen = b""
         registered = False
@@ -326,6 +338,8 @@ def chat_stream():
                 else:
                     keep = _held_tail(pending)
                     out, pending = (pending[:-keep], pending[-keep:]) if keep else (pending, b"")
+                if judge is not None:
+                    out = judge.feed(out)       # whole events, the final answer judged (G3c)
                 if not out:
                     continue
                 chunk = out
@@ -339,10 +353,18 @@ def chat_stream():
                             from gateway import turns
 
                             turns.register(turn, user)
+            if judge is not None:
+                pending = judge.feed(pending) + judge.finish()
             if pending:
                 yield pending
             if record_raw is not None:
                 record = _parse_record(record_raw)
+                if record and judge is not None:
+                    # What is stored is what the client was shown.
+                    for part in ("memory", "trace"):
+                        held = record.get(part)
+                        if isinstance(held, dict) and isinstance(held.get("answer"), str):
+                            held["answer"] = checks.correct(held["answer"], judge.facts)
                 warning = write_record(record, user) if record else \
                     "persistent_memory_update_failed: the turn's record was unreadable"
                 if warning:

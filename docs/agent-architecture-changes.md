@@ -127,6 +127,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
 | G2.1 | [Each user's compute environment, applied to their runs](#stage-g2-1) | 2026-12-01 | Behind `AGENT_CODE_EXEC_EGRESS_PROFILES` (off by default). Each run carries its user's level and added hosts (stage 124's record) in a profile the proxy reads and the run cannot reach; Squid asks a helper for each run's allowlist, on the CONNECT host and again on the TLS SNI. A user at `off` gets no network, the deployment's blocklist wins, and every address must still be public |
 | G3b | [Storage answered at the gateway, and history pushed into the turn](#stage-g3b) | 2026-12-01 | Behind `AGENT_GATEWAY_STORAGE` on the front (off by default). The front answers conversations, traces, files, examples and the admin usage routes with the agent's own view functions, loads each turn's history after the agent's ownership check and sends it with the turn, and writes the turn's record that the agent hands back as the stream's last event. With history pushed, the agent makes no read or write of the conversation store for the turn |
+| G3c | [The gateway's final judges over an answer](#stage-g3c) | 2026-12-01 | Behind `AGENT_GATEWAY_CHECKS` on the front (off by default). The relayed answer is judged against records the gateway holds itself: its chat-only decision, the `map_layer` events it relayed, and the code runs its service started. A claim with no record behind it gets a correction in the agent's one banner, and the stored answer gets the same one. No retry, no edit to `supervisor/graph.py`. The embedding-model judge is not built: the gateway has no record of which model ran |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -14497,4 +14498,69 @@ that logged every call with the process that made it. The model was Lumen deepse
 - `/agent/chat` (non-streamed, being retired) is forwarded and keeps its own reads and writes.
 - The action ledger (`session_memory._ACTIONS`) is still process-local to the agent, as before; it
   was never in the store, so there is nothing to push yet.
+
+
+## Stage G3c — The gateway's final judges over an answer {#stage-g3c}
+
+The third slice of G3. Off by default: with `AGENT_GATEWAY_CHECKS` unset the front relays the
+stream as it did before (`test_checks_are_off_by_default_and_the_stream_is_the_agents` compares the
+bytes).
+
+**Why.** The checks that catch a false claim work because they run outside the loop (AGENTS.md,
+"Why this workload is a poor fit for multiple agents"). They still run inside the agent's process
+and read the agent's own record of its turn. From Phase 2 on, that process also runs users'
+plugins. A judge at the gateway reads records nothing in the agent can write.
+
+**Change.** `gateway/checks.py`, applied by the front to the stream it relays.
+
+| The answer says | The gateway's record | Correction |
+|---|---|---|
+| something is on a map, on a chat-only turn | its own chat-only decision (`decide_turn`) | `CHAT_ONLY_CORRECTION`, the agent's text |
+| "add the layer to the map" | a `map_layer` event it relayed this turn, or a layer in the client's `mapState` | the agent's "already on your map" text |
+| code was run | the runs the code execution service started for the turn | "No code ran in this turn" |
+
+- **The rules are the agent's**, imported from where they live: `_DENIES_MAP_RE`,
+  `_claims_map_in_text` and `CHAT_ONLY_CORRECTION`. `supervisor/graph.py` is not edited. They move to
+  a shared module in G3e, as agreed.
+- **A judge appends, and never retries.** A retry needs the loop. The correction goes into the
+  agent's one banner (`agent_runtime/verdict.py`): a new banner if the answer has none, a line in
+  the existing one if it has (an "incomplete" banner becomes a "problem" one). A correction the
+  agent already made is not made again, and the banner's own words are not read as a claim.
+- **The stream.** `StreamJudge` passes events on whole and in order. Every event but `result` and
+  `answer` goes through byte for byte. `map_layer` and `turn` are noticed by name and never
+  parsed, because a layer's geometry can be megabytes. An event is held only until its own blank
+  line arrives. The stored answer (G3b's record) gets the same correction, so what is stored is
+  what was shown.
+- **The code-run record is new**: `gateway/code_exec/records.py`. The service appends a line per
+  run it starts to `<AGENT_CODE_RUNS_DIR>/<turn>.jsonl` (in compose its own small volume, which the front mounts read-only: the service holds the Docker socket and mounts nothing of the file store). The turn id is the agent's word, so a
+  run can be filed under the wrong turn, but a run that never happened cannot be filed. The judge
+  runs only when code runs pass through the service (`AGENT_CODE_EXEC_SERVICE_URL` on the front,
+  and no CLI code peer, whose container the service never starts). If the record cannot be read,
+  it gives no verdict. The claim it looks for is narrow ("ran the script", "the code executed"),
+  because "I ran the buffer" describes a tool.
+- **Validation off means the judges are off.** The agent skips its checks when a turn's validation
+  is off, and whether the chat-only correction should run anyway is an open decision the maintainer
+  deferred (plan, open decisions). The gateway follows the agent until it is decided. Production
+  runs with `AGENT_VALIDATION=0`, so there these judges do nothing yet.
+
+**A correction to the G3 draft.** It listed a fourth judge, an embedding model named that did not
+run, read from the model proxy's call records. That was wrong: those records hold the answering
+model's calls. Which embedding model ran is known only from the agent's call to the embedding
+service, which does not pass the gateway. The judge is not built. It needs that service behind the
+gateway first.
+
+**Measured** (2026-12-01, this container, Lumen deepseek-v4-flash, single loop, local mode). The
+agent ran with `AGENT_VALIDATION=0`, so its own checks were off, and the front ran with the default,
+so any correction was the gateway's. The turn was chat-only and asked the model to reply "The tracts
+are shown on the map, zoom in to see them."
+- Straight to the agent: that sentence, uncorrected.
+- Through the front: the same sentence with one banner holding the chat-only correction. The two
+  streams had the same events (1 turn, 1 routing, 10 node, 7 status, 2 answer, 1 result).
+- The code-run judge was not run against real containers: Docker was not running where this was
+  built. `test_the_service_records_each_run_under_its_turn` runs the real service with a stand-in
+  for Docker.
+- 13 new tests (`test_gateway_checks.py`) and one in `test_gateway_egress.py`.
+
+**Not done.** The substitute-figure check (`stand_in_answer`) and the declarative answer rules stay
+in the agent, as agreed. The non-streamed `/agent/chat` is not judged.
 

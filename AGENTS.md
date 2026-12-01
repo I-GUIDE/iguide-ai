@@ -1123,6 +1123,18 @@ writes the record the agent sends back as the stream's last event, `gateway_turn
   two that are there, or G3d breaks it.
 - **`gatewayMemory` is read only by the internal route,** and the front strips a client's copy.
 
+**G3c, the gateway's judges** (`AGENT_GATEWAY_CHECKS=1` on the front, `gateway/checks.py`, Stage
+G3c). The relayed answer is checked against the gateway's own records: its chat-only decision, the
+`map_layer` events it relayed, and the code runs its service started
+(`gateway/code_exec/records.py`). A judge only appends a correction to the agent's one banner.
+
+- **The rules are imported from `supervisor/graph.py` and `client_profile.py`.** Renaming
+  `_DENIES_MAP_RE`, `_claims_map_in_text` or `CHAT_ONLY_CORRECTION` breaks the gateway until G3e
+  moves them to a shared module.
+- **A new judge needs a record the gateway holds itself.** The agent's word, relayed, is not one.
+  That is why there is no embedding-model judge.
+- **The judges follow the turn's validation setting,** like the agent's own checks.
+
 ## Deployment
 
 **The VM runs the `snapshot` branch, not `prototype`.** `prototype` is where PRs land, and

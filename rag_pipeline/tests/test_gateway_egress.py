@@ -527,3 +527,18 @@ def test_service_refuses_a_malformed_profile(service):
     r = _call(service, "POST", "/v1/runs", {"work": str(work),
                                             "egress_profile": {"level": "everything"}})
     assert r.status_code == 400 and "egress_profile" in r.json()["error"]
+
+
+def test_the_service_records_each_run_under_its_turn(service, clean_env):
+    """G3c: the gateway judges "code was run" by this record, which only the service writes."""
+    from gateway.code_exec import records
+
+    turn = "0123456789abcdef0123456789abcdef"
+    assert records.runs(turn) == []
+    clean_env.setattr(ce, "_current_turn_id", lambda: turn)
+    r = ce.get_code_executor().execute("print('x')")
+    assert r.exit_code == 0
+    recorded = records.runs(turn)
+    assert len(recorded) == 1 and recorded[0]["run"].startswith("agentexec_")
+    assert records.runs("another-turn-0001") == []
+    assert records.runs("../etc") is None
