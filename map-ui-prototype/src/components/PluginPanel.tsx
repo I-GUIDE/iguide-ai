@@ -133,6 +133,13 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
 
 export function PluginPanel(p: Props) {
   const [sub, setSub] = useState<SubTab>('installed');
+  // Whether the Tools tab is working on the shared dev profile (stage 126): everyone holding this
+  // deployment's key shares its skills, tools, rules and switches, and the tab says so.
+  const [standIn, setStandIn] = useState<string | null>(null);
+  useEffect(() => {
+    if (p.live) void fetchToolSwitches(p.cfg).then((s) => setStandIn(s?.standIn ?? null));
+    else setStandIn(null);
+  }, [p.cfg, p.live]);
   return (
     <div className="demopanel pluginpanel" aria-label="Tools">
       {/* Stays in view while the list scrolls: the list is long, and the way to the Market
@@ -152,6 +159,12 @@ export function PluginPanel(p: Props) {
           ))}
         </div>
       </div>
+      {standIn && (
+        <p className="plugin-when skill-note standin-note" role="status">
+          Not signed in: you are using this deployment's shared dev profile, <b>{standIn}</b>. Everyone with
+          its key shares these skills, tools, rules and switches.
+        </p>
+      )}
       <div role="tabpanel" aria-label={sub === 'installed' ? 'Installed tools' : 'Tool market'}>
         {sub === 'installed' ? (
           <>

@@ -192,7 +192,7 @@ def effective(user: Any = None) -> Dict[str, Any]:
     if user is None:
         from agent_runtime import identity
 
-        user = identity.current_user()
+        user = identity.personal_user()
     top = ceiling()
     record = get(user)
     chosen = record["level"] or top
@@ -222,7 +222,7 @@ def make_tools() -> List[Any]:
     def request_network_host(host: str, reason: str) -> str:
         """Runs only after the user approved this exact call (the compute_env plugin always asks)."""
         try:
-            record = add_host(identity.current_user(), host)
+            record = add_host(identity.personal_user(), host)
         except EnvError as exc:
             return json.dumps({"ok": False, "error": str(exc)})
         eff = effective()

@@ -363,3 +363,85 @@ def current_user() -> Optional[User]:
 def current_user_id() -> Optional[str]:
     user = _USER.get()
     return user.id if user else None
+
+
+# ---------------------------------------------------------------------------
+# The stand-in profile for dev and local mode (architecture stage 126)
+# ---------------------------------------------------------------------------
+# Skills, a user's tools and drafts, guards, rules, the compute environment and the tool switches
+# are kept per user, so a deployment that identifies nobody (dev, local) could not use them at all:
+# the prototype VM, run in dev mode behind an API key, refused every one of them.
+#
+# AGENT_DEV_USER=<name> gives those PERSONAL stores one shared owner, and nothing else. It is
+#   * off by default, and ignored in token and demo mode;
+#   * in dev mode, honoured only when the API key gate is on (AGENT_CHAT_API_KEY set), because the
+#     routes and turns that reach these stores have then already checked the key; with the gate
+#     off it would be a profile anyone could write to, so it is refused, with a warning;
+#   * never an identity: current_user() stays None, so conversations, files, thread scoping, the
+#     model proxy's attribution and every ownership check behave exactly as before. "No identity"
+#     still means session scoping, never one shared owner of everyone's files (_require_user).
+# Everyone holding the dev key shares this one profile, and the UI says so.
+DEV_USER_ENV = "AGENT_DEV_USER"
+DEV_USER_ROLE = 8          # "Trusted user": an ordinary account, not a moderator
+_DEV_NAME = __import__("re").compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+_NOBODY: ContextVar[bool] = ContextVar("agent_identity_nobody", default=False)
+_WARNED: Dict[str, bool] = {}
+
+
+def _warn_once(key: str, message: str) -> None:
+    if not _WARNED.get(key):
+        _WARNED[key] = True
+        import logging
+
+        logging.getLogger(__name__).warning(message)
+
+
+def dev_stand_in() -> Optional[User]:
+    """The shared profile of a dev or local deployment, or None (see the note above)."""
+    raw = (os.getenv(DEV_USER_ENV) or "").strip().lower()
+    if not raw:
+        return None
+    from agent_runtime import deployment_mode
+
+    if deployment_mode.is_local():
+        pass
+    elif deployment_mode.is_dev():
+        if not (os.getenv("AGENT_CHAT_API_KEY") or "").strip():
+            _warn_once("nokey", f"{DEV_USER_ENV} is set but AGENT_CHAT_API_KEY is not: a shared "
+                                "profile anyone could write to is refused; set the key or unset "
+                                f"{DEV_USER_ENV}")
+            return None
+    else:
+        _warn_once("mode", f"{DEV_USER_ENV} is ignored in {deployment_mode.current_mode()} mode; it "
+                           "applies only in dev and local mode")
+        return None
+    if not _DEV_NAME.match(raw):
+        _warn_once("name", f"{DEV_USER_ENV}={raw!r} is not a short lowercase name; ignored")
+        return None
+    return User(id=f"dev:{raw}", role=DEV_USER_ROLE)
+
+
+def personal_user() -> Optional[User]:
+    """The owner of the caller's PERSONAL stores: the signed-in user, else the dev stand-in.
+    Never use it for conversations, files or any ownership check; use current_user() there."""
+    user = _USER.get()
+    if user is not None or _NOBODY.get():
+        return user
+    return dev_stand_in()
+
+
+def is_stand_in(user: Any) -> bool:
+    return user is not None and str(getattr(user, "id", "") or "").startswith("dev:")
+
+
+class as_nobody:
+    """``with as_nobody():`` no user and no stand-in, for something built once and shared by every
+    caller (the cached tool list)."""
+
+    def __enter__(self) -> "as_nobody":
+        self._tokens = (_USER.set(None), _NOBODY.set(True))
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        _USER.reset(self._tokens[0])
+        _NOBODY.reset(self._tokens[1])

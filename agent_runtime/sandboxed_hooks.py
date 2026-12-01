@@ -79,7 +79,7 @@ def _installed(ctx: Any) -> List[Tuple[Dict[str, Any], Dict[str, bytes]]]:
     from agent_runtime import identity, user_skills
 
     try:
-        user = identity.current_user()
+        user = identity.personal_user()
         found = [(r, f) for r, f in user_skills.installed_plugins(user) if r.get("hooks")] if user else []
     except Exception:  # noqa: BLE001 - the store unreadable is "no hooks", logged
         logger.warning("users' hooks: the store could not be read", exc_info=True)

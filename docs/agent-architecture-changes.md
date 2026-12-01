@@ -122,6 +122,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 123 | [A user's guards and checks, run in the sandbox](#stage-123) | 2026-12-01 | Route 2: a sandboxed plugin may declare a `before_tool` guard for named tools and an `answer_check`; the host tests them and runs them in the sandbox, only in their owner's turns. A guard that fails denies. 0.26 s a run |
 | 124 | [Each user's compute environment: the record, the panel, and asking for a host](#stage-124) | 2026-12-01 | A per-user network level (within the deployment's egress ceiling) and added hosts; the agent may ask for a host, and only the user's approval adds it. `compute_env.effective()` is what the egress proxy will read; until it does, the panel says the record is not applied |
 | 125 | [The tab says Tools, and a user can switch a built-in off for themselves](#stage-125) | 2026-12-01 | UI "Plugins" becomes "Tools" (plugin stays the package's name in code and API); a per-user switch removes a built-in's tools from that user's turns, and the loop is told. Found on the way: the shared plugin list leaked the caller's state, and a refusal mentioning the map triggered the map retry |
+| 126 | [A shared dev profile for the personal stores](#stage-126) | 2026-12-01 | `AGENT_DEV_USER` gives skills, tools, rules, compute environment and switches one owner in local mode and in dev mode behind the API key; never an identity, so conversations and files are unchanged. Live: dev mode, key only, a tool uploaded and used |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -14299,6 +14300,72 @@ loop:
   - the shared list built as nobody;
   - the loop's note.
 - `rag_pipeline/tests/test_map_claim_negation.py` (8 cases) covers the map-claim fix.
+
+## Stage 126 — A shared dev profile for the personal stores {#stage-126}
+
+**Why.** The prototype VM runs in dev mode behind an API key, and dev mode identifies nobody
+(`_require_user` returns None there). These stores are per user, so every one of them refused with
+"sign in": skills, a user's tools and create-mode drafts, guards, rules, the compute environment and
+the tool switches. The user could not test stages 115 to 125 on the VM (2026-12-01).
+
+**Change** (`agent_runtime/identity.py`):
+- **`AGENT_DEV_USER=<name>`** creates a stand-in profile, `User(id="dev:<name>", role=8)`. Role 8 is
+  "Trusted user", an ordinary account and not a moderator.
+- **Where it applies:**
+  - It is off by default.
+  - It is honoured in local mode.
+  - It is honoured in dev mode **only with the API key gate on** (`AGENT_CHAT_API_KEY` set). Every
+    route and turn that reaches these stores has then checked the key. With the gate off it would
+    be a profile anyone could write to, so it is refused with a warning.
+  - It is ignored in token and demo mode, which identify people or pin an audience.
+  - A malformed name is refused.
+- **`identity.personal_user()`** returns the signed-in user, else the stand-in. Only the personal
+  stores read it:
+  - installed skills, tools and their gate (`plugins/builtin.py`);
+  - users' hooks;
+  - the turn's rules;
+  - create mode's submit;
+  - the compute environment and `request_network_host`;
+  - the tool switches.
+  - The routes use it through `_personal_caller` in `api/server.py`, a wrapper over
+    `_examples_caller` registered for the skills, rules, compute-environment and switch blueprints.
+- **It is never an identity.** `current_user()` stays None, so conversations, files, thread
+  scoping, the model proxy's attribution and every ownership check behave exactly as before. This
+  holds to `_require_user`'s rule: "no identity" means session scoping, never one shared owner who
+  can read everyone's files. Examples keep `_examples_caller` and are unchanged.
+- **The cached tool list is built with `identity.as_nobody()`,** with no user and no stand-in. A dev
+  deployment's shared profile must not become what the list describes (stage 125's rule).
+- **It is said where it matters:**
+  - at boot, as a warning naming the profile;
+  - in `GET /agent/tool-switches` (`standIn`);
+  - in the Tools tab: "Not signed in: you are using this deployment's shared dev profile, team.
+    Everyone with its key shares these skills, tools, rules and switches."
+- **The test conftest clears `AGENT_DEV_USER`,** so a developer's `.env` cannot hand the suite an
+  owner.
+
+**Checked live** in dev mode with only an API key: `AGENT_MODE=dev`, `AGENT_CHAT_API_KEY` set and
+`AGENT_DEV_USER=team`, with Lumen deepseek-v4-flash, the single loop and the real sandbox image.
+- **At the HTTP level:**
+  - the boot log named `dev:team`;
+  - `GET /agent/tool-switches` with the key answered `standIn: "team"`;
+  - without the key it answered `Forbidden: invalid API key`.
+- **In the browser:**
+  - the Tools tab showed the notice;
+  - uploading `polygon-area.zip` stored it after the host's tests (45 s, including the sandbox's
+    first start in a fresh process);
+  - with `two_squares.geojson` attached, the turn called `polygon_area_km2` and answered 1.230 +
+    4.922 = 6.152 km² (EPSG:32632);
+  - there were no page errors.
+
+`rag_pipeline/tests/test_dev_profile.py` (11) covers:
+- the modes, the key gate and the name rule;
+- that it is never an identity (`current_user`, thread scoping);
+- a signed-in user winning, and `as_nobody`;
+- the turn using the stand-in's rules and switches;
+- the real app's routes (`/agent/tool-switches`, `/agent/skills`) serving it.
+
+**To use it on the VM:** add `AGENT_DEV_USER=team` (any short lowercase name) to the VM's `.env`
+beside its `AGENT_CHAT_API_KEY`, and recreate `agent-api`.
 
 ## Stage G3a — Sign-in at the gateway's front, and the agent's internal turn route {#stage-g3a}
 

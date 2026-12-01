@@ -167,6 +167,11 @@ logger.info("Plugins loaded: %s", ", ".join(p.id for p in _plugins.registry().pl
 from agent_runtime import rules as _rules  # noqa: E402
 
 logger.info("Rules from %s: %d", _rules.FILE_ENV, len(_rules.deployment_rules()))
+# The shared dev profile (stage 126), said at boot: its absence when expected, or its presence on a
+# deployment that should identify people, is a setting to notice before the first turn.
+if identity.dev_stand_in() is not None:
+    logger.warning("Shared dev profile %r owns skills, tools, rules and switches for callers who "
+                   "are not signed in (%s)", identity.dev_stand_in().id, identity.DEV_USER_ENV)
 # Local mode names every endpoint it can still reach, local or REMOTE. The writes this mode
 # exists to prevent were silent: nothing said "this laptop is about to write to production".
 for _line in deployment_mode.local_mode_report():
@@ -1956,23 +1961,34 @@ def agent_example_publish(example_id):
         return _example_error(exc)
 
 
+def _personal_caller():
+    """The examples caller, for the PERSONAL stores (skills, tools, rules, compute environment,
+    switches): when nobody is signed in, the dev or local stand-in profile (AGENT_DEV_USER, stage
+    126) owns them. Only these routes use it; conversations, files and examples keep
+    _examples_caller, where "nobody" stays nobody."""
+    user, refused = _examples_caller()
+    if refused:
+        return user, refused
+    return (user if user is not None else identity.personal_user()), None
+
+
 # Users' skills (architecture stage 115): the routes live in api/skill_routes.py, so the gateway
 # can move them whole; the caller is established as the examples routes establish it.
 from api.skill_routes import make_blueprint as _skills_blueprint  # noqa: E402
 
-app.register_blueprint(_skills_blueprint(_examples_caller))
+app.register_blueprint(_skills_blueprint(_personal_caller))
 # A user's own rules (stage 119), the same way.
 from api.rules_routes import make_blueprint as _rules_blueprint  # noqa: E402
 
-app.register_blueprint(_rules_blueprint(_examples_caller))
+app.register_blueprint(_rules_blueprint(_personal_caller))
 # Each user's compute environment (stage 124), the same way.
 from api.compute_env_routes import make_blueprint as _compute_env_blueprint  # noqa: E402
 
-app.register_blueprint(_compute_env_blueprint(_examples_caller))
+app.register_blueprint(_compute_env_blueprint(_personal_caller))
 # Each user's on/off switches on built-in tools (stage 125), the same way.
 from api.plugin_prefs_routes import make_blueprint as _plugin_prefs_blueprint  # noqa: E402
 
-app.register_blueprint(_plugin_prefs_blueprint(_examples_caller))
+app.register_blueprint(_plugin_prefs_blueprint(_personal_caller))
 # Gateway G3a: the internal turn route, present only with AGENT_GATEWAY_TOKEN set.
 app.register_blueprint(_internal_routes.make_blueprint(lambda: agent_chat_stream()))
 

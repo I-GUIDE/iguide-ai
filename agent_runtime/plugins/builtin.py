@@ -76,7 +76,7 @@ def _skill_roots_for_turn(ctx):
     from agent_runtime.skills import default_skill_roots
 
     try:
-        installed = user_skills.installed_roots(identity.current_user())
+        installed = user_skills.installed_roots(identity.personal_user())
     except Exception:  # noqa: BLE001 - a broken store must not take the shipped skills down
         installed = []
     if not installed:
@@ -283,7 +283,7 @@ def _user_plugins(ctx):
 
     session = ctx.child_thread("codeexec") if ctx.thread_id else None
     tools = []
-    for record, files in user_skills.installed_plugins(identity.current_user()):
+    for record, files in user_skills.installed_plugins(identity.personal_user()):
         if not record.get("tool"):
             continue  # hooks only (stage 123): it guards or checks, and binds no tool
         try:
@@ -301,7 +301,7 @@ def _user_plugins_when(ctx) -> bool:
     from agent_runtime import identity, user_skills
 
     try:
-        return user_skills.has_installed_plugins(identity.current_user())
+        return user_skills.has_installed_plugins(identity.personal_user())
     except Exception:  # noqa: BLE001
         return False
 
@@ -384,7 +384,7 @@ def _compute_env_when(ctx) -> bool:
     from agent_runtime import compute_env, identity
 
     try:
-        return compute_env.ceiling() != "off" and bool(identity.current_user_id())
+        return compute_env.ceiling() != "off" and identity.personal_user() is not None
     except Exception:  # noqa: BLE001
         return False
 
