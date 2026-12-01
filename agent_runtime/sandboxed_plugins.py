@@ -336,7 +336,12 @@ def _check(got, exp):
         except Exception:
             return False
     if isinstance(exp, dict) and "contains" in exp:
-        return str(exp["contains"]).lower() in json.dumps(got).lower()
+        # The value as text: a string as it is, anything else as JSON with its characters kept.
+        # Escaped JSON hid every non-ASCII character and every newline of a string from the
+        # comparison, so an expected "Card \u2014 Sample" could never match (stage 132, live).
+        _needle = str(exp["contains"]).lower()
+        _text = got if isinstance(got, str) else json.dumps(got, ensure_ascii=False)
+        return _needle in _text.lower() or _needle in json.dumps(got, ensure_ascii=False).lower()
     return got == exp
 
 _out = []

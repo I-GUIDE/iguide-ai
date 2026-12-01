@@ -231,3 +231,17 @@ def test_a_failing_case_says_what_the_tool_was_called_with(local):
     assert crash["results"][0]["called_with"] == {"args": ["text"], "files": {}}
     passing = sp.run_tests(package())
     assert "called_with" not in passing["results"][0]
+
+
+def test_contains_reads_text_as_text(local):
+    """Live, 2026-12-01: an expected "Card \u2014 Sample Points" never matched a result holding
+    exactly that, because the comparison escaped the result as ASCII JSON first."""
+    tool = "def run(args, files):\n    return {'card': '# Card \u2014 Sample\\n\\n## Size', 'rows': ['caf\u00e9', 'b']}\n"
+    r = sp.run_tests(package(**{"tool.py": tool.encode("utf-8"), "tests.json": json.dumps([{"args": {}, "expect": {
+        "card": {"contains": "card \u2014 sample"}, "rows": {"contains": "caf\u00e9"},
+        "card ": {"contains": "nothing"}}}]).encode()}))
+    failed = r["results"][0]["failed"]
+    assert set(failed) == {"card "}, failed
+    multiline = sp.run_tests(package(**{"tool.py": tool.encode("utf-8"), "tests.json": json.dumps(
+        [{"args": {}, "expect": {"card": {"contains": "Sample\n\n## Size"}}}]).encode()}))
+    assert multiline["ok"], multiline

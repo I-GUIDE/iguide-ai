@@ -31,7 +31,8 @@ with the value `run` returned.
   - A dotted key reaches inside: `stats.mean`, or `rows.0.name` for the first item of a list.
   - A plain value must be equal.
   - `{"approx": 1.23, "tol": 0.01}` passes within the tolerance. Use it for every computed float.
-  - `{"contains": "text"}` passes when the value, written as JSON, contains the text, in any case.
+  - `{"contains": "text"}` passes when the value contains the text, in any case. A value that is
+    not text (a list, an object, a number) is compared as its JSON.
 
 ## The grade
 

@@ -15169,7 +15169,7 @@ That is 34% less in every create-mode step, with two more tools. "Before" is sta
 guide the model reads once, through `plugin_draft_start`, is 3,461 characters and stays in the
 conversation.
 
-**Tests.** `rag_pipeline/tests/test_create_mode_guide.py` (22) covers:
+**Tests.** `rag_pipeline/tests/test_create_mode_guide.py` (23) covers:
 - the tool and guard templates passing the host's checks and tests as shipped, and the subagent
   template passing its checks;
 - start copying a template, never overwriting unasked, and the unchanged template refused at
@@ -15178,11 +15178,48 @@ conversation.
   test, and the same files loading as an ordinary skill;
 - the limits the guide states (parameters, cases, types, provenance sources, a subagent's tools
   and instructions) matching the code;
-- `next` for each kind of failure, the repeat count, and its reset;
+- `next` for each kind of failure, the repeat count, its reset, and its place before the cases;
 - the prompt staying under three quarters of its old size, with the contract said once.
+
+`test_sandboxed_plugins.py` (one new) covers `contains` on non-ASCII text, a list, and text across
+a line break.
 
 **Not held by a test.** The references are prose about `sandboxed_plugins.py` and
 `user_skills._check_agent`. Only the limits above are checked; a rule changed in the code has to be changed in `references/` by hand.
+
+**Checked live** on the prototype server (commit `fbc414a3`, Lumen deepseek-v4-flash, the single
+loop, the real sandbox image, dev mode with the shared profile), in the browser with Create on.
+The request was the one that failed before: "Create a tool to automatically create data cards or
+model cards using I-GUIDE DET (https://github.com/ptdarch/I-GUIDE-DET) for the outputs".
+
+| | Before (stages 127 to 128) | After |
+|---|---|---|
+| Outcome | No tool: the draft failed its test in both turns | `iguide_card` submitted at grade 2, five cases |
+| Time | 6 min 6 s, then 5 min 25 s | 2 min 39 s, one turn |
+| Model steps | 20, then 8, both ended by the progress rule | 22, ended normally |
+| `plugin_draft_test` runs | 5, all failing on one cause | 3: two failing on different causes, then a pass |
+| Whole-file rewrites of `tool.py` | 7 | 1, then three `edit_workspace_file` patches |
+
+- **What the model did:** loaded the skill, searched the gallery, read the repository, called
+  `plugin_guide("manifest")`, `plugin_draft_start("tool")`, `plugin_guide("tests")`, wrote the
+  manifest and the tool once, then tested and patched.
+- **It read the guide both ways.** It called `load_skill("writing-tool-plugins")` first, because
+  the skill is in the catalogue, and `plugin_guide` after. Both work; the note names only
+  `plugin_guide`.
+- **In the deployed sandbox, by hand:** each template started and tested (tool: grade 2 in 9.3 s
+  with the sandbox's first start; guard: grade 2 in 0.8 s; subagent: checks pass); the stage-129
+  failure reproduced gave the missing-key sentence, and the second run added the repeat sentence;
+  the unchanged template was refused at submit.
+
+**Two faults that run showed, fixed in the same stage.**
+- **`contains` could not match a non-ASCII character or a newline.** The harness compared the
+  expected text with `json.dumps(got)`, which escapes both, so an expected
+  "I-GUIDE Data Card — Sample Points" never matched a result holding exactly that. It cost the run
+  one failing test and a rewritten expectation. A string is now compared as text, and anything else
+  as JSON with its characters kept (`ensure_ascii=False`).
+- **`next` came last.** It was appended after the cases, and a case's result there was a whole
+  generated card. The stored trace keeps a result's first 1,200 characters and held no `next` at
+  all. It is now the fourth key, after `ok`, `grade` and `stage`.
 
 **Not changed.** The answer after a failed create-mode run is still the model's own account. The
 note now asks it to say when the last test failed or nothing was submitted, which is a request and

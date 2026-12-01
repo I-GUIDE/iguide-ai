@@ -230,6 +230,19 @@ def test_next_is_derived_from_the_failure(tool_py, expect, needle):
     assert out["ok"] is False and needle in out["next"], out["next"]
 
 
+def test_next_comes_before_the_cases():
+    """A case's result can be a whole generated document; `next` is read only if it comes first."""
+    t = tools()
+    call(t["plugin_draft_start"])
+    write(t, "tool.py", "def run(a, f):\n    return {'doc': 'x' * 3000, 'n': 7}\n")
+    write(t, "tests.json", json.dumps([{"name": "c", "args": {}, "expect": {"n": 3}}]))
+    raw = t["plugin_draft_test"].invoke({})
+    assert list(json.loads(raw))[:4] == ["ok", "grade", "stage", "next"]
+    assert raw.index('"next"') < 120 < raw.index('"cases"')
+    write(t, "plugin.json", "{}")
+    assert list(json.loads(t["plugin_draft_test"].invoke({})))[:3] == ["ok", "stage", "next"]
+
+
 def test_a_grade_three_draft_is_told_what_it_lacks():
     t = tools()
     call(t["plugin_draft_start"])

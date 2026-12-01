@@ -479,15 +479,18 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
         checked = sandboxed_plugins.check(files)
         if not checked["ok"]:
             out = {"ok": False, "stage": "checks", "issues": checked["issues"]}
-            out["next"] = next_step(out, session)
-            return json.dumps(out, default=str)
+            return json.dumps({"ok": False, "stage": "checks", "next": next_step(out, session),
+                               "issues": checked["issues"]}, default=str)
         report = sandboxed_plugins.run_tests(files)
         out = _summary(report)
         out["stage"] = "tests"
         if checked["issues"]:
             out["warnings"] = [i["message"] for i in checked["issues"] if i["level"] == "warning"]
-        out["next"] = next_step(out, session)
-        return json.dumps(out, ensure_ascii=True, default=str)
+        # `next` goes FIRST, after the verdict. A case's result can be thousands of characters (a
+        # whole generated document), and a sentence after five of those is a sentence not read.
+        head = {"ok": out["ok"], "grade": out["grade"], "stage": "tests", "next": next_step(out, session)}
+        return json.dumps({**head, **{k: v for k, v in out.items() if k not in head}},
+                          ensure_ascii=True, default=str)
 
     def plugin_draft_submit() -> str:
         try:
