@@ -1085,3 +1085,20 @@ def test_the_probe_reports_versions_not_just_names(monkeypatch):
     # An explicit override carries no versions, so nothing is pinned from it.
     monkeypatch.setenv(ce.PREINSTALLED_ENV, "numpy")
     assert ex.preinstalled_versions() == {}
+
+
+def test_a_missing_workspace_file_names_the_plugin_drafts_copy(tmp_path, monkeypatch):
+    """Stage 129: create mode keeps its draft in plugin_draft/. Asked to edit "tool.py", the bare
+    'no file' refusal sent a live turn into rewriting the whole file twice."""
+    monkeypatch.setenv("AGENT_CODE_EXEC_WORK_ROOT", str(tmp_path))
+    from agent_runtime.langchain_exec_tools import make_code_execution_tools
+
+    tools = {t.name: t for t in make_code_execution_tools(session_id="s::codeexec")}
+    call = lambda n, **kw: json.loads(tools[n].func(**kw))
+    assert call("write_workspace_file", path="plugin_draft/tool.py", content="X = 1\n")["ok"]
+    for name, kw in (("edit_workspace_file", {"old_text": "X = 1", "new_text": "X = 2"}),
+                     ("read_workspace_file", {})):
+        err = call(name, path="tool.py", **kw)["error"]
+        assert "'plugin_draft/tool.py'" in err and "plugin_draft_write" in err
+    assert call("edit_workspace_file", path="plugin_draft/tool.py", old_text="X = 1", new_text="X = 2")["ok"]
+    assert "plugin_draft" not in call("read_workspace_file", path="other.py")["error"]

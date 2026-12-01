@@ -125,6 +125,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 126 | [A shared dev profile for the personal stores](#stage-126) | 2026-12-01 | `AGENT_DEV_USER` gives skills, tools, rules, compute environment and switches one owner in local mode and in dev mode behind the API key; never an identity, so conversations and files are unchanged. Live: dev mode, key only, a tool uploaded and used |
 | 127 | [Create mode starts from this conversation, and searches before it writes](#stage-127) | 2026-12-01 | `plugin_draft_from_conversation` (the scripts that ran here and what each tool produced), `plugin_gallery_search` (the user's and the public tools), and a `provenance` record in `plugin.json`. Live: an analysis turn became a graded tool whose tests use that run's values |
 | 128 | [Create mode wraps a repository's method, and grade 1 is checked against the source](#stage-128) | 2026-12-01 | `plugin_source_repository` (pinned fetch, licence, which functions run on their own); the host stamps the repository and licence at submit; a `reproduces` claim is verified by the host reading the file at the commit. Live: grade 1 in 86 s, and an unlicensed source refused for listing |
+| 129 | [A tool's file reaches it where it looks, and a failing test says what it was handed](#stage-129) | 2026-12-01 | The harness passes a file parameter's path in `args[param]` as well as `files[param]`; a failing or crashing case reports `called_with`; `read_workspace_file`/`edit_workspace_file` name the draft's `plugin_draft/` copy. Live: a drafted DET card tool failed its test five times on 'got missing' |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 
@@ -14515,3 +14516,46 @@ loop and the real sandbox image:
 
 **Not done.** A paper as a starting point (the extractor and an open-access lookup exist, and need
 network this environment does not have), and a repository's notebooks as units.
+
+## Stage 129 — A tool's file reaches it where it looks, and a failing test says what it was handed {#stage-129}
+
+**Why.** A live create-mode run on the prototype server (2026-12-01, Lumen deepseek-v4-flash, the
+single loop, two turns, about 11 minutes) asked for a tool that writes I-GUIDE DET data and model
+cards. The agent drafted it and never got its own test to pass. Nothing was submitted.
+- **The cause.** The host passes a file parameter's path only in `files` (`files["file"]`), never in
+  `args`. That held in the draft tests and in a real turn alike, where `make_tool` takes file
+  parameters out of `args` before staging them. The drafted `tool.py` began
+  `if not args.get("file"): return None`, so it never looked at `files` and never read the file.
+- **Why it was not found.** `PACKAGE_SPEC` said only "the tool receives its local path", not where.
+  The test failure showed "expected 3, got missing" and nothing about what the tool was called
+  with. The model debugged with `execute_code`, called its inspection function directly (past the
+  faulty gate), saw the file read fine, and concluded the file was not being found. It rewrote
+  `tool.py` five more times; the last two rewrites were identical, so stage 42's progress rule
+  ended each run.
+- **What made it slower.** The draft lives in `plugin_draft/` of the conversation's workspace. The
+  model called `edit_workspace_file` on `tool.py` twice and was told only "no file 'tool.py' in the
+  working directory", so it re-sent the whole 15 KB file each time instead of a one-line patch.
+
+**Change.**
+- **`_HARNESS`** (`agent_runtime/sandboxed_plugins.py`) puts each file parameter's path into the
+  tool's `args` as well as its `files`, the same path in both. One place, so the draft tests, the
+  submit-time tests and a real turn all get it. A value the case gave in `args` for that parameter
+  is replaced by the resolved path, which is the only thing a tool can open. A `None` path (a file
+  that could not be staged) is not copied into `args`.
+- **A failing or crashing case reports `called_with`:** the argument names the tool received and
+  the file paths. `create_mode._summary` passes it through to `plugin_draft_test`. A passing case
+  does not carry it.
+- **`PACKAGE_SPEC`** now says the tool receives the path "the same in args[param] and files[param]".
+- **`read_workspace_file` and `edit_workspace_file`** (`agent_runtime/langchain_exec_tools.py`),
+  asked for a file that is not in the working directory but is in `plugin_draft/`, name that path
+  and the draft tools. Editing `plugin_draft/tool.py` there already worked and edits the draft.
+
+**Not changed.** Both answers of that run misreported it: the first read as research advice and
+did not mention the failing draft; the second said the code "was not saved as a usable file" and
+"never tested", when four files were saved and tested five times. That is the answer writer's
+reading of a failed run, and it is left for its own change.
+
+`rag_pipeline/tests/test_sandboxed_plugins.py` (two new) covers a tool that reads only `args`
+getting its file in the draft tests and on the turn path, and `called_with` on a failing case and a
+crash but not on a passing one. `test_create_mode.py` (one new) covers the summary and the spec
+text, and `test_code_execution.py` (one new) the workspace tools' pointer to the draft.
