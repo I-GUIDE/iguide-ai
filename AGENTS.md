@@ -452,7 +452,9 @@ installed ones for their owner. Its code never runs in the agent's process.
 `createMode`, set by a toggle the user presses, binds four draft tools (write, read, test, submit) on
 a draft in the workspace's `plugin_draft/`. The model cannot enter it. Submit stores a draft that is
 not installed, and installing it in the Tools tab is the approval. A second submit revises the
-same draft until it is installed, and never replaces an installed plugin. It can start from this
+same draft until it is installed. After that, a submit is a new version the user's installed copy
+does not move to until they press Update (stage 139); an agent never changes what is installed.
+`plugin_draft_start(existing=<name>)` carries on from one of the user's own tools. It can start from this
 conversation (`plugin_draft_from_conversation`: the saved scripts and the ledger) and searches
 existing tools first (`plugin_gallery_search`). `provenance` in `plugin.json` is the author's
 statement, not something the host verified (stage 127). It can also wrap a method from a public
@@ -618,6 +620,13 @@ reaches the context window sooner, not later. Design note:
 https://claude.ai/code/artifact/a9fd7318-1125-4fa9-aa3d-0b2e45321f16
 
 ## One loop instead of the peers, behind a flag
+
+**The supervisor-over-peers path is frozen** (maintainer, 2026-12-01). New investigation and
+development target the single loop. The peers stay as they are, still selectable
+(`AGENT_LOOP=peers`, `agentLoop: "peers"`) and still the default until the single loop's pending
+measurements are made, and their tests stay green. Do not extend them: a new capability, check or
+attach point may work in the single loop only. A change that would cost effort to keep working in
+the peers is not a reason to hold the single loop back.
 
 `AGENT_LOOP=single` (or `agentLoop: "single"` on a request) runs a turn as ONE loop with one
 context and one tool list: no decider, no search/analyze/code routing
@@ -1131,7 +1140,18 @@ upload are all registered in `src/plugins/map/index.tsx`.
 - **A plugin's state lives in its own store** (`shell/store.ts`), because its stream handlers run
   outside React. `host.shell()` is the shell for such code, and `useShell()` for a component.
 - **A plugin here is code this repository ships.** A user's plugin never runs in the page. Its
-  interface is a declared panel the page draws (`src/panels.ts`).
+  interface is a declared panel the page draws (`src/panels.ts`), or a **view** in a sandboxed
+  frame (stage 139, below).
+- **A user's view is a page in two frames** (`src/plugins/views/`). The inner one is
+  `sandbox="allow-scripts"` with a policy that loads nothing; the outer, written by the host, has
+  `frame-src 'none'`, because a frame's own policy does not stop it navigating itself to an address
+  carrying data and its parent's does. It reaches the app only through `bridge.decide`, and only
+  for the capabilities its manifest declares (`files.read`, `files.save`, `composer.stage`; one
+  list in `bridge.ts` and in `sandboxed_plugins.VIEW_CAPABILITIES`, held equal by a test). The page
+  is served as JSON (`GET /agent/skills/<id>/view`) to its author who installed it, never as a
+  document on this origin. A plugin with a view cannot be shared or listed yet.
+- **The pane beside the chat is keyed** (`main`): the map and a view take turns. Open one with
+  `shell.openMain(key)`.
 - **A tab is a plugin's too** (the `tabs` slot, stage 136). Tools (`src/plugins/tools/`, with
   create mode and the panels backend plugins declare) and Workflows (`src/plugins/workflows/`) are
   plugins. The shell's own tab is Chat. Their ids stay `plugins` and `demos`, which share links

@@ -20,7 +20,7 @@ export const plugin: FrontendPlugin = {
         // The operations are ABOUT the map: there is no drawing a region on a map that is not on
         // screen, so opening the panel opens the map. Closing it does not close the map again;
         // by then the user may have put something on it.
-        shell.openMain();
+        shell.openMain('map');
         // Land on the subject, but only when there is nothing of the user's to displace.
         // fitView carries the waiting: the map may not have loaded yet.
         if (!layersNow().length && !regionNow()) fitView(bboxToFC(CHAMPAIGN_URBANA));

@@ -16,6 +16,7 @@ export const AVAILABLE: Available[] = [
   { id: 'tools', load: () => import('./tools') },
   { id: 'workflows', load: () => import('./workflows') },
   { id: 'rs-embed', needs: ['map', 'tools'], load: () => import('./rs-embed') },
+  { id: 'views', needs: ['tools'], load: () => import('./views') },
 ];
 
 const split = (v: string | null | undefined) => (v || '').split(',').map((x) => x.trim()).filter(Boolean);

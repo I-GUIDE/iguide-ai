@@ -157,6 +157,14 @@ def make_blueprint(caller: Caller) -> Blueprint:
         except UnicodeDecodeError:
             return Response(content, mimetype="application/octet-stream")
 
+    @bp.route("/agent/skills/<skill_id>/view", methods=["GET"])
+    @guarded
+    def view_page(user, skill_id):
+        """The page of an installed plugin's view (stage 139), for the frame the map UI shows it
+        in. JSON, never served as a document: the page must not have an address of its own on
+        this origin, where it would run signed in as the user."""
+        return jsonify(user_skills.view_page(user, skill_id))
+
     @bp.route("/agent/skills/<skill_id>/export", methods=["GET"])
     @guarded
     def export(user, skill_id):

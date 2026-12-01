@@ -48,7 +48,7 @@ export const mapSession: SessionHooks = {
     }
     setLayers(restored);
     if (restored.length) {
-      shell.openMain();
+      shell.openMain('map');
       const first = restored.find((l) => l.kind === 'geojson') as any;
       if (first?.data) fitView(first.data);
     }

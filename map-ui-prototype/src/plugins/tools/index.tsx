@@ -18,7 +18,7 @@ import { host } from '../../shell/host';
 import { useShell } from '../../shell/ShellContext';
 import type { ComposerApi, FrontendPlugin, Shell } from '../../shell/plugin';
 import { createStore, useStore } from '../../shell/store';
-import { skillTokenFrom, withoutSkillToken } from '../../skills';
+import { skillTokenFrom, withoutSkillToken, type SkillView } from '../../skills';
 
 declare module '../../shell/plugin' {
   interface SlotTypes {
@@ -27,6 +27,12 @@ declare module '../../shell/plugin' {
       /** Starter questions shown while this widget's panel is open. */
       suggestions?: string[];
       onOpen?(shell: Shell): void;
+    };
+    /** A button on a row of the user's own skills and tools (Tools > Installed). `label` is
+     *  null for a row the action does not apply to. */
+    'tools.item.actions': {
+      label(item: SkillView): string | null;
+      run(item: SkillView, shell: Shell): Promise<void> | void;
     };
   }
 }
@@ -140,6 +146,7 @@ export const plugin: FrontendPlugin = {
   id: 'tools',
   setup(h) {
     h.declare('panel.widgets', { kind: 'keyed', about: 'A panel a backend plugin names as its `widget`, drawn above the composer.' });
+    h.declare('tools.item.actions', { kind: 'list', about: 'A button on a row of the user\'s own skills and tools.' });
     h.add('tabs', {
       label: 'Tools',
       title: 'What this agent can do: your skills and tools, built-in tools, and tools people have shared',

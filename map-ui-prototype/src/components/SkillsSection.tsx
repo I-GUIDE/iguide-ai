@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import type { AgentConfig } from '../agentClient';
+import { host } from '../shell/host';
+import { useShell } from '../shell/ShellContext';
+import type { Shell } from '../shell/plugin';
 import {
   type GithubPreview, type SkillIssue, type SkillListing, type SkillView, SkillRefused, checkGithub,
   createSkill, deleteSkill, getSkill, importGithub, installSkill, listSkills, openSharedSkill,
@@ -35,8 +38,10 @@ function Issues({ issues }: { issues: SkillIssue[] }) {
   );
 }
 
-function GradeBadge({ v }: { v?: { grade?: number | null } }) {
+function GradeBadge({ v }: { v?: { grade?: number | null; view_only?: boolean } }) {
   const g = v?.grade;
+  // Only a view: a page the host cannot run, so there was no test to pass.
+  if (v?.view_only) return <span className="plugin-kind grade-3" title="A view is a page the host does not run, so it has no tests. Open it to see whether it works.">not tested: a view</span>;
   const text = g === 1 ? 'reproduces its source' : g === 2 ? 'passes its tests' : g === 3 ? 'runs; checks no value' : 'not verified';
   return <span className={`plugin-kind grade-${g ?? 'none'}`} title="What the host found when it ran the plugin's own tests in the sandbox">{text}</span>;
 }
@@ -45,6 +50,7 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff }
   skill: SkillView; cfg: AgentConfig; onChanged: (note?: string) => void;
   open: boolean; onToggle: () => void; where: Where; subagentsOff?: boolean;
 }) {
+  const shell = useShell();
   const [detail, setDetail] = useState<SkillView | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
@@ -80,6 +86,7 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff }
         {skill.kind === 'plugin' && skill.tool && <span className="plugin-state skill-tool" title={`Tool ${skill.tool}; its code runs only in the sandbox`}>tool</span>}
         {skill.hooks?.before_tool && <span className="plugin-state skill-tool" title={`Asked before every call to ${skill.hooks.before_tool.tools?.join(', ')}; it can allow, ask you, or refuse. It runs only in the sandbox`}>guard</span>}
         {skill.hooks?.answer_check && <span className="plugin-state skill-tool" title="Reads each finished answer and can send it back once for a fix. It runs only in the sandbox">check</span>}
+        {skill.view && <span className="plugin-state skill-tool" title={`A page of its author's, shown in a frame that has no network and no access to this app. It may: ${skill.view.capabilities.map((c) => c.allows).join('; ') || 'only show what is written in it'}.`}>view</span>}
         {skill.draft && <span className="plugin-state skill-update" title="Submitted by create mode; read it, then install it">draft</span>}
         {skill.kind === 'plugin' && <GradeBadge v={skill.verification} />}
         {skill.mine
@@ -118,6 +125,20 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff }
           <button type="button" className="demoback" disabled={busy}
                   onClick={() => act(() => uninstallSkill(cfg, skill.id), `Uninstalled ${skill.name}.`)}>Uninstall</button>
         )}
+        {/* What other frontend plugins can do with an installed item (the views plugin opens a
+            plugin's view). Only once it is installed: installing is the approval. */}
+        {skill.installed && host.slots.entries('tools.item.actions').map((e, i) => {
+          const action = e.item as { label(s: SkillView): string | null; run(s: SkillView, shell: Shell): Promise<void> | void };
+          const label = action.label(skill);
+          return label ? (
+            <button key={`${e.plugin}:${i}`} type="button" className="demoback plugin-open" disabled={busy}
+                    onClick={async () => {
+                      setBusy(true); setNote('');
+                      try { await action.run(skill, shell); } catch (err: any) { setNote(String(err?.message || err)); }
+                      finally { setBusy(false); }
+                    }}>{label}</button>
+          ) : null;
+        })}
         {skill.mine && skill.source?.kind === 'github' && (
           <button type="button" className="demoback" disabled={busy} onClick={async () => {
             setBusy(true); setNote('');
@@ -135,16 +156,19 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff }
         )}
         {skill.mine && (
           <>
-            <button type="button" className="demoback" disabled={busy} onClick={copyLink}>Copy link</button>
-            {skill.visibility === 'link' && (
+            {/* A plugin with a view is its author's only, for now: its page would run in another
+                person's browser, and shared plugins are not reviewed yet. The server refuses both
+                (user_skills.HAS_VIEW), so the buttons are not offered. */}
+            {!skill.view && <button type="button" className="demoback" disabled={busy} onClick={copyLink}>Copy link</button>}
+            {!skill.view && skill.visibility === 'link' && (
               <button type="button" className="demoback" disabled={busy}
                       onClick={() => act(() => unshareSkill(cfg, skill.id), 'Link revoked.')}>Revoke link</button>
             )}
-            <button type="button" className="demoback" disabled={busy || skill.takenDown}
+            {!skill.view && <button type="button" className="demoback" disabled={busy || skill.takenDown}
                     onClick={() => act(() => setSkillPublic(cfg, skill.id, skill.visibility !== 'public'),
                                        skill.visibility === 'public' ? 'Unlisted.' : 'Listed in the market.')}>
               {skill.visibility === 'public' ? 'Unlist' : 'List in market'}
-            </button>
+            </button>}
             <a className="demoback" href={skillExportUrl(cfg, skill.id)} download>Download</a>
             <button type="button" className="demoback danger" disabled={busy}
                     onClick={() => {
@@ -200,12 +224,24 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff }
                       {detail.provenance.note ? `. ${detail.provenance.note}` : ''}
                     </div>
                   ) : null}
+                  {detail.view ? (
+                    <>
+                      <div className="plugin-when">
+                        Its view, “{detail.view.title}”, is a page its author wrote. It runs in a frame with no
+                        network and no access to this app or your sign-in. Installing lets it:
+                      </div>
+                      <ul className="skill-issues">
+                        {detail.view.capabilities.length
+                          ? detail.view.capabilities.map((c) => <li key={c.id} className="is-warning">{c.allows} <code>{c.id}</code></li>)
+                          : <li className="is-ok">nothing outside itself</li>}
+                      </ul>
+                    </>
+                  ) : null}
                   <div className="plugin-when">plugin.json</div>
                   <pre className="skill-md">{detail.pluginJson}</pre>
-                  <div className="plugin-when">code</div>
-                  <pre className="skill-md">{detail.entrySource}</pre>
-                  <div className="plugin-when">tests.json</div>
-                  <pre className="skill-md">{detail.testsJson}</pre>
+                  {detail.entrySource ? <><div className="plugin-when">code</div><pre className="skill-md">{detail.entrySource}</pre></> : null}
+                  {detail.testsJson ? <><div className="plugin-when">tests.json</div><pre className="skill-md">{detail.testsJson}</pre></> : null}
+                  {detail.viewSource ? <><div className="plugin-when">the view's page ({detail.view?.entry})</div><pre className="skill-md">{detail.viewSource}</pre></> : null}
                   {detail.skillMd ? <><div className="plugin-when">SKILL.md</div><pre className="skill-md">{detail.skillMd}</pre></> : null}
                 </>
               ) : (

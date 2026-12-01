@@ -168,9 +168,16 @@ def test_submitting_again_revises_the_same_draft_until_it_is_installed():
         assert rec["draft"] is True and len(rec["verification"]["cases"]) == 2
         assert user_skills.installed_plugins(alice) == []
         user_skills.install(alice, first["submitted"])
+        installed = user_skills._install_of(ALICE, first["submitted"])["version"]
         _write_all(t, TESTS + [{"name": "four", "args": {"x": 4}, "expect": {"double": 8}}])
-        refused = call(t["plugin_draft_submit"])
-        assert refused["ok"] is False and "already have" in refused["error"]
+        # Stage 139: once installed, a resubmit is a new version the owner updates to. It was
+        # refused here before, which left a user who asked for a fix with no way to get it short
+        # of a new name. Either way the agent cannot change what the owner has installed.
+        later = call(t["plugin_draft_submit"])
+        assert later["ok"] and later["new_version_of_installed"] is True
+        assert later["submitted"] == first["submitted"]
+        assert user_skills._install_of(ALICE, first["submitted"])["version"] == installed
+        assert user_skills.view(user_skills.get(alice, first["submitted"]), alice)["updateAvailable"] is True
     finally:
         identity.reset_user(token)
 

@@ -19,10 +19,10 @@ import { mapTurn } from './turn';
  *  composing, and selecting a region needs the map open first. */
 function MapButton() {
   const shell = useShell();
-  const on = shell.mainOpen;
+  const on = shell.mainOpen && shell.mainKey === 'map';
   return (
     <button type="button" className={`circle map ${on ? 'on' : ''}`}
-            onClick={shell.toggleMain} aria-label={on ? 'Hide map' : 'Show map'}
+            onClick={() => shell.toggleMain('map')} aria-label={on ? 'Hide map' : 'Show map'}
             title={on ? 'Hide the map'
                       : 'Show the map, then right-click or right-drag on it to draw a region'}>
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
@@ -73,7 +73,11 @@ function MapWarnings({ m }: { m: ChatMessage }) {
 export const plugin: FrontendPlugin = {
   id: 'map',
   setup(host) {
-    host.add('main', { Component: MapPane, onResizeEnd: onSeamReleased });
+    host.add('main', {
+      Component: MapPane, onResizeEnd: onSeamReleased,
+      greeting: 'Explore spatial data and analysis with I-GUIDE AI by asking questions and interacting directly with maps. The map opens automatically when you share location-related information, or select Map to open it yourself. Then, right-click or right-drag to select an area.',
+      stoppedNote: 'Anything already on the map stays; ask me something else.',
+    }, { key: 'map', order: 10 });
     host.add('app.effects', { Component: MapEffects });
     host.add('composer.buttons', { Component: MapButton }, { order: 10 });
     host.add('chat.toolbar', { Component: RegionToolbar });

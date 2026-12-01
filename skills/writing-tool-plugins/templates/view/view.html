@@ -1,0 +1,70 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 0; padding: 12px; color: #1f2933; }
+  .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  select, button { font: inherit; padding: 4px 8px; }
+  textarea { width: 100%; height: 60vh; box-sizing: border-box; font: 13px ui-monospace, monospace; }
+  #status { color: #52606d; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <select id="file"><option value="">Choose a file…</option></select>
+  <button id="reload">Refresh list</button>
+  <button id="save" disabled>Save a copy</button>
+  <button id="ask" disabled>Ask about it</button>
+  <span id="status"></span>
+</div>
+<textarea id="text" placeholder="Choose one of this conversation's files."></textarea>
+<script>
+// `iguide.call(type, params)` is put here by the host. It returns a promise: the answer when the
+// host allowed the request, an error when it refused (a capability this view did not declare, a
+// file that is too large). Everything this page can do outside itself goes through it.
+const $ = (id) => document.getElementById(id);
+const say = (text) => { $('status').textContent = text; };
+let current = null;
+
+async function listFiles() {
+  try {
+    const { files } = await iguide.call('files.list');
+    $('file').innerHTML = '<option value="">Choose a file…</option>';
+    for (const f of files) {
+      const option = document.createElement('option');
+      option.value = f.id; option.textContent = f.name;
+      $('file').appendChild(option);
+    }
+    say(files.length ? `${files.length} file(s) in this conversation` : 'No files in this conversation yet');
+  } catch (e) { say('Could not list the files: ' + e.message); }
+}
+
+$('file').addEventListener('change', async () => {
+  const id = $('file').value;
+  if (!id) return;
+  try {
+    const { name, text } = await iguide.call('files.read', { id });
+    current = name;
+    $('text').value = text;
+    $('save').disabled = $('ask').disabled = false;
+    say(`${name}: ${text.length.toLocaleString()} characters`);
+  } catch (e) { say('Could not read it: ' + e.message); }
+});
+
+$('save').addEventListener('click', async () => {
+  try {
+    const saved = await iguide.call('files.save', { name: 'edited_' + current, text: $('text').value });
+    say(`Saved as ${saved.name}. The agent can read it now.`);
+    listFiles();
+  } catch (e) { say('Could not save: ' + e.message); }
+});
+
+$('ask').addEventListener('click', () =>
+  iguide.call('composer.stage', { text: `Summarise the file ${current}.` }).catch((e) => say(e.message)));
+
+$('reload').addEventListener('click', listFiles);
+listFiles();
+</script>
+</body>
+</html>

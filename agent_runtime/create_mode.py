@@ -74,18 +74,22 @@ PACKAGE_SPEC = (
     "case needs an expected value you know is right: the host runs the cases and keeps the plugin "
     "only if they pass. A SUBAGENT (a helper with its own context that the main agent hands "
     "reading or searching to) is a different draft: one file, AGENT.md, with no code and no tests "
-    "(plugin_draft_start(\"subagent\")).")
+    "(plugin_draft_start(\"subagent\")). A VIEW is a panel of the plugin's own in the user's page "
+    "(a table editor, a chart): one self-contained view.html and no tests "
+    "(plugin_draft_start(\"view\")).")
 
 GUIDE_SKILL = "writing-tool-plugins"
 TEMPLATES = {"tool": "one tool that reads a file and writes an output",
              "guard": "a check that runs before named tools (allow, ask or deny)",
-             "subagent": "a helper with its own context, one AGENT.md, no code"}
+             "subagent": "a helper with its own context, one AGENT.md, no code",
+             "view": "a panel of the plugin's own in the user's page, one view.html"}
 GUIDE_TOPICS = {"manifest": "plugin.json's fields and limits, and requirements",
                 "tests": "writing cases, comparing values, and the grade",
                 "debugging": "what a failing test means and how to look closer",
                 "hooks": "a guard before a tool runs, or a check on the answer",
                 "sources": "making a tool from this conversation, a repository or a paper",
-                "subagents": "AGENT.md: a helper the main agent hands work to"}
+                "subagents": "AGENT.md: a helper the main agent hands work to",
+                "views": "a panel of the plugin's own: what the page may do and how it reaches the app"}
 
 NOTE = (
     "\nCREATE MODE IS ON: the user switched it on to have you write a tool plugin for them. First "
@@ -324,6 +328,41 @@ def _earlier_draft(user: Any, files: Mapping[str, bytes]) -> Optional[Dict[str, 
     return None
 
 
+def _own_installed(user: Any, files: Mapping[str, bytes]) -> Optional[Dict[str, Any]]:
+    """The user's own tool with this draft's name that they have installed, made in create mode.
+    A fix to it is a new version they update to; anything else with that name is left alone."""
+    from agent_runtime import user_skills
+
+    if user is None:
+        return None
+    name = (user_skills.check(files).get("name") or "").strip()
+    try:
+        mine = user_skills.list_for(user).get("mine") or []
+    except user_skills.SkillStoreError:
+        return None
+    uid = user_skills._uid(user)
+    for item in mine:       # the store's own records, which do not say who installed what
+        if (name and item.get("name") == name and not item.get("draft")
+                and item.get("kind") == "plugin"
+                and (item.get("source") or {}).get("kind") == "create_mode"
+                and uid and user_skills._install_of(uid, item["id"])):
+            return item
+    return None
+
+
+def own_tool_files(user: Any, name: str) -> Dict[str, bytes]:
+    """The latest files of one of the user's own tools, by name, to carry on from in a draft."""
+    from agent_runtime import user_skills
+
+    wanted = str(name or "").strip()
+    mine = (user_skills.list_for(user).get("mine") or []) if user is not None else []
+    item = next((i for i in mine if i.get("name") == wanted and i.get("kind") == "plugin"), None)
+    if item is None:
+        raise ValueError(f"the user has no tool named {wanted!r}; theirs are: "
+                         + (", ".join(sorted(i["name"] for i in mine if i.get("kind") == "plugin")) or "none"))
+    return {f["path"]: user_skills.file_bytes(user, item["id"], f["path"]) for f in item.get("files") or []}
+
+
 def _stamped_source(session: Optional[str], files: Mapping[str, bytes]) -> Dict[str, Any]:
     """The stored record's source, decided by the host. When create mode read a repository in this
     conversation, the plugin has to say which one it derives from, and the HOST's record of that
@@ -481,6 +520,17 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
             out = {"ok": False, "stage": "checks", "issues": checked["issues"]}
             return json.dumps({"ok": False, "stage": "checks", "next": next_step(out, session),
                                "issues": checked["issues"]}, default=str)
+        if not checked.get("runs_code", True):
+            # Only a view (stage 139): a page the host cannot run, so there is nothing to test.
+            return json.dumps({
+                "ok": True, "stage": "checks", "kind": "view", "view": checked.get("view"),
+                "warnings": [i["message"] for i in checked["issues"] if i["level"] == "warning"],
+                "note": "A view is a page the host does not run, so there is no test and no "
+                        "grade. These are the host's checks on the manifest and the page.",
+                "next": "The view passes the host's checks. Read view.html once more for a "
+                        "request it makes without declaring the capability, then submit it with "
+                        "plugin_draft_submit and tell the user it has not been opened yet."},
+                default=str)
         report = sandboxed_plugins.run_tests(files)
         out = _summary(report)
         out["stage"] = "tests"
@@ -512,9 +562,26 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                                            "Tools > Installed for the user to read and install."},
                                   default=str)
             source = _stamped_source(session, files)
+            installed = None if earlier is not None else _own_installed(user, files)
             if earlier is not None:
                 # A revision of a draft nobody has installed yet: a new version of the same item.
                 record = user_skills.update(user, earlier["id"], files, source=source)
+            elif installed is not None:
+                # A fix to a tool the user already installed (stage 139): a new version of it,
+                # which their installed copy does not move to until they press Update.
+                if installed.get("version") == user_skills.content_version(files):
+                    return json.dumps({"ok": True, "submitted": installed["id"], "name": installed["name"],
+                                       "unchanged": True,
+                                       "next": "This is the version already stored. Nothing changed."})
+                record = user_skills.update(user, installed["id"], files, source=source,
+                                            keep_own_install=True)
+                return json.dumps({
+                    "ok": True, "submitted": record["id"], "name": record["name"],
+                    "new_version_of_installed": True,
+                    "next": "Stored as a new version of the tool the user already installed. "
+                            "Their installed copy is UNCHANGED until they press Update on its row "
+                            "under Tools > Installed, where they can read the new version first. "
+                            "Tell them that, and what you changed."}, default=str)
             else:
                 record = user_skills.create(user, files, install=False, draft=True, source=source)
         except user_skills.SignInRequired:
@@ -548,18 +615,20 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                                    "Tools > Installed (marked draft) and installs it to use it."},
                           default=str)
 
-    def plugin_draft_start(template: str = "tool", replace: bool = False) -> str:
+    def plugin_draft_start(template: str = "tool", replace: bool = False, existing: str = "") -> str:
         try:
-            wanted = template_files(template)
+            # `existing` carries on from one of the user's own tools (to fix or extend it in a
+            # conversation that did not write it); otherwise a shipped template.
+            wanted = own_tool_files(identity.personal_user(), existing) if existing else template_files(template)
             root = _draft_root(session)
-            existing = draft_files(session)
-            if existing and not replace:
+            in_draft = draft_files(session)
+            if in_draft and not replace:
                 return json.dumps({"ok": False, "error": "the draft already has files",
-                                   "draft_files": sorted(existing),
+                                   "draft_files": sorted(in_draft),
                                    "next": "Carry on with that draft (plugin_draft_read lists and "
                                            "reads it), or pass replace=true to discard it and "
                                            "start from the template."})
-            for path in existing:
+            for path in in_draft:
                 _safe(root, path).unlink(missing_ok=True)
             for path, data in wanted.items():
                 target = _safe(root, path)
@@ -567,8 +636,24 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                 target.write_bytes(data)
             _LAST_FAILURE.pop(session or "", None)
             shown = {p: b.decode("utf-8", "replace") for p, b in wanted.items()
-                     if p.endswith((".json", ".py", ".md"))}
+                     if p.endswith((".json", ".py", ".md", ".html"))}
             kind = str(template or "tool").strip().lower()
+            if existing:
+                return json.dumps({
+                    "ok": True, "existing": existing, "draft_files": sorted(wanted), "files": shown,
+                    "next": "These are the user's tool as it is stored. Change what was asked for "
+                            "(edit_workspace_file on plugin_draft/<path> replaces one snippet), "
+                            "keep its name, run plugin_draft_test, then plugin_draft_submit: it "
+                            "is stored as a new version the user updates to."}, ensure_ascii=True)
+            if kind == "view":
+                return json.dumps({
+                    "ok": True, "template": kind, "draft_files": sorted(wanted), "files": shown,
+                    "guide": guide_text("views"),
+                    "next": "Change plugin.json (the name, the description, the view's title and "
+                            "capabilities) and view.html to the panel asked for. The host cannot "
+                            "run a page, so read it through once for an element or a function it "
+                            "uses and never defines, then plugin_draft_test and submit."},
+                    ensure_ascii=True)
             if kind == "subagent":
                 return json.dumps({
                     "ok": True, "template": kind, "draft_files": sorted(wanted), "files": shown,
@@ -650,7 +735,8 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
         make(plugin_draft_start, "Start the draft from a working package that already passes the "
              "host's tests, and get the guide. template: "
              + "; ".join(f"{k} ({v})" for k, v in TEMPLATES.items()) + ". replace=true discards "
-             "a draft that is already there."),
+             "a draft that is already there. To fix or extend a tool the user already has, pass "
+             "existing=<its name> instead: the draft starts from its files."),
         make(plugin_guide, "Read the guide to writing a tool plugin (no topic), or one topic: "
              + "; ".join(f"{k} ({v})" for k, v in GUIDE_TOPICS.items()) + "."),
         make(plugin_draft_write, "Write one whole file of the plugin draft: plugin.json, tool.py, "

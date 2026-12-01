@@ -58,10 +58,12 @@ The page is a chat shell (`src/shell/`) with named slots, and everything else is
 | `tools` | the Tools tab, the panels backend plugins declare, create mode | |
 | `workflows` | the Workflows tab | |
 | `rs-embed` | the satellite-embedding operations panel | `map`, `tools` |
+| `views` | a user's plugin's own page, in a sandboxed frame in the pane beside the chat | `tools` |
 
 ```sh
 npm run check:slots    # the slot registry's rules
 npm run check:shell    # the shell reaches no plugin code by a static import
+npm run check:views    # what goes into a view's frame, and what one message from it may do
 VITE_UI_WITHOUT=map npm run build     # a chat page; or add ?ui-without=map to the address
                                       # several: ?ui-without=map,tools,workflows
 ```

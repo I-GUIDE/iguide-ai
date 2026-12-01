@@ -32,7 +32,7 @@ function WorkflowsSidebar() {
     const files = !c.files.length ? []
       : isUserExample(c) ? await loadUserExampleFiles(c, shell.agentConfig()) : await loadDemoFiles(c);
     shell.newConversation();
-    shell.openMain();
+    shell.openMain('map');
     shell.push({ role: 'agent', text: c.blurb ? `${c.title}. ${c.blurb}` : `${c.title}.` });
     if (files.length) await shell.upload(files);
   };

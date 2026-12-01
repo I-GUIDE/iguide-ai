@@ -16,6 +16,8 @@ export interface PluginVerification {
   reproduces?: { repo: string; commit: string; claims: { case: string; path: string; quote: string }[] };
   /** A claim the host could not check because the source could not be reached. */
   reproduction_unchecked?: string;
+  /** The plugin is only a view: a page the host does not run, so there was nothing to test. */
+  view_only?: boolean;
 }
 
 export interface SkillView {
@@ -39,6 +41,11 @@ export interface SkillView {
   pluginJson?: string;
   entrySource?: string;
   testsJson?: string;
+  /** A view the plugin carries (stage 139): a page of its author's, shown in a sandboxed frame,
+   *  and what it may ask the app to do. Only its author can open it. */
+  view?: { title: string; entry: string; capabilities: { id: string; allows: string }[] };
+  /** The view's page, on a single plugin's card: what will run in the frame. */
+  viewSource?: string;
   name: string;
   description: string;
   /** A handle derived from the owner's id; the id itself never leaves the server. */
@@ -130,6 +137,13 @@ export async function listSkills(cfg: AgentConfig): Promise<SkillListing | null>
 
 export async function getSkill(cfg: AgentConfig, id: string): Promise<SkillView> {
   return call(cfg, `/agent/skills/${enc(id)}`);
+}
+
+export interface ViewPage { id: string; name: string; version: string; title: string; capabilities: string[]; html: string }
+
+/** The page of an installed plugin's view. The server refuses one the caller has not installed. */
+export async function getViewPage(cfg: AgentConfig, id: string): Promise<ViewPage> {
+  return call(cfg, `/agent/skills/${enc(id)}/view`);
 }
 
 /** A new skill from a zip of its directory, or from pasted SKILL.md text. */

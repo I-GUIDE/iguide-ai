@@ -581,7 +581,7 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
    this has to stay last in the file to win. The map instance goes with the pane, which is only
    safe because AgentMap now clears window.__map on unmount. */
 @media (max-width: 760px) {
-  .app.map-on .mapwrap, .app.map-on .splitter { display: none; }
+  .app.map-on .mapwrap, .app.map-on .viewpane, .app.map-on .splitter { display: none; }
   .app.map-on .chat { flex: 1; width: auto; max-width: 900px; margin: 0 auto; }
 }
 
@@ -809,3 +809,16 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 /* The per-user switch on a built-in tool's row (stage 125). */
 .tool-switch { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; cursor: pointer; }
 .tool-switch input { accent-color: var(--accent, #1b7f5a); }
+
+/* A plugin's view (src/plugins/views/): the pane beside the chat when it shows a view instead of
+   the map. The same place in the layout as .mapwrap, so the seam and the chat's width behave the
+   same; the frame inside takes whatever room is left under the header. */
+.viewpane { flex: 1; min-width: var(--map-min); display: flex; flex-direction: column; background: var(--bg); min-height: 0; }
+.app.chat-only .viewpane { display: none; }
+/* A drag across a frame is swallowed by the frame's own document, and the seam stops following. */
+.app.resizing .viewpane { pointer-events: none; }
+.viewpane-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.viewpane-head strong { font-size: 14px; }
+.viewpane-from { flex: 1; min-width: 0; color: var(--muted, #6b7280); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewpane-frame { flex: 1; width: 100%; border: 0; background: #fff; min-height: 0; }
+.viewpane-empty { padding: 24px; color: var(--muted, #6b7280); }

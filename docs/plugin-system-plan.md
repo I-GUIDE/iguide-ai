@@ -791,6 +791,12 @@ event. Not yet: groups, and a user's layer-management plugin, which need level 1
 
 ### Level 3: custom views
 
+*Built for a plugin's own author (stage 139), and tested on a case: a user asking create mode for
+a CSV viewer and editor ([case study](case-studies/csv-view-editor.md)). The frame is two frames,
+because one sandboxed frame could still navigate itself out with data; the capabilities are
+`files.read`, `files.save` and `composer.stage`; sharing waits for the review step. Next: the host
+opens a view headless before the user does, which would have caught the case's one bug.*
+
 - The plugin's page runs in an `iframe` with `sandbox="allow-scripts"` and without
   `allow-same-origin`, under a restrictive content security policy. It is served from a separate
   origin or `srcdoc`, so it has no cookie and no token. In token mode the main page is signed in
@@ -1293,7 +1299,8 @@ progress rule, identity and ownership, and the sandbox.
    the no-map note's wording, and the `mapState` request field.* Map delivery, map control, the map-claim check and the
    "no map here" note move behind the attach points of step 3. "Chat-only" becomes "the map plugin
    is not loaded" and stops being a check in the core.
-5. **The single loop as the default,** after its outstanding measurements (knowledge-search turns,
+5. **The single loop as the default,** *The peers are frozen from 2026-12-01 (maintainer): they
+   stay selectable and tested, and new work is for the single loop only.* after its outstanding measurements (knowledge-search turns,
    and a model other than Lumen's), and the peers retired. Until then every new attach point has to
    work in both.
 6. **Profiles:** a deployment is a named list of plugins.

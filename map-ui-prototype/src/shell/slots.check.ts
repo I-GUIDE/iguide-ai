@@ -94,13 +94,22 @@ throws('a slot goes with the plugin that declared it', () => host.slots.entries(
 eq('...and so do its tabs', host.slots.entries('tabs').length, 0);
 host.remove('filler');
 
-const two: FrontendPlugin = { id: 'two', setup(h) { h.add('main', { Component: None }); } };
-const three: FrontendPlugin = { id: 'three', setup(h) { h.add('main', { Component: None }); } };
+// The pane beside the chat shows one of several entries, each under its own key (the map, a
+// plugin's view), in order.
+const two: FrontendPlugin = { id: 'two', setup(h) { h.add('main', { Component: None }, { key: 'map', order: 10 }); } };
+const three: FrontendPlugin = { id: 'three', setup(h) { h.add('main', { Component: None }, { key: 'map' }); } };
+const four: FrontendPlugin = { id: 'four', setup(h) { h.add('main', { Component: None, greeting: 'hi' }, { key: 'view', order: 50 }); } };
 host.install(two);
-throws('the main pane has one owner', () => host.install(three), /takes one entry and two already filled it/);
+throws('one key of the main pane has one owner', () => host.install(three), /already has "map", from two/);
+host.install(four);
+eq('the pane\'s entries come in order, and the first is what the page opens with',
+   host.slots.entries('main').map((e) => e.key), ['map', 'view']);
 host.remove('two');
 host.install(three);
-eq('removing a plugin frees its slot for another', host.installed, ['good', 'three']);
+eq('removing a plugin frees its key for another', [host.installed, host.slots.entries('main').map((e) => e.plugin)],
+   [['good', 'four', 'three'], ['four', 'three']]);
+throws('an entry of the main pane needs a key', () => host.install({ id: 'five', setup(h) { h.add('main', { Component: None }); } }),
+       /is keyed, so an entry needs a key/);
 throws('the shell is not there before it renders', () => host.shell(), /has not rendered/);
 
 // --- which plugins load

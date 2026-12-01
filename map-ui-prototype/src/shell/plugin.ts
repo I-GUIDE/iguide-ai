@@ -31,6 +31,8 @@ export interface Shell {
   cfg: AgentCfg;
   /** Whether the pane beside the chat (the `main` slot) is on screen. */
   mainOpen: boolean;
+  /** Which entry of the `main` slot is in the pane (the map, or a plugin's view). */
+  mainKey: string | null;
   /** The replayed recording, in a replay build; null otherwise. `turnsEnded` counts finished turns. */
   replay: { meta: ReplayMeta | null; turnsEnded: number } | null;
 
@@ -43,11 +45,18 @@ export interface Shell {
   ask(text: string, send: boolean): void;
   /** Start a new conversation: the transcript, the thread and every plugin's part of it. */
   newConversation(): void;
-  /** Attach files as if the user had picked them. Resolves when they are attached. */
-  upload(files: File[]): Promise<void>;
-  openMain(): void;
+  /** Attach files as if the user had picked them. Resolves with the store's record of each. */
+  upload(files: File[]): Promise<FileRecord[]>;
+  /** This conversation's files, as the page knows them: what was attached and what turns made. */
+  files(): ShellFile[];
+  /** One of those files as text. Rejects for a file that is not this conversation's, is not
+   *  text, or is over `maxBytes`. */
+  readFile(id: string, maxBytes: number): Promise<{ name: string; text: string }>;
+  /** Open the pane beside the chat, on the entry with this key, or on the one it last showed. */
+  openMain(key?: string): void;
   closeMain(): void;
-  toggleMain(): void;
+  /** Close the pane if it shows this entry; otherwise open it there. */
+  toggleMain(key?: string): void;
   /** True while the seam between the main pane and the chat is being dragged. */
   isResizing(): boolean;
   /** Add a message to the conversation. */
@@ -61,6 +70,8 @@ export interface Shell {
   /** In a replay: the ids of the stream's layers this plugin has drawn, for the strip's count. */
   reportDrawn(ids: string[]): void;
 }
+
+export interface ShellFile { id: string; name: string; kind: string }
 
 /** What a plugin can do with the composer from a panel above it. */
 export interface ComposerApi {
@@ -134,7 +145,14 @@ export interface ShellSlotTypes {
     /** False hides the chat's starter questions on this tab. */
     starters?: boolean;
   };
-  'main': { Component: ComponentType; onResizeEnd?(): void };
+  'main': {
+    Component: ComponentType;
+    onResizeEnd?(): void;
+    /** The page's first message when this is the pane the page opens with. */
+    greeting?: string;
+    /** What "Stopped" adds about this pane (the map: what is already on it stays). */
+    stoppedNote?: string;
+  };
   'app.effects': { Component: ComponentType };
   'composer.buttons': { Component: ComponentType };
   'composer.top': { Component: ComponentType };
@@ -156,7 +174,7 @@ export interface SlotTypes extends ShellSlotTypes {}
 
 export const SHELL_SLOTS: Record<keyof ShellSlotTypes, SlotDecl> = {
   'tabs': { kind: 'keyed', about: 'A tab beside Chat, with the left column it opens. The key is the tab\'s id.' },
-  'main': { kind: 'single', about: 'The pane beside the chat. The shell owns whether it is open, its width and the seam.' },
+  'main': { kind: 'keyed', about: 'What the pane beside the chat can show, one at a time (the map, a plugin\'s view). The shell owns whether it is open, which entry it shows, its width and the seam.' },
   'app.effects': { kind: 'list', about: 'Components that are always mounted and draw nothing: a plugin\'s effects.' },
   'composer.buttons': { kind: 'list', about: 'Round buttons in the composer, left of Attach.' },
   'composer.top': { kind: 'list', about: 'Notices inside the composer, above the box.' },

@@ -135,6 +135,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 136 | [The tabs are plugins' too: Tools, create mode and Workflows leave the shell](#stage-136) | 2026-12-01 | Four more shell slots (`tabs`, `composer.top`, `composer.above`, `chat.starters`); `src/plugins/tools/` and `src/plugins/workflows/` fill them, and the tools plugin declares `panel.widgets` itself. `App.tsx` 839 to 758 lines, `ChatPanel.tsx` 802 to 778; the shell 53 files to 38. The 12 recorded turns replay unchanged, and the live page behaves the same with each plugin on and left out |
 | 137 | [Two more attach points: a plugin's text in the prompt, and the result of a call that ran](#stage-137) | 2026-12-01 | `prompt_sections(ctx)` and `after_tool(call, result, ctx)` join the host's hooks. Create mode's note becomes its plugin's section and the switched-off note the host's, applied by `plugins.with_sections` in the single loop and both peers. A turn with neither is sent the prompt it was; the single loop's prompt is the same bytes in all four combinations |
 | 138 | [The map's delivery is a plugin's, and no map plugin means no map](#stage-138) | 2026-12-01 | `agent_runtime/plugins/packages/map/`: its `after_tool` sends the layers a result carries and applies `map_action`, where a block in the trace callback did. A manifest declares its stream events and the server forwards declared events by registry, not by name. `client_profile.has_map()` separates "no map" from the platform's client profile. Live: with the plugin 45 tools and layer events; with `AGENT_PLUGINS_DISABLED=map` 42 tools, no events, no map claim |
+| 139 | [A user's plugin can carry a view, and a CSV editor is made that way](#stage-139) | 2026-12-01 | `view.html` in a plugin, shown in two nested sandboxed frames; three declared capabilities; served only to its author who installed it, and not shareable yet. A create-mode fix to an installed plugin is a new version the user updates to. Case study: a user's CSV editor written in two create-mode turns (106 s, then 101 s to fix its one bug), then used end to end; a probe view reached nothing outside |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -15732,3 +15733,89 @@ the no-map note's text and the peers' prompt substitution (`client_profile`, `pr
 the `mapState` request field (`map_control.requested` in the chat routes). The plan's line "no
 file under `agent_runtime/supervisor/` or `api/` names a map tool or a map event" does not hold
 yet. Most of what remains in `supervisor/graph.py` is the peers' and goes when they do (step 5).
+
+## Stage 139 — A user's plugin can carry a view, and a CSV editor is made that way {#stage-139}
+
+**Why.** The maintainer asked whether a user can design a plugin that changes the interface, "like
+a CSV viewer and editor in a panel", and then made that the test case and case study for the
+modular system rather than a panel to hand-build. Until this stage a user's plugin could not touch
+the page at all: its code ran only in the code sandbox, and its interface was at most a declared
+panel. The case study is [docs/case-studies/csv-view-editor.md](case-studies/csv-view-editor.md);
+this entry is the change.
+
+**Change.**
+- **A view in a plugin package** (`sandboxed_plugins._check_view`). `plugin.json` may declare
+  `"view": {"title", "entry", "capabilities"}` beside a tool, hooks, or alone. The host checks the
+  title, that the page is one `.html` file of at most 256 KB, that it loads no script, image,
+  stylesheet or frame from an address, and that each capability is one it knows. A package that is
+  only a view has no `tool.py` and no tests: it is kept at grade 3 with `view_only`, and its card
+  says "not tested: a view".
+- **Three capabilities,** with the words the install card shows: `files.read` (list and read this
+  conversation's text files, at most 2 MB), `files.save` (save a new file into the conversation,
+  as an attachment the agent can read), `composer.stage` (put a question in the message box for
+  the user to send). None sends a message, runs a tool or reads the page.
+- **The page is served only to its author who installed it,** as JSON from
+  `GET /agent/skills/<id>/view`, from the version they installed, with that version's own
+  capabilities. Never as a document on the app's origin, where it would run signed in. A plugin
+  with a view cannot be shared by link or listed (`HAS_VIEW`) until shared plugins are reviewed.
+- **The frame** (`map-ui-prototype/src/plugins/views/`). The page goes in an inner frame,
+  `sandbox="allow-scripts"`, with a policy that loads nothing (`default-src 'none'`, inline script
+  and style only). That frame sits in an outer one the host writes, also sandboxed, whose policy is
+  `frame-src 'none'`, and which only relays messages between the view and the app, checking which
+  window each came from. `bridge.decide` is what one message may do: a request for an undeclared
+  capability, an unknown type, a file id the store did not mint, a name without a listed extension
+  or text over the limit is refused with the reason. `ViewPane` acts on what it allows, through the
+  shell, as the user, and allows 20 saves per opening.
+- **The pane beside the chat is keyed.** The `main` slot was single, the map's. It now holds the
+  map and a view under their keys; `openMain(key)` and `toggleMain(key)` choose, and the map's
+  greeting and its "Stopped" note moved onto its own entry.
+- **The shell offers a plugin this conversation's files:** `files()`, `readFile(id, maxBytes)`
+  (refusing a file that is not this conversation's, is not text, or is too large), and `upload`
+  now resolves with the store's records.
+- **The tools plugin declares `tools.item.actions`,** a button on a row of the user's own items.
+  The views plugin adds "Open its view", shown only once the plugin is installed. The card shows
+  the page's whole source and what installing lets it do.
+- **Create mode:** a `view` template (a text-file viewer that uses all three capabilities), a
+  `views` guide topic, and a draft test that checks a view and says it cannot be run.
+- **A fix to an installed plugin is a new version** (`user_skills.update(keep_own_install=True)`).
+  Create mode refused to submit a plugin its owner had installed, so a user who asked for a fix to
+  a broken tool could not get one under its name. Now the fix is stored as the latest version and
+  the installed copy stays where it was until the user presses Update, after reading the new
+  version on the card. `plugin_draft_start(existing=<name>)` starts a draft from one of the user's
+  own tools, for a conversation that did not write it.
+
+**Measured: the frame** (Chromium, a probe page and an outside HTTP server counting requests).
+One sandboxed frame with its own policy blocked the cookie, storage, the parent page, `fetch`,
+XHR, images, beacons, WebSockets, forms, pop-ups and navigating the top page, and still let one
+request out: the frame navigating itself, with data in the address. Putting it inside a host frame
+with `frame-src 'none'` stopped that. Five other arrangements (a policy on the app page, with
+`frame-src` set to `'none'`, `'self'`, `about:` or `data:`) blocked it too, but a policy on the
+app page is the deployment's and constrains every frame it ever has. Then the probe was installed
+as a real plugin declaring only `composer.stage` and opened in the app: no route of 19 reached the
+outside server or the app's API, and its file requests were refused with the reason.
+**WebRTC is not measured:** the frame could create a peer connection and gather a local candidate,
+and the outside server did not listen for UDP.
+
+**Measured: the case** (local agent, Lumen deepseek-v4-flash, the single loop). Create mode wrote
+a working CSV editor in two turns: 106 s for a 7,841-character page that failed on first use (it
+wrote to an element it never made), and 101 s to fix it from the pasted error in a new
+conversation. After Update, a cell edit, two sorts, a deletion, a new row with a quoted comma, and
+a save all worked, and the agent read the saved file back exactly. Details in the case study.
+
+**Tests.**
+- `rag_pipeline/tests/test_plugin_views.py` (31): the declaration's checks, each refusal naming
+  its cause; external loads refused and data images allowed; the card; the page only for its
+  author who installed it, from the installed version with that version's capabilities; never
+  served as HTML; no sharing or listing; create mode starting, checking and submitting a view
+  without running anything; a fix to an installed plugin waiting for Update; and the guide's limits
+  and the two capability lists held to the code.
+- `npm run check:views` (35): the frame's sandbox and both policies, that a hostile page cannot
+  close the attribute it is carried in, and what each message may do.
+- The whole suites, in a clean worktree: 5380 passed in `rag_pipeline/tests/` (5349 before, plus
+  these 31) and 170 in `tests/`. The map path was driven again in the browser after the pane became
+  keyed, with and without the map plugin, with no change.
+- `check:slots` now holds the keyed pane. `test_create_mode.py`'s test that a resubmit after
+  install is refused now holds that it is a new version the installed copy does not move to.
+
+**Not done.** The host does not open a view before the user does (the case's bug would have been
+caught). WebRTC is unmeasured. Only the author can use a view.

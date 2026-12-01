@@ -650,6 +650,14 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
         out["draft"] = bool(record.get("draft"))
         out["hooks"] = record.get("hooks") or {}
         out["provenance"] = record.get("provenance") or {}
+        if record.get("view"):
+            from agent_runtime.sandboxed_plugins import VIEW_CAPABILITIES
+
+            v = record["view"]
+            # Each capability with the words for it, so the card says what installing allows.
+            out["view"] = {"title": v.get("title") or "", "entry": v.get("entry") or "",
+                           "capabilities": [{"id": c, "allows": VIEW_CAPABILITIES.get(c, c)}
+                                            for c in v.get("capabilities") or []]}
     if full:
         try:
             out["skillMd"] = _skill_md_text(record["id"], latest, record.get("name") or "")
@@ -659,7 +667,10 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
             # What will run, shown whole before anyone installs it (plan: the card shows the code).
             base = _version_dir(record["id"], latest) / str(record.get("name") or "")
             for key, rel in (("pluginJson", "plugin.json"), ("entrySource", record.get("entry") or "tool.py"),
-                             ("testsJson", "tests.json")):
+                             ("testsJson", "tests.json"),
+                             ("viewSource", (record.get("view") or {}).get("entry") or "")):
+                if not rel:
+                    continue
                 target = (base / rel).resolve()
                 out[key] = target.read_text(encoding="utf-8", errors="replace") \
                     if base.resolve() in target.parents and target.is_file() else ""
@@ -722,6 +733,9 @@ def _apply(record: Dict[str, Any], checked: Mapping[str, Any], files: Mapping[st
         record["entry"] = checked.get("entry") or "tool.py"
         record["hooks"] = dict(checked.get("hooks") or {})
         record["provenance"] = dict(checked.get("provenance") or {})
+        # A view (stage 139): its title and what it may ask the page to do. The page itself is
+        # served only to someone who installed the plugin (`view_page`).
+        record["view"] = dict(checked["view"]) if checked.get("view") else None
     if record["kind"] == "agent":
         spec = checked.get("agent") or {}
         record["agent"] = {"tools": spec.get("tools"), "max_steps": spec.get("max_steps")}
@@ -745,6 +759,10 @@ def _verify(checked: Mapping[str, Any], files: Mapping[str, bytes]) -> Optional[
     case refuses it with the results. None for a skill, which runs no code."""
     if checked.get("kind") != "plugin":
         return None
+    if not checked.get("runs_code", True):
+        # Only a view: a page the host does not run, so there is no test to pass. Grade 3, the
+        # grade of something nobody checked a value of. It cannot be listed either way.
+        return {"grade": 3, "ran_at": _now(), "cases": [], "view_only": True}
     from agent_runtime import sandboxed_plugins
 
     report = sandboxed_plugins.run_tests(files)
@@ -812,9 +830,14 @@ def create(user: Any, files: Mapping[str, bytes], *, author: str = "",
 
 
 def update(user: Any, skill_id: str, files: Mapping[str, bytes],
-           *, source: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+           *, source: Optional[Mapping[str, Any]] = None,
+           keep_own_install: bool = False) -> Dict[str, Any]:
     """A new version. Installers keep the version they installed; the owner's own install moves
-    to the new one, since they made it. A public skill stays public only if it passes again."""
+    to the new one, since they made it. A public skill stays public only if it passes again.
+
+    ``keep_own_install`` is for a version the owner did not write themselves (create mode's fix
+    to a tool they already installed, stage 139): it is stored as the latest, and the owner's
+    install stays where it was until they press Update, which is the approval."""
     uid = _require_user(user)
     checked = check(files)
     _refuse_unless_ok(checked)
@@ -832,11 +855,12 @@ def update(user: Any, skill_id: str, files: Mapping[str, bytes],
         if source:
             record["source"] = dict(source)
         _write_json(_def_path(skill_id), record)
-        entries = _installs(uid)
-        for entry in entries:
-            if entry.get("id") == skill_id and entry.get("own"):
-                entry["version"] = version
-        _save_installs(uid, entries)
+        if not keep_own_install:
+            entries = _installs(uid)
+            for entry in entries:
+                if entry.get("id") == skill_id and entry.get("own"):
+                    entry["version"] = version
+            _save_installs(uid, entries)
         _prune_versions(record)
     return record
 
@@ -942,6 +966,41 @@ def uninstall(user: Any, skill_id: str) -> None:
         _prune_versions(record)
 
 
+HAS_VIEW = ("this plugin has a view: a page its author wrote, which runs in the browser of whoever "
+            "installs it. Until shared plugins are reviewed, a plugin with a view can be kept and "
+            "used by its author but not shared or listed")
+
+
+def view_page(user: Any, skill_id: str) -> Dict[str, Any]:
+    """The page of a plugin's view, for a caller who installed it: ``{title, capabilities, html,
+    version}`` of the version THEY installed, read from its own manifest.
+
+    Installing is the approval, so a plugin that is only visible to the caller is refused: its
+    card (with the page's source and its capabilities) is what they read first. For now the
+    caller must also be the author (``HAS_VIEW``)."""
+    uid = _require_user(user)
+    with _locked():
+        record = _visible(skill_id, user)
+        if record.get("kind") != "plugin" or not record.get("view"):
+            raise NotFound("this plugin has no view")
+        if not _is_owner(record, user):
+            raise NotFound("this plugin has no view you can open")
+        entry = _install_of(uid, skill_id)
+        if not entry:
+            raise Invalid("install the plugin before opening its view: its card shows the page's "
+                          "source and what it may do")
+        base = _version_dir(skill_id, entry["version"]) / str(record.get("name") or "")
+        files = {p.relative_to(base).as_posix(): p.read_bytes()
+                 for p in sorted(base.rglob("*")) if p.is_file()} if base.is_dir() else {}
+    from agent_runtime import sandboxed_plugins
+
+    found = sandboxed_plugins.view_of(files)
+    if found is None:
+        raise NotFound("the installed version of this plugin has no view")
+    return {"id": skill_id, "name": record.get("name"), "version": entry["version"],
+            "title": found["title"], "capabilities": found["capabilities"], "html": found["html"]}
+
+
 def _unlicensed_repo_copy(record: Mapping[str, Any]) -> bool:
     """A skill fetched from a repository with no licence, which says nothing about a licence of its
     own. It may be kept and used privately, but not shared: the plan takes only openly licensed
@@ -964,6 +1023,8 @@ def share(user: Any, skill_id: str, *, rotate: bool = False) -> str:
         record = _owned(skill_id, user)
         if _unlicensed_repo_copy(record):
             raise Invalid(UNLICENSED)
+        if record.get("view"):
+            raise Invalid(HAS_VIEW)
         if rotate or not record.get("share_token"):
             record["share_token"] = secrets.token_urlsafe(18)
             _write_json(_def_path(skill_id), record)
@@ -1002,6 +1063,8 @@ def set_public(user: Any, skill_id: str, public: bool) -> Dict[str, Any]:
                 raise Invalid("a moderator took this skill down; it cannot be listed")
             if _unlicensed_repo_copy(record):
                 raise Invalid(UNLICENSED)
+            if record.get("view"):
+                raise Invalid(HAS_VIEW)
             base = _version_dir(skill_id, record["version"]) / record["name"]
             files = {p.relative_to(base).as_posix(): p.read_bytes()
                      for p in sorted(base.rglob("*")) if p.is_file()}

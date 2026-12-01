@@ -21,6 +21,7 @@ do, and tell the user to switch Create on and ask again.
 1. `plugin_draft_start` copies a working package into the draft: `tool` (one tool that reads a
    file) or `guard` (a check before named tools run). Both pass the host's tests as they are.
    A third template, `subagent`, is a different kind of draft: see `references/subagents.md`.
+   A fourth, `view`, is a panel of the plugin's own in the user's page: see `references/views.md`.
 2. Change the template to the method the user asked for. Keep its shape.
 3. `plugin_draft_test` runs the host's checks and the package's cases in the sandbox. A failing
    result carries `next`, which says what to do about that failure.
@@ -28,6 +29,11 @@ do, and tell the user to switch Create on and ask again.
 
 Change one file at a time with `edit_workspace_file` on `plugin_draft/<path>`. It replaces one
 exact snippet, so a fix does not resend the whole file.
+
+**To fix or extend a tool the user already has,** start from it:
+`plugin_draft_start(existing="<its name>")` copies its files into the draft. Keep its name. When
+you submit, it is stored as a new version: the user's installed copy does not change until they
+press Update on its row under Tools > Installed, where they can read the new version first.
 
 ## The contract, in full
 
@@ -58,6 +64,7 @@ A package is a folder:
 | Fields and limits of `plugin.json`; requirements | `references/manifest.md` |
 | Writing cases, comparing values, the grade | `references/tests.md` |
 | A test fails or the run crashes | `references/debugging.md` |
+| A panel of the plugin's own: a table editor, a chart, a form | `references/views.md` |
 | A guard before a tool runs, or a check on the answer | `references/hooks.md` |
 | Turning this conversation's work, a repository or a paper into a tool | `references/sources.md` |
 | A helper with its own context that the main agent hands work to | `references/subagents.md` |

@@ -206,7 +206,7 @@ export function RsPanel({ composer }: { composer: ComposerApi }) {
     <div className="rspanel demo">
       <ol className="rssteps">
         <li className={hasRegion ? 'done' : ''}>
-          {shell.mainOpen ? 'Right-click or right-drag on the map to draw a region'
+          {shell.mainOpen && shell.mainKey === 'map' ? 'Right-click or right-drag on the map to draw a region'
                         : 'Open the map, then right-click or right-drag to draw a region'}
         </li>
         <li className={hasRegion ? '' : 'muted'}>Pick an operation</li>

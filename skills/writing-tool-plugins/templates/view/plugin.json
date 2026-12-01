@@ -1,0 +1,10 @@
+{
+  "name": "text-file-viewer",
+  "description": "Opens a text file of the conversation in a panel, shows it, and saves an edited copy back as a new file.",
+  "license": "MIT",
+  "view": {
+    "title": "Text file viewer",
+    "entry": "view.html",
+    "capabilities": ["files.read", "files.save", "composer.stage"]
+  }
+}

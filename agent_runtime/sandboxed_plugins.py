@@ -113,9 +113,15 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
         error(f"description needs 1 to {MAX_DESCRIPTION} characters")
     tool = m.get("tool")
     hooks = m.get("hooks")
-    if tool is None and not hooks:
-        error(f"{MANIFEST} needs a tool object (name, description, parameters), hooks, or both")
+    view = m.get("view")
+    if tool is None and not hooks and view is None:
+        error(f"{MANIFEST} needs a tool object (name, description, parameters), hooks, a view, "
+              "or a combination")
         return out
+    # A view (stage 139) is a page, not code the host runs: a package that is only a view has no
+    # entry file and no tests.
+    runs_code = tool is not None or bool(hooks)
+    out["view"] = _check_view(view, files, error, warn) if view is not None else None
     if tool is not None and not isinstance(tool, dict):
         error(f"{MANIFEST}: tool must be an object: name, description, parameters")
         return out
@@ -143,7 +149,9 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
             elif not str(spec.get("description") or "").strip():
                 warn(f"parameter {pname} has no description; the model has only its name to go by")
     entry = str(m.get("entry") or "tool.py")
-    if not entry.endswith(".py") or entry not in files:
+    if not runs_code:
+        out["hooks"] = {}
+    elif not entry.endswith(".py") or entry not in files:
         error(f"the entry file {entry!r} is not in the plugin")
     else:
         src = files[entry].decode("utf-8", "replace")
@@ -158,14 +166,17 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
         if rejected:
             error("requirements outside what the sandbox may install: " + ", ".join(rejected))
         out["requirements"] = allowed
-    try:
-        tests = _json_file(files, TESTS)
-    except PluginPackageError as exc:
-        error(f"{exc}; the host runs the plugin's own tests before keeping it")
-        tests = []
-    if not isinstance(tests, list) or not 0 < len(tests) <= MAX_TESTS:
-        error(f"{TESTS} must list 1 to {MAX_TESTS} cases")
-        tests = []
+    if not runs_code and TESTS not in files:
+        tests = []          # nothing the host can run: the view is checked by its reader
+    else:
+        try:
+            tests = _json_file(files, TESTS)
+        except PluginPackageError as exc:
+            error(f"{exc}; the host runs the plugin's own tests before keeping it")
+            tests = []
+        if not isinstance(tests, list) or not (0 if not runs_code else 1) <= len(tests) <= MAX_TESTS:
+            error(f"{TESTS} must list 1 to {MAX_TESTS} cases")
+            tests = []
     declared = out.get("hooks") or {}
     for i, case in enumerate(tests):
         if not isinstance(case, dict) or not isinstance(case.get("args", {}), dict):
@@ -193,8 +204,78 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
     out["tool"] = {"name": tname, "description": tdesc, "parameters": params} if has_tool else None
     out["provenance"] = _check_provenance(m.get("provenance"), error)
     out["entry"] = entry
+    out["runs_code"] = runs_code
     out["ok"] = not any(i["level"] == "error" for i in issues)
     return out
+
+
+# --- a view (stage 139) -----------------------------------------------------------------------
+#
+# A plugin may carry one page of its author's own HTML and script, which the map UI shows in a
+# sandboxed frame: no cookie, no storage, no network, no access to the page around it. It reaches
+# the app only by messages, and only for the capabilities its manifest declares, which the user
+# reads before installing. The frame is the boundary (map-ui-prototype/src/plugins/views/); what
+# is checked here is the declaration, so the install card tells the truth about what it may do.
+
+VIEW_ENTRY = "view.html"
+MAX_VIEW_BYTES = 256 * 1024
+#: What a view may ask the page to do, with the words the install card shows for each.
+VIEW_CAPABILITIES: Dict[str, str] = {
+    "files.read": "read the files of the conversation it is opened in",
+    "files.save": "save a file into that conversation, as an attachment",
+    "composer.stage": "put a question in the message box for you to read and send",
+}
+_EXTERNAL_RE = re.compile(
+    r"""<(?:script|img|iframe|link|audio|video|source|embed|object)\b[^>]*?\b(?:src|href|data)\s*=\s*["']?\s*(?:https?:)?//""",
+    re.I)
+
+
+def _check_view(view: Any, files: Mapping[str, bytes], error: Any, warn: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(view, dict):
+        error(f"{MANIFEST}: view must be an object: title, entry, capabilities")
+        return None
+    title = str(view.get("title") or "").strip()
+    if not 0 < len(title) <= 60:
+        error("the view's title needs 1 to 60 characters")
+    entry = str(view.get("entry") or VIEW_ENTRY)
+    if not entry.endswith(".html") or entry not in files:
+        error(f"the view's page {entry!r} is not in the plugin (one .html file)")
+    else:
+        page = files[entry]
+        if len(page) > MAX_VIEW_BYTES:
+            error(f"the view's page is {len(page) // 1024} KB; at most {MAX_VIEW_BYTES // 1024} KB")
+        if _EXTERNAL_RE.search(page.decode("utf-8", "replace")):
+            error(f"{entry} loads something from another address. A view is one self-contained "
+                  "file: its frame has no network, so put the script and the style inline")
+    caps = view.get("capabilities") or []
+    if not isinstance(caps, list) or not all(isinstance(c, str) for c in caps):
+        error("the view's capabilities must be a list of names")
+        caps = []
+    unknown = [c for c in caps if c not in VIEW_CAPABILITIES]
+    if unknown:
+        error(f"unknown view capabilities: {', '.join(unknown)}. Known: "
+              + ", ".join(sorted(VIEW_CAPABILITIES)))
+    caps = [c for c in dict.fromkeys(caps) if c in VIEW_CAPABILITIES]
+    if not caps:
+        warn("the view declares no capability, so it can show only what is written in it")
+    return {"title": title, "entry": entry, "capabilities": caps}
+
+
+def view_of(files: Mapping[str, bytes]) -> Optional[Dict[str, Any]]:
+    """The view a package declares, with its page, or None. For the version a user installed."""
+    try:
+        view = manifest_of(files).get("view")
+    except PluginPackageError:
+        return None
+    if not isinstance(view, dict):
+        return None
+    entry = str(view.get("entry") or VIEW_ENTRY)
+    page = files.get(entry)
+    if page is None or len(page) > MAX_VIEW_BYTES:
+        return None
+    caps = [c for c in dict.fromkeys(view.get("capabilities") or []) if c in VIEW_CAPABILITIES]
+    return {"title": str(view.get("title") or "").strip()[:60], "entry": entry, "capabilities": caps,
+            "html": page.decode("utf-8", "replace")}
 
 
 # --- provenance (stage 127) -----------------------------------------------------------------

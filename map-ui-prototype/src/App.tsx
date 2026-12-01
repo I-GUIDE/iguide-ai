@@ -4,12 +4,12 @@ import { ChatPanel, type ChatMessage, type Mode, type AgentCfg } from './compone
 import { TopNav } from './components/TopNav';
 import { Splitter } from './components/Splitter';
 import {
-  streamChat, cancelTurn, uploadFiles, absoluteUrl, newThreadId, fetchModels, fetchUiConfig,
+  streamChat, cancelTurn, uploadFiles, absoluteUrl, newThreadId, fetchModels, fetchUiConfig, fetchAgentFile,
   type AgentConfig, type FileRecord, type ModelCatalogue,
   type TraceLine } from './agentClient';
 import { host } from './shell/host';
 import { ShellProvider, SlotList } from './shell/ShellContext';
-import type { Shell, TurnCtx, TurnHooks, TurnRequest, UploadHooks } from './shell/plugin';
+import type { Shell, ShellFile, TurnCtx, TurnHooks, TurnRequest, UploadHooks } from './shell/plugin';
 import { AuthError, authMessage } from './auth';
 import { fetchWhoAmI, listConversations, putConversation, getConversation, deleteConversation,
   type WhoAmI } from './agentClient';
@@ -38,10 +38,11 @@ const MAP_W_MIN = 360;        // the main pane's floor: the map's layer panel fl
 
 // The first thing anyone reads, and it has to be actionable by the person reading it. It names
 // nothing that DEMO_MODE hides (the settings gear), so the same text serves both modes.
-// The second half is about the pane beside the chat, so it is said only when a plugin fills it.
+// The page's first message. A plugin whose pane the page opens with has more to say (the map:
+// how it opens, how to select an area), so that entry carries its own.
 const GREETING_CHAT = "Explore spatial data and analysis with I-GUIDE AI by asking questions.";
-const GREETING = "Explore spatial data and analysis with I-GUIDE AI by asking questions and interacting directly with maps. The map opens automatically when you share location-related information, or select Map to open it yourself. Then, right-click or right-drag to select an area.";
-const greeting = () => (host.single('main') ? GREETING : GREETING_CHAT);
+const firstMain = () => host.slots.entries('main')[0];
+const greeting = () => (firstMain()?.item as { greeting?: string } | undefined)?.greeting ?? GREETING_CHAT;
 
 // Everything in the saved record that is not the shell's own is a plugin's setting (the map's
 // `spatial`), kept under the key it always had so a returning visitor's choice still holds.
@@ -81,7 +82,10 @@ export default function App() {
   // Whether the pane beside the chat is open. What is in it is a plugin's (the map); that it is
   // open, how wide it is and the seam between the two are the shell's.
   const [mainOpen, setMainOpen] = useState(false);
-  const mainPane = host.single('main');
+  // Which entry of the `main` slot the pane shows: the first one (the map) until a plugin opens
+  // another (a view).
+  const [mainKey, setMainKey] = useState<string | null>(() => firstMain()?.key ?? null);
+  const mainPane = host.keyed('main', mainKey);
   // The tabs beside Chat are plugins' (the `tabs` slot). One whose share link is in the page's
   // address is the tab the page opens on.
   const [tab, setTab] = useState<string>(() =>
@@ -496,8 +500,7 @@ export default function App() {
       // contributor this is the message most accounts will actually see.
       const isAuth = !stopped && e instanceof AuthError;
       const text = stopped
-        ? (mainPane ? '⏹ Stopped. Anything already on the map stays; ask me something else.'
-                    : '⏹ Stopped. Ask me something else.')
+        ? `⏹ Stopped. ${(firstMain()?.item as { stoppedNote?: string } | undefined)?.stoppedNote ?? 'Ask me something else.'}`
         : isAuth ? authMessage(e) : `Request failed: ${e.message}`;
       // The auth refusal is the ONE message here that carries a link — "[Sign in](…)" — so it
       // goes through the markdown renderer. `patch({ text })` renders verbatim (ChatPanel puts
@@ -585,7 +588,7 @@ export default function App() {
     document.documentElement.dataset.replay = 'done';
   }, [replayMeta, turnsEnded, drawnIds]);
 
-  const onUpload = useCallback(async (files: File[]) => {
+  const onUpload = useCallback(async (files: File[]): Promise<FileRecord[]> => {
     // Each plugin sees the files first (the map previews a GeoJSON at once, before the upload).
     const parts: UploadHooks[] = [];
     for (const see of host.list('upload')) { const h = await see(files, host.shell()); if (h) parts.push(h); }
@@ -597,17 +600,56 @@ export default function App() {
         sessionFileIds.current.push(...recs.map((r) => r.file_id));
         for (const h of parts) h.uploaded?.(recs);
         pushMsg({ role: 'agent', text: `Uploaded ${recs.length} file(s) to the agent: ${recs.map((r) => r.filename).join(', ')}. They're attached to this conversation — ask me about them.` });
+        return recs;
       } catch (e: any) { pushMsg({ role: 'agent', text: `Upload to agent failed: ${e.message}` }); }
     } else {
       pushMsg({ role: 'agent', text: parts.find((h) => h.offlineNote)?.offlineNote || `Loaded ${files.length} file(s).` });
     }
+    return [];
   }, [mode, asAgentConfig, pushMsg]);
 
   // The shell as plugins see it. The actions are stable; the object is rebuilt when something a
   // plugin can read changes, and handed to the host so a stream handler reads the same one.
-  const openMain = useCallback(() => setMainOpen(true), []);
+  const mainRef = useRef({ open: mainOpen, key: mainKey }); mainRef.current = { open: mainOpen, key: mainKey };
+  const openMain = useCallback((key?: string) => {
+    // A key that names no entry opens nothing: "open the map" on a page without one is a no-op.
+    if (key) { if (!host.keyed('main', key)) return; setMainKey(key); }
+    setMainOpen(true);
+  }, []);
   const closeMain = useCallback(() => setMainOpen(false), []);
-  const toggleMain = useCallback(() => setMainOpen((v) => !v), []);
+  const toggleMain = useCallback((key?: string) => {
+    const now = mainRef.current;
+    const want = key && host.keyed('main', key) ? key : now.key;
+    if (now.open && now.key === want) { setMainOpen(false); return; }
+    setMainKey(want);
+    setMainOpen(true);
+  }, []);
+  // This conversation's files: what was attached, and what its turns produced. Not every file
+  // this browser has seen: a plugin's view is told about the conversation it is opened in.
+  const files = useCallback((): ShellFile[] => {
+    const seen = new Map<string, ShellFile>();
+    for (const id of sessionFileIds.current) {
+      const name = fileNames.current.get(id) || id;
+      seen.set(id, { id, name, kind: 'upload' });
+    }
+    for (const m of messagesRef.current) {
+      for (const f of m.artifacts || []) {
+        if (f.file_id && !seen.has(f.file_id)) seen.set(f.file_id, { id: f.file_id, name: f.filename || f.file_id, kind: f.kind || 'output' });
+      }
+    }
+    return [...seen.values()];
+  }, []);
+  const readFile = useCallback(async (id: string, maxBytes: number) => {
+    const known = files().find((f) => f.id === id);
+    if (!known) throw new Error('that file is not one of this conversation\'s');
+    const res = await fetchAgentFile(resolveUrl(`/agent/files/${encodeURIComponent(id)}/download`), asAgentConfig());
+    if (!res.ok) throw new Error(`the file could not be read (HTTP ${res.status})`);
+    const blob = await res.blob();
+    if (blob.size > maxBytes) throw new Error(`the file is ${(blob.size / 1024 / 1024).toFixed(1)} MB; at most ${maxBytes / 1024 / 1024} MB can be opened`);
+    const text = await blob.text();
+    if (text.includes('\u0000')) throw new Error('that file is not text');
+    return { name: known.name, text };
+  }, [files, resolveUrl, asAgentConfig]);
   const isResizing = useCallback(() => resizingRef.current, []);
   const setPref = useCallback((key: string, value: unknown) => setPrefs((p) => ({ ...p, [key]: value })), []);
   const reportDrawn = useCallback((ids: string[]) => setDrawnIds(ids), []);
@@ -615,8 +657,8 @@ export default function App() {
   const ask = useCallback((text: string, send: boolean) =>
     setDemoSeed((s) => ({ text, n: (s?.n ?? 0) + 1, send })), []);
   const shell: Shell = useMemo(() => ({
-    busy, mode, live: mode === 'live', demoMode, tokenMode, tab, mainOpen,
-    signIn: exampleIdentity, cfg,
+    busy, mode, live: mode === 'live', demoMode, tokenMode, tab, mainOpen, mainKey,
+    signIn: exampleIdentity, cfg, files, readFile,
     setTab, hideSidebar, foldSidebarIfNarrow: foldIfNarrow, ask,
     newConversation: resetConversation, upload: onUpload,
     replay: REPLAY_KEY ? { meta: replayMeta, turnsEnded } : null,
@@ -625,7 +667,7 @@ export default function App() {
     agentConfig: asAgentConfig, resolveUrl,
     pref: <T,>(key: string, fallback: T): T => (key in prefs ? (prefs[key] as T) : fallback),
     setPref, reportDrawn,
-  }), [busy, mode, demoMode, tokenMode, tab, mainOpen, replayMeta, turnsEnded, prefs,
+  }), [busy, mode, demoMode, tokenMode, tab, mainOpen, mainKey, files, readFile, replayMeta, turnsEnded, prefs,
        exampleIdentity, cfg, hideSidebar, foldIfNarrow, ask, resetConversation, onUpload,
        openMain, closeMain, toggleMain, isResizing, pushMsg, asAgentConfig, resolveUrl, setPref, reportDrawn]);
   host.publish(shell);
