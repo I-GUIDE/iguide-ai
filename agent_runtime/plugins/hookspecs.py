@@ -65,6 +65,15 @@ class HookSpecs:
         sections that follow. A raising implementation removes nothing."""
 
     @hookspec
+    def result_note(self, call, result, ctx):
+        """A note the model reads after a tool's result in the single loop: a string or ``None``.
+        ``call`` is ``{"name", "args", "id"}`` and ``result`` ``{"content", "status"}``. The
+        note is appended, marked as this plugin's, when the request is built; the result in the
+        history, the turn's log and every check is the tool's own, unchanged. Asked while the
+        plugin's gate is open, for reviewed plugins only. A raising implementation adds
+        nothing."""
+
+    @hookspec
     def after_tool(self, call, result, ctx):
         """Called once after a tool call ran and returned: ``call`` is ``{"name", "args", "id"}``
         and ``result`` is ``{"content", "status"}`` as the model will read it. For what a plugin

@@ -111,6 +111,11 @@ CONTEXT_ENV = "AGENT_CODE_LOOP_CONTEXT"
 REMINDER_KEY = "iguide_reminder"
 # A plugin's text before a model step (stage 140): the value is the plugin's id.
 STEP_CONTEXT_KEY = "iguide_step_context"
+# Plugins' notes on a tool result (stage 144): kept beside the result on its message, joined to it
+# only in the request, so the history, the log and the checks read the tool's own text.
+RESULT_NOTES_KEY = "iguide_result_notes"
+RESULT_NOTE_HEADER = "\n\n[Note from the {plugin} plugin, not part of the tool's result]\n"
+RESULT_NOTE_MAX_CHARS = 1000
 STEP_CONTEXT_MAX_CHARS = 2000            # one plugin's text, at most
 STEP_CONTEXT_HEADER = "[Context from the {plugin} plugin, for this step]\n"
 DIGEST_KEY = "iguide_compacted"
@@ -974,6 +979,20 @@ class OwnPeerSession:
             return [self._inline(m) for m in messages]
 
     def _inline(self, msg: BaseMessage) -> BaseMessage:
+        """A tool result as sent: cut to its start and end when long (``_clip``), then followed by
+        the plugins' notes on it (stage 144), which are never cut. The message in the history is
+        not changed."""
+        sent = self._clip(msg)
+        notes = (getattr(msg, "additional_kwargs", None) or {}).get(RESULT_NOTES_KEY) \
+            if isinstance(msg, ToolMessage) else None
+        if not notes or not isinstance(sent.content, str):
+            return sent
+        text = sent.content + "".join(
+            RESULT_NOTE_HEADER.format(plugin=n.get("plugin")) + str(n.get("text") or "")
+            for n in notes if isinstance(n, dict))
+        return sent.model_copy(update={"content": text})
+
+    def _clip(self, msg: BaseMessage) -> BaseMessage:
         """A tool result as sent: whole up to inline_chars(), else its start and end with a
         pointer to the full text, saved once to the conversation's files.
 
@@ -1041,10 +1060,34 @@ class OwnPeerSession:
             except Exception as exc:  # noqa: BLE001 - the model gets the error, as under the graph
                 return ToolMessage(content=TOOL_ERROR_TEXT.format(error=repr(exc)),
                                    tool_call_id=call_id, name=name, status="error")
-        if isinstance(result, ToolMessage):
-            return result
-        return ToolMessage(content=result if isinstance(result, str) else str(result),
-                           tool_call_id=call_id, name=name)
+        if not isinstance(result, ToolMessage):
+            result = ToolMessage(content=result if isinstance(result, str) else str(result),
+                                 tool_call_id=call_id, name=name)
+        self._add_result_notes(result, {"name": name, "args": args, "id": call_id})
+        return result
+
+    def _add_result_notes(self, msg: ToolMessage, call: Dict[str, Any]) -> None:
+        """Ask the plugins for notes on this result (stage 144) and keep them on the message,
+        beside its content. Only the single loop's session asks. Never raises."""
+        turn = self.step_context_turn
+        if turn is None:
+            return
+        try:
+            from agent_runtime import plugins
+
+            registry = plugins.registry()
+            if not registry.has_result_note():
+                return
+            content = msg.content if isinstance(msg.content, str) else str(msg.content)
+            notes = [{"plugin": pid, "text": text.strip()[:RESULT_NOTE_MAX_CHARS]}
+                     for pid, text in registry.result_notes(
+                         call, {"content": content, "status": getattr(msg, "status", None)}, turn)]
+            if notes:
+                msg.additional_kwargs = {**(msg.additional_kwargs or {}), RESULT_NOTES_KEY: notes}
+                logger.info("code loop: %s added a note to %s's result",
+                            ", ".join(n["plugin"] for n in notes), call.get("name"))
+        except Exception:  # noqa: BLE001 - a note must never cost the result
+            logger.exception("code loop: result notes could not be added")
 
 
 def open_session(*, llm: Optional[Any], tools: Sequence[Any], system_prompt_override: str,

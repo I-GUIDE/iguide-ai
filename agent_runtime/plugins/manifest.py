@@ -24,7 +24,7 @@ _EVENT_RE = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
 
 #: The hooks a manifest may supply, by the name of its field and of the specification.
 HOOKS = ("tools", "before_tool", "turn_end_check", "prompt_sections", "after_tool", "step_context",
-         "on_request_error", "restrict")
+         "on_request_error", "restrict", "result_note")
 
 
 class PluginError(Exception):
@@ -201,6 +201,9 @@ class Plugin:
     #: ``restrict(ctx, names)``: names of this turn's tools to leave out, once a turn, in the
     #: single loop (stage 143). It can only remove.
     restrict: Optional[Callable[..., Any]] = None
+    #: ``result_note(call, result, ctx)``: a note the model reads after a tool's result, in the
+    #: single loop (stage 144). The result itself, and what the checks read, are unchanged.
+    result_note: Optional[Callable[..., Any]] = None
     #: Stream events this plugin sends to the client, by name (the map's ``map_layer``). The
     #: server forwards an event a loaded plugin declares, as it is, to every client: a declared
     #: event is something the user sees happen, not a detail of how the turn ran.

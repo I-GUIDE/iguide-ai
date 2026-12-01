@@ -417,12 +417,12 @@ idempotent, map-only, vector-only), not by being added to a set of names somewhe
 (and the map UI's Tools tab, under Installed > Built-in tools) lists every plugin with its state, the reason when it is off, and
 its tools; it is read-only (`agent_runtime/plugins/catalog.py`, stage 110).
 
-**A plugin attaches to the loop at eight points** (`agent_runtime/plugins/hookspecs.py`): it binds
+**A plugin attaches to the loop at nine points** (`agent_runtime/plugins/hookspecs.py`): it binds
 `tools`, leaves some of a turn's tools out (`restrict`, stage 143), guards a call (`before_tool`),
-sees a result (`after_tool`, stage 137), adds text to the system prompt (`prompt_sections`, stage
-137), adds text before a model step of the single loop (`step_context`, stage 140), answers a
-failed model request of the single loop (`on_request_error`, stage 142) and checks the answer
-(`turn_end_check`). It may also declare stream
+sees a result (`after_tool`, stage 137), adds a note after a result (`result_note`, stage 144),
+adds text to the system prompt (`prompt_sections`, stage 137), adds text before a model step of
+the single loop (`step_context`, stage 140), answers a failed model request of the single loop
+(`on_request_error`, stage 142) and checks the answer (`turn_end_check`). It may also declare stream
 events it sends (`Plugin.events`, stage 138). New attach points are for the single loop only.
 
 - **Text for the prompt is a plugin's section, not a line appended in `single_loop.py` or a peer's
@@ -437,6 +437,13 @@ events it sends (`Plugin.events`, stage 138). New attach points are for the sing
 - **`after_tool` sees a result and cannot change it.** It runs in `run_tool_with_memo`, the one
   path both loops' calls take, only for a call that ran: not for a refusal, and not for a repeat
   answered from the turn's log. It runs outside a supervisor turn too.
+- **A plugin's note on a result is beside the result, never in it** (`result_note`, stage 144). It
+  is kept on the ToolMessage (`code_loop.RESULT_NOTES_KEY`) and joined to the content only when
+  the request is built (`_inline`), after the long-result cut, so the history, the turn's log, the
+  conversation log's content and every check read the tool's own text. Single loop only, reviewed
+  plugins only: a user's plugin has no way to add one, because a note is text the model reads as
+  evidence. The first user, `repeated_failure`, says when a tool has failed the same way again in
+  the turn.
 - **A tool's time limit and retries are declared data** (`ToolFlags.timeout_s`, `retries`,
   `agent_runtime/tool_limits.py`, stage 141), or set per tool by the operator
   (`AGENT_TOOL_TIMEOUTS`, `AGENT_TOOL_RETRIES`). No built-in declares one: choose a limit from that

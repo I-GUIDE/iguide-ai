@@ -140,6 +140,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 141 | [A tool's time limit, declared](#stage-141) | 2026-12-01 | `ToolFlags.timeout_s` and `retries`, and `AGENT_TOOL_TIMEOUTS` / `AGENT_TOOL_RETRIES` for the operator: the plan's mount point 3. A timed-out call frees the turn; its helper thread is capped at two per tool. Against a satellite-embedding service that never answers, one turn took 687 s without a limit and 134 s with 15 s. No built-in declares a limit |
 | 142 | [A failed model request, answered by a plugin](#stage-142) | 2026-12-01 | `on_request_error(error, ctx)` answers retry, compact or fail (the plan's mount point 2), capped at two per request, never for a time-out. The first plugin, `context_overflow`, compacts after a provider's "too long". Against gemma's real refusal the turn that failed now answers, correctly under the stable compaction and wrongly under the default sliding trim, which dropped the oldest message |
 | 143 | [A plugin leaves tools out of a turn](#stage-143) | 2026-12-01 | `restrict(ctx, names)`, remove-only, once a turn, in the single loop (the plan's mount point 5). The first plugin, `unreachable_services`, leaves out the tools that declare a service (`ToolFlags.service`) while it does not answer a 3 s probe. Against a hanging satellite-embedding service one turn took 916 s without it and 92 s with it; with the service up, the same 45 tools |
+| 144 | [A plugin's note on a tool result](#stage-144) | 2026-12-01 | `result_note(call, result, ctx)` (the plan's mount point 4): a note kept beside the result and joined to it only in the request, so the history, the logs and the checks read the tool's own text. Single loop, reviewed plugins only. The first plugin, `repeated_failure`, says when a tool has failed the same way again in the turn |
 | 145 | [One segmented control, one lens: the page's switches made one style](#stage-145) | 2026-12-01 | Step 1 of the layout redesign. `SegmentedControl` is the top bar's switcher made a shared component, used in the top bar and the three `.subtabs` places, and it scrolls sideways past what fits. The map and create toggles take the lens when on (`aria-pressed`), and a built-in tool's "on for me" is a drawn switch. No layout change: the 12 recorded turns draw the same 32 layers; the 3 with no map are identical pixel for pixel, and the others differ in the Map button's new on state |
 | 146 | [One left panel: Chats, Tools and Workflows, hidden from the top bar](#stage-146) | 2026-12-01 | Step 2 of the layout redesign. The sections are one panel under the segmented control; the top bar holds a panel toggle and no tabs or History. History is the Chats section: a title search in the page, New conversation under it, Today / Yesterday / Earlier. A hidden panel takes no width (no rail, no Hide buttons) and stays hidden across a reload. The 12 recorded turns draw the same 32 layers on new baselines; live, a county boundary drew with the panel shown and hidden, and hiding it kept the same map and camera |
 | 147 | [The left panel is a drawer where three columns do not fit](#stage-147) | 2026-12-01 | Step 3 of the layout redesign. The panel moves beside `.workspace`, so the seam and the chat's clamp measure only the map and the chat; before, they counted the column's width and clipped the send button up to 243 px past the window between 760 and 1,018 px with the map open. The panel is a drawer at 760 px and below, and below 1,018 px while the pane is open (the brief's 760 px proved wrong there), with a scrim, focus and Escape, closed by opening a conversation or asking a step. Nothing overflows from 1,440 to 700 px; the 12 recorded turns draw the same 32 layers |
@@ -16096,6 +16097,51 @@ the answer kept for its time; a socket that accepts and never answers read as do
 probe's limit; the package discovered as a narrowing that binds nothing.
 The whole suites, in a clean worktree: 5437 passed in `rag_pipeline/tests/` (5423 before, plus
 these 14) and 170 in `tests/`.
+
+## Stage 144 — A plugin's note on a tool result {#stage-144}
+
+**Why.** [plugin-system-plan.md, mount point 4](plugin-system-plan.md#mount-points-what-is-open-what-is-not-and-what-each-would-change),
+last of the five in the proposed order. Error text changes what a model does next (stage 132's
+`next` took one request from five failing test runs to a pass in three), but only a tool could
+write its own, and `after_tool` cannot change a result by decision (stage 137). The plan rated this
+the riskiest point: the number scan, the grounding audit and the map-delivery predicate read
+results, so a rewritten result is evidence a plugin wrote. It proposed the weakest form: an
+appended note, marked and logged, that the checks never read.
+
+**Change.**
+- **`result_note(call, result, ctx)`** (`plugins/hookspecs.py`, `Plugin.result_note`,
+  `PluginRegistry.result_notes`). Asked after each tool call of the single loop, under
+  `step_context`'s conditions; returns a string or nothing. A raise adds nothing.
+- **Beside the result, never in it.** The notes are kept on the ToolMessage
+  (`additional_kwargs[code_loop.RESULT_NOTES_KEY]`, each capped at 1,000 characters) and joined to
+  its content only in `_inline`, when the request is built, after the long-result cut, so a note is
+  never cut away. The history's content, the turn's log, `extract_search_artifacts` and so every
+  check read the tool's own text. The message with its notes is what the conversation log stores,
+  so a turn after a restart sends the same request.
+- **Marked as the plugin's:** "[Note from the <id> plugin, not part of the tool's result]".
+- **Single loop, reviewed plugins only.** Only the session given the turn asks; a user's sandboxed
+  plugin has no way to declare one.
+- **The first user, `repeated_failure`** (`agent_runtime/plugins/packages/repeated_failure/`). From
+  the second failure of a tool with the same error in a turn (the error as `turn_log.parse_result`
+  reads it; a traceback's last line, else its first, with numbers blanked), it says which error,
+  how many times, and that changing the arguments has not changed it, and leaves the choice to the
+  model. A repeat answered from the turn's record is not counted. The case for it is stage 143's
+  runs: one turn sent eight `execute_code` calls that all failed with "Cannot connect to the Docker
+  daemon", and 15 turns made 81 failed calls.
+
+**Measured**: the harness comparison was running when this entry was written; its result is added
+in the next commit.
+
+**Tests** (`rag_pipeline/tests/test_result_notes.py`, 10, and
+`rag_pipeline/tests/plugin_packages/repeated_failure/`, 5): no plugin noting sends what was sent;
+a note is sent after the result, marked, as a valid request, and is not in the stored message's
+content, the turn's log or what the checks read; a long result is cut and its note is not; a
+raise, a closed gate, another loop, a plugin switched off and a session without the turn add
+nothing; notes in binding order, each capped; the note in the conversation log after a restart;
+the second same failure noted, a different error, a success, another tool and a repeat from the
+record not counted; the signature; the package discovered as guidance that binds nothing.
+The whole suites, in a clean worktree: 5452 passed in `rag_pipeline/tests/` (5437 before, plus
+these 15) and 170 in `tests/`.
 
 ## Stage 145 — One segmented control, one lens: the page's switches made one style {#stage-145}
 

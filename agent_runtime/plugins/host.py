@@ -353,6 +353,32 @@ class PluginRegistry:
         ctx.handles["restricted"] = removed
         return kept
 
+    def has_result_note(self) -> bool:
+        return bool(self._pm.hook.result_note.get_hookimpls())
+
+    def result_notes(self, call: Dict[str, Any], result: Dict[str, Any], ctx: TurnContext,
+                     *, exclude: Sequence[str] = ()) -> List[Tuple[str, str]]:
+        """The notes the loaded plugins add after a tool's result (stage 144), as ``(plugin id,
+        text)`` in binding order, under ``step_context``'s conditions. One that raises adds
+        nothing."""
+        from agent_runtime.plugin_prefs import off_for_turn
+
+        user_off = off_for_turn()
+        out: List[Tuple[str, str]] = []
+        for plugin, impl in self._impls("result_note", ctx.peer):
+            if plugin.id in exclude or plugin.id in user_off:
+                continue
+            try:
+                if not plugin.when(ctx):
+                    continue
+                got = self._call(impl, call=call, result=result, ctx=ctx)
+            except Exception:  # noqa: BLE001 - a note must never cost the result
+                logger.exception("plugin %s: result_note raised; it adds nothing", plugin.id)
+                continue
+            if isinstance(got, str) and got.strip():
+                out.append((plugin.id, got))
+        return out
+
     def has_after_tool(self) -> bool:
         return bool(self._pm.hook.after_tool.get_hookimpls())
 

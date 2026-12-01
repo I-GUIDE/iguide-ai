@@ -72,6 +72,8 @@ def _kind(plugin: Plugin) -> str:
         return "recovery"
     if getattr(plugin, "restrict", None):
         return "narrowing"
+    if getattr(plugin, "result_note", None):
+        return "guidance"
     return "check"
 
 

@@ -1315,6 +1315,7 @@ skip `turn_end_check`; under the freeze that is the rule, not a gap.
 | `before_tool(call, ctx)` | Before every tool call, in either loop | Allow, ask or deny; deny beats ask beats allow | The call is denied |
 | `after_tool(call, result, ctx)` | After a call that ran | See the result; it cannot change what the model reads | No effect |
 | `step_context(ctx)` | Before each model step of the single loop, same gate | Append a marked note to the history, stored and logged, only when it changed (stage 140) | Nothing is added |
+| `result_note(call, result, ctx)` | After a call of the single loop, same gate | Add a note the model reads after the result, marked as the plugin's; the result, the log and the checks are unchanged (stage 144) | Nothing is added |
 | `restrict(ctx, names)` | Once a turn in the single loop, after `tools` and before the prompt, same gate | Name tools to leave out of the turn; it cannot add one (stage 143) | Nothing is removed |
 | `on_request_error(error, ctx)` | When a model request of the single loop fails, same gate | Answer retry, compact or fail; the host caps it at two per request (stage 142) | Read as no opinion |
 | `turn_end_check(turn, ctx)` | When the model has written its answer | Return an observation, which gives one retry | Read as no observation |
