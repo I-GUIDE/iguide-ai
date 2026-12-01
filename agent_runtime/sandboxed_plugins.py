@@ -180,6 +180,8 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
         for p, path in (case.get("files") or {}).items():
             if path not in files:
                 error(f"test {i}: file {path!r} for {p} is not in the plugin")
+        if case.get("reproduces") is not None:
+            _check_reproduces(i, case, m.get("provenance"), error)
     if tests and not any(isinstance(c, dict) and c.get("expect") for c in tests):
         warn("no test checks a value (expect), so the plugin can be kept but not listed")
     cases = [c for c in tests if isinstance(c, dict)]
@@ -189,9 +191,65 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
         if cases and not any(c.get("hook") == kind for c in cases):
             error(f"no test exercises the {kind} hook; add a case with \"hook\": \"{kind}\"")
     out["tool"] = {"name": tname, "description": tdesc, "parameters": params} if has_tool else None
+    out["provenance"] = _check_provenance(m.get("provenance"), error)
     out["entry"] = entry
     out["ok"] = not any(i["level"] == "error" for i in issues)
     return out
+
+
+# --- provenance (stage 127) -----------------------------------------------------------------
+#
+# Where a plugin's method and its tests' expected values come from, declared by its author (in
+# create mode, the agent) and shown to whoever reads the plugin before installing it. It is a
+# statement, not something the host verified; the grade is what the host verified.
+
+PROVENANCE_FROM = ("description", "conversation", "repository", "paper")
+_PROVENANCE_TEXT = {"note": 600, "repo": 200, "commit": 64, "path": 300, "doi": 200, "url": 300}
+
+
+def _check_provenance(value: Any, error: Any) -> Dict[str, str]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        error("provenance must be an object: from, note, and repo/commit/path or doi where they apply")
+        return {}
+    out: Dict[str, str] = {}
+    origin = str(value.get("from") or "").strip().lower()
+    if origin not in PROVENANCE_FROM:
+        error(f"provenance.from must be one of {', '.join(PROVENANCE_FROM)}")
+    else:
+        out["from"] = origin
+    for key, cap in _PROVENANCE_TEXT.items():
+        text = value.get(key)
+        if text is None or text == "":
+            continue
+        if not isinstance(text, str) or len(text) > cap:
+            error(f"provenance.{key} must be text of at most {cap} characters")
+            continue
+        out[key] = text.strip()
+    unknown = sorted(set(value) - set(_PROVENANCE_TEXT) - {"from"})
+    if unknown:
+        error(f"provenance has unknown fields: {', '.join(unknown)}")
+    return out
+
+
+def _check_reproduces(i: int, case: Mapping[str, Any], provenance: Any, error: Any) -> None:
+    """The shape of a case's claim to reproduce a result its source reports (stage 128). Whether
+    the claim is TRUE is checked against the source itself (``plugin_sources.verify_reproduction``)."""
+    claim = case.get("reproduces")
+    if (not isinstance(claim, dict) or not isinstance(claim.get("path"), str)
+            or not isinstance(claim.get("quote"), str) or not claim["path"].strip()
+            or not 0 < len(claim["quote"].strip()) <= 300):
+        error(f"test {i}: reproduces must be {{\"path\": a file of the source repository, "
+              "\"quote\": its own words holding the result (at most 300 characters)}")
+        return
+    if not case.get("expect"):
+        error(f"test {i}: a case that reproduces a reported result needs expect, with that result")
+    prov = provenance if isinstance(provenance, dict) else {}
+    if (prov.get("from") != "repository" or not str(prov.get("repo") or "").count("/") == 1
+            or not re.match(r"^[0-9a-f]{40}$", str(prov.get("commit") or ""))):
+        error(f"test {i}: reproduces needs provenance with from \"repository\", repo "
+              "\"owner/name\" and the full 40-character commit, so the host can read the file")
 
 
 # --- hooks (stage 123) ----------------------------------------------------------------------
@@ -289,6 +347,7 @@ except Exception:
 else:
     for _c in _CALLS:
         _row = {"name": _c.get("name")}
+        _called = None
         try:
             if _c.get("hook"):
                 _r = getattr(_mod, _c["function"])(dict(_c.get("input") or {}))
@@ -298,16 +357,25 @@ else:
                     _res = {"observation": str(_r) if _r else None}
             else:
                 _files = {k: (os.path.join(_ROOT, v) if _c.get("packaged") else v) for k, v in (_c.get("files") or {}).items()}
-                _res = _mod.run(dict(_c.get("args") or {}), _files)
+                # A file parameter's local path reaches the tool in args as well as in files, so a
+                # tool that reads args[param] works too (stage 129: one that did never saw its file).
+                _args = dict(_c.get("args") or {})
+                _args.update({k: v for k, v in _files.items() if v})
+                _called = {"args": sorted(_args), "files": _files}
+                _res = _mod.run(_args, _files)
             json.dumps(_res, default=str)
             _row["result"] = _res
             _fails = [k for k, v in (_c.get("expect") or {}).items() if not _check(_get(_res, k), v)]
             _row["ok"] = not _fails
             if _fails:
                 _row["failed"] = {k: {"expected": _c["expect"][k], "got": _get(_res, k)} for k in _fails}
+                if _called:
+                    _row["called_with"] = _called
         except Exception:
             _row["ok"] = False
             _row["error"] = traceback.format_exc()[-1500:]
+            if _called:
+                _row["called_with"] = _called
         _out.append(_row)
 shutil.rmtree(_ROOT, ignore_errors=True)
 print(%(mark)r + json.dumps(_out, default=str))

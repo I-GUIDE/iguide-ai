@@ -562,6 +562,22 @@ def make_code_execution_tools(
     def _workspace_error(exc: Exception) -> str:
         return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=True)
 
+    def _no_file(path: str) -> str:
+        # Create mode keeps its draft in plugin_draft/ of this same directory. Asked for
+        # "tool.py", say where the draft's copy is rather than only that it is not here (stage
+        # 129: a live turn twice got the bare refusal and rewrote the whole 15 KB file instead).
+        from agent_runtime.code_execution import resolve_workspace_file
+
+        msg = f"no file {path!r} in the working directory"
+        alt = f"plugin_draft/{str(path).removeprefix('./')}"
+        try:
+            if resolve_workspace_file(session_id, alt).is_file():
+                msg += (f"; the plugin draft has it as {alt!r}: pass that path here, or use "
+                        "plugin_draft_read and plugin_draft_write")
+        except ValueError:
+            pass
+        return _workspace_error(ValueError(msg))
+
     def write_workspace_file(path: str, content: str) -> str:
         from agent_runtime.code_execution import resolve_workspace_file
 
@@ -589,7 +605,7 @@ def make_code_execution_tools(
         except ValueError as exc:
             return _workspace_error(exc)
         if not target.is_file():
-            return _workspace_error(ValueError(f"no file {path!r} in the working directory"))
+            return _no_file(path)
         try:
             lines = target.read_text(encoding="utf-8").splitlines()
         except UnicodeDecodeError:
@@ -616,7 +632,7 @@ def make_code_execution_tools(
         except ValueError as exc:
             return _workspace_error(exc)
         if not target.is_file():
-            return _workspace_error(ValueError(f"no file {path!r} in the working directory"))
+            return _no_file(path)
         try:
             # STRICT, and the whole file is written back below. With errors="replace" every
             # undecodable byte becomes U+FFFD before the replacement is applied, so editing

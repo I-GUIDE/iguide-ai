@@ -9,7 +9,14 @@ import { authErrorFrom, isAuthStatus, withTokenRetry } from './auth';
 
 export interface SkillIssue { level: 'error' | 'warning'; message: string }
 
-export interface PluginVerification { grade?: 1 | 2 | 3 | null; ran_at?: string; cases?: { name: string; ok: boolean }[] }
+export interface PluginVerification {
+  grade?: 1 | 2 | 3 | null; ran_at?: string; cases?: { name: string; ok: boolean }[];
+  /** Grade 1 (stage 128): results the source itself reports, which the host found in the source at
+   *  this commit and a passing test checks. */
+  reproduces?: { repo: string; commit: string; claims: { case: string; path: string; quote: string }[] };
+  /** A claim the host could not check because the source could not be reached. */
+  reproduction_unchecked?: string;
+}
 
 export interface SkillView {
   id: string;
@@ -22,6 +29,9 @@ export interface SkillView {
   /** Hooks a plugin declares (stage 123): a guard asked before calls to the named tools, and a
    *  check on the finished answer. Both run only in the sandbox. */
   hooks?: { before_tool?: { function: string; tools?: string[] }; answer_check?: { function: string } };
+  /** Where the method and the tests' expected values come from, as its author declared it (stage
+   *  127). A statement to read, not something the host verified. */
+  provenance?: { from?: string; note?: string; repo?: string; commit?: string; path?: string; doi?: string; url?: string };
   /** Submitted by create mode and not yet installed by its owner. */
   draft?: boolean;
   pluginJson?: string;
