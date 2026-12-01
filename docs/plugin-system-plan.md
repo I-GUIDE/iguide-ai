@@ -1227,7 +1227,7 @@ documents), not from memory.
 |---|---|---|
 | The loop | call the model, run its tools, repeat | The same, about 1,300 lines (`code_loop.py`, `single_loop.py`) |
 | The record of a conversation | A durable log; the model's history is derived from it, and "model-visible means logged" is a rule | A durable log since stage 135, written through from process memory: a failed write is a warning and the turn goes on. It serves the loop engine, not the peers' LangGraph checkpoints |
-| Where a plugin attaches | Before a step, at the model request, at four points around a tool call, at the turn's end, and between turns | Five hooks since stage 137: add tools, add prompt text, approve a tool call, see a result, check the answer ([mount points](#mount-points-what-is-open-what-is-not-and-what-each-would-change)) |
+| Where a plugin attaches | Before a step, at the model request, at four points around a tool call, at the turn's end, and between turns | Nine hooks: add tools, leave tools out of a turn (stage 143), add prompt text, add a note before a step (140), answer a failed model request (142), approve a tool call, see a result, add a note after a result (144), check the answer; tools declare time limits (141). Plus declared stream events (138), request fields (151) and upload fields (157). New ones are the single loop's only ([mount points](#mount-points-what-is-open-what-is-not-and-what-each-would-change)) |
 | The system prompt | Sections contributed by plugins; a plugin may also replace the whole assembly | The base prompt, then sections plugins append (stage 137). The base is not a plugin's to change |
 | Tool calls | Up to 10 in parallel; a turn can be steered while it runs | One at a time; a question ends the turn |
 | Checking the answer | Nothing built in | Checks at the loop's end and outside it, and the gateway's judges |
@@ -1241,8 +1241,12 @@ documents), not from memory.
   users' views are frontend plugins (stages 134, 136, 139; `App.tsx` is 800 lines);
 - delivering a layer and the `map_layer` and `map_action` events are the `map` backend plugin's,
   and the server forwards declared events without naming them (stage 138);
-- what remains in the core is the map-claim checks, the no-map note's wording and the `mapState`
-  request field. Most of it is in the peers' code, which is frozen.
+- in the single loop the map-claim check is the plugin's (stage 149), `mapState` is its declared
+  request field (151), an upload's map id is its upload field (157), and the page leaves the map
+  out when the agent's profile does (158). No code under `api/` names the map (held by a test);
+- what remains in the core is the loop's map paragraph (moving it cost 27% more model calls, stage
+  149) and the checks after the answer, which the plan keeps closed. The rest is in the peers' code,
+  which is frozen.
 
 Of 34 built-in plugins, two declare a panel.
 
@@ -1387,7 +1391,7 @@ component.
 
 2. **The model request and its errors.**
    - *Today.* `self._bound.invoke`, with an empty completion re-asked twice, one client retry, a
-     240-second timeout (stage 85) and Lumen's failover. A context-length refusal is not recovered:
+     240-second timeout (stage 85) and Lumen's failover. (Until stage 142.) A context-length refusal is not recovered:
      the budget is an estimate, and the turn fails on the provider's 400.
    - *What it changes.* Reliability, not accuracy. A turn that would die on an overflow or a
      provider fault could compact and try again.
@@ -1403,7 +1407,7 @@ component.
 
 3. **Around a tool call.**
    - *Today.* `executor_factory.run_tool_with_memo`: guard, repeat memo, run, record, `after_tool`.
-     There is no time limit in this path. Individual tools carry their own (a code run has 180
+     (Until stage 141.) There is no time limit in this path. Individual tools carry their own (a code run has 180
      seconds), and a tool that hangs holds one of the server's four threads.
    - *What it changes.* Latency and availability more than accuracy: Overpass's serial retries
      took about 140 seconds to fail, and rs-embed has answered 200 while wedged. A bounded retry on
@@ -1436,7 +1440,7 @@ component.
      25% fewer tool calls, 7% fewer input tokens, no change in correct answers beyond one turn.*
 
 5. **Narrowing the tool list.**
-   - *Today.* The list is resolved once a turn (`resolve_tools`) from `when` gates and the user's
+   - *Today (before stage 143).* The list is resolved once a turn (`resolve_tools`) from `when` gates and the user's
      switches. The single loop bound 54 to 62 tools in the runs of 2026-12-01.
    - *What it changes.* Schema tokens on every step, and confusion between similar tools: one
      GeoTIFF took four calls while `add_map_layer` and `add_raster_layer` each refused it once.
