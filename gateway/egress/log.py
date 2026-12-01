@@ -90,8 +90,15 @@ def note_for_run(rows: List[Dict[str, Any]]) -> str:
         return ""
     from agent_runtime import public_data_tools
 
-    lvl = policy.level()
-    hosts = policy.hosts_for(lvl, public_data_tools.bridge_hosts(), policy.extra_hosts())
+    ceiling = policy.level()
+    per_user = policy.per_user_enabled()
+    bridge, extra = public_data_tools.bridge_hosts(), policy.extra_hosts()
+
+    def allowlist(row: Dict[str, Any]):
+        """The run's own (level, hosts): its profile when runs carry one, else the deployment's."""
+        profile = policy.read_profile(policy.profiles_dir(), row.get("run") or "") \
+            if per_user else None
+        return policy.run_allowlist(ceiling, bridge, extra, profile)
 
     def resolve(host: str) -> List[str]:
         try:
@@ -113,6 +120,7 @@ def note_for_run(rows: List[Dict[str, Any]]) -> str:
         if r["allowed"] or r["host"] in seen or r["code"] == 407:
             continue
         seen.add(r["host"])
+        lvl, hosts = allowlist(r)
         cap = None
         why = r.get("why")
         caps = {"max_requests": f"this run reached its cap of {policy.max_requests()} requests",
@@ -131,5 +139,6 @@ def note_for_run(rows: List[Dict[str, Any]]) -> str:
                 cap = (f"this run reached its cap ({policy.max_requests()} requests, "
                        f"{policy.per_minute()} a minute, {policy.max_mb()} MB)")
         lines.append(policy.explain(r["host"], lvl, hosts, public_data_tools.public_address,
-                                    resolve, cap=cap, reason=why))
+                                    resolve, cap=cap, reason=why, per_user=per_user,
+                                    ceiling=ceiling))
     return "\n".join(lines)

@@ -22,6 +22,21 @@ from agent_runtime.strict_json import strict_dumps, strict_json_bytes
 from agent_runtime.client_profile import (requested_validation, reset_chat_only, reset_validation,
                                           set_chat_only, set_validation)
 from agent_runtime import create_mode, map_control, single_loop
+from api import internal_routes as _internal_routes  # gateway G3a; inert unless AGENT_GATEWAY_TOKEN is set
+# Gateway G3e: who the caller is, and what a chat request means, live in the gateway
+# (gateway/signin.py, gateway/request_contract.py) and are imported back, so the routes below
+# read as they did. A new sign-in or request rule goes there, not here.
+from gateway.request_contract import (DEMO_MODEL_DEFAULT, DEMO_PROVIDER_DEFAULT,  # noqa: F401
+                                      PERSISTENT_MEMORY_ENV, _assert_chat_memory_owner,
+                                      _client_may_choose_the_model, _coalesce, _cors_origins,
+                                      _daily_limit_refusal, _demo_mode, _demo_model,
+                                      _normalize_agent_chat_request,
+                                      _parse_enabled_search_methods, _parse_mcp_modules,
+                                      _persistent_memory_allowed, _sse_event)
+from gateway.signin import (_extract_presented_api_key, _extract_user_token,  # noqa: F401
+                            _get_agent_chat_api_key, _identity_error_response, _identity_reason,
+                            _request_chat_only, _require_agent_chat_api_key, _require_user,
+                            _service_key_presented, _token_strict)
 from rag_pipeline.memory_module import (ConversationDeleted, MemoryAccessDenied,
                                         PersistentMemoryDisabled, SnapshotTooLarge,
                                         assert_owner as assert_memory_owner,
@@ -39,35 +54,6 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def _cors_origins() -> list:
-    """Cross-origin allowlist.
-
-    ``AGENT_CORS_ORIGINS`` (comma-separated) wins; otherwise fall back to the
-    existing ``ALLOWED_DOMAIN_LIST`` (a JSON array) so deployments already
-    carrying that value keep working. Empty means no cross-origin access —
-    same-origin callers, including the bundled dashboard, are unaffected.
-    """
-    raw = str(os.getenv("AGENT_CORS_ORIGINS") or "").strip()
-    if raw:
-        return [o.strip() for o in raw.split(",") if o.strip()]
-
-    legacy = str(os.getenv("ALLOWED_DOMAIN_LIST") or "").strip()
-    if legacy:
-        try:
-            parsed = json.loads(legacy)
-            if isinstance(parsed, list):
-                return [str(o).strip() for o in parsed if str(o).strip()]
-        except ValueError:
-            logger.warning("ALLOWED_DOMAIN_LIST is not valid JSON; ignoring it.")
-
-    logger.warning(
-        "No AGENT_CORS_ORIGINS (or ALLOWED_DOMAIN_LIST) configured; cross-origin "
-        "requests are refused. Set AGENT_CORS_ORIGINS if a browser on another "
-        "origin must call this API."
-    )
-    return []
-
-
 CORS(app, origins=_cors_origins())
 
 swagger = Swagger(app)
@@ -76,63 +62,6 @@ swagger = Swagger(app)
 # ---------------------------------------------------------------------------
 # API key auth
 # ---------------------------------------------------------------------------
-
-def _coalesce(*values):
-    for value in values:
-        if value is None:
-            continue
-        if isinstance(value, str) and not value.strip():
-            continue
-        return value
-    return None
-
-
-def _demo_mode() -> bool:
-    """True when this deployment is in demo mode — see ``agent_runtime.deployment_mode``.
-
-    Demo turns OFF the API-key check on every agent endpoint and tells the UI to hide its
-    connection settings, so a page can be handed to an audience without also handing them a
-    credential to paste. That is the whole point of it, and it is also exactly why it is not the
-    default: with it on, anyone who finds the URL can run turns that spend this deployment's
-    Earth Engine quota and LLM budget. Set it only on a deployment you are willing to have used.
-
-    Kept as a named helper rather than inlined: it is read from a dozen places here, and the
-    legacy ``DEMO_MODE=true`` env still selects it when ``AGENT_MODE`` is unset.
-    """
-    return deployment_mode.is_demo()
-
-
-# Which model answers in demo mode. Configurable, but with a real default rather than falling
-# through to OPENAI_CHAT_MODEL: a demo is handed to an audience, and "whatever this deployment
-# happens to be set to" is not a demo decision.
-DEMO_MODEL_DEFAULT = "gpt-5.6-luna"
-DEMO_PROVIDER_DEFAULT = "openai"
-
-
-def _demo_model() -> tuple:
-    """(provider, model) for demo mode, from DEMO_MODEL / DEMO_MODEL_PROVIDER."""
-    return (str(os.getenv("DEMO_MODEL_PROVIDER") or DEMO_PROVIDER_DEFAULT).strip(),
-            str(os.getenv("DEMO_MODEL") or DEMO_MODEL_DEFAULT).strip())
-
-
-def _client_may_choose_the_model() -> bool:
-    """Whether a model named by the request is honoured, or dropped for the deployment's own.
-
-    The only control that can change the model is the settings panel, and BOTH demo and token
-    mode hide it — demo because there is nothing to configure, token because the credential is a
-    cookie rather than something you paste. A value left in a returning visitor's localStorage
-    then pins them to a model they can neither see nor change.
-
-    That is not hypothetical. Token mode was switched on while browsers still held
-    `gpt-oss:120b`; the deployment default moved to gpt-5.6-luna and every request from the map
-    UI kept asking for the old one, with no picker to correct it. Demo mode already had this
-    guard for exactly this reason; token mode hid the same panel without it.
-    """
-    return not (_demo_mode() or deployment_mode.is_token())
-
-
-def _get_agent_chat_api_key() -> str:
-    return str(os.getenv("AGENT_CHAT_API_KEY") or "").strip()
 
 
 # At import, so it appears once in the container log rather than per request. An open
@@ -177,172 +106,6 @@ for _line in deployment_mode.local_mode_report():
     logger.warning("%s", _line)
 
 
-def _extract_presented_api_key() -> str:
-    header_key = str(request.headers.get("X-API-KEY") or "").strip()
-    if header_key:
-        return header_key
-    auth = str(request.headers.get("Authorization") or "").strip()
-    if auth.lower().startswith("bearer "):
-        return auth[7:].strip()
-    return ""
-
-
-def _require_agent_chat_api_key(user: Optional[Any] = None) -> None:
-    # A verified user IS a credential, and the stronger one: the API key says only "someone who
-    # has the key", the JWT says WHO. Requiring both would mean a signed-in visitor is refused
-    # for lacking a key that token mode gives them no way to enter — the settings panel is
-    # hidden precisely because there is nothing to paste. Observed live: sign in, then
-    # "You are not signed in".
-    #
-    # The key remains the way a caller with no browser gets in (the eval harness, scripts), so
-    # the two are ALTERNATIVES, never a pair.
-    if user is not None:
-        return
-    # Checked BEFORE the key is read, so a deployment can keep AGENT_CHAT_API_KEY configured and
-    # simply stop enforcing it for the duration of a demo — rather than having to unset the
-    # secret and remember to put it back.
-    if _demo_mode():
-        return
-    expected = _get_agent_chat_api_key()
-    if not expected:
-        return  # auth disabled when key is not configured
-    presented = _extract_presented_api_key()
-    if not presented or presented != expected:
-        raise PermissionError("Forbidden: invalid API key.")
-
-
-def _request_chat_only(data: dict) -> bool:
-    """Whether this chat request runs chat-only (agent_runtime/client_profile.py): the body's
-    ``chatOnly``, a key in ``AGENT_CHAT_ONLY_KEYS``, or a source in ``AGENT_CHAT_ONLY_SOURCES``.
-    The source is nginx's ``X-Real-IP`` (the API listens on loopback only), with the socket
-    address as a fallback for a caller that reaches the app directly."""
-    from agent_runtime.client_profile import wants_chat_only
-
-    return wants_chat_only(
-        data, presented_key=_extract_presented_api_key(),
-        source_addresses=[request.headers.get("X-Real-IP") or "", request.remote_addr or ""])
-
-
-def _service_key_presented() -> bool:
-    """True when this request carried the VALID service key (not merely some key)."""
-    expected = _get_agent_chat_api_key()
-    return bool(expected) and _extract_presented_api_key() == expected
-
-
-def _token_strict() -> bool:
-    """See ``identity.token_strict`` — the memory store needs the same answer."""
-    return identity.token_strict()
-
-
-def _extract_user_token() -> str:
-    """The platform access token for this request.
-
-    The cookie is the real path: it is httpOnly, scoped to `.i-guide.io`, and arrives here on
-    its own because the UI is served from this same origin. A Bearer value is accepted too, but
-    ONLY when it is structurally a JWT — `Authorization: Bearer` is also how a service caller
-    presents the API key, and treating that key as a token would turn a valid service request
-    into a confusing 403 about signatures.
-    """
-    cookie = str(request.cookies.get(identity.cookie_name()) or "").strip()
-    if cookie:
-        return cookie
-    auth = str(request.headers.get("Authorization") or "").strip()
-    if auth.lower().startswith("bearer "):
-        value = auth[7:].strip()
-        if value.count(".") == 2:
-            return value
-    return ""
-
-
-def _require_user():
-    """Identify the caller. Returns a ``User``, or None when this deployment has no identity.
-
-    Only token mode identifies anyone. In dev and demo the answer is None and the file store
-    keeps scoping by conversation — which is the important part: "no identity" must resolve to
-    SESSION scoping, never to one shared owner that every anonymous caller lands in and can
-    read each other's files through.
-    """
-    if not deployment_mode.is_token():
-        return None
-    token = _extract_user_token()
-    # A service caller — the eval harness, a script, anything without a browser — has no JWT and
-    # presents the service key instead. `_require_agent_chat_api_key` already validated it; such
-    # a request simply gets no user, and falls back to session scoping like dev mode.
-    if not token and _service_key_presented():
-        return None
-    try:
-        # `identify`, not `decode_token`: against production this deployment verifies by ASKING
-        # the platform rather than by holding its signing secret. See identity.verify_mode.
-        user = identity.identify(token)
-        identity.authorize(user)
-    except identity.IdentityError:
-        # Non-strict relaxes OWNERSHIP of records written before ownership existed. It does not
-        # relax "who are you", and it never did anyone a favour by trying: a signed-out visitor
-        # whose identity error was swallowed here fell through to the API-key gate and was told
-        # "Forbidden: invalid API key" — a message about a credential token mode gives them no
-        # way to enter, for a problem that is actually "please sign in". Observed live.
-        #
-        # A caller holding the service key is the one exception, because it is a real credential
-        # and belongs to something without a browser.
-        if not _token_strict() and _service_key_presented():
-            return None
-        raise
-    return user
-
-
-def _identity_reason(exc: Exception) -> str:
-    """One vocabulary for "why not", shared by the refusals and by /agent/whoami.
-
-    /agent/whoami answers 200 by design — it exists to EXPLAIN a refusal, so it cannot make
-    one — which means a client reading it has no status code to act on. Without this it would
-    have to match on the prose in `reason`, and the whole point of labelling refusals was that
-    nobody should ever do that. Derived from the same exception here so the two cannot drift:
-    a 401 on /agent/chat and a `token_expired` from whoami are the same fact.
-    """
-    if isinstance(exc, identity.TokenExpired):
-        return "token_expired"
-    if isinstance(exc, identity.InsufficientRole):
-        return "insufficient_role"
-    if isinstance(exc, identity.TokenMissing):
-        return "not_signed_in"
-    if isinstance(exc, identity.IdentityNotConfigured):
-        return "identity_not_configured"
-    return "token_invalid"
-
-
-def _identity_error_response(exc: Exception):
-    """Map an identity failure to a status a client can ACT on without reading prose.
-
-    401 and 403 mean different things here and the split is the whole contract: 401 says the
-    token was fine and has simply aged out, so refresh once and retry; 403 says stop. Collapsing
-    them leaves the UI unable to tell those apart, so it either never refreshes or refreshes
-    forever against a token that will never validate. `reason` carries the same distinction in
-    machine-readable form, because a client should never have to match on an error string.
-    """
-    if isinstance(exc, identity.TokenExpired):
-        return jsonify({"error": "Your session has expired.",
-                        "reason": "token_expired"}), 401
-    if isinstance(exc, identity.InsufficientRole):
-        # The NAMES travel with the numbers. The threshold is the platform's scale, which the
-        # client has no way to learn; without these it can only say "role 8 needs 4 or lower",
-        # or hardcode a copy of the scale that stops matching the day a tier is added.
-        return jsonify({"error": "This account is not permitted to use the agent.",
-                        "reason": "insufficient_role",
-                        "role": exc.role, "requiredRole": exc.required,
-                        "roleName": identity.role_name(exc.role),
-                        "requiredRoleName": identity.role_name(exc.required)}), 403
-    if isinstance(exc, identity.TokenMissing):
-        return jsonify({"error": "Please sign in to use the agent.",
-                        "reason": "not_signed_in"}), 403
-    if isinstance(exc, identity.IdentityNotConfigured):
-        # Fails CLOSED: a deployment that cannot verify identity must not serve as if it had.
-        logger.error("Identity misconfigured: %s", exc)
-        return jsonify({"error": "Server misconfiguration: identity is not configured.",
-                        "reason": "identity_not_configured"}), 500
-    return jsonify({"error": "Please sign in to use the agent.",
-                    "reason": "token_invalid"}), 403
-
-
 def require_api_key(view):
     """Gate a route on the same credentials /agent/chat accepts.
 
@@ -372,161 +135,6 @@ def require_api_key(view):
 # Request / response normalization
 # ---------------------------------------------------------------------------
 
-PERSISTENT_MEMORY_ENV = "AGENT_PERSISTENT_MEMORY"
-
-
-def _persistent_memory_allowed() -> bool:
-    """Whether this server may write conversations to the conversation store at all.
-
-    The request's ``usePersistentMemory`` was the only switch, and the map UI always sends true.
-    So a server run against a deployment-shaped ``.env``, which names the production cluster,
-    wrote every test turn into production's chat_memory and chat_traces. ``AGENT_PERSISTENT_MEMORY=0``
-    keeps conversations in-process for every request (session memory still carries context
-    within a conversation). Unset honours the request, exactly as before.
-    """
-    return (os.getenv(PERSISTENT_MEMORY_ENV) or "").strip().lower() not in {"0", "false", "no", "off"}
-
-
-def _assert_chat_memory_owner(normalized: dict) -> None:
-    """Refuse a turn on a conversation that is not the caller's, or that was deleted.
-
-    The service keys the turn's memory on ``memory_id or thread_id``, so the edge checks THAT,
-    not ``memory_id`` alone. Checking only ``memory_id`` let a turn that named another user's
-    conversation as its ``threadId`` read that conversation's history into its own context and
-    append its turn to it, in strict mode too (measured in S9.14). A ``threadId``-only turn is
-    also how every first turn starts, so there a missing document passes: the turn creates it.
-    """
-    if normalized.get("memory_id"):
-        assert_memory_owner(normalized["memory_id"])
-    elif normalized.get("thread_id") and normalized.get("use_persistent_memory"):
-        try:
-            assert_memory_owner(normalized["thread_id"], allow_missing=True)
-        except MemoryAccessDenied:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            # The store could not be read. Before this check existed, such a first turn read the
-            # store only inside the service, failed there, and fell back to in-process memory;
-            # refusing it now would turn a store outage into failed first turns. So the turn runs
-            # with that fallback on purpose: persistence off, which also means the service never
-            # makes the read this check could not, so a store that recovers mid-turn cannot let it
-            # through unchecked.
-            logger.warning("Chat ownership check for thread %s could not read the store (%s); "
-                           "running the turn without persistent memory",
-                           normalized["thread_id"], exc)
-            normalized["use_persistent_memory"] = False
-
-
-def _normalize_agent_chat_request(data: dict) -> dict:
-    """Normalize camelCase frontend fields to internal snake_case, accepting both."""
-    user_query = _coalesce(data.get("userQuery"), data.get("user_input"))
-    memory_id = _coalesce(data.get("memoryId"), data.get("memory_id"))
-    thread_id = _coalesce(data.get("threadId"), data.get("thread_id"))
-    conversation_name = _coalesce(data.get("conversationName"), data.get("conversation_name"))
-    recent_k = _coalesce(data.get("recentK"), data.get("recent_k"))
-    tool_strategy = _coalesce(data.get("toolStrategy"), data.get("tool_strategy"), "granular")
-    # include_mcp_tools is tri-state: absent (None) falls back to the AGENT_INCLUDE_MCP_TOOLS
-    # env default (ON), so the analyze peer's MCP tools (spatial/data) are available by default.
-    from agent_runtime.langchain_mcp_tools import mcp_tools_enabled
-    _mcp_raw = _coalesce(data.get("includeMcpTools"), data.get("include_mcp_tools"))
-    include_mcp_tools = mcp_tools_enabled() if _mcp_raw is None else bool(_mcp_raw)
-    mcp_modules = _coalesce(data.get("mcpModules"), data.get("mcp_modules"))
-    enabled_search_methods = _coalesce(data.get("enabledSearchMethods"), data.get("enabled_search_methods"))
-    # Local mode overrides the REQUEST: the map UI hard-codes usePersistentMemory=true, so a flag
-    # the client controls cannot be the thing that keeps a laptop off a shared store.
-    # AGENT_PERSISTENT_MEMORY=0 (the extraction work's switch, M8.66) does the same for one
-    # server without changing its mode; either one is enough to keep the store untouched.
-    use_persistent_memory = (
-        bool(_coalesce(data.get("usePersistentMemory"), data.get("use_persistent_memory"), True))
-        and deployment_mode.persistent_memory_allowed()
-        and _persistent_memory_allowed())
-    smart_tool_routing = bool(_coalesce(data.get("smartToolRouting"), data.get("smart_tool_routing"), True))
-    forced_intent = _coalesce(data.get("forcedIntent"), data.get("forced_intent"))
-    file_paths = _coalesce(data.get("filePaths"), data.get("file_paths"))
-    file_ids = _coalesce(data.get("fileIds"), data.get("file_ids"))
-    skill_roots = _coalesce(data.get("skillPaths"), data.get("skill_paths"), data.get("skillRoots"), data.get("skill_roots"))
-    verbose = bool(_coalesce(data.get("verbose"), False))
-    # agent_dev is tri-state: present (True/False) overrides per request, absent
-    # (None) falls back to the AGENT_DEV env var in the streaming layer.
-    agent_dev_raw = _coalesce(data.get("agentDev"), data.get("agent_dev"))
-    agent_dev = None if agent_dev_raw is None else bool(agent_dev_raw)
-    # code_exec is tri-state: absent (None) falls back to the AGENT_CODE_EXEC env
-    # default (ON; set AGENT_CODE_EXEC=0/false to disable). Controls the sandboxed
-    # execute_code tool for this request.
-    code_exec_raw = _coalesce(data.get("codeExec"), data.get("code_exec"))
-    # Per-request model selection. Absent BOTH, the agent uses its configured default —
-    # OpenAI gpt-4o in this deployment — so an old client behaves exactly as before.
-    llm_provider = _coalesce(data.get("llmProvider"), data.get("provider"), data.get("llm_provider"))
-    llm_model = _coalesce(data.get("llmModel"), data.get("model"), data.get("llm_model"))
-    # Only meaningful for the gpt-5.x / o-series reasoning models; build_llm drops it for
-    # models that would reject the argument.
-    reasoning_effort = _coalesce(data.get("reasoningEffort"), data.get("reasoning_effort"))
-    code_exec = None if code_exec_raw is None else bool(code_exec_raw)
-    # A request may narrow what this deployment offers, never widen it, unless the caller is the
-    # team (deployment_mode.request_may_widen). Dropped here, at the edge, so nothing downstream
-    # has to remember the rule.
-    if not deployment_mode.request_may_widen():
-        if skill_roots:
-            logger.info("request-supplied skill roots ignored in %s mode", deployment_mode.current_mode())
-            skill_roots = None
-        if code_exec is True:
-            from agent_runtime.code_execution import is_code_exec_enabled
-            if not is_code_exec_enabled():
-                logger.info("codeExec=true ignored: code execution is off for this deployment")
-                code_exec = None
-    # Which code-peer backend runs THIS request: "langchain" (the built-in peer),
-    # "opencode" or "claude". Absent, the AGENT_CODE_PEER env default applies, so a
-    # client that never sends it behaves exactly as before.
-    code_peer = _coalesce(data.get("codePeer"), data.get("code_peer"))
-    # Model for a CLI code peer — an alias like "sonnet"/"opus", or a full id. Only
-    # meaningful when that peer is the one running; the built-in peer uses the same
-    # model as the answer, which the `model` field above already selects.
-    code_peer_model = _coalesce(data.get("codePeerModel"), data.get("code_peer_model"))
-    # Per-request A/B of the orchestration shape. Without this the two architectures could
-    # only be compared by restarting the deployment between arms.
-    unified_peer = _coalesce(data.get("unifiedPeer"), data.get("unified_peer"))
-
-    return {
-        "user_query": str(user_query).strip() if user_query is not None else "",
-        "memory_id": str(memory_id).strip() if memory_id is not None else None,
-        "thread_id": str(thread_id).strip() if thread_id is not None else None,
-        "conversation_name": str(conversation_name).strip() if conversation_name is not None else None,
-        "recent_k": recent_k,
-        "tool_strategy": str(tool_strategy).strip(),
-        "include_mcp_tools": include_mcp_tools,
-        "mcp_modules": mcp_modules,
-        "enabled_search_methods": enabled_search_methods,
-        "use_persistent_memory": use_persistent_memory,
-        "smart_tool_routing": smart_tool_routing,
-        "forced_intent": forced_intent,
-        "file_paths": file_paths,
-        "file_ids": file_ids,
-        "skill_roots": skill_roots,
-        "verbose": verbose,
-        "agent_dev": agent_dev,
-        "code_exec": code_exec,
-        "code_peer": (str(code_peer).strip() or None) if code_peer else None,
-        "code_peer_model": (str(code_peer_model).strip() or None) if code_peer_model else None,
-        "unified_peer": (str(unified_peer).strip().lower() in {"1", "true", "yes", "on"}
-                         if unified_peer is not None else None),
-        # FORCED in demo mode and DROPPED in token mode, neither of them merely defaulted. The
-        # control that would let anyone change the model is the settings panel, and both modes
-        # hide it — so a value left in a returning visitor's localStorage would pin them to a
-        # model they can neither see nor change. That is the same trap the spatial-tools toggle
-        # had. In demo it also bounds what an unauthenticated endpoint can be made to spend.
-        #
-        # The two differ in what replaces the client's choice. Demo names its own model, because
-        # "whatever this deployment happens to be set to" is not a demo decision. Token mode
-        # passes None, which means the agent uses its configured default — so changing the
-        # deployment's model actually changes what signed-in users get.
-        "llm_provider": _demo_model()[0] if _demo_mode() else (
-            (str(llm_provider).strip() or None)
-            if (llm_provider and _client_may_choose_the_model()) else None),
-        "llm_model": _demo_model()[1] if _demo_mode() else (
-            (str(llm_model).strip() or None)
-            if (llm_model and _client_may_choose_the_model()) else None),
-        "reasoning_effort": (str(reasoning_effort).strip() or None) if reasoning_effort else None,
-    }
-
 
 def _keep_platform_elements(formatted: dict) -> None:
     """Narrow a chat-only result's `elements` and `agent_result.orchestration_result.evidence` to
@@ -542,26 +150,6 @@ def _keep_platform_elements(formatted: dict) -> None:
     if isinstance(orch, dict) and isinstance(orch.get("evidence"), list):
         formatted["agent_result"] = {**agent_result, "orchestration_result": {
             **orch, "evidence": platform_elements_only(orch["evidence"])}}
-
-
-def _daily_limit_refusal(user: Any) -> Optional[dict]:
-    """The refusal for a signed-in user who has spent today's limit, or None.
-
-    One daily budget in credits, Lumen coins plus OpenAI dollars (agent_runtime/usage_limit.py).
-    A caller identified by nobody (the service key, dev and local modes) is never limited."""
-    owner = getattr(user, "id", None) if user is not None else None
-    if not owner:
-        return None
-    try:
-        from agent_runtime import usage_limit
-
-        refusal = usage_limit.refusal(owner)
-    except Exception:  # noqa: BLE001 - a broken ledger must not lock everyone out
-        logger.warning("daily usage check failed; letting the turn run", exc_info=True)
-        return None
-    if refusal:
-        logger.info("Chat refused: daily usage limit reached (%s)", refusal["spent"])
-    return refusal
 
 
 def _format_agent_chat_result(payload: dict) -> dict:
@@ -889,27 +477,6 @@ def _pipeline_response(result):
     }
 
 
-def _parse_mcp_modules(value):
-    if value is None:
-        return None
-    if isinstance(value, list):
-        return [str(item).strip() for item in value if str(item).strip()]
-    if isinstance(value, str):
-        return [item.strip() for item in value.split(",") if item.strip()]
-    raise ValueError("mcp_modules must be a list of strings or a comma-separated string")
-
-
-def _parse_enabled_search_methods(value):
-    """Validate + normalize the retrieval allowlist (unknown name -> ValueError -> HTTP 400).
-
-    An unrecognized method used to be dropped silently, leaving the agent with no retrieval tools
-    and an unexplained "no evidence" answer; see agent_runtime.search_methods.
-    """
-    from agent_runtime.search_methods import normalize_search_methods
-
-    return normalize_search_methods(value)
-
-
 # --------------------------------------------------------------------------- #
 # Turning an exception into something a user can act on
 # --------------------------------------------------------------------------- #
@@ -950,13 +517,6 @@ def _classify_stream_error(exc: BaseException) -> dict:
             "error": "Something went wrong while answering this request. Please try again; "
                      "if it keeps happening, report the detail below.",
             "detail": text}
-
-
-def _sse_event(name, data):
-    # Strict: a `map_layer` event can carry its GeoJSON inline, and a bare NaN in it made the
-    # client's JSON.parse of the whole event fail, so the layer arrived with no data at all.
-    payload = strict_dumps(data or {}, ensure_ascii=True, default=str)
-    return f"event: {name}\ndata: {payload}\n\n"
 
 
 def _normalize_uploaded_files():
@@ -1981,6 +1541,8 @@ app.register_blueprint(_compute_env_blueprint(_personal_caller))
 from api.plugin_prefs_routes import make_blueprint as _plugin_prefs_blueprint  # noqa: E402
 
 app.register_blueprint(_plugin_prefs_blueprint(_personal_caller))
+# Gateway G3a: the internal turn route, present only with AGENT_GATEWAY_TOKEN set.
+app.register_blueprint(_internal_routes.make_blueprint(lambda: agent_chat_stream()))
 
 
 @app.route('/agent/plugins', methods=['GET'])

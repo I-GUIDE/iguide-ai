@@ -261,6 +261,15 @@ def assert_owner(memory_id: str, *, allow_unowned: Optional[bool] = None,
     caller = _current_owner()
     if not caller:
         return                      # dev / demo / service: no identity, nothing to enforce
+    try:
+        from agent_runtime import pushed_memory
+        if pushed_memory.owner_checked(memory_id):
+            # Gateway G3b/G3d: the gateway asserted exactly this id for this turn, with this same
+            # function, before it loaded the history. The agent holds no credential to read the
+            # store again, and has no need to.
+            return
+    except ImportError:  # noqa: BLE001 - memory predates the gateway; never hard-depend
+        pass
     doc = _raw_memory(memory_id)
     if _is_tombstone(doc):
         # Before the owner test, and for the owner too: the owner deleted it, and a stale tab of

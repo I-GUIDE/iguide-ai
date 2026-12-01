@@ -370,11 +370,35 @@ def _egress_secret() -> str:
     return (os.getenv(policy.SECRET_ENV) or "").strip()
 
 
-def egress_args(run_id: str, turn_id: Optional[str]) -> List[str]:
+def user_egress_profile() -> Optional[Dict[str, Any]]:
+    """This turn's user's network (``compute_env.effective``), or None when runs do not carry one.
+
+    Read from the caller's identity, so it must be called where the turn runs: the agent. The code
+    execution service receives it in the run's request instead."""
+    if egress_level() == "off":
+        return None
+    try:
+        from agent_runtime import compute_env
+
+        eff = compute_env.effective()
+        return {"level": eff["level"], "hosts": list(eff.get("hosts") or [])}
+    except Exception:  # noqa: BLE001 - no profile: the deployment's level applies, as in G2
+        _LOG.warning("could not read the user's compute environment", exc_info=True)
+        return None
+
+
+def egress_args(run_id: str, turn_id: Optional[str], profile: Optional[Dict[str, Any]] = None,
+                phase: str = "run") -> List[str]:
     """``docker run`` arguments that put a container behind the egress proxy, or [] when off.
 
     Refused (with a warning, the run keeps --network none) without the shared secret, which
-    signs each run's login so the proxy's log names the run and turn."""
+    signs each run's login so the proxy's log names the run and turn.
+
+    Per-user (``AGENT_CODE_EXEC_EGRESS_PROFILES``, step 2): the run's profile is its user's level
+    and hosts. It comes from ``profile`` when given (the service), else from this turn's user. It is
+    written where the proxy reads it and the run cannot. A user at ``off`` gets no network for the
+    run phase, while the install phase still reaches the package registries (``compute_env``'s
+    promise: "packages still install")."""
     if egress_level() == "off":
         return []
     from gateway.egress import policy
@@ -384,6 +408,23 @@ def egress_args(run_id: str, turn_id: Optional[str]) -> List[str]:
         _LOG.warning("%s is on but %s is unset; the run stays --network none",
                      policy.LEVEL_ENV, policy.SECRET_ENV)
         return []
+    if policy.per_user_enabled():
+        prof = policy.clean_profile(profile) if profile is not None else None
+        if prof is None:
+            prof = policy.clean_profile(user_egress_profile() or {})
+        if prof is not None:
+            if prof["level"] == "off":
+                if phase == "run":
+                    return []
+                prof = {"level": "packages", "hosts": []}
+            try:
+                policy.write_profile(policy.profiles_dir() or "", run_id, prof)
+            except OSError:
+                # Without its profile the proxy would apply the deployment's list, which can be
+                # wider than the user chose: refuse the network rather than widen it.
+                _LOG.warning("egress profile for %s not written; the run stays offline", run_id,
+                             exc_info=True)
+                return []
     args = ["--network", os.getenv(policy.NETWORK_ENV) or policy.DEFAULT_NETWORK]
     env = policy.run_proxy_env(run_id, turn_id, secret,
                                os.getenv(policy.PROXY_ENV) or policy.DEFAULT_PROXY)
@@ -431,11 +472,24 @@ EXEC_NETWORK_NOTE = (
 )
 
 
+def _runs_have_egress() -> bool:
+    """Whether this turn's runs get network through the egress proxy: the deployment's level, or,
+    per user, this user's (a user at 'off' has none, and must not be told otherwise)."""
+    if egress_level() == "off":
+        return False
+    from gateway.egress import policy
+
+    if policy.per_user_enabled():
+        prof = user_egress_profile()
+        return not (prof and prof.get("level") == "off")
+    return True
+
+
 def sandbox_capability_note() -> str:
     """What the code can reach beyond its files, for the peers' prompts and execute_code."""
     from agent_runtime import tool_bridge
 
-    note = EXEC_NETWORK_NOTE if (exec_network() or egress_level() != "off") else ""
+    note = EXEC_NETWORK_NOTE if (exec_network() or _runs_have_egress()) else ""
     if tool_bridge.enabled():
         note += tool_bridge.model_note()
     return note
@@ -1877,9 +1931,10 @@ class DockerCodeExecutor(CodeExecutor):
                    entrypoint: Optional[str] = None,
                    bridge_dir: Optional[Path] = None,
                    runtime: bool = False,
-                   turn: Optional[str] = None) -> List[str]:
+                   turn: Optional[str] = None,
+                   egress_profile: Optional[Dict[str, Any]] = None) -> List[str]:
         """Execution phase: NO network, read-only rootfs, deps importable via PYTHONPATH."""
-        egress = egress_args(name, turn)
+        egress = egress_args(name, turn, egress_profile, phase="run")
         argv = [
             "docker", "run", "--rm", "--init", "--name", name,
             # No network during execution, unless the egress proxy is on (egress_args: an
@@ -1931,14 +1986,15 @@ class DockerCodeExecutor(CodeExecutor):
     def build_install_argv(self, work: Path, deps: List[str], name: str,
                            deps_cache: Optional[Path] = None,
                            constraints: Optional[str] = None,
-                           turn: Optional[str] = None) -> List[str]:
+                           turn: Optional[str] = None,
+                           egress_profile: Optional[Dict[str, Any]] = None) -> List[str]:
         """Install phase: network ON, pip install into the shared work dir (/work/.deps).
 
         With the egress proxy on, "network" is the internal network and the proxy, whose every
         level allows the package registries; with it off, the default bridge, as before."""
         argv = [
             "docker", "run", "--rm", "--init", "--name", name,
-            *egress_args(name, turn),
+            *egress_args(name, turn, egress_profile, phase="install"),
             "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges",
             "--memory", self.install_memory,   # larger budget than exec (avoids OOM)
@@ -2159,7 +2215,7 @@ class ServiceCodeExecutor(DockerCodeExecutor):
         info.egress_runs = []
         turn = _current_turn_id()
         common = {"work": str(work), "deps_cache": str(deps_cache) if deps_cache else None,
-                  "turn": turn}
+                  "turn": turn, "egress_profile": user_egress_profile()}
         if dependencies:
             piptmp = work / PIPTMP_DIRNAME
             piptmp.mkdir(parents=True, exist_ok=True)

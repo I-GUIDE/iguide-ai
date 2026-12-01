@@ -224,6 +224,78 @@ services:
     networks:
       - iguide-network
 
+  # Gateway G3d: the search proxy (gateway/search_proxy). It holds the search cluster's credentials
+  # and passes only knowledge-base reads; agent-api's OPENSEARCH_NODE points at it and agent-api
+  # holds no OpenSearch credential (docker-compose.gateway-secrets.yml). No published port.
+  search-proxy:
+    profiles: ["gateway"]
+    build:
+      context: .
+      dockerfile: rag_pipeline/Dockerfile
+    container_name: search-proxy
+    logging: *journald-logging
+    command: ["python", "-m", "gateway.search_proxy", "--host", "0.0.0.0", "--port", "5058"]
+    environment:
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    env_file:
+      - .env
+      - path: gateway.env
+        required: false
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5058/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - iguide-network
+
+  # Gateway G3a: the front (gateway/front). It answers /agent/chat/stream itself (sign-in, the API
+  # key and the credit limit with the agent's own functions, then the chat-only, createMode and
+  # mapState decisions), forwards the turn to agent-api's internal route, and relays the stream
+  # unbuffered. Every other route is forwarded to agent-api unchanged. nginx's /agent/* upstream
+  # moves from 127.0.0.1:3500 to 127.0.0.1:3501 when this is in use. AGENT_GATEWAY_TOKEN (in .env)
+  # must be the same here and on agent-api; on agent-api it is what enables the internal route.
+  # G3b: AGENT_GATEWAY_STORAGE=1 (in .env) makes the front answer the storage routes and push each
+  # turn's history in; it needs the conversation store's settings and the agent_chat_files volume.
+  # G3c: AGENT_GATEWAY_CHECKS=1 (in .env) judges each relayed answer against the gateway's records.
+  # The code-run judge also needs AGENT_CODE_EXEC_SERVICE_URL here, as on agent-api.
+  # G3d: AGENT_GATEWAY_SIGNIN=1 signs callers in here for every forwarded route.
+  gateway:
+    profiles: ["gateway"]
+    build:
+      context: .
+      dockerfile: rag_pipeline/Dockerfile
+    container_name: gateway
+    logging: *journald-logging
+    command: ["gunicorn", "--bind", "0.0.0.0:5080", "--threads", "8", "--timeout", "600",
+              "--access-logfile", "-", "--error-logfile", "-", "gateway.front.server:app"]
+    ports:
+      - "127.0.0.1:3501:5080"
+    environment:
+      - AGENT_GATEWAY_AGENT_URL=http://agent-api:5002
+      - AGENT_FILE_STORAGE_ROOT=/app/agent_chat_files
+      - AGENT_CODE_RUNS_DIR=/var/lib/iguide-code-runs
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    env_file:
+      - .env
+      # G3d: the signing secret and the conversation store's credentials, once they leave .env.
+      - path: gateway.env
+        required: false
+    volumes:
+      - agent_chat_files:/app/agent_chat_files
+      - code_runs:/var/lib/iguide-code-runs:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5080/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - iguide-network
+
   # Gateway G2: the egress proxy (gateway/egress). A code run with network joins the INTERNAL
   # network iguide-codeexec, whose only other member is this proxy, so the proxy is its only way
   # out. Squid from Debian; it allows the level's hosts only (AGENT_CODE_EXEC_EGRESS: packages,
@@ -242,11 +314,16 @@ services:
       - AGENT_CODE_EXEC_EGRESS=${AGENT_CODE_EXEC_EGRESS:-off}
       - AGENT_CODE_EXEC_EGRESS_HOSTS=${AGENT_CODE_EXEC_EGRESS_HOSTS:-}
       - AGENT_CODE_EXEC_EGRESS_ALLOW_ALL=${AGENT_CODE_EXEC_EGRESS_ALLOW_ALL:-0}
+      # Per-user (plan step 2): set to /var/lib/iguide-egress/profiles in .env to apply each user's
+      # compute environment to their runs. Unset, every run gets the deployment's list.
+      - AGENT_CODE_EXEC_EGRESS_PROFILES=${AGENT_CODE_EXEC_EGRESS_PROFILES:-}
+      - AGENT_CODE_EXEC_EGRESS_BLOCK=${AGENT_CODE_EXEC_EGRESS_BLOCK:-}
     env_file:
       - path: gateway.env
         required: false
     volumes:
       - egress_log:/var/log/iguide-egress
+      - egress_profiles:/var/lib/iguide-egress/profiles:ro
     restart: unless-stopped
     networks:
       iguide-codeexec:
@@ -274,7 +351,10 @@ services:
       - AGENT_CODE_EXEC_EGRESS_HOSTS=${AGENT_CODE_EXEC_EGRESS_HOSTS:-}
       - AGENT_CODE_EXEC_EGRESS_ALLOW_ALL=${AGENT_CODE_EXEC_EGRESS_ALLOW_ALL:-0}
       - AGENT_CODE_EXEC_EGRESS_LOG=/var/log/iguide-egress/access.log
+      - AGENT_CODE_EXEC_EGRESS_PROFILES=${AGENT_CODE_EXEC_EGRESS_PROFILES:-}
+      - AGENT_CODE_EXEC_EGRESS_BLOCK=${AGENT_CODE_EXEC_EGRESS_BLOCK:-}
       - AGENT_FILE_STORAGE_ROOT=/app/agent_chat_files
+      - AGENT_CODE_RUNS_DIR=/var/lib/iguide-code-runs
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     env_file:
       - path: gateway.env
@@ -283,6 +363,8 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - /tmp/iguide_codeexec:/tmp/iguide_codeexec
       - egress_log:/var/log/iguide-egress:ro
+      - egress_profiles:/var/lib/iguide-egress/profiles
+      - code_runs:/var/lib/iguide-code-runs
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5057/health', timeout=5)"]
@@ -375,5 +457,7 @@ networks:
 
 volumes:
   egress_log:
+  egress_profiles:
+  code_runs:
   agent_chat_files:
   agent_db_data:

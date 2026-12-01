@@ -129,6 +129,12 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 130 | [Subagent definitions users keep, share and install](#stage-130) | 2026-12-01 | A definition is one `AGENT.md` in the skills store (kind `agent`); the turn's user gets their installed ones beside the built-in. It only narrows. Found: the built-in reader named two tools that do not exist, and every child was given the skill tools whatever its definition said |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
+| G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
+| G2.1 | [Each user's compute environment, applied to their runs](#stage-g2-1) | 2026-12-01 | Behind `AGENT_CODE_EXEC_EGRESS_PROFILES` (off by default). Each run carries its user's level and added hosts (stage 124's record) in a profile the proxy reads and the run cannot reach; Squid asks a helper for each run's allowlist, on the CONNECT host and again on the TLS SNI. A user at `off` gets no network, the deployment's blocklist wins, and every address must still be public |
+| G3b | [Storage answered at the gateway, and history pushed into the turn](#stage-g3b) | 2026-12-01 | Behind `AGENT_GATEWAY_STORAGE` on the front (off by default). The front answers conversations, traces, files, examples and the admin usage routes with the agent's own view functions, loads each turn's history after the agent's ownership check and sends it with the turn, and writes the turn's record that the agent hands back as the stream's last event. With history pushed, the agent makes no read or write of the conversation store for the turn |
+| G3c | [The gateway's final judges over an answer](#stage-g3c) | 2026-12-01 | Behind `AGENT_GATEWAY_CHECKS` on the front (off by default). The relayed answer is judged against records the gateway holds itself: its chat-only decision, the `map_layer` events it relayed, and the code runs its service started. A claim with no record behind it gets a correction in the agent's one banner, and the stored answer gets the same one. No retry, no edit to `supervisor/graph.py`. The embedding-model judge is not built: the gateway has no record of which model ran |
+| G3d | [The agent's secrets out](#stage-g3d) | 2026-12-01 | The agent can run with no platform signing secret, no OpenSearch credential and no model key. The front signs callers in on every forwarded route (`AGENT_GATEWAY_SIGNIN`) and the agent believes it; a new read-only search proxy (`gateway/search_proxy`) holds the search cluster's credentials and serves only knowledge-base reads; the model keys were already in the model proxy (G1). `AGENT_GATEWAY_NO_SECRETS=1` makes the agent refuse to start while it still holds one. All off by default |
+| G3e | [Sign-in and the request rules moved into the gateway](#stage-g3e) | 2026-12-01 | Twenty-two functions and three constants moved out of `api/server.py` unchanged, into `gateway/signin.py` and `gateway/request_contract.py`, and the map-claim rules moved out of `supervisor/graph.py` into `agent_runtime/answer_checks.py`. Each file imports its names back, so a deployment without the gateway is unchanged. `api/server.py` went from 3,995 to 3,545 lines. The route functions did not move |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -14637,3 +14643,415 @@ deepseek-v4-flash and the single loop:
 
 **Not done.** A plugin bundling definitions (the plan's `agents` manifest field), names under
 `author/name`, and parallel children.
+
+## Stage G3a — Sign-in at the gateway's front, and the agent's internal turn route {#stage-g3a}
+
+The first slice of G3, in the sequence agreed with the Phase 2 session on 2026-12-01: G3a sign-in
+and the relay, G3b storage, G3c answer checks on the gateway's records, G3d the agent's secrets out,
+G3e the code moved out of `api/server.py`. Off by default: with
+`AGENT_GATEWAY_TOKEN` unset the agent registers no internal route, and nothing about it changes
+(`test_off_by_default_no_internal_route`).
+
+**Why.** The agent decides who its caller is in the same process that runs model-written tool
+calls and, from Phase 2 on, users' plugins. G3 moves that decision out (plan, "Why a gateway is
+needed", reasons 1 and 2). G3a is the part that needs no storage moved: the decision, the decisions
+only the edge can make, and the relay. It also closes the gap G1 left open: the model proxy believed
+the agent's `X-Iguide-User` header.
+
+**Change.**
+- **`gateway/front/`** (Flask, gunicorn in compose) answers `POST /agent/chat/stream` and forwards
+  every other public route unchanged, credentials included, so storage and the store routes stay the
+  agent's until G3b (agreed: skills, rules and plugins routes are forwarded in G3, not moved).
+- **Sign-in uses the agent's own functions**, imported from `api.server` where they live
+  (`_require_user`, `_require_agent_chat_api_key`, `_identity_error_response`, `_daily_limit_refusal`,
+  `_request_chat_only`, `_service_key_presented`). So a refusal at the front is byte-for-byte the
+  agent's. They move into the gateway in G3e, by agreement, during a freeze on `server.py`.
+- **Decided at the edge** (`decide_turn`):
+  - `chatOnly`: from the body, a key in `AGENT_CHAT_ONLY_KEYS`, or a source in
+    `AGENT_CHAT_ONLY_SOURCES`, read from the request the front received.
+  - `createMode`: kept only from the user's own body, and only for a signed-in user or in local
+    mode. It is dropped on a chat-only turn and on a service-key call.
+  - `mapState`: cleaned by `map_control.requested`, and dropped on a chat-only turn.
+  - Model choice, `validation` and `agentLoop` pass through to the agent's existing rules
+    unchanged; `validation` stays per request, as agreed.
+- **`api/internal_routes.py`** (agent): `POST /internal/agent/chat/stream`, present only with
+  `AGENT_GATEWAY_TOKEN`. A wrong or missing token gets 404, so the route can't be probed. It reads
+  `X-Iguide-Principal` (`{id, role}` or `null`; a malformed one is a 400, never read as anonymous)
+  and runs the agent's own stream view, so the SSE stream is the one `/agent/chat/stream` produces.
+  While the view establishes its caller, `_require_user` returns the forwarded principal and
+  `_require_agent_chat_api_key` passes. Those two small hooks in `api/server.py`, plus one
+  `register_blueprint` line, are this slice's edits to that file. (The draft named
+  `_examples_caller` instead; `_examples_caller` calls `_require_user`, so the hook there covers it,
+  and the Phase 2 session was told.)
+- **Turns are attributed by the gateway.** The relay reads the turn's first event (`turn`, which
+  names its id) and records `turn → user` (`gateway/turns.py`, a small file per turn on the shared
+  volume). The model proxy charges and records a call by that record when it exists, and by the
+  header only for a turn the front did not relay. Each call record now says which it used
+  (`attribution: gateway | header`).
+- Compose: a `gateway` service behind the `gateway` profile, on `127.0.0.1:3501`. nginx's
+  `/agent/*` upstream moves to it when it is in use.
+
+**Measured** (2026-12-01, this container, Lumen deepseek-v4-flash):
+- **Local mode** (front → agent → in-process model proxy): a turn through the front answered in
+  4.4 s with the same events as a direct turn. Its id was registered, and both of its model calls
+  were recorded `attribution: gateway`. The internal route answered 404 without the token.
+- **Token mode** (front, agent and model proxy as three processes):
+  - With no cookie, the front and the agent answered the same 403 and body
+    (`not_signed_in`).
+  - A signed-in turn through the front and one straight to the agent produced the same set of SSE
+    events.
+  - The front's turn was charged by `attribution: gateway`, the direct one by `header`, and the
+    user's ledger shows both turns and their 0.0007 coins.
+- 10 new tests (`test_gateway_front.py`) and one in `test_model_proxy.py`, each run against a fake
+  agent and the real helpers.
+
+**Not done, by design of the sequence.**
+- The agent still verifies tokens on the routes the front forwards, so it still holds
+  `JWT_ACCESS_TOKEN_SECRET`. That goes in G3d, after G3b moves storage.
+- `/agent/chat` (the non-streamed, server-to-server chat-only route, which is being retired) is
+  forwarded, not decided at the front.
+- A turn the front never relayed is still attributed by the header. Refusing those once the agent's
+  network is cut is a G3d decision.
+- The local-mode "one process" arrangement is not built: a laptop runs without the gateway, as
+  before, or runs `python -m gateway.front` beside the agent.
+
+
+## Stage G2.1 — Each user's compute environment, applied to their runs {#stage-g2-1}
+
+The egress side of the plan's "Per-user compute environment", step 2. Stage 124 (Phase 2) built
+the record: a level at or below the deployment's, up to 20 added hosts, the panel, and the
+approval for a new host. It asked this track to apply it (`compute_env.effective()`, and
+`policy.PER_USER`, which its panel reads). Off by default: with `AGENT_CODE_EXEC_EGRESS_PROFILES`
+unset, every run gets the deployment's list as in G2, and the Squid configuration is unchanged.
+
+**Change.**
+- **A profile per run.** Whoever starts the run writes `<profiles>/<run>.json`: the user's level
+  and hosts from `compute_env.effective()`. That is the agent in direct mode, or the code execution
+  service in service mode, where the agent sends the profile in the run request and the service
+  validates it. The proxy mounts the directory read-only, and the run container never sees it, so a
+  run cannot change its own profile. Its login already names the run (G2), which is the key.
+- **Squid asks a helper for each run's allowlist** (`allow_helper.py`), on the CONNECT host and
+  again on the client's SNI. Measured first: Squid 5.7 accepts a helper ACL in `ssl_bump`. An SNI the
+  helper refused was terminated and an allowed one spliced, so the SNI check G2 had with a static
+  list survives per user. The allowlist is the run's level (capped at the deployment's) plus its
+  user's hosts, minus `AGENT_CODE_EXEC_EGRESS_BLOCK`. The private-address rule is unchanged and
+  applies to every request.
+- **A user at `off`** gets `--network none` for the run phase, while the install phase still reaches
+  the package registries, as `compute_env` promises the user. The model is not told the sandbox has
+  network on that user's turns.
+- **A missing profile never widens.** If the profile cannot be written, the run stays offline
+  rather than falling back to the deployment's (possibly wider) list.
+- **Refusals name the user's own setting:** "not on this user's allowlist (level 'packages', at
+  most 'geodata' here). The user can add it to their compute environment (Plugins tab), or the agent
+  can ask for it with request_network_host". Blocked hosts say no user setting allows them.
+- `policy.PER_USER` is true when profiles are configured and egress is on; `compute_env.enforced()`
+  reads it, so the panel stops saying "not applied".
+
+**Trust, until G3 passes the principal to the service:** in service mode the profile is the agent's
+word. It cannot exceed the deployment: the level is capped at the service's own ceiling, the
+blocklist wins, at most 20 names are accepted (never addresses), and every address must be public.
+
+**Measured** (2026-12-01, Squid in Docker, `geodata` deployment, `overpass-api.de` blocklisted,
+one signed-in user, the real executor):
+- **User at `packages` with `tigerweb.geo.census.gov` added:**
+  - pypi.org and TIGERweb answered 200;
+  - api.census.gov was refused, with the message naming the user's setting;
+  - Overpass was refused as blocked.
+- **User at `geodata`:** api.census.gov answered 200, and Overpass was still blocked.
+- **User at `off`:** every request failed to connect, because the run had no network.
+- A profile with an IP address in its hosts was accepted until a test caught it (the host-name
+  pattern admits digits). Squid's own address checks would still have refused the address; the
+  profile now refuses addresses itself.
+
+**Not done.** Steps 3 to 5 of the plan (the per-user setup script and package cache, keys added by
+the proxy, gVisor). The direct-mode agent needs the profiles directory shared with the proxy;
+compose wires it for the service only.
+
+
+## Stage G3b — Storage answered at the gateway, and history pushed into the turn {#stage-g3b}
+
+The second slice of G3, as agreed with the Phase 2 session. Off by default: with
+`AGENT_GATEWAY_STORAGE` unset the front forwards the storage routes and sends no history, and the
+agent reads and writes the conversation store itself, as in G3a
+(`test_storage_is_off_by_default_and_history_is_not_pushed`).
+
+**Why.** G3d takes the OpenSearch credentials out of the agent. Before it can, nothing in the agent
+may need the conversation store. Before this stage the agent used it in two places: the storage
+routes, and every turn, which loaded the history at the start and saved the trace and the answer at
+the end.
+
+**Change.**
+- **Storage routes at the front.** Every agent route under `/agent/conversations`, `/agent/files`,
+  `/agent/examples` and `/agent/admin/users` is answered at the front by the agent's own view
+  function. The front takes them from `api.server`'s URL map, not from a list kept beside them, so a
+  route added there is answered here too (`test_front_answers_storage_routes_itself_when_on` holds
+  the two sets equal). The functions read and write the stores the agent uses: the conversation
+  store, and the file store, examples and usage ledger, which all live on the `agent_chat_files`
+  volume both containers mount. They need no state from the agent's process: none of them touches
+  `session_memory`.
+- **History pushed in.** For a turn with persistence on, the front repeats the agent's own steps in
+  the agent's order:
+  1. `_assert_chat_memory_owner`. A refusal is the agent's SSE frame, word for word.
+  2. The load the service would make: `memoryId or threadId`, or a new conversation when the turn
+     names neither.
+  3. The history goes to the agent in the body as `gatewayMemory`. A load that fails goes as
+     `loadError`, and the agent warns and falls back to in-process memory, as it does when its own
+     load fails.
+  The new conversation's id travels only in `gatewayMemory`, never as `memoryId`, because the agent
+  derives the thread id from `memoryId`, and the thread id keys the workspace.
+- **The agent's side** is `agent_runtime/pushed_memory.py`, a context variable the internal route
+  sets while the stream runs. It has to be set then, not while the view returns, because the service
+  reads it inside the generator, which the server iterates after the route has returned. With it set,
+  `stream_agent_chat_events` reads the history from it, and it leaves the arguments of
+  `save_turn_trace` and `update_memory` there instead of making the calls. The internal route then
+  appends them as the stream's last event, `gateway_turn_record`. The front writes them, with the
+  caller's identity set as the agent would have had it, and never relays that event. To cut the
+  event out, the front holds back only bytes that could begin its marker, so no event waits for the
+  next chunk. Only the internal route reads `gatewayMemory`, and the front strips a client's own copy:
+  otherwise a client could write its own past into the turn
+  (`test_only_the_internal_route_reads_the_history_key`).
+- **SSE events unchanged.** The agent still sends `memory_loaded` and `memory_saved` ("Augmenting
+  question", "Updating memory"). One order differs: if the gateway's write fails, the warning the
+  agent would have sent before `result` arrives after it, because the write happens when the stream
+  ends.
+- **No edit to `api/server.py`.** The front calls the existing functions, and the agent side lives
+  in `api/internal_routes.py` and the service.
+
+**Measured** (2026-12-01, this container). The real agent and the real front ran as two processes
+in dev mode. Each had a file-backed stand-in for the conversation store (`configure_opensearch_client`)
+that logged every call with the process that made it. The model was Lumen deepseek-v4-flash.
+- **Turn 1** ("My favourite river is the Kaskaskia"). Every store call was the front's: the
+  ownership read, the create, the load, the trace write and the conversation update. The agent made
+  none, and `gateway_turn_record` did not appear in the client's stream.
+- **Turn 4.** After restarting the agent, so that its process held nothing from the earlier turns,
+  "Which river did I say was my favourite?" through the front, on the default peer loop, answered
+  "Kaskaskia". The only place that could come from was the history the front pushed. The agent again
+  made no store call.
+- **Storage routes.** An upload, then `GET /agent/conversations/<id>`, both through the front: the
+  agent's log has neither request.
+- **A gap that is not this stage's.** In single-loop mode (`agentLoop: "single"`), after the same
+  restart, the agent answered that it had no record of earlier turns, through the front and straight
+  to the agent alike. Both paths gave it the stored history; the single loop does not use it once
+  its own in-process thread is gone. Reported to the Phase 2 session, which owns `single_loop.py`.
+- 14 new tests (`test_gateway_storage.py`). The agent's service is tested with the store made to
+  fail on any use.
+
+**Not done.**
+- The agent still runs its own `_assert_chat_memory_owner` inside the stream view, a read of the
+  store on each turn. It goes in G3e, when the view moves, or in G3d.
+- `/agent/chat` (non-streamed, being retired) is forwarded and keeps its own reads and writes.
+- The action ledger (`session_memory._ACTIONS`) is still process-local to the agent, as before; it
+  was never in the store, so there is nothing to push yet.
+
+
+## Stage G3c — The gateway's final judges over an answer {#stage-g3c}
+
+The third slice of G3. Off by default: with `AGENT_GATEWAY_CHECKS` unset the front relays the
+stream as it did before (`test_checks_are_off_by_default_and_the_stream_is_the_agents` compares the
+bytes).
+
+**Why.** The checks that catch a false claim work because they run outside the loop (AGENTS.md,
+"Why this workload is a poor fit for multiple agents"). They still run inside the agent's process
+and read the agent's own record of its turn. From Phase 2 on, that process also runs users'
+plugins. A judge at the gateway reads records nothing in the agent can write.
+
+**Change.** `gateway/checks.py`, applied by the front to the stream it relays.
+
+| The answer says | The gateway's record | Correction |
+|---|---|---|
+| something is on a map, on a chat-only turn | its own chat-only decision (`decide_turn`) | `CHAT_ONLY_CORRECTION`, the agent's text |
+| "add the layer to the map" | a `map_layer` event it relayed this turn, or a layer in the client's `mapState` | the agent's "already on your map" text |
+| code was run | the runs the code execution service started for the turn | "No code ran in this turn" |
+
+- **The rules are the agent's**, imported from where they live: `_DENIES_MAP_RE`,
+  `_claims_map_in_text` and `CHAT_ONLY_CORRECTION`. `supervisor/graph.py` is not edited. They move to
+  a shared module in G3e, as agreed.
+- **A judge appends, and never retries.** A retry needs the loop. The correction goes into the
+  agent's one banner (`agent_runtime/verdict.py`): a new banner if the answer has none, a line in
+  the existing one if it has (an "incomplete" banner becomes a "problem" one). A correction the
+  agent already made is not made again, and the banner's own words are not read as a claim.
+- **The stream.** `StreamJudge` passes events on whole and in order. Every event but `result` and
+  `answer` goes through byte for byte. `map_layer` and `turn` are noticed by name and never
+  parsed, because a layer's geometry can be megabytes. An event is held only until its own blank
+  line arrives. The stored answer (G3b's record) gets the same correction, so what is stored is
+  what was shown.
+- **The code-run record is new**: `gateway/code_exec/records.py`. The service appends a line per
+  run it starts to `<AGENT_CODE_RUNS_DIR>/<turn>.jsonl` (in compose its own small volume, which the front mounts read-only: the service holds the Docker socket and mounts nothing of the file store). The turn id is the agent's word, so a
+  run can be filed under the wrong turn, but a run that never happened cannot be filed. The judge
+  runs only when code runs pass through the service (`AGENT_CODE_EXEC_SERVICE_URL` on the front,
+  and no CLI code peer, whose container the service never starts). If the record cannot be read,
+  it gives no verdict. The claim it looks for is narrow ("ran the script", "the code executed"),
+  because "I ran the buffer" describes a tool.
+- **Validation off means the judges are off.** The agent skips its checks when a turn's validation
+  is off, and whether the chat-only correction should run anyway is an open decision the maintainer
+  deferred (plan, open decisions). The gateway follows the agent until it is decided. Production
+  runs with `AGENT_VALIDATION=0`, so there these judges do nothing yet.
+
+**A correction to the G3 draft.** It listed a fourth judge, an embedding model named that did not
+run, read from the model proxy's call records. That was wrong: those records hold the answering
+model's calls. Which embedding model ran is known only from the agent's call to the embedding
+service, which does not pass the gateway. The judge is not built. It needs that service behind the
+gateway first.
+
+**Measured** (2026-12-01, this container, Lumen deepseek-v4-flash, single loop, local mode). The
+agent ran with `AGENT_VALIDATION=0`, so its own checks were off, and the front ran with the default,
+so any correction was the gateway's. The turn was chat-only and asked the model to reply "The tracts
+are shown on the map, zoom in to see them."
+- Straight to the agent: that sentence, uncorrected.
+- Through the front: the same sentence with one banner holding the chat-only correction. The two
+  streams had the same events (1 turn, 1 routing, 10 node, 7 status, 2 answer, 1 result).
+- The code-run judge was not run against real containers: Docker was not running where this was
+  built. `test_the_service_records_each_run_under_its_turn` runs the real service with a stand-in
+  for Docker.
+- 13 new tests (`test_gateway_checks.py`) and one in `test_gateway_egress.py`.
+
+**Not done.** The substitute-figure check (`stand_in_answer`) and the declarative answer rules stay
+in the agent, as agreed. The non-streamed `/agent/chat` is not judged.
+
+
+## Stage G3d — The agent's secrets out {#stage-g3d}
+
+The fourth slice of G3. Everything here is off by default: with `AGENT_GATEWAY_SIGNIN` and
+`AGENT_GATEWAY_NO_SECRETS` unset and `OPENSEARCH_NODE` unchanged, the agent verifies tokens and
+reaches OpenSearch itself, as before.
+
+**Why.** The agent's process runs model-written tool calls and, from Phase 2, users' plugins. It
+also held three secrets that are worth far more than the agent: the platform's signing secret,
+which mints a valid token for any user on the platform; the OpenSearch credentials, which read
+every user's conversations; and the model keys. G1 moved the keys. This stage moves the other two
+and adds a check that they are gone.
+
+**Change.**
+- **Sign-in on every forwarded route** (`AGENT_GATEWAY_SIGNIN=1` on the front). In G3a the front
+  signed callers in only for `/agent/chat/stream`. Now it runs the agent's own `_require_user` for
+  every route it forwards, and sends the result in `X-Iguide-Principal` with the gateway's token: a
+  user, nobody, or the refusal. The agent believes it on any route (a `before_app_request` hook in
+  `api/internal_routes.py`), so it verifies no token.
+  - A refusal travels as `{"refused": {type, message}}`. `ForwardedCaller.user` raises that same
+    `IdentityError` where the route asks who its caller is, so each route answers it as it always
+    did (`test_a_refusal_is_answered_by_the_agents_route_as_its_own` compares status and body for
+    four kinds).
+  - A principal with a wrong or missing gateway token is a 404 on every route. The front strips
+    both headers from what a client sends.
+  - `/agent/whoami` reads the token itself, so the front answers it with the agent's view
+    function, as it answers storage.
+- **The API-key gate stays in the agent on forwarded routes.** The G3a hook let any forwarded
+  request past that gate, which was right for the chat stream (the front had run it) and would
+  have been a bypass here. `ForwardedCaller.key_checked` now says which case it is. This is one
+  changed line in my own G3a hook in `api/server.py`, and the Phase 2 session was told.
+- **The search proxy** (`gateway/search_proxy/`, new, port 5058). The agent's OpenSearch clients
+  point at it (`OPENSEARCH_NODE`) with no username or password, and it adds the search cluster's
+  credentials. It serves what the agent's searches use and nothing else:
+  - `_search` on named indices (scroll included), one document, `HEAD` an index, its mapping;
+  - only indices in `AGENT_SEARCH_PROXY_INDICES` (default: the platform's knowledge-base index and
+    `iguide_agent_*`), named plainly: no wildcard, no `_all`, no index-less `_search` or `_msearch`;
+  - never the conversation store's indices, whatever the list says;
+  - a search BODY that names another index is refused too. A terms lookup reads a document from
+    any index the credential can read, which would have let a search for dams read a conversation
+    (`test_search_proxy_refuses_a_body_that_reads_another_index`).
+  A refusal is a 403 in OpenSearch's error shape with the reason, so the client's exception says
+  what was refused. It has no caller token: the agent's clients could only send one from a
+  credential in the agent's environment, which is what this removes. It has no published port.
+- **The agent's own ownership read is not repeated.** With history pushed (G3b), the stream view
+  still called `assert_owner`, a read of the conversation store. The front now sends the id it
+  asserted (`gatewayMemory.checked`), and `memory_module.assert_owner` returns for exactly that
+  id during that turn. Any other id is still checked.
+- **`AGENT_GATEWAY_NO_SECRETS=1`** on the agent: at boot it refuses to start while it holds any of
+  `JWT_ACCESS_TOKEN_SECRET`, an `OPENSEARCH_PASSWORD*`, or a model key (`SECRET_NAMES`), and names
+  which, never the value. It also refuses without `AGENT_GATEWAY_TOKEN`, because then nobody could
+  be identified.
+- **Compose.** A `search-proxy` service, and `docker-compose.gateway-secrets.yml`, which points
+  agent-api at it, sets the flag, and turns the front's sign-in and storage on. The secrets move
+  from `.env` to `gateway.env`, which only the gateway services read.
+
+**Measured** (2026-12-01, this container). Five processes in token mode: a stand-in search cluster
+that requires basic auth, the model proxy, the search proxy, the front (holding the signing secret)
+and the agent, started with `AGENT_GATEWAY_NO_SECRETS=1`. The model was Lumen deepseek-v4-flash as
+the process default.
+- The agent's environment (`/proc/<pid>/environ`) held none of the named secrets.
+- With a valid cookie, `GET /agent/rules` straight to the agent answered 500
+  `identity_not_configured`. The agent alone identifies nobody, and fails closed.
+- Through the front the same request answered 200 with the user's rules, and with no cookie 403
+  `not_signed_in`, the agent's own body.
+- A signed-in turn, "What does the knowledge base have about the National Inventory of Dams?",
+  answered from the document the stand-in cluster holds, with its citation. The cluster saw 3
+  searches, each carrying the credential the proxy added. The proxy refused nothing, so the agent
+  asked for nothing outside the knowledge base. All 9 model calls were recorded by the model proxy
+  with `attribution: gateway`. The conversation's reads and writes were all the front's.
+- An agent started with the flag and a model key in its environment exited at boot, naming the key.
+- 13 new tests (`test_gateway_secrets.py`). One drives the real `opensearchpy` client, built as
+  `rag_pipeline/search/keyword.py` builds it, through the proxy.
+
+**What the agent still holds, and why.**
+- `AGENT_GATEWAY_TOKEN`: shared with the gateway. It identifies the gateway to the agent, not a
+  user. Stage 2 of the plan (an agent per user) replaces it.
+- `AGENT_CHAT_API_KEY` and `AGENT_CHAT_ONLY_KEYS`: the key gate still runs in the agent on forwarded
+  routes. They go when the gate moves in G3e.
+- `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN`: Anthropic calls do not pass the model proxy yet
+  (G1).
+- The agent's own database password (`agent-db`) and the other services it calls directly (the
+  embedding service, Neo4j). Not in this stage's scope.
+
+**Not done.**
+- The non-streamed `/agent/chat` (being retired) reads and writes the conversation store itself.
+  In this arrangement it cannot, and it falls back to in-process memory with its usual warning.
+- The agent's network is not cut. It can still open a connection to the cluster; it has no
+  credential to use on it. Putting agent-api on an internal network is a deployment step that
+  needs the remaining direct services proxied first.
+- `skill_sources.py` still fetches GitHub from the agent. The proxy for it, agreed with the Phase 2
+  session, belongs with that network step.
+
+
+## Stage G3e — Sign-in and the request rules moved into the gateway {#stage-g3e}
+
+The last slice of G3, done while the Phase 2 session held `api/server.py` still (confirmed by the
+maintainer, 2026-12-01). It changes where code lives, not what it does, and has no flag.
+
+**Why.** From G3a on, the gateway's front decided who a caller was by importing private functions
+out of the agent's HTTP module (`api.server._require_user` and nine others). That kept one copy,
+which was the point, but it had the dependency backwards: the trusted layer reached into the
+module that serves the agent. The same was true of the judges in G3c, which imported the
+map-claim rules from the supervisor's 6,000-line module. This stage puts each rule where the
+gateway owns it and has the agent import it.
+
+**Change.** A script moved each function with the comment block above it, so the text is
+unchanged.
+- **`gateway/signin.py`** (10 names): the API-key gate (`_get_agent_chat_api_key`,
+  `_extract_presented_api_key`, `_require_agent_chat_api_key`, `_service_key_presented`), token
+  sign-in (`_token_strict`, `_extract_user_token`, `_require_user`), the refusal's wording
+  (`_identity_reason`, `_identity_error_response`) and the chat-only decision
+  (`_request_chat_only`).
+- **`gateway/request_contract.py`** (15 names): `_normalize_agent_chat_request` and what it reads
+  (`_coalesce`, `_demo_mode`, `_demo_model`, `_client_may_choose_the_model`, the two demo
+  defaults), the persistence switch, `_assert_chat_memory_owner`, `_daily_limit_refusal`,
+  `_parse_mcp_modules`, `_parse_enabled_search_methods`, `_cors_origins` and `_sse_event`.
+- **`agent_runtime/answer_checks.py`**: `_MAP_CLAIM_MARKERS`, the affordance patterns,
+  `_claims_map_in_text` and `_DENIES_MAP_RE`, out of `supervisor/graph.py`. This is the one edit to
+  that file in the whole of G3, agreed with the Phase 2 session at the start.
+- `api/server.py` and `supervisor/graph.py` import every name back, so their own code, and every
+  test that reads `server._require_user`, is unchanged. The front and `gateway/checks.py` now
+  import from the new modules and no longer reach into `api.server` for any of these.
+
+**Two functions stayed, because of how tests replace things.** `require_api_key` and
+`_require_admin` call `_require_user` and the key gate. Tests replace `server._require_user` to
+sign a user in (`test_admin_usage_limits.py`, `test_lumen_failover_and_daily_limit.py`). A
+replacement on `api.server` reaches code that reads the name from `api.server`, and would not
+reach a wrapper living in `gateway/signin.py`. Moving the two wrappers would have made those tests
+pass a real sign-in they meant to replace.
+
+**Not moved: the route functions.** The draft for G3 listed the storage routes, `/agent/whoami`
+and the stream's event-shaping helpers as moving too. They stay in `api/server.py`. The front
+already answers the storage routes with those functions, taken from the agent's URL map (G3b), so
+moving their text would change nothing a deployment can observe, and it is about 1,400 lines that
+Phase 2 is still adding to. It is worth doing when the agent stops serving those routes at all,
+which needs its network cut first (Stage G3d, "Not done").
+
+**Measured** (2026-12-01, this container).
+- `api/server.py`: 3,995 lines before, 3,545 after. `supervisor/graph.py`: 76 lines out, 6 in.
+- After the move, an agent alone in local mode answered a real turn (Lumen deepseek-v4-flash).
+- Six sign-in and key cases returned the same status and body from an agent in token mode and from
+  the front before it: no cookie (403), an expired token (401), a role that is not permitted (403),
+  a valid token (200), a wrong service key (403) and the right one (the agent's own "Missing
+  userQuery" event).
+- 3 new tests (`test_gateway_move.py`): the agent's names are the gateway's objects, neither side
+  defines a second copy, and the front no longer reaches into `api.server` for them.

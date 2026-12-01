@@ -192,6 +192,13 @@ _CLEARED = (
     # test_model_proxy.py and test_gateway_egress.py set them where they mean to.
     "AGENT_MODEL_PROXY_URL",
     "AGENT_MODEL_PROXY_TOKEN",
+    "AGENT_GATEWAY_TOKEN",
+    "AGENT_GATEWAY_STORAGE",
+    "AGENT_GATEWAY_CHECKS",
+    "AGENT_GATEWAY_SIGNIN",
+    "AGENT_GATEWAY_NO_SECRETS",
+    "AGENT_SEARCH_PROXY_INDICES",
+    "AGENT_CODE_RUNS_DIR",
     "AGENT_CODE_EXEC_SERVICE_URL",
     "AGENT_CODE_EXEC_EGRESS",
 )

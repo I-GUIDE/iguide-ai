@@ -61,15 +61,24 @@ def main() -> None:
         if os.path.isdir(d):
             with open(os.path.join(d, "ERR_IGUIDE_EGRESS"), "w", encoding="utf-8") as fh:
                 fh.write(policy.error_page())
+    # Per-user mode (step 2) when the profiles directory is mounted and named.
+    per_user = bool(os.getenv(policy.PROFILES_ENV)) and lvl != "off"
+    if per_user:
+        profiles = os.getenv(policy.PROFILES_ENV)
+        if not os.path.isdir(profiles):
+            sys.exit(f"egress: {policy.PROFILES_ENV}={profiles} is not a directory")
     conf = os.path.join(CONF_DIR, "squid.conf")
     with open(conf, "w", encoding="utf-8") as fh:
         fh.write(policy.squid_conf(lvl=lvl if lvl != "off" else "packages",
                                    hosts_file=os.path.join(CONF_DIR, "allowed_hosts.txt"),
                                    nonpublic_file=os.path.join(CONF_DIR, "nonpublic.txt"),
                                    cert=cert, log=os.path.join(LOG_DIR, "access.log"),
-                                   helpers="/opt/egress", max_body_mb=policy.max_mb()))
+                                   helpers="/opt/egress", max_body_mb=policy.max_mb(),
+                                   per_user=per_user))
     warn(f"level {lvl}: {len(hosts)} hosts allowed" if lvl != "all" else
          "level all: every public host")
+    if per_user:
+        warn(f"per-user: each run's own profile applies, at most level {lvl}")
     os.execvp("squid", ["squid", "-N", "-f", conf])
 
 

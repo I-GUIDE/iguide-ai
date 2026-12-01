@@ -53,6 +53,7 @@ from starlette.routing import Route
 
 from agent_runtime.model_proxy import (PROVIDERS, REFUSAL_TYPE, TOKEN_ENV, TOKEN_HEADER,
                                        TURN_HEADER, USER_HEADER)
+from gateway import turns
 from gateway.model_proxy import meter, policy, records
 from gateway.model_proxy.upstreams import configured, upstream
 
@@ -111,14 +112,14 @@ def _upstream_headers(key: str) -> Dict[str, str]:
 
 
 def _base_record(provider: str, model: str, owner: Optional[str], turn: Optional[str],
-                 stream: bool) -> Dict[str, Any]:
+                 stream: bool, attribution: str = "header") -> Dict[str, Any]:
     return {"provider": provider, "model": model, "user": records.user_key(owner),
-            "turn": turn, "stream": stream}
+            "turn": turn, "stream": stream, "attribution": attribution}
 
 
 def _record_refusal(provider: str, model: str, owner: Optional[str], turn: Optional[str],
-                    stream: bool, code: str) -> None:
-    records.append({**_base_record(provider, model, owner, turn, stream),
+                    stream: bool, code: str, attribution: str = "header") -> None:
+    records.append({**_base_record(provider, model, owner, turn, stream, attribution),
                     "outcome": "refused", "code": code})
 
 
@@ -170,29 +171,35 @@ async def chat_completions(request: Request) -> Response:
     if not isinstance(body, dict):
         return refuse(400, "bad_request", "The request body is not a JSON object.")
     model = str(body.get("model") or "")
-    owner = request.headers.get(USER_HEADER) or None
     turn = request.headers.get(TURN_HEADER) or None
+    # G3a: a turn the gateway's front relayed is attributed by the gateway's own sign-in
+    # (gateway/turns.py); only a turn it did not relay falls back to the agent's header.
+    relayed = turns.lookup(turn)
+    owner = (relayed["user"] if relayed is not None
+             else (request.headers.get(USER_HEADER) or None))
+    attribution = "gateway" if relayed is not None else "header"
     stream = bool(body.get("stream"))
     if not up.configured:
-        _record_refusal(provider, model, owner, turn, stream, "provider_not_configured")
+        _record_refusal(provider, model, owner, turn, stream, "provider_not_configured",
+                        attribution)
         return refuse(400, "provider_not_configured",
                       f"The model proxy holds no key for {provider} ({up.key_env} is unset on "
                       "the gateway). Pick another model.")
     verdict = policy.check(provider, model)
     if not verdict.allowed:
-        _record_refusal(provider, model, owner, turn, stream, verdict.code)
+        _record_refusal(provider, model, owner, turn, stream, verdict.code, attribution)
         return refuse(403, verdict.code, verdict.message)
     late = _clock.past_deadline(turn)
     if late:
-        _record_refusal(provider, model, owner, turn, stream, "turn_deadline")
+        _record_refusal(provider, model, owner, turn, stream, "turn_deadline", attribution)
         return refuse(403, "turn_deadline", late)
     limited = meter.over_limit(owner)
     if limited:
-        _record_refusal(provider, model, owner, turn, stream, "daily_limit")
+        _record_refusal(provider, model, owner, turn, stream, "daily_limit", attribution)
         return refuse(402, "daily_limit", str(limited.get("error")))
 
     send, effort = policy.prepare_body(provider, body)
-    row = {**_base_record(provider, model, owner, turn, stream), "effort": effort}
+    row = {**_base_record(provider, model, owner, turn, stream, attribution), "effort": effort}
     url = f"{up.base_url}/chat/completions"
     data = json.dumps(send).encode("utf-8")
     client = _client()

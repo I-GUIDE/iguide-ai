@@ -1,0 +1,495 @@
+"""The gateway's front (G3a): sign-in at the edge, the turn forwarded, the stream relayed.
+
+The frontend's endpoints, bodies and SSE events do not change (plan, "What moves out of the
+agent"). The front answers one route itself and forwards every other one:
+
+``POST /agent/chat/stream``
+    The front decides who the caller is, with the agent's own functions (``api.server``: sign-in,
+    the API-key gate, the daily credit limit), so every refusal is byte-for-byte what the agent
+    answers today. It then decides the switches only the edge can decide:
+
+    - ``chatOnly``: the body, a key in ``AGENT_CHAT_ONLY_KEYS``, or a source in
+      ``AGENT_CHAT_ONLY_SOURCES``, read from the request the front received.
+    - ``createMode``: kept only from the user's own request body, and only for a signed-in user
+      or in local mode. It is dropped on a chat-only turn and on a service-key call (agreed with
+      the Phase 2 session).
+    - ``mapState``: cleaned by ``map_control.requested``, and dropped on a chat-only turn.
+
+    It forwards the turn to the agent's internal route (``api/internal_routes.py``) with the
+    principal it resolved, and relays the stream unbuffered: each chunk read is written before the
+    next is read. The turn's first event names its id, which the front records with the caller
+    (``gateway/turns.py``), so the model proxy attributes the turn's calls by the gateway's own
+    sign-in.
+
+Storage (G3b, ``AGENT_GATEWAY_STORAGE=1``)
+    Conversations, traces, file upload and download, examples and the admin usage routes are
+    answered here, by the agent's own view functions (taken from ``api.server``'s URL map, so a
+    route added there is answered here too). They read and write the same stores the agent does:
+    the conversation store, and the file store's volume, which both containers mount. With storage
+    on, the front also loads the turn's conversation, after the agent's own ownership check, and
+    pushes the history into the turn (``gatewayMemory``). The agent leaves the two writes it would
+    have made and sends them back as the stream's last event, which the front writes and does not
+    relay (``api/internal_routes.py``). With the flag unset these routes are forwarded, as in G3a.
+
+Answer checks (G3c, ``AGENT_GATEWAY_CHECKS=1``)
+    The relayed stream passes through ``gateway/checks.py``. The final answer is judged against the
+    gateway's own records (its chat-only decision, the map layers it relayed, the code runs its
+    service started), and a correction is appended in the agent's one banner when a claim has no
+    record behind it. The stored answer (G3b) gets the same correction.
+
+Every other route (``/agent/*``, ``/query``, ``/query/batch``)
+    Forwarded unchanged, credentials included, so the agent decides them exactly as today.
+
+Sign-in for every route (G3d, ``AGENT_GATEWAY_SIGNIN=1``)
+    The front signs the caller in on forwarded routes too, with the agent's own ``_require_user``,
+    and sends the result (a user, nobody, or the refusal) with the gateway's token. The agent
+    believes it and verifies no token, so it needs no signing secret. ``/agent/whoami`` reports on
+    the token itself, so the front answers it. The API-key gate stays where each route runs it.
+
+``GET /health`` is the front's own.
+
+Sign-in and the request rules live in the gateway since G3e (``gateway/signin.py``,
+``gateway/request_contract.py``); the agent imports them back, so the front and the agent cannot
+disagree about a caller. The route functions the front answers for storage are still the agent's,
+taken from its URL map. Settings: ``AGENT_GATEWAY_AGENT_URL``
+(where the agent listens, default ``http://127.0.0.1:5002``) and ``AGENT_GATEWAY_TOKEN`` (shared
+with the agent; it enables the internal route there).
+
+Run it: ``python -m gateway.front`` (loopback, port 5080), in front of an agent started with the same
+``AGENT_GATEWAY_TOKEN``.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+from typing import Any, Dict, Iterator, Optional
+
+import requests
+from flask import Flask, Response, jsonify, request, stream_with_context
+
+from gateway import checks, request_contract, signin
+
+logger = logging.getLogger("gateway.front")
+
+AGENT_URL_ENV = "AGENT_GATEWAY_AGENT_URL"
+DEFAULT_AGENT_URL = "http://127.0.0.1:5002"
+DEFAULT_PORT = 5080
+STORAGE_ENV = "AGENT_GATEWAY_STORAGE"
+# The agent's routes the front answers when storage is on (G3b): every rule under these prefixes.
+STORAGE_PREFIXES = ("/agent/conversations", "/agent/files", "/agent/examples",
+                    "/agent/admin/users")
+SIGNIN_ENV = "AGENT_GATEWAY_SIGNIN"
+# With sign-in on (G3d), identity routes the front answers itself, as it answers storage.
+SIGNIN_ROUTES = ("/agent/whoami",)
+MEMORY_KEY = "gatewayMemory"            # api/internal_routes.MEMORY_KEY
+RECORD_EVENT = "gateway_turn_record"    # api/internal_routes.RECORD_EVENT
+_RECORD_MARK = ("event: " + RECORD_EVENT + "\n").encode()
+
+# Hop-by-hop headers (RFC 9110 7.6.1) are the connection's, never forwarded.
+_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
+        "transfer-encoding", "upgrade", "host", "content-length"}
+
+_OWN_HEADERS = {"x-iguide-gateway-token", "x-iguide-principal"}
+
+app = Flask(__name__)
+
+
+def _install_cors() -> None:
+    """CORS on the one route the front answers itself, with the agent's own origins. Forwarded
+    routes keep the agent's headers as they come back, so nothing is sent twice."""
+    from flask_cors import CORS
+
+    origins = request_contract._cors_origins()
+    resources = {r"/agent/chat/stream": {"origins": origins}}
+    # The storage routes too, for when the front answers them. A forwarded response already
+    # carries the agent's headers, and flask_cors leaves a response that has them alone.
+    for prefix in STORAGE_PREFIXES:
+        resources[prefix + r"(/.*)?$"] = {"origins": origins}
+    for route in SIGNIN_ROUTES:
+        resources[route] = {"origins": origins}
+    CORS(app, resources=resources)
+
+
+def storage_enabled() -> bool:
+    return (os.getenv(STORAGE_ENV) or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def signin_enabled() -> bool:
+    return (os.getenv(SIGNIN_ENV) or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _agent_url() -> str:
+    return (os.getenv(AGENT_URL_ENV) or DEFAULT_AGENT_URL).rstrip("/")
+
+
+def _agent():
+    """The agent's request helpers (``api.server``), imported on first use."""
+    from api import server as agent_api
+
+    return agent_api
+
+
+def _session() -> requests.Session:
+    s = requests.Session()
+    s.trust_env = False      # the agent is on the internal network; no proxy, no .netrc
+    return s
+
+
+_SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"}
+
+
+def _sse_error(payload: Dict[str, Any]) -> Response:
+    """An SSE response holding one ``error`` event, exactly as the agent answers these."""
+
+    def one():
+        yield request_contract._sse_event("error", payload)
+
+    return Response(stream_with_context(one()), mimetype="text/event-stream", headers=_SSE_HEADERS)
+
+
+def decide_turn(data: Dict[str, Any], user: Any) -> Dict[str, Any]:
+    """The body the agent receives: ``chatOnly``, ``createMode`` and ``mapState`` decided here."""
+    from agent_runtime import create_mode, deployment_mode, map_control
+
+    out = dict(data)
+    chat_only = bool(signin._request_chat_only(data))
+    service_key = bool(signin._service_key_presented())
+    wants_create = create_mode.requested(data)
+    # gatewayMemory is the front's alone: a client's own copy would put words in the user's past.
+    for key in ("chatOnly", "chat_only", "createMode", "create_mode", "mapState", "map_state",
+                MEMORY_KEY):
+        out.pop(key, None)
+    out["chatOnly"] = chat_only
+    if wants_create and not chat_only and not service_key and (
+            user is not None or deployment_mode.is_local()):
+        out["createMode"] = True
+    if not chat_only:
+        layers = map_control.requested(data)
+        if layers is not None:
+            out["mapState"] = {"layers": layers}
+    return out
+
+
+def principal_header(user: Any) -> str:
+    if user is None:
+        return "null"
+    return json.dumps({"id": str(user.id), "role": int(user.role)})
+
+
+def _turn_id_in(buf: bytes) -> Optional[str]:
+    """The id in the stream's ``turn`` event, once its block has fully arrived."""
+    text = buf.decode("utf-8", errors="replace")
+    for block in text.split("\n\n")[:-1]:
+        lines = block.splitlines()
+        if any(ln.strip() == "event: turn" for ln in lines):
+            for ln in lines:
+                if ln.startswith("data:"):
+                    try:
+                        return str(json.loads(ln[5:].strip()).get("turn_id") or "") or None
+                    except ValueError:
+                        return None
+    return None
+
+
+_NOT_YOURS = {"error": "No conversation found for that id.", "reason": "not_your_conversation"}
+
+
+def load_history(data: Dict[str, Any], user: Any):
+    """``(gatewayMemory, body_changes, refusal)`` for a turn, when storage is on.
+
+    The agent's own steps, in its order: ``_assert_chat_memory_owner`` (a refusal is the agent's
+    SSE frame, word for word), then the load the service would make (``memoryId or threadId``, or
+    a new conversation when the turn named neither). A store that cannot be read for the ownership
+    check turns persistence off for the turn, as the agent does. A load that fails is passed on as
+    ``loadError``, so the agent warns and falls back to in-process memory exactly as when its own
+    load fails."""
+    from agent_runtime import identity
+    from rag_pipeline import memory_module
+
+    try:
+        normalized = request_contract._normalize_agent_chat_request(data)
+    except Exception:  # noqa: BLE001 - a malformed request is the agent's to answer
+        return None, {}, None
+    if not normalized.get("use_persistent_memory"):
+        return None, {}, None
+    token = identity.set_user(user)
+    try:
+        try:
+            request_contract._assert_chat_memory_owner(normalized)
+        except memory_module.MemoryAccessDenied:
+            return None, {}, _NOT_YOURS
+        if not normalized.get("use_persistent_memory"):
+            return None, {"usePersistentMemory": False}, None
+        memory_id = normalized.get("memory_id") or normalized.get("thread_id")
+        try:
+            if not memory_id:
+                memory_id = memory_module.create_memory(
+                    normalized.get("conversation_name") or "agent-chat")
+            doc = memory_module.get_or_create_memory(memory_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Conversation %s could not be loaded: %s", memory_id, exc)
+            return {"memoryId": normalized.get("memory_id"), "loadError": str(exc)}, {}, None
+        # "checked": the id whose ownership the front just asserted, so the agent does not read
+        # the store to assert it again (G3d: it holds no credential for that store).
+        return {"memoryId": memory_id, "history": list((doc or {}).get("chat_history") or []),
+                "checked": normalized.get("memory_id") or normalized.get("thread_id")}, {}, None
+    finally:
+        identity.reset_user(token)
+
+
+def write_record(record: Dict[str, Any], user: Any) -> Optional[str]:
+    """The turn's two writes, as the agent would have made them. Returns the warning the agent
+    would have sent when the conversation write fails; the trace write swallows its own errors
+    there too."""
+    from agent_runtime import identity
+    from rag_pipeline import memory_module
+
+    memory_id = record.get("memory_id")
+    if not memory_id:
+        return None
+    token = identity.set_user(user)
+    try:
+        if isinstance(record.get("trace"), dict):
+            memory_module.save_turn_trace(memory_id, **record["trace"])
+        if isinstance(record.get("memory"), dict):
+            try:
+                memory_module.update_memory(memory_id, **record["memory"])
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Failed to persist agent chat turn for %s: %s", memory_id, exc)
+                return f"persistent_memory_update_failed: {exc}"
+    finally:
+        identity.reset_user(token)
+    return None
+
+
+def _parse_record(raw: bytes) -> Optional[Dict[str, Any]]:
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        if line.startswith("data:"):
+            try:
+                value = json.loads(line[5:].strip())
+            except ValueError:
+                return None
+            return value if isinstance(value, dict) else None
+    return None
+
+
+def _held_tail(buf: bytes) -> int:
+    """How many bytes at the end of ``buf`` could begin the record's marker. Only those are held
+    back; a finished event ends in a blank line, which never begins it, so no event waits."""
+    for n in range(min(len(buf), len(_RECORD_MARK) - 1), 0, -1):
+        if _RECORD_MARK.startswith(buf[-n:]):
+            return n
+    return 0
+
+
+@app.route("/agent/chat/stream", methods=["POST"])
+def chat_stream():
+    from agent_runtime import identity
+
+    # The same order as the agent's route: identity first, then the key, then the limit.
+    try:
+        user = signin._require_user()
+    except identity.IdentityError as exc:
+        return signin._identity_error_response(exc)
+    try:
+        signin._require_agent_chat_api_key(user)
+    except PermissionError as exc:
+        return jsonify({"error": str(exc)}), 403
+    except RuntimeError:
+        return jsonify({"error": "Server misconfiguration: API key not set"}), 500
+    data = request.get_json(silent=True) or {}
+    query = data.get("userQuery") if data.get("userQuery") is not None else data.get("user_input")
+    if str(query or "").strip():
+        refusal = request_contract._daily_limit_refusal(user)
+        if refusal:
+            return _sse_error(refusal)
+    # (A missing query is the agent's to answer, so its message stays exactly its own.)
+    body = decide_turn(data, user)
+    if storage_enabled() and str(query or "").strip():
+        memory, changes, refusal = load_history(data, user)
+        if refusal:
+            return _sse_error(refusal)
+        if changes:
+            body.pop("use_persistent_memory", None)
+            body.update(changes)
+        if memory is not None:
+            body[MEMORY_KEY] = memory
+    headers = {"Content-Type": "application/json",
+               "X-Iguide-Gateway-Token": (os.getenv("AGENT_GATEWAY_TOKEN") or "").strip(),
+               "X-Iguide-Principal": principal_header(user)}
+    if request.headers.get("Origin"):
+        headers["Origin"] = request.headers["Origin"]
+    try:
+        upstream = _session().post(f"{_agent_url()}/internal/agent/chat/stream",
+                                   data=json.dumps(body), headers=headers, stream=True,
+                                   timeout=(10, None))
+    except requests.RequestException as exc:
+        logger.error("agent unreachable: %s", exc)
+        return jsonify({"error": "The agent is not reachable right now."}), 502
+    # The agent's CORS headers are dropped here; the front's own CORS adds them once.
+    out_headers = [(k, v) for k, v in upstream.raw.headers.items()
+                   if k.lower() not in _HOP and not k.lower().startswith("access-control-")]
+
+    judge = None
+    if checks.enabled():
+        judge = checks.StreamJudge(checks.facts_for(body, data), request_contract._sse_event)
+
+    def relay() -> Iterator[bytes]:
+        seen = b""
+        registered = False
+        pending = b""            # bytes held back: at most a partial record marker
+        record_raw = None        # from the record's marker to the end of the stream
+        try:
+            for chunk in upstream.iter_content(chunk_size=None):
+                if not chunk:
+                    continue
+                if record_raw is not None:
+                    record_raw += chunk
+                    continue
+                pending += chunk
+                at = pending.find(_RECORD_MARK)
+                if at >= 0:
+                    out, record_raw = pending[:at], pending[at:]
+                    pending = b""
+                else:
+                    keep = _held_tail(pending)
+                    out, pending = (pending[:-keep], pending[-keep:]) if keep else (pending, b"")
+                if judge is not None:
+                    out = judge.feed(out)       # whole events, the final answer judged (G3c)
+                if not out:
+                    continue
+                chunk = out
+                yield chunk
+                if not registered:
+                    seen += chunk
+                    turn = _turn_id_in(seen)
+                    if turn or len(seen) > 65536:
+                        registered = True
+                        if turn:
+                            from gateway import turns
+
+                            turns.register(turn, user)
+            if judge is not None:
+                pending = judge.feed(pending) + judge.finish()
+            if pending:
+                yield pending
+            if record_raw is not None:
+                record = _parse_record(record_raw)
+                if record and judge is not None:
+                    # What is stored is what the client was shown.
+                    for part in ("memory", "trace"):
+                        held = record.get(part)
+                        if isinstance(held, dict) and isinstance(held.get("answer"), str):
+                            held["answer"] = checks.correct(held["answer"], judge.facts)
+                warning = write_record(record, user) if record else \
+                    "persistent_memory_update_failed: the turn's record was unreadable"
+                if warning:
+                    # The agent sends this as a warning, which its route words as a status.
+                    yield request_contract._sse_event("status", {"status": warning}).encode()
+        finally:
+            upstream.close()
+
+    return Response(stream_with_context(relay()), status=upstream.status_code,
+                    headers=out_headers)
+
+
+def _storage_view(view, on=storage_enabled):
+    def handler(**kwargs):
+        if not on():
+            return forward(None)
+        return view(**kwargs)
+
+    return handler
+
+
+def _install_storage_routes() -> None:
+    """Every agent route under ``STORAGE_PREFIXES``, answered by the agent's own view function
+    when storage is on and forwarded when it is off. Read from the agent's URL map rather than
+    listed here, because a list beside the routes drifts from them."""
+    agent_api = _agent()
+    for rule in agent_api.app.url_map.iter_rules():
+        if rule.rule.startswith(STORAGE_PREFIXES):
+            kind, on = "storage:", storage_enabled
+        elif rule.rule in SIGNIN_ROUTES:
+            kind, on = "signin:", signin_enabled      # G3d: who the caller is, said by the front
+        else:
+            continue
+        methods = sorted((rule.methods or set()) - {"HEAD", "OPTIONS"})
+        app.add_url_rule(rule.rule, endpoint=kind + rule.endpoint,
+                         view_func=_storage_view(agent_api.app.view_functions[rule.endpoint], on),
+                         methods=methods)
+
+
+@app.route("/health", methods=["GET"])
+def health():
+    return jsonify({"service": "gateway", "status": "healthy"})
+
+
+@app.route("/agent/<path:rest>", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+@app.route("/query", methods=["POST", "OPTIONS"], defaults={"rest": None})
+@app.route("/query/batch", methods=["POST", "OPTIONS"], defaults={"rest": None})
+def forward(rest: Optional[str]):
+    """Any other public route, passed to the agent unchanged and streamed back."""
+    # The gateway's own two headers are never a client's to send.
+    headers = {k: v for k, v in request.headers.items()
+               if k.lower() not in _HOP and k.lower() not in _OWN_HEADERS}
+    if signin_enabled():
+        # G3d: the front signs the caller in, with the agent's own function, and the agent
+        # believes the result instead of verifying a token. A refusal is forwarded too, and the
+        # agent's route answers it as its own.
+        from agent_runtime import identity
+        from api import internal_routes
+
+        try:
+            principal = principal_header(signin._require_user())
+        except identity.IdentityError as exc:
+            principal = internal_routes.refusal_header(exc)
+        headers["X-Iguide-Gateway-Token"] = (os.getenv("AGENT_GATEWAY_TOKEN") or "").strip()
+        headers["X-Iguide-Principal"] = principal
+    # The agent reads the caller's address for the chat-only sources rule; keep the one nginx set,
+    # or name the caller the front saw, never the front itself.
+    headers["X-Real-IP"] = request.headers.get("X-Real-IP") or (request.remote_addr or "")
+    try:
+        upstream = _session().request(
+            request.method, f"{_agent_url()}{request.full_path.rstrip('?')}", headers=headers,
+            data=request.get_data(), stream=True, allow_redirects=False, timeout=(10, None))
+    except requests.RequestException as exc:
+        logger.error("agent unreachable: %s", exc)
+        return jsonify({"error": "The agent is not reachable right now."}), 502
+    out_headers = [(k, v) for k, v in upstream.raw.headers.items() if k.lower() not in _HOP]
+
+    def body() -> Iterator[bytes]:
+        try:
+            # Raw bytes: a compressed body stays compressed, with its own Content-Encoding.
+            for chunk in upstream.raw.stream(65536, decode_content=False):
+                yield chunk
+        finally:
+            upstream.close()
+
+    return Response(stream_with_context(body()), status=upstream.status_code, headers=out_headers)
+
+
+def main(argv: Optional[list] = None) -> None:
+    import argparse
+
+    from agent_runtime.executor_factory import load_env
+
+    load_env()
+    parser = argparse.ArgumentParser(prog="python -m gateway.front",
+                                     description="The gateway's front (G3a).")
+    parser.add_argument("--host", default=os.getenv("GATEWAY_HOST") or "127.0.0.1")
+    parser.add_argument("--port", type=int, default=int(os.getenv("GATEWAY_PORT") or DEFAULT_PORT))
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=os.getenv("LOG_LEVEL") or "INFO")
+    if not (os.getenv("AGENT_GATEWAY_TOKEN") or "").strip():
+        raise SystemExit("AGENT_GATEWAY_TOKEN is required: the agent's internal route needs it")
+    logger.info("gateway front on %s:%s, agent at %s", args.host, args.port, _agent_url())
+    app.run(host=args.host, port=args.port, threaded=True)
+
+
+_install_cors()
+_install_storage_routes()
+
+__all__ = ["app", "decide_turn", "principal_header", "load_history", "write_record",
+           "storage_enabled", "STORAGE_ENV", "signin_enabled", "SIGNIN_ENV", "main"]
