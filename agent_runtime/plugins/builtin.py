@@ -372,6 +372,34 @@ def _user_hooks_answer_check(turn, ctx):
     return sandboxed_hooks.answer_check(turn, ctx)
 
 
+def _compute_env_tools(ctx):
+    from agent_runtime import compute_env
+
+    return compute_env.make_tools()
+
+
+def _compute_env_when(ctx) -> bool:
+    # Code runs have network to widen (the deployment's egress is on) and there is a signed-in
+    # user whose environment it is.
+    from agent_runtime import compute_env, identity
+
+    try:
+        return compute_env.ceiling() != "off" and bool(identity.current_user_id())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _compute_env_before_tool(call, ctx):
+    # The agent never adds a host itself: every request goes to the user on an approval card,
+    # bound to that exact call (stage 108).
+    if call.get("name") != "request_network_host":
+        return None
+    from agent_runtime import compute_env
+    from agent_runtime.plugins.host import Decision
+
+    return Decision("ask", compute_env.approval(call))
+
+
 def _stand_in_check(turn):
     from agent_runtime import single_loop
 
@@ -582,6 +610,14 @@ def builtin_plugins() -> List[Plugin]:
                about="rules written as data: ask before or refuse a tool call whose arguments "
                      "match, or check that the answer mentions something after a tool ran",
                enabled_by="AGENT_RULES_FILE, and each signed-in user's own rules (Plugins tab)"),
+        # Each user's compute environment (stage 124): the agent may ask for one more host for the
+        # user's code runs, and only the user's approval adds it.
+        Plugin(id="compute_env", peers=BOTH, order=255, tools=_compute_env_tools, when=_compute_env_when,
+               before_tool=_compute_env_before_tool,
+               flags={"request_network_host": ToolFlags(idempotent=False)},
+               about="asking the user to let their code runs reach one more public host; only "
+                     "their approval adds it",
+               enabled_by="code-run egress (AGENT_CODE_EXEC_EGRESS) and a signed-in user"),
         # Users' hooks (stage 123): guards and answer checks from plugins the signed-in user
         # installed, run in the sandbox. A guard that fails denies; a check that fails is silent.
         Plugin(id="user_hooks", peers=BOTH, order=920, before_tool=_user_hooks_before_tool,

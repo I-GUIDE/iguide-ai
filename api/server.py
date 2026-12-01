@@ -1957,6 +1957,10 @@ app.register_blueprint(_skills_blueprint(_examples_caller))
 from api.rules_routes import make_blueprint as _rules_blueprint  # noqa: E402
 
 app.register_blueprint(_rules_blueprint(_examples_caller))
+# Each user's compute environment (stage 124), the same way.
+from api.compute_env_routes import make_blueprint as _compute_env_blueprint  # noqa: E402
+
+app.register_blueprint(_compute_env_blueprint(_examples_caller))
 
 
 @app.route('/agent/plugins', methods=['GET'])

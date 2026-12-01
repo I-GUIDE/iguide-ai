@@ -120,6 +120,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 121 | [Users' own tools, run only in the sandbox](#stage-121) | 2026-12-01 | Sandboxed tool plugins: `plugin.json`, `tool.py`, `tests.json`; the host runs the tests in the sandbox and grades them; stored, shared and installed like skills; installed tools run in their owner's turns. Live: uploaded, verified, called in a turn |
 | 122 | [Create mode: the agent writes a tool for its user](#stage-122) | 2026-12-01 | Entered only by a user toggle; four draft tools (write, read, test, submit) in the workspace; the host checks and tests; a submitted plugin is a draft until its owner installs it. Live: drafted, graded 2, installed, used in the next turn |
 | 123 | [A user's guards and checks, run in the sandbox](#stage-123) | 2026-12-01 | Route 2: a sandboxed plugin may declare a `before_tool` guard for named tools and an `answer_check`; the host tests them and runs them in the sandbox, only in their owner's turns. A guard that fails denies. 0.26 s a run |
+| 124 | [Each user's compute environment: the record, the panel, and asking for a host](#stage-124) | 2026-12-01 | A per-user network level (within the deployment's egress ceiling) and added hosts; the agent may ask for a host, and only the user's approval adds it. `compute_env.effective()` is what the egress proxy will read; until it does, the panel says the record is not applied |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 
@@ -14136,3 +14137,82 @@ loop and the real sandbox image:
 
 **Not done.** A hook on other points (`tools`, which would let a plugin change the tool list), and a
 warm container per user per turn, which the measured cost does not yet call for.
+
+## Stage 124 — Each user's compute environment: the record, the panel, and asking for a host {#stage-124}
+
+**Why.** Step 2 of [plugin-system-plan.md, "Per-user compute environment"](plugin-system-plan.md#per-user-compute-environment).
+G2 gave code runs network through the egress proxy, with one level for the whole deployment
+(`AGENT_CODE_EXEC_EGRESS`). The plan's next step is a record per user, its settings panel, and an
+approval for a new host, after Claude Code's cloud environments.
+
+**The split between the tracks.** The plan's ownership table gives `code_execution.py` and the
+egress policy to the gateway track.
+- **Built here:** the record, its routes, the panel, and the agent's request for a host.
+- **The interface between them:** `compute_env.effective(user)` returns `{level, hosts}`.
+- **The gateway side:** making `egress_args` carry it into each run's signed proxy login, and the
+  proxy's helper check it, then setting `policy.PER_USER`.
+- **Until then** the record is kept and shown, and the panel says plainly that it is not applied.
+
+**Change** (`agent_runtime/compute_env.py`):
+- **A record per signed-in user:** a level (`off`, `packages`, `geodata`, `all`) and up to 20
+  added hosts, under the file store.
+  - A level above the deployment's ceiling is **refused**, not silently clipped.
+  - A ceiling lowered later caps the user (`effective`).
+  - Added hosts count only at `packages` and `geodata`: `off` has none, and `all` needs none.
+- **Hosts are public names** (`check_host`): no URL, address, port or wildcard, and no local name
+  (`localhost`, `.local`, `.internal`). A leading `.` covers subdomains, as in the egress policy.
+  - The deployment's blocklist (`AGENT_CODE_EXEC_EGRESS_BLOCK`) refuses a host whatever the user
+    wants, and removes it from a record that already holds it.
+  - The proxy still checks that every address a name resolves to is public, so a user's list
+    cannot reach the services beside the agent.
+- **The agent may ask for a host, and only the user's approval adds it.**
+  - `request_network_host(host, reason)` comes from the `compute_env` plugin, bound with egress on
+    and someone signed in.
+  - The same plugin's `before_tool` answers ask for every such call. That is stage 108's approval
+    card, bound to that exact call, so text the model read cannot widen anyone's network.
+  - Removing a host needs no approval.
+- **Routes:** `GET/PUT /agent/compute-env` (`api/compute_env_routes.py`, a blueprint registered in
+  one line, like the skills and rules routes).
+- **The map UI:** Plugins > Installed > "Compute environment".
+  - A level picker limited to the ceiling, the level in force, the added hosts with Remove, and an
+    Add field. Refusals are shown with their reason.
+  - A note while `enforced()` is false.
+  - Shown only when the deployment's egress is on.
+
+**Found by the live run, and fixed.** After the user approved, the answer said "your code runs can
+now reach it", then quoted the tool's trailing note that the deployment does not apply per-user
+hosts yet. The tool now returns `code_runs_can_reach_it_now: false` as a field of its own, with
+the note leading with "Saved only. Code runs CANNOT reach it yet". The re-run answered "saved…
+code runs cannot reach it yet", and offered to fetch the data through `fetch_public_data`.
+
+**Checked in the browser,** in token mode with a local cookie, `AGENT_CODE_EXEC_EGRESS=geodata`,
+Lumen deepseek-v4-flash and the single loop:
+- **The panel** named the ceiling, and showed the not-applied note.
+- Choosing `packages` saved and showed "In force: packages".
+- Adding `https://bad.example.org/x` was refused with "give the host name only…".
+- Adding `tiles.example.org` listed it.
+- **The request:** "Please request access to that host for my code runs" ended on an approval card:
+  "Let your code runs reach gis.cityofchampaign.example.org? … It is added to your compute
+  environment …".
+- Approve added the host, and the panel listed it. There were no page errors.
+
+`rag_pipeline/tests/test_compute_env.py` (13 tests) covers:
+- host checks, including the regression below;
+- the blocklist;
+- the ceiling and its later lowering;
+- per-user records;
+- nobody signed in;
+- the plugin's gate;
+- the approval: nothing added before the user answers, and the card's text and call;
+- the tool after approval;
+- the routes.
+
+**A bug the tests caught.** `EnvError` subclasses `ValueError`, and the address check raised it
+inside `try: ipaddress.ip_address(…) except ValueError`, which swallowed it. `10.0.0.5` was being
+accepted as a host. The refusal is now raised outside the `try`.
+
+**Not done here:**
+- The proxy applying the record per run (gateway track).
+- The per-user setup script and package cache (step 3).
+- Keys added by the proxy (step 4).
+- gVisor (step 5).
