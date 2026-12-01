@@ -127,6 +127,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 128 | [Create mode wraps a repository's method, and grade 1 is checked against the source](#stage-128) | 2026-12-01 | `plugin_source_repository` (pinned fetch, licence, which functions run on their own); the host stamps the repository and licence at submit; a `reproduces` claim is verified by the host reading the file at the commit. Live: grade 1 in 86 s, and an unlicensed source refused for listing |
 | 129 | [A tool's file reaches it where it looks, and a failing test says what it was handed](#stage-129) | 2026-12-01 | The harness passes a file parameter's path in `args[param]` as well as `files[param]`; a failing or crashing case reports `called_with`; `read_workspace_file`/`edit_workspace_file` name the draft's `plugin_draft/` copy. Live: a drafted DET card tool failed its test five times on 'got missing' |
 | 130 | [Subagent definitions users keep, share and install](#stage-130) | 2026-12-01 | A definition is one `AGENT.md` in the skills store (kind `agent`); the turn's user gets their installed ones beside the built-in. It only narrows. Found: the built-in reader named two tools that do not exist, and every child was given the skill tools whatever its definition said |
+| 131 | [A built-in plugin can live in a package directory](#stage-131) | 2026-12-01 | `agent_runtime/plugins/packages/<id>/` with `PLUGIN`, discovered at boot beside `builtin.py`'s manifests; its tests under `rag_pipeline/tests/plugin_packages/<id>/`. The first step of admin mode: a plugin-only change is recognisable from its paths |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -15055,3 +15056,39 @@ which needs its network cut first (Stage G3d, "Not done").
   userQuery" event).
 - 3 new tests (`test_gateway_move.py`): the agent's names are the gateway's objects, neither side
   defines a second copy, and the front no longer reaches into `api.server` for them.
+
+## Stage 131 — A built-in plugin can live in a package directory {#stage-131}
+
+**Why.** [plugin-system-plan.md, "Phase 3: admin mode"](plugin-system-plan.md#phase-3-admin-mode)
+starts with one scope: "admin mode may only add or change a plugin package" (decided 2026-11-30).
+The host has to recognise such a change from its paths, without taking the change's word for what
+it is. Every built-in plugin was a manifest in one shared file, `agent_runtime/plugins/builtin.py`,
+beside tool modules spread across `agent_runtime/`. No set of paths meant "one plugin".
+
+**Change** (`agent_runtime/plugins/packages/__init__.py`):
+- **A new built-in plugin is a directory:** `agent_runtime/plugins/packages/<id>/`, whose
+  `__init__.py` defines `PLUGIN`, a `Plugin` manifest, beside its tools. Its tests go in
+  `rag_pipeline/tests/plugin_packages/<id>/`, which the ordinary test command collects.
+- **`discover()` runs at boot.** The process's registry is `builtin.py`'s manifests, then each
+  package's plugin (`host.registry`).
+- **Rules, each stopping the boot with the package's name,** as a bad manifest already does:
+  - the package defines `PLUGIN`;
+  - `PLUGIN.id` is the directory's name, so a package cannot register under another's id;
+  - a package that fails to import raises, and does not read as a feature that went missing;
+  - two plugins with one id are refused (the registry's existing rule).
+- **A directory whose name starts with `_` or `.` is not a plugin.**
+- **`ANALYZE`, `CODE` and `BOTH` moved to `plugins/manifest.py`,** so a package imports them from
+  the manifest module and not from `builtin.py`. `builtin.py` imports them back.
+- **No package ships yet,** so the registry resolves exactly what it did. `builtin.py`'s existing
+  manifests are not moved: the order a model is shown its tools is not changed by a refactor.
+
+These are still built-in plugins: reviewed code that runs in the agent's process. A user's own
+tool never goes here. It runs in the sandbox (stage 121).
+
+`rag_pipeline/tests/test_plugin_packages.py` (5) covers:
+- a package discovered from a directory, its tool bound and called through the registry, with
+  relative imports inside the package working;
+- the id rule;
+- a package without `PLUGIN`, and one that fails to import, each stopping with its name;
+- a duplicate id refused;
+- the shipped tree resolving exactly `builtin.py`'s plugins.

@@ -13,6 +13,11 @@ from agent_runtime.plugins.hookspecs import hookimpl
 
 API_VERSION = 1
 PEERS = frozenset({"analyze", "code"})
+#: The three values a manifest's ``peers`` takes, named once for builtin.py and for the plugins
+#: that live in package directories (stage 131).
+BOTH = PEERS
+ANALYZE = frozenset({"analyze"})
+CODE = frozenset({"code"})
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
 
 

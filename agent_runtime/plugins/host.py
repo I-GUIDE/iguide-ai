@@ -243,10 +243,13 @@ def registry() -> PluginRegistry:
             import os
 
             from agent_runtime.plugins.builtin import builtin_plugins
+            from agent_runtime.plugins.packages import discover
 
             disabled = [p.strip() for p in (os.getenv("AGENT_PLUGINS_DISABLED") or "").split(",")
                         if p.strip()]
-            _REGISTRY = PluginRegistry(builtin_plugins(), disabled=disabled)
+            # The manifests in builtin.py, then each plugin that lives in a package directory of
+            # its own (stage 131). Two with one id is an error, as it always was.
+            _REGISTRY = PluginRegistry([*builtin_plugins(), *discover()], disabled=disabled)
             from agent_runtime import turn_log
 
             turn_log.mark_not_idempotent(*sorted(

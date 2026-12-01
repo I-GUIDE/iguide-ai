@@ -394,7 +394,10 @@ Both peer builders resolve their tools from that registry, `capability_registry.
 supervisor's description from the same manifests, and
 `rag_pipeline/tests/test_supervisor_knows_its_peers.py` holds each manifest to the factory its
 tools really call. To add a toolset, add a manifest; a bad one (an id that is not an identifier, a
-missing position, a tool name another plugin already binds) raises instead of going missing. Read
+missing position, a tool name another plugin already binds) raises instead of going missing. A NEW
+built-in plugin goes in a directory of its own, `agent_runtime/plugins/packages/<id>/` with `PLUGIN`
+in its `__init__.py` and tests under `rag_pipeline/tests/plugin_packages/<id>/` (stage 131), so a
+plugin-only change is recognisable from its paths. Read
 the manifests for the current inventory rather than a count in this file. This paragraph has been
 wrong twice: "36 tools in six families" stood for weeks, and the correction to "53 in nine" was
 already one tool out ten days later.

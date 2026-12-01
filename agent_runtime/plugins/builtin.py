@@ -17,13 +17,9 @@ from __future__ import annotations
 import logging
 from typing import Any, List
 
-from agent_runtime.plugins.manifest import Plugin, ToolFlags
+from agent_runtime.plugins.manifest import ANALYZE, BOTH, CODE, Plugin, ToolFlags
 
 logger = logging.getLogger(__name__)
-
-BOTH = frozenset({"analyze", "code"})
-ANALYZE = frozenset({"analyze"})
-CODE = frozenset({"code"})
 
 
 def _graph():
