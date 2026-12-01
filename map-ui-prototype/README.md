@@ -55,10 +55,11 @@ The page is a chat shell (`src/shell/`) with named slots, and everything else is
 | Plugin | What it adds | Needs |
 | --- | --- | --- |
 | `map` | the pane beside the chat, the Map button, layer events, the offline demo | |
-| `tools` | the Tools section of the left panel, the panels backend plugins declare, create mode | |
+| `tools` | the Tools section of the left panel, the panels backend plugins declare | |
 | `workflows` | the Workflows section of the left panel | |
 | `rs-embed` | the satellite-embedding operations panel | `map`, `tools` |
 | `views` | a user's plugin's own page, in a sandboxed frame in the pane beside the chat | `tools` |
+| `create` | create mode: the Create toggle, its banner and the `createMode` request flag; the toggle shows only where the agent's `create_mode` plugin is on | `tools` |
 
 The left panel holds Chats (the shell's own: the saved conversations, a search over their
 titles, New conversation), then a section per `tabs` entry, under one segmented control. The

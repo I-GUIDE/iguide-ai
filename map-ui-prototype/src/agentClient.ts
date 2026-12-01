@@ -262,8 +262,10 @@ export async function fetchModels(cfg: AgentConfig): Promise<ModelCatalogue | nu
 /** One row of `GET /agent/plugins` (agent_runtime/plugins/catalog.py). */
 export interface PluginRow {
   id: string;
-  /** `tools`: binds tools. `check`: reads the finished answer. `guard`: decides whether a call may run. */
-  kind: 'tools' | 'check' | 'guard';
+  /** `tools`: binds tools. `check`: reads the finished answer. `guard`: decides whether a call may
+   *  run. `delivery`: acts on a result (the map). `recovery`: answers a failed model request.
+   *  `narrowing`: leaves tools out of a turn. `guidance`: notes on a result (catalog._kind). */
+  kind: 'tools' | 'check' | 'guard' | 'delivery' | 'recovery' | 'narrowing' | 'guidance';
   about: string;
   /** on | off (loaded, but a setting it needs is missing here) | disabled (left out by the server). */
   state: 'on' | 'off' | 'disabled';

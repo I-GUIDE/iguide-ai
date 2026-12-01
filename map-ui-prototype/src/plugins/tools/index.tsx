@@ -2,9 +2,9 @@
 // "A small core, and everything else a plugin", step 1; architecture stage 136).
 //
 // What was in the shell: the tab and its sidebar (the agent's plugin list, skills, rules, the
-// compute environment), the panel a backend plugin declares, drawn above the composer, and
-// create mode's toggle, banner and request field. With this plugin left out the page has no
-// Tools tab and cannot enter create mode.
+// compute environment) and the panel a backend plugin declares, drawn above the composer. With
+// this plugin left out the page has no Tools tab. Create mode was here too until stage 152; it is
+// its own plugin now (`../create`), which needs this one.
 //
 // It declares one slot of its own, `panel.widgets`: a panel a backend plugin names as its
 // `widget` is drawn by whichever frontend plugin registered that name (rs-embed's operations).
@@ -44,13 +44,11 @@ interface ToolsState {
   list: PluginList | null | undefined;
   /** The plugin whose panel is open, with the panel its manifest declares (stage 118). */
   openPanel: { id: string; panel: PanelDecl } | null;
-  /** Create mode (stage 122): only the user's toggle turns it on; the agent cannot. */
-  createMode: boolean;
   /** A skill's share link opens this tab, where the skill is shown to read and install. */
   skillToken: string | null;
 }
 
-const store = createStore<ToolsState>({ list: undefined, openPanel: null, createMode: false,
+const store = createStore<ToolsState>({ list: undefined, openPanel: null,
                                         skillToken: skillTokenFrom() });
 
 /** The widget of the open panel, while this tab is showing. */
@@ -112,35 +110,6 @@ function OpenPanel({ composer }: { composer: ComposerApi }) {
   );
 }
 
-function CreateButton() {
-  const shell = useShell();
-  const on = useStore(store, (s) => s.createMode);
-  if (!shell.live) return null;
-  return (
-    <button type="button" className={`circle create ${on ? 'on' : ''}`}
-            onClick={() => store.set((s) => ({ ...s, createMode: !s.createMode }))} aria-pressed={on}
-            aria-label="Create mode"
-            title={on ? 'Leave create mode' : 'Create mode: have the agent write a tool for you'}>
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8"
-           strokeLinecap="round" strokeLinejoin="round">
-        <path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3h7Z" />
-      </svg>
-    </button>
-  );
-}
-
-function CreateBanner() {
-  const on = useStore(store, (s) => s.createMode);
-  if (!on) return null;
-  return (
-    <div className="createbanner" role="status">
-      <strong>Create mode</strong>: describe a tool and the agent writes it, tests it
-      in the sandbox, and leaves it under Tools &gt; Installed as a draft for you to read and
-      install. Nothing it writes is active until you install it.
-    </div>
-  );
-}
-
 export const plugin: FrontendPlugin = {
   id: 'tools',
   setup(h) {
@@ -153,10 +122,6 @@ export const plugin: FrontendPlugin = {
       opensAtLoad: () => !!skillTokenFrom(),
     }, { key: TAB, order: 10 });
     h.add('composer.above', { Component: OpenPanel });
-    h.add('composer.buttons', { Component: CreateButton }, { order: 20 });
-    h.add('composer.top', { Component: CreateBanner });
     h.add('chat.starters', (shell) => activeWidget(shell)?.suggestions ?? null);
-    // Sent only when the user switched it on: the agent cannot enter create mode itself.
-    h.add('turn', () => ({ request(req) { if (store.get().createMode) req.extra.createMode = true; } }));
   },
 };

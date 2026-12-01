@@ -132,3 +132,20 @@ def test_the_endpoint_answers_even_when_the_list_cannot_be_built(monkeypatch):
     monkeypatch.setattr(catalog, "describe", boom)
     data = server.app.test_client().get("/agent/plugins").get_json()
     assert data["plugins"] == [] and "registry unreadable" in data["error"]
+
+
+def test_create_mode_is_listed_as_there_to_enter_not_as_off(monkeypatch):
+    """Its gate is the user's toggle, so the list reads it as a turn with the toggle on (stage
+    152): on where it can be entered, off without code execution, disabled when left out. Read
+    with the toggle off it was "off" on every deployment, and the page could not hide its button
+    where it does not exist."""
+    from agent_runtime import create_mode
+
+    row = rows()["create_mode"]
+    assert row["state"] == "on" and "Create toggle" in row["when"]
+    assert create_mode.on() is False, "the list's reading must not leave create mode on"
+    monkeypatch.setenv("AGENT_CODE_EXEC", "0")
+    assert rows()["create_mode"]["state"] == "off"
+    monkeypatch.setenv("AGENT_PLUGINS_DISABLED", "create_mode")
+    plugins.reset_registry()
+    assert rows()["create_mode"]["state"] == "disabled"

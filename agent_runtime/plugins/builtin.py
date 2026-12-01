@@ -599,8 +599,8 @@ def builtin_plugins() -> List[Plugin]:
                        "plugin_draft_start")},
                about="writing a tool plugin for the user: draft, test in the sandbox, submit as a "
                      "draft they read and install",
-               enabled_by="create mode, which only the user switches on (the composer's Create "
-                          "toggle)"),
+               enabled_by="code execution (a draft is tested in the sandbox); then each turn the "
+                          "user switches it on with the composer's Create toggle"),
         # A child loop for long reading (stage 120). Off unless AGENT_SUBAGENTS is on; never at
         # depth 1, so a subagent cannot start another. Not idempotent: each call is a new run.
         Plugin(id="subagents", peers=ANALYZE, order=235, tools=_subagents, when=_subagents_on,

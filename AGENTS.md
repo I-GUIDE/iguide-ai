@@ -1201,7 +1201,9 @@ upload are all registered in `src/plugins/map/index.tsx`.
 - **The pane beside the chat is keyed** (`main`): the map and a view take turns. Open one with
   `shell.openMain(key)`.
 - **A section of the left panel is a plugin's too** (the `tabs` slot, stage 136; a section since
-  stage 146). Tools (`src/plugins/tools/`, with create mode and the panels backend plugins declare)
+  stage 146). Tools (`src/plugins/tools/`, with the panels backend plugins declare), create mode
+  (`src/plugins/create/`, stage 152: its toggle shows only where `GET /agent/plugins` lists the
+  backend's `create_mode` as on, and the list reads that gate as a turn with the toggle pressed)
   and Workflows (`src/plugins/workflows/`) are plugins. The shell's own section is Chats (History,
   moved), always first. Their ids stay `plugins` and `demos`, which share links and saved state
   use. The panel has one toggle, `PanelToggle`, at the left of the top bar, before the logo, in

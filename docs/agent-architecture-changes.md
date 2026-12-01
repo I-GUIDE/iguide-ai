@@ -148,6 +148,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 149 | [In the single loop, the map plugin says what the map is and checks claims about it](#stage-149) | 2026-12-01 | Step 4 of the plan, for the single loop: the loop's core prompt names no map, the map plugin adds the map's paragraph on a turn with a map, and the in-loop "no layer was delivered" check is the plugin's `turn_end_check`. Fixes a prompt that, on a turn with no map, described the live map and then said there was none. The peers keep their copies |
 | 150 | [The top bar is flush, and the panel's toggle is back in it](#stage-150) | 2026-12-01 | The maintainer's revision of stage 148: the toggle beside the section tabs read as awkward, so it is at the left of the logo in both states, and the bar is drawn as the design draft drew it: full width, on the panel's surface, a hairline under it, so the bar, the left panel and the chat column are one frame. Stage 148's tighter tabs at 1,180 px are removed; the 56 px floor stays |
 | 151 | [A plugin's fields of the chat request](#stage-151) | 2026-12-01 | Step 4 of the plan: `Plugin.request_fields` with `read_request` and `bind_request`. The map's `mapState` is the map plugin's; the server and the gateway front bind and forward declared fields and name none. A host field, or one two plugins declare, stops the boot |
+| 152 | [Create mode is a page plugin of its own, shown only where the agent has it](#stage-152) | 2026-12-01 | The maintainer's request: create mode's toggle, banner and request flag leave the Tools plugin for `src/plugins/create/`, so `?ui-without=create` drops it, and the toggle shows only where `/agent/plugins` lists `create_mode` as on. The list read create mode as "off" on every deployment; it now reads its gate as a turn with the toggle pressed |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16581,3 +16582,45 @@ and a raising plugin dropped; fields bound and released; a raising bind or relea
 the map's field binds the map's state through the registry, geometry dropped, and is released; the
 front strips a declared field and forwards the plugin's reading, and drops it on a chat-only turn;
 neither the server nor the front's code names `mapState` or `map_control`.
+
+## Stage 152 — Create mode is a page plugin of its own, shown only where the agent has it {#stage-152}
+
+**Why.** The maintainer asked whether create mode should be a plugin that can be turned off. On the
+backend it was one already (`create_mode`, stage 122), and a deployment could leave it out with
+`AGENT_PLUGINS_DISABLED=create_mode`. On the page it was part of the Tools plugin (stage 136), and
+its Create toggle showed whatever the agent had: with the backend plugin left out, or with no code
+execution to test drafts in, the toggle showed and did nothing. A per-user switch was not added: the
+mode is off on every turn until the user presses the toggle, so switching it off would only hide a
+button.
+
+**Change.**
+- **`src/plugins/create/`**: the Create toggle (`composer.buttons`), the banner (`composer.top`) and
+  the `createMode` request flag (`turn`), moved unchanged out of `src/plugins/tools/`. It needs
+  `tools`, where its drafts are read and installed. `?ui-without=create` or `VITE_UI_WITHOUT=create`
+  leaves it out and fetches none of its code.
+- **The toggle shows only where the agent has create mode.** An `app.effects` component asks
+  `GET /agent/plugins` once the page is live (and again when the connection changes) and hides the
+  toggle unless `create_mode` is listed as `on`; a mode the agent does not have is switched off. If
+  the agent cannot be asked, the toggle shows, as before.
+- **The list says whether create mode is there to enter.** `catalog._build` read every gate as a
+  turn with the toggle off, so `create_mode` was `off` on every deployment ("create mode, which only
+  the user switches on") and the page could not tell that from a deployment that left it out. It now
+  reads the gates with the toggle on, as it already read them with a map present
+  (`map_control.set_state([])`): `on` where it can be entered, with "on the turns the user switches
+  it on" as its `when`; `off` without code execution, with that as the note; `disabled` when left
+  out. The toggle is reset after the list is built.
+- `createMode` stays a field the host decides: the gateway front lets it through only for a
+  signed-in user, never on a chat-only turn or a service-key call (G3a). It is not made the create
+  plugin's own field the way stage 151 made `mapState` the map's.
+- `PluginRow.kind` in `agentClient.ts` listed three kinds; the list sends seven now (`delivery`,
+  `recovery`, `narrowing`, `guidance` since stages 138 to 144).
+
+**Checked in the browser** (dev server against a local agent, Playwright, 1,440 px): with the agent's
+create mode on, the toggle shows, pressing it shows the banner and the next request carries
+`createMode: true`; with `?ui-without=create`, no toggle and no request for the plugin's code; with
+`AGENT_PLUGINS_DISABLED=create_mode`, no toggle (the list says `disabled`); with code execution off,
+no toggle (the list says `off`); with the agent not answering, the toggle shows. `npm run build`,
+the type check and every `npm run check:*` pass.
+
+**Tests:** `test_plugin_catalog.py` holds the three states and that reading the list leaves create
+mode off.

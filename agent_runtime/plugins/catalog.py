@@ -113,6 +113,13 @@ def _build() -> Dict[str, Any]:
     from agent_runtime import map_control
 
     map_token = map_control.set_state([])
+    # Likewise create mode: the list says whether it is there to enter, so its gate is read as
+    # the turn the user switched it on would read it (stage 152). Read with the toggle off, it
+    # was "off" on every deployment, and the page could not tell that from one that left it out
+    # or had no code execution to test drafts with.
+    from agent_runtime import create_mode
+
+    create_token = create_mode.set_on(True)
     # Built as nobody: the list is cached and shared by every caller, so it must describe the
     # deployment, not whoever happened to miss the cache. A caller's own switches (stage 125) and
     # installed tools would otherwise leak into everyone's list for the cache's lifetime.
@@ -122,6 +129,7 @@ def _build() -> Dict[str, Any]:
         with identity.as_nobody():
             return _build_rows(registry)
     finally:
+        create_mode.reset(create_token)
         map_control.reset_state(map_token)
 
 
@@ -175,6 +183,10 @@ def _build_rows(registry: Any) -> Dict[str, Any]:
                        note="loaded, but it binds no tool here (its backend is not installed)")
         else:
             row.update(state=ON, when=_when_phrase(False in gates, True in gates), note="")
+        if plugin_id == "create_mode" and row["state"] == ON:
+            # Its gate was read with the toggle on (see _build): on means there to enter, on the
+            # turns the user switches it on, not every turn.
+            row["when"] = "on the turns the user switches it on (the composer's Create toggle)"
         rows.append(row)
     counts = {state: sum(1 for r in rows if r["state"] == state) for state in (ON, OFF, DISABLED)}
     return {"plugins": rows, "counts": counts, "disabled_setting": DISABLED_ENV,
