@@ -38,6 +38,15 @@ class HookSpecs:
         not a plugin's to change. A raising implementation adds nothing."""
 
     @hookspec
+    def step_context(self, ctx):
+        """Text this plugin adds before a model step of the single loop: a string or ``None``.
+        ``ctx.handles["step"]`` is the step's number in the run and ``ctx.handles["calls"]`` the
+        run's tool calls so far (``{"name", "args", "ok"}``). The text goes in as a marked message
+        at the end of the history, which is stored and logged, and only when it differs from what
+        this plugin last added. Asked while the plugin's gate is open. A raising implementation
+        adds nothing."""
+
+    @hookspec
     def after_tool(self, call, result, ctx):
         """Called once after a tool call ran and returned: ``call`` is ``{"name", "args", "id"}``
         and ``result`` is ``{"content", "status"}`` as the model will read it. For what a plugin

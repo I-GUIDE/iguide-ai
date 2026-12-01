@@ -108,6 +108,10 @@ _HEAD_SHARE = 0.75                                     # of the inline budget; t
 #           compaction in one-time steps, so the request prefix changes only when it must.
 CONTEXT_ENV = "AGENT_CODE_LOOP_CONTEXT"
 REMINDER_KEY = "iguide_reminder"
+# A plugin's text before a model step (stage 140): the value is the plugin's id.
+STEP_CONTEXT_KEY = "iguide_step_context"
+STEP_CONTEXT_MAX_CHARS = 2000            # one plugin's text, at most
+STEP_CONTEXT_HEADER = "[Context from the {plugin} plugin, for this step]\n"
 DIGEST_KEY = "iguide_compacted"
 REMINDER_HEADER = ("[Context for this run. It replaces any earlier context note in this "
                    "conversation.]")
@@ -346,7 +350,10 @@ def _turn_segments(messages: List[BaseMessage]) -> List[List[BaseMessage]]:
     result."""
     segments: List[List[BaseMessage]] = []
     for msg in messages:
-        starts = isinstance(msg, HumanMessage) and (not segments or not isinstance(segments[-1][-1], HumanMessage))
+        # A plugin's step context (stage 140) arrives mid-turn, after a tool's result: it belongs
+        # to the turn it was added in, not the start of another.
+        starts = (isinstance(msg, HumanMessage) and not _is_marked(msg, STEP_CONTEXT_KEY)
+                  and (not segments or not isinstance(segments[-1][-1], HumanMessage)))
         if starts or not segments:
             segments.append([msg])
         else:
@@ -359,7 +366,7 @@ def _digest_lines(segment: List[BaseMessage]) -> List[str]:
     what was answered. No model call: it costs nothing and reads the same on every request."""
     asked = next((_text(m.content) for m in segment
                   if isinstance(m, HumanMessage) and not _is_marked(m, REMINDER_KEY)
-                  and not _is_marked(m, DIGEST_KEY)), "")
+                  and not _is_marked(m, DIGEST_KEY) and not _is_marked(m, STEP_CONTEXT_KEY)), "")
     lines = [f"- Asked: {asked.strip()[:300]!r}"] if asked else []
     ran = []
     results = {getattr(m, "tool_call_id", None): m for m in segment if isinstance(m, ToolMessage)}
@@ -466,8 +473,12 @@ class OwnPeerSession:
     def __init__(self, llm: Any, tools: Sequence[Any], system_prompt: str,
                  thread_key: Optional[str], agent_name: Optional[str] = "code_agent", *,
                  task: Optional[str] = None, map_on_screen: bool = False,
-                 trimmed_schemas: bool = False, step_limit: Optional[int] = None) -> None:
+                 trimmed_schemas: bool = False, step_limit: Optional[int] = None,
+                 step_context: Optional[Any] = None) -> None:
         self.llm = llm
+        # The turn as plugins see it, when this session asks them for step context (stage 140).
+        # Only the single loop passes one: the peers are frozen, and a subagent is not asked.
+        self.step_context_turn = step_context
         # A tighter cap than AGENT_CODE_MAX_STEPS for this session alone: a subagent's budget
         # (agent_runtime/subagents.py). None keeps the deployment's.
         self.step_limit = step_limit
@@ -567,6 +578,7 @@ class OwnPeerSession:
                         return
                 except Exception:  # noqa: BLE001 - progress accounting must never cost the call
                     pass
+            self._add_step_context(history, start, step)
             system = self._system_message()
             messages = self._request_messages(system, history)
             config = attach_streaming_callbacks({})
@@ -620,6 +632,44 @@ class OwnPeerSession:
                 history.append(_with_id(self._run_call(call, config)))
         logger.warning("code loop run %s ended at its step limit (%d model calls)", run, limit)
         history.append(_with_id(AIMessage(content=step_limit_text(limit))))
+
+    def _add_step_context(self, history: List[BaseMessage], start: int, step: int) -> None:
+        """What plugins add before this step (stage 140), appended to the history as marked
+        messages, so the record and the conversation log hold exactly what the model was sent.
+
+        A plugin's text goes in only when it differs from the last text that plugin added in this
+        thread: an unchanged note is not repeated every step, and the request's prefix does not
+        move. Never raises: a note that cannot be added is left out."""
+        turn = self.step_context_turn
+        if turn is None:
+            return
+        try:
+            from agent_runtime import plugins
+
+            registry = plugins.registry()
+            if not registry.has_step_context():
+                return
+            calls, results = [], {}
+            for m in history[start:]:
+                if isinstance(m, ToolMessage):
+                    results[m.tool_call_id] = getattr(m, "status", None) != "error"
+            for m in history[start:]:
+                for c in (getattr(m, "tool_calls", None) or []) if isinstance(m, AIMessage) else []:
+                    calls.append({"name": c.get("name"), "args": c.get("args") or {},
+                                  "ok": results.get(c.get("id"))})
+            turn.handles["step"] = step
+            turn.handles["calls"] = calls
+            for plugin_id, text in registry.step_context(turn):
+                text = text.strip()[:STEP_CONTEXT_MAX_CHARS]
+                last = next((m for m in reversed(history)
+                             if (getattr(m, "additional_kwargs", None) or {}).get(STEP_CONTEXT_KEY) == plugin_id), None)
+                content = STEP_CONTEXT_HEADER.format(plugin=plugin_id) + text
+                if last is not None and _text(last.content) == content:
+                    continue
+                history.append(_with_id(HumanMessage(content=content,
+                                                     additional_kwargs={STEP_CONTEXT_KEY: plugin_id})))
+        except Exception:  # noqa: BLE001 - a plugin's note must never cost the step
+            logger.exception("code loop: step context could not be added")
 
     def _final_check(self, history: List[BaseMessage], start: int,
                      fired: set) -> Optional[tuple]:
@@ -917,7 +967,8 @@ def open_session(*, llm: Optional[Any], tools: Sequence[Any], system_prompt_over
                  task: Optional[str] = None, map_on_screen: bool = False,
                  agent_name: Optional[str] = "code_agent",
                  trimmed_schemas: bool = False,
-                 step_limit: Optional[int] = None) -> OwnPeerSession:
+                 step_limit: Optional[int] = None,
+                 step_context: Optional[Any] = None) -> OwnPeerSession:
     """A session over the same prepared tools and prompt ``build_agent_executor`` would bind."""
     from agent_runtime.executor_factory import (
         build_default_llm, peer_system_prompt, prepare_peer_tools,
@@ -930,7 +981,8 @@ def open_session(*, llm: Optional[Any], tools: Sequence[Any], system_prompt_over
     return OwnPeerSession(llm or build_default_llm(), prepared,
                           peer_system_prompt(system_prompt_override), thread_key,
                           agent_name=agent_name, task=task, map_on_screen=map_on_screen,
-                          trimmed_schemas=trimmed_schemas, step_limit=step_limit)
+                          trimmed_schemas=trimmed_schemas, step_limit=step_limit,
+                          step_context=step_context)
 
 
 __all__ = ["CHECKS_ENV", "CHECK_CODE_NOT_RUN", "CHECK_DEAD_END", "CHECK_MAP_CLAIM",

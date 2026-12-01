@@ -136,6 +136,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 137 | [Two more attach points: a plugin's text in the prompt, and the result of a call that ran](#stage-137) | 2026-12-01 | `prompt_sections(ctx)` and `after_tool(call, result, ctx)` join the host's hooks. Create mode's note becomes its plugin's section and the switched-off note the host's, applied by `plugins.with_sections` in the single loop and both peers. A turn with neither is sent the prompt it was; the single loop's prompt is the same bytes in all four combinations |
 | 138 | [The map's delivery is a plugin's, and no map plugin means no map](#stage-138) | 2026-12-01 | `agent_runtime/plugins/packages/map/`: its `after_tool` sends the layers a result carries and applies `map_action`, where a block in the trace callback did. A manifest declares its stream events and the server forwards declared events by registry, not by name. `client_profile.has_map()` separates "no map" from the platform's client profile. Live: with the plugin 45 tools and layer events; with `AGENT_PLUGINS_DISABLED=map` 42 tools, no events, no map claim |
 | 139 | [A user's plugin can carry a view, and a CSV editor is made that way](#stage-139) | 2026-12-01 | `view.html` in a plugin, shown in two nested sandboxed frames; three declared capabilities; served only to its author who installed it, and not shareable yet. A create-mode fix to an installed plugin is a new version the user updates to. Case study: a user's CSV editor written in two create-mode turns (106 s, then 101 s to fix its one bug), then used end to end; a probe view reached nothing outside |
+| 140 | [A plugin's text before each step of the single loop](#stage-140) | 2026-12-01 | `step_context(ctx)`: the plan's mount point 1, first half. The text is appended as a marked message, stored and logged, and added only when it changes, so the cached prefix holds. Only the single loop asks. No built-in uses it yet: with none, the model is sent the same requests, held by a test |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -15819,3 +15820,50 @@ a save all worked, and the agent read the saved file back exactly. Details in th
 
 **Not done.** The host does not open a view before the user does (the case's bug would have been
 caught). WebRTC is unmeasured. Only the author can use a view.
+
+## Stage 140 — A plugin's text before each step of the single loop {#stage-140}
+
+**Why.** [plugin-system-plan.md, mount point 1](plugin-system-plan.md#mount-points-what-is-open-what-is-not-and-what-each-would-change),
+first in the proposed order. What the model is sent before each step was the core's alone (the
+brief, the ledger note, the trim or compaction), and the evidence the plan collects puts context
+management first among what moves an agent. The first half opens it the weakest way: a plugin may
+add text, and cannot change or remove anything.
+
+**Change.**
+- **`step_context(ctx)`** (`plugins/hookspecs.py`, `Plugin.step_context`, `PluginRegistry.step_context`).
+  Asked before every model step of the single loop, under `prompt_sections`'s conditions: the
+  plugin's gate open, not switched off by the caller, a loop it binds to. `ctx.handles["step"]` is
+  the step's number in the run and `ctx.handles["calls"]` the run's calls so far, each
+  `{"name", "args", "ok"}` with `ok` from the result's status. It returns a string or nothing.
+- **The text is appended to the history as a marked message** (`OwnPeerSession._add_step_context`),
+  headed "[Context from the <id> plugin, for this step]" and cut to 2,000 characters. Appended,
+  never inserted: every earlier message stays where it was.
+- **Stored, not only sent.** Because it is in the history, the record, the conversation log and a
+  turn continued after a restart all hold what the model saw (the plan's rule "what the model sees
+  is logged").
+- **Added only when it changes.** The plugin's text is compared with the last text that plugin
+  added in the thread. An unchanged note is not repeated each step, so the request's prefix, which
+  the provider caches, does not move.
+- **Only the single loop asks.** `open_session(step_context=turn)` is passed by `single_loop.py`
+  alone. The code peer under `AGENT_CODE_LOOP=own` and a subagent open sessions without it. The
+  peers are frozen (maintainer, 2026-12-01).
+- **Compaction keeps a note inside its turn.** `_turn_segments` started a new turn at any user
+  message after a tool result, which a note is, and `_digest_lines` would have read a note as the
+  question. Both skip the mark.
+- A plugin that raises adds nothing and is logged. The step goes on.
+
+**No built-in plugin uses it.** With none, nothing is added and the model is sent the requests it
+was sent before, compared as OpenAI messages by a test. The plan's rule that an opened point ships
+with a measurement applies to the first plugin that uses it, which is where a cost or accuracy
+change can happen. Candidates from the plan's list: a clock, and a note when the run's calls keep
+failing.
+
+**Tests** (`rag_pipeline/tests/test_step_context.py`, 9): the same requests with no plugin using it;
+a note sent, stored and not repeated, and each later request extending the earlier one; a changed
+note placed after the tool result it follows, as a valid request; what the plugin is shown at each
+step; binding order and the length cap; a closed gate, a switched-off plugin, a raise and a plugin
+for another loop each adding nothing; a session not given the turn not asking; the single loop
+giving its session the turn; the note in the conversation log after a restart; compaction keeping
+it inside its turn.
+The whole suites, in a clean worktree: 5389 passed in `rag_pipeline/tests/` (5380 before, plus
+these 9) and 170 in `tests/`.

@@ -253,6 +253,32 @@ class PluginRegistry:
         """The names of the stream events the loaded plugins send."""
         return frozenset(self.event_owner)
 
+    def has_step_context(self) -> bool:
+        return bool(self._pm.hook.step_context.get_hookimpls())
+
+    def step_context(self, ctx: TurnContext, *, exclude: Sequence[str] = ()) -> List[Tuple[str, str]]:
+        """What the loaded plugins add before this model step, as ``(plugin id, text)`` in
+        binding order. Asked under ``prompt_sections``'s conditions (the gate open, not switched
+        off by the caller, a loop the plugin binds to). One that raises adds nothing."""
+        from agent_runtime.plugin_prefs import off_for_turn
+
+        user_off = off_for_turn()
+        out: List[Tuple[str, str]] = []
+        for plugin, impl in self._impls("step_context", ctx.peer):
+            if plugin.id in exclude or plugin.id in user_off:
+                continue
+            try:
+                if not plugin.when(ctx):
+                    continue
+                got = self._call(impl, ctx=ctx)
+            except Exception:  # noqa: BLE001 - one plugin's note must not cost the step
+                logger.exception("plugin %s: step_context raised; it adds nothing this step",
+                                 plugin.id)
+                continue
+            if isinstance(got, str) and got.strip():
+                out.append((plugin.id, got))
+        return out
+
     def has_after_tool(self) -> bool:
         return bool(self._pm.hook.after_tool.get_hookimpls())
 

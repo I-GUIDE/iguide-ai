@@ -1375,7 +1375,9 @@ component.
    - *Risk.* A plugin that edits the request can break the cached prefix, hide the evidence a check
      reads, or make a restarted turn differ from the one it continues.
    - *Proposal.* Open it in two steps, to reviewed plugins only. First `step_context(ctx)`: text
-     appended as a marked message and written to the conversation log. Later a hook that shapes the
+     appended as a marked message and written to the conversation log. *Built (stage 140); no
+     built-in plugin uses it yet, so it changes no request until one does, and that one ships
+     with its measurement.* Later a hook that shapes the
      sent view, which is what lets compaction and spill leave the core. The record stays whole in
      both.
 

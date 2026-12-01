@@ -284,7 +284,9 @@ def make_loop_fn(*, llm: Optional[Any], input_file_ids: Optional[List[str]] = No
             llm=llm, tools=tools, system_prompt_override=system_prompt(turn),
             thread_key=child_thread_id(thread_id, THREAD_ROLE), skill_roots=skill_roots,
             task=query, map_on_screen=_map_delivered_earlier(prior),
-            agent_name="agent", trimmed_schemas=trimmed_schemas())
+            agent_name="agent", trimmed_schemas=trimmed_schemas(),
+            # Plugins may add text before each step of this loop (stage 140).
+            step_context=turn)
         run = session.run("\n\n".join(parts))
         bound = [t for t in session.tools if getattr(t, "name", "")]
         result: Dict[str, Any] = {

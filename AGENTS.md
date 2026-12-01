@@ -417,15 +417,21 @@ idempotent, map-only, vector-only), not by being added to a set of names somewhe
 (and the map UI's Tools tab, under Installed > Built-in tools) lists every plugin with its state, the reason when it is off, and
 its tools; it is read-only (`agent_runtime/plugins/catalog.py`, stage 110).
 
-**A plugin attaches to the loop at five points** (`agent_runtime/plugins/hookspecs.py`): it binds
+**A plugin attaches to the loop at six points** (`agent_runtime/plugins/hookspecs.py`): it binds
 `tools`, guards a call (`before_tool`), sees a result (`after_tool`, stage 137), adds text to the
-system prompt (`prompt_sections`, stage 137) and checks the answer (`turn_end_check`). It may also
-declare stream events it sends (`Plugin.events`, stage 138).
+system prompt (`prompt_sections`, stage 137), adds text before a model step of the single loop
+(`step_context`, stage 140) and checks the answer (`turn_end_check`). It may also declare stream
+events it sends (`Plugin.events`, stage 138). New attach points are for the single loop only.
 
 - **Text for the prompt is a plugin's section, not a line appended in `single_loop.py` or a peer's
   builder.** `plugins.with_sections(prompt, ctx)` is what the single loop and both peers call. A
   section is asked for only while its plugin's gate is open, so it cannot describe tools the turn
   does not have. The base prompt comes first and unchanged.
+- **`step_context` text is stored, not only sent.** It is appended to the history as a marked
+  message (`code_loop.STEP_CONTEXT_KEY`), so the record and the conversation log hold what the
+  model saw, and it is added only when it differs from that plugin's last, so the request's prefix
+  does not move. Only the single loop's own session asks (`open_session(step_context=turn)`); a
+  subagent and the frozen peers do not.
 - **`after_tool` sees a result and cannot change it.** It runs in `run_tool_with_memo`, the one
   path both loops' calls take, only for a call that ran: not for a refusal, and not for a repeat
   answered from the turn's log. It runs outside a supervisor turn too.
