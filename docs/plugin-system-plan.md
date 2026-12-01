@@ -294,6 +294,10 @@ not be.
 | Sandboxed tool | a Python function, its schema and its tests, run in the `execute_code` container | the user's agent, in create mode |
 | Built-in | a Phase 1 plugin, in-process, in this repository | a reviewed pull request only (Phase 3) |
 
+**Sandboxed tools are built** ([stage 121](agent-architecture-changes.md#stage-121)): the package
+format, the host's test run and grades, the store and installs, and the tools in their owner's turns.
+Create mode is next.
+
 **A sandboxed tool runs through `CodeExecutor.execute`,** called from Python as
 `claim_checker.run_checks` already does. It gets no network, a read-only root, the existing time
 and memory limits, inputs staged by file id, and outputs persisted as artifacts. Its result follows

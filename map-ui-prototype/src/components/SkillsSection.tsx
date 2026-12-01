@@ -35,6 +35,12 @@ function Issues({ issues }: { issues: SkillIssue[] }) {
   );
 }
 
+function GradeBadge({ v }: { v?: { grade?: number | null } }) {
+  const g = v?.grade;
+  const text = g === 1 ? 'reproduces its source' : g === 2 ? 'passes its tests' : g === 3 ? 'runs; checks no value' : 'not verified';
+  return <span className={`plugin-kind grade-${g ?? 'none'}`} title="What the host found when it ran the plugin's own tests in the sandbox">{text}</span>;
+}
+
 function SkillRow({ skill, cfg, onChanged, open, onToggle, where }: {
   skill: SkillView; cfg: AgentConfig; onChanged: (note?: string) => void;
   open: boolean; onToggle: () => void; where: Where;
@@ -69,6 +75,9 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where }: {
     <li className={`plugin-row skill-row${skill.takenDown ? ' is-off' : ''}`}>
       <div className="plugin-head">
         <code className="plugin-id">{skill.name}</code>
+        {skill.kind === 'plugin' && <span className="plugin-state skill-tool" title={`Tool ${skill.tool}; its code runs only in the sandbox`}>tool</span>}
+        {skill.draft && <span className="plugin-state skill-update" title="Submitted by create mode; read it, then install it">draft</span>}
+        {skill.kind === 'plugin' && <GradeBadge v={skill.verification} />}
         {skill.mine
           ? <span className={`plugin-kind skill-vis is-${skill.visibility}`}>{skill.visibility}</span>
           : <span className="plugin-kind">by {skill.author}</span>}
@@ -151,8 +160,28 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where }: {
                 {detail.license ? ` · licence ${detail.license}` : ''}
                 {detail.compatibility ? ` · ${detail.compatibility}` : ''}
               </div>
-              {/* The whole SKILL.md, because it is what the model will read once this is installed. */}
-              <pre className="skill-md">{detail.skillMd}</pre>
+              {detail.kind === 'plugin' ? (
+                <>
+                  {/* What will run, whole: the manifest, the code, and the tests with what the host found. */}
+                  {detail.verification?.cases?.length ? (
+                    <ul className="skill-issues">
+                      {detail.verification.cases.map((c) => (
+                        <li key={c.name} className={c.ok ? 'is-ok' : 'is-error'}>{c.ok ? 'passed' : 'failed'}: {c.name}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  <div className="plugin-when">plugin.json</div>
+                  <pre className="skill-md">{detail.pluginJson}</pre>
+                  <div className="plugin-when">code</div>
+                  <pre className="skill-md">{detail.entrySource}</pre>
+                  <div className="plugin-when">tests.json</div>
+                  <pre className="skill-md">{detail.testsJson}</pre>
+                  {detail.skillMd ? <><div className="plugin-when">SKILL.md</div><pre className="skill-md">{detail.skillMd}</pre></> : null}
+                </>
+              ) : (
+                /* The whole SKILL.md, because it is what the model will read once this is installed. */
+                <pre className="skill-md">{detail.skillMd}</pre>
+              )}
             </>
           )}
         </div>

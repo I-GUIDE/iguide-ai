@@ -323,9 +323,28 @@ def _known_tool_names() -> set:
 
 
 def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
-    """The host's checks on a skill's files: the Agent Skills format's rules, this store's limits,
-    and what the agent can act on. Returns ``{ok, issues, name, description, ...}``; ``ok`` is
-    False when any issue is an error. Warnings are shown on the card and do not block."""
+    """The host's checks on an item's files. A directory with a ``plugin.json`` is a sandboxed
+    tool plugin (``sandboxed_plugins.check``, stage 121); any other is a skill. Returns ``{ok,
+    issues, name, description, kind, ...}``; ``ok`` is False when any issue is an error."""
+    from agent_runtime import sandboxed_plugins
+
+    if sandboxed_plugins.is_package(files):
+        result = sandboxed_plugins.check(files)
+        if len(files) > max_files() or sum(len(v) for v in files.values()) > max_bytes():
+            result["issues"].append({"level": "error", "message": "the plugin is over this store's "
+                                     f"limits ({max_files()} files, {max_bytes() // (1024 * 1024)} MB)"})
+            result["ok"] = False
+        if result.get("name") in _builtin_skill_names():
+            result["issues"].append({"level": "error", "message": f"{result['name']!r} is the name of "
+                                     "a skill this deployment ships; choose another name"})
+            result["ok"] = False
+        return result
+    return _check_skill(files)
+
+
+def _check_skill(files: Mapping[str, bytes]) -> Dict[str, Any]:
+    """The checks on a skill: the Agent Skills format's rules, this store's limits, and what the
+    agent can act on. Warnings are shown on the card and do not block."""
     from agent_runtime.skills import SkillError, _parse_tool_list, parse_frontmatter
 
     issues: List[Dict[str, str]] = []
@@ -336,7 +355,8 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
     def warn(message: str) -> None:
         issues.append({"level": "warning", "message": message})
 
-    result: Dict[str, Any] = {"ok": False, "issues": issues, "name": "", "description": ""}
+    result: Dict[str, Any] = {"ok": False, "issues": issues, "name": "", "description": "",
+                              "kind": "skill"}
     if len(files) > max_files():
         error(f"the skill has {len(files)} files; the limit is {max_files()}")
     if sum(len(v) for v in files.values()) > max_bytes():
@@ -496,7 +516,7 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
     install = _install_of(uid, record["id"]) if uid else None
     latest = record.get("version")
     out: Dict[str, Any] = {
-        "id": record["id"], "kind": "skill", "name": record.get("name"),
+        "id": record["id"], "kind": record.get("kind") or "skill", "name": record.get("name"),
         "description": record.get("description"), "author": record.get("author") or "",
         "version": latest, "mine": mine, "visibility": visibility(record),
         "installed": bool(install),
@@ -510,11 +530,23 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
     if mine:
         out["shareToken"] = record.get("share_token")
         out["takenDown"] = bool(record.get("taken_down"))
+    if out["kind"] == "plugin":
+        out["tool"] = record.get("tool") or ""
+        out["verification"] = record.get("verification") or {}
+        out["draft"] = bool(record.get("draft"))
     if full:
         try:
             out["skillMd"] = _skill_md_text(record["id"], latest, record.get("name") or "")
         except NotFound:
             out["skillMd"] = ""
+        if out["kind"] == "plugin":
+            # What will run, shown whole before anyone installs it (plan: the card shows the code).
+            base = _version_dir(record["id"], latest) / str(record.get("name") or "")
+            for key, rel in (("pluginJson", "plugin.json"), ("entrySource", record.get("entry") or "tool.py"),
+                             ("testsJson", "tests.json")):
+                target = (base / rel).resolve()
+                out[key] = target.read_text(encoding="utf-8", errors="replace") \
+                    if base.resolve() in target.parents and target.is_file() else ""
     return out
 
 
@@ -567,6 +599,10 @@ def _prune_versions(record: Mapping[str, Any]) -> None:
 
 def _apply(record: Dict[str, Any], checked: Mapping[str, Any], files: Mapping[str, bytes],
            version: str) -> None:
+    record["kind"] = checked.get("kind") or "skill"
+    if record["kind"] == "plugin":
+        record["tool"] = (checked.get("tool") or {}).get("name") or ""
+        record["entry"] = checked.get("entry") or "tool.py"
     record.update(
         name=checked["name"], description=checked["description"], version=version,
         files=[{"path": p, "bytes": len(files[p])} for p in sorted(files)],
@@ -578,15 +614,38 @@ def _apply(record: Dict[str, Any], checked: Mapping[str, Any], files: Mapping[st
 def _refuse_unless_ok(checked: Mapping[str, Any]) -> None:
     if not checked["ok"]:
         errors = [i["message"] for i in checked["issues"] if i["level"] == "error"]
-        raise Invalid("the skill did not pass the checks: " + "; ".join(errors), checked["issues"])
+        kind = "plugin" if checked.get("kind") == "plugin" else "skill"
+        raise Invalid(f"the {kind} did not pass the checks: " + "; ".join(errors), checked["issues"])
+
+
+def _verify(checked: Mapping[str, Any], files: Mapping[str, bytes]) -> Optional[Dict[str, Any]]:
+    """A plugin's tests, run by the host in the sandbox before it is kept (stage 121). A failing
+    case refuses it with the results. None for a skill, which runs no code."""
+    if checked.get("kind") != "plugin":
+        return None
+    from agent_runtime import sandboxed_plugins
+
+    report = sandboxed_plugins.run_tests(files)
+    if not report.get("ok"):
+        failed = [r for r in report.get("results") or [] if not r.get("ok")]
+        issues = [{"level": "error", "message": f"test {r.get('name')}: "
+                   + (r.get("error") or json.dumps(r.get("failed"), default=str))[:600]} for r in failed]
+        if report.get("error"):
+            issues.append({"level": "error", "message": str(report["error"])[:1200]})
+        raise Invalid("the plugin's tests did not pass when the host ran them", issues)
+    return {"grade": report["grade"], "ran_at": _now(),
+            "cases": [{"name": r.get("name"), "ok": bool(r.get("ok"))} for r in report["results"]]}
 
 
 def create(user: Any, files: Mapping[str, bytes], *, author: str = "",
-           source: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
-    """Store a new skill for *user*, and install it for them."""
+           source: Optional[Mapping[str, Any]] = None, install: bool = True,
+           draft: bool = False) -> Dict[str, Any]:
+    """Store a new item for *user*, and install it for them unless ``install`` is False (a draft
+    from create mode waits for its owner to read it and install it)."""
     uid = _require_user(user)
     checked = check(files)
     _refuse_unless_ok(checked)
+    verification = _verify(checked, files)
     with _locked():
         mine = [r for r in _all_defs() if r.get("owner_id") == uid]
         if len(mine) >= max_skills_per_user():
@@ -603,10 +662,15 @@ def create(user: Any, files: Mapping[str, bytes], *, author: str = "",
                                   "created_at": _now(), "public": False, "share_token": None,
                                   "source": dict(source or {"kind": "upload"})}
         _apply(record, checked, files, version)
+        if verification is not None:
+            record["verification"] = verification
+        if draft:
+            record["draft"] = True
         _write_json(_def_path(skill_id), record)
-        entries = [e for e in _installs(uid) if e.get("id") != skill_id]
-        entries.append({"id": skill_id, "version": version, "installed_at": _now(), "own": True})
-        _save_installs(uid, entries)
+        if install:
+            entries = [e for e in _installs(uid) if e.get("id") != skill_id]
+            entries.append({"id": skill_id, "version": version, "installed_at": _now(), "own": True})
+            _save_installs(uid, entries)
     return record
 
 
@@ -617,6 +681,7 @@ def update(user: Any, skill_id: str, files: Mapping[str, bytes],
     uid = _require_user(user)
     checked = check(files)
     _refuse_unless_ok(checked)
+    verification = _verify(checked, files)
     with _locked():
         record = _owned(skill_id, user)
         if checked["name"] != record.get("name") and any(
@@ -625,6 +690,8 @@ def update(user: Any, skill_id: str, files: Mapping[str, bytes],
             raise Conflict(f"you already have a skill named {checked['name']!r}")
         version = _store_version(skill_id, checked["name"], files)
         _apply(record, checked, files, version)
+        if verification is not None:
+            record["verification"] = verification
         if source:
             record["source"] = dict(source)
         _write_json(_def_path(skill_id), record)
@@ -708,10 +775,20 @@ def install(user: Any, skill_id: str, version: Optional[str] = None) -> Dict[str
                            "uninstall it first")
         if record.get("name") in _builtin_skill_names():
             raise Conflict(f"{record['name']!r} is the name of a skill this deployment ships")
+        if record.get("kind") == "plugin" and record.get("tool"):
+            clash = [r for r in _all_defs() if r["id"] != skill_id and r.get("tool") == record["tool"]
+                     and _install_of(uid, r["id"]) and _can_view(r, user)]
+            if clash:
+                raise Conflict(f"you already have a plugin whose tool is named {record['tool']!r} "
+                               "installed; uninstall it first")
         entries = [e for e in _installs(uid) if e.get("id") != skill_id]
         entries.append({"id": skill_id, "version": version, "installed_at": _now(),
                         "own": _is_owner(record, user)})
         _save_installs(uid, entries)
+        if record.get("draft") and _is_owner(record, user):
+            # The owner read the draft create mode submitted and installed it: that is the approval.
+            record["draft"] = False
+            _write_json(_def_path(skill_id), record)
     return record
 
 
@@ -788,6 +865,9 @@ def set_public(user: Any, skill_id: str, public: bool) -> Dict[str, Any]:
             checked = check(files)
             _refuse_unless_ok(checked)
             record["issues"] = checked["issues"]
+            if record.get("kind") == "plugin" and (record.get("verification") or {}).get("grade") not in (1, 2):
+                raise Invalid("a plugin whose tests check no value (grade 3) can be kept and used, "
+                              "but not listed; add an expected value to a test")
         record["public"] = bool(public)
         _write_json(_def_path(skill_id), record)
     return record
@@ -887,7 +967,45 @@ def installed_roots(user: Any) -> List[Path]:
     return roots
 
 
+def has_installed_plugins(user: Any) -> bool:
+    """Whether *user* has a tool plugin installed: the user_plugins gate's question, without
+    reading any plugin's files."""
+    uid = _uid(user)
+    if not uid:
+        return False
+    for entry in _installs(uid):
+        try:
+            if _read_def(entry["id"]).get("kind") == "plugin":
+                return True
+        except NotFound:
+            continue
+    return False
+
+
+def installed_plugins(user: Any) -> List[Tuple[Dict[str, Any], Dict[str, bytes]]]:
+    """The sandboxed tool plugins *user* installed and may still see, each with the files of the
+    version they installed (stage 121). Visibility is checked here, at the turn."""
+    uid = _uid(user)
+    if not uid:
+        return []
+    out: List[Tuple[Dict[str, Any], Dict[str, bytes]]] = []
+    for entry in _installs(uid):
+        try:
+            record = _read_def(entry["id"])
+            if record.get("kind") != "plugin" or not _can_view(record, user):
+                continue
+            base = _version_dir(record["id"], str(entry.get("version") or "")) / str(record.get("name") or "")
+        except NotFound:
+            continue
+        if not base.is_dir():
+            continue
+        files = {p.relative_to(base).as_posix(): p.read_bytes() for p in sorted(base.rglob("*")) if p.is_file()}
+        out.append((record, files))
+    return out
+
+
 __all__ = [
+    "installed_plugins",
     "create_from_github", "github_check", "github_update",
     "Conflict", "Invalid", "LimitReached", "NotFound", "SignInRequired", "SkillStoreError",
     "check", "content_version", "create", "delete", "export_zip", "file_bytes", "files_from_skill_md",

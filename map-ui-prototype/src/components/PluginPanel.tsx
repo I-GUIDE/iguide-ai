@@ -120,7 +120,7 @@ export function PluginPanel(p: Props) {
       <div role="tabpanel" aria-label={sub === 'installed' ? 'Installed plugins' : 'Plugin market'}>
         {sub === 'installed' ? (
           <>
-            <h3 className="plugin-section">Skills</h3>
+            <h3 className="plugin-section">Skills and tools</h3>
             <SkillsSection cfg={p.cfg} live={p.live} where="installed"
                            sharedToken={p.skillToken} onSharedTokenUsed={p.onSkillTokenUsed} />
             <h3 className="plugin-section">Rules</h3>
@@ -131,7 +131,7 @@ export function PluginPanel(p: Props) {
           </>
         ) : (
           <>
-            <h3 className="plugin-section">Skills</h3>
+            <h3 className="plugin-section">Skills and tools</h3>
             <SkillsSection cfg={p.cfg} live={p.live} where="market" />
           </>
         )}

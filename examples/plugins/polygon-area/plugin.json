@@ -1,0 +1,15 @@
+{
+  "name": "polygon-area",
+  "description": "Area of each polygon in a GeoJSON file, in square kilometres, measured in the polygon's own UTM zone.",
+  "license": "MIT",
+  "entry": "tool.py",
+  "requirements": [],
+  "tool": {
+    "name": "polygon_area_km2",
+    "description": "Measure the area of every polygon in a GeoJSON file of this conversation, in km2, in a metric (UTM) projection. Writes a copy of the file with an area_km2 property on each feature, and returns the count, the total and the largest polygon.",
+    "parameters": {
+      "polygons": {"type": "file", "description": "The GeoJSON file of polygons to measure."},
+      "id_field": {"type": "string", "default": "", "description": "A property that names each polygon, used to report the largest one. Optional."}
+    }
+  }
+}

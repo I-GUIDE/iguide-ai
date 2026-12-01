@@ -9,9 +9,21 @@ import { authErrorFrom, isAuthStatus, withTokenRetry } from './auth';
 
 export interface SkillIssue { level: 'error' | 'warning'; message: string }
 
+export interface PluginVerification { grade?: 1 | 2 | 3 | null; ran_at?: string; cases?: { name: string; ok: boolean }[] }
+
 export interface SkillView {
   id: string;
-  kind: 'skill';
+  /** A skill (text) or a sandboxed tool plugin (code that runs in the sandbox, stage 121). */
+  kind: 'skill' | 'plugin';
+  /** A plugin's tool name. */
+  tool?: string;
+  /** What the host found when it ran the plugin's own tests. */
+  verification?: PluginVerification;
+  /** Submitted by create mode and not yet installed by its owner. */
+  draft?: boolean;
+  pluginJson?: string;
+  entrySource?: string;
+  testsJson?: string;
   name: string;
   description: string;
   /** A handle derived from the owner's id; the id itself never leaves the server. */

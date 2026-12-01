@@ -14,9 +14,12 @@ so those carry one number per peer.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, List
 
 from agent_runtime.plugins.manifest import Plugin, ToolFlags
+
+logger = logging.getLogger(__name__)
 
 BOTH = frozenset({"analyze", "code"})
 ANALYZE = frozenset({"analyze"})
@@ -273,6 +276,34 @@ def _map_control_when(ctx) -> bool:
     return map_control.offered()
 
 
+def _user_plugins(ctx):
+    """The sandboxed tool plugins the signed-in caller installed (stage 121), each a tool whose
+    code runs in the sandbox, in the conversation's workspace."""
+    from agent_runtime import identity, sandboxed_plugins, user_skills
+
+    session = ctx.child_thread("codeexec") if ctx.thread_id else None
+    tools = []
+    for record, files in user_skills.installed_plugins(identity.current_user()):
+        try:
+            tools.append(sandboxed_plugins.make_tool(record, files, session))
+        except Exception:  # noqa: BLE001 - one broken plugin must not take the turn's tools down
+            logger.warning("user plugin %s could not be built", record.get("id"), exc_info=True)
+    return tools
+
+
+def _user_plugins_when(ctx) -> bool:
+    # Code execution on, and a signed-in caller with a tool plugin installed: a turn with none
+    # binds nothing here, and its plan is the one it always was.
+    if not _code_exec_on(ctx):
+        return False
+    from agent_runtime import identity, user_skills
+
+    try:
+        return user_skills.has_installed_plugins(identity.current_user())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _subagents(ctx):
     from agent_runtime.subagents import make_subagent_tools
 
@@ -480,6 +511,13 @@ def builtin_plugins() -> List[Plugin]:
                      "analyses",
                enabled_by="turns run as a unified agent or as the single loop; under the "
                           "default peers the search peer holds these tools"),
+        # Users' own tools (stage 121): code that runs only in the sandbox, installed per user.
+        # yields: a tool whose name is already bound is dropped, never a duplicate-name error.
+        Plugin(id="user_plugins", peers=BOTH, order=245, tools=_user_plugins, when=_user_plugins_when,
+               yields=True,
+               about="tools the signed-in user installed, written by them or shared with them; "
+                     "their code runs only in the sandbox",
+               enabled_by="code execution, and a signed-in user who installed a tool plugin"),
         # A child loop for long reading (stage 120). Off unless AGENT_SUBAGENTS is on; never at
         # depth 1, so a subagent cannot start another. Not idempotent: each call is a new run.
         Plugin(id="subagents", peers=ANALYZE, order=235, tools=_subagents, when=_subagents_on,

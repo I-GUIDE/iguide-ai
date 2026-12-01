@@ -317,9 +317,13 @@ def candidates(paths: Any, path: str) -> List[str]:
     """The skill directories at ``path``: ``path`` itself when it holds a ``SKILL.md``, else each
     directory below it that does (nearest first, at most 50)."""
     scoped = _under({p: b"" for p in paths}, path)
-    if any(p.lower() == "skill.md" for p in scoped):
+    # A skill has a SKILL.md; a sandboxed tool plugin has a plugin.json (stage 121), and may have
+    # both, in which case it is one plugin.
+    markers = ("skill.md", "plugin.json")
+    if any(p.lower() in markers for p in scoped):
         return [path]
-    found = sorted({p.rsplit("/", 1)[0] for p in scoped if "/" in p and p.rsplit("/", 1)[1].lower() == "skill.md"},
+    found = sorted({p.rsplit("/", 1)[0] for p in scoped
+                    if "/" in p and p.rsplit("/", 1)[1].lower() in markers},
                    key=lambda d: (d.count("/"), d))
     base = path.rstrip("/") + "/" if path else ""
     return [base + d for d in found][:50]
@@ -339,7 +343,7 @@ def fetch_skill(repo: RepoRef) -> Fetched:
     found = candidates(names, repo.path)
     if not found:
         where = f"/{repo.path}" if repo.path else " at its top level"
-        raise NotFound(f"no SKILL.md in {repo.full_name}{where} at {commit[:7]}")
+        raise NotFound(f"no SKILL.md or plugin.json in {repo.full_name}{where} at {commit[:7]}")
     if found != [repo.path]:
         raise SourceError("that directory holds several skills; choose one: " + ", ".join(found[:20]))
     return Fetched(RepoRef(repo.owner, repo.repo, repo.path, repo.ref), commit, license_,

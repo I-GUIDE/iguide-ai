@@ -117,6 +117,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 118 | [A plugin declares its panel in its manifest](#stage-118) | 2026-11-30 | `Plugin.panel`, validated at boot: a widget the page ships (rs-embed) or elements the page draws (terrain: fields and prompt buttons). The Plugins tab opens any declared panel; the frontend keeps no plugin ids |
 | 119 | [Rules written as data, applied by the host](#stage-119) | 2026-11-30 | Tool rules (ask/deny on matching arguments) and answer rules (must mention), from `AGENT_RULES_FILE` and each user's own list; a rule never allows. A Rules section in the Plugins tab. First live approval from a plugin |
 | 120 | [The loop can hand reading to a subagent](#stage-120) | 2026-11-30 | `spawn_subagent` (off by default): a child loop with its own context, the parent's tools filtered, its guards and log, no recursion, a step cap. Live: works, but the child spent the turn's shared web budget |
+| 121 | [Users' own tools, run only in the sandbox](#stage-121) | 2026-12-01 | Sandboxed tool plugins: `plugin.json`, `tool.py`, `tests.json`; the host runs the tests in the sandbox and grades them; stored, shared and installed like skills; installed tools run in their owner's turns. Live: uploaded, verified, called in a turn |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 
@@ -13912,4 +13913,77 @@ filtered tools, a scripted child run whose call lands in the turn's log, the cap
 definition, and a failure returned as a result.
 
 **Not done.** Users' own definitions (plan: they follow skills), and create mode, the first user.
+
+## Stage 121 — Users' own tools, run only in the sandbox {#stage-121}
+
+**Why.** Phase 2 of [plugin-system-plan.md](plugin-system-plan.md#phase-2-create-mode): the second
+kind of plugin, a sandboxed tool, is what create mode will write. It has to exist, with the host's
+tests and the store's rules, before an agent can author one.
+
+**Change.**
+- **The package** (`agent_runtime/sandboxed_plugins.py`) is a directory: `plugin.json` (name,
+  description, licence, requirements, and the tool's name, description and typed parameters:
+  string, number, integer, boolean, or file, meaning a conversation file id), `tool.py` with
+  `run(args, files) -> dict`, `tests.json` (cases with `args`, packaged `files` and `expect`), and an
+  optional `SKILL.md`. `examples/plugins/polygon-area` is a reference package.
+- **Static checks** (`check`), errors naming the problem:
+  - the name rules skills follow;
+  - a tool name that is an identifier and not one the agent already has;
+  - known parameter types;
+  - an entry file defining `run`;
+  - requirements inside `code_execution._sanitize_deps`, the same rule `execute_code` applies;
+  - one to twenty test cases whose files are in the package.
+- **The host runs the tests** (`run_tests`) in the sandbox through `CodeExecutor.execute`, never in
+  the agent's process.
+  - **The harness.** A generated script writes the package into the run, calls `run` for each
+    case, compares each expected value (equal, `approx` with `tol`, `contains`, dotted paths),
+    removes the package and prints a marked JSON result.
+  - **Grades.** 2 when every case passes and one checks a value; 3 when they only run. A failing
+    case refuses the plugin, with each failure's expected and actual values.
+- **In a turn,** each installed plugin is a tool (`make_tool`) with a schema built from its
+  parameters. A call stages file arguments by id through `execute_code`'s `_build_staging`, with
+  the same owner check, and runs the harness in the conversation's workspace. It returns the result,
+  the files written under `out/`, and map layers for GeoJSON among them, through
+  `map_layers.layers_for_artifacts`. The tool's description names its author and grade.
+- **The store is the skills store,** holding items of kind `skill` or `plugin` (`user_skills`):
+  sharing, pinned installs, takedown and GitHub import (which now finds `plugin.json` too) apply
+  unchanged.
+  - **Plugins add four rules:**
+    - the host's tests run before any version is kept, and the grade is stored;
+    - a grade-3 plugin cannot be listed;
+    - two installed plugins may not share a tool name;
+    - `create(install=False, draft=True)` keeps a draft uninstalled until its owner installs it,
+      which is the approval create mode will use.
+  - **The full view of a plugin** carries `plugin.json`, the code and `tests.json`.
+- **The `user_plugins` plugin** binds those tools. It opens only for a signed-in caller who has one
+  installed and has code execution on, so every other turn's plan is unchanged, and it `yields` a
+  name that is already bound.
+- **The map UI** labels a plugin "tool", shows its grade and a draft badge, and its detail view
+  shows each test case's result, the manifest, the code and the tests. The section is "Skills and
+  tools".
+
+**Measured in the real sandbox** (the `iguide-codeexec` image):
+- **Tests.** `polygon-area`'s tests ran in 7.4 s and reached grade 2. A wrong expectation failed
+  with `{"total_km2": {"expected": {"approx": 1.0, …}, "got": 6.151854}}`.
+- **A correction to my own test.** My first expected total (6.18 ± 0.03) rested on a degree of
+  latitude being 111.32 km. It is 110.574 km at the equator. Redone: 1.2309 + 4.9236 =
+  6.1545 km², times the UTM area scale 0.9992, gives 6.150. The measured 6.1519 had sat at the edge
+  of the loose tolerance. The test now expects 6.150 ± 0.01, and `SKILL.md` shows the arithmetic.
+- **The tool called with a real conversation file:** count 2, total 6.151854, EPSG:32632,
+  `polygon_areas.geojson` returned, and one "polygon areas" layer of 2 shapes.
+
+**Checked in the browser,** in token mode with a local cookie, Lumen deepseek-v4-flash as the
+process default, and the single loop:
+- uploading `polygon-area.zip` stored it after the host's tests in 6 s, shown as "tool · passes its
+  tests";
+- Read it showed the passed case and the code;
+- with the test file attached, "How large is each polygon… Use my polygon area tool" called
+  `polygon_area_km2` and answered small 1.230, big 4.922, total 6.152 km² (EPSG:32632);
+- it added the "polygon areas" layer, and there were no page errors.
+
+`rag_pipeline/tests/test_sandboxed_plugins.py` (20 tests) runs the generated harness with a local
+interpreter in place of the sandbox. It covers each check, grading, failures and crashes, packaged
+test files, `approx` and `contains`, the store's rules, and the gate and tool in a turn.
+
+**Not done.** Create mode, which writes these packages (stage 122), and grade 1.
 

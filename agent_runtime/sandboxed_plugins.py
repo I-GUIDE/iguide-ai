@@ -1,0 +1,383 @@
+"""Tool plugins users write, run in the code sandbox (plugin-system-plan.md, Phase 2, "Three kinds
+of plugin"; architecture stage 121).
+
+A sandboxed tool plugin is a directory, the same layout in the store, a zip or a GitHub repository::
+
+    plugin.json         name, description, the tool's name, description and parameters,
+                        its requirements and licence
+    tool.py             def run(args: dict, files: dict) -> dict
+    tests.json          [{"name", "args", "files", "expect"}], cases the host runs
+    tests/...           files the cases use
+    SKILL.md            optional: how to use it, loaded as a skill when installed
+
+**Its code never runs in the agent's process.** Every call, the host's tests included, runs through
+``CodeExecutor.execute``: no network, a read-only root, the usual time and memory limits. The
+plugin's files are written into the run by the harness this module generates and removed before
+the run ends, so they are not reported as outputs. Inputs that are conversation files are staged
+by file id with the owner check ``execute_code`` uses. Files the tool writes under ``out/`` come
+back as the run's artifacts, and a GeoJSON among them reaches the map through
+``map_layers.layers_for_artifacts``, as a CLI peer's do.
+
+**The host runs the tests; the author's word is not evidence.** ``run_tests`` executes every case
+and compares each ``expect`` entry with the result: equal, ``{"approx": v, "tol": t}``, or
+``{"contains": s}``. The grade (plan, "What a plugin can be created from"):
+
+- **2:** every case passes, and at least one has an expected value;
+- **3:** every case runs without error, but none checks a value.
+
+A failing case refuses the plugin. Grade 1, reproducing a result its source reports, needs that
+source's claim and is not assigned here. A grade-3 plugin can be kept, and cannot be listed.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import re
+from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+MANIFEST = "plugin.json"
+TESTS = "tests.json"
+RESULT_MARK = "@@IGUIDE_PLUGIN_RESULT@@"
+TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{2,47}$")
+PARAM_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+PARAM_TYPES = ("string", "number", "integer", "boolean", "file")
+MAX_PARAMS = 12
+MAX_TESTS = 20
+MAX_RESULT_CHARS = 20000
+
+
+class PluginPackageError(ValueError):
+    pass
+
+
+# --- reading and checking a package ---------------------------------------------------------
+
+def is_package(files: Mapping[str, bytes]) -> bool:
+    return MANIFEST in files
+
+
+def _json_file(files: Mapping[str, bytes], name: str) -> Any:
+    try:
+        return json.loads(files[name].decode("utf-8"))
+    except KeyError:
+        raise PluginPackageError(f"the plugin has no {name}") from None
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise PluginPackageError(f"{name} is not valid JSON: {exc}") from None
+
+
+def _builtin_tool_names() -> set:
+    try:
+        from agent_runtime.plugins import catalog
+
+        return {n for row in catalog.describe()["plugins"] for n in row.get("tools") or []}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def manifest_of(files: Mapping[str, bytes]) -> Dict[str, Any]:
+    data = _json_file(files, MANIFEST)
+    if not isinstance(data, dict):
+        raise PluginPackageError(f"{MANIFEST} must be an object")
+    return data
+
+
+def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
+    """The host's static checks on a package, in the shape ``user_skills.check`` returns:
+    ``{ok, issues, name, description, ...}``. The tests are run separately (``run_tests``)."""
+    from agent_runtime.code_execution import _sanitize_deps
+    from agent_runtime.user_skills import MAX_DESCRIPTION, NAME_RE
+
+    issues: List[Dict[str, str]] = []
+
+    def error(m: str) -> None:
+        issues.append({"level": "error", "message": m})
+
+    def warn(m: str) -> None:
+        issues.append({"level": "warning", "message": m})
+
+    out: Dict[str, Any] = {"ok": False, "issues": issues, "name": "", "description": "", "kind": "plugin"}
+    try:
+        m = manifest_of(files)
+    except PluginPackageError as exc:
+        error(str(exc))
+        return out
+    name = str(m.get("name") or "").strip()
+    description = str(m.get("description") or "").strip()
+    out.update(name=name, description=description, license=str(m.get("license") or "").strip())
+    if not NAME_RE.match(name) or len(name) > 64:
+        error(f"name {name!r} is not valid: lowercase letters, digits and single hyphens")
+    if not description or len(description) > MAX_DESCRIPTION:
+        error(f"description needs 1 to {MAX_DESCRIPTION} characters")
+    tool = m.get("tool")
+    if not isinstance(tool, dict):
+        error(f"{MANIFEST} needs a tool object: name, description, parameters")
+        return out
+    tname = str(tool.get("name") or "")
+    if not TOOL_NAME_RE.match(tname):
+        error(f"tool name {tname!r} must be 3 to 48 lowercase letters, digits and underscores")
+    elif tname in _builtin_tool_names():
+        error(f"tool name {tname!r} is a tool this agent already has; choose another")
+    tdesc = str(tool.get("description") or "").strip()
+    if not tdesc or len(tdesc) > 1024:
+        error("the tool's description needs 1 to 1024 characters; the model reads it to choose")
+    params = tool.get("parameters") or {}
+    if not isinstance(params, dict) or len(params) > MAX_PARAMS:
+        error(f"parameters must be an object of at most {MAX_PARAMS} entries")
+        params = {}
+    for pname, spec in params.items():
+        if not PARAM_RE.match(str(pname)):
+            error(f"parameter {pname!r} must be a lowercase identifier")
+        elif not isinstance(spec, dict) or spec.get("type") not in PARAM_TYPES:
+            error(f"parameter {pname}: type must be one of {', '.join(PARAM_TYPES)}")
+        elif not str(spec.get("description") or "").strip():
+            warn(f"parameter {pname} has no description; the model has only its name to go by")
+    entry = str(m.get("entry") or "tool.py")
+    if not entry.endswith(".py") or entry not in files:
+        error(f"the entry file {entry!r} is not in the plugin")
+    else:
+        src = files[entry].decode("utf-8", "replace")
+        if not re.search(r"^def run\(", src, re.M):
+            error(f"{entry} must define run(args, files)")
+    reqs = m.get("requirements") or []
+    if not isinstance(reqs, list) or not all(isinstance(r, str) for r in reqs):
+        error("requirements must be a list of package names")
+    else:
+        allowed, rejected = _sanitize_deps(reqs)
+        if rejected:
+            error("requirements outside what the sandbox may install: " + ", ".join(rejected))
+        out["requirements"] = allowed
+    try:
+        tests = _json_file(files, TESTS)
+    except PluginPackageError as exc:
+        error(f"{exc}; the host runs the plugin's own tests before keeping it")
+        tests = []
+    if not isinstance(tests, list) or not 0 < len(tests) <= MAX_TESTS:
+        error(f"{TESTS} must list 1 to {MAX_TESTS} cases")
+        tests = []
+    for i, case in enumerate(tests):
+        if not isinstance(case, dict) or not isinstance(case.get("args", {}), dict):
+            error(f"test {i}: a case is an object with args, files and expect")
+            continue
+        for p, path in (case.get("files") or {}).items():
+            if path not in files:
+                error(f"test {i}: file {path!r} for {p} is not in the plugin")
+    if tests and not any(isinstance(c, dict) and c.get("expect") for c in tests):
+        warn("no test checks a value (expect), so the plugin can be kept but not listed")
+    out["tool"] = {"name": tname, "description": tdesc, "parameters": params}
+    out["entry"] = entry
+    out["ok"] = not any(i["level"] == "error" for i in issues)
+    return out
+
+
+# --- the harness that runs in the sandbox ----------------------------------------------------
+
+_HARNESS = r'''
+import base64, importlib.util, json, math, os, shutil, sys, traceback
+_FILES = json.loads(base64.b64decode(%(files)r).decode("utf-8"))
+_ROOT = os.path.abspath("_iguide_plugin")
+for _p, _b in _FILES.items():
+    _t = os.path.join(_ROOT, _p)
+    os.makedirs(os.path.dirname(_t), exist_ok=True)
+    with open(_t, "wb") as _f:
+        _f.write(base64.b64decode(_b))
+os.makedirs("out", exist_ok=True)
+sys.path.insert(0, _ROOT)
+_spec = importlib.util.spec_from_file_location("iguide_user_plugin", os.path.join(_ROOT, %(entry)r))
+_mod = importlib.util.module_from_spec(_spec)
+_CALLS = json.loads(%(calls)r)
+
+def _get(d, path):
+    for part in path.split("."):
+        if isinstance(d, dict) and part in d:
+            d = d[part]
+        elif isinstance(d, list) and part.isdigit() and int(part) < len(d):
+            d = d[int(part)]
+        else:
+            return ("__missing__",)
+    return d
+
+def _check(got, exp):
+    if isinstance(exp, dict) and "approx" in exp:
+        try:
+            return math.isclose(float(got), float(exp["approx"]), rel_tol=0, abs_tol=float(exp.get("tol", 1e-6)))
+        except Exception:
+            return False
+    if isinstance(exp, dict) and "contains" in exp:
+        return str(exp["contains"]).lower() in json.dumps(got).lower()
+    return got == exp
+
+_out = []
+try:
+    _spec.loader.exec_module(_mod)
+except Exception:
+    _out = [{"ok": False, "error": "importing the plugin failed: " + traceback.format_exc()[-1500:]}]
+else:
+    for _c in _CALLS:
+        _row = {"name": _c.get("name")}
+        try:
+            _files = {k: (os.path.join(_ROOT, v) if _c.get("packaged") else v) for k, v in (_c.get("files") or {}).items()}
+            _res = _mod.run(dict(_c.get("args") or {}), _files)
+            json.dumps(_res, default=str)
+            _row["result"] = _res
+            _fails = [k for k, v in (_c.get("expect") or {}).items() if not _check(_get(_res, k), v)]
+            _row["ok"] = not _fails
+            if _fails:
+                _row["failed"] = {k: {"expected": _c["expect"][k], "got": _get(_res, k)} for k in _fails}
+        except Exception:
+            _row["ok"] = False
+            _row["error"] = traceback.format_exc()[-1500:]
+        _out.append(_row)
+shutil.rmtree(_ROOT, ignore_errors=True)
+print(%(mark)r + json.dumps(_out, default=str))
+'''
+
+
+def _harness(files: Mapping[str, bytes], entry: str, calls: List[Dict[str, Any]]) -> str:
+    blob = base64.b64encode(json.dumps(
+        {p: base64.b64encode(c).decode("ascii") for p, c in files.items()}).encode("utf-8")).decode("ascii")
+    return _HARNESS % {"files": blob, "entry": entry, "calls": json.dumps(calls, default=str),
+                       "mark": RESULT_MARK}
+
+
+def _parse(stdout: str) -> Optional[List[Dict[str, Any]]]:
+    idx = (stdout or "").rfind(RESULT_MARK)
+    if idx < 0:
+        return None
+    try:
+        rows = json.loads(stdout[idx + len(RESULT_MARK):].strip().splitlines()[0])
+    except (ValueError, IndexError):
+        return None
+    return rows if isinstance(rows, list) else None
+
+
+def _executor():
+    from agent_runtime.code_execution import get_code_executor
+
+    return get_code_executor()
+
+
+def run_tests(files: Mapping[str, bytes], *, timeout: int = 180) -> Dict[str, Any]:
+    """Run the package's own cases in the sandbox. ``{ok, grade, results, error?}``."""
+    checked = check(files)
+    if not checked["ok"]:
+        return {"ok": False, "grade": None, "results": [], "error": "the package did not pass its checks",
+                "issues": checked["issues"]}
+    tests = _json_file(files, TESTS)
+    calls = [{"name": c.get("name") or f"case {i + 1}", "args": c.get("args") or {},
+              "files": c.get("files") or {}, "expect": c.get("expect") or {}, "packaged": True}
+             for i, c in enumerate(tests)]
+    result = _executor().execute(_harness(files, checked["entry"], calls), timeout=timeout,
+                                 dependencies=checked.get("requirements") or None,
+                                 label=f"test_{checked['name']}")
+    rows = _parse(result.stdout)
+    if rows is None:
+        return {"ok": False, "grade": None, "results": [],
+                "error": (result.error or "the test run printed no result") + "\n" + (result.stderr or "")[-2000:]}
+    for row in rows:
+        if "result" in row:
+            row["result"] = json.loads(json.dumps(row["result"], default=str)[:4000]) \
+                if len(json.dumps(row["result"], default=str)) <= 4000 else "(large result, not kept)"
+    ok = bool(rows) and all(r.get("ok") for r in rows)
+    checks_values = any(c["expect"] for c in calls)
+    return {"ok": ok, "grade": (2 if checks_values else 3) if ok else None, "results": rows}
+
+
+# --- the tool, in a turn --------------------------------------------------------------------
+
+_PY = {"string": str, "number": float, "integer": int, "boolean": bool, "file": str}
+
+
+def _layers(artifacts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Map layers for the GeoJSON the plugin wrote, through the boundary a CLI peer's files cross
+    (``map_layers.layers_for_artifacts``). Artifacts carry file ids, so each file is found where
+    the store keeps it, and the layer is labelled with the name the plugin gave it."""
+    from pathlib import Path
+
+    from agent_runtime.file_store import resolve_file_id
+    from agent_runtime.map_layers import layers_for_artifacts
+
+    out: List[Dict[str, Any]] = []
+    for art in artifacts:
+        try:
+            path = resolve_file_id(str(art.get("file_id")))
+            for layer in layers_for_artifacts(path.parent, [{**art, "filename": path.name}]):
+                layer["label"] = Path(str(art.get("filename") or path.name)).stem.replace("_", " ")
+                out.append(layer)
+        except Exception:  # noqa: BLE001 - a layer is a bonus, never the result
+            logger.debug("plugin output %s: no map layer", art.get("filename"), exc_info=True)
+    return out
+
+
+def make_tool(record: Mapping[str, Any], files: Mapping[str, bytes], session: Optional[str]) -> Any:
+    """A LangChain tool that runs the installed plugin in the sandbox."""
+    from pydantic import Field, create_model
+    from langchain_core.tools import StructuredTool
+
+    m = manifest_of(files)
+    tool = m["tool"]
+    entry = str(m.get("entry") or "tool.py")
+    params = tool.get("parameters") or {}
+    fields: Dict[str, Any] = {}
+    for pname, spec in params.items():
+        typ = _PY[spec["type"]]
+        desc = str(spec.get("description") or "")
+        if spec["type"] == "file":
+            desc = (desc + " (a file_id of this conversation)").strip()
+        if "default" in spec:
+            fields[pname] = (Optional[typ], Field(default=spec["default"], description=desc))
+        else:
+            fields[pname] = (typ, Field(..., description=desc))
+    schema = create_model(f"Args_{tool['name']}", **fields)
+    file_params = [p for p, s in params.items() if s["type"] == "file"]
+    requirements = [r for r in (m.get("requirements") or []) if isinstance(r, str)]
+    verification = record.get("verification") or {}
+
+    def call(**kwargs: Any) -> str:
+        from agent_runtime.langchain_exec_tools import _build_staging
+        from agent_runtime.map_layers import layers_for_artifacts
+
+        args = {k: v for k, v in kwargs.items() if k not in file_params}
+        refs = [str(kwargs[p]) for p in file_params if kwargs.get(p)]
+        staging, staged_info, errors, _skipped = _build_staging(refs) if refs else ([], [], [], [])
+        if errors:
+            return json.dumps({"ok": False, "error": "a file could not be staged", "files": errors})
+        by_ref = {i.get("ref"): (i.get("available_as") or [None])[0] for i in staged_info}
+        call_files = {p: by_ref.get(str(kwargs[p])) for p in file_params if kwargs.get(p)}
+        result = _executor().execute(
+            _harness(files, entry, [{"name": tool["name"], "args": args, "files": call_files}]),
+            dependencies=requirements or None, input_files=staging, session=session,
+            label=tool["name"])
+        rows = _parse(result.stdout)
+        if not rows:
+            return json.dumps({"ok": False, "error": result.error or "the plugin printed no result",
+                               "stderr": (result.stderr or "")[-2000:]})
+        row = rows[0]
+        artifacts = [a for a in (result.artifacts or []) if isinstance(a, dict) and a.get("kind") != "source"]
+        out: Dict[str, Any] = {"ok": bool(row.get("ok", "error" not in row)),
+                               "plugin": f"{record.get('author') or ''}/{record.get('name')}",
+                               "verified": verification.get("grade")}
+        if "error" in row:
+            out["error"] = row["error"]
+        else:
+            text = json.dumps(row.get("result"), default=str)
+            out["result"] = row.get("result") if len(text) <= MAX_RESULT_CHARS else text[:MAX_RESULT_CHARS] + "…"
+        if artifacts:
+            out["artifacts"] = artifacts
+            layers = _layers(artifacts)
+            if layers:
+                out["map_layers"] = layers
+        return json.dumps(out, ensure_ascii=True, default=str)
+
+    grade = verification.get("grade")
+    note = f" [User plugin {record.get('author')}/{record.get('name')}"
+    note += f", verified grade {grade}]" if grade else ", not verified]"
+    return StructuredTool.from_function(func=call, name=tool["name"],
+                                        description=str(tool["description"]) + note,
+                                        args_schema=schema)
+
+
+__all__ = ["MANIFEST", "PluginPackageError", "TESTS", "check", "is_package", "make_tool",
+           "manifest_of", "run_tests"]

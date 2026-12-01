@@ -1,0 +1,7 @@
+[
+  {"name": "two squares at the equator",
+   "args": {"id_field": "name"},
+   "files": {"polygons": "tests/two_squares.geojson"},
+   "expect": {"count": 2, "largest.id": "big", "largest.area_km2": {"approx": 4.92, "tol": 0.01},
+              "total_km2": {"approx": 6.150, "tol": 0.01}}}
+]
