@@ -124,6 +124,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
+| G2.1 | [Each user's compute environment, applied to their runs](#stage-g2-1) | 2026-12-01 | Behind `AGENT_CODE_EXEC_EGRESS_PROFILES` (off by default). Each run carries its user's level and added hosts (stage 124's record) in a profile the proxy reads and the run cannot reach; Squid asks a helper for each run's allowlist, on the CONNECT host and again on the TLS SNI. A user at `off` gets no network, the deployment's blocklist wins, and every address must still be public |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -14288,4 +14289,56 @@ the agent's `X-Iguide-User` header.
   network is cut is a G3d decision.
 - The local-mode "one process" arrangement is not built: a laptop runs without the gateway, as
   before, or runs `python -m gateway.front` beside the agent.
+
+
+## Stage G2.1 — Each user's compute environment, applied to their runs {#stage-g2-1}
+
+The egress side of the plan's "Per-user compute environment", step 2. Stage 124 (Phase 2) built
+the record: a level at or below the deployment's, up to 20 added hosts, the panel, and the
+approval for a new host. It asked this track to apply it (`compute_env.effective()`, and
+`policy.PER_USER`, which its panel reads). Off by default: with `AGENT_CODE_EXEC_EGRESS_PROFILES`
+unset, every run gets the deployment's list as in G2, and the Squid configuration is unchanged.
+
+**Change.**
+- **A profile per run.** Whoever starts the run writes `<profiles>/<run>.json`: the user's level
+  and hosts from `compute_env.effective()`. That is the agent in direct mode, or the code execution
+  service in service mode, where the agent sends the profile in the run request and the service
+  validates it. The proxy mounts the directory read-only, and the run container never sees it, so a
+  run cannot change its own profile. Its login already names the run (G2), which is the key.
+- **Squid asks a helper for each run's allowlist** (`allow_helper.py`), on the CONNECT host and
+  again on the client's SNI. Measured first: Squid 5.7 accepts a helper ACL in `ssl_bump`. An SNI the
+  helper refused was terminated and an allowed one spliced, so the SNI check G2 had with a static
+  list survives per user. The allowlist is the run's level (capped at the deployment's) plus its
+  user's hosts, minus `AGENT_CODE_EXEC_EGRESS_BLOCK`. The private-address rule is unchanged and
+  applies to every request.
+- **A user at `off`** gets `--network none` for the run phase, while the install phase still reaches
+  the package registries, as `compute_env` promises the user. The model is not told the sandbox has
+  network on that user's turns.
+- **A missing profile never widens.** If the profile cannot be written, the run stays offline
+  rather than falling back to the deployment's (possibly wider) list.
+- **Refusals name the user's own setting:** "not on this user's allowlist (level 'packages', at
+  most 'geodata' here). The user can add it to their compute environment (Plugins tab), or the agent
+  can ask for it with request_network_host". Blocked hosts say no user setting allows them.
+- `policy.PER_USER` is true when profiles are configured and egress is on; `compute_env.enforced()`
+  reads it, so the panel stops saying "not applied".
+
+**Trust, until G3 passes the principal to the service:** in service mode the profile is the agent's
+word. It cannot exceed the deployment: the level is capped at the service's own ceiling, the
+blocklist wins, at most 20 names are accepted (never addresses), and every address must be public.
+
+**Measured** (2026-12-01, Squid in Docker, `geodata` deployment, `overpass-api.de` blocklisted,
+one signed-in user, the real executor):
+- **User at `packages` with `tigerweb.geo.census.gov` added:**
+  - pypi.org and TIGERweb answered 200;
+  - api.census.gov was refused, with the message naming the user's setting;
+  - Overpass was refused as blocked.
+- **User at `geodata`:** api.census.gov answered 200, and Overpass was still blocked.
+- **User at `off`:** every request failed to connect, because the run had no network.
+- A profile with an IP address in its hosts was accepted until a test caught it (the host-name
+  pattern admits digits). Squid's own address checks would still have refused the address; the
+  profile now refuses addresses itself.
+
+**Not done.** Steps 3 to 5 of the plan (the per-user setup script and package cache, keys added by
+the proxy, gVisor). The direct-mode agent needs the profiles directory shared with the proxy;
+compose wires it for the service only.
 

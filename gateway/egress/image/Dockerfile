@@ -6,7 +6,7 @@ FROM debian:bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends squid-openssl python3 openssl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
-COPY gateway/egress/policy.py gateway/egress/image/auth_helper.py gateway/egress/image/caps_helper.py gateway/egress/image/entrypoint.py /opt/egress/
+COPY gateway/egress/policy.py gateway/egress/image/auth_helper.py gateway/egress/image/caps_helper.py gateway/egress/image/allow_helper.py gateway/egress/image/entrypoint.py /opt/egress/
 COPY agent_runtime/public_data_tools.py /opt/egress/public_data_tools.py
 EXPOSE 3128
 ENTRYPOINT ["python3", "/opt/egress/entrypoint.py"]

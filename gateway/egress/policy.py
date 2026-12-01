@@ -27,9 +27,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import json
 import os
 import re
-from typing import Callable, Iterable, List, Optional, Sequence, Tuple
+import time
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 LEVEL_ENV = "AGENT_CODE_EXEC_EGRESS"
 HOSTS_ENV = "AGENT_CODE_EXEC_EGRESS_HOSTS"
@@ -37,6 +39,10 @@ ALLOW_ALL_ENV = "AGENT_CODE_EXEC_EGRESS_ALLOW_ALL"
 SECRET_ENV = "AGENT_CODE_EXEC_EGRESS_SECRET"
 PROXY_ENV = "AGENT_CODE_EXEC_EGRESS_PROXY"        # host:port of the proxy, as runs reach it
 NETWORK_ENV = "AGENT_CODE_EXEC_EGRESS_NETWORK"    # the internal docker network runs join
+
+PROFILES_ENV = "AGENT_CODE_EXEC_EGRESS_PROFILES"   # per-run profiles: on when set (step 2)
+BLOCK_ENV = "AGENT_CODE_EXEC_EGRESS_BLOCK"         # the deployment's blocklist (compute_env too)
+CONTAINER_PROFILES = "/var/lib/iguide-egress/profiles"
 
 LEVELS = ("off", "packages", "geodata", "all")
 DEFAULT_PROXY = "egress-proxy:3128"
@@ -87,6 +93,112 @@ def level(warn: Optional[Callable[[str], None]] = None) -> str:
                  "runs get the geodata level")
         return "geodata"
     return raw
+
+
+# --- each user's environment, per run (plan "Per-user compute environment", step 2) ---------------
+#
+# With AGENT_CODE_EXEC_EGRESS_PROFILES set (a directory the executor writes and the proxy reads), each
+# run carries its user's level and added hosts (agent_runtime/compute_env.effective). Whoever starts
+# the run writes <run>.json there; the run container never sees the directory, so it cannot change
+# its own profile. The proxy's helper then allows, per request, the hosts of THAT run's level plus
+# its user's hosts, capped at the deployment's level, minus the deployment's blocklist. With the
+# variable unset, every run gets the deployment's list, as in G2.
+
+_HOST_NAME = re.compile(r"^\.?(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$")
+MAX_USER_HOSTS = 20
+
+
+def profiles_dir() -> Optional[str]:
+    raw = (os.getenv(PROFILES_ENV) or "").strip()
+    return raw or None
+
+
+def per_user_enabled() -> bool:
+    """Whether runs carry their user's profile: profiles configured, and egress on at all."""
+    return bool(profiles_dir()) and level() != "off"
+
+
+def __getattr__(name: str) -> Any:
+    # ``policy.PER_USER`` is what agent_runtime/compute_env.enforced() reads (Phase 2's interface).
+    if name == "PER_USER":
+        return per_user_enabled()
+    raise AttributeError(name)
+
+
+def clean_profile(raw: Any) -> Optional[Dict[str, Any]]:
+    """A profile ``{level, hosts}`` as it may be stored, or None if it is not one."""
+    if not isinstance(raw, dict) or raw.get("level") not in LEVELS:
+        return None
+    hosts = raw.get("hosts") or []
+    if not isinstance(hosts, list) or len(hosts) > MAX_USER_HOSTS:
+        return None
+    out = []
+    for h in hosts:
+        h = str(h or "").strip().lower()
+        if not _HOST_NAME.match(h):
+            return None
+        try:
+            ipaddress.ip_address(h.lstrip("."))
+            return None                     # an address, not a name: never in a profile
+        except ValueError:
+            pass
+        out.append(h)
+    return {"level": raw["level"], "hosts": out}
+
+
+def write_profile(directory: str, run_id: str, profile: Dict[str, Any]) -> bool:
+    clean = clean_profile(profile)
+    if clean is None:
+        return False
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, run_key(run_id) + ".json")
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({**clean, "at": time.time()}, fh)
+    os.replace(tmp, path)
+    return True
+
+
+def read_profile(directory: Optional[str], key: str) -> Optional[Dict[str, Any]]:
+    if not directory or not re.fullmatch(r"[A-Za-z0-9]{1,32}", key or ""):
+        return None
+    try:
+        with open(os.path.join(directory, key + ".json"), encoding="utf-8") as fh:
+            return clean_profile(json.load(fh))
+    except (OSError, ValueError):
+        return None
+
+
+def blocked_hosts() -> List[str]:
+    return [h.strip().lower() for h in (os.getenv(BLOCK_ENV) or "").split(",") if h.strip()]
+
+
+def run_allowlist(ceiling: str, bridge_hosts: Sequence[str], extra: Sequence[str],
+                  profile: Optional[Dict[str, Any]]) -> Tuple[str, List[str]]:
+    """``(level, hosts)`` in force for one run: its profile's level capped at ``ceiling``, and the
+    level's hosts plus the profile's own. No profile: the deployment's level and list."""
+    lvl, own = ceiling, []
+    if profile:
+        lvl = profile["level"] if LEVELS.index(profile["level"]) <= LEVELS.index(ceiling) \
+            else ceiling
+        own = list(profile.get("hosts") or [])
+    if lvl in ("off", "all"):
+        return lvl, []
+    return lvl, hosts_for(lvl, bridge_hosts, [*extra, *own])
+
+
+def host_permitted(host: str, lvl: str, hosts: Sequence[str]) -> Optional[str]:
+    """None when this run may reach ``host`` by name, else the reason (the helper logs it)."""
+    host = (host or "").lower().rstrip(".")
+    if not host or host == "-":
+        return "no_name"
+    if host_allowed(host, blocked_hosts()):
+        return "blocked"
+    if lvl == "off":
+        return "user_off"
+    if lvl == "all":
+        return None
+    return None if host_allowed(host, hosts) else "not_allowed"
 
 
 def extra_hosts() -> List[str]:
@@ -166,12 +278,23 @@ def run_proxy_env(run_id: str, turn_id: Optional[str], secret: str,
 
 def explain(host: str, lvl: str, hosts: Sequence[str],
             public: Callable[[str], bool], resolve: Callable[[str], List[str]],
-            cap: Optional[str] = None, reason: Optional[str] = None) -> str:
+            cap: Optional[str] = None, reason: Optional[str] = None,
+            per_user: bool = False, ceiling: Optional[str] = None) -> str:
     """The sentence a run is given for a refused host: the host and the setting that would allow
-    it, or that nothing would ("errors name the alternatives")."""
+    it, or that nothing would ("errors name the alternatives"). ``per_user``: the setting is the
+    user's own (their compute environment), within the deployment's ``ceiling``."""
     host = (host or "").lower()
     if cap:
         return f"[egress] {host}: refused, {cap}"
+    if reason in ("blocked", "sni_blocked"):
+        return (f"[egress] {host}: refused, the deployment blocks it ({BLOCK_ENV}). No setting a "
+                "user can change allows it.")
+    if reason == "user_off":
+        return (f"[egress] {host}: refused, the user's compute environment is set to 'off'. "
+                "The user can choose a level with network in the Plugins tab.")
+    if reason in ("no_name", "sni_no_name"):
+        return (f"[egress] {host or '?'}: refused, the request named no host. Use the service's "
+                "host name over HTTPS.")
     if reason == "nonpublic":
         return (f"[egress] {host}: refused, it resolves to a non-public address. No setting "
                 "allows that: the egress proxy never connects to loopback, private, link-local "
@@ -186,7 +309,14 @@ def explain(host: str, lvl: str, hosts: Sequence[str],
     if literal:
         return (f"[egress] {host}: refused, an IP address is not allowed through the egress "
                 "proxy; use the service's host name")
-    if lvl != "all" and not host_allowed(host, hosts):
+    if (lvl != "all" and not host_allowed(host, hosts)) or reason in ("not_allowed",
+                                                                      "sni_not_allowed"):
+        if per_user:
+            top = ceiling or lvl
+            return (f"[egress] {host}: refused, not on this user's allowlist (level '{lvl}', "
+                    f"at most '{top}' here). The user can add {host} to their compute "
+                    "environment (Plugins tab), or the agent can ask for it with "
+                    "request_network_host, which the user approves.")
         widen = ("AGENT_CODE_EXEC_EGRESS=geodata allows the public geodata hosts"
                  if lvl == "packages" else
                  f"{ALLOW_ALL_ENV}=1 with {LEVEL_ENV}=all allows every public host")
@@ -221,13 +351,25 @@ NONPUBLIC_NETWORKS: Tuple[str, ...] = (
 
 
 def squid_conf(*, lvl: str, hosts_file: str, nonpublic_file: str, cert: str, log: str,
-               helpers: str, max_body_mb: int, port: int = 3128) -> str:
+               helpers: str, max_body_mb: int, port: int = 3128, per_user: bool = False) -> str:
     """Squid's configuration for ``lvl``. TLS is spliced, never decrypted: the host is read from
-    the CONNECT line and checked again against the SNI of the client's hello."""
-    allow_hosts = (
-        "acl allowed_hosts dstdomain -n \"%s\"\nacl allowed_sni ssl::server_name \"%s\"\n"
-        % (hosts_file, hosts_file)) if lvl != "all" else (
-        "acl allowed_hosts dstdomain -n .\nacl allowed_sni ssl::server_name .\n")
+    the CONNECT line and checked again against the SNI of the client's hello.
+
+    ``per_user``: both checks are asked of ``allow_helper.py`` instead of a static list, because
+    each run's list is its own (its profile). Squid accepts a helper ACL in ``ssl_bump`` (measured
+    on 5.7: an SNI the helper refused was terminated, an allowed one spliced)."""
+    if per_user:
+        allow_hosts = (
+            f"external_acl_type run_host ttl=0 negative_ttl=0 children-max=1 %un %DST "
+            f"/usr/bin/python3 {helpers}/allow_helper.py host\n"
+            f"external_acl_type run_sni ttl=0 negative_ttl=0 children-max=1 %un %ssl::>sni "
+            f"/usr/bin/python3 {helpers}/allow_helper.py sni\n"
+            "acl allowed_hosts external run_host\nacl allowed_sni external run_sni\n")
+    elif lvl != "all":
+        allow_hosts = ("acl allowed_hosts dstdomain -n \"%s\"\nacl allowed_sni ssl::server_name \"%s\"\n"
+                       % (hosts_file, hosts_file))
+    else:
+        allow_hosts = "acl allowed_hosts dstdomain -n .\nacl allowed_sni ssl::server_name .\n"
     return f"""# Written by gateway/egress (policy.squid_conf). Do not edit by hand.
 http_port {port} ssl-bump tls-cert={cert} generate-host-certificates=off
 visible_hostname egress-proxy

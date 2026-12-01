@@ -1085,6 +1085,10 @@ agent needs no Docker socket (`docker-compose.gateway.yml`).
   to the run's stderr from the log.
 - **The service accepts paths, never an argv.** Anything new it has to mount must be validated
   under the work root in `gateway/code_exec/server.py`, not passed through.
+- **Per user** (`AGENT_CODE_EXEC_EGRESS_PROFILES`, Stage G2.1): each run carries its user's level and
+  hosts from `compute_env.effective()` in a profile file the proxy reads and the run cannot reach.
+  Squid then asks `allow_helper.py` per request, for the CONNECT host and the SNI. A profile that
+  cannot be written means no network, never the deployment's wider list.
 - **Both sides must agree** on `AGENT_CODE_EXEC_EGRESS*` and on the work root's path: the proxy, the
   service and the agent read the same variables, and Docker mounts the work root by host path.
 

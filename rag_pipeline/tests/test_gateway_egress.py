@@ -390,3 +390,140 @@ def test_service_refuses_paths_and_callers_it_should(service, tmp_path):
     assert r.status_code == 400
     assert _call(service, "POST", "/v1/runs/agentexec_nope/signal", {"signal": "USR1"}).status_code == 400
     assert _call(service, "GET", "/health", token=None).status_code == 200
+
+
+# --- each user's environment, per run (plan step 2, Stage G2.1) ------------------------------------
+
+USER = "http://cilogon.org/serverE/users/5"
+
+
+@pytest.fixture
+def per_user(clean_env, tmp_path):
+    for name in (policy.PROFILES_ENV, policy.BLOCK_ENV):
+        clean_env.delenv(name, raising=False)
+    clean_env.setenv(policy.LEVEL_ENV, "geodata")
+    clean_env.setenv(policy.SECRET_ENV, SECRET)
+    clean_env.setenv(policy.PROFILES_ENV, str(tmp_path / "profiles"))
+    clean_env.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path / "store"))
+    return tmp_path / "profiles"
+
+
+def _as_user(fn):
+    from agent_runtime import identity
+
+    tok = identity.set_user(identity.User(id=USER, role=4))
+    try:
+        return fn()
+    finally:
+        identity.reset_user(tok)
+
+
+def test_per_user_off_without_the_profiles_setting(clean_env, tmp_path):
+    clean_env.setenv(policy.LEVEL_ENV, "geodata")
+    clean_env.delenv(policy.PROFILES_ENV, raising=False)
+    assert policy.PER_USER is False
+    from agent_runtime import compute_env
+
+    assert compute_env.enforced() is False
+    assert "allow_helper" not in _conf()
+
+
+def test_per_user_is_what_compute_env_reads(per_user):
+    from agent_runtime import compute_env
+
+    assert policy.PER_USER is True and compute_env.enforced() is True
+    conf = policy.squid_conf(lvl="geodata", hosts_file="/h", nonpublic_file="/n", cert="/c",
+                             log="/l", helpers="/opt/egress", max_body_mb=500, per_user=True)
+    assert "acl allowed_hosts external run_host" in conf and "acl allowed_sni external run_sni" in conf
+    assert "%un %ssl::>sni" in conf and "ssl_bump splice allowed_sni" in conf
+    assert 'dstdomain -n "/h"' not in conf
+
+
+def test_each_run_carries_its_users_profile(per_user, tmp_path):
+    from agent_runtime import compute_env
+
+    _as_user(lambda: compute_env.save(USER, level="packages", hosts=["data.example.org"]))
+    ex = ce.DockerCodeExecutor(image="img")
+    argv = _as_user(lambda: ex.build_argv(tmp_path, "agentexec_aaaaaaaaaaaa", turn="t1"))
+    assert argv[argv.index("--network") + 1] == policy.DEFAULT_NETWORK
+    assert policy.read_profile(str(per_user), "agentexecaaaaaaaaaaaa") == {
+        "level": "packages", "hosts": ["data.example.org"]}
+
+
+def test_a_user_at_off_has_no_network_but_still_installs(per_user, tmp_path):
+    from agent_runtime import compute_env
+
+    _as_user(lambda: compute_env.save(USER, level="off"))
+    ex = ce.DockerCodeExecutor(image="img")
+    run = _as_user(lambda: ex.build_argv(tmp_path, "agentexec_bbbbbbbbbbbb"))
+    assert run[run.index("--network") + 1] == "none"
+    inst = _as_user(lambda: ex.build_install_argv(tmp_path, ["x"], "agentexec_pip_cccccccccccc"))
+    assert inst[inst.index("--network") + 1] == policy.DEFAULT_NETWORK
+    assert policy.read_profile(str(per_user), "agentexecpipcccccccccccc")["level"] == "packages"
+    assert "HAS outbound network" not in _as_user(ce.sandbox_capability_note)
+
+
+def test_the_service_takes_the_profile_from_the_request(per_user, tmp_path):
+    ex = ce.DockerCodeExecutor(image="img")
+    ex.build_argv(tmp_path, "agentexec_dddddddddddd",
+                  egress_profile={"level": "packages", "hosts": ["a.example.org"]})
+    assert policy.read_profile(str(per_user), "agentexecdddddddddddd")["hosts"] == ["a.example.org"]
+
+
+def test_run_allowlist_caps_and_adds():
+    bridge = ["tigerweb.geo.census.gov"]
+    assert policy.run_allowlist("packages", bridge, [], {"level": "all", "hosts": []}) == (
+        "packages", list(policy.PACKAGE_HOSTS))                       # capped at the ceiling
+    lvl, hosts = policy.run_allowlist("geodata", bridge, [], {"level": "packages",
+                                                              "hosts": ["my.example.org"]})
+    assert lvl == "packages" and "my.example.org" in hosts and "tigerweb.geo.census.gov" not in hosts
+    assert policy.run_allowlist("geodata", bridge, [], None)[1][-1] == "tigerweb.geo.census.gov"
+    assert policy.run_allowlist("geodata", bridge, [], {"level": "off", "hosts": ["x.org"]}) == (
+        "off", [])
+
+
+def test_host_permitted_reasons(clean_env):
+    clean_env.setenv(policy.BLOCK_ENV, ".blocked.example")
+    assert policy.host_permitted("a.org", "packages", ["a.org"]) is None
+    assert policy.host_permitted("b.org", "packages", ["a.org"]) == "not_allowed"
+    assert policy.host_permitted("x.blocked.example", "all", []) == "blocked"
+    assert policy.host_permitted("a.org", "off", ["a.org"]) == "user_off"
+    assert policy.host_permitted("-", "all", []) == "no_name"
+
+
+def test_profiles_are_validated():
+    assert policy.clean_profile({"level": "geodata", "hosts": ["A.Example.org"]}) == {
+        "level": "geodata", "hosts": ["a.example.org"]}
+    for bad in ({"level": "max"}, {"level": "all", "hosts": ["10.0.0.1"]},
+                {"level": "all", "hosts": ["x"] * 21}, {"level": "all", "hosts": "a.org"},
+                {"level": "all", "hosts": ["http://a.org"]}, "nope"):
+        assert policy.clean_profile(bad) is None, bad
+    assert policy.read_profile("/nonexistent", "../etc") is None
+
+
+def test_note_uses_the_runs_own_profile(per_user, tmp_path):
+    policy.write_profile(str(per_user), "agentexec_eeeeeeeeeeee",
+                         {"level": "packages", "hosts": []})
+    log = tmp_path / "a.log"
+    log.write_text("1.0 ragentexeceeeeeeeeeeee.tt1 172.18.0.3 TCP_DENIED/200 0 CONNECT "
+                   "api.census.gov:443 api.census.gov - not_allowed\n"
+                   "1.1 ragentexeceeeeeeeeeeee.tt1 172.18.0.3 TCP_DENIED/200 0 CONNECT "
+                   "x.blocked.example:443 x.blocked.example - blocked\n")
+    import os as _os
+    _os.environ[egress_log.LOG_ENV] = str(log)
+    try:
+        note = ce.egress_note("agentexec_eeeeeeeeeeee")
+    finally:
+        _os.environ.pop(egress_log.LOG_ENV, None)
+    assert "not on this user's allowlist (level 'packages', at most 'geodata' here)" in note
+    assert "request_network_host" in note
+    assert "the deployment blocks it" in note
+
+
+def test_service_refuses_a_malformed_profile(service):
+    root = service["root"]
+    work = root / "agentexec_prof"
+    work.mkdir()
+    r = _call(service, "POST", "/v1/runs", {"work": str(work),
+                                            "egress_profile": {"level": "everything"}})
+    assert r.status_code == 400 and "egress_profile" in r.json()["error"]

@@ -112,6 +112,23 @@ def _turn(spec: Dict[str, Any]) -> Optional[str]:
     return turn if isinstance(turn, str) and re.fullmatch(r"[A-Za-z0-9-]{1,64}", turn) else None
 
 
+def _profile(spec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The run's user profile (per-user egress), as the agent read it from its turn's user.
+
+    Until G3 hands the service the principal itself, this is the agent's word. It cannot widen
+    past the deployment: the level is capped at the service's own ceiling, the blocklist still
+    wins, and every address must still be public."""
+    raw = spec.get("egress_profile")
+    if raw is None:
+        return None
+    from gateway.egress import policy
+
+    clean = policy.clean_profile(raw)
+    if clean is None:
+        raise Refused("egress_profile must be {level, hosts} with at most 20 host names")
+    return clean
+
+
 def _token_ok(request: Request) -> bool:
     want = (os.getenv(TOKEN_ENV) or "").strip()
     if not want:
@@ -156,7 +173,7 @@ def install(request: Request, spec: Dict[str, Any]) -> JSONResponse:
         raise Refused("constraints is a file name under the run's pip directory")
     name = f"agentexec_pip_{uuid.uuid4().hex[:12]}"
     argv = executor().build_install_argv(work, kept, name, _deps_cache(spec), constraints,
-                                         turn=_turn(spec))
+                                         turn=_turn(spec), egress_profile=_profile(spec))
     try:
         proc = fork_safe.run(argv, capture_output=True, text=True,
                              timeout=ce.DEFAULT_INSTALL_TIMEOUT + 5)
@@ -182,7 +199,7 @@ def start_run(request: Request, spec: Dict[str, Any]) -> JSONResponse:
     argv = executor().build_argv(work, name, _deps_cache(spec), entrypoint,
                                  **({"bridge_dir": bridge} if bridge else {}),
                                  **({"runtime": True} if spec.get("runtime") else {}),
-                                 turn=_turn(spec))
+                                 turn=_turn(spec), egress_profile=_profile(spec))
     out = tempfile.NamedTemporaryFile(prefix=f"{name}_out_", delete=False)
     err = tempfile.NamedTemporaryFile(prefix=f"{name}_err_", delete=False)
     proc = fork_safe.popen(argv, stdout=out, stderr=err)

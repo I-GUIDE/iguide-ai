@@ -277,11 +277,16 @@ services:
       - AGENT_CODE_EXEC_EGRESS=${AGENT_CODE_EXEC_EGRESS:-off}
       - AGENT_CODE_EXEC_EGRESS_HOSTS=${AGENT_CODE_EXEC_EGRESS_HOSTS:-}
       - AGENT_CODE_EXEC_EGRESS_ALLOW_ALL=${AGENT_CODE_EXEC_EGRESS_ALLOW_ALL:-0}
+      # Per-user (plan step 2): set to /var/lib/iguide-egress/profiles in .env to apply each user's
+      # compute environment to their runs. Unset, every run gets the deployment's list.
+      - AGENT_CODE_EXEC_EGRESS_PROFILES=${AGENT_CODE_EXEC_EGRESS_PROFILES:-}
+      - AGENT_CODE_EXEC_EGRESS_BLOCK=${AGENT_CODE_EXEC_EGRESS_BLOCK:-}
     env_file:
       - path: gateway.env
         required: false
     volumes:
       - egress_log:/var/log/iguide-egress
+      - egress_profiles:/var/lib/iguide-egress/profiles:ro
     restart: unless-stopped
     networks:
       iguide-codeexec:
@@ -309,6 +314,8 @@ services:
       - AGENT_CODE_EXEC_EGRESS_HOSTS=${AGENT_CODE_EXEC_EGRESS_HOSTS:-}
       - AGENT_CODE_EXEC_EGRESS_ALLOW_ALL=${AGENT_CODE_EXEC_EGRESS_ALLOW_ALL:-0}
       - AGENT_CODE_EXEC_EGRESS_LOG=/var/log/iguide-egress/access.log
+      - AGENT_CODE_EXEC_EGRESS_PROFILES=${AGENT_CODE_EXEC_EGRESS_PROFILES:-}
+      - AGENT_CODE_EXEC_EGRESS_BLOCK=${AGENT_CODE_EXEC_EGRESS_BLOCK:-}
       - AGENT_FILE_STORAGE_ROOT=/app/agent_chat_files
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     env_file:
@@ -318,6 +325,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - /tmp/iguide_codeexec:/tmp/iguide_codeexec
       - egress_log:/var/log/iguide-egress:ro
+      - egress_profiles:/var/lib/iguide-egress/profiles
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5057/health', timeout=5)"]
@@ -410,5 +418,6 @@ networks:
 
 volumes:
   egress_log:
+  egress_profiles:
   agent_chat_files:
   agent_db_data:
