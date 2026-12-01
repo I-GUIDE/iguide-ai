@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useShell } from '../../shell/ShellContext';
 import { createStore, useStore } from '../../shell/store';
 import type { ViewPage } from '../../skills';
@@ -12,6 +12,8 @@ export const viewStore = createStore<{ page: ViewPage | null }>({ page: null });
 // conversation, and nobody saves an edited table twenty times by hand in one sitting... if they
 // do, closing and reopening the view starts the count again.
 const MAX_SAVES = 20;
+// The errors a pane lists; it counts them all.
+const MAX_SHOWN = 3;
 
 /** The pane beside the chat, showing a plugin's view in its frame, and the only thing that
  *  answers the frame's messages. The rules for a message are `bridge.decide`; this acts on what
@@ -22,10 +24,13 @@ export function ViewPane() {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const shellRef = useRef(shell); shellRef.current = shell;
   const saves = useRef(0);
+  // What the view reported going wrong while it ran (stage 154): the count, and the last few.
+  const [errors, setErrors] = useState<{ count: number; last: { message: string; where: string }[] }>({ count: 0, last: [] });
 
   useEffect(() => {
     if (!page) return;
     saves.current = 0;
+    setErrors({ count: 0, last: [] });
     const onMessage = async (e: MessageEvent) => {
       const win = frame.current?.contentWindow;
       // Only the frame this pane made. A message from any other window is not this view's.
@@ -35,6 +40,10 @@ export function ViewPane() {
       const d = decide(e.data, page.capabilities);
       if (d.act === 'ignore') return;
       if (d.act === 'refuse') { reply(refusal(req, d.error)); return; }
+      if (d.act === 'error') {
+        setErrors((s) => ({ count: s.count + 1, last: [...s.last, { message: d.message, where: d.where }].slice(-MAX_SHOWN) }));
+        return;
+      }
       const sh = shellRef.current;
       try {
         if (d.act === 'ready') reply(answer(req, { title: page.title, capabilities: page.capabilities }));
@@ -68,6 +77,25 @@ export function ViewPane() {
         </span>
         <button type="button" className="demoback" onClick={() => shell.closeMain()}>Close</button>
       </div>
+      {errors.count > 0 && (
+        // The view's own report of its errors (stage 154), shown as text. Fixing it is the
+        // author's: the button puts the request in the composer for the user to read and send.
+        <div className="viewpane-errors" role="alert">
+          <p>
+            This view reported {errors.count === 1 ? 'an error' : `${errors.count} errors`} while it ran
+            {errors.count > errors.last.length ? `; the last ${errors.last.length}` : ''}:
+          </p>
+          <ul>{errors.last.map((e, i) => <li key={i}><code>{e.message}</code>{e.where ? ` (${e.where})` : ''}</li>)}</ul>
+          <div className="viewpane-errors-actions">
+            <button type="button" onClick={() => shell.ask(
+              `My view "${page.title}" (my plugin ${page.name}, version ${page.version}) reports `
+              + (errors.last.length === 1 ? 'this error' : 'these errors') + ' when it runs: '
+              + errors.last.map((e) => `${e.message}${e.where ? ` (${e.where})` : ''}`).join('; ')
+              + '. Please fix the view in create mode.', false)}>Ask the agent to fix it</button>
+            <button type="button" onClick={() => setErrors({ count: 0, last: [] })}>Dismiss</button>
+          </div>
+        </div>
+      )}
       {/* Keyed on the version, so a newer page replaces the frame instead of patching it. */}
       <iframe key={`${page.id}:${page.version}`} ref={frame} className="viewpane-frame" title={page.title}
               sandbox={SANDBOX} srcDoc={frameDocument(page.html)} />

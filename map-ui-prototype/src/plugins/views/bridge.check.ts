@@ -3,8 +3,8 @@
  * frame, and what one message from it may do. What the frame itself blocks is measured in a
  * browser (architecture stage 139). */
 import {
-  CAPABILITIES, MAX_FILE_BYTES, MAX_STAGE_CHARS, SANDBOX, VIEW_CSP, WRAPPER_CSP, answer, decide,
-  frameDocument, refusal, saveName, viewDocument,
+  CAPABILITIES, MAX_FILE_BYTES, MAX_STAGE_CHARS, PREFIX_LINES, SANDBOX, VIEW_CSP, WRAPPER_CSP, answer,
+  decide, frameDocument, refusal, saveName, viewDocument,
 } from './bridge';
 
 let failed = 0;
@@ -26,6 +26,14 @@ eq('the wrapper allows its frame no address, which is what stops the view naviga
 const doc = viewDocument('<p>hi</p>');
 eq('the policy comes before anything the author wrote', doc.indexOf('Content-Security-Policy') < doc.indexOf('<p>hi</p>'), true);
 eq('...and so does the helper', doc.indexOf('window.iguide') < doc.indexOf('<p>hi</p>'), true);
+// Stage 154: the view's own errors are reported, with lines counted from the author's first line.
+eq('the error listener is in place before the page', doc.indexOf("addEventListener('error'") < doc.indexOf('<p>hi</p>'), true);
+eq('the host adds this many lines before the page', doc.split('\n').length - 1, PREFIX_LINES);
+eq('the offset is filled in, not left as a placeholder', [doc.includes('__OFFSET__'), doc.includes(`e.lineno - ${PREFIX_LINES}`)], [false, true]);
+eq('an error report needs no capability, and is cleaned and capped',
+   decide(req('error', { message: '  TypeError:\n  x is null ' + 'y'.repeat(400), where: 'line 12' }), []),
+   { act: 'error', message: ('TypeError: x is null ' + 'y'.repeat(400)).slice(0, 300), where: 'line 12' });
+eq('an error report with nothing in it still reads as one', decide(req('error', {}), []), { act: 'error', message: 'an error', where: '' });
 // A page that tries to close the attribute it is carried in and become part of the wrapper.
 const hostile = '"></iframe><script>parent.parent.postMessage("escaped","*")</script><iframe srcdoc="';
 const frame = frameDocument(hostile);

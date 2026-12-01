@@ -919,4 +919,10 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .viewpane-head strong { font-size: 14px; }
 .viewpane-from { flex: 1; min-width: 0; color: var(--muted, #6b7280); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viewpane-frame { flex: 1; width: 100%; border: 0; background: #fff; min-height: 0; }
+/* What the view reported going wrong (stage 154): text from the view, shown as text. */
+.viewpane-errors { padding: 8px 12px; border-bottom: 1px solid #f1c9c3; background: #fdf1ef; color: #7a271a; font-size: 13px; }
+.viewpane-errors p { margin: 0 0 4px; }
+.viewpane-errors ul { margin: 0 0 6px; padding-left: 18px; }
+.viewpane-errors code { white-space: pre-wrap; word-break: break-word; }
+.viewpane-errors-actions { display: flex; gap: 8px; }
 .viewpane-empty { padding: 24px; color: var(--muted, #6b7280); }

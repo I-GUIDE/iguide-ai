@@ -1202,7 +1202,10 @@ upload are all registered in `src/plugins/map/index.tsx`.
   for the capabilities its manifest declares (`files.read`, `files.save`, `composer.stage`; one
   list in `bridge.ts` and in `sandboxed_plugins.VIEW_CAPABILITIES`, held equal by a test). The page
   is served as JSON (`GET /agent/skills/<id>/view`) to its author who installed it, never as a
-  document on this origin. A plugin with a view cannot be shared or listed yet.
+  document on this origin. A plugin with a view cannot be shared or listed yet. The host's helper
+  in the frame reports the view's uncaught errors (type `error`, no capability needed, lines
+  counted from the author's first line), and the pane shows them as text with a button that puts
+  a fix request in the composer (stage 154).
 - **The pane beside the chat is keyed** (`main`): the map and a view take turns. Open one with
   `shell.openMain(key)`.
 - **A section of the left panel is a plugin's too** (the `tabs` slot, stage 136; a section since

@@ -60,12 +60,25 @@ const BOOTSTRAP = `<script>(() => {
     const req = ++n; waiting.set(req, [resolve, reject]);
     parent.postMessage({ iguide: 1, req, type, params: params || {} }, '*');
   }) };
+  // The page's own uncaught errors, reported to the host (stage 154), with the line in the page
+  // as its author wrote it: the lines this document adds before it are taken off.
+  const report = (message, where) => parent.postMessage({ iguide: 1, req: 'e' + (++n), type: 'error',
+    params: { message: String(message || 'an error').slice(0, 500), where: where || '' } }, '*');
+  addEventListener('error', (e) => report(e.message || e.error,
+    e.lineno ? 'line ' + Math.max(1, e.lineno - __OFFSET__) : ''));
+  addEventListener('unhandledrejection', (e) => report((e.reason && e.reason.message) || e.reason, 'a promise'));
 })();</script>`;
+
+const PREFIX_RAW = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${VIEW_CSP}">${BOOTSTRAP}`;
+/** How many lines the host puts before the author's page: an error's line in the document, less
+ *  this, is its line in what the author wrote. */
+export const PREFIX_LINES = PREFIX_RAW.split('\n').length - 1;
+const PREFIX = PREFIX_RAW.replace('__OFFSET__', String(PREFIX_LINES));
 
 /** The view's page as the inner frame loads it: the policy first, so it governs everything the
  *  author wrote, then the helper, then the page. */
 export function viewDocument(html: string): string {
-  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${VIEW_CSP}">${BOOTSTRAP}${html}`;
+  return `${PREFIX}${html}`;
 }
 
 // The wrapper passes messages both ways and does nothing else. It checks which window a message
@@ -96,6 +109,7 @@ export type Decision =
   | { act: 'files.read'; id: string }
   | { act: 'files.save'; name: string; text: string }
   | { act: 'composer.stage'; text: string }
+  | { act: 'error'; message: string; where: string }
   | { act: 'refuse'; error: string }
   | { act: 'ignore' };
 
@@ -118,7 +132,7 @@ export function decide(msg: unknown, granted: readonly string[]): Decision {
     return { act: 'ignore' };
   }
   const needs: Record<string, Capability | null> = {
-    'ready': null, 'files.list': 'files.read', 'files.read': 'files.read',
+    'ready': null, 'error': null, 'files.list': 'files.read', 'files.read': 'files.read',
     'files.save': 'files.save', 'composer.stage': 'composer.stage',
   };
   if (!Object.prototype.hasOwnProperty.call(needs, m.type)) {
@@ -131,6 +145,14 @@ export function decide(msg: unknown, granted: readonly string[]): Decision {
   const p = (m.params && typeof m.params === 'object' ? m.params : {}) as Record<string, unknown>;
   switch (m.type) {
     case 'ready': return { act: 'ready' };
+    case 'error':
+      // A report, not a request: nothing is done for it but showing it to the user, as text. The
+      // view can only report its own errors, true or not, so nothing is decided on it.
+      return {
+        act: 'error',
+        message: String(p.message ?? '').replace(/\s+/g, ' ').trim().slice(0, 300) || 'an error',
+        where: String(p.where ?? '').replace(/\s+/g, ' ').trim().slice(0, 40),
+      };
     case 'files.list': return { act: 'files.list' };
     case 'files.read':
       // Only an id the store minted: the page then fetches it as the user, and the server's own

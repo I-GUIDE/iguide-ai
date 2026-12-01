@@ -150,6 +150,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 151 | [A plugin's fields of the chat request](#stage-151) | 2026-12-01 | Step 4 of the plan: `Plugin.request_fields` with `read_request` and `bind_request`. The map's `mapState` is the map plugin's; the server and the gateway front bind and forward declared fields and name none. A host field, or one two plugins declare, stops the boot |
 | 152 | [Create mode is a page plugin of its own, shown only where the agent has it](#stage-152) | 2026-12-01 | The maintainer's request: create mode's toggle, banner and request flag leave the Tools plugin for `src/plugins/create/`, so `?ui-without=create` drops it, and the toggle shows only where `/agent/plugins` lists `create_mode` as on. The list read create mode as "off" on every deployment; it now reads its gate as a turn with the toggle pressed |
 | 153 | [A deployment's profile](#stage-153) | 2026-12-01 | Step 6 of the plan: `AGENT_PROFILE` names a JSON profile (`deploy/profiles/`) with the plugins it enables or leaves out, per-tool limits and `extends`. A misread profile stops the boot; the banner and the plugin list name the profile; `deploy/` is protected in the admin gate |
+| 154 | [A view's errors reach its user, and the agent on request](#stage-154) | 2026-12-01 | The host's helper in a view's frame reports the view's uncaught errors and rejected promises, with the line in the author's page; the pane shows them as text, with "Ask the agent to fix it". The CSV case study's bug would have shown on first open |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16708,3 +16709,46 @@ a later enabled starting again; the environment on top, and the plugin list nami
 plugin out; seven misread profiles, an unknown id, a missing file and a cycle refused; the tool
 limits in the right order; every shipped profile loads; `text-only` has no map. The conftest clears
 `AGENT_PROFILE`.
+
+## Stage 154 — A view's errors reach its user, and the agent on request {#stage-154}
+
+**Why.** [plugin-system-plan.md, beside the mount points](plugin-system-plan.md#mount-points-what-is-open-what-is-not-and-what-each-would-change):
+"the host checks a user's view before its user does. The CSV case study's one bug would have been
+caught by opening the page headless with a fake bridge and reporting its console errors." In that
+case study (stage 139) the view set the text of an element that did not exist; the table simply
+did not draw, and nothing said why.
+
+**What could be built, and what not yet.** A headless open needs a browser where the host runs, and
+the agent's image has none: adding Chromium to an image installed through `constraints.txt` is a
+deployment change of its own. A check before install needs the server to hand an uninstalled
+draft's page to the page, and stage 139 serves a view only from the installed version, a security
+rule not to loosen on the way past. So this stage does what needs neither: the view's own errors,
+caught by the host's code in the frame, shown to the user the first time they open it.
+
+**Change.**
+- **The host's helper reports the view's errors.** The bootstrap the host puts before every view
+  (`bridge.viewDocument`) listens for `error` and `unhandledrejection` and posts
+  `{iguide: 1, type: "error", params: {message, where}}`. `where` is the line in the page as its
+  author wrote it: the lines the host adds before it (`PREFIX_LINES`) are taken off.
+- **The bridge's rule:** `decide` accepts `error` with no capability, as a report and not a request;
+  the message is whitespace-collapsed and cut to 300 characters, `where` to 40. Nothing is decided
+  on it: a view can only report its own errors, true or not.
+- **The pane shows them** above the view, as text: the count and the last three. "Ask the agent to
+  fix it" puts a request naming the view, its plugin and version, and the errors in the composer,
+  for the user to read and send (with create mode, the agent can then revise the plugin, stage
+  139). "Dismiss" clears the strip; reopening the view starts the count again.
+
+**Checked in Chromium.** The case study's bug in a view (line 4 sets `textContent` of a missing
+element) plus a rejected promise, in the host's real two frames: reported as `Uncaught TypeError:
+Cannot set properties of null (setting 'textContent')` at `line 4`, and `could not parse the CSV`
+from a promise. In the page (dev server, a local agent, the plugin listing faked as in stage 146's
+check because a real view needs the sandbox): opening the view showed "This view reported 2 errors
+while it ran" with both; the button staged "My view "CSV table" (my plugin csv-view, version …)
+reports these errors when it runs: … Please fix the view in create mode."; Dismiss removed the strip.
+
+**Tests:** `npm run check:views` adds four: the listener is in place before the author's page; the
+offset matches the lines the host adds and is filled in; an error report needs no capability and is
+cleaned and capped; an empty report still reads as one. Every `npm run check:*` and the build pass.
+
+**Still open:** the check before install (a draft's page served to its author before installing,
+or a browser where the host runs), and a check the agent can run itself in create mode.
