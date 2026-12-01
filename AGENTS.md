@@ -1192,6 +1192,11 @@ upload are all registered in `src/plugins/map/index.tsx`.
   `SHELL_SLOTS` together). An entry for an undeclared slot fails at load, on purpose.
 - **A turn is chat-only unless a plugin removes the flag.** The shell sends `chatOnly: true`. The
   map's `request` hook deletes it and adds `mapState`. Do not send map fields from the shell.
+- **A page plugin can name the agent plugin it fronts** (`backend` in `src/plugins/index.ts`,
+  stage 158). Before the page assembles itself it asks `GET /agent/plugins?brief=1` (ids and
+  loaded/disabled, nothing resolved on the server, 1.5 s limit) and leaves out a page plugin whose
+  backend is `disabled`, with the plugins that need it. No answer, a replay or offline mode: every
+  page plugin loads, as before.
 - **A plugin's state lives in its own store** (`shell/store.ts`), because its stream handlers run
   outside React. `host.shell()` is the shell for such code, and `useShell()` for a component.
 - **A plugin here is code this repository ships.** A user's plugin never runs in the page. Its

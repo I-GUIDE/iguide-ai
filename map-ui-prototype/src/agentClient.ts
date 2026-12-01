@@ -268,7 +268,7 @@ export interface PluginRow {
   kind: 'tools' | 'check' | 'guard' | 'delivery' | 'recovery' | 'narrowing' | 'guidance';
   about: string;
   /** on | off (loaded, but a setting it needs is missing here) | disabled (left out by the server). */
-  state: 'on' | 'off' | 'disabled';
+  state: 'on' | 'off' | 'disabled' | 'loaded';   // loaded: the brief list's word for not disabled
   /** On which turns an `on` plugin binds: "every turn", "when a file is attached", ... */
   when: string;
   /** Why it is off, or a remark about an `on` plugin. */
@@ -287,9 +287,10 @@ export interface PluginList {
 }
 
 /** Ask the agent which plugins it has loaded. Read-only: the server's settings decide. */
-export async function fetchPlugins(cfg: AgentConfig): Promise<PluginList | null> {
+export async function fetchPlugins(cfg: AgentConfig, brief = false): Promise<PluginList | null> {
   try {
-    const r = await fetch(absoluteUrl('/agent/plugins', cfg),
+    // brief: ids and loaded/disabled only, with nothing resolved on the server (stage 158).
+    const r = await fetch(absoluteUrl(brief ? '/agent/plugins?brief=1' : '/agent/plugins', cfg),
                           { headers: authHeaders(cfg, false), credentials: CREDENTIALS });
     if (!r.ok) return null;
     const body = (await r.json()) as PluginList;

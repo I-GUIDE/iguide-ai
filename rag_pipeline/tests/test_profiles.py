@@ -178,3 +178,25 @@ def test_the_agents_image_carries_the_profiles():
             if fnmatch.fnmatch(path, pat) or fnmatch.fnmatch(path.rsplit("/", 1)[-1], pat):
                 excluded = not negate
         assert not excluded, f"{path} is left out of the build context by .dockerignore"
+
+
+def test_the_brief_list_says_what_is_left_out_with_nothing_resolved(monkeypatch):
+    """What the page asks before it assembles itself (stage 158): ids, loaded or disabled, and the
+    profile. It must not build the full catalog, which resolved every plugin's tools."""
+    reg = _use(monkeypatch, "text-only")
+    called = []
+    monkeypatch.setattr(catalog, "_build_rows", lambda *a, **k: called.append(1) or {})
+    got = catalog.brief()
+    assert got["profile"] == "text-only" and not called
+    states = {r["id"]: r["state"] for r in got["plugins"]}
+    assert {i for i, s in states.items() if s == "disabled"} == {"map", "map_control", "map_delivery"}
+    assert set(states) == set(reg.known) and set(states.values()) == {"loaded", "disabled"}
+
+
+def test_the_route_serves_the_brief_list(monkeypatch):
+    import api.server as server
+
+    _use(monkeypatch, "text-only")
+    body = server.app.test_client().get("/agent/plugins?brief=1").get_json()
+    assert body["profile"] == "text-only"
+    assert [r["id"] for r in body["plugins"] if r["state"] == "disabled"] == ["map", "map_control", "map_delivery"]

@@ -154,6 +154,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 155 | [A layer appearing does not take the pane from a view](#stage-155) | 2026-12-01 | A view that saved a GeoJSON lost the pane: the map drew the upload and opened itself over the view. The map now opens by itself only when the pane is closed or already the map |
 | 156 | [A measurement for knowledge-search turns](#stage-156) | 2026-12-01 | The single loop as default waits on knowledge-search turns, and the harness had none: `gis_harness/kb_turns.py` asks ten questions in either loop and scores each answer against the answer writer's citation contract (grounded, invented, contradicting, on topic), from the turn's own sources |
 | 157 | [An upload's map id is the map plugin's; api/ names no map](#stage-157) | 2026-12-01 | `Plugin.upload_fields` adds to the upload route's record; the map stamps its `layer_id` there, which the route did itself. A test holds that no code under `api/` names a map tool, event or module, the plan's step 4 "done when" for `api/` |
+| 158 | [The page follows the agent's profile](#stage-158) | 2026-12-01 | A page plugin names the agent plugin it fronts (`map`, `rs_embed`, `create_mode`); the page asks the agent's brief plugin list before it assembles itself and leaves out a page plugin whose backend is left out. With `text-only`, no Map button, no map code, chat-only turns |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16841,3 +16842,36 @@ named `map_layer` events.
 **Tests** (`rag_pipeline/tests/test_upload_fields.py`, 4): the map gives an upload its layer's id; a
 field the record has is kept and a raise adds nothing; without the map no `layer_id`; no code under
 `api/` names the map. The 1,701 tests that touch uploads pass.
+
+## Stage 158 — The page follows the agent's profile {#stage-158}
+
+**Why.** Stage 153 made a deployment's plugins a profile, and `text-only` leaves the map out of the
+agent. The page did not know: its plugins are decided at build (`VITE_UI_WITHOUT`) or by the address
+(`?ui-without=`), so against a `text-only` agent it still drew the Map button and pane and sent map
+turns. The plan's step 6 recorded "one file for both is not built".
+
+**Change.**
+- **A page plugin names the agent plugin it fronts**: `backend` in `AVAILABLE`
+  (`src/plugins/index.ts`): `map` → `map`, `rs-embed` → `rs_embed`, `create` → `create_mode`. Tools,
+  Workflows and views front no single plugin.
+- **The page asks before it assembles itself.** `loadPlugins` fetches the agent's plugin list with
+  the connection the page has saved, waits at most 1.5 s, and leaves out each page plugin whose
+  backend is `disabled`, then plans as before, so a plugin that needs a left-out one goes too
+  (`rs-embed` needs `map`). `host.leftOut` says why ("the agent leaves out its map plugin"). Only
+  `disabled` counts: a plugin that is `off` for want of a setting is still the page's to show, as
+  create mode's own toggle handles (stage 152). No answer, a replay or offline mode: everything
+  loads, as before. The page is still assembled once.
+- **A brief list for it.** `GET /agent/plugins?brief=1` returns each plugin's id, `loaded` or
+  `disabled`, and the profile, read off the registry with nothing resolved (`catalog.brief`). The
+  full list, which resolves every plugin's tools, took 0.9 s on a cold cache (5 ms warm); the brief
+  one 2 to 5 ms either way. Measured first with the full list: the page rendered at about 1.4 s
+  against 0.4 s with the agent down; with the brief list, 0.45 to 0.59 s.
+
+**Checked in the browser** (dev server and a local agent): with `AGENT_PROFILE=text-only`, no Map
+button, no request for the map plugin's code, and the next turn sent `chatOnly: true`; with no
+profile, the map as before; with the agent down, the map as before. `check:slots` holds the rule
+(only `disabled` counts, the reason, no answer leaves nothing out, a dependant goes too), and
+`check:shell` still finds no plugin code in the shell.
+
+**Tests:** `test_profiles.py` adds two: the brief list names what the profile left out without
+building the catalog, and the route serves it.

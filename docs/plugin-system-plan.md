@@ -1519,8 +1519,10 @@ been caught by opening the page headless with a fake bridge and reporting its co
    new attach point no longer has to work in both.*
 6. **Profiles:** a deployment is a named list of plugins. *Built (stage 153): `AGENT_PROFILE`
    names a JSON file in `deploy/profiles/` (`full`, `prototype`, `text-only` ship) with the plugins
-   it enables or leaves out, per-tool limits, and `extends`. The frontend's counterpart is the
-   build's `VITE_UI_WITHOUT`; one file for both is not built.*
+   it enables or leaves out, per-tool limits, and `extends`. The page follows it (stage 158): a page
+   plugin names the agent plugin it fronts, and one whose backend the profile leaves out is left
+   out of the page at load, so `text-only` serves a page with no map. `VITE_UI_WITHOUT` and
+   `?ui-without=` still leave out more.*
 
 **Status of step 1** (stages 134 and 136): the shell and its slots, with the map, the Tools tab
 (with create mode and declared panels), the Workflows tab and rs-embed's panel as four plugins.

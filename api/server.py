@@ -1586,6 +1586,11 @@ def agent_plugins():
     from agent_runtime.plugins import catalog
 
     try:
+        if request.args.get("brief"):
+            # Which plugins are loaded and which left out, read off the registry with nothing
+            # resolved (stage 158): what the page asks before it assembles itself. The full list
+            # resolves every plugin's tools and took 0.9 s when its cache was cold.
+            return jsonify(catalog.brief())
         return jsonify(catalog.describe())
     except Exception as exc:  # never let the list break the settings panel
         logger.warning("plugin list unavailable: %s", exc)

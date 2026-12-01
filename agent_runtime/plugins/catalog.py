@@ -199,6 +199,19 @@ def _build_rows(registry: Any) -> Dict[str, Any]:
                      f"{DISABLED_ENV}=<id>,<id> and a restart of the agent.")}
 
 
+def brief() -> Dict[str, Any]:
+    """Each known plugin's id and whether it is loaded or left out (``loaded`` / ``disabled``), and
+    the profile: read off the registry, nothing resolved, nothing cached (stage 158). For the page,
+    which leaves out the page plugins that front a left-out one before it renders."""
+    from agent_runtime import plugins as _plugins
+
+    registry = _plugins.registry()
+    rows = [{"id": pid, "state": DISABLED if pid in registry.left_out else "loaded"}
+            for pid in sorted(registry.known)]
+    chosen = getattr(registry, "profile", None)
+    return {"plugins": rows, "profile": chosen.name if chosen and chosen.name else None}
+
+
 def describe(*, fresh: bool = False) -> Dict[str, Any]:
     """The plugin list. Cached for ``CACHE_SECONDS``: building it builds every toolset."""
     with _LOCK:

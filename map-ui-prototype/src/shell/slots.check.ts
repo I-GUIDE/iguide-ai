@@ -3,7 +3,7 @@
  * when the plugin is installed, a slot takes as many entries as it says, a plugin that fails to
  * install leaves nothing behind, and removing one removes what it added. */
 import { ShellHost } from './host';
-import { plan } from './plan';
+import { backendLeftOut, plan } from './plan';
 import { SHELL_SLOTS, type FrontendPlugin } from './plugin';
 import { SlotError, SlotRegistry } from './slots';
 
@@ -121,6 +121,20 @@ eq('a plugin whose need is left out is left out too', plan(avail, new Set(['map'
 });
 eq('...whichever need it is', plan(avail, new Set(['tools'])).leftOut[1], { id: 'rs-embed', why: 'needs tools, which is not loaded' });
 eq('leaving one out leaves the others', plan(avail, new Set(['rs-embed'])).load, ['map', 'tools', 'notes']);
+
+// Stage 158: a page plugin goes when the agent leaves out the backend plugin it fronts.
+{
+  const avail = [{ id: 'map', backend: 'map' }, { id: 'tools' }, { id: 'rs-embed', backend: 'rs_embed' },
+                 { id: 'create', backend: 'create_mode' }];
+  const agent = { plugins: [{ id: 'map', state: 'disabled' }, { id: 'rs_embed', state: 'on' },
+                            { id: 'create_mode', state: 'off' }] };
+  eq('only a disabled backend leaves its page plugin out', Object.keys(backendLeftOut(avail, agent)), ['map']);
+  eq('...and says why', backendLeftOut(avail, agent).map, 'the agent leaves out its map plugin');
+  eq('no answer from the agent leaves nothing out', backendLeftOut(avail, null), {});
+  const { load, leftOut } = plan([{ id: 'map' }, { id: 'tools' }, { id: 'rs-embed', needs: ['map', 'tools'] }],
+                                 new Set(Object.keys(backendLeftOut(avail, agent))));
+  eq('a plugin that needs a left-out one goes too', [load, leftOut.map((l) => l.id)], [['tools'], ['map', 'rs-embed']]);
+}
 
 if (failed) { console.error(`\n${failed} failed`); process.exit(1); }
 console.log('\nall slot checks passed');
