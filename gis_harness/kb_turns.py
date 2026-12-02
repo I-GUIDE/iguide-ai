@@ -93,36 +93,65 @@ def _norm_url(url: str) -> str:
     return str(url or "").split("#")[0].split("?")[0].rstrip("/").lower()
 
 
+def _source_urls(el: Dict[str, Any]) -> List[str]:
+    urls = [el.get("url"), el.get("link"), el.get("href")]
+    links = el.get("links")
+    if isinstance(links, dict):
+        urls += list(links.values())
+    doc_id = str(el.get("doc_id") or "")
+    if doc_id.startswith("10."):
+        urls.append(f"https://doi.org/{doc_id}")
+    return [_norm_url(u) for u in urls if isinstance(u, str) and u]
+
+
 def element_urls(elements: Iterable[Any]) -> Dict[str, str]:
     """url -> title of the turn's own sources: each one's url, its landing links, and a DOI as
     its doi.org address."""
     out: Dict[str, str] = {}
     for el in elements or []:
+        if isinstance(el, dict):
+            for url in _source_urls(el):
+                out.setdefault(url, str(el.get("title") or el.get("name") or ""))
+    return out
+
+
+#: The fields of a source whose words say what it is about, beside its title.
+_TEXT_FIELDS = ("contents", "snippet", "text", "abstract", "description", "summary", "tags", "keywords")
+
+
+def element_texts(elements: Iterable[Any]) -> Dict[str, str]:
+    """url -> what each source says it is about (title and text, lower case), for the on-topic
+    test. A title alone was not enough: K08's answers cited three of the four documents in the
+    corpus that discuss Moran's I, and none has Moran or autocorrelation in its title."""
+    out: Dict[str, str] = {}
+    for el in elements or []:
         if not isinstance(el, dict):
             continue
-        title = str(el.get("title") or el.get("name") or "")
-        urls = [el.get("url"), el.get("link"), el.get("href")]
-        links = el.get("links")
-        if isinstance(links, dict):
-            urls += list(links.values())
-        doc_id = str(el.get("doc_id") or "")
-        if doc_id.startswith("10."):
-            urls.append(f"https://doi.org/{doc_id}")
-        for url in urls:
-            if isinstance(url, str) and url:
-                out.setdefault(_norm_url(url), title)
+        parts = [el.get("title") or el.get("name") or ""]
+        for key in _TEXT_FIELDS:
+            value = el.get(key)
+            parts.append(" ".join(map(str, value)) if isinstance(value, list) else str(value or ""))
+        text = " ".join(parts).lower()
+        for url in _source_urls(el):
+            out[url] = (out.get(url, "") + " " + text).strip()
     return out
 
 
 _PLATFORM_RECORD = re.compile(r"^https?://[^/]*i-guide\.io/opengeodatas/(.+)$", re.I)
 
 
-def _own(url: str, own: Dict[str, str]) -> bool:
+def _own_key(url: str, own: Dict[str, str]) -> Optional[str]:
     key = _norm_url(url)
     if key in own:
-        return True
+        return key
     inner = _PLATFORM_RECORD.match(url or "")
-    return bool(inner) and _norm_url(inner.group(1)) in own
+    if inner and _norm_url(inner.group(1)) in own:
+        return _norm_url(inner.group(1))
+    return None
+
+
+def _own(url: str, own: Dict[str, str]) -> bool:
+    return _own_key(url, own) is not None
 
 
 def score_answer(q: KbQuestion, answer: str, elements: Sequence[Any],
@@ -130,20 +159,25 @@ def score_answer(q: KbQuestion, answer: str, elements: Sequence[Any],
     """What a knowledge-search answer did against the contract, mechanically."""
     answer = answer or ""
     own = element_urls(elements)
+    texts = element_texts(elements)
     seen_in_tools = tool_text.lower()
     links = [(t.strip(), u) for t, u in _LINK.findall(answer)]
-    grounded, invented, elsewhere = [], [], []
+    grounded, invented, elsewhere, on_topic = [], [], [], []
     for title, url in links:
         key = _norm_url(url)
-        if _own(url, own):
+        own_key = _own_key(url, own)
+        if own_key is not None:
             grounded.append(title)
+            # On topic: the link's text in the answer, or what the cited source says it is about.
+            about = f"{title.lower()} {texts.get(own_key, '')}"
+            if any(w in about for w in q.topic):
+                on_topic.append(title)
         elif key and key in seen_in_tools:
             elsewhere.append(title)          # from a tool result the elements did not carry
         else:
             invented.append(url)
     first = answer.strip().split("\n", 1)[0][:300]
     contradicts = bool(_NOTHING.search(first)) and bool(grounded)
-    on_topic = [t for t in grounded if any(w in t.lower() for w in q.topic)]
     numbered = len(re.findall(r"^\s*\d+[.)]\s+\S", answer, re.M))
     out = {
         "elements": len(elements or []),

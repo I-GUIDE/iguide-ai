@@ -16941,17 +16941,33 @@ that searched. The rerun of `kb_turns` on the server, with the deployed change, 
 whether K01 and K04 now link, and whether the other eight still do. Analysis turns that never
 searched are unchanged, since their evidence is empty.
 
-**Also found, not changed here.** K08 (spatial autocorrelation, Moran's I) failed in both loops.
-The index holds nine documents that mention "moran", and neither loop cited one. Its cause is
-being measured on the server (the keyword query, and how the `contents` field tokenises "Moran's").
+**K08 was the kit, not retrieval.** K08 (spatial autocorrelation, Moran's I) was BAD in both
+loops. It first looked like a retrieval miss: the index has nine documents that mention "moran".
+Measured on the server (read-only, iguide-feb12), eight of the nine match an author named Moran,
+the telecoupling researcher, not the statistic. The corpus has four documents that discuss
+Moran's I. The single loop cited three of them and the peers one, with a second in their evidence.
+The turns scored off topic because the on-topic test read only the cited link's title, and none
+of the four titles says Moran or autocorrelation ("Who is facing the risk of potential dam
+failures?"). The kit now also reads what the cited source says it is about: its contents,
+snippet, abstract, description and tags in the evidence, never its authors.
+
+How the index tokenises matters for the next search question. `contents` is a plain `text`
+field with the standard analyzer and no analysis settings. "Moran's I" is analysed to
+`["moran's", "i"]`, so a query for "Moran" alone matches none of the four. The one document with a
+curly apostrophe analyses to `moran’s`, which a typed straight-apostrophe query misses. A
+`match` on "Moran's I" returns 64 hits, because the token `i` matches nearly everything. Fixing
+that needs a possessive or apostrophe filter on the website's index, which is the platform's to
+change, not this repository's.
+
 K04's `get_kb_block` calls found none of three ids the same turn's searches returned. That is the
 backend mismatch AGENTS.md records ("The agent KB and extraction"), not new.
 
 **Kit.** `--rescore` now rewrites the run's `summary.json` with the turns' new scores; it left the
-old totals before.
+old totals before. A cited source is on topic when its title or its text has a topic word.
 
 **Tests:** `test_single_loop.py` adds two. The K01 shape (a search plus a failed `execute_code`)
 goes to the writer, the same with a working `execute_code` stays the loop's, and a lone failed
 call stays the loop's. On a retrieval-only turn the writer is given the evidence and `None`
-for the draft. `test_kb_turns.py` checks the rewritten summary.
+for the draft. `test_kb_turns.py` checks the rewritten summary, and that a source is on topic
+by its text and not by an author's name.
 

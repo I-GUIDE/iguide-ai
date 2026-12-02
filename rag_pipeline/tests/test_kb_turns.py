@@ -124,3 +124,20 @@ def test_the_turns_evidence_is_a_source_and_elements_may_be_empty():
               "3. **[Made up](https://platform.i-guide.io/datasets/0000-uuid)**\n")
     s = kb.score_answer(FLOOD, answer, sources)
     assert s["grounded"] == 2 and s["on_topic"] == 2 and s["invented"] == 1
+
+
+def test_a_source_is_on_topic_by_what_it_says_not_only_its_title():
+    """K08 on the prototype server: both loops cited documents that discuss Moran's I, under titles
+    such as "Who is facing the risk of potential dam failures?", and the title-only test scored
+    the turns off topic. A source's author named Moran is not the topic."""
+    q = kb.BY_ID["K08"]
+    sources = [
+        {"title": "Who is facing the risk of potential dam failures?", "element_type": "notebook",
+         "url": "https://platform.i-guide.io/notebooks/dam", "contents": "We compute global Moran's I ..."},
+        {"title": "Framing Sustainability in a Telecoupled World", "element_type": "publication",
+         "url": "https://platform.i-guide.io/publications/tele", "authors": ["Emilio Moran"],
+         "contents": "Telecoupling of human and natural systems"},
+    ]
+    s = kb.score_answer(q, "1. **[Dam failure risk](https://platform.i-guide.io/notebooks/dam)**\n"
+                           "2. **[Telecoupling](https://platform.i-guide.io/publications/tele)**", sources)
+    assert s["grounded"] == 2 and s["on_topic"] == 1 and s["ok"]
