@@ -51,7 +51,7 @@ _PACKAGE_ID = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
 
 #: Whose review a path needs, whatever the scope. First match wins.
 PROTECTED: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
-    ("the admin gate", ("agent_runtime/admin_gate.py", "agent_runtime/admin_*.py")),
+    ("the admin gate", ("agent_runtime/admin_gate.py", "agent_runtime/admin_*.py", "api/admin_routes.py")),
     ("identity", ("agent_runtime/identity.py", "gateway/signin.py")),
     ("deployment mode", ("agent_runtime/deployment_mode.py", "agent_runtime/platform_endpoints.py")),
     ("thread scoping", ("agent_runtime/thread_scope.py",)),

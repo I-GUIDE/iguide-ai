@@ -126,9 +126,10 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff }
           <button type="button" className="demoback" disabled={busy}
                   onClick={() => act(() => uninstallSkill(cfg, skill.id), `Uninstalled ${skill.name}.`)}>Uninstall</button>
         )}
-        {/* What other frontend plugins can do with an installed item (the views plugin opens a
-            plugin's view). Only once it is installed: installing is the approval. */}
-        {skill.installed && host.slots.entries('tools.item.actions').map((e, i) => {
+        {/* What other frontend plugins can do with an item (the views plugin opens a plugin's
+            view): once it is installed, or, for its author, before (a preview, stage 167). Each
+            action's label decides; null shows nothing. */}
+        {(skill.installed || skill.mine) && host.slots.entries('tools.item.actions').map((e, i) => {
           const action = e.item as { label(s: SkillView): string | null; run(s: SkillView, shell: Shell): Promise<void> | void };
           const label = action.label(skill);
           return label ? (

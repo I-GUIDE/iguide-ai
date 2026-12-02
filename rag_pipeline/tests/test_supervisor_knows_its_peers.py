@@ -668,6 +668,7 @@ def test_the_request_reaches_the_decider_through_orchestration(monkeypatch):
     from agent_runtime.strategy import OrchestrationConfig
     from agent_runtime.supervisor.orchestration import run_supervisor_orchestration
 
+    monkeypatch.setenv("AGENT_LOOP", "peers")       # the decider is the peers' (stage 167)
     captured = {}
 
     def fake_run_supervisor(query, **kwargs):

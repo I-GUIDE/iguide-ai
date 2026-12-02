@@ -972,12 +972,14 @@ HAS_VIEW = ("this plugin has a view: a page its author wrote, which runs in the 
 
 
 def view_page(user: Any, skill_id: str) -> Dict[str, Any]:
-    """The page of a plugin's view, for a caller who installed it: ``{title, capabilities, html,
-    version}`` of the version THEY installed, read from its own manifest.
+    """The page of a plugin's view: ``{title, capabilities, html, version, preview}``, read from
+    its own manifest. For now only its author opens it (``HAS_VIEW``).
 
-    Installing is the approval, so a plugin that is only visible to the caller is refused: its
-    card (with the page's source and its capabilities) is what they read first. For now the
-    caller must also be the author (``HAS_VIEW``)."""
+    Installed, it is the version the caller installed. Not installed, the author gets their latest
+    version marked ``preview`` (stage 167; decided 2026-12-02): a page create mode just wrote can
+    be looked at before installing it, which is the approval, instead of after. The page runs in
+    the same frame either way, with only the capabilities its manifest declares, and an author
+    previews only their own work."""
     uid = _require_user(user)
     with _locked():
         record = _visible(skill_id, user)
@@ -986,19 +988,20 @@ def view_page(user: Any, skill_id: str) -> Dict[str, Any]:
         if not _is_owner(record, user):
             raise NotFound("this plugin has no view you can open")
         entry = _install_of(uid, skill_id)
-        if not entry:
-            raise Invalid("install the plugin before opening its view: its card shows the page's "
-                          "source and what it may do")
-        base = _version_dir(skill_id, entry["version"]) / str(record.get("name") or "")
+        version = str(entry["version"]) if entry else str(record.get("version") or "")
+        if not version:
+            raise NotFound("this plugin has no version to open")
+        base = _version_dir(skill_id, version) / str(record.get("name") or "")
         files = {p.relative_to(base).as_posix(): p.read_bytes()
                  for p in sorted(base.rglob("*")) if p.is_file()} if base.is_dir() else {}
     from agent_runtime import sandboxed_plugins
 
     found = sandboxed_plugins.view_of(files)
     if found is None:
-        raise NotFound("the installed version of this plugin has no view")
-    return {"id": skill_id, "name": record.get("name"), "version": entry["version"],
-            "title": found["title"], "capabilities": found["capabilities"], "html": found["html"]}
+        raise NotFound("this version of the plugin has no view")
+    return {"id": skill_id, "name": record.get("name"), "version": version,
+            "title": found["title"], "capabilities": found["capabilities"], "html": found["html"],
+            "preview": not entry}
 
 
 def _unlicensed_repo_copy(record: Mapping[str, Any]) -> bool:

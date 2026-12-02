@@ -128,12 +128,16 @@ def test_a_view_is_kept_ungraded_and_its_card_says_what_installing_allows():
     assert card["viewSource"] == PAGE.decode(), "the card shows the page that will run"
 
 
-def test_only_its_author_who_installed_it_is_given_the_page():
+def test_only_its_author_is_given_the_page_and_before_installing_it_is_a_preview():
+    """Stage 167 (decided 2026-12-02): the author may look at an uninstalled draft's page, marked
+    a preview, before installing it. Nobody else sees it, installed or not."""
     record = user_skills.create(ALICE, package(), install=False, draft=True)
-    with pytest.raises(user_skills.Invalid, match="install the plugin before opening its view"):
-        user_skills.view_page(ALICE, record["id"])
+    preview = user_skills.view_page(ALICE, record["id"])
+    assert preview["preview"] is True and preview["version"] == record["version"]
+    assert preview["html"] == PAGE.decode() and preview["capabilities"] == ["files.read", "files.save"]
     user_skills.install(ALICE, record["id"])
     page = user_skills.view_page(ALICE, record["id"])
+    assert page["preview"] is False
     assert page["html"] == PAGE.decode() and page["capabilities"] == ["files.read", "files.save"]
     assert page["title"] == "CSV editor" and page["version"] == record["version"]
     with pytest.raises(user_skills.NotFound):

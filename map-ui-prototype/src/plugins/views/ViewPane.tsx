@@ -72,6 +72,7 @@ export function ViewPane() {
     <div className="viewpane">
       <div className="viewpane-head">
         <strong>{page.title}</strong>
+        {page.preview && <span className="plugin-state" title="Your latest version, not installed yet. Installing it is what puts it in your turns.">preview</span>}
         <span className="viewpane-from" title={`From your plugin ${page.name}, version ${page.version}. Its page runs in a frame with no network and no access to this app; it may ${page.capabilities.join(', ') || 'only show what is written in it'}.`}>
           {page.name} · may {page.capabilities.join(', ') || 'nothing outside itself'}
         </span>

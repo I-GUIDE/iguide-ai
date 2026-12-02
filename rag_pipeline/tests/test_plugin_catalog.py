@@ -60,6 +60,7 @@ def test_the_gate_is_read_by_asking_the_registry():
 
 
 def test_a_plugin_waiting_on_a_setting_says_which(monkeypatch):
+    monkeypatch.setenv("AGENT_LOOP", "peers")       # unified retrieval is the single loop's
     listed = rows()
     assert listed["ask_user"]["state"] == "off" and "AGENT_ASK_USER=1" in listed["ask_user"]["note"]
     assert listed["public_data"]["state"] == "off"

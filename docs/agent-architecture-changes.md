@@ -163,6 +163,8 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 164 | [A read-back is a lookup, and the writer's eight places go to the subject](#stage-164) | 2026-12-02 | Stage 163 run: 9/10, 378.9 s, web demoted. K01 regressed when a working `execute_code` only printed a saved search result; a call that only reads back a result the turn saved is now a lookup. K07's six-source fusion let one Chicago document past the writer's cut; documents now go first by the question's rarer subject terms. Second model not required (maintainer) |
 | 165 | [The writer reads more of the single loop's evidence; the term sort is withdrawn](#stage-165) | 2026-12-02 | Stage 164's rare-term sort made K01 cite the three documents containing "houston" (Houston County, Alabama, among them) and sank the Harvey inundation layers. Withdrawn; fusion stays, and the single loop's writer reads 24 documents of 1,200 characters instead of 8 of 2,500. K07 never searched the platform: a model choice, left for a measured change. Next run three trials |
 | 166 | [A read-back's own saved program is not a file it made](#stage-166) | 2026-12-02 | Three trials of stage 165: 26/30, 0 invented, K01 cites the Harvey layers when it works, K07 cites the platform's Chicago elements when it searches the platform. K01.t1 failed because every `execute_code` result lists its own program (`kind: "source"`); a read-back's files are now read from that list without it. Kit reads "unable to find" |
+| 167 | [The single loop is the default, and an author previews a draft's view](#stage-167) | 2026-12-02 | `single_loop.DEFAULT = SINGLE` on stage 166's measurement (28/30 against 29/30, 181 calls against 290); the peers stay selectable and frozen. An author may open an uninstalled plugin's view as a marked preview; nobody else sees it |
+| 168 | [Admin mode's run: a task becomes a draft pull request](#stage-168) | 2026-12-02 | Fresh clone at a base, the opencode engine edits it, the host commits, the stage 133 gate grades, and only a pass is pushed and opened as a draft against `prototype`. Token through the environment only. `POST /agent/admin/changes` starts a background job, for admins in token mode and local mode |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -17265,4 +17267,78 @@ loop).**
 What is left between the loops on knowledge search is K07's behaviour: whether it searches the
 platform first, and whether it stops when it has the documents. That is the model's choice under
 the loop's prompt, and changing it is a prompt change, measured first.
+
+## Stage 167 — The single loop is the default, and an author previews a draft's view {#stage-167}
+
+**Why.** Two decisions of 2026-12-02 ("Yes to all", on the questions put after stage 166's
+measurement).
+- **The single loop as the default.** Knowledge search, three trials each on the prototype server
+  with Lumen deepseek-v4-flash: single 28 of 30, peers 29 of 30, no invented link in either, 181
+  model calls against 290, 1,684 s against 2,281 s (stage 166). The six examples, three trials each:
+  18 of 18 against 17 of 18, 22% less time, 25% fewer calls (stage 109). The gap left is one
+  question's behaviour (K07 over-reaching on a lookup question), a prompt matter. No second model
+  is required (maintainer, stage 164).
+- **A draft's view, before installing it.** Stage 139 served a view only to its author who had
+  installed it, "installing is the approval". The author could not look at the page create mode
+  had just written without first installing it into their own turns. The open question since
+  stage 139 was answered yes.
+
+**Change.**
+- **`single_loop.DEFAULT = SINGLE`.** A turn whose request and `AGENT_LOOP` name no loop runs as one
+  loop. `AGENT_LOOP=peers` and a request's `agentLoop: "peers"` still select the peers, which stay
+  frozen and tested, and are not retired by this stage.
+- **`user_skills.view_page`** gives an author who has not installed their plugin its latest version,
+  marked `preview: true`. Installed, it is the installed version, `preview: false`. Nobody else sees
+  it either way, and the frame, its policy and the capabilities it may use are the same.
+- **The page:** the views plugin offers "Preview its view" on the author's own uninstalled plugin
+  with a view, beside "Open its view" once installed. The Tools list asks the action slot for the
+  author's items as well as installed ones, and the action's label decides. The pane marks a preview.
+
+**Tests:** the default is the single loop (`test_single_loop.py`); an author previews an uninstalled
+draft and gets the installed version once installed, and another user gets neither
+(`test_plugin_views.py`). The type check, `check:views` and `check:shell` pass.
+
+
+## Stage 168 — Admin mode's run: a task becomes a draft pull request {#stage-168}
+
+**Why.** Phase 3 had its grader (stage 133) and nothing to grade: "Not built: the run that produces
+a change, the harness subset in the grade, opening the pull request, and the admin's entry point."
+Opening real draft pull requests from these runs, test runs included, was decided on 2026-12-02.
+
+**Change** (`agent_runtime/admin_run.py`, `api/admin_routes.py`).
+- **A fresh clone** at a base commit (the base branch's tip by default), with `git clone --no-local`,
+  so nothing untracked, the deployment's `.env` among it, reaches it. The run works on a branch
+  `admin/<slug>-<id>`.
+- **The engine edits the clone.** The default is the opencode CLI in its hardened container
+  (`opencode_peer.build_docker_argv`), with the clone as `/work` and the deployment's model
+  endpoint. Its prompt states the scope it will be graded on. It is told not to run git, and
+  nothing depends on its obeying.
+- **The host commits,** as the admin agent, after deleting the engine's own state (its config and
+  the home directories it writes into `/work`). A run whose engine failed or changed nothing ends
+  there.
+- **The gate grades the commit** (`admin_gate.gate`). Only a pass is opened: the branch is pushed,
+  and a draft pull request against `prototype` (`AGENT_ADMIN_BASE_BRANCH`) carries the gate's
+  report, the labels of any protected paths, and the end of the engine's transcript. A failing
+  change is recorded as `rejected` with the gate's reasons and opens nothing.
+- **The token** (`AGENT_ADMIN_GITHUB_TOKEN`, one that can push a branch and open a pull request) goes
+  to git through `GIT_CONFIG_*` in the environment, never in an argv another process can read, and
+  the gate's runs drop that family of variables (`scrubbed_env`).
+- **The entry point** is `POST /agent/admin/changes {task, base?}`: 202 with a job. `GET` lists the
+  caller's jobs and reads one. A run is a background job whose state (`cloning`, `working`,
+  `grading`, `opening`, then `opened`, `rejected` or `failed`) is kept in the file store. It is
+  for a signed-in admin (role 2 or lower) in token mode and the developer in local mode, never demo
+  mode, and never a service key. `api/admin_routes.py` joins the gate's protected paths.
+
+**Not built yet:** the harness subset in the grade, a container with no network for the gate's
+test run (it runs in the agent's container with credentials removed, as stage 133 said), the
+admin's page, and the plan's seeded and adversarial tasks run for real. Those need the engine's
+image and a token on the server, which are the next step.
+
+**Tests** (`test_admin_run.py`, 9), on a real throwaway repository with the real gate and a fake
+engine: a change in scope is committed without the engine's state, graded, and opened on its
+branch. A change outside scope is rejected and opens nothing, and so does an engine that fails
+or changes nothing. The clone has no untracked file, a job is its owner's, and a task and base are
+checked first. The opener keeps the token out of every argv and opens a draft against
+`prototype` with the gate's report. Without a token nothing is pushed. Local mode starts a job;
+demo mode and a non-admin are refused.
 

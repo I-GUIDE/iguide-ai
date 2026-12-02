@@ -139,9 +139,14 @@ export async function getSkill(cfg: AgentConfig, id: string): Promise<SkillView>
   return call(cfg, `/agent/skills/${enc(id)}`);
 }
 
-export interface ViewPage { id: string; name: string; version: string; title: string; capabilities: string[]; html: string }
+export interface ViewPage {
+  id: string; name: string; version: string; title: string; capabilities: string[]; html: string;
+  /** The author's own latest version, not installed (stage 167). */
+  preview?: boolean;
+}
 
-/** The page of an installed plugin's view. The server refuses one the caller has not installed. */
+/** The page of a plugin's view: the version the caller installed, or, for its author, the latest
+ *  version as a preview before installing it. */
 export async function getViewPage(cfg: AgentConfig, id: string): Promise<ViewPage> {
   return call(cfg, `/agent/skills/${enc(id)}/view`);
 }

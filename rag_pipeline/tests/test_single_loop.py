@@ -23,12 +23,14 @@ def _no_inherited_choice(monkeypatch):
 
 # --- which loop a turn runs on ----------------------------------------------------------------
 
-def test_the_peers_are_the_default():
-    assert single_loop.selected() is False
+def test_the_single_loop_is_the_default():
+    """Stage 167: the default since 2026-12-02. The peers stay selectable."""
+    assert single_loop.DEFAULT == single_loop.SINGLE
+    assert single_loop.selected() is True
 
 
 @pytest.mark.parametrize("env,expected", [("single", True), ("peers", False), ("SINGLE", True),
-                                          ("", False)])
+                                          ("", True)])
 def test_the_deployment_chooses(monkeypatch, env, expected):
     monkeypatch.setenv("AGENT_LOOP", env)
     assert single_loop.selected() is expected
@@ -100,7 +102,10 @@ def test_under_the_flag_one_loop_replaces_the_decider_and_the_peers(monkeypatch)
     assert seen["thread_id"] == "t-1"
 
 
-def test_without_the_flag_nothing_changes(monkeypatch):
+def test_with_the_peers_chosen_nothing_changes(monkeypatch):
+    """The peers, selected with AGENT_LOOP=peers since the single loop became the default (stage
+    167), run as they always did."""
+    monkeypatch.setenv("AGENT_LOOP", "peers")
     seen = _orchestrate(monkeypatch)
     assert seen["decide_fn"] is not single_loop.decide
     assert seen.get("unified_peer") is None
@@ -446,6 +451,7 @@ def test_a_stand_in_figure_is_found_only_in_an_answer_that_declines():
 
 def test_the_check_speaks_only_where_the_loop_writes_the_answer(monkeypatch):
     turn = {"answer": DECLINES_AND_SUBSTITUTES}
+    monkeypatch.setenv("AGENT_LOOP", "peers")
     assert single_loop.stand_in_check(turn) is None, "under the peers a separate writer answers"
     monkeypatch.setenv("AGENT_LOOP", "single")
     observation = single_loop.stand_in_check(turn)

@@ -1535,6 +1535,25 @@ def _personal_caller():
     return (user if user is not None else identity.personal_user()), None
 
 
+def _admin_mode_caller():
+    """``(owner, None)`` for whoever may start admin mode's runs, or ``(None, refusal)``: a signed-in
+    admin in token mode, the developer in local mode, never demo mode (stage 168)."""
+    if deployment_mode.is_demo():
+        return None, (jsonify({"error": "Forbidden", "reason": "admin_mode_unavailable"}), 403)
+    if deployment_mode.is_local():
+        return "local-admin", None
+    user, refused = _require_admin()
+    if refused is not None:
+        return None, refused
+    return str(user.id), None
+
+
+# Admin mode's runs (stage 168): a task becomes a draft pull request when the host's gate passes.
+from api.admin_routes import make_blueprint as _admin_changes_blueprint  # noqa: E402
+
+app.register_blueprint(_admin_changes_blueprint(_admin_mode_caller))
+
+
 # Users' skills (architecture stage 115): the routes live in api/skill_routes.py, so the gateway
 # can move them whole; the caller is established as the examples routes establish it.
 from api.skill_routes import make_blueprint as _skills_blueprint  # noqa: E402

@@ -20,10 +20,11 @@ export const plugin: FrontendPlugin = {
   setup(h) {
     h.add('main', { Component: ViewPane }, { key: KEY, order: 50 });
     h.add('tools.item.actions', {
-      label: (item) => (item.kind === 'plugin' && item.view ? 'Open its view' : null),
+      label: (item) => (item.kind !== 'plugin' || !item.view ? null
+        : item.installed ? 'Open its view' : item.mine ? 'Preview its view' : null),
       async run(item, shell) {
-        // The server gives the page of the version this user installed, and refuses anyone
-        // who has not installed it.
+        // The server gives the page of the version this user installed, or its author's latest
+        // as a preview before it is installed (stage 167).
         const page = await getViewPage(shell.agentConfig(), item.id);
         viewStore.set({ page });
         shell.openMain(KEY);

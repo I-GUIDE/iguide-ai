@@ -85,9 +85,16 @@ def reset_requested(token: Optional[Token]) -> None:
         _REQUESTED.reset(token)
 
 
+#: The loop a turn runs on when neither the request nor ``AGENT_LOOP`` names one. The single loop
+#: since stage 167 (decided 2026-12-02, on the knowledge-search measurement of stages 156 to 166
+#: and the six examples of stage 109); the peers stay selectable with ``AGENT_LOOP=peers``.
+DEFAULT = SINGLE
+
+
 def selected() -> bool:
-    """Whether this turn runs as one loop: the request's choice, else ``AGENT_LOOP``."""
-    choice = _REQUESTED.get() or _choice(os.getenv(ENV), where=ENV) or PEERS
+    """Whether this turn runs as one loop: the request's choice, else ``AGENT_LOOP``, else
+    ``DEFAULT``."""
+    choice = _REQUESTED.get() or _choice(os.getenv(ENV), where=ENV) or DEFAULT
     return choice == SINGLE
 
 

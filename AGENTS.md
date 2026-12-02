@@ -674,18 +674,19 @@ one tool list, keep the checks around it, and add token-budget trimming first â€
 reaches the context window sooner, not later. Design note:
 https://claude.ai/code/artifact/a9fd7318-1125-4fa9-aa3d-0b2e45321f16
 
-## One loop instead of the peers, behind a flag
+## One loop instead of the peers, by default
 
 **The supervisor-over-peers path is frozen** (maintainer, 2026-12-01). New investigation and
 development target the single loop. The peers stay as they are, still selectable
-(`AGENT_LOOP=peers`, `agentLoop: "peers"`) and still the default until the single loop's pending
-measurements are made, and their tests stay green. Do not extend them: a new capability, check or
+(`AGENT_LOOP=peers`, `agentLoop: "peers"`), and their tests stay green (they pin
+`AGENT_LOOP=peers` where they run a turn). Do not extend them: a new capability, check or
 attach point may work in the single loop only. A change that would cost effort to keep working in
 the peers is not a reason to hold the single loop back.
 
-`AGENT_LOOP=single` (or `agentLoop: "single"` on a request) runs a turn as ONE loop with one
-context and one tool list: no decider, no search/analyze/code routing
-(`agent_runtime/single_loop.py`, stage 109). **Off by default.** It is the same supervisor graph
+A turn runs as ONE loop with one context and one tool list: no decider, no search/analyze/code
+routing (`agent_runtime/single_loop.py`, stage 109). **The default since stage 167**
+(`single_loop.DEFAULT`, decided 2026-12-02); `AGENT_LOOP` or a request's `agentLoop` picks either
+loop. It is the same supervisor graph
 with a fixed route and the loop in the analyze slot, so every check after the answer is written
 is unchanged. That is the half of the section above that was worth keeping.
 
@@ -698,8 +699,8 @@ turn one that computed (stage 159). Measured beside the peers on the six example
 
 Knowledge-search turns are measured on the prototype server with `gis_harness/kb_turns.py`
 (stages 156 and 159 to 166): over three trials each, single 28 of 30 against the peers' 29, no
-invented link in either, 181 model calls against 290, 1,684 s against 2,281 s. Making it the
-default is the maintainer's decision, not yet taken. Only Lumen's deepseek-v4-flash is measured, and no other model is required ("No need, focus
+invented link in either, 181 model calls against 290, 1,684 s against 2,281 s. On those numbers it
+became the default (2026-12-02). Only Lumen's deepseek-v4-flash is measured, and no other model is required ("No need, focus
 on lumen", maintainer, 2026-12-02). A chat-only client is untested on it too, but the server-to-server chat-only
 interface is to be retired (maintainer, 2026-11-30), so that one is not a condition. The dsh comparison in `dsh_proof/` is the measurement record
 and keeps its own persona text; the runtime is `single_loop.py`.
@@ -1380,7 +1381,7 @@ change says about itself:
 - **If you add a path that grades, guards or deploys, add it to `PROTECTED`** in that file. A path
   missing from the list is a change nobody is asked to review.
 
-The gate does not open pull requests and does not run the agent; those come in later stages.
+The run around it is `agent_runtime/admin_run.py` (stage 168): a fresh clone, the opencode engine edits it, the host commits, the gate grades, and only a pass is opened as a draft pull request against `prototype` (`POST /agent/admin/changes`, admins in token mode and local mode). The GitHub token reaches git only through the environment; keep it out of every argv.
 
 ## Deployment
 

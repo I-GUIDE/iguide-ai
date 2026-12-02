@@ -1523,8 +1523,9 @@ been caught by opening the page headless with a fake bridge and reporting its co
    which is the prototype server. Its runs there drove stages 159 and 162 to 166. Measured over
    three trials each (2026-12-02): single 28 of 30, peers 29 of 30, no invented link in either;
    181 model calls against 290, 1,684 s against 2,281 s. The gap is one question's behaviour (K07:
-   over-reaching on a lookup question), a prompt matter. Making the single loop the default is
-   now the maintainer's decision on these numbers.* *The peers are frozen from 2026-12-01
+   over-reaching on a lookup question), a prompt matter. *The single loop is the default since
+   stage 167 (decided 2026-12-02). The peers are not retired yet: they stay selectable
+   (`AGENT_LOOP=peers`) and tested.* *The peers are frozen from 2026-12-01
    (maintainer): they stay selectable and tested, and new work is for the single loop only, so a
    new attach point no longer has to work in both.*
 6. **Profiles:** a deployment is a named list of plugins. *Built (stage 153): `AGENT_PROFILE`
@@ -1570,8 +1571,11 @@ step 2 and can be built beside steps 3 to 6.
 **Status.** Two parts are built: a built-in plugin can live in a package directory, so "one
 plugin" is a set of paths ([stage 131](agent-architecture-changes.md#stage-131)), and the host's
 gate grades a proposed change from outside it
-([stage 133](agent-architecture-changes.md#stage-133)). Not built: the run that produces a change,
-the harness subset in the grade, opening the pull request, and the admin's entry point.
+([stage 133](agent-architecture-changes.md#stage-133)). The run that produces a change, opening
+the draft pull request, and the admin's entry point are built
+([stage 168](agent-architecture-changes.md#stage-168); real draft pull requests from test runs
+decided 2026-12-02). Not built: the harness subset in the grade, a networkless container for the
+gate's test run, the admin's page, and the seeded and adversarial tasks run for real.
 
 **Who and where.** Role 2 or lower (`_require_admin` in `api/server.py`), token mode only, plus
 local mode for development. Never demo.
