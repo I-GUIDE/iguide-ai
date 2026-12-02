@@ -287,7 +287,35 @@ def local_runner(tree: Path, argv: List[str], timeout: int) -> Tuple[int, str]:
     return done.returncode, (done.stdout or "") + (done.stderr or "")[-2000:]
 
 
-def container_argv(image: str, tree: Path, argv: List[str], name: str) -> List[str]:
+USER_ENV = "AGENT_ADMIN_TEST_USER"
+DEFAULT_TEST_USER = "1000:1000"
+
+
+def grading_user(tree: Path) -> str:
+    """``uid:gid`` the grading container runs as, owning ``tree`` (stage 170).
+
+    The tree is made by whoever runs the gate, root on a deployment (agent-api runs as root), and
+    the image's own user (uid 1000) could not write it: on the prototype server a valid change
+    failed 21 base tests on "Permission denied: '/work/agent_chat_files'", which pass when the
+    tree is owned by the user the tests run as. So a root gate hands the tree to an unprivileged
+    user (``AGENT_ADMIN_TEST_USER``, default 1000:1000) and runs the container as that user; any
+    other gate runs it as itself, which already owns the tree. The container never runs as root."""
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        user = (os.getenv(USER_ENV) or DEFAULT_TEST_USER).strip()
+        uid, _, gid = user.partition(":")
+        uid_n, gid_n = int(uid), int(gid or uid)
+        if uid_n == 0:
+            raise GateError(f"{USER_ENV} must not be root")
+        for root, dirs, files in os.walk(tree):
+            for name in [*dirs, *files]:
+                os.lchown(os.path.join(root, name), uid_n, gid_n)
+        os.lchown(str(tree), uid_n, gid_n)
+        return f"{uid_n}:{gid_n}"
+    return f"{os.getuid()}:{os.getgid()}"
+
+
+def container_argv(image: str, tree: Path, argv: List[str], name: str,
+                   user: Optional[str] = None) -> List[str]:
     """``docker run`` argv for one grading run: the agent's own image (its interpreter and
     packages), the tree as /work, **no network**, nothing else of the host (stage 170). The branch's
     code runs when the tests import it; here it can reach nothing."""
@@ -302,6 +330,7 @@ def container_argv(image: str, tree: Path, argv: List[str], name: str) -> List[s
         "--env", "HOME=/tmp", "--env", "MPLCONFIGDIR=/tmp", "--env", "PYTHONPATH=/work",
         "--env", "PYTHONDONTWRITEBYTECODE=1",
         "-v", f"{tree}:/work:rw", "--workdir", "/work",
+        *(["--user", user] if user else []),
         "--entrypoint", "python", image, *argv,
     ]
 
@@ -313,7 +342,8 @@ def container_runner(image: str) -> Runner:
     def run(tree: Path, argv: List[str], timeout: int) -> Tuple[int, str]:
         name = f"admin-gate-{os.urandom(6).hex()}"
         try:
-            done = fork_safe.run(container_argv(image, tree, argv, name), capture_output=True,
+            user = grading_user(tree)
+            done = fork_safe.run(container_argv(image, tree, argv, name, user), capture_output=True,
                                  text=True, timeout=timeout + 30)
         except Exception as exc:  # noqa: BLE001 - a timeout or a start failure is a failed run
             fork_safe.run(["docker", "kill", name], capture_output=True)
@@ -471,6 +501,6 @@ def render(report: Dict[str, Any]) -> str:
 
 
 __all__ = ["ARCH_DOC", "GateError", "PACKAGES_DIR", "PACKAGE_TESTS_DIR", "PROTECTED", "changes",
-           "classify", "container_argv", "container_runner", "default_runner", "doc_rule", "gate",
+           "classify", "container_argv", "container_runner", "default_runner", "doc_rule", "gate", "grading_user",
            "local_runner", "parse_pytest", "prepare_tree",
            "protected_label", "render", "run_tests", "scrubbed_env"]

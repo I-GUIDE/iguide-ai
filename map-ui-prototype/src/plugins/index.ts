@@ -5,7 +5,7 @@
 // address (`?ui-without=map`), and with it every plugin that needs it.
 //
 // To add one: a directory here with `index.tsx` exporting `plugin`, and a line below.
-import { fetchPlugins, type AgentConfig, type PluginList } from '../agentClient';
+import { CREDENTIALS, absoluteUrl, authHeaders, fetchPlugins, type AgentConfig, type PluginList } from '../agentClient';
 import { REPLAY_KEY } from '../components/ReplayStrip';
 import type { ShellHost } from '../shell/host';
 import type { FrontendPlugin } from '../shell/plugin';
@@ -29,7 +29,7 @@ export const AVAILABLE: Available[] = [
   { id: 'rs-embed', needs: ['map', 'tools'], backend: 'rs_embed', load: () => import('./rs-embed') },
   { id: 'views', needs: ['tools'], load: () => import('./views') },
   { id: 'create', needs: ['tools'], backend: 'create_mode', load: () => import('./create') },
-  { id: 'admin', allowed: (cfg) => import('./admin/api').then((m) => m.adminAllowed(cfg)),
+  { id: 'admin', allowed: (cfg) => routeAllows(cfg, '/agent/admin/changes'),
     deniedWhy: 'only an admin starts admin mode\'s runs', load: () => import('./admin') },
 ];
 
@@ -46,6 +46,17 @@ function savedConfig(): AgentConfig | null {
   if (saved.mode === 'local') return null;
   return { endpoint: '/agent/chat/stream', uploadEndpoint: '/agent/files/upload', apiKey: '',
            ...(saved.cfg || {}) } as AgentConfig;
+}
+
+/** Whether a GET of ``path`` answers yes for this caller: true on 2xx, false on a refusal (401,
+ *  403, 404), null when the agent could not say. Here, not in the plugin, so that asking fetches
+ *  nothing of a plugin the caller may not have (stage 170). */
+export async function routeAllows(cfg: AgentConfig, path: string): Promise<boolean | null> {
+  try {
+    const r = await fetch(absoluteUrl(path, cfg), { credentials: CREDENTIALS, headers: authHeaders(cfg, false) });
+    if (r.ok) return true;
+    return r.status === 401 || r.status === 403 || r.status === 404 ? false : null;
+  } catch { return null; }
 }
 
 const inTime = <T,>(p: Promise<T>): Promise<T | null> =>

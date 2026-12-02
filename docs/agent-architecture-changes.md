@@ -17442,3 +17442,27 @@ run is on the prototype server. That needs no token and no engine: grading a com
   check failing fails the gate with its name.
 - A run outside local mode without a test image is refused.
 
+**Run on the prototype server (2026-12-02, a throwaway checkout at 87439c8, the deployed agent
+image as the test image).**
+- **The container is isolated as built.** A step that opened `https://example.com` failed on name
+  resolution. The container saw only `lo`, ran as uid 1000, and a write to `/etc` hit the read-only
+  file system.
+- **A broken package is rejected.** A package without a `PLUGIN` manifest failed: `import api.server`
+  raised, 23 collection errors, and `validators_bench` failed too.
+- **A valid package was not graded fairly.** It failed 21 of 5,703 base tests (441.9 s), all on
+  "Permission denied: '/work/agent_chat_files'". The gate runs as root on the deployment, so the
+  tree it prepared was root's, while the image runs as uid 1000. The same tests pass against a copy
+  owned by uid 1000 (104 passed, 0 failed). `validators_bench` passed (7.2 s).
+
+**Fixed.** The grading container now runs as the tree's owner and never as root
+(`grading_user`). A gate running as root hands the tree to `AGENT_ADMIN_TEST_USER` (default
+`1000:1000`, refused if it is root) before the run. Any other gate runs the container as itself,
+which already owns the tree. `test_admin_gate.py` now notes that its synthetic package is not a
+real one, since a real package needs `PLUGIN`.
+
+**The page's probe fetched a chunk for everyone.** The `allowed` probe lived in the admin plugin's
+`api.ts`, so every page load downloaded that small chunk to ask. The probe is now a generic
+`routeAllows(cfg, path)` in the loader, and a caller the route refuses fetches no admin code.
+Rechecked in the browser: local mode shows the section and a run, and dev mode fetches no admin
+chunk.
+

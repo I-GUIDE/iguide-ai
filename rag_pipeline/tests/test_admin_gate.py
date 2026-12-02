@@ -9,6 +9,7 @@ move the grade.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import textwrap
 from pathlib import Path
@@ -32,6 +33,12 @@ BASE = {
     "rag_pipeline/tests/test_core.py": "from agent_runtime import core\n\n\ndef test_the_answer():\n    assert core.ANSWER == 42\n",
     "docs/agent-architecture-changes.md": "# Changes\n\n## Stage 1\n\nThe first entry.\n",
 }
+# A synthetic package for this synthetic repository. In the real one a package's __init__.py must
+# also define PLUGIN (a Plugin manifest), or `import api.server` fails and so does every test
+# (found grading a real commit on the prototype server, stage 170).
+# A synthetic package for this synthetic repository. In the real one a package's __init__.py must
+# also define PLUGIN (a Plugin manifest), or `import api.server` fails and so does every test
+# (found grading a real commit on the prototype server, stage 170).
 PLUGIN = {
     f"{PKG}/doubler/__init__.py": "def double(x):\n    return x * 2\n",
     f"{PKG_TESTS}/doubler/__init__.py": "",
@@ -272,3 +279,25 @@ def test_the_base_commits_harness_check_is_part_of_the_grade(tmp_path):
     report = ag.gate(root, base, head)
     assert report["verdict"] == "fail"
     assert any("harness check validators_bench does not pass" in r for r in report["reasons"])
+
+
+
+def test_the_grading_container_runs_as_the_trees_owner_and_never_as_root(tmp_path, monkeypatch):
+    """Stage 170, on the prototype server: the tree was root's and the container ran as uid 1000,
+    and a valid change failed 21 base tests on a file store it could not create."""
+    argv = ag.container_argv("agent:img", tmp_path, ["-m", "pytest"], "n1", "1000:1000")
+    assert argv[argv.index("--user") + 1] == "1000:1000"
+    assert argv.index("--user") < argv.index("agent:img")
+    monkeypatch.setattr(ag.os, "geteuid", lambda: 1234)
+    assert ag.grading_user(tmp_path) == f"{os.getuid()}:{os.getgid()}"
+    owned = []
+    monkeypatch.setattr(ag.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(ag.os, "lchown", lambda path, uid, gid: owned.append((Path(path).name, uid, gid)))
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "a.py").write_text("x")
+    monkeypatch.delenv(ag.USER_ENV, raising=False)
+    assert ag.grading_user(tmp_path) == "1000:1000"
+    assert {n for n, *_ in owned} >= {"pkg", "a.py", tmp_path.name} and {(u, g) for _, u, g in owned} == {(1000, 1000)}
+    monkeypatch.setenv(ag.USER_ENV, "0:0")
+    with pytest.raises(ag.GateError, match="must not be root"):
+        ag.grading_user(tmp_path)

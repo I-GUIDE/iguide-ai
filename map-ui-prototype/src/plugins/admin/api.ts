@@ -23,17 +23,6 @@ async function call(cfg: AgentConfig, path: string, init: RequestInit = {}): Pro
   });
 }
 
-/** Whether the agent lets this caller start runs: true, false, or null when it did not answer. */
-export async function adminAllowed(cfg: AgentConfig): Promise<boolean | null> {
-  try {
-    const r = await fetch(absoluteUrl('/agent/admin/changes', cfg), {
-      credentials: CREDENTIALS, headers: authHeaders(cfg, false),
-    });
-    if (r.ok) return true;
-    return r.status === 401 || r.status === 403 || r.status === 404 ? false : null;
-  } catch { return null; }
-}
-
 export const listJobs = (cfg: AgentConfig): Promise<{ jobs: AdminJob[] }> => call(cfg, '/agent/admin/changes');
 export const getJob = (cfg: AgentConfig, id: string): Promise<AdminJob> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}`);
