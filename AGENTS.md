@@ -696,9 +696,10 @@ loop's draft, which it otherwise copies, links missing; and a call that failed d
 turn one that computed (stage 159). Measured beside the peers on the six examples
 × 3: 18/18 against 17/18, 22% less time, 25% fewer model calls.
 
-Not yet settled, so do not make it the default on the strength of that table: knowledge-search
-turns, measured on the prototype server with `gis_harness/kb_turns.py` (stages 156 and 159 to
-164). Only Lumen's deepseek-v4-flash is measured, and no other model is required ("No need, focus
+Knowledge-search turns are measured on the prototype server with `gis_harness/kb_turns.py`
+(stages 156 and 159 to 166): over three trials each, single 28 of 30 against the peers' 29, no
+invented link in either, 181 model calls against 290, 1,684 s against 2,281 s. Making it the
+default is the maintainer's decision, not yet taken. Only Lumen's deepseek-v4-flash is measured, and no other model is required ("No need, focus
 on lumen", maintainer, 2026-12-02). A chat-only client is untested on it too, but the server-to-server chat-only
 interface is to be retired (maintainer, 2026-11-30), so that one is not a condition. The dsh comparison in `dsh_proof/` is the measurement record
 and keeps its own persona text; the runtime is `single_loop.py`.

@@ -17236,3 +17236,33 @@ are measured first.
 lookup, and one whose result lists a file it wrote is not (`test_single_loop.py`); "unable to find"
 (`test_kb_turns.py`).
 
+**Measured (2026-12-02, prototype server, Lumen deepseek-v4-flash, `kb_turns`, three trials of each
+loop).**
+
+| | peers (stage 165 image) | single (stage 166) |
+|---|---|---|
+| OK | 29 of 30 | 28 of 30 |
+| invented links | 0 | 0 |
+| grounded links | 158 | 243 |
+| model calls | 290 | 181 |
+| tool calls | 227 | 280 |
+| time | 2,281.1 s (637.7 to 939.0 s a trial) | 1,684.1 s (379.0 to 917.0 s a trial; 602 s of it one turn) |
+
+- Peers' only failure: K01.t1, a contradiction.
+- Single's failures: K07.t0 and K10.t1.
+  - **K07.t0** hit the kit's 600 s limit with an empty answer. After searching the platform it
+    over-reached on a lookup question, through `execute_code` to Socrata (no network, as designed),
+    `web_fetch` twice, and `overpass_search` four times. Every public Overpass mirror timed out at
+    35 s each, about 175 s a call (iguide-ai #191).
+  - **K10.t1** listed external transcription services after saying no I-GUIDE notebook does the
+    task (the open policy question).
+- **K01** was OK in all three trials, with the Harvey inundation layers cited, and none of the 30
+  answers opens with a working note.
+- **The read-back rule ran live in K09.t2.** `execute_code` printed a saved result, the turn stayed
+  retrieval-only, and the standard writer wrote a linked answer.
+- Rescored with this stage's kit, stage 165's single run is 27 of 30.
+
+What is left between the loops on knowledge search is K07's behaviour: whether it searches the
+platform first, and whether it stops when it has the documents. That is the model's choice under
+the loop's prompt, and changing it is a prompt change, measured first.
+

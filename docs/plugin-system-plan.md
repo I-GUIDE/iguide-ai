@@ -1520,9 +1520,11 @@ been caught by opening the page headless with a fake bridge and reporting its co
    deepseek-v4-flash.* *The knowledge-search measurement is
    built (stage 156, `gis_harness/kb_turns.py`): ten questions, scored against the answer
    writer's citation contract, run once per loop. It runs where the knowledge base is reachable,
-   which is the prototype server. Its runs there drove stages 159 and 162 to 164: with stage 159
-   both loops answered 10 of 10 with no invented link, the single loop in 63 model calls and 346 s
-   against the peers' 96 and 692 s.* *The peers are frozen from 2026-12-01
+   which is the prototype server. Its runs there drove stages 159 and 162 to 166. Measured over
+   three trials each (2026-12-02): single 28 of 30, peers 29 of 30, no invented link in either;
+   181 model calls against 290, 1,684 s against 2,281 s. The gap is one question's behaviour (K07:
+   over-reaching on a lookup question), a prompt matter. Making the single loop the default is
+   now the maintainer's decision on these numbers.* *The peers are frozen from 2026-12-01
    (maintainer): they stay selectable and tested, and new work is for the single loop only, so a
    new attach point no longer has to work in both.*
 6. **Profiles:** a deployment is a named list of plugins. *Built (stage 153): `AGENT_PROFILE`
