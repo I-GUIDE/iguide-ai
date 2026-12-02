@@ -2,7 +2,7 @@
 // gives is a layer, so it belongs to the map (moved from App.tsx, architecture stage 134).
 import type { Geometry } from 'geojson';
 import { parseIntent } from '../../agentBrain';
-import { areaKm2, bufferFC, clipToRegion, convexHull, layerBBox, selectRelated, stats } from '../../analysis';
+import { areaKm2, bufferFC, clipToRegion, convexHull, layerBBox, selectRelated, stats } from './analysis';
 import type { LayerArtifact } from '../../contracts';
 import { kbHitsToFeatureCollections, searchKb, type KbHit } from '../../mockKb';
 import { queryOverpass } from '../../overpass';

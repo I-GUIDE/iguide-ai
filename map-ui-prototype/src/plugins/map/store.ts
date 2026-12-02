@@ -2,11 +2,11 @@
 // value so stream handlers could read it; here it is one store the plugin's components and its
 // handlers share (architecture stage 134).
 import type { Feature, FeatureCollection, Polygon } from 'geojson';
-import { layerBBox } from '../../analysis';
-import type { SelectedFeature } from '../../components/LeftPanel';
+import { layerBBox } from './analysis';
+import type { SelectedFeature } from './LeftPanel';
 import type { LayerArtifact } from '../../contracts';
-import { applyLayerAction, type LayerAction } from '../../layerHost';
-import { bboxToFC } from '../../mapFit';
+import { applyLayerAction, type LayerAction } from './layerHost';
+import { bboxToFC } from './mapFit';
 import { host } from '../../shell/host';
 import { createStore, useStore } from '../../shell/store';
 

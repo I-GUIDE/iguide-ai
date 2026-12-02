@@ -1,7 +1,7 @@
 // The thin renderer: LayerArtifact -> deck.gl layer. One switch, easy to test.
 import { BitmapLayer, GeoJsonLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { HeatmapLayer } from '@deck.gl/aggregation-layers';
-import type { LayerArtifact, RGBA } from './contracts';
+import type { LayerArtifact, RGBA } from '../../contracts';
 import type { Feature, Point } from 'geojson';
 import { routeEnds } from './routeGeometry';
 import { fillAndLine, resolveLegend } from './palette';

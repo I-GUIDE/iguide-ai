@@ -9,7 +9,7 @@
 // The list is in drawing order: later entries are drawn on top (AgentMap keeps that order,
 // except that a road network always goes beneath and a route above).
 
-import type { LayerArtifact } from './contracts';
+import type { LayerArtifact } from '../../contracts';
 
 export type LayerAction =
   | { action: 'put'; layer: LayerArtifact }

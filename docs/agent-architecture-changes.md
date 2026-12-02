@@ -155,6 +155,8 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 156 | [A measurement for knowledge-search turns](#stage-156) | 2026-12-01 | The single loop as default waits on knowledge-search turns, and the harness had none: `gis_harness/kb_turns.py` asks ten questions in either loop and scores each answer against the answer writer's citation contract (grounded, invented, contradicting, on topic), from the turn's own sources |
 | 157 | [An upload's map id is the map plugin's; api/ names no map](#stage-157) | 2026-12-01 | `Plugin.upload_fields` adds to the upload route's record; the map stamps its `layer_id` there, which the route did itself. A test holds that no code under `api/` names a map tool, event or module, the plan's step 4 "done when" for `api/` |
 | 158 | [The page follows the agent's profile](#stage-158) | 2026-12-01 | A page plugin names the agent plugin it fronts (`map`, `rs_embed`, `create_mode`); the page asks the agent's brief plugin list before it assembles itself and leaves out a page plugin whose backend is left out. With `text-only`, no Map button, no map code, chat-only turns |
+| 159 | [Who writes a single-loop answer from documents](#stage-159) | 2026-12-02 | A failed call no longer makes a single-loop turn one that computed (K01: a failed `execute_code` passed the loop's working note through), and on a retrieval-only turn the writer gets the evidence, not the loop's draft (K04: it copied the draft's bold titles, no links). The `kb_turns` kit reads the turn's evidence and judges a source on topic by its text; K08 and every "invented" link were the kit's errors |
+| 160 | [The map's files are in the map plugin's directory](#stage-160) | 2026-12-02 | Thirteen files (the deck.gl layer builder, palette, layer host, layer loading, camera fit, route geometry, analysis, the map component and its panel, four checks) move to `src/plugins/map/`; `check:shell` forbids them by directory. 30 recorded turns draw the same 21 layers, and pixels differ only as two renders of one commit do |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16970,4 +16972,34 @@ goes to the writer, the same with a working `execute_code` stays the loop's, and
 call stays the loop's. On a retrieval-only turn the writer is given the evidence and `None`
 for the draft. `test_kb_turns.py` checks the rewritten summary, and that a source is on topic
 by its text and not by an author's name.
+
+## Stage 160 — The map's files are in the map plugin's directory {#stage-160}
+
+**Why.** [plugin-system-plan.md, step 1](plugin-system-plan.md#steps) left one thing undone: "the
+map's older files still sit outside `src/plugins/map/`". Stage 134 moved the map's pane, store and
+stream handlers into the plugin, but the drawing code stayed where it was before plugins existed.
+That code is the deck.gl layer builder, the legend palette, the layer host, layer loading,
+fitting the camera, the route geometry, the in-browser analysis, the map component and its layer
+panel. So the shell check (`check:shell`) had to name eighteen files one by one to keep them out of
+the shell. "A plugin is its directory" was true of the backend's packages (stage 131), but not of
+the page's map.
+
+**Change** (`map-ui-prototype/`). Thirteen files move to `src/plugins/map/`, unchanged except
+for their relative imports: `AgentMap.tsx`, `LeftPanel.tsx`, `toDeckLayer.ts`, `palette.ts`,
+`layerHost.ts`, `layerLoad.ts`, `mapFit.ts`, `routeGeometry.ts`, `analysis.ts`, and the four
+`.check.ts` files beside them. The imports were rewritten by resolving each one against its old
+location. `rs-embed` imports `mapFit` from the map's directory, which is right: it lists the map
+in `needs`. `check:shell` now forbids these files through its "a plugin's own files" rule, and its
+list names only files that are still shared. That is the offline stand-in (`agentBrain`,
+`mockKb`, `overpass`) and the Tools tab's components. `contracts.ts` stays: its layer types are
+imported, type-only, by the shell's session store too. `layerHost.applyLayerAction` is still the
+one path for a layer change (AGENTS.md); only its directory moved.
+
+**Checked.** The type check, all 26 check scripts and a production build pass. `check:shell`:
+41 files and 1.20 MB in the shell, 6 plugin chunks loaded on demand, no plugin code in the shell.
+The 30 recorded turns of `sl-single` replayed from the commit before and from this one drew the
+same layers, 21 of 21. 23 of the 30 are identical pixel for pixel below the caption, which names
+the run's directory. The other 7 differ in the same places between two renders of this same
+commit (full-page capture timing, and one map still settling), so the move changes nothing on
+screen.
 

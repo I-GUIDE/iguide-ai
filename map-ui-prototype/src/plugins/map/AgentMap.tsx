@@ -7,8 +7,8 @@ import type { MapLayerMouseEvent } from 'react-map-gl/maplibre';
 // no deck layer was drawn. @deck.gl/maplibre is deck.gl's own fork of it for MapLibre 4.5-6.
 import { MapLibreOverlay } from '@deck.gl/maplibre';
 import type { Feature, Polygon } from 'geojson';
-import type { LayerArtifact } from '../contracts';
-import { toDeckLayer } from '../toDeckLayer';
+import type { LayerArtifact } from '../../contracts';
+import { toDeckLayer } from './toDeckLayer';
 import 'maplibre-gl/dist/maplibre-gl.css';
 // MapLibre 6 ships only ES modules and starts its worker from a URL that a bundler cannot
 // work out for itself, so the map is handed one (MapLibre's own Vite recipe). `?worker&url`

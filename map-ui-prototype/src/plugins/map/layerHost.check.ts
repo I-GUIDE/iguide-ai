@@ -1,5 +1,5 @@
 // The layer list's changes (layerHost.ts). Run: npm run check:layers
-import type { LayerArtifact } from './contracts';
+import type { LayerArtifact } from '../../contracts';
 import { applyLayerAction, describeMapAction, mapStateOf, parseMapAction } from './layerHost';
 
 let failed = 0;

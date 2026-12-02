@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { resolveLegend } from '../palette';
-import { fillOpacityOf, hasFill } from '../toDeckLayer';
-import type { LayerArtifact } from '../contracts';
+import { resolveLegend } from './palette';
+import { fillOpacityOf, hasFill } from './toDeckLayer';
+import type { LayerArtifact } from '../../contracts';
 
 export interface SelectedFeature {
   name: string;

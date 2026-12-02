@@ -3,7 +3,7 @@
 // asked for one (add_map_layer's class_colors); everything else is coloured here, so the look of
 // every categorical map is decided in one place. Same twelve hues, in the same order, that the
 // agent used to send with every layer, so maps look as they did.
-import type { Legend, RGBA } from './contracts';
+import type { Legend, RGBA } from '../../contracts';
 
 export const CATEGORY_PALETTE: RGBA[] = [
   [215, 25, 28, 200], [44, 123, 182, 200], [253, 174, 97, 200], [171, 217, 233, 200],

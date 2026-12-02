@@ -1,7 +1,7 @@
 // rs-embed's operations panel, as a frontend plugin (architecture stage 134). It fills the
 // `panel.widgets` slot under the name the backend plugin's manifest gives, so opening that
 // plugin's panel under Tools draws it. It needs the map plugin: without it this one is left out.
-import { bboxToFC } from '../../mapFit';
+import { bboxToFC } from '../map/mapFit';
 import type { FrontendPlugin } from '../../shell/plugin';
 import { fitView, layersNow, regionNow } from '../map/store';
 import { RS_SUGGESTIONS, RsPanel } from './RsPanel';

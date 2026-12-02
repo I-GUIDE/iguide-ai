@@ -3,9 +3,9 @@
 // (architecture stage 134).
 import type { FeatureCollection } from 'geojson';
 import { fetchAgentFile, type FileRecord } from '../../agentClient';
-import { describeMapAction, mapStateOf, parseMapAction } from '../../layerHost';
-import { loadLayerData, undrawnLine } from '../../layerLoad';
-import { bboxToFC } from '../../mapFit';
+import { describeMapAction, mapStateOf, parseMapAction } from './layerHost';
+import { loadLayerData, undrawnLine } from './layerLoad';
+import { bboxToFC } from './mapFit';
 import type { Shell, TurnCtx, TurnHooks } from '../../shell/plugin';
 import { extractFeatures, parseMapLayer, type MapLayerEvent } from './events';
 import {

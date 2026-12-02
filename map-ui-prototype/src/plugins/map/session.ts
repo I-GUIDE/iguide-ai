@@ -1,6 +1,6 @@
 // The map's part of a saved conversation, and of an upload (architecture stage 134).
 import type { FeatureCollection } from 'geojson';
-import { layerBBox } from '../../analysis';
+import { layerBBox } from './analysis';
 import { fetchAgentFile } from '../../agentClient';
 import type { LayerArtifact } from '../../contracts';
 import { toStoredLayer } from '../../sessionStore';

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Polygon } from 'geojson';
-import { areaKm2 } from '../../analysis';
-import { AgentMap } from '../../components/AgentMap';
-import { LeftPanel } from '../../components/LeftPanel';
+import { areaKm2 } from './analysis';
+import { AgentMap } from './AgentMap';
+import { LeftPanel } from './LeftPanel';
 import { REPLAY_KEY } from '../../components/ReplayStrip';
 import { host } from '../../shell/host';
 import { useShell } from '../../shell/ShellContext';

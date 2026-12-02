@@ -40,7 +40,7 @@ This prototype is deliberately structured so each mock swaps 1:1 for production:
 |---|---|---|
 | `src/agentBrain.ts` | keyword intent parser (the map plugin's offline demo) | the real I-GUIDE agent (LLM + tools) |
 | `src/mockKb.ts` `searchKb()` | in-memory + turf filter | OpenSearch kNN + `geo_shape` filter (Contract 2) |
-| `src/analysis.ts` | turf in the browser | agent's sandboxed Python (GeoPandas/rasterio) |
+| `src/plugins/map/analysis.ts` | turf in the browser | agent's sandboxed Python (GeoPandas/rasterio) |
 | `src/contracts.ts` | `LayerArtifact` / `SpatialFilter` | **unchanged** — the wire contract |
 | `src/overpass.ts` | direct Overpass call | direct, or proxied via a platform service |
 

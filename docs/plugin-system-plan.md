@@ -1533,8 +1533,8 @@ been caught by opening the page headless with a fake bridge and reporting its co
 Three "done when" lines below hold: 12 recorded turns replay to the same layers and pixels,
 `?ui-without=map` is a chat page that fetches no map code, and the tools plugin adds a tab and a
 composer button, and the map an answer-card section, through slots alone. Not moved: History, the
-connection settings and the model picker are the shell's own, and the map's older files still sit
-outside `src/plugins/map/`.
+connection settings and the model picker are the shell's own. The map's older files moved into
+`src/plugins/map/` in [stage 160](agent-architecture-changes.md#stage-160).
 
 **The page's layout redesign** (decided 2026-12-01, built: the shared segmented control in
 [stage 145](agent-architecture-changes.md#stage-145), the left panel in
