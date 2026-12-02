@@ -344,10 +344,32 @@ def _reads_back(call: Dict[str, Any], result: Optional[Dict[str, Any]], saved: s
         return False
     if result is None:
         return True
+    return not (_files_made(result) - saved)
+
+
+def _files_made(result: Dict[str, Any]) -> set:
+    """The files and layers a call's result says it made. A result with an ``artifacts`` list
+    (``execute_code``) is read from that list, leaving out the run's own saved program (``kind:
+    "source"``, which ``langchain_exec_tools._record_outputs`` also skips). Every run has one, so
+    counting it made a read-back computing every time (K01 on the prototype server, stage 166).
+    Printed output is not read, so a file id the read-back prints is not a file it made. Any other
+    result: every file or layer id in its text (``turn_log.parse_result``)."""
+    content = result.get("content")
+    body = content
+    if isinstance(content, str) and content.lstrip().startswith("{"):
+        try:
+            body = json.loads(content)
+        except ValueError:
+            body = None
+    if isinstance(body, dict) and isinstance(body.get("artifacts"), list):
+        made = set()
+        for art in body["artifacts"]:
+            if isinstance(art, dict) and art.get("kind") != "source":
+                made.update(str(art[k]) for k in ("file_id", "layer_id") if art.get(k))
+        return made
     from agent_runtime.turn_log import parse_result
 
-    made = set(parse_result(result.get("content"), result.get("status")).get("artifacts") or [])
-    return not (made - saved)
+    return set(parse_result(content, result.get("status")).get("artifacts") or [])
 
 
 def _retrieval_only(analysis_results: Any) -> bool:

@@ -293,6 +293,25 @@ def test_reading_back_a_saved_search_result_is_a_lookup():
     assert single_loop._retrieval_only({**turn, "tool_calls": read_tool})
 
 
+def test_a_read_back_s_own_saved_program_and_printed_ids_are_not_files_it_made():
+    """Stage 166, K01.t1 on the prototype server: every execute_code result lists the run's own
+    program as an artifact (kind "source"), so stage 164's check counted every read-back as
+    computing. A file id the read-back PRINTS is not a file it made either."""
+    saved = "file_e520def3c2a0"
+    call = {"name": "execute_code", "id": "c2", "args": {"code": f"print(open('{saved}').read())"}}
+    result = {"name": "execute_code", "tool_call_id": "c2", "content": json.dumps({
+        "ok": True, "stdout": "... see file_aaaaaaaaaaaa in the listing ...", "installed": [],
+        "artifacts": [{"file_id": "file_50ed76364af3", "filename": "read_results.py", "kind": "source"}]})}
+    turn = {"summary": "Let me compile.", "saved_results": [saved],
+            "tool_calls": [{"name": "keyword_search", "id": "c1", "args": {"query": "q"}}, call],
+            "tool_results": [{"name": "keyword_search", "tool_call_id": "c1", "content": "{}"}, result]}
+    assert single_loop._retrieval_only(turn)
+    wrote = json.loads(result["content"])
+    wrote["artifacts"].append({"file_id": "file_0123456789ab", "filename": "harvey.geojson"})
+    turn["tool_results"][1] = {**result, "content": json.dumps(wrote)}
+    assert not single_loop._retrieval_only(turn)
+
+
 def test_the_session_records_the_long_results_it_saved(monkeypatch):
     from langchain_core.messages import ToolMessage
 

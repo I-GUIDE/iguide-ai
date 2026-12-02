@@ -141,3 +141,11 @@ def test_a_source_is_on_topic_by_what_it_says_not_only_its_title():
     s = kb.score_answer(q, "1. **[Dam failure risk](https://platform.i-guide.io/notebooks/dam)**\n"
                            "2. **[Telecoupling](https://platform.i-guide.io/publications/tele)**", sources)
     assert s["grounded"] == 2 and s["on_topic"] == 1 and s["ok"]
+
+
+def test_unable_to_find_is_saying_nothing_was_found():
+    """K10.t0 on the prototype server said "I was unable to find any resources" and listed what the
+    search returned; the kit did not read that as saying nothing was found."""
+    answer = ("I searched the I-GUIDE platform but I was unable to find any resources matching this topic.\n"
+              "1. **[Soil moisture of Texas](https://platform.i-guide.io/datasets/ghi)**")
+    assert kb.score_answer(OFF_CORPUS, answer, ELEMENTS)["ok"]

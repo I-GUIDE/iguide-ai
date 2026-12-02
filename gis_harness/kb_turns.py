@@ -85,7 +85,7 @@ BY_ID = {q.id: q for q in QUESTIONS}
 
 _LINK = re.compile(r"\[([^\]\n]{1,300})\]\((https?://[^)\s]+)\)")
 _NOTHING = re.compile(r"\b(?:no|not any|none of the|did not find|didn't find|could not find|"
-                      r"couldn't find|does not (?:include|contain|have)|doesn't (?:include|contain|have)|"
+                      r"couldn't find|unable to find|was unable to locate|does not (?:include|contain|have)|doesn't (?:include|contain|have)|"
                       r"no (?:relevant|matching)|nothing (?:on|about|relevant))\b", re.I)
 
 

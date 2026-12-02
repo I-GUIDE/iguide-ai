@@ -162,6 +162,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 163 | [The writer's evidence fused by rank, with web pages after the platform's](#stage-163) | 2026-12-02 | Stage 162's LLM rerank put web pages first (K07 cited 8 external pages and no platform element; K10 recommended commercial sites) and took the single loop's ten turns from 346 to 573 s. Rank fusion (`rrf_order`) instead, no model call, and web pages after the platform's evidence unless it does not cover the question, as on the peers' route |
 | 164 | [A read-back is a lookup, and the writer's eight places go to the subject](#stage-164) | 2026-12-02 | Stage 163 run: 9/10, 378.9 s, web demoted. K01 regressed when a working `execute_code` only printed a saved search result; a call that only reads back a result the turn saved is now a lookup. K07's six-source fusion let one Chicago document past the writer's cut; documents now go first by the question's rarer subject terms. Second model not required (maintainer) |
 | 165 | [The writer reads more of the single loop's evidence; the term sort is withdrawn](#stage-165) | 2026-12-02 | Stage 164's rare-term sort made K01 cite the three documents containing "houston" (Houston County, Alabama, among them) and sank the Harvey inundation layers. Withdrawn; fusion stays, and the single loop's writer reads 24 documents of 1,200 characters instead of 8 of 2,500. K07 never searched the platform: a model choice, left for a measured change. Next run three trials |
+| 166 | [A read-back's own saved program is not a file it made](#stage-166) | 2026-12-02 | Three trials of stage 165: 26/30, 0 invented, K01 cites the Harvey layers when it works, K07 cites the platform's Chicago elements when it searches the platform. K01.t1 failed because every `execute_code` result lists its own program (`kind: "source"`); a read-back's files are now read from that list without it. Kit reads "unable to find" |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -17194,4 +17195,44 @@ both directions, and one trial cannot tell a fix from noise.
 **Tests** (`test_single_loop.py`): the stage 164 order test returns to fusion, with 28 documents
 since 24 are not reordered, and checks that the writer is built with 24 and 1,200; the peers'
 writer still reads 8 of 2,500.
+
+## Stage 166 — A read-back's own saved program is not a file it made {#stage-166}
+
+**Why.** Stage 165 deployed (prototype server, 2026-12-02), `kb_turns` on the single loop over three
+trials: 26 of 30 OK, 0 invented, 254 grounded links, 180 model calls, 1,149.4 s (368 to 395 s a
+trial). K02 to K06, K08 and K09 were OK in all three, K01 and K07 in two, K10 in one.
+- **The 24-document window works when the platform is searched.** K01 cited the Harvey inundation
+  layers in both OK trials (all four in t2), and no trial cited the Alabama map. K07.t1 searched
+  keyword and semantic and cited the five platform Chicago elements the peers cite.
+- **K01.t1 was stage 164's read-back, still counted as computing.** Its `execute_code` only printed
+  the saved result `file_e520def3c2a0`, which `saved_results` held. But every `execute_code` result
+  lists the run's own saved program among its `artifacts` (`kind: "source"`, here
+  `file_50ed76364af3`), and `turn_log.parse_result` takes every file id in the text. So nothing a
+  read-back did through `execute_code` could pass, and the working note shipped.
+- **K07 is the model's choice of searches.** t0 never searched the platform and cited only external
+  pages, though it scores OK. t2 drew the city boundary, tried to fetch Socrata from the sandbox,
+  and called `segment_region` twice, 21 calls for a lookup question. Having delivered a layer it
+  counted as computing, and its own note shipped. `segment_region` failed with HTTP 500 because the
+  prototype's rs-embed has lost its Earth Engine authorisation (since at least 2026-12-01 17:12
+  UTC). That is operational, and the maintainer has been told.
+- **K10:** t0 said "I was unable to find any resources matching this topic" and listed what the
+  search returned. The kit did not read "unable to find" as saying nothing was found. t1 listed
+  external transcription services after saying no I-GUIDE notebook does it. The web came in because
+  the platform's evidence did not cover the question, which is the rule. Whether an answer should
+  list commercial sites at all is a policy question, left open.
+
+**Change.**
+- **A read-back's files are read from its result's `artifacts` list, leaving out the run's own
+  program** (`single_loop._files_made`). That is the `kind: "source"` entry
+  `langchain_exec_tools._record_outputs` already skips. Printed output is no longer read, so a file
+  id the read-back prints is not a file it made. A result with no `artifacts` list is read as before.
+- **Kit:** "unable to find" and "was unable to locate" count as saying nothing was found.
+
+**Open, not changed:** whether a knowledge-search turn should be steered to the platform's own
+search first, and kept from computing (K07.t0 and t2). Both are prompt or `step_context` changes and
+are measured first.
+
+**Tests:** a read-back whose result lists only its own program and prints another file's id is a
+lookup, and one whose result lists a file it wrote is not (`test_single_loop.py`); "unable to find"
+(`test_kb_turns.py`).
 
