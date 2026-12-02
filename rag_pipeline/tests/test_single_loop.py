@@ -220,6 +220,32 @@ def test_the_answer_writer_gets_the_evidence_and_not_the_loops_draft(monkeypatch
     assert seen[-1][2] == {"summary": "", "tool_calls": [{"name": "admin_boundary"}]}
 
 
+def test_the_writer_reads_the_evidence_ranked_when_there_is_more_than_it_reads(monkeypatch):
+    """Stage 162, K07 on the prototype server: 46 documents in search order, the writer read the
+    first 8 (New York and CDC records) and said nothing was about Chicago. The writer's copy is
+    ranked; the turn's evidence is not touched, and eight or fewer are not ranked at all."""
+    import agent_runtime.evidence_quality as eq
+    import agent_runtime.supervisor.graph as graph
+
+    seen, ranked_calls = [], []
+    monkeypatch.setattr(graph, "default_synthesize_fn",
+                        lambda llm=None: (lambda *a, **k: seen.append(a) or "written"))
+    monkeypatch.setattr(eq, "rerank_documents",
+                        lambda q, docs, **k: ranked_calls.append(q) or list(reversed(docs)))
+    docs = [{"title": f"doc {i}", "url": f"https://platform.i-guide.io/datasets/{i}"} for i in range(12)]
+    synth = single_loop.make_synthesize_fn(object())
+    synth("heat in Chicago", docs, _results("keyword_search"), None, [], None)
+    assert ranked_calls == ["heat in Chicago"]
+    assert [d["title"] for d in seen[-1][1]][:2] == ["doc 11", "doc 10"]
+    assert docs[0]["title"] == "doc 0", "the turn's own evidence keeps its order"
+    synth("q", docs[:8], _results("keyword_search"), None, [], None)
+    assert len(ranked_calls) == 1 and seen[-1][1] == docs[:8]
+    # A rerank that raises leaves the order as it came.
+    monkeypatch.setattr(eq, "rerank_documents", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    synth("q", docs, _results("keyword_search"), None, [], None)
+    assert seen[-1][1] == docs
+
+
 def test_a_loop_that_left_no_text_falls_back_to_the_answer_writer(monkeypatch):
     assert _synthesize(monkeypatch, {"summary": "  ", "tool_calls": []}, []) \
         == "WRITTEN BY THE ANSWER WRITER"

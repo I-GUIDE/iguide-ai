@@ -362,6 +362,33 @@ def _is_stop_notice(text: str) -> bool:
     return str(text or "").lstrip().startswith("[Stopped:")
 
 
+#: How many documents the answer writer reads (``evidence_subgraph._format_documents``'s limit).
+WRITER_DOCUMENTS = 8
+
+
+def _ranked_for_writer(query: str, evidence: List[Any], llm: Optional[Any]) -> List[Any]:
+    """The turn's evidence ordered by relevance to the question, for the answer writer.
+
+    The writer reads the first ``WRITER_DOCUMENTS``. The peers' search node reranks before that
+    (``rerank_documents``); the loop's evidence arrives in the order its searches ran, so the
+    writer read whatever came back first. K07 on the prototype server (2026-12-02, "extreme heat in
+    Chicago"): 46 documents, 14 about Chicago, and the first searches were OpenGeoData's, so the
+    writer saw New York and CDC records only and answered that nothing was specific to Chicago
+    (stage 162). Only the writer's copy is reordered; the turn's evidence, which the client draws
+    its sources from and the audit reads, is left as it is. A failed rerank falls back to rank
+    fusion inside ``rerank_documents``, and anything else to the order as it came."""
+    if len(evidence) <= WRITER_DOCUMENTS:
+        return evidence
+    try:
+        from agent_runtime.evidence_quality import rerank_documents
+
+        ranked = rerank_documents(query, list(evidence), llm=llm)
+        return ranked if isinstance(ranked, list) and ranked else evidence
+    except Exception:  # noqa: BLE001 - an order is never worth the answer
+        logger.warning("could not rank the evidence for the answer writer", exc_info=True)
+        return evidence
+
+
 def make_synthesize_fn(llm: Optional[Any] = None) -> Callable[..., str]:
     """Who writes the answer of a single-loop turn.
 
@@ -391,7 +418,8 @@ def make_synthesize_fn(llm: Optional[Any] = None) -> Callable[..., str]:
             # loop's own draft as well, it followed the draft: K04 on the prototype server
             # (2026-12-01) had 38 documents, every one with a url, and a draft citing bold titles,
             # and the sent answer cited bold titles with no link (stage 159).
-            return writer(query, evidence, None, code_result, chat_history, prior_actions_note)
+            return writer(query, _ranked_for_writer(query, evidence, llm), None, code_result,
+                          chat_history, prior_actions_note)
         return writer(query, evidence, analysis_results, code_result, chat_history,
                       prior_actions_note)
 
