@@ -5,6 +5,7 @@ import type { Feature, FeatureCollection, Polygon } from 'geojson';
 import { layerBBox } from './analysis';
 import type { SelectedFeature } from './LeftPanel';
 import type { LayerArtifact } from '../../contracts';
+import type { MapView } from './AgentMap';
 import { applyLayerAction, type LayerAction } from './layerHost';
 import { bboxToFC } from './mapFit';
 import { host } from '../../shell/host';
@@ -53,6 +54,10 @@ export const refs = {
   // Progressive map: auto-reveal ONCE the first time a layer appears, then respect the
   // manual show/hide toggle (don't fight the user). Re-arm after layers are cleared.
   autoRevealed: false,
+  // Where the camera was when the pane last showed the map. The map is unmounted while its pane
+  // is shut, and it remounted at the default Midwest view, so turning it off and on again lost
+  // the place the user was looking at (prototype server, 2026-12-02). Cleared with the layers.
+  lastView: null as MapView | null,
 };
 
 /** The "Spatial tools" setting. Off, the page asks for a pure-chat turn. */

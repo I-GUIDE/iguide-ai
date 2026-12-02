@@ -157,6 +157,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 158 | [The page follows the agent's profile](#stage-158) | 2026-12-01 | A page plugin names the agent plugin it fronts (`map`, `rs_embed`, `create_mode`); the page asks the agent's brief plugin list before it assembles itself and leaves out a page plugin whose backend is left out. With `text-only`, no Map button, no map code, chat-only turns |
 | 159 | [Who writes a single-loop answer from documents](#stage-159) | 2026-12-02 | A failed call no longer makes a single-loop turn one that computed (K01: a failed `execute_code` passed the loop's working note through), and on a retrieval-only turn the writer gets the evidence, not the loop's draft (K04: it copied the draft's bold titles, no links). The `kb_turns` kit reads the turn's evidence and judges a source on topic by its text; K08 and every "invented" link were the kit's errors |
 | 160 | [The map's files are in the map plugin's directory](#stage-160) | 2026-12-02 | Thirteen files (the deck.gl layer builder, palette, layer host, layer loading, camera fit, route geometry, analysis, the map component and its panel, four checks) move to `src/plugins/map/`; `check:shell` forbids them by directory. 30 recorded turns draw the same 21 layers, and pixels differ only as two renders of one commit do |
+| 161 | [The map reopens where it was left](#stage-161) | 2026-12-02 | Turning the map off and on put the camera back at the Midwest default, because the map is unmounted while hidden. The map plugin keeps the last camera and hands it to the next mount; a new or restored conversation clears it. Checked by the real gesture: (-88.99, 40.48) z9.5 kept, against z5.2 before |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -16995,11 +16996,32 @@ list names only files that are still shared. That is the offline stand-in (`agen
 imported, type-only, by the shell's session store too. `layerHost.applyLayerAction` is still the
 one path for a layer change (AGENTS.md); only its directory moved.
 
-**Checked.** The type check, all 26 check scripts and a production build pass. `check:shell`:
+**Checked.** The type check, all 25 check scripts and a production build pass. `check:shell`:
 41 files and 1.20 MB in the shell, 6 plugin chunks loaded on demand, no plugin code in the shell.
 The 30 recorded turns of `sl-single` replayed from the commit before and from this one drew the
 same layers, 21 of 21. 23 of the 30 are identical pixel for pixel below the caption, which names
 the run's directory. The other 7 differ in the same places between two renders of this same
 commit (full-page capture timing, and one map still settling), so the move changes nothing on
 screen.
+
+## Stage 161 — The map reopens where it was left {#stage-161}
+
+**Why.** Found on the prototype server while checking stage 160 in Chrome: with McLean County's
+boundary on the map, turning the map off and on again kept the layer but put the camera back at
+a wide Midwest view. The map is unmounted while its pane is shut (the canvas is gone, which is
+what keeps a hidden MapLibre from freezing; AGENTS.md, "Verifying UI and delivery changes"), and
+`AgentMap` remounted at its hard-coded `initialViewState`. The bundle was byte-identical to the
+one before stage 160, so this predates it.
+
+**Change** (`map-ui-prototype/src/plugins/map/`). `AgentMap` takes `initialView` and reports
+`onViewChange` at the end of each move. The map plugin keeps the last camera in `refs.lastView`
+and hands it back on the next mount. A new or restored conversation clears it with the layers
+(`mapSession.reset` and `restore`), so it starts from the default or from its own layers' fit.
+The default view is now one named constant, `DEFAULT_VIEW`.
+
+**Checked in the browser** (dev server, Playwright, the real Map button). The map was opened at
+(-89.0, 40.5) zoom 5.2 and moved to (-88.99, 40.48) zoom 9.5, then turned off (no canvas) and on.
+It reopened at (-88.99, 40.48) zoom 9.5. The same run on the code before the change reopened at
+(-89.0, 40.5) zoom 5.2. The type check, the 25 check scripts and the build pass, and `check:shell`
+still finds no plugin code in the shell.
 

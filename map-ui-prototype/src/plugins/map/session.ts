@@ -19,6 +19,7 @@ export const mapSession: SessionHooks = {
     for (const id of rec.fileIds || []) refs.layerSourceFiles.add(id);
     setLayers([]);
     refs.autoRevealed = false;
+    refs.lastView = null;
     // Geometry was never stored — re-fetch each layer from the file store, which keeps its
     // files indefinitely. A layer with no sourceUrl (a local upload preview, a mock preview)
     // cannot come back; it is skipped rather than restored empty.
@@ -61,6 +62,7 @@ export const mapSession: SessionHooks = {
     refs.uploadContext = '';
     mapStore.set((s) => ({ ...s, layers: [], drawnRegion: null }));
     refs.autoRevealed = false;
+    refs.lastView = null;
   },
 };
 

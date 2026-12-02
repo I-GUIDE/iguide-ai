@@ -53,6 +53,12 @@ function DeckOverlay({ layers, onFeatureClick }: { layers: any[]; onFeatureClick
   return null;
 }
 
+/** A camera position, as MapLibre's view state names it. */
+export interface MapView { longitude: number; latitude: number; zoom: number; bearing?: number; pitch?: number }
+
+/** Where a map with nothing on it starts: the Midwest. */
+export const DEFAULT_VIEW: MapView = { longitude: -89.0, latitude: 40.5, zoom: 5.2 };
+
 interface Props {
   layers: LayerArtifact[];
   drawnRegion: Polygon | null;
@@ -62,6 +68,10 @@ interface Props {
   onFeatureClick: (feature: any, layerId: string) => void;
   onReady?: () => void;
   onResize?: () => void;
+  /** Where the camera starts when the map mounts (the map is unmounted while its pane is shut). */
+  initialView?: MapView;
+  /** The camera after each move, so the next mount can start there. */
+  onViewChange?: (view: MapView) => void;
   /** Live rectangle while the right button is held (null clears it). */
   onRegionPreview?: (poly: Polygon | null) => void;
   /** Final selection: a right-DRAG box, or a right-CLICK expanded to `clickBoxKm`. */
@@ -80,7 +90,7 @@ function boxFrom(a: [number, number], b: [number, number]): Polygon {
 const CLICK_PX = 8;
 const CLICK_BOX_KM = 2;
 
-export function AgentMap({ layers, drawnRegion, drawPreview, onMapClick, onHover, onFeatureClick, onReady, onResize, onRegionPreview, onRegionDrawn }: Props) {
+export function AgentMap({ layers, drawnRegion, drawPreview, onMapClick, onHover, onFeatureClick, onReady, onResize, onRegionPreview, onRegionDrawn, initialView, onViewChange }: Props) {
   // Right-drag selects a region (matching the rs-embed demo). Wired straight onto the
   // MapLibre instance rather than through React handlers because it needs `mousedown`/
   // `mouseup` with the BUTTON number, and because dragRotate has to be turned off first:
@@ -233,7 +243,12 @@ export function AgentMap({ layers, drawnRegion, drawPreview, onMapClick, onHover
   return (
     <div ref={wrapRef} style={{ position: 'absolute', inset: 0 }}>
     <Map
-      initialViewState={{ longitude: -89.0, latitude: 40.5, zoom: 5.2 }}
+      initialViewState={initialView ?? DEFAULT_VIEW}
+      onMoveEnd={(e: any) => {
+        const v = e?.viewState;
+        if (v) onViewChange?.({ longitude: v.longitude, latitude: v.latitude, zoom: v.zoom,
+                                bearing: v.bearing, pitch: v.pitch });
+      }}
       mapStyle={OSM_STYLE}
       workerUrl={maplibreWorkerUrl}
       // Keep the WebGL buffer so the rendered view can be exported as an image;

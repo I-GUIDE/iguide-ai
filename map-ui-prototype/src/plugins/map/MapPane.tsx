@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Polygon } from 'geojson';
 import { areaKm2 } from './analysis';
-import { AgentMap } from './AgentMap';
+import { AgentMap, type MapView } from './AgentMap';
 import { LeftPanel } from './LeftPanel';
 import { REPLAY_KEY } from '../../components/ReplayStrip';
 import { host } from '../../shell/host';
@@ -18,6 +18,7 @@ const setLayerOpacity = (id: string, opacity: number) => changeLayers({ action: 
 const clearSelection = () => mapStore.set((s) => ({ ...s, selected: null }));
 const onMapClick = (_lng: number, _lat: number) => { /* left-click inspects features */ };
 const onHover = () => {};
+const rememberView = (v: MapView) => { refs.lastView = v; };
 
 const onFeatureClick = (feature: any, layerId: string) => {
   const props = (feature && feature.properties) || {};
@@ -81,6 +82,8 @@ export function MapPane() {
           onMapClick={onMapClick} onHover={onHover} onFeatureClick={onFeatureClick}
           onReady={onMapReady}
           onResize={refitAfterResize}
+          initialView={refs.lastView ?? undefined}
+          onViewChange={rememberView}
           onRegionPreview={onRegionPreview}
           onRegionDrawn={onRegionDrawn}
         />
