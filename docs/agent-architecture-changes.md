@@ -17466,3 +17466,16 @@ real one, since a real package needs `PLUGIN`.
 Rechecked in the browser: local mode shows the section and a run, and dev mode fetches no admin
 chunk.
 
+**Rerun on the prototype server with the fix (2026-12-02, base 781ff57).** The same valid package
+(`doubler` with a `PLUGIN` manifest, its test and an architecture entry) **passes**.
+- **Base suite:** 5,704 passed, 29 skipped, 0 failed, in 440.7 s. The 21 permission failures are
+  gone.
+- **Own tests:** 1 passed.
+- **`validators_bench`:** passed (6.1 s).
+- **Where it ran:** a container of the agent's image, with no network. The whole gate took 458.9 s.
+- **As whom:** uid 1000 owned `/work` and could write to it, and the container never ran as root.
+
+The grade is ready for a real admin run. What remains is outside the code: the token, the engine
+image and its Lumen settings, a mode where an admin can call the route, and the user's go-ahead
+for the first run that opens a pull request.
+
