@@ -516,6 +516,9 @@ class OwnPeerSession:
         self.budget_cap: Optional[int] = None
         self._issued: set = set()       # tool call ids the model issued in this session
         self._dispatched: set = set()   # ...and those the loop actually started
+        # File ids of the long results this session saved and pointed the model at (_clip). A
+        # call that only reads one back looked something up; it computed nothing (stage 164).
+        self.saved_results: set = set()
         # For the in-loop checks. ``task`` is what the user asked (the model check reads the
         # model named THERE, not in the evidence appended to the peer's query); without it the
         # run's own query is read. ``map_on_screen``: a layer from an earlier turn is still on
@@ -1037,6 +1040,8 @@ class OwnPeerSession:
             SPILLS.put(key, saved)
             if self.thread_key:
                 conversation_log.save_spill(self.thread_key, cid, saved)
+        if saved.get("file_id"):
+            self.saved_results.add(str(saved["file_id"]))
         head = int(limit * _HEAD_SHARE)
         tail = max(0, limit - head)
         note = TRUNCATED_NOTE.format(omitted=len(content) - head - tail, **saved)

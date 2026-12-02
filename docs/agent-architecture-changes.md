@@ -160,6 +160,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 161 | [The map reopens where it was left](#stage-161) | 2026-12-02 | Turning the map off and on put the camera back at the Midwest default, because the map is unmounted while hidden. The map plugin keeps the last camera and hands it to the next mount; a new or restored conversation clears it. Checked by the real gesture: (-88.99, 40.48) z9.5 kept, against z5.2 before |
 | 162 | [The answer writer reads the single loop's evidence ranked](#stage-162) | 2026-12-02 | Rerun after 159: both loops 10/10, 0 invented; single K01 4 links and K04 8 (were 0); 63 against 96 model calls, 346 against 692 s. Single K07 read only the first 8 of 46 documents in search order (New York and CDC) and said nothing was about Chicago; the writer's copy is now ranked by the peers' reranker when there are more than 8 |
 | 163 | [The writer's evidence fused by rank, with web pages after the platform's](#stage-163) | 2026-12-02 | Stage 162's LLM rerank put web pages first (K07 cited 8 external pages and no platform element; K10 recommended commercial sites) and took the single loop's ten turns from 346 to 573 s. Rank fusion (`rrf_order`) instead, no model call, and web pages after the platform's evidence unless it does not cover the question, as on the peers' route |
+| 164 | [A read-back is a lookup, and the writer's eight places go to the subject](#stage-164) | 2026-12-02 | Stage 163 run: 9/10, 378.9 s, web demoted. K01 regressed when a working `execute_code` only printed a saved search result; a call that only reads back a result the turn saved is now a lookup. K07's six-source fusion let one Chicago document past the writer's cut; documents now go first by the question's rarer subject terms. Second model not required (maintainer) |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -17103,4 +17104,51 @@ commercial site, and that the time returns to stage 159's, is for the next rerun
 knowledge-base elements interleave from the top, and four web pages come last; the turn's evidence
 keeps its order; 8 documents are not touched; when the platform's documents do not mention the
 subject, a web page reaches the top two.
+
+## Stage 164 — A read-back is a lookup, and the writer's eight places go to the subject {#stage-164}
+
+**Why.** Stage 163 deployed (prototype server, 2026-12-02), `kb_turns` on the single loop: 9 of 10
+OK, 0 invented, no contradiction, 46 grounded links, 59 model calls, 378.9 s (stage 159's run:
+346.0 s; stage 162's: 573.4 s). The web pages are demoted: K10 cites no site, commercial or other,
+and says plainly that nothing was found. K04 cites six platform links. Two things are still wrong.
+- **K01 regressed through a read-back.** After seven searches the loop called `execute_code` to
+  print the first 8,000 characters of the saved OpenGeoData result, as the truncation note offers
+  (`code_loop.TRUNCATED_NOTE`: "Read it with read_text_file(…), or open it in execute_code by its
+  file_id"). The call worked, so stage 159's failed-call exemption did not apply. The turn counted
+  as one that computed, and the loop's working note shipped again ("I have enough information to
+  compile a comprehensive answer. Let me also check …"), with no link. It will recur whenever a long
+  search result is saved and read back.
+- **K07 still said only one source was about Chicago.** The evidence held 44 documents, from six
+  sources, and 13 mention Chicago, six of them from keyword search. Rank fusion gives each source
+  one or two of the writer's eight places, so keyword search's list, mostly Chicago, got its top one
+  through. The binding constraint is the cut, not the order between sources.
+
+The server session also settled the metering question from stage 163: there is no gap. In stage
+162's K01 the rerank is among the turn's six recorded calls (4,952 input and 2,467 output tokens).
+The count matched the run before by coincidence: the loop took one step fewer.
+
+**Change** (`agent_runtime/single_loop.py`, `agent_runtime/code_loop.py`).
+- **A call that only reads back a result this turn saved is a lookup.** The session records the
+  file ids of the long results it saved and pointed the model at (`OwnPeerSession.saved_results`,
+  filled in `_clip`), and the loop's result carries them (`saved_results`). An `execute_code`,
+  `read_text_file` or `read_workspace_file` call that names one of them, names no other file, and
+  whose result introduces no file or layer of its own, no longer makes the turn one that computed.
+  A call is paired with its result by id now. Without an id the name decides, as before.
+- **The writer's documents go to the question's subject first** (`_by_subject`). Each document
+  scores the subject terms it mentions (`_focus_terms`, in its title and the start of its text).
+  A term is weighted by how few of the documents mention it, so "Chicago" outweighs "heat". Rank
+  fusion breaks ties, and web pages still follow the platform's documents. No model call.
+
+**Not measured yet.** That K01 links again and K07 cites the platform's Chicago documents is the
+next rerun's to show.
+
+**Also recorded:** "No need, focus on lumen" (maintainer, 2026-12-02, relayed by the server
+session). The single loop's step-5 measurement needs no model other than Lumen's
+deepseek-v4-flash. The plan's step 5 and AGENTS.md say so.
+
+**Tests** (`test_single_loop.py`, 2 more, 1 changed): a read-back of a saved result is a lookup,
+whether through `execute_code` or `read_text_file`. It is not one when the file was not saved by
+this turn, when the run wrote a file of its own, or when it also names another file. The session
+records the file a long result was saved to. With "extreme heat in Chicago" the six Chicago
+documents come before the New York records and web pages come last.
 

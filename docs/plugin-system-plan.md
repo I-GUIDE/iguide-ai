@@ -1514,11 +1514,15 @@ been caught by opening the page headless with a fake bridge and reporting its co
    after the answer is written (`_correct_artifact_claims`), which the frozen peers share.* Map delivery, map control, the map-claim check and the
    "no map here" note move behind the attach points of step 3. "Chat-only" becomes "the map plugin
    is not loaded" and stops being a check in the core.
-5. **The single loop as the default,** after its outstanding measurements (knowledge-search turns,
-   and a model other than Lumen's), and the peers retired. *The knowledge-search measurement is
+5. **The single loop as the default,** after its outstanding measurement (knowledge-search turns),
+   and the peers retired. *A model other than Lumen's is not required: "No need, focus on lumen"
+   (maintainer, 2026-12-02, relayed by the server session), so every measurement runs on Lumen's
+   deepseek-v4-flash.* *The knowledge-search measurement is
    built (stage 156, `gis_harness/kb_turns.py`): ten questions, scored against the answer
    writer's citation contract, run once per loop. It runs where the knowledge base is reachable,
-   which is the prototype server.* *The peers are frozen from 2026-12-01
+   which is the prototype server. Its runs there drove stages 159 and 162 to 164: with stage 159
+   both loops answered 10 of 10 with no invented link, the single loop in 63 model calls and 346 s
+   against the peers' 96 and 692 s.* *The peers are frozen from 2026-12-01
    (maintainer): they stay selectable and tested, and new work is for the single loop only, so a
    new attach point no longer has to work in both.*
 6. **Profiles:** a deployment is a named list of plugins. *Built (stage 153): `AGENT_PROFILE`

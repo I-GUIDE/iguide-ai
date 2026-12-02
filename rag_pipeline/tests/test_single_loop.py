@@ -242,8 +242,9 @@ def test_the_writer_reads_every_search_s_top_and_web_pages_last(monkeypatch):
     synth = single_loop.make_synthesize_fn(object())
     synth("extreme heat in Chicago", evidence, _results("keyword_search"), None, [], None)
     got = [d["title"] for d in seen[-1][1]]
-    assert got[:4] == ["New York heat record 0", "Chicago heat element 0",
-                       "New York heat record 1", "Chicago heat element 1"]
+    # Stage 164: what mentions the place goes first, each search's own order kept among equals.
+    assert got[:6] == [f"Chicago heat element {i}" for i in range(6)]
+    assert got[6:8] == ["New York heat record 0", "New York heat record 1"]
     assert all("web page" in t for t in got[-4:]) and len(got) == len(evidence)
     assert evidence[0]["title"] == "New York heat record 0" and evidence[6]["source"] == "web"
     synth("q", evidence[:8], _results("keyword_search"), None, [], None)
@@ -253,6 +254,43 @@ def test_the_writer_reads_every_search_s_top_and_web_pages_last(monkeypatch):
     off = [_doc("keyword", i, f"Soil moisture {i}") for i in range(8)]
     synth("piano transcription notebooks", off + web, _results("keyword_search"), None, [], None)
     assert "web page" in seen[-1][1][1]["title"]
+
+
+def test_reading_back_a_saved_search_result_is_a_lookup():
+    """Stage 164, K01 on the prototype server: seven searches, then execute_code printing the
+    saved OpenGeoData result, which worked; the working note shipped as the answer."""
+    saved = "file_cba89c2a3018"
+    calls = [{"name": "opengeodata_search", "id": "c1", "args": {"query": "flood Houston"}},
+             {"name": "execute_code", "id": "c2",
+              "args": {"code": f"print(open('{saved}').read()[:8000])"}}]
+    results = [_ran("opengeodata_search", {"results": [{"title": "Harvey"}]}) | {"tool_call_id": "c1"},
+               _ran("execute_code", {"ok": True, "stdout": "Harvey ..."}) | {"tool_call_id": "c2"}]
+    turn = {"summary": "Let me compile the findings.", "tool_calls": calls, "tool_results": results,
+            "saved_results": [saved]}
+    assert single_loop._retrieval_only(turn)
+    # Not a read-back: the file was not one this turn saved, or the run wrote a file of its own.
+    assert not single_loop._retrieval_only({**turn, "saved_results": []})
+    wrote = [results[0], _ran("execute_code", {"ok": True, "file_id": "file_0123456789ab"})
+             | {"tool_call_id": "c2"}]
+    assert not single_loop._retrieval_only({**turn, "tool_results": wrote})
+    other = [calls[0], {"name": "execute_code", "id": "c2",
+                        "args": {"code": f"open('{saved}'); open('file_aaaaaaaaaaaa')"}}]
+    assert not single_loop._retrieval_only({**turn, "tool_calls": other})
+    read_tool = [calls[0], {"name": "read_text_file", "id": "c2", "args": {"path": saved}}]
+    assert single_loop._retrieval_only({**turn, "tool_calls": read_tool})
+
+
+def test_the_session_records_the_long_results_it_saved(monkeypatch):
+    from langchain_core.messages import ToolMessage
+
+    from agent_runtime import code_loop, file_store
+
+    monkeypatch.setattr(code_loop, "inline_chars", lambda: 100)
+    monkeypatch.setattr(file_store, "create_output_file",
+                        lambda name, content: {"file_id": "file_feedfacecafe", "filename": name})
+    session = code_loop.OwnPeerSession(_Model(), [], "system", None)
+    session._clip(ToolMessage(content="x" * 500, tool_call_id="t1", name="keyword_search"))
+    assert session.saved_results == {"file_feedfacecafe"}
 
 
 def test_a_loop_that_left_no_text_falls_back_to_the_answer_writer(monkeypatch):

@@ -28,6 +28,7 @@ LangChain's full ones.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -309,6 +310,8 @@ def make_loop_fn(*, llm: Optional[Any], input_file_ids: Optional[List[str]] = No
             "tool_calls": run.artifacts.get("tool_calls") or [],
             "tool_results": run.artifacts.get("tool_results") or [],
             "bound_tools": sorted({str(t.name) for t in bound}),
+            # The long results this run saved to files and showed the model only in part.
+            "saved_results": sorted(getattr(session, "saved_results", None) or ()),
             "bound_tool_docs": {str(t.name): str(getattr(t, "description", "") or "")
                                 .strip().split("\n")[0][:200] for t in bound},
         }
@@ -326,16 +329,43 @@ def make_loop_fn(*, llm: Optional[Any], input_file_ids: Optional[List[str]] = No
 
 # --- who writes the answer --------------------------------------------------------------------
 
+_FILE_ID = re.compile(r"\bfile_[0-9a-f]{8,}\b")
+#: Tools that read a file back; one that reads only this turn's own saved results looked it up.
+_READERS = frozenset({"execute_code", "read_text_file", "read_workspace_file"})
+
+
+def _reads_back(call: Dict[str, Any], result: Optional[Dict[str, Any]], saved: set) -> bool:
+    """Whether a call only read back a long result this turn saved (``code_loop._clip``): it names
+    one of those files, no other file, and its result introduces no file or layer of its own."""
+    if str(call.get("name") or "") not in _READERS or not saved:
+        return False
+    named = set(_FILE_ID.findall(json.dumps(call.get("args") or {}, default=str)))
+    if not named or not named <= saved:
+        return False
+    if result is None:
+        return True
+    from agent_runtime.turn_log import parse_result
+
+    made = set(parse_result(result.get("content"), result.get("status")).get("artifacts") or [])
+    return not (made - saved)
+
+
 def _retrieval_only(analysis_results: Any) -> bool:
     """Whether the loop's turn only LOOKED THINGS UP: every tool it called was a retrieval, a
-    method lookup, a page fetch or a skill load, or failed. A turn that ran any other tool and got
-    a result computed or delivered something, and its own last message is the account of that.
+    method lookup, a page fetch or a skill load, or failed, or only read back a search result the
+    turn had saved to a file. A turn that ran any other tool and got a result computed or
+    delivered something, and its own last message is the account of that.
 
     A failed call computed nothing (stage 159). On the prototype server's knowledge-search run
     (2026-12-01, K01), six searches gathered 42 documents, then one ``execute_code`` call failed
     to start; the call made the turn count as computing, and the loop's working note ("The docker
     sandbox isn't available, but I already have the key content … Let me compile the findings.")
-    shipped as the answer, with bold titles and no links."""
+    shipped as the answer, with bold titles and no links.
+
+    Nor did a read-back (stage 164). The same question on the next run (2026-12-02): after seven
+    searches the loop opened the saved OpenGeoData result in ``execute_code`` and printed its first
+    8,000 characters, which the truncation note offers. The call worked, the turn counted as
+    computing, and the working note shipped again, with no link."""
     from agent_runtime.supervisor.graph import _METHOD_TOOLS, _RETRIEVAL_TOOLS
     from agent_runtime.turn_log import parse_result
 
@@ -349,9 +379,27 @@ def _retrieval_only(analysis_results: Any) -> bool:
     results = [r for r in (analysis_results.get("tool_results") or []) if isinstance(r, dict)]
     if not results:
         return names <= lookups
-    worked = {str(r.get("name") or "") for r in results
-              if parse_result(r.get("content"), r.get("status")).get("ok")}
-    return not (worked - lookups)
+    saved = {str(f) for f in (analysis_results.get("saved_results") or [])}
+    by_id = {str(r.get("tool_call_id") or ""): r for r in results}
+    for call in calls:
+        name = str(call.get("name") or "")
+        if name in lookups:
+            continue
+        result = by_id.get(str(call.get("id") or call.get("tool_call_id") or ""))
+        if result is not None and not parse_result(result.get("content"), result.get("status")).get("ok"):
+            continue                      # failed: computed nothing
+        if _reads_back(call, result, saved):
+            continue                      # read a saved search result: looked it up
+        if result is None and not any(str(r.get("name") or "") == name for r in results):
+            continue                      # never ran
+        if result is None:
+            # No id to pair by: the name's results decide, as before stage 164.
+            if any(str(r.get("name") or "") == name
+                   and parse_result(r.get("content"), r.get("status")).get("ok") for r in results):
+                return False
+            continue
+        return False
+    return True
 
 
 def _is_stop_notice(text: str) -> bool:
@@ -373,6 +421,35 @@ def _is_web(doc: Any) -> bool:
     return "web" in {str(src.get(k) or "").strip().lower() for k in ("source", "source_system", "element_type")}
 
 
+def _doc_text(doc: Any) -> str:
+    src = doc.get("document") if isinstance(doc, dict) and isinstance(doc.get("document"), dict) else doc
+    if not isinstance(src, dict):
+        return ""
+    body = " ".join(str(src.get(k) or "") for k in ("contents", "snippet", "text", "abstract", "description"))
+    return f"{src.get('title') or src.get('name') or ''} {body[:1500]}".lower()
+
+
+def _by_subject(query: str, docs: List[Any]) -> List[Any]:
+    """``docs`` with the ones that mention more of the question's subject first, a term counted by
+    how few of the documents mention it, so the place in "extreme heat in Chicago" outweighs
+    "heat". Ties keep the order given (rank fusion). Stage 164: under fusion alone each of K07's six
+    searches got one or two of the writer's eight places, and keyword search, whose list was mostly
+    Chicago's, got its top one through; the answer said only one source was about Chicago."""
+    import math
+
+    from agent_runtime.supervisor.graph import _focus_terms
+
+    terms = list(dict.fromkeys(_focus_terms(query)))
+    if not terms or len(docs) <= 1:
+        return docs
+    texts = [_doc_text(d) for d in docs]
+    df = {t: sum(1 for x in texts if t in x) for t in terms}
+    weight = {t: math.log((1 + len(docs)) / (1 + n)) + 1.0 for t, n in df.items() if n}
+    score = [sum(w for t, w in weight.items() if t in x) for x in texts]
+    order = sorted(range(len(docs)), key=lambda i: (-round(score[i], 6), i))
+    return [docs[i] for i in order]
+
+
 def _ranked_for_writer(query: str, evidence: List[Any], llm: Optional[Any] = None) -> List[Any]:
     """The turn's evidence in the order the answer writer should read it.
 
@@ -382,7 +459,7 @@ def _ranked_for_writer(query: str, evidence: List[Any], llm: Optional[Any] = Non
     OpenGeoData's, and the writer saw New York and CDC records only and answered that nothing was
     specific to Chicago (stage 162).
 
-    Two rules, both the peers' (stage 163):
+    Three rules. The first two are the peers' (stage 163), the third this loop's (stage 164):
     - **Sources are fused by rank** (``rrf_order``): each search's own order, interleaved, so the
       top of every search reaches the writer. Stage 162 used the LLM reranker instead. It made the
       single loop's ten questions take 66% longer (346 s to 573 s), and it put web pages first: K07
@@ -391,6 +468,8 @@ def _ranked_for_writer(query: str, evidence: List[Any], llm: Optional[Any] = Non
     - **Web pages come after the platform's evidence,** unless that evidence does not cover the
       question (``_platform_evidence_is_unhelpful``), which is when the peers' search node brings
       the web in at all. OpenGeoData records are not web pages: the platform draws them as cards.
+    - **A document that mentions more of the question's subject goes first** (``_by_subject``),
+      fusion breaking ties. Fusion alone gave each search the same few places.
 
     Only the writer's copy is reordered; the turn's evidence, which the client draws its sources
     from and the audit reads, keeps its order. Any failure leaves the order as it came."""
@@ -400,11 +479,14 @@ def _ranked_for_writer(query: str, evidence: List[Any], llm: Optional[Any] = Non
         from agent_runtime.evidence_quality import rrf_order
         from agent_runtime.supervisor.graph import _platform_evidence_is_unhelpful
 
+        def order(docs: List[Any]) -> List[Any]:
+            return _by_subject(query, rrf_order(list(docs)))
+
         web = [d for d in evidence if _is_web(d)]
         rest = [d for d in evidence if not _is_web(d)]
         if not web or not rest or _platform_evidence_is_unhelpful(evidence, query):
-            return rrf_order(list(evidence))
-        return rrf_order(rest) + rrf_order(web)
+            return order(evidence)
+        return order(rest) + order(web)
     except Exception:  # noqa: BLE001 - an order is never worth the answer
         logger.warning("could not order the evidence for the answer writer", exc_info=True)
         return evidence
