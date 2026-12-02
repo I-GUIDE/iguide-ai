@@ -1575,8 +1575,9 @@ gate grades a proposed change from outside it
 the draft pull request, and the admin's entry point are built
 ([stage 168](agent-architecture-changes.md#stage-168); real draft pull requests from test runs
 decided 2026-12-02), and the admin's page ([stage 169](agent-architecture-changes.md#stage-169)).
-Not built: the harness subset in the grade, a networkless container for the gate's test run, and
-the seeded and adversarial tasks run for real (they need the engine image and a token on the server).
+The grade runs in a container with no network and includes the base commit's offline harness
+check ([stage 170](agent-architecture-changes.md#stage-170)). Not built: the seeded and adversarial
+tasks run for real (they need the engine image and a token on the server).
 
 **Who and where.** Role 2 or lower (`_require_admin` in `api/server.py`), token mode only, plus
 local mode for development. Never demo.

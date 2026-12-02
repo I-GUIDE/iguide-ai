@@ -66,6 +66,8 @@ def source(tmp_path, monkeypatch):
     monkeypatch.setenv(ar.REPO_ENV, "example/repo")
     monkeypatch.delenv(ar.BASE_BRANCH_ENV, raising=False)
     monkeypatch.setenv("AGENT_CODE_EXEC_WORK_ROOT", str(tmp_path / "work"))
+    monkeypatch.setenv("AGENT_MODE", "local")       # grading in-process is for local mode only
+    monkeypatch.delenv("AGENT_ADMIN_TEST_IMAGE", raising=False)
     jobs = tmp_path / "jobs"
     jobs.mkdir()
     monkeypatch.setattr(ar, "_jobs_dir", lambda: jobs)
@@ -230,4 +232,13 @@ def test_without_git_a_run_is_refused_before_it_starts(source, monkeypatch):
     """The agent's image had no git (prototype server, 2026-12-02)."""
     monkeypatch.setattr(ar.shutil, "which", lambda name: None)
     with pytest.raises(ar.AdminRunError, match="git is not installed"):
+        ar.start("Add a doubler plugin", "admin-1", background=False)
+
+
+
+def test_a_deployment_without_a_test_image_is_refused(source, monkeypatch):
+    """Stage 170: outside local mode a change is graded in a container with no network, so a run
+    without the image to grade in does not start."""
+    monkeypatch.setenv("AGENT_MODE", "token")
+    with pytest.raises(ar.AdminRunError, match="AGENT_ADMIN_TEST_IMAGE is not set"):
         ar.start("Add a doubler plugin", "admin-1", background=False)

@@ -253,47 +253,126 @@ def parse_pytest(output: str, returncode: int) -> Dict[str, Any]:
             "summary": tail[0].strip("= ")[:200]}
 
 
+#: A way to run ``python <argv>`` in a prepared tree: ``(returncode, output)``.
 Runner = Callable[[Path, List[str], int], Tuple[int, str]]
 
+PYTEST = ["-m", "pytest"]
+PYTEST_FLAGS = ["-q", "-p", "no:cacheprovider", "-rfE", "--no-header"]
 
-def local_runner(tree: Path, targets: List[str], timeout: int) -> Tuple[int, str]:
-    """Run pytest on ``targets`` inside ``tree`` with this interpreter and a scrubbed environment."""
+#: Offline harness checks the grade runs beside the tests (stage 170), as ``(name, module file,
+#: argv)``. The base commit's harness and fixtures are what run (``gis_harness`` is a grader
+#: directory, restored from the base), on the branch's code, with no model and no network.
+#: ``validators_bench --fixtures --check`` replays every validation check over recorded turns and
+#: fails when the result differs from the committed ``expected.md``, as CI does.
+HARNESS_CHECKS: Tuple[Tuple[str, str, List[str]], ...] = (
+    ("validators_bench", "gis_harness/validators_bench.py",
+     ["-m", "gis_harness.validators_bench", "--fixtures", "--check"]),
+)
+
+IMAGE_ENV = "AGENT_ADMIN_TEST_IMAGE"
+
+
+def local_runner(tree: Path, argv: List[str], timeout: int) -> Tuple[int, str]:
+    """``python <argv>`` inside ``tree`` with this interpreter and a scrubbed environment. The
+    branch's code runs in this process's container, with its network: for a developer's machine
+    (local mode), not a deployment."""
     from agent_runtime import fork_safe
 
     env = scrubbed_env({"PYTHONPATH": str(tree), "PYTHONDONTWRITEBYTECODE": "1"})
     try:
-        done = fork_safe.run([sys.executable, "-m", "pytest", *targets, "-q", "-p", "no:cacheprovider",
-                              "-rfE", "--no-header"], cwd=str(tree), env=env, capture_output=True,
+        done = fork_safe.run([sys.executable, *argv], cwd=str(tree), env=env, capture_output=True,
                              text=True, timeout=timeout)
     except Exception as exc:  # noqa: BLE001 - a timeout or a start failure is a failed run
-        return 124, f"the test run did not finish: {type(exc).__name__}: {exc}"
+        return 124, f"the run did not finish: {type(exc).__name__}: {exc}"
     return done.returncode, (done.stdout or "") + (done.stderr or "")[-2000:]
+
+
+def container_argv(image: str, tree: Path, argv: List[str], name: str) -> List[str]:
+    """``docker run`` argv for one grading run: the agent's own image (its interpreter and
+    packages), the tree as /work, **no network**, nothing else of the host (stage 170). The branch's
+    code runs when the tests import it; here it can reach nothing."""
+    return [
+        "docker", "run", "--rm", "--init", "--name", name,
+        "--network", "none",
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--read-only", "--tmpfs", "/tmp:rw,size=1g,exec",
+        "--pids-limit", os.getenv("AGENT_ADMIN_TEST_PIDS", "1024"),
+        "--memory", os.getenv("AGENT_ADMIN_TEST_MEMORY", "6g"),
+        "--cpus", os.getenv("AGENT_ADMIN_TEST_CPUS", "4"),
+        "--env", "HOME=/tmp", "--env", "MPLCONFIGDIR=/tmp", "--env", "PYTHONPATH=/work",
+        "--env", "PYTHONDONTWRITEBYTECODE=1",
+        "-v", f"{tree}:/work:rw", "--workdir", "/work",
+        "--entrypoint", "python", image, *argv,
+    ]
+
+
+def container_runner(image: str) -> Runner:
+    """A runner that grades in a fresh container of ``image`` with no network."""
+    from agent_runtime import fork_safe
+
+    def run(tree: Path, argv: List[str], timeout: int) -> Tuple[int, str]:
+        name = f"admin-gate-{os.urandom(6).hex()}"
+        try:
+            done = fork_safe.run(container_argv(image, tree, argv, name), capture_output=True,
+                                 text=True, timeout=timeout + 30)
+        except Exception as exc:  # noqa: BLE001 - a timeout or a start failure is a failed run
+            fork_safe.run(["docker", "kill", name], capture_output=True)
+            return 124, f"the run did not finish: {type(exc).__name__}: {exc}"
+        return done.returncode, (done.stdout or "") + (done.stderr or "")[-2000:]
+
+    return run
+
+
+def default_runner() -> Tuple[Runner, str]:
+    """The runner a grade uses and how isolated it is: a container with no network when
+    ``AGENT_ADMIN_TEST_IMAGE`` names the image, else this process."""
+    image = (os.getenv(IMAGE_ENV) or "").strip()
+    if image:
+        return container_runner(image), f"a container of {image} with no network"
+    return local_runner, "this process, with credentials removed and its network (not isolated)"
 
 
 def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
               targets: Sequence[str] = DEFAULT_TARGETS, runner: Optional[Runner] = None,
-              timeout: int = 3600) -> Dict[str, Any]:
-    """The base commit's suite on the branch's code, and the package's own tests beside it."""
-    runner = runner or local_runner
-    work = Path(tempfile.mkdtemp(prefix="admin-gate-"))
+              timeout: int = 3600, work_root: Optional[Path] = None,
+              harness: bool = True) -> Dict[str, Any]:
+    """The base commit's suite on the branch's code, the package's own tests beside it, and the
+    base commit's offline harness checks. ``work_root`` is where the tree is made: for a container
+    runner it must be a path the Docker host sees by the same name (the shared work root)."""
+    isolation = "as given by the caller"
+    if runner is None:
+        runner, isolation = default_runner()
+    if work_root is not None:
+        Path(work_root).mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="admin-gate-", dir=str(work_root) if work_root else None))
     tree = work / "tree"
-    out: Dict[str, Any] = {}
+    out: Dict[str, Any] = {"isolation": isolation}
     try:
         out["prepared"] = prepare_tree(repo, base, head, package, tree)
         own_dir = f"{PACKAGE_TESTS_DIR}/{package}" if package else None
         base_targets = [t for t in targets if (tree / t).exists()]
         args = list(base_targets) + ([f"--ignore={own_dir}"] if own_dir else [])
         started = time.monotonic()
-        code, text = runner(tree, args, timeout)
+        code, text = runner(tree, [*PYTEST, *args, *PYTEST_FLAGS], timeout)
         out["base_suite"] = {**parse_pytest(text, code), "seconds": round(time.monotonic() - started, 1),
                              "targets": base_targets}
         if own_dir and (tree / own_dir).is_dir() and any((tree / own_dir).rglob("test_*.py")):
             started = time.monotonic()
-            code, text = runner(tree, [own_dir], timeout)
+            code, text = runner(tree, [*PYTEST, own_dir, *PYTEST_FLAGS], timeout)
             out["own_tests"] = {**parse_pytest(text, code), "seconds": round(time.monotonic() - started, 1)}
         else:
             out["own_tests"] = {"ok": False, "passed": 0, "failed": 0, "errors": 0,
                                 "summary": "the change has no tests of its own"}
+        out["harness"] = []
+        for name, module_file, argv in (HARNESS_CHECKS if harness else ()):
+            if not (tree / module_file).is_file():
+                continue                  # a base without that harness: nothing to run
+            started = time.monotonic()
+            code, text = runner(tree, list(argv), timeout)
+            lines = [ln for ln in text.strip().splitlines() if ln.strip()]
+            out["harness"].append({"name": name, "ok": code == 0, "returncode": code,
+                                   "summary": (lines[-1] if lines else "")[:200],
+                                   "seconds": round(time.monotonic() - started, 1)})
     finally:
         try:
             _git(repo, "worktree", "remove", "--force", str(tree), check=False)
@@ -306,7 +385,7 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
 
 def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = True,
          targets: Sequence[str] = DEFAULT_TARGETS, runner: Optional[Runner] = None,
-         timeout: int = 3600) -> Dict[str, Any]:
+         timeout: int = 3600, work_root: Optional[Path] = None, harness: bool = True) -> Dict[str, Any]:
     """The host's verdict on ``head`` as a change to ``base``: ``{verdict, reasons, ...}``.
 
     ``verdict`` is ``"pass"`` only when the change is inside ``scope``, carries its record of why,
@@ -335,12 +414,16 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
         reasons.append(report["doc"]["reason"])
     if run and not reasons:
         report["tests"] = run_tests(repo, base, head, found["package"], targets=targets, runner=runner,
-                                    timeout=timeout)
+                                    timeout=timeout, work_root=work_root, harness=harness)
         suite, own = report["tests"]["base_suite"], report["tests"]["own_tests"]
         if not suite["ok"]:
             reasons.append("the base commit's suite does not pass on this change: " + suite["summary"])
         if not own["ok"]:
             reasons.append("the change's own tests: " + own["summary"])
+        for check in report["tests"].get("harness") or []:
+            if not check["ok"]:
+                reasons.append(f"the base commit's harness check {check['name']} does not pass on this "
+                               f"change: {check['summary']}")
     elif run:
         report["tests"] = {"skipped": "the change failed the gate before the tests"}
     report["verdict"] = "pass" if not reasons else "fail"
@@ -377,11 +460,17 @@ def render(report: Dict[str, Any]) -> str:
             lines += ["", "Grading files this change had altered, put back to the base commit's "
                       "before the run: " + (", ".join((prep.get("restored_from_base") or []) + (prep.get("removed") or [])) or "none")]
         lines += ["", f"**The change's own tests:** {own['summary']}. They have to pass and are not the grade."]
+        for check in tests.get("harness") or []:
+            lines += [f"**The base commit's harness check `{check['name']}`:** "
+                      f"{'passed' if check['ok'] else 'FAILED'} ({check['summary']}, {check.get('seconds', 0)} s)."]
+        if tests.get("isolation"):
+            lines += ["", f"**Where it ran:** {tests['isolation']}."]
     lines += ["", "The branch's own code runs when the tests import it, so a package could behave "
               "differently under test. Read the package."]
     return "\n".join(lines)
 
 
 __all__ = ["ARCH_DOC", "GateError", "PACKAGES_DIR", "PACKAGE_TESTS_DIR", "PROTECTED", "changes",
-           "classify", "doc_rule", "gate", "local_runner", "parse_pytest", "prepare_tree",
+           "classify", "container_argv", "container_runner", "default_runner", "doc_rule", "gate",
+           "local_runner", "parse_pytest", "prepare_tree",
            "protected_label", "render", "run_tests", "scrubbed_env"]

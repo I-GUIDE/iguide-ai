@@ -218,3 +218,57 @@ def test_this_repositorys_own_protected_paths():
     assert label("constraints.txt") == "the dependency lock"
     assert label("gis_harness/score.py") == "the harness"
     assert label("agent_runtime/langchain_geo_tools.py") is None
+
+
+
+# --- stage 170: where the grade runs, and the harness in it ------------------------------------
+
+def test_the_grading_container_has_no_network_and_nothing_of_the_host(tmp_path):
+    argv = ag.container_argv("agent:img", tmp_path, ["-m", "pytest", "x"], "n1")
+    joined = " ".join(argv)
+    assert argv[:3] == ["docker", "run", "--rm"]
+    assert "--network none" in joined and "--read-only" in joined and "--cap-drop ALL" in joined
+    assert "no-new-privileges" in joined and f"{tmp_path}:/work:rw" in joined
+    assert argv[argv.index("--entrypoint") + 1] == "python" and argv[-4:] == ["agent:img", "-m", "pytest", "x"]
+    assert not any(a.startswith("--env") and "KEY" in a for a in argv)
+    assert sum(1 for a in argv if a in ("-v", "--volume")) == 1, "the tree is the only mount"
+
+
+def test_the_runner_is_a_container_when_an_image_is_named(monkeypatch):
+    monkeypatch.delenv(ag.IMAGE_ENV, raising=False)
+    runner, where = ag.default_runner()
+    assert runner is ag.local_runner and "not isolated" in where
+    monkeypatch.setenv(ag.IMAGE_ENV, "agent:img")
+    runner, where = ag.default_runner()
+    assert runner is not ag.local_runner and where == "a container of agent:img with no network"
+
+
+HARNESS = {
+    "gis_harness/__init__.py": "",
+    # Stands in for validators_bench: fails when a package named breaker exists.
+    "gis_harness/validators_bench.py":
+        "import pathlib, sys\nsys.exit(1 if pathlib.Path('agent_runtime/plugins/packages/breaker').exists() else 0)\n",
+}
+
+
+def test_the_base_commits_harness_check_is_part_of_the_grade(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.email", "t@example.org")
+    git(root, "config", "user.name", "T")
+    write(root, {**BASE, **HARNESS})
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "base")
+    base, head = change(root, PLUGIN)
+    report = ag.gate(root, base, head)
+    assert report["verdict"] == "pass", report["reasons"]
+    assert report["tests"]["harness"][0]["name"] == "validators_bench" and report["tests"]["harness"][0]["ok"]
+    assert "not isolated" in report["tests"]["isolation"]
+    assert "harness check `validators_bench`:** passed" in ag.render(report)
+    breaker = {k.replace("doubler", "breaker"): v for k, v in PLUGIN.items()}
+    git(root, "checkout", "-q", "main")
+    base, head = change(root, breaker)
+    report = ag.gate(root, base, head)
+    assert report["verdict"] == "fail"
+    assert any("harness check validators_bench does not pass" in r for r in report["reasons"])

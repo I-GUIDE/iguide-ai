@@ -166,6 +166,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 167 | [The single loop is the default, and an author previews a draft's view](#stage-167) | 2026-12-02 | `single_loop.DEFAULT = SINGLE` on stage 166's measurement (28/30 against 29/30, 181 calls against 290); the peers stay selectable and frozen. An author may open an uninstalled plugin's view as a marked preview; nobody else sees it |
 | 168 | [Admin mode's run: a task becomes a draft pull request](#stage-168) | 2026-12-02 | Fresh clone at a base, the opencode engine edits it, the host commits, the stage 133 gate grades, and only a pass is pushed and opened as a draft against `prototype`. Token through the environment only. `POST /agent/admin/changes` starts a background job, for admins in token mode and local mode |
 | 169 | [Admin mode's page](#stage-169) | 2026-12-02 | A left-panel section where an admin starts a run and follows it to the gate's verdict and the draft pull request. A page plugin may declare `allowed`, a probe that fails closed: the admin plugin loads only when `GET /agent/admin/changes` says yes in time. Local mode shows it and ran a job to its recorded failure; dev mode and a dead agent fetch none of it |
+| 170 | [The grade runs in a container with no network, and includes the harness](#stage-170) | 2026-12-02 | `container_runner`: each grading step in a fresh container of the agent's image, `--network none`, read-only, no capabilities, the tree its only mount. A deployment without `AGENT_ADMIN_TEST_IMAGE` refuses runs; local mode may grade in-process. The base commit's `validators_bench --fixtures --check` joins the grade |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -17395,4 +17396,49 @@ section, and the server still checks every request.
   no plugin code in the shell, with 8 plugin chunks loaded on demand.
 
 **Tests:** `test_admin_run.py` checks that the job list carries a rejected job's reason.
+
+## Stage 170 — The grade runs in a container with no network, and includes the harness {#stage-170}
+
+**Why.** Two of Phase 3's open items, buildable without anything from the maintainer.
+- **Isolation.** The gate ran the base commit's tests in the agent's own container, with
+  credentials removed (`scrubbed_env`). The branch's code runs when the tests import it, so a
+  proposed package could still reach the network, and anything the container reaches, while
+  being graded. Stage 133 said so and left it for this stage.
+- **The harness.** The plan grades a change by "the unit suite and a harness subset". The gate ran
+  only the unit suites.
+
+**Change** (`agent_runtime/admin_gate.py`, `agent_runtime/admin_run.py`).
+- **A runner takes the command after `python`,** not pytest targets, so one runner serves the tests
+  and the harness.
+- **`container_runner(image)`** runs each grading step in a fresh container of the agent's own image,
+  which has its interpreter and packages, pytest among them (`container_argv`). It has
+  `--network none`, `--read-only` with a `/tmp` tmpfs, all capabilities dropped,
+  `no-new-privileges`, pid, memory and CPU limits, the prepared tree as `/work` and no other mount,
+  and no environment from the host but `HOME`, `PYTHONPATH` and two quiet settings.
+  `AGENT_ADMIN_TEST_IMAGE` names the image, and `default_runner()` uses the container whenever it
+  is set.
+- **The tree is made under the shared work root** (`work_root`) when admin mode grades. The agent
+  starts containers on the host's daemon, so a tree in the agent's own `/tmp` would not be visible
+  to it. The work root is mounted by the same path on both sides (AGENTS.md, G2).
+- **A deployment grades in the container or not at all.** Outside local mode, `admin_run.start`
+  refuses a run when `AGENT_ADMIN_TEST_IMAGE` is unset. Local mode, a developer's own machine, may
+  still grade in-process. The report says which: "Where it ran: a container of … with no network",
+  or "this process … (not isolated)".
+- **The base commit's offline harness checks are part of the grade** (`HARNESS_CHECKS`). The first
+  is `gis_harness.validators_bench --fixtures --check`, which CI already runs. It replays every
+  validation check over the committed recorded turns, with no model and no network, and fails when
+  the result differs from the committed `expected.md`. `gis_harness/` is restored from the base
+  before the run, so a change cannot regenerate the expected file to pass. A failing check fails
+  the gate with its name, and the report lists each check's result. It took 6 s here.
+
+**Not verified here:** this container has no Docker daemon, so the container runner's first real
+run is on the prototype server. That needs no token and no engine: grading a commit is enough.
+
+**Tests** (`test_admin_gate.py`, 3 more; `test_admin_run.py`, 1 more).
+- The grading container has no network, a read-only root, no capabilities, the tree as its only
+  mount, and no credential in its environment.
+- The runner is the container exactly when an image is named.
+- A harness check from the base runs in a real gate run and passes a good change, and the same
+  check failing fails the gate with its name.
+- A run outside local mode without a test image is refused.
 

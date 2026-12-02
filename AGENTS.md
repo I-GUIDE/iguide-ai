@@ -1381,7 +1381,7 @@ change says about itself:
 - **If you add a path that grades, guards or deploys, add it to `PROTECTED`** in that file. A path
   missing from the list is a change nobody is asked to review.
 
-The run around it is `agent_runtime/admin_run.py` (stage 168): a fresh clone, the opencode engine edits it, the host commits, the gate grades, and only a pass is opened as a draft pull request against `prototype` (`POST /agent/admin/changes`, admins in token mode and local mode). The GitHub token reaches git only through the environment; keep it out of every argv.
+The run around it is `agent_runtime/admin_run.py` (stage 168): a fresh clone, the opencode engine edits it, the host commits, the gate grades, and only a pass is opened as a draft pull request against `prototype` (`POST /agent/admin/changes`, admins in token mode and local mode). The GitHub token reaches git only through the environment; keep it out of every argv. A deployment grades in a fresh container of the agent's image with no network (`AGENT_ADMIN_TEST_IMAGE`, stage 170), and refuses runs without it; the grade includes the base commit's `validators_bench --fixtures --check`.
 
 ## Deployment
 

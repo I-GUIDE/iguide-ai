@@ -314,7 +314,8 @@ def run(job: Job, *, engine: Optional[Engine] = None, opener: Optional[Opener] =
         if not commit(job, work):
             raise AdminRunError("the engine changed nothing")
         job.state = "grading"; _save(job)
-        job.report = admin_gate.gate(work, job.base, job.head, **(gate_kwargs or {}))
+        job.report = admin_gate.gate(work, job.base, job.head,
+                                     **{"work_root": _work_root(), **(gate_kwargs or {})})
         job.verdict = job.report.get("verdict") or "fail"
         if job.verdict != "pass":
             job.state = "rejected"
@@ -344,6 +345,13 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
     if base and not re.fullmatch(r"[0-9a-f]{7,40}|[A-Za-z0-9._/-]{1,100}", base):
         raise AdminRunError("base must be a commit or a branch name")
     repo_name()                      # a misconfigured repository refuses before anything runs
+    from agent_runtime import deployment_mode
+
+    if not deployment_mode.is_local() and not (os.getenv(admin_gate.IMAGE_ENV) or "").strip():
+        # A deployment grades in a container with no network; only a developer's machine may grade
+        # in the agent's own process (stage 170).
+        raise AdminRunError(f"{admin_gate.IMAGE_ENV} is not set: a deployment grades a change in a "
+                            "container of the agent's image with no network")
     if not shutil.which("git"):
         raise AdminRunError("git is not installed where the agent runs, so a run cannot clone "
                             "or commit (the agent's image installs it since stage 168)")
