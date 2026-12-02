@@ -343,6 +343,9 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
     if base and not re.fullmatch(r"[0-9a-f]{7,40}|[A-Za-z0-9._/-]{1,100}", base):
         raise AdminRunError("base must be a commit or a branch name")
     repo_name()                      # a misconfigured repository refuses before anything runs
+    if not shutil.which("git"):
+        raise AdminRunError("git is not installed where the agent runs, so a run cannot clone "
+                            "or commit (the agent's image installs it since stage 168)")
     job = Job(id=uuid.uuid4().hex[:12], task=task, owner=str(owner), base=base)
     _save(job)
     if background:

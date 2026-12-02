@@ -17342,3 +17342,21 @@ checked first. The opener keeps the token out of every argv and opens a draft ag
 `prototype` with the gate's report. Without a token nothing is pushed. Local mode starts a job;
 demo mode and a non-admin are refused.
 
+**Deployed and checked (prototype server, 2026-12-02, 457b1d5).**
+- **The single loop by default:** the new image reports `DEFAULT=single` with `AGENT_LOOP` unset,
+  and the peers with `AGENT_LOOP=peers`. The server's `.env` already sets `AGENT_LOOP=single`.
+  - **McLean County** drew through the single loop.
+  - **"Find I-GUIDE datasets about flooding in Houston"** came back with 33 links, 20 of them
+    platform elements, and the three Harvey inundation layers. The sources block listed 28
+    knowledge-base items and 8 catalogue records.
+  - **The read-back rule held:** that turn ran `execute_code`, and no working note shipped.
+- **The page's Orchestration setting** sends `agentLoop` only when chosen. Its labels now say the
+  server default is the single loop, and that the peers are frozen.
+- **The draft-view preview** was not exercised: no uninstalled plugin with a view existed there.
+- **Admin mode cannot run on that server yet.** It is in dev mode, where the route refuses everyone.
+  It also has no `AGENT_ADMIN_GITHUB_TOKEN`, no opencode image, no `AGENT_OPENCODE_*`, and its agent
+  image had **no `git`**. The image now installs `git` (`rag_pipeline/Dockerfile`), and `start()`
+  refuses with that reason when `git` is missing, instead of failing in the clone. The token, the
+  engine image and its Lumen settings, and an admin who can call the route (token mode, or local
+  mode on a throwaway agent) are the maintainer's to provide.
+

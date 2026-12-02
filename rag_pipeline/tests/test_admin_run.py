@@ -221,3 +221,10 @@ def test_demo_mode_and_a_non_admin_are_refused(source, monkeypatch):
     monkeypatch.setattr(server, "_require_admin", refuse)
     resp = client.post("/agent/admin/changes", json={"task": "t"})
     assert resp.status_code == 403 and resp.get_json()["reason"] == "admin_required"
+
+
+def test_without_git_a_run_is_refused_before_it_starts(source, monkeypatch):
+    """The agent's image had no git (prototype server, 2026-12-02)."""
+    monkeypatch.setattr(ar.shutil, "which", lambda name: None)
+    with pytest.raises(ar.AdminRunError, match="git is not installed"):
+        ar.start("Add a doubler plugin", "admin-1", background=False)

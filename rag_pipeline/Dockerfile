@@ -10,8 +10,12 @@ FROM python:3.11-slim
 # libqgis-core3.40.6 and python3.13-minimal among them), so dropping them, which looks safe
 # because the wheels bring their own GDAL, would leave `import rasterio` and `import fiona`
 # failing with "libexpat.so.1: cannot open shared object file".
+# git: admin mode's run clones this repository and commits a change in the clone
+# (agent_runtime/admin_run.py, architecture stage 168); the image had none, found on the
+# prototype server on 2026-12-02.
 RUN apt-get update && apt-get install -y \
     build-essential \
+    git \
     curl \
     ca-certificates \
     gnupg \

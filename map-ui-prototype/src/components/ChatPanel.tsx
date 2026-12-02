@@ -643,10 +643,10 @@ export function ChatPanel(p: Props) {
             <label>Orchestration
               <select value={p.cfg.orchestration || ''}
                       onChange={(e) => p.onSetCfg({ ...p.cfg, orchestration: e.target.value })}>
-                <option value="">Server default</option>
-                <option value="peers">Supervisor + peers</option>
+                <option value="">Server default (single loop)</option>
+                <option value="single">Single loop</option>
+                <option value="peers">Supervisor + peers (frozen)</option>
                 <option value="unified">Unified agent (experimental)</option>
-                <option value="single">Single loop (experimental)</option>
               </select>
             </label>
             {/* Whether the answer is checked against the turn's record once it is written
