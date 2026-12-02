@@ -366,26 +366,47 @@ def _is_stop_notice(text: str) -> bool:
 WRITER_DOCUMENTS = 8
 
 
-def _ranked_for_writer(query: str, evidence: List[Any], llm: Optional[Any]) -> List[Any]:
-    """The turn's evidence ordered by relevance to the question, for the answer writer.
+def _is_web(doc: Any) -> bool:
+    src = doc.get("document") if isinstance(doc, dict) and isinstance(doc.get("document"), dict) else doc
+    if not isinstance(src, dict):
+        return False
+    return "web" in {str(src.get(k) or "").strip().lower() for k in ("source", "source_system", "element_type")}
 
-    The writer reads the first ``WRITER_DOCUMENTS``. The peers' search node reranks before that
-    (``rerank_documents``); the loop's evidence arrives in the order its searches ran, so the
-    writer read whatever came back first. K07 on the prototype server (2026-12-02, "extreme heat in
-    Chicago"): 46 documents, 14 about Chicago, and the first searches were OpenGeoData's, so the
-    writer saw New York and CDC records only and answered that nothing was specific to Chicago
-    (stage 162). Only the writer's copy is reordered; the turn's evidence, which the client draws
-    its sources from and the audit reads, is left as it is. A failed rerank falls back to rank
-    fusion inside ``rerank_documents``, and anything else to the order as it came."""
+
+def _ranked_for_writer(query: str, evidence: List[Any], llm: Optional[Any] = None) -> List[Any]:
+    """The turn's evidence in the order the answer writer should read it.
+
+    The writer reads the first ``WRITER_DOCUMENTS``. The loop's evidence arrives in the order its
+    searches ran, so the writer read whatever came back first. K07 on the prototype server
+    (2026-12-02, "extreme heat in Chicago"): 46 documents, 14 about Chicago, the first searches
+    OpenGeoData's, and the writer saw New York and CDC records only and answered that nothing was
+    specific to Chicago (stage 162).
+
+    Two rules, both the peers' (stage 163):
+    - **Sources are fused by rank** (``rrf_order``): each search's own order, interleaved, so the
+      top of every search reaches the writer. Stage 162 used the LLM reranker instead. It made the
+      single loop's ten questions take 66% longer (346 s to 573 s), and it put web pages first: K07
+      then cited eight external pages and none of the platform's own Chicago elements, and K10
+      recommended commercial sheet-music sites.
+    - **Web pages come after the platform's evidence,** unless that evidence does not cover the
+      question (``_platform_evidence_is_unhelpful``), which is when the peers' search node brings
+      the web in at all. OpenGeoData records are not web pages: the platform draws them as cards.
+
+    Only the writer's copy is reordered; the turn's evidence, which the client draws its sources
+    from and the audit reads, keeps its order. Any failure leaves the order as it came."""
     if len(evidence) <= WRITER_DOCUMENTS:
         return evidence
     try:
-        from agent_runtime.evidence_quality import rerank_documents
+        from agent_runtime.evidence_quality import rrf_order
+        from agent_runtime.supervisor.graph import _platform_evidence_is_unhelpful
 
-        ranked = rerank_documents(query, list(evidence), llm=llm)
-        return ranked if isinstance(ranked, list) and ranked else evidence
+        web = [d for d in evidence if _is_web(d)]
+        rest = [d for d in evidence if not _is_web(d)]
+        if not web or not rest or _platform_evidence_is_unhelpful(evidence, query):
+            return rrf_order(list(evidence))
+        return rrf_order(rest) + rrf_order(web)
     except Exception:  # noqa: BLE001 - an order is never worth the answer
-        logger.warning("could not rank the evidence for the answer writer", exc_info=True)
+        logger.warning("could not order the evidence for the answer writer", exc_info=True)
         return evidence
 
 

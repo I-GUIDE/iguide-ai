@@ -220,30 +220,39 @@ def test_the_answer_writer_gets_the_evidence_and_not_the_loops_draft(monkeypatch
     assert seen[-1][2] == {"summary": "", "tool_calls": [{"name": "admin_boundary"}]}
 
 
-def test_the_writer_reads_the_evidence_ranked_when_there_is_more_than_it_reads(monkeypatch):
-    """Stage 162, K07 on the prototype server: 46 documents in search order, the writer read the
-    first 8 (New York and CDC records) and said nothing was about Chicago. The writer's copy is
-    ranked; the turn's evidence is not touched, and eight or fewer are not ranked at all."""
-    import agent_runtime.evidence_quality as eq
+def _doc(source, i, title):
+    return {"source": source, "score": 10 - i, "title": title, "contents": title,
+            "url": f"https://example.org/{source}/{i}"}
+
+
+def test_the_writer_reads_every_search_s_top_and_web_pages_last(monkeypatch):
+    """Stages 162 and 163, K07 on the prototype server. In search order the writer's first 8 were
+    one catalogue's records; under the LLM reranker they were web pages. Fused by rank, each
+    search's top reaches the writer, and web pages follow the platform's evidence when it covers
+    the question. The turn's evidence keeps its order; 8 or fewer are not touched."""
     import agent_runtime.supervisor.graph as graph
 
-    seen, ranked_calls = [], []
+    seen = []
     monkeypatch.setattr(graph, "default_synthesize_fn",
                         lambda llm=None: (lambda *a, **k: seen.append(a) or "written"))
-    monkeypatch.setattr(eq, "rerank_documents",
-                        lambda q, docs, **k: ranked_calls.append(q) or list(reversed(docs)))
-    docs = [{"title": f"doc {i}", "url": f"https://platform.i-guide.io/datasets/{i}"} for i in range(12)]
+    ogd = [_doc("opengeodata", i, f"New York heat record {i}") for i in range(6)]
+    kb = [_doc("keyword", i, f"Chicago heat element {i}") for i in range(6)]
+    web = [_doc("web", i, f"Chicago heat web page {i}") for i in range(4)]
+    evidence = ogd + web + kb
     synth = single_loop.make_synthesize_fn(object())
-    synth("heat in Chicago", docs, _results("keyword_search"), None, [], None)
-    assert ranked_calls == ["heat in Chicago"]
-    assert [d["title"] for d in seen[-1][1]][:2] == ["doc 11", "doc 10"]
-    assert docs[0]["title"] == "doc 0", "the turn's own evidence keeps its order"
-    synth("q", docs[:8], _results("keyword_search"), None, [], None)
-    assert len(ranked_calls) == 1 and seen[-1][1] == docs[:8]
-    # A rerank that raises leaves the order as it came.
-    monkeypatch.setattr(eq, "rerank_documents", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
-    synth("q", docs, _results("keyword_search"), None, [], None)
-    assert seen[-1][1] == docs
+    synth("extreme heat in Chicago", evidence, _results("keyword_search"), None, [], None)
+    got = [d["title"] for d in seen[-1][1]]
+    assert got[:4] == ["New York heat record 0", "Chicago heat element 0",
+                       "New York heat record 1", "Chicago heat element 1"]
+    assert all("web page" in t for t in got[-4:]) and len(got) == len(evidence)
+    assert evidence[0]["title"] == "New York heat record 0" and evidence[6]["source"] == "web"
+    synth("q", evidence[:8], _results("keyword_search"), None, [], None)
+    assert seen[-1][1] == evidence[:8]
+    # The platform's evidence says nothing on the subject: the web competes on rank, as when the
+    # peers' search node falls back to it.
+    off = [_doc("keyword", i, f"Soil moisture {i}") for i in range(8)]
+    synth("piano transcription notebooks", off + web, _results("keyword_search"), None, [], None)
+    assert "web page" in seen[-1][1][1]["title"]
 
 
 def test_a_loop_that_left_no_text_falls_back_to_the_answer_writer(monkeypatch):

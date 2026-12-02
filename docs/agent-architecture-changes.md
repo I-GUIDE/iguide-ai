@@ -159,6 +159,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 160 | [The map's files are in the map plugin's directory](#stage-160) | 2026-12-02 | Thirteen files (the deck.gl layer builder, palette, layer host, layer loading, camera fit, route geometry, analysis, the map component and its panel, four checks) move to `src/plugins/map/`; `check:shell` forbids them by directory. 30 recorded turns draw the same 21 layers, and pixels differ only as two renders of one commit do |
 | 161 | [The map reopens where it was left](#stage-161) | 2026-12-02 | Turning the map off and on put the camera back at the Midwest default, because the map is unmounted while hidden. The map plugin keeps the last camera and hands it to the next mount; a new or restored conversation clears it. Checked by the real gesture: (-88.99, 40.48) z9.5 kept, against z5.2 before |
 | 162 | [The answer writer reads the single loop's evidence ranked](#stage-162) | 2026-12-02 | Rerun after 159: both loops 10/10, 0 invented; single K01 4 links and K04 8 (were 0); 63 against 96 model calls, 346 against 692 s. Single K07 read only the first 8 of 46 documents in search order (New York and CDC) and said nothing was about Chicago; the writer's copy is now ranked by the peers' reranker when there are more than 8 |
+| 163 | [The writer's evidence fused by rank, with web pages after the platform's](#stage-163) | 2026-12-02 | Stage 162's LLM rerank put web pages first (K07 cited 8 external pages and no platform element; K10 recommended commercial sites) and took the single loop's ten turns from 346 to 573 s. Rank fusion (`rrf_order`) instead, no model call, and web pages after the platform's evidence unless it does not cover the question, as on the peers' route |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -17064,4 +17065,42 @@ remain (about 3 in peers K04, 2 in single K08), probably section emphasis.
 
 **Tests** (`test_single_loop.py`, 1 more): with 12 documents the writer's copy is ranked and the
 turn's evidence keeps its order; 8 are not ranked; a rerank that raises leaves the order.
+
+## Stage 163 — The writer's evidence fused by rank, with web pages after the platform's {#stage-163}
+
+**Why.** Stage 162 deployed (prototype server, 2026-12-02), and `kb_turns` run on the single loop
+alone: 9 of 10 OK, 0 invented, against the peers' 10 of 10 from the run before. Two things went
+wrong, and both came from the LLM reranker.
+- **Web pages first.** K07 now cited Chicago, but all eight links were external pages: CMAP, the
+  Chicago Health Atlas, a GitHub repository, ArcGIS, a Northwestern news item. None was a platform
+  element, and the platform's own Chicago items, which the peers cited, were left out. The turn had
+  called `web_search` three times and `web_fetch` four times beside its knowledge-base searches,
+  and the reranker put those pages on top. A platform client would show no source card behind any
+  citation. K10 (piano transcription, nothing in the corpus) recommended songscription.ai,
+  musescore.com and musicnotes.com. On the peers' route the web enters the evidence only when the
+  platform's own documents do not cover the question (`_platform_evidence_is_unhelpful`), so their
+  top 8 held no web page for any of the ten questions.
+- **Time.** The single loop's ten turns took 573.4 s against 346.0 s on the run before (+66%),
+  longer on every question (K01 33 to 65 s, K07 48 to 98 s). The kit's model-call count moved
+  only from 63 to 65. Whether the rerank calls were counted in the turn's usage was not
+  established: both the own client and LangChain's pass the usage hook. This stage makes no such
+  call, so it is not followed further here.
+
+**Change** (`agent_runtime/single_loop.py`, `_ranked_for_writer`). Still only the writer's copy,
+and only past `WRITER_DOCUMENTS`:
+- **Fused by rank, not judged by a model.** `rrf_order`, the rank fusion `rerank_documents` falls
+  back to, interleaves each search's own order, so every search's top reaches the writer's 8. It
+  makes no model call. What K07 needed (stage 162) was for the Chicago elements, which ranked high
+  in their own searches, to get past the catalogue that answered first. Fusion does that.
+- **Web pages after the rest,** unless the platform's evidence does not cover the question, in
+  which case the web competes on rank as the peers' fallback lets it. OpenGeoData and DataCite
+  records are not demoted, because the platform draws them as cards of their own.
+
+**Not measured yet.** That K07 keeps citing Chicago with platform links, that K10 cites no
+commercial site, and that the time returns to stage 159's, is for the next rerun.
+
+**Tests** (`test_single_loop.py`, stage 162's test replaced): a catalogue's six records and six
+knowledge-base elements interleave from the top, and four web pages come last; the turn's evidence
+keeps its order; 8 documents are not touched; when the platform's documents do not mention the
+subject, a web page reaches the top two.
 
