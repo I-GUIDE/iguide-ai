@@ -160,7 +160,7 @@ def _synthesize(monkeypatch, analysis_results, evidence):
     import agent_runtime.supervisor.graph as graph
 
     monkeypatch.setattr(graph, "default_synthesize_fn",
-                        lambda llm=None: (lambda *a, **k: "WRITTEN BY THE ANSWER WRITER"))
+                        lambda llm=None, **_: (lambda *a, **k: "WRITTEN BY THE ANSWER WRITER"))
     return single_loop.make_synthesize_fn(object())("q", evidence, analysis_results, None, [], None)
 
 
@@ -210,7 +210,7 @@ def test_the_answer_writer_gets_the_evidence_and_not_the_loops_draft(monkeypatch
 
     seen = []
     monkeypatch.setattr(graph, "default_synthesize_fn",
-                        lambda llm=None: (lambda *a, **k: seen.append(a) or "written"))
+                        lambda llm=None, **_: (lambda *a, **k: seen.append(a) or "written"))
     docs = [{"title": "Intro to GIS", "url": "https://platform.i-guide.io/oers/y"}]
     synth = single_loop.make_synthesize_fn(object())
     assert synth("q", docs, _results("semantic_search"), None, [], None) == "written"
@@ -226,34 +226,47 @@ def _doc(source, i, title):
 
 
 def test_the_writer_reads_every_search_s_top_and_web_pages_last(monkeypatch):
-    """Stages 162 and 163, K07 on the prototype server. In search order the writer's first 8 were
-    one catalogue's records; under the LLM reranker they were web pages. Fused by rank, each
-    search's top reaches the writer, and web pages follow the platform's evidence when it covers
-    the question. The turn's evidence keeps its order; 8 or fewer are not touched."""
+    """Stages 162 to 165, K07 and K01 on the prototype server. In search order the writer's places
+    went to one catalogue's records; under the LLM reranker to web pages; sorted by rare subject
+    terms to incidental mentions. Fused by rank, each search's top comes first, web pages follow
+    the platform's evidence when it covers the question, and the writer reads 24 documents. The
+    turn's evidence keeps its order; 24 or fewer are not touched."""
     import agent_runtime.supervisor.graph as graph
 
-    seen = []
+    seen, built = [], []
     monkeypatch.setattr(graph, "default_synthesize_fn",
-                        lambda llm=None: (lambda *a, **k: seen.append(a) or "written"))
-    ogd = [_doc("opengeodata", i, f"New York heat record {i}") for i in range(6)]
-    kb = [_doc("keyword", i, f"Chicago heat element {i}") for i in range(6)]
+                        lambda llm=None, **kw: built.append(kw) or (lambda *a, **k: seen.append(a) or "written"))
+    ogd = [_doc("opengeodata", i, f"New York heat record {i}") for i in range(12)]
+    kb = [_doc("keyword", i, f"Chicago heat element {i}") for i in range(12)]
     web = [_doc("web", i, f"Chicago heat web page {i}") for i in range(4)]
     evidence = ogd + web + kb
     synth = single_loop.make_synthesize_fn(object())
+    assert {"evidence_limit": 24, "evidence_max_chars": 1200} in built
     synth("extreme heat in Chicago", evidence, _results("keyword_search"), None, [], None)
     got = [d["title"] for d in seen[-1][1]]
-    # Stage 164: what mentions the place goes first, each search's own order kept among equals.
-    assert got[:6] == [f"Chicago heat element {i}" for i in range(6)]
-    assert got[6:8] == ["New York heat record 0", "New York heat record 1"]
+    assert got[:4] == ["New York heat record 0", "Chicago heat element 0",
+                       "New York heat record 1", "Chicago heat element 1"]
     assert all("web page" in t for t in got[-4:]) and len(got) == len(evidence)
-    assert evidence[0]["title"] == "New York heat record 0" and evidence[6]["source"] == "web"
-    synth("q", evidence[:8], _results("keyword_search"), None, [], None)
-    assert seen[-1][1] == evidence[:8]
+    assert evidence[0]["title"] == "New York heat record 0" and evidence[12]["source"] == "web"
+    synth("q", evidence[:24], _results("keyword_search"), None, [], None)
+    assert seen[-1][1] == evidence[:24]
     # The platform's evidence says nothing on the subject: the web competes on rank, as when the
     # peers' search node falls back to it.
-    off = [_doc("keyword", i, f"Soil moisture {i}") for i in range(8)]
+    off = [_doc("keyword", i, f"Soil moisture {i}") for i in range(24)]
     synth("piano transcription notebooks", off + web, _results("keyword_search"), None, [], None)
     assert "web page" in seen[-1][1][1]["title"]
+
+
+def test_the_peers_writer_still_reads_eight_documents(monkeypatch):
+    from agent_runtime.supervisor import evidence_subgraph, graph
+
+    seen = []
+    monkeypatch.setattr(graph, "_format_documents",
+                        lambda docs, **k: seen.append(k) or "docs", raising=False)
+    monkeypatch.setattr(evidence_subgraph, "_format_documents",
+                        lambda docs, **k: seen.append(k) or "docs")
+    graph.default_synthesize_fn(lambda prompt: "answer")("q", [{"title": "x"}], None, None)
+    assert seen[-1] == {"limit": 8, "max_chars": 2500}
 
 
 def test_reading_back_a_saved_search_result_is_a_lookup():

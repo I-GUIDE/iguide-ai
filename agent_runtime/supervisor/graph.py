@@ -5485,8 +5485,13 @@ def _peer_result_for_writer(label: str, result: Any, text_key: str) -> str:
     return f"{label}:\n" + ("\n\n".join(sections) if sections else "(empty)")
 
 
-def default_synthesize_fn(llm: Optional[Any] = None) -> SynthesizeFn:
-    """Compose the final grounded answer in the original AnalysisAgent format."""
+def default_synthesize_fn(llm: Optional[Any] = None, *, evidence_limit: int = 8,
+                          evidence_max_chars: int = 2500) -> SynthesizeFn:
+    """Compose the final grounded answer in the original AnalysisAgent format.
+
+    ``evidence_limit`` and ``evidence_max_chars`` are how many documents the writer reads and how
+    much of each. The defaults are what every caller had; the single loop's retrieval turns read
+    more, shorter (stage 165)."""
 
     def fn(query: str, evidence: List[Any], analysis_results: Any, code_result: Any,
            chat_history: Optional[List[Any]] = None,
@@ -5518,7 +5523,7 @@ def default_synthesize_fn(llm: Optional[Any] = None) -> SynthesizeFn:
         if prior_actions_note:
             parts.append(prior_actions_note)
         parts.append(f"Question:\n{query}")
-        parts.append(f"Evidence:\n{_format_documents(evidence)}")
+        parts.append(f"Evidence:\n{_format_documents(evidence, limit=evidence_limit, max_chars=evidence_max_chars)}")
         if analysis_results:
             parts.append(_peer_result_for_writer("Analysis results", analysis_results, "summary"))
             _note = _execution_note(analysis_results)

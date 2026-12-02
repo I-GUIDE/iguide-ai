@@ -161,6 +161,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 162 | [The answer writer reads the single loop's evidence ranked](#stage-162) | 2026-12-02 | Rerun after 159: both loops 10/10, 0 invented; single K01 4 links and K04 8 (were 0); 63 against 96 model calls, 346 against 692 s. Single K07 read only the first 8 of 46 documents in search order (New York and CDC) and said nothing was about Chicago; the writer's copy is now ranked by the peers' reranker when there are more than 8 |
 | 163 | [The writer's evidence fused by rank, with web pages after the platform's](#stage-163) | 2026-12-02 | Stage 162's LLM rerank put web pages first (K07 cited 8 external pages and no platform element; K10 recommended commercial sites) and took the single loop's ten turns from 346 to 573 s. Rank fusion (`rrf_order`) instead, no model call, and web pages after the platform's evidence unless it does not cover the question, as on the peers' route |
 | 164 | [A read-back is a lookup, and the writer's eight places go to the subject](#stage-164) | 2026-12-02 | Stage 163 run: 9/10, 378.9 s, web demoted. K01 regressed when a working `execute_code` only printed a saved search result; a call that only reads back a result the turn saved is now a lookup. K07's six-source fusion let one Chicago document past the writer's cut; documents now go first by the question's rarer subject terms. Second model not required (maintainer) |
+| 165 | [The writer reads more of the single loop's evidence; the term sort is withdrawn](#stage-165) | 2026-12-02 | Stage 164's rare-term sort made K01 cite the three documents containing "houston" (Houston County, Alabama, among them) and sank the Harvey inundation layers. Withdrawn; fusion stays, and the single loop's writer reads 24 documents of 1,200 characters instead of 8 of 2,500. K07 never searched the platform: a model choice, left for a measured change. Next run three trials |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -17151,4 +17152,46 @@ whether through `execute_code` or `read_text_file`. It is not one when the file 
 this turn, when the run wrote a file of its own, or when it also names another file. The session
 records the file a long result was saved to. With "extreme heat in Chicago" the six Chicago
 documents come before the New York records and web pages come last.
+
+## Stage 165 — The writer reads more of the single loop's evidence, and stage 164's term sort is withdrawn {#stage-165}
+
+**Why.** Stage 164 deployed (prototype server, 2026-12-02), `kb_turns` on the single loop: 10 of 10
+OK, 0 invented, no contradiction, 51 grounded links, 62 model calls, 413.9 s. Two answers are wrong
+all the same.
+- **K01 was made wrong by the term sort.** It cited seven platform links and said none was
+  "specifically focused on flooding in Houston". The 34 documents held exactly three containing
+  "houston", and the sort put those first, though none is about Houston's floods. One is a flood
+  map of Houston *County*, Alabama ("FRM_HoustonCo…", a substring match), one a Phoenix paper that
+  mentions Houston in passing, and one a census notebook listing it among seven cities. The three
+  USGS Hurricane Harvey inundation layers, which never write the word, sank below the cut. The rarity
+  weight made the incidental mention win. No read-back happened in this turn, so stage 164's other
+  half was not exercised.
+- **K07 never searched the platform.** It called `opengeodata_search` five times, `spatial_search`
+  once and `web_search` four times, and no keyword or semantic search. With nothing from the platform
+  that covers the question, the web pages competed on rank, as designed, and every link was
+  external. That is the model's choice of searches, not the writer's order. The peers' search node
+  always runs keyword and semantic search.
+
+Stages 162 to 164 each fixed the question they were aimed at and moved another, on one trial each.
+The term sort was a guess at which documents the writer needs. Choosing among documents is what the
+writer model does; what it lacked was the documents.
+
+**Change.**
+- **The term sort is withdrawn** (`_by_subject`). The order is stage 163's: rank fusion, web pages
+  after the platform's evidence when it covers the question.
+- **The writer reads 24 documents of 1,200 characters on a single-loop retrieval turn**
+  (`single_loop.WRITER_DOCUMENTS`, `WRITER_DOCUMENT_CHARS`), where it read 8 of 2,500: about the same
+  request, 28,800 characters of evidence against 20,000. With six searches fused, 24 places give each
+  search about its top four, where 8 gave it one or two. `default_synthesize_fn` takes the window as
+  arguments whose defaults are what it always used, so the peers' writer is unchanged.
+
+**Not changed:** K07's choice of searches. Making a knowledge-search turn run the platform's own
+search first would be a prompt change or a plugin's `step_context`, and either is measured first.
+
+**Measurement.** The next run is three trials, not one: the last four runs moved single questions in
+both directions, and one trial cannot tell a fix from noise.
+
+**Tests** (`test_single_loop.py`): the stage 164 order test returns to fusion, with 28 documents
+since 24 are not reordered, and checks that the writer is built with 24 and 1,200; the peers'
+writer still reads 8 of 2,500.
 

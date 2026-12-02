@@ -410,8 +410,10 @@ def _is_stop_notice(text: str) -> bool:
     return str(text or "").lstrip().startswith("[Stopped:")
 
 
-#: How many documents the answer writer reads (``evidence_subgraph._format_documents``'s limit).
-WRITER_DOCUMENTS = 8
+#: How many documents the answer writer reads on a retrieval-only turn of this loop, and how much
+#: of each (stage 165). The peers' writer reads 8 of 2,500 characters: about the same request.
+WRITER_DOCUMENTS = 24
+WRITER_DOCUMENT_CHARS = 1200
 
 
 def _is_web(doc: Any) -> bool:
@@ -419,35 +421,6 @@ def _is_web(doc: Any) -> bool:
     if not isinstance(src, dict):
         return False
     return "web" in {str(src.get(k) or "").strip().lower() for k in ("source", "source_system", "element_type")}
-
-
-def _doc_text(doc: Any) -> str:
-    src = doc.get("document") if isinstance(doc, dict) and isinstance(doc.get("document"), dict) else doc
-    if not isinstance(src, dict):
-        return ""
-    body = " ".join(str(src.get(k) or "") for k in ("contents", "snippet", "text", "abstract", "description"))
-    return f"{src.get('title') or src.get('name') or ''} {body[:1500]}".lower()
-
-
-def _by_subject(query: str, docs: List[Any]) -> List[Any]:
-    """``docs`` with the ones that mention more of the question's subject first, a term counted by
-    how few of the documents mention it, so the place in "extreme heat in Chicago" outweighs
-    "heat". Ties keep the order given (rank fusion). Stage 164: under fusion alone each of K07's six
-    searches got one or two of the writer's eight places, and keyword search, whose list was mostly
-    Chicago's, got its top one through; the answer said only one source was about Chicago."""
-    import math
-
-    from agent_runtime.supervisor.graph import _focus_terms
-
-    terms = list(dict.fromkeys(_focus_terms(query)))
-    if not terms or len(docs) <= 1:
-        return docs
-    texts = [_doc_text(d) for d in docs]
-    df = {t: sum(1 for x in texts if t in x) for t in terms}
-    weight = {t: math.log((1 + len(docs)) / (1 + n)) + 1.0 for t, n in df.items() if n}
-    score = [sum(w for t, w in weight.items() if t in x) for x in texts]
-    order = sorted(range(len(docs)), key=lambda i: (-round(score[i], 6), i))
-    return [docs[i] for i in order]
 
 
 def _ranked_for_writer(query: str, evidence: List[Any], llm: Optional[Any] = None) -> List[Any]:
@@ -459,7 +432,7 @@ def _ranked_for_writer(query: str, evidence: List[Any], llm: Optional[Any] = Non
     OpenGeoData's, and the writer saw New York and CDC records only and answered that nothing was
     specific to Chicago (stage 162).
 
-    Three rules. The first two are the peers' (stage 163), the third this loop's (stage 164):
+    Two rules, both the peers' (stage 163), and a wider window (stage 165):
     - **Sources are fused by rank** (``rrf_order``): each search's own order, interleaved, so the
       top of every search reaches the writer. Stage 162 used the LLM reranker instead. It made the
       single loop's ten questions take 66% longer (346 s to 573 s), and it put web pages first: K07
@@ -468,8 +441,14 @@ def _ranked_for_writer(query: str, evidence: List[Any], llm: Optional[Any] = Non
     - **Web pages come after the platform's evidence,** unless that evidence does not cover the
       question (``_platform_evidence_is_unhelpful``), which is when the peers' search node brings
       the web in at all. OpenGeoData records are not web pages: the platform draws them as cards.
-    - **A document that mentions more of the question's subject goes first** (``_by_subject``),
-      fusion breaking ties. Fusion alone gave each search the same few places.
+    - **The writer reads more of it** (``WRITER_DOCUMENTS``, stage 165): 24 documents of 1,200
+      characters, where the peers' writer reads 8 of 2,500, about the same request. Under fusion
+      each search gets a share of the places, and with six searches 8 places were one or two each:
+      K07's keyword search, mostly Chicago, got its top one through. Stage 164 sorted by the
+      question's rarer terms instead, and K01 then cited the three documents that contained the
+      string "houston" (a county in Alabama, a Phoenix paper, a seven-city census notebook) while
+      the three Harvey inundation layers sank. Choosing among documents is the writer model's job;
+      the window gives it the documents to choose from.
 
     Only the writer's copy is reordered; the turn's evidence, which the client draws its sources
     from and the audit reads, keeps its order. Any failure leaves the order as it came."""
@@ -480,7 +459,7 @@ def _ranked_for_writer(query: str, evidence: List[Any], llm: Optional[Any] = Non
         from agent_runtime.supervisor.graph import _platform_evidence_is_unhelpful
 
         def order(docs: List[Any]) -> List[Any]:
-            return _by_subject(query, rrf_order(list(docs)))
+            return rrf_order(list(docs))
 
         web = [d for d in evidence if _is_web(d)]
         rest = [d for d in evidence if not _is_web(d)]
@@ -507,6 +486,8 @@ def make_synthesize_fn(llm: Optional[Any] = None) -> Callable[..., str]:
     from agent_runtime.supervisor.graph import default_synthesize_fn
 
     writer = default_synthesize_fn(llm)
+    wide = default_synthesize_fn(llm, evidence_limit=WRITER_DOCUMENTS,
+                                 evidence_max_chars=WRITER_DOCUMENT_CHARS)
 
     def fn(query: str, evidence: List[Any], analysis_results: Any, code_result: Any,
            chat_history: Optional[List[Any]] = None,
@@ -521,8 +502,8 @@ def make_synthesize_fn(llm: Optional[Any] = None) -> Callable[..., str]:
             # loop's own draft as well, it followed the draft: K04 on the prototype server
             # (2026-12-01) had 38 documents, every one with a url, and a draft citing bold titles,
             # and the sent answer cited bold titles with no link (stage 159).
-            return writer(query, _ranked_for_writer(query, evidence, llm), None, code_result,
-                          chat_history, prior_actions_note)
+            return wide(query, _ranked_for_writer(query, evidence, llm), None, code_result,
+                        chat_history, prior_actions_note)
         return writer(query, evidence, analysis_results, code_result, chat_history,
                       prior_actions_note)
 
