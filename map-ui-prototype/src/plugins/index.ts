@@ -12,8 +12,15 @@ import type { FrontendPlugin } from '../shell/plugin';
 import { backendLeftOut, plan } from '../shell/plan';
 
 /** `backend`: the agent's plugin this page plugin fronts. When the agent leaves that one out (a
- *  profile, AGENT_PLUGINS_DISABLED), this one is left out of the page too (stage 158). */
-interface Available { id: string; needs?: string[]; backend?: string; load: () => Promise<{ plugin: FrontendPlugin }> }
+ *  profile, AGENT_PLUGINS_DISABLED), this one is left out of the page too (stage 158).
+ *  `allowed`: asks the agent whether this caller may use the plugin at all (stage 169). Unlike
+ *  `backend` it fails closed: anything but a yes in time leaves the plugin out, since what it
+ *  fronts is privileged and the server refuses everyone else anyway. `deniedWhy` says why. */
+interface Available {
+  id: string; needs?: string[]; backend?: string;
+  allowed?: (cfg: AgentConfig) => Promise<boolean | null>; deniedWhy?: string;
+  load: () => Promise<{ plugin: FrontendPlugin }>;
+}
 
 export const AVAILABLE: Available[] = [
   { id: 'map', backend: 'map', load: () => import('./map') },
@@ -22,23 +29,41 @@ export const AVAILABLE: Available[] = [
   { id: 'rs-embed', needs: ['map', 'tools'], backend: 'rs_embed', load: () => import('./rs-embed') },
   { id: 'views', needs: ['tools'], load: () => import('./views') },
   { id: 'create', needs: ['tools'], backend: 'create_mode', load: () => import('./create') },
+  { id: 'admin', allowed: (cfg) => import('./admin/api').then((m) => m.adminAllowed(cfg)),
+    deniedWhy: 'only an admin starts admin mode\'s runs', load: () => import('./admin') },
 ];
 
 /** How long the page waits for the agent's plugin list before it loads every page plugin, as it
  *  did before it asked. */
 export const ASK_AGENT_MS = 1500;
 
-/** The agent's plugin list, asked with the connection the page has saved; null in a replay, in
- *  local (offline) mode, or when the agent does not answer in time. */
-async function agentPlugins(): Promise<PluginList | null> {
+/** The connection the page has saved, or null in a replay or in local (offline) mode, where the
+ *  page asks the agent nothing before it assembles itself. */
+function savedConfig(): AgentConfig | null {
   if (REPLAY_KEY) return null;
   let saved: { mode?: string; cfg?: Partial<AgentConfig> } = {};
   try { saved = JSON.parse(localStorage.getItem('iguide-map-ui') || '{}'); } catch { /* */ }
   if (saved.mode === 'local') return null;
-  const cfg: AgentConfig = { endpoint: '/agent/chat/stream', uploadEndpoint: '/agent/files/upload', apiKey: '',
-                             ...(saved.cfg || {}) } as AgentConfig;
-  const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), ASK_AGENT_MS));
-  return Promise.race([fetchPlugins(cfg, true), late]);
+  return { endpoint: '/agent/chat/stream', uploadEndpoint: '/agent/files/upload', apiKey: '',
+           ...(saved.cfg || {}) } as AgentConfig;
+}
+
+const inTime = <T,>(p: Promise<T>): Promise<T | null> =>
+  Promise.race([p, new Promise<null>((resolve) => setTimeout(() => resolve(null), ASK_AGENT_MS))]);
+
+/** The agent's plugin list, or null when there is no connection or it does not answer in time. */
+async function agentPlugins(cfg: AgentConfig | null): Promise<PluginList | null> {
+  return cfg ? inTime(fetchPlugins(cfg, true)) : null;
+}
+
+/** The page plugins whose `allowed` did not answer yes in time, with why (stage 169). */
+export async function accessLeftOut(available: Available[], cfg: AgentConfig | null): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  await Promise.all(available.filter((p) => p.allowed).map(async (p) => {
+    const yes = cfg ? await inTime(p.allowed!(cfg).catch(() => null)) : null;
+    if (yes !== true) out[p.id] = p.deniedWhy || 'the agent did not allow it';
+  }));
+  return out;
 }
 
 const split = (v: string | null | undefined) => (v || '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -54,7 +79,9 @@ export function withoutIds(search: string = typeof location === 'undefined' ? ''
 /** Load and install every plugin that is on. One that fails to load or to install is left out
  *  and reported; the page still starts, as a chat page if need be. */
 export async function loadPlugins(host: ShellHost): Promise<void> {
-  const byAgent = backendLeftOut(AVAILABLE, await agentPlugins());
+  const cfg = savedConfig();
+  const [agent, denied] = await Promise.all([agentPlugins(cfg), accessLeftOut(AVAILABLE, cfg)]);
+  const byAgent = { ...backendLeftOut(AVAILABLE, agent), ...denied };
   const { load, leftOut } = plan(AVAILABLE, new Set([...withoutIds(), ...Object.keys(byAgent)]));
   host.leftOut.push(...leftOut.map((l) => (byAgent[l.id] ? { id: l.id, why: byAgent[l.id] } : l)));
   for (const id of load) {

@@ -926,3 +926,13 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .viewpane-errors code { white-space: pre-wrap; word-break: break-word; }
 .viewpane-errors-actions { display: flex; gap: 8px; }
 .viewpane-empty { padding: 24px; color: var(--muted, #6b7280); }
+
+/* Admin mode's page (stage 169): the fields of its one form. */
+.admin-panel .admin-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; font-weight: 600; color: #3b4046; }
+.admin-panel .admin-field small { font-weight: 400; color: #8a9097; }
+.admin-panel .admin-field textarea, .admin-panel .admin-field input {
+  font: inherit; font-size: 12.5px; font-weight: 400; padding: 5px 7px; border: 1px solid var(--line);
+  border-radius: 6px; background: #fff; color: var(--ink); width: 100%; box-sizing: border-box; }
+.admin-panel .admin-field textarea { resize: vertical; line-height: 1.4; }
+.admin-panel .admin-task { font-size: 12.5px; overflow-wrap: anywhere; }
+.admin-panel .admin-detail ul { margin: 4px 0; padding-left: 18px; font-size: 11.5px; }

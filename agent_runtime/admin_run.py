@@ -129,7 +129,8 @@ def list_jobs(owner: str, limit: int = 20) -> List[Dict[str, Any]]:
         except ValueError:
             continue
         if record.get("owner") == owner:
-            rows.append({k: record.get(k) for k in ("id", "task", "state", "verdict", "pr_url", "created", "updated")})
+            rows.append({k: record.get(k) for k in ("id", "task", "state", "verdict", "pr_url", "error",
+                                                    "created", "updated")})
     return sorted(rows, key=lambda r: -(r.get("created") or 0))[:limit]
 
 

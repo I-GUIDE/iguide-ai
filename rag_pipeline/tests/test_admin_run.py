@@ -117,6 +117,9 @@ def test_a_change_outside_its_scope_is_rejected_and_opens_nothing(source):
                    opener=lambda j, w: opened.append(1) or "x", background=False)
     assert job["state"] == "rejected" and job["verdict"] == "fail" and not opened
     assert "outside the plugin scope" in job["error"] and "agent_runtime/identity.py" in job["error"]
+    listed, = ar.list_jobs("admin-1")
+    assert listed["state"] == "rejected" and listed["error"] == job["error"], \
+        "the admin's page shows why from the list (stage 169)"
 
 
 @pytest.mark.parametrize("engine,reason", [

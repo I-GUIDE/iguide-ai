@@ -165,6 +165,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 166 | [A read-back's own saved program is not a file it made](#stage-166) | 2026-12-02 | Three trials of stage 165: 26/30, 0 invented, K01 cites the Harvey layers when it works, K07 cites the platform's Chicago elements when it searches the platform. K01.t1 failed because every `execute_code` result lists its own program (`kind: "source"`); a read-back's files are now read from that list without it. Kit reads "unable to find" |
 | 167 | [The single loop is the default, and an author previews a draft's view](#stage-167) | 2026-12-02 | `single_loop.DEFAULT = SINGLE` on stage 166's measurement (28/30 against 29/30, 181 calls against 290); the peers stay selectable and frozen. An author may open an uninstalled plugin's view as a marked preview; nobody else sees it |
 | 168 | [Admin mode's run: a task becomes a draft pull request](#stage-168) | 2026-12-02 | Fresh clone at a base, the opencode engine edits it, the host commits, the stage 133 gate grades, and only a pass is pushed and opened as a draft against `prototype`. Token through the environment only. `POST /agent/admin/changes` starts a background job, for admins in token mode and local mode |
+| 169 | [Admin mode's page](#stage-169) | 2026-12-02 | A left-panel section where an admin starts a run and follows it to the gate's verdict and the draft pull request. A page plugin may declare `allowed`, a probe that fails closed: the admin plugin loads only when `GET /agent/admin/changes` says yes in time. Local mode shows it and ran a job to its recorded failure; dev mode and a dead agent fetch none of it |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -17359,4 +17360,39 @@ demo mode and a non-admin are refused.
   refuses with that reason when `git` is missing, instead of failing in the clone. The token, the
   engine image and its Lumen settings, and an admin who can call the route (token mode, or local
   mode on a throwaway agent) are the maintainer's to provide.
+
+## Stage 169 — Admin mode's page {#stage-169}
+
+**Why.** The last of Phase 3's entry points: "the admin's entry point" was a route (stage 168) with
+no page, so starting a run meant a `curl` with the right cookie.
+
+**Change** (`map-ui-prototype/src/plugins/admin/`). A section of the left panel, "Admin", where an
+admin describes a change (and optionally a base commit or branch) and starts a run. The admin's
+runs are listed with their state in words ("Cloning the repository", "The engine is making the
+change", "The gate is grading it", "Opened as a draft pull request", "Rejected by the gate",
+"Failed"), the reason when one failed, and the pull request's link. While a run is moving the list
+is read again every 5 s. "Details" shows the branch and base, the gate's reasons, whose review the
+change needs, and the end of the engine's transcript. `list_jobs` now carries each job's `error`,
+so the list can say why without reading every job.
+
+**Who sees it: a page plugin may ask whether this caller may use it** (`allowed` in
+`src/plugins/index.ts`). The probe runs beside stage 158's backend check, within the same 1.5 s,
+before the page assembles itself. Unlike the backend check it **fails closed**: only a yes in time
+loads the plugin, and a refusal, an error, no answer, a replay or offline mode leaves it out with
+`deniedWhy`. A privileged page left out by mistake costs an admin a reload, while one shown by
+mistake shows a form the server refuses anyway. The admin plugin's probe is a `GET
+/agent/admin/changes`, the route's own check. So nobody else downloads the admin code or sees the
+section, and the server still checks every request.
+
+**Checked in the browser** (dev server and a local agent, Playwright):
+- **Local mode:** the Admin section is there, and a run started from the page went "Cloning the
+  repository → Failed", with "the engine did not finish: no model credential for the opencode
+  engine" on its row. Expected here: no engine is configured. Details showed its branch and base.
+- **Dev mode:** the route answered 403, there was no Admin section, and the admin chunk was not
+  fetched.
+- **Agent down:** no Admin section, no admin chunk.
+- **Checks:** the type check, the 25 check scripts and the build pass, and `check:shell` still finds
+  no plugin code in the shell, with 8 plugin chunks loaded on demand.
+
+**Tests:** `test_admin_run.py` checks that the job list carries a rejected job's reason.
 
