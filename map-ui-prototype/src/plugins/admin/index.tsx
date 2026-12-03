@@ -13,7 +13,8 @@ import { type AdminJob, FINAL, getJob, listJobs, startJob } from './api';
 const STATE_TEXT: Record<string, string> = {
   queued: 'Queued', cloning: 'Cloning the repository', working: 'The engine is making the change',
   grading: 'The gate is grading it', opening: 'Opening the draft pull request',
-  opened: 'Opened as a draft pull request', rejected: 'Rejected by the gate', failed: 'Failed',
+  opened: 'Opened as a draft pull request', graded: 'Passed the gate (dry run, nothing opened)',
+  rejected: 'Rejected by the gate', failed: 'Failed',
 };
 
 function JobRow({ job, onOpen, open, detail }: { job: AdminJob; onOpen(): void; open: boolean; detail?: AdminJob }) {
@@ -22,7 +23,7 @@ function JobRow({ job, onOpen, open, detail }: { job: AdminJob; onOpen(): void; 
     <li className="plugin-row admin-job">
       <div className="plugin-head">
         <strong className="admin-task">{job.task.split('\n')[0]}</strong>
-        <span className={`plugin-state${job.state === 'opened' ? ' is-on' : FINAL.has(job.state) ? ' is-off' : ''}`}>
+        <span className={`plugin-state${job.state === 'opened' || job.state === 'graded' ? ' is-on' : FINAL.has(job.state) ? ' is-off' : ''}`}>
           {STATE_TEXT[job.state] || job.state}
         </span>
       </div>
@@ -38,6 +39,10 @@ function JobRow({ job, onOpen, open, detail }: { job: AdminJob; onOpen(): void; 
             <ul>{detail.report.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
           ) : null}
           {labels.length ? <div className="plugin-when">needs review from: {labels.join(', ')}</div> : null}
+          {detail.pr_preview ? (
+            <details><summary>The pull request it would open</summary>
+              <pre className="skill-md">{detail.pr_preview}</pre></details>
+          ) : null}
           {detail.transcript ? <pre className="skill-md">{detail.transcript.slice(-4000)}</pre> : null}
         </div>
       )}
@@ -50,6 +55,7 @@ function AdminSidebar() {
   const cfg = shell.agentConfig();
   const [task, setTask] = useState('');
   const [base, setBase] = useState('');
+  const [dryRun, setDryRun] = useState(true);
   const [jobs, setJobs] = useState<AdminJob[]>([]);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -72,7 +78,7 @@ function AdminSidebar() {
   const start = async () => {
     setBusy(true); setNote('');
     try {
-      await startJob(cfg, task.trim(), base.trim());
+      await startJob(cfg, task.trim(), base.trim(), dryRun);
       setTask('');
       await refresh();
     } catch (e: any) { setNote(String(e?.message || e)); } finally { setBusy(false); }
@@ -89,7 +95,8 @@ function AdminSidebar() {
         Describe a change to this agent. A run clones the repository, an engine makes the change,
         and the host's gate grades it from outside: one plugin package, its tests, an entry in the
         architecture record, and the base commit's tests passing. Only a change that passes is
-        opened, as a draft pull request a person reviews and merges.
+        opened, as a draft pull request a person reviews and merges. A dry run stops at the grade
+        and shows the pull request it would open.
       </p>
       <div className="skill-form">
         <label className="admin-field">Task
@@ -99,8 +106,14 @@ function AdminSidebar() {
         <label className="admin-field">Base <small>optional: a commit or branch; the default is the base branch's tip</small>
           <input value={base} onChange={(e) => setBase(e.target.value)} />
         </label>
+        <label className="tool-switch">
+          <input type="checkbox" role="switch" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} />
+          <span>Dry run: grade the change, open nothing</span>
+        </label>
         <div className="skill-actions">
-          <button type="button" className="demoback" disabled={busy || !task.trim()} onClick={start}>Start a run</button>
+          <button type="button" className="demoback" disabled={busy || !task.trim()} onClick={start}>
+            {dryRun ? 'Start a dry run' : 'Start a run'}
+          </button>
           <button type="button" className="demoback" onClick={() => void refresh()}>Refresh</button>
         </div>
       </div>

@@ -1336,7 +1336,7 @@ change says about itself:
 - **If you add a path that grades, guards or deploys, add it to `PROTECTED`** in that file. A path
   missing from the list is a change nobody is asked to review.
 
-The run around it is `agent_runtime/admin_run.py` (stage 168): a fresh clone, an engine edits it (the agent's own loop, not a CLI: stage 171), the host commits, the gate grades, and only a pass is opened as a draft pull request against `prototype` (`POST /agent/admin/changes`, admins in token mode and local mode). The GitHub token reaches git only through the environment; keep it out of every argv. A deployment grades in a fresh container of the agent's image with no network (`AGENT_ADMIN_TEST_IMAGE`, stage 170), and refuses runs without it; the grade includes the base commit's `validators_bench --fixtures --check`.
+The run around it is `agent_runtime/admin_run.py` (stage 168): a fresh clone, an engine edits it (the agent's own loop with a repository toolset, `agent_runtime/admin_engine.py`, stage 173; never a CLI, stage 171), the host commits, the gate grades, and only a pass is opened as a draft pull request against `prototype` (a dry run stops at the grade, state `graded`, with the pull request it would open as `pr_preview`) (`POST /agent/admin/changes`: an admin in token mode; in dev mode an I-GUIDE account with the admin role, or the configured API key, stage 172; local mode). The GitHub token reaches git only through the environment; keep it out of every argv. A deployment grades in a fresh container of the agent's image with no network (`AGENT_ADMIN_TEST_IMAGE`, stage 170), and refuses runs without it; the grade includes the base commit's `validators_bench --fixtures --check`.
 
 ## Deployment
 

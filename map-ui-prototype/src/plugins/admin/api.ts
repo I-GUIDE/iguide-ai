@@ -6,11 +6,11 @@ export interface AdminJob {
   id: string; task: string; state: string; verdict?: string; pr_url?: string; error?: string;
   branch?: string; base?: string; head?: string; created?: number; updated?: number;
   report?: { reasons?: string[]; protected?: Record<string, string[]>; scope?: string; package?: string | null };
-  transcript?: string;
+  transcript?: string; dry_run?: boolean; pr_preview?: string;
 }
 
 /** A run's states that will not change any more. */
-export const FINAL = new Set(['opened', 'rejected', 'failed']);
+export const FINAL = new Set(['opened', 'graded', 'rejected', 'failed']);
 
 async function call(cfg: AgentConfig, path: string, init: RequestInit = {}): Promise<any> {
   return withTokenRetry(async () => {
@@ -26,5 +26,6 @@ async function call(cfg: AgentConfig, path: string, init: RequestInit = {}): Pro
 export const listJobs = (cfg: AgentConfig): Promise<{ jobs: AdminJob[] }> => call(cfg, '/agent/admin/changes');
 export const getJob = (cfg: AgentConfig, id: string): Promise<AdminJob> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}`);
-export const startJob = (cfg: AgentConfig, task: string, base: string): Promise<AdminJob> =>
-  call(cfg, '/agent/admin/changes', { method: 'POST', body: JSON.stringify({ task, ...(base ? { base } : {}) }) });
+export const startJob = (cfg: AgentConfig, task: string, base: string, dryRun = false): Promise<AdminJob> =>
+  call(cfg, '/agent/admin/changes', { method: 'POST',
+    body: JSON.stringify({ task, ...(base ? { base } : {}), ...(dryRun ? { dryRun: true } : {}) }) });

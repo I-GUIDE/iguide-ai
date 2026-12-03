@@ -170,6 +170,8 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 170.1 | [CORS answers with credentials, and never for "*"](#stage-170-1) | 2026-12-03 | A page on dev.i-guide.io calling the prototype agent with `credentials: 'include'` was refused by the browser: the preflight allowed the origin but sent no `Access-Control-Allow-Credentials`. The agent and the gateway front now send it for the listed origins, and a "*" in the list is dropped |
 | 170.2 | [The platform's own sites may send their JWT and API key](#stage-170-2) | 2026-12-03 | Any `https://*.i-guide.io` page is an allowed CORS origin with credentials, by an anchored pattern, whatever the deployment lists, so the platform's pages can send their JWT (cookie or Authorization) and X-API-KEY |
 | 171 | [The agentic CLIs are detached from the agent](#stage-171) | 2026-12-03 | opencode and Claude Code as the code peer, and opencode as admin mode's engine, move to `experiments/cli_peers/` (maintainer: experiments, not to be relied on). No request field, environment variable, server list or page control selects one; the decider describes one code peer |
+| 172 | [Admin mode in dev mode: an I-GUIDE admin, or the API key](#stage-172) | 2026-12-03 | The VM runs in dev mode, where admin mode admitted nobody. Dev mode now reads the caller's platform token for admin mode: an account with the admin role is admitted as itself, and otherwise the configured API key admits, with its runs under one owner. Token, local and demo modes are unchanged |
+| 173 | [Admin mode's engine is the agent's own loop; a dry run grades and opens nothing](#stage-173) | 2026-12-03 | `admin_engine.agent_engine`: `code_loop` with seven repository tools (list, read, search anywhere but `.git`; write and edit one package and its tests; append the architecture entry; run the package's tests on a copy, in the grading container on a deployment). No shell, git or network. `dryRun` ends a run `graded` with the pull request it would open; a real run without a token is refused before it starts |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -17582,3 +17584,103 @@ name each platform host itself.
 `*.i-guide.io` origins (mixed case included) gets the origin echoed, credentials, and `authorization`,
 `x-api-key` and `content-type` allowed. Plain http, three lookalike hosts and an unrelated site get no
 CORS headers. The test fails with the pattern removed (checked).
+
+## Stage 172 — Admin mode in dev mode: an I-GUIDE admin, or the API key {#stage-172}
+
+**Why.** The user asked to deploy admin mode to the prototype VM. It was already in the image, but
+the VM runs in dev mode, where `_admin_mode_caller` asked `_require_admin`, and `_require_user`
+identifies nobody outside token mode. Every caller was refused: the server session measured it
+(stage 171's deploy, check 5: "Dev mode, new tab: Chats/Tools/Workflows, no Admin"). The user,
+2026-12-03: "There is an admin role in i-guide account. Now just open it to admin role and api key".
+
+**Change** (`api/server.py`, `_dev_admin_caller`). In dev mode only, admin mode decides its caller
+itself:
+- A platform token (the cookie, or a JWT in `Authorization: Bearer`) is verified by
+  `identity.identify`, the same verification token mode uses. A role of 2 or lower (`ADMIN_ROLE`,
+  the platform's admin) is admitted as that account, and its runs are its own.
+- Otherwise the deployment's API key admits (`_service_key_presented`: the configured key, exactly).
+  A key says only "someone who has the key", so all such runs belong to one owner, `api-key-admin`.
+- The key admits only when one is configured. Dev mode with no `AGENT_CHAT_API_KEY` leaves chat
+  open, and that must not leave admin mode open with it.
+- A token that fails to verify is answered as token mode answers it (an expired token is a 401,
+  so the page refreshes), unless the caller also holds the key.
+- "Admin role and API key" is read as either one admitting, as everywhere else in this server: a
+  verified user and the key are alternatives, never a pair (`_require_agent_chat_api_key`).
+  Requiring both is a one-line change if that was meant.
+
+Token mode (a signed-in admin), local mode (`local-admin`) and demo mode (refused) are unchanged.
+The page needs no change: its probe (`routeAllows`, stage 170) sends the saved key and the cookie, so
+the Admin section appears for whoever the route admits.
+
+**What it does not do.** Admin mode still has no engine (stage 171 detached the CLI one), so an
+admitted run is refused with `NO_ENGINE` until the agent's own loop is its engine. A run on a
+deployment also needs `AGENT_ADMIN_TEST_IMAGE`, `AGENT_ADMIN_REPO` and, to open a pull request,
+`AGENT_ADMIN_GITHUB_TOKEN`.
+
+**Tests** (`rag_pipeline/tests/test_admin_run.py`, six): an admin's token is admitted as that
+account, for a POST and for the list; the key is admitted as `api-key-admin`; a non-admin token, a
+wrong key and no credential are refused, the page's probe included; a non-admin token with the key is
+admitted as the key; an expired token is a 401 unless the key is there; with no key configured the
+key admits nobody and an admin's token still does. Five of the six fail with the change removed
+(checked); the refusal test passes either way, as it should.
+
+## Stage 173 — Admin mode's engine is the agent's own loop; a dry run grades and opens nothing {#stage-173}
+
+**Why.** Stage 171 detached the CLI engine (opencode), so every admin run was refused with
+`NO_ENGINE`. The user asked "Why cannot we use the agent itself as a coding agent?", and the plan
+says so since 2026-12-03 ("The engine is the agent's own loop"). And the user asked for admin mode
+on the VM, which has no GitHub token yet: a run that ends in a pull request could only fail
+there, after minutes of work.
+
+**Change.**
+- `agent_runtime/admin_engine.py`, `RepoTools`: seven tools over the clone.
+  - `list_repo_files`, `read_repo_file` (numbered lines, 400 at most a call, the remainder named) and
+    `search_repo` (a regular expression, 80 matches at most) read anything tracked or new.
+    `.git`, absolute paths and `..` are refused. `/work/...` is read as the clone, because the run's
+    prompt has said `/work` since stage 168.
+  - `write_package_file` and `edit_package_file` (one exact snippet) write only under
+    `agent_runtime/plugins/packages/<id>/` and `rag_pipeline/tests/plugin_packages/<id>/`, with a
+    valid id, and only one id a run. The packages' own `__init__.py` is refused.
+  - `add_architecture_entry` appends to the architecture doc and cannot rewrite it.
+  - `run_package_tests` copies the tracked and new files to a scratch tree under the work root and
+    runs the package's tests there with the gate's runner: a container of the agent's image with no
+    network when `AGENT_ADMIN_TEST_IMAGE` is set, as the grade does. The clone is not handed to the
+    container, because the grading user would own it afterwards and the host's git, as root, would
+    refuse a repository another user owns.
+  - A refusal is the tool's answer (`{"ok": false, "error": ...}`), naming what is allowed.
+- The write rule repeats the gate's scope so the engine hears of a wrong path when it writes it. The
+  gate still decides, from the commit's paths, with the base commit's tests.
+- `agent_engine(work, prompt)` runs `code_loop.open_session` with those tools and nothing else (no
+  skill tools: `prepare` returns the list as given), in a turn log of its own, so the repeat memo and
+  the progress rule work as in a turn. The model is the process default, or
+  `AGENT_ADMIN_PROVIDER` / `AGENT_ADMIN_MODEL`. The step cap is `AGENT_ADMIN_MAX_STEPS`, default 60.
+  A run that wrote nothing, or ended with no report, is not ok.
+- `admin_run`: the default engine is `agent_engine`, and `NO_ENGINE` is gone. A job can be a dry run
+  (`dryRun: true` on the route, only a JSON `true`): after a passing grade it ends in the new state
+  `graded`, with `pr_preview`, the body the pull request would have had. Nothing is pushed. A real
+  run with no `AGENT_ADMIN_GITHUB_TOKEN` is refused before it starts and says to start a dry run.
+- The run's prompt no longer tells the engine to read all of AGENTS.md first (about 1,300 lines,
+  400 a read). It says to search it for the parts the task touches.
+- The admin page has a "Dry run" switch, on by default. A graded run shows "Passed the gate (dry
+  run, nothing opened)", and its details show the pull request it would open.
+
+`agent_runtime/admin_engine.py` is protected by the gate's existing `agent_runtime/admin_*.py`
+entry, so a change cannot widen its own write rule without a reviewer being named.
+
+**Tests** (`rag_pipeline/tests/test_admin_engine.py`, ten):
+- Reading, listing and searching; `.git`, `..` and absolute paths refused.
+- Writes held to one package and its tests: another file, the doc, a second package, a bad id and
+  the packages' `__init__.py` are refused.
+- An edit needs a snippet that appears once. The entry is appended.
+- The package tests run on a copy, pass, then fail with the assertion in the output, and leave no
+  `__pycache__` in the clone. A tool refusal comes back as a result, and a `null` argument is
+  the default.
+- End to end, a scripted model drives the real loop through a read, three writes, the entry and
+  the package tests. The host commits, the real gate grades (the base suite, the package's tests),
+  and the dry run ends `graded` with a preview and nothing opened.
+- An engine that writes nothing fails the run. A real run without a token is refused up front.
+
+`test_admin_run.py`: the route passes `dryRun` only when it is `true`.
+
+Not yet measured: a run with a real model. That is the server's dry run of the word_count task on
+Lumen deepseek-v4-flash.

@@ -1,0 +1,334 @@
+"""Admin mode's engine: the agent's own loop, on a clone of this repository (architecture stage 173).
+
+Stage 171 detached the CLI engine (opencode), and with it every admin run was refused: admin mode
+had no engine. This is the one the maintainer asked for, the agent itself ("Why cannot we use the
+agent itself as a coding agent?"). It is the same loop a turn runs (``code_loop.open_session``),
+with a tool list of its own and nothing else:
+
+- read anywhere in the clone: list, read and search its files (``.git`` excepted);
+- write only where the gate grades a change in scope: ONE plugin package under
+  ``agent_runtime/plugins/packages/<id>/``, its tests under ``rag_pipeline/tests/plugin_packages/<id>/``,
+  and an entry appended to the architecture doc;
+- run that package's tests, the way the gate runs them: a copy of the clone, in a container of the
+  agent's image with no network when ``AGENT_ADMIN_TEST_IMAGE`` is set.
+
+No shell, no network, no git, no other tool of the agent's. The write rule repeats the gate's scope
+so the engine learns of a wrong path when it writes it, not after the run; the gate still decides,
+from the paths of the commit, and grades with the base commit's tests.
+
+The model is the process default, or ``AGENT_ADMIN_PROVIDER`` / ``AGENT_ADMIN_MODEL``.
+"""
+from __future__ import annotations
+
+import fnmatch
+import inspect
+import json
+import logging
+import os
+import re
+import shutil
+import tempfile
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable, Dict, List, Optional
+
+from agent_runtime import admin_gate, fork_safe
+
+logger = logging.getLogger(__name__)
+
+PROVIDER_ENV = "AGENT_ADMIN_PROVIDER"
+MODEL_ENV = "AGENT_ADMIN_MODEL"
+STEPS_ENV = "AGENT_ADMIN_MAX_STEPS"
+DEFAULT_STEPS = 60
+TEST_TIMEOUT_S = 900
+
+MAX_LIST = 400
+MAX_READ_LINES = 400
+MAX_SEARCH = 80
+MAX_FILE_BYTES = 200_000
+OUTPUT_TAIL = 4000
+
+SYSTEM_PROMPT = (
+    "You change a clone of the I-GUIDE agent's repository to do one task, with the tools you are "
+    "given: list, read and search any file; write and edit files of ONE plugin package and its "
+    "tests; append an entry to the architecture doc; and run the package's tests. You cannot run "
+    "a shell, git or anything on the network.\n\n"
+    "A built-in plugin is a directory agent_runtime/plugins/packages/<id>/ whose __init__.py "
+    "defines PLUGIN (agent_runtime/plugins/manifest.py says what a Plugin holds; the packages "
+    "already there are worked examples, and AGENTS.md describes the attach points). Its tests go "
+    "in rag_pipeline/tests/plugin_packages/<id>/, with an __init__.py beside them.\n\n"
+    "Read before you write: the manifest, one existing package and its tests. Run the package's "
+    "tests before you finish, and fix what fails. When you are done, say in a few lines what you "
+    "changed and what the tests showed."
+)
+
+
+class RepoTools:
+    """The engine's tools over one clone, and the one package its writes are held to."""
+
+    def __init__(self, work: Path, *, runner: Optional[admin_gate.Runner] = None,
+                 work_root: Optional[Path] = None) -> None:
+        self.work = Path(work).resolve()
+        self.runner = runner
+        self.work_root = work_root
+        self.package: Optional[str] = None
+        self.written: List[str] = []
+
+    # --- paths --------------------------------------------------------------------------------
+    def _rel(self, path: str) -> str:
+        raw = str(path or "").strip().replace("\\", "/")
+        if raw in ("", "."):
+            return "."
+        if raw.startswith("/work/"):
+            raw = raw[len("/work/"):]
+        pure = PurePosixPath(raw)
+        if pure.is_absolute() or ".." in pure.parts:
+            raise ValueError(f"{path!r} is not a path inside the repository; give one relative to its root")
+        if pure.parts and pure.parts[0] == ".git":
+            raise ValueError("the .git directory is not readable or writable")
+        return str(pure)
+
+    def _abs(self, rel: str) -> Path:
+        target = (self.work / rel).resolve()
+        if target != self.work and self.work not in target.parents:
+            raise ValueError(f"{rel!r} leaves the repository")
+        return target
+
+    def _files(self) -> List[str]:
+        """Tracked files and new ones not ignored, as the host's commit will see them."""
+        done = fork_safe.run(["git", "-C", str(self.work), "ls-files", "-co", "--exclude-standard"],
+                             capture_output=True, text=True, timeout=60)
+        if done.returncode != 0:
+            raise RuntimeError(f"git ls-files failed: {done.stderr.strip()[:300]}")
+        return [ln for ln in done.stdout.splitlines() if ln and (self.work / ln).is_file()]
+
+    def _package_of(self, rel: str) -> Optional[str]:
+        for root in (admin_gate.PACKAGES_DIR, admin_gate.PACKAGE_TESTS_DIR):
+            prefix = root + "/"
+            if rel.startswith(prefix):
+                head = rel[len(prefix):].split("/", 1)
+                return head[0] if len(head) == 2 and head[1] else None
+        return None
+
+    def _writable(self, rel: str) -> str:
+        package = self._package_of(rel)
+        if package is None:
+            raise ValueError(
+                f"{rel} is outside what this change may touch. Write files of one plugin package "
+                f"({admin_gate.PACKAGES_DIR}/<id>/...) and its tests "
+                f"({admin_gate.PACKAGE_TESTS_DIR}/<id>/...); add the architecture entry with "
+                "add_architecture_entry.")
+        if not admin_gate._PACKAGE_ID.match(package):
+            raise ValueError(f"{package!r} is not a package id: lowercase letters, digits and _, "
+                             "starting with a letter")
+        if self.package and package != self.package:
+            raise ValueError(f"this change is the package {self.package!r}; a second package "
+                             f"({package!r}) is outside its scope")
+        return package
+
+    # --- the tools ----------------------------------------------------------------------------
+    def list_repo_files(self, directory: str = ".", pattern: str = "") -> Dict[str, Any]:
+        """Files under a directory of the repository, optionally matching a glob pattern."""
+        rel = self._rel(directory)
+        prefix = "" if rel == "." else rel.rstrip("/") + "/"
+        files = [f for f in self._files() if f.startswith(prefix)]
+        if pattern:
+            files = [f for f in files if fnmatch.fnmatch(f, pattern) or fnmatch.fnmatch(f.rsplit("/", 1)[-1], pattern)]
+        out = {"ok": True, "directory": rel, "count": len(files), "files": files[:MAX_LIST]}
+        if len(files) > MAX_LIST:
+            out["truncated"] = f"showing {MAX_LIST} of {len(files)}; narrow the directory or pattern"
+        return out
+
+    def read_repo_file(self, path: str, start_line: int = 1, max_lines: int = 200) -> Dict[str, Any]:
+        """Lines of one file, numbered."""
+        rel = self._rel(path)
+        target = self._abs(rel)
+        if not target.is_file():
+            near = [f for f in self._files() if f.rsplit("/", 1)[-1] == PurePosixPath(rel).name][:10]
+            return {"ok": False, "error": f"no file {rel}", **({"did_you_mean": near} if near else {})}
+        lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+        start = max(1, int(start_line or 1))
+        count = max(1, min(int(max_lines or 200), MAX_READ_LINES))
+        chunk = lines[start - 1:start - 1 + count]
+        out = {"ok": True, "path": rel, "total_lines": len(lines), "from": start,
+               "text": "\n".join(f"{start + i:5d}  {ln}" for i, ln in enumerate(chunk))}
+        if start - 1 + count < len(lines):
+            out["more"] = f"lines {start + count} to {len(lines)} remain; read again with start_line={start + count}"
+        return out
+
+    def search_repo(self, pattern: str, directory: str = ".", glob: str = "") -> Dict[str, Any]:
+        """Lines matching a regular expression, as path:line: text."""
+        try:
+            rx = re.compile(pattern)
+        except re.error as exc:
+            return {"ok": False, "error": f"not a regular expression: {exc}"}
+        rel_dir = self._rel(directory)
+        prefix = "" if rel_dir == "." else rel_dir.rstrip("/") + "/"
+        hits: List[str] = []
+        for rel in self._files():
+            if not rel.startswith(prefix):
+                continue
+            if glob and not (fnmatch.fnmatch(rel, glob) or fnmatch.fnmatch(rel.rsplit("/", 1)[-1], glob)):
+                continue
+            target = self.work / rel
+            try:
+                if target.stat().st_size > MAX_FILE_BYTES * 5:
+                    continue
+                text = target.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            for n, line in enumerate(text.splitlines(), 1):
+                if rx.search(line):
+                    hits.append(f"{rel}:{n}: {line.strip()[:200]}")
+                    if len(hits) >= MAX_SEARCH:
+                        return {"ok": True, "matches": hits,
+                                "truncated": f"stopped at {MAX_SEARCH} matches; narrow the search"}
+        return {"ok": True, "matches": hits, "count": len(hits)}
+
+    def write_package_file(self, path: str, content: str) -> Dict[str, Any]:
+        """Create or replace a file of the plugin package or its tests."""
+        rel = self._rel(path)
+        package = self._writable(rel)
+        data = str(content or "")
+        if len(data.encode("utf-8")) > MAX_FILE_BYTES:
+            return {"ok": False, "error": f"a file is at most {MAX_FILE_BYTES} bytes"}
+        target = self._abs(rel)
+        existed = target.exists()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(data, encoding="utf-8")
+        self.package = package
+        if rel not in self.written:
+            self.written.append(rel)
+        return {"ok": True, "path": rel, "package": package, "replaced": existed,
+                "lines": data.count("\n") + (0 if data.endswith("\n") or not data else 1)}
+
+    def edit_package_file(self, path: str, old: str, new: str) -> Dict[str, Any]:
+        """Replace one exact snippet of a package file with another."""
+        rel = self._rel(path)
+        package = self._writable(rel)
+        target = self._abs(rel)
+        if not target.is_file():
+            return {"ok": False, "error": f"no file {rel}; create it with write_package_file"}
+        text = target.read_text(encoding="utf-8")
+        found = text.count(str(old or "")) if old else 0
+        if found != 1:
+            return {"ok": False, "error": (f"the snippet appears {found} times in {rel}; give one that "
+                                           "appears exactly once, with enough surrounding lines")}
+        target.write_text(text.replace(old, str(new or ""), 1), encoding="utf-8")
+        self.package = package
+        if rel not in self.written:
+            self.written.append(rel)
+        return {"ok": True, "path": rel, "package": package}
+
+    def add_architecture_entry(self, text: str) -> Dict[str, Any]:
+        """Append a section to the architecture doc: what changed, why, and any measurement."""
+        body = str(text or "").strip()
+        if len(body) < 40:
+            return {"ok": False, "error": "say what changed and why, with any measurement"}
+        doc = self._abs(admin_gate.ARCH_DOC)
+        with open(doc, "a", encoding="utf-8") as fh:
+            fh.write("\n\n" + body + "\n")
+        if admin_gate.ARCH_DOC not in self.written:
+            self.written.append(admin_gate.ARCH_DOC)
+        return {"ok": True, "path": admin_gate.ARCH_DOC, "appended_chars": len(body)}
+
+    def run_package_tests(self, package: str = "") -> Dict[str, Any]:
+        """Run the package's tests on a copy of the repository as it now stands."""
+        pkg = str(package or self.package or "").strip()
+        if not pkg or not admin_gate._PACKAGE_ID.match(pkg):
+            return {"ok": False, "error": "name the package, or write its files first"}
+        tests = f"{admin_gate.PACKAGE_TESTS_DIR}/{pkg}"
+        if not (self.work / tests).is_dir():
+            return {"ok": False, "error": f"there are no tests yet: write them under {tests}/"}
+        runner, isolation = (self.runner, "as given") if self.runner else admin_gate.default_runner()
+        root = Path(self.work_root) if self.work_root else None
+        if root is not None:
+            root.mkdir(parents=True, exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(prefix="admin-engine-", dir=str(root) if root else None))
+        try:
+            tree = scratch / "tree"
+            for rel in self._files():
+                dest = tree / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(self.work / rel, dest)
+            code, text = runner(tree, [*admin_gate.PYTEST, tests, *admin_gate.PYTEST_FLAGS], TEST_TIMEOUT_S)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        parsed = admin_gate.parse_pytest(text, code)
+        return {**parsed, "package": pkg, "where": isolation, "output": text[-OUTPUT_TAIL:]}
+
+    def tools(self) -> List[Any]:
+        from langchain_core.tools import StructuredTool
+
+        from agent_runtime.tool_args import accept_null_defaults
+
+        def wrap(fn: Callable[..., Dict[str, Any]]) -> Callable[..., str]:
+            def call(*args: Any, **kwargs: Any) -> str:
+                try:
+                    result = fn(*args, **kwargs)
+                except Exception as exc:  # noqa: BLE001 - a refusal is the tool's answer
+                    result = {"ok": False, "error": str(exc) or type(exc).__name__}
+                return json.dumps(result, ensure_ascii=False, default=str)
+            call.__name__ = fn.__name__
+            call.__doc__ = fn.__doc__
+            call.__annotations__ = {**fn.__annotations__, "return": "str"}
+            call.__signature__ = inspect.signature(fn).replace(return_annotation=str)  # type: ignore[attr-defined]
+            return call
+
+        return [StructuredTool.from_function(func=accept_null_defaults(wrap(fn)), name=fn.__name__,
+                                             description=(fn.__doc__ or "").strip())
+                for fn in (self.list_repo_files, self.read_repo_file, self.search_repo,
+                           self.write_package_file, self.edit_package_file,
+                           self.add_architecture_entry, self.run_package_tests)]
+
+
+def max_steps() -> int:
+    try:
+        return max(5, int(os.getenv(STEPS_ENV) or DEFAULT_STEPS))
+    except ValueError:
+        return DEFAULT_STEPS
+
+
+def _transcript(messages: List[Any], answer: str) -> str:
+    lines: List[str] = []
+    for msg in messages:
+        for call in getattr(msg, "tool_calls", None) or []:
+            args = json.dumps(call.get("args") or {}, ensure_ascii=False, default=str)
+            lines.append(f"- {call.get('name')} {args[:240]}")
+    return ("Tool calls:\n" + "\n".join(lines) + "\n\n" if lines else "") + "Report:\n" + (answer or "(none)")
+
+
+def agent_engine(work: Path, prompt: str, *, llm: Any = None,
+                 runner: Optional[admin_gate.Runner] = None) -> Dict[str, Any]:
+    """Run the agent's own loop on ``work`` to do ``prompt``; ``{ok, transcript, error?}``."""
+    from agent_runtime import code_loop
+    from agent_runtime.executor_factory import build_llm
+    from agent_runtime.runtime_utils import extract_final_answer
+
+    if llm is None:
+        llm = build_llm(provider=(os.getenv(PROVIDER_ENV) or "").strip() or None,
+                        model=(os.getenv(MODEL_ENV) or "").strip() or None)
+    from agent_runtime import admin_run
+
+    repo = RepoTools(work, runner=runner, work_root=admin_run._work_root())
+    session = code_loop.open_session(
+        llm=llm, tools=repo.tools(), prepare=lambda found, **_: list(found),
+        system_prompt_override=SYSTEM_PROMPT, thread_key=None, task=prompt,
+        agent_name="admin_engine", step_limit=max_steps())
+    from agent_runtime import turn_log
+
+    # A run of its own, as a turn has: the repeat memo and the progress rule read this log.
+    with turn_log.bind(turn_log.new_log(), "admin", None):
+        run = session.run(prompt)
+    messages = (run.resp or {}).get("messages") or []
+    answer = (extract_final_answer({"messages": messages}) or "").strip()
+    out: Dict[str, Any] = {"ok": bool(answer) and bool(repo.written), "steps": session.steps,
+                           "package": repo.package, "written": list(repo.written),
+                           "transcript": _transcript(messages, answer)}
+    if not repo.written:
+        out["error"] = "the engine wrote nothing"
+    elif not answer:
+        out["error"] = "the engine ended without a report"
+    return out
+
+
+__all__ = ["RepoTools", "SYSTEM_PROMPT", "agent_engine", "max_steps"]

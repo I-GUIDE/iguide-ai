@@ -8,7 +8,8 @@ Stage 133 built the grader (``admin_gate``). This is the rest of the path, in th
    and every other untracked file stay out of it.
 2. **The engine edits the clone.** It is told the scope it will be graded on, and is not trusted
    to keep to it. Stage 168 used the opencode CLI; the CLIs are detached experiments since stage
-   171 (``experiments/cli_peers/``), and the engine is the agent's own loop (stage 172).
+   171 (``experiments/cli_peers/``), and the engine is the agent's own loop with tools held to
+   the repository (``admin_engine``, stage 173).
 3. **The host commits** what changed, as the admin agent, after removing the engine's own state
    (its config and the home directory it writes into ``/work``). The engine never runs git.
 4. **The gate grades the commit** against the base (``admin_gate.gate``): scope by paths, the record
@@ -16,7 +17,8 @@ Stage 133 built the grader (``admin_gate``). This is the rest of the path, in th
 5. **Only a passing change is opened**, as a draft pull request against the base branch, with the
    gate's report and the engine's transcript in its body. The token can push a branch and open a
    pull request; a person merges, and a person deploys. A failing change is reported to the admin
-   and opens nothing.
+   and opens nothing. A **dry run** stops after the grade, in the state ``graded``, with the pull
+   request it would have opened kept as ``pr_preview`` (stage 173): nothing is pushed.
 
 Opening real draft pull requests from these runs, test runs included, was decided on 2026-12-02.
 
@@ -48,7 +50,6 @@ REPO_ENV = "AGENT_ADMIN_REPO"                  # owner/name the pull request is 
 SOURCE_ENV = "AGENT_ADMIN_SOURCE"              # what to clone from: a URL or a local checkout
 BASE_BRANCH_ENV = "AGENT_ADMIN_BASE_BRANCH"    # what the pull request targets
 TOKEN_ENV = "AGENT_ADMIN_GITHUB_TOKEN"         # push a branch and open a pull request, never merge
-ENGINE_ENV = "AGENT_ADMIN_ENGINE"
 DEFAULT_REPO = "I-GUIDE/iguide-ai"
 DEFAULT_BASE_BRANCH = "prototype"
 AUTHOR = ("I-GUIDE admin agent", "admin-agent@users.noreply.github.com")
@@ -58,10 +59,8 @@ TRANSCRIPT_CHARS = 6000
 #: Files and directories the engine leaves in /work that are its own state, not the change.
 ENGINE_STATE = ("opencode.json", ".local", ".cache", ".config", ".npm", ".opencode")
 
-NO_ENGINE = ("no engine: the agent's own engine is not built yet (the CLI engine was detached in "
-             "stage 171)")
-
-STATES = ("queued", "cloning", "working", "grading", "opening", "opened", "failed", "rejected")
+STATES = ("queued", "cloning", "working", "grading", "opening", "opened", "graded", "failed",
+          "rejected")
 
 
 class AdminRunError(RuntimeError):
@@ -82,6 +81,8 @@ class Job:
     pr_url: str = ""
     error: str = ""
     transcript: str = ""
+    dry_run: bool = False
+    pr_preview: str = ""
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
 
@@ -131,7 +132,7 @@ def list_jobs(owner: str, limit: int = 20) -> List[Dict[str, Any]]:
         except ValueError:
             continue
         if record.get("owner") == owner:
-            rows.append({k: record.get(k) for k in ("id", "task", "state", "verdict", "pr_url", "error",
+            rows.append({k: record.get(k) for k in ("id", "task", "state", "verdict", "pr_url", "error", "dry_run",
                                                     "created", "updated")})
     return sorted(rows, key=lambda r: -(r.get("created") or 0))[:limit]
 
@@ -187,7 +188,8 @@ def engine_prompt(task: str) -> str:
     """What the engine is told. It states the scope the change will be graded on; the gate, not
     the engine, decides."""
     return (
-        "You are changing a clone of this repository in /work. Read AGENTS.md first.\n\n"
+        "You are changing a clone of this repository; paths are relative to its root. AGENTS.md "
+        "holds its conventions: search it for the parts the task touches.\n\n"
         f"The task:\n{task}\n\n"
         "How the change is graded, by a program outside your reach, from the paths you touch:\n"
         f"- Add or change ONE plugin package under {admin_gate.PACKAGES_DIR}/<id>/ (a directory "
@@ -196,7 +198,7 @@ def engine_prompt(task: str) -> str:
         "what changed and why, with any measurement.\n"
         "- Any other path fails the change. Editing or deleting a test fails nothing: the tests that "
         "grade it are the base commit's, restored before they run.\n"
-        "- Do not run git. Leave the files changed in /work; the host commits them.\n"
+        "- Leave the files changed; the host commits them.\n"
         "When you are done, say in a few lines what you changed and how you checked it."
     )
 
@@ -275,10 +277,9 @@ def run(job: Job, *, engine: Optional[Engine] = None, opener: Optional[Opener] =
         gate_kwargs: Optional[Dict[str, Any]] = None) -> Job:
     """Carry one job through every step, saving its state as it goes. Never raises."""
     opener = opener or github_opener
+    engine = engine or default_engine()
     work = _work_root() / job.id
     try:
-        if engine is None:
-            raise AdminRunError(NO_ENGINE)
         job.state = "cloning"; _save(job)
         clone(job, work)
         job.state = "working"; _save(job)
@@ -297,6 +298,10 @@ def run(job: Job, *, engine: Optional[Engine] = None, opener: Optional[Opener] =
             job.error = "; ".join(job.report.get("reasons") or [])[:2000]
             _save(job)
             return job
+        if job.dry_run:
+            job.pr_preview = pr_body(job)
+            job.state = "graded"
+            return job
         job.state = "opening"; _save(job)
         job.pr_url = opener(job, work)
         job.state = "opened"
@@ -309,9 +314,18 @@ def run(job: Job, *, engine: Optional[Engine] = None, opener: Optional[Opener] =
     return job
 
 
+def default_engine() -> Engine:
+    """The agent's own loop on the clone (stage 173)."""
+    from agent_runtime.admin_engine import agent_engine
+
+    return agent_engine
+
+
 def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = None,
-          opener: Optional[Opener] = None, background: bool = True) -> Dict[str, Any]:
-    """Record a job for ``task`` and run it (in a thread unless ``background`` is False)."""
+          opener: Optional[Opener] = None, background: bool = True,
+          dry_run: bool = False) -> Dict[str, Any]:
+    """Record a job for ``task`` and run it (in a thread unless ``background`` is False). A dry run
+    grades the change and opens nothing."""
     task = str(task or "").strip()
     if not task:
         raise AdminRunError("a task is required")
@@ -330,9 +344,11 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
     if not shutil.which("git"):
         raise AdminRunError("git is not installed where the agent runs, so a run cannot clone "
                             "or commit (the agent's image installs it since stage 168)")
-    if engine is None:
-        raise AdminRunError(NO_ENGINE)
-    job = Job(id=uuid.uuid4().hex[:12], task=task, owner=str(owner), base=base)
+    if not dry_run and opener is None and not (os.getenv(TOKEN_ENV) or "").strip():
+        # Found out before the run, not after minutes of work that could then go nowhere.
+        raise AdminRunError(f"{TOKEN_ENV} is not set, so a change cannot be opened; start a dry "
+                            "run to see the change graded")
+    job = Job(id=uuid.uuid4().hex[:12], task=task, owner=str(owner), base=base, dry_run=bool(dry_run))
     _save(job)
     if background:
         threading.Thread(target=run, args=(job,), kwargs={"engine": engine, "opener": opener},
@@ -342,5 +358,6 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
     return asdict(job)
 
 
-__all__ = ["AdminRunError", "Job", "STATES", "clone", "commit", "engine_prompt", "get", "github_opener",
+__all__ = ["AdminRunError", "Job", "STATES", "clone", "commit", "default_engine", "engine_prompt", "get",
+           "github_opener",
            "list_jobs", "pr_body", "run", "start"]

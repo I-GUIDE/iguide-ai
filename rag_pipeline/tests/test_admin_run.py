@@ -205,11 +205,15 @@ def _client(monkeypatch, mode):
 def test_local_mode_starts_a_job_and_reads_it_back(source, monkeypatch):
     server, client = _client(monkeypatch, "local")
     started = []
-    monkeypatch.setattr(ar, "start", lambda task, owner, base="": started.append((task, owner, base))
+    monkeypatch.setattr(ar, "start", lambda task, owner, base="", dry_run=False:
+                        started.append((task, owner, base, dry_run))
                         or {"id": "abcdef123456", "state": "queued", "task": task})
     resp = client.post("/agent/admin/changes", json={"task": "Add a doubler plugin"})
     assert resp.status_code == 202 and resp.get_json()["id"] == "abcdef123456"
-    assert started == [("Add a doubler plugin", "local-admin", "")]
+    assert started == [("Add a doubler plugin", "local-admin", "", False)]
+    client.post("/agent/admin/changes", json={"task": "t", "dryRun": True})
+    client.post("/agent/admin/changes", json={"task": "t", "dryRun": "yes"})
+    assert [s[3] for s in started[1:]] == [True, False], "only a JSON true asks for a dry run"
     assert client.get("/agent/admin/changes/ffffffffffff").status_code == 404
 
 
@@ -242,3 +246,75 @@ def test_a_deployment_without_a_test_image_is_refused(source, monkeypatch):
     monkeypatch.setenv("AGENT_MODE", "token")
     with pytest.raises(ar.AdminRunError, match="AGENT_ADMIN_TEST_IMAGE is not set"):
         ar.start("Add a doubler plugin", "admin-1", background=False)
+
+
+# --- dev mode: an I-GUIDE admin or the API key (stage 172) ---------------------------------------
+
+@pytest.fixture
+def dev(source, monkeypatch):
+    server, client = _client(monkeypatch, "dev")
+    monkeypatch.setenv("AGENT_CHAT_API_KEY", "the-key")
+    from agent_runtime import identity
+
+    def identify(token):
+        if token == "a.expired.token":
+            raise identity.TokenExpired("expired")
+        return identity.User(id=f"user-{token.split('.')[1]}", role=int(token.split(".")[2]))
+
+    monkeypatch.setattr(identity, "identify", identify)
+    started = []
+    monkeypatch.setattr(ar, "start", lambda task, owner, base="", dry_run=False: started.append(owner)
+                        or {"id": "abcdef123456", "state": "queued", "task": task})
+    monkeypatch.setattr(ar, "list_jobs", lambda owner: [{"owner": owner}])
+    return client, started
+
+
+def _post(client, headers):
+    return client.post("/agent/admin/changes", json={"task": "t"}, headers=headers)
+
+
+def test_dev_mode_admits_an_iguide_admin_by_their_token(dev):
+    client, started = dev
+    assert _post(client, {"Authorization": "Bearer a.alice.1"}).status_code == 202
+    assert started == ["user-alice"], "an admin's runs are their own"
+    resp = client.get("/agent/admin/changes", headers={"Authorization": "Bearer a.alice.2"})
+    assert resp.status_code == 200 and resp.get_json()["jobs"] == [{"owner": "user-alice"}]
+
+
+def test_dev_mode_admits_the_api_key(dev):
+    client, started = dev
+    assert _post(client, {"X-API-KEY": "the-key"}).status_code == 202
+    assert started == ["api-key-admin"]
+
+
+def test_dev_mode_refuses_a_non_admin_a_wrong_key_and_nobody(dev):
+    client, started = dev
+    resp = _post(client, {"Authorization": "Bearer a.bob.8"})
+    assert resp.status_code == 403 and resp.get_json()["reason"] == "admin_required"
+    assert _post(client, {"X-API-KEY": "not-the-key"}).status_code == 403
+    assert _post(client, {}).status_code == 403
+    assert client.get("/agent/admin/changes").status_code == 403, "the page's probe says no"
+    assert started == []
+
+
+def test_dev_mode_a_non_admin_with_the_key_is_admitted_as_the_key(dev):
+    client, started = dev
+    assert _post(client, {"Authorization": "Bearer a.bob.8", "X-API-KEY": "the-key"}).status_code == 202
+    assert started == ["api-key-admin"]
+
+
+def test_dev_mode_an_expired_token_says_so_unless_the_key_is_there(dev):
+    client, started = dev
+    resp = _post(client, {"Authorization": "Bearer a.expired.token"})
+    assert resp.status_code == 401 and resp.get_json()["reason"] == "token_expired"
+    assert _post(client, {"Authorization": "Bearer a.expired.token", "X-API-KEY": "the-key"}).status_code == 202
+
+
+def test_dev_mode_without_a_configured_key_the_key_admits_nobody(dev, monkeypatch):
+    """Dev mode with no key leaves chat open; it must not leave admin mode open with it."""
+    client, started = dev
+    monkeypatch.delenv("AGENT_CHAT_API_KEY")
+    assert _post(client, {"X-API-KEY": ""}).status_code == 403
+    assert _post(client, {}).status_code == 403
+    assert _post(client, {"Authorization": "Bearer a.alice.1"}).status_code == 202
+    assert started == ["user-alice"]

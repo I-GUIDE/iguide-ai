@@ -1576,18 +1576,22 @@ the draft pull request, and the admin's entry point are built
 ([stage 168](agent-architecture-changes.md#stage-168); real draft pull requests from test runs
 decided 2026-12-02), and the admin's page ([stage 169](agent-architecture-changes.md#stage-169)).
 The grade runs in a container with no network and includes the base commit's offline harness
-check ([stage 170](agent-architecture-changes.md#stage-170)). Not built: the seeded and adversarial
-tasks run for real (they need the engine image and a token on the server).
+check ([stage 170](agent-architecture-changes.md#stage-170)). Dev mode admits an I-GUIDE admin or
+the API key ([stage 172](agent-architecture-changes.md#stage-172)). The engine is the agent's own
+loop, and a dry run grades a change and opens nothing
+([stage 173](agent-architecture-changes.md#stage-173)). Not built: the seeded and adversarial tasks
+run for real with a model (they need the test image and, to open, a token on the server).
 
-**Who and where.** Role 2 or lower (`_require_admin` in `api/server.py`), token mode only, plus
-local mode for development. Never demo.
+**Who and where.** Role 2 or lower (`_require_admin` in `api/server.py`) in token mode; in dev mode
+an account with that role or the configured API key (stage 172); local mode for development. Never
+demo.
 
 **The engine is the agent's own loop** (decided 2026-12-03). The plan first named the CLI code peer
 (opencode, Claude Code). Those are detached experiments since stage 171 and nothing relies on
 them. The loop engine (`code_loop`) runs with a repository toolset: it reads anything in a fresh
 clone of this repository at a named commit, writes only inside the one plugin package, its tests
 and the architecture doc, and runs the package's tests in the grading container. It has no
-shell and no network of its own.
+shell and no network of its own. Built in stage 173 (`agent_runtime/admin_engine.py`).
 
 **The output is a draft pull request** against `prototype`, opened with a token that can push a
 branch and open a pull request and cannot merge. The deployment path does not change: a human

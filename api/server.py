@@ -1486,17 +1486,46 @@ def _personal_caller():
     return (user if user is not None else identity.personal_user()), None
 
 
+API_KEY_ADMIN = "api-key-admin"
+
+
 def _admin_mode_caller():
     """``(owner, None)`` for whoever may start admin mode's runs, or ``(None, refusal)``: a signed-in
-    admin in token mode, the developer in local mode, never demo mode (stage 168)."""
+    admin in token mode, the developer in local mode, never demo mode (stage 168). In dev mode, an
+    I-GUIDE account with the admin role or the deployment's API key (stage 172)."""
     if deployment_mode.is_demo():
         return None, (jsonify({"error": "Forbidden", "reason": "admin_mode_unavailable"}), 403)
     if deployment_mode.is_local():
         return "local-admin", None
+    if deployment_mode.is_dev():
+        return _dev_admin_caller()
     user, refused = _require_admin()
     if refused is not None:
         return None, refused
     return str(user.id), None
+
+
+def _dev_admin_caller():
+    """Dev mode identifies nobody for a turn, so admin mode reads the caller's platform token itself.
+
+    An admin's token names them, and their runs are theirs. Otherwise the API key admits, and its
+    runs belong to one owner, because a key says only "someone who has the key". The key admits
+    only when one is configured: dev mode with no key leaves chat open, and must not leave admin
+    mode open with it. A token that fails to verify does not stop a caller who also has the key."""
+    refusal = (jsonify({"error": "Forbidden", "reason": "admin_required"}), 403)
+    token = _extract_user_token()
+    if token:
+        try:
+            user = identity.identify(token)
+        except identity.IdentityError as exc:
+            if not _service_key_presented():
+                return None, _identity_error_response(exc)
+        else:
+            if getattr(user, "role", None) is not None and int(user.role) <= ADMIN_ROLE:
+                return str(user.id), None
+    if _service_key_presented():
+        return API_KEY_ADMIN, None
+    return None, refusal
 
 
 # Admin mode's runs (stage 168): a task becomes a draft pull request when the host's gate passes.
