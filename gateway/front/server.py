@@ -110,7 +110,9 @@ def _install_cors() -> None:
         resources[prefix + r"(/.*)?$"] = {"origins": origins}
     for route in SIGNIN_ROUTES:
         resources[route] = {"origins": origins}
-    CORS(app, resources=resources)
+    # With credentials, as the agent's own routes have them (api/server.py): the platform's pages
+    # send their session cookie.
+    CORS(app, resources=resources, supports_credentials=True)
 
 
 def storage_enabled() -> bool:

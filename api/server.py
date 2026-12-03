@@ -54,7 +54,11 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-CORS(app, origins=_cors_origins())
+# supports_credentials: the platform's pages call the agent with `credentials: 'include'` (their
+# session cookie), and a browser refuses the answer unless it carries
+# Access-Control-Allow-Credentials: true (dev.i-guide.io against the prototype server, 2026-12-03).
+# Safe only with an explicit list, which _cors_origins guarantees: it drops a "*".
+CORS(app, origins=_cors_origins(), supports_credentials=True)
 
 swagger = Swagger(app)
 

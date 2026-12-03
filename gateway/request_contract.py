@@ -23,6 +23,16 @@ from rag_pipeline.memory_module import assert_owner as assert_memory_owner
 logger = logging.getLogger(__name__)
 
 
+def _no_wildcard(origins: list) -> list:
+    """The list without "*". CORS is sent with credentials (the platform's pages send their
+    cookie), and with credentials flask_cors answers a "*" by echoing whatever origin asked, which
+    would let any site make signed-in requests. Name each origin instead."""
+    kept = [o for o in origins if "*" not in o]
+    if len(kept) != len(origins):
+        logger.warning("CORS origins may not contain '*' (the API sends credentials); ignoring it.")
+    return kept
+
+
 def _cors_origins() -> list:
     """Cross-origin allowlist.
 
@@ -33,14 +43,14 @@ def _cors_origins() -> list:
     """
     raw = str(os.getenv("AGENT_CORS_ORIGINS") or "").strip()
     if raw:
-        return [o.strip() for o in raw.split(",") if o.strip()]
+        return _no_wildcard([o.strip() for o in raw.split(",") if o.strip()])
 
     legacy = str(os.getenv("ALLOWED_DOMAIN_LIST") or "").strip()
     if legacy:
         try:
             parsed = json.loads(legacy)
             if isinstance(parsed, list):
-                return [str(o).strip() for o in parsed if str(o).strip()]
+                return _no_wildcard([str(o).strip() for o in parsed if str(o).strip()])
         except ValueError:
             logger.warning("ALLOWED_DOMAIN_LIST is not valid JSON; ignoring it.")
 

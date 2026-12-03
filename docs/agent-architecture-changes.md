@@ -167,6 +167,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 168 | [Admin mode's run: a task becomes a draft pull request](#stage-168) | 2026-12-02 | Fresh clone at a base, the opencode engine edits it, the host commits, the stage 133 gate grades, and only a pass is pushed and opened as a draft against `prototype`. Token through the environment only. `POST /agent/admin/changes` starts a background job, for admins in token mode and local mode |
 | 169 | [Admin mode's page](#stage-169) | 2026-12-02 | A left-panel section where an admin starts a run and follows it to the gate's verdict and the draft pull request. A page plugin may declare `allowed`, a probe that fails closed: the admin plugin loads only when `GET /agent/admin/changes` says yes in time. Local mode shows it and ran a job to its recorded failure; dev mode and a dead agent fetch none of it |
 | 170 | [The grade runs in a container with no network, and includes the harness](#stage-170) | 2026-12-02 | `container_runner`: each grading step in a fresh container of the agent's image, `--network none`, read-only, no capabilities, the tree its only mount. A deployment without `AGENT_ADMIN_TEST_IMAGE` refuses runs; local mode may grade in-process. The base commit's `validators_bench --fixtures --check` joins the grade |
+| 170.1 | [CORS answers with credentials, and never for "*"](#stage-170-1) | 2026-12-03 | A page on dev.i-guide.io calling the prototype agent with `credentials: 'include'` was refused by the browser: the preflight allowed the origin but sent no `Access-Control-Allow-Credentials`. The agent and the gateway front now send it for the listed origins, and a "*" in the list is dropped |
 | 171 | [The agentic CLIs are detached from the agent](#stage-171) | 2026-12-03 | opencode and Claude Code as the code peer, and opencode as admin mode's engine, move to `experiments/cli_peers/` (maintainer: experiments, not to be relied on). No request field, environment variable, server list or page control selects one; the decider describes one code peer |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
@@ -17524,3 +17525,30 @@ with `AGENT_CODE_PEER=claude` the decider's code line is the built-in peer's, `d
 takes no `code_peer`, the request contract drops `codePeer`, and the modules are not in
 `agent_runtime/`. The gateway's judge test now expects a known record whatever a request names.
 
+## Stage 170.1 — CORS answers with credentials, and never for "*" {#stage-170-1}
+
+Numbered 170.1 so as not to take the next stage number from the session that owns this branch.
+
+**Why.** On 2026-12-03 a page on `https://dev.i-guide.io` called the prototype server's
+`/agent/chat/stream` with `credentials: 'include'` (the platform's pages send their session cookie)
+and the browser refused it: "The value of the 'Access-Control-Allow-Credentials' header in the
+response is '' which must be 'true' when the request's credentials mode is 'include'". The preflight
+itself was right about the origin. Measured with `curl -X OPTIONS` and `Origin: https://dev.i-guide.io`,
+it answered 200 with `Access-Control-Allow-Origin: https://dev.i-guide.io`, from the deployment's
+`ALLOWED_DOMAIN_LIST`, but with no `Access-Control-Allow-Credentials` header at all. `api/server.py`
+called `CORS(app, origins=_cors_origins())`, and flask_cors sends that header only with
+`supports_credentials=True`.
+
+**Change.**
+- `api/server.py` and `gateway/front/server.py` install CORS with `supports_credentials=True`. The
+  origins are the same list as before: a listed origin gets `Access-Control-Allow-Origin` with its
+  own name and `Access-Control-Allow-Credentials: true`; an unlisted one gets neither.
+- `gateway/request_contract._cors_origins` drops any entry containing `*`, with a warning. With
+  credentials on, flask_cors answers a `*` by echoing whatever origin asked, which would let any site
+  make signed-in requests to the agent. Every origin has to be named.
+
+**Tests** (`rag_pipeline/tests/test_api_auth.py`):
+- A preflight through the real app, reloaded with `ALLOWED_DOMAIN_LIST=["https://dev.i-guide.io"]`,
+  gives the listed origin both headers and an unlisted origin neither.
+- A `*` is dropped from both settings.
+- The first test fails with the flag removed (checked).
