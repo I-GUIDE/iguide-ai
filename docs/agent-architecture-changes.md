@@ -173,6 +173,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 172 | [Admin mode in dev mode: an I-GUIDE admin, or the API key](#stage-172) | 2026-12-03 | The VM runs in dev mode, where admin mode admitted nobody. Dev mode now reads the caller's platform token for admin mode: an account with the admin role is admitted as itself, and otherwise the configured API key admits, with its runs under one owner. Token, local and demo modes are unchanged |
 | 173 | [Admin mode's engine is the agent's own loop; a dry run grades and opens nothing](#stage-173) | 2026-12-03 | `admin_engine.agent_engine`: `code_loop` with seven repository tools (list, read, search anywhere but `.git`; write and edit one package and its tests; append the architecture entry; run the package's tests on a copy, in the grading container on a deployment). No shell, git or network. `dryRun` ends a run `graded` with the pull request it would open; a real run without a token is refused before it starts |
 | 173.1 | [The first dry run on the server, and what it found](#stage-173-1) | 2026-12-03 | The prototype server's first two dry runs failed: base "dsh" was "no commit" (a fresh clone has it only as origin/dsh), and the engine read for 27 calls, wrote nothing, and was stopped by the progress rule after three different searches that found nothing returned identical bytes. A typed branch now resolves as origin/<name>; each search result names its query; the engine's prompt gives the plugin contract, a tool-binding example and the entry's shape |
+| 173.2 | [A run keeps the change it graded](#stage-173-2) | 2026-12-03 | The server's word_count dry run passed the gate (engine 16 calls and 75 s; grade 489 s), and its change could not be read: the clone is deleted, nothing is pushed, and the transcript cuts arguments. The job now keeps `git diff base..head` (100,000 characters at most) and the pull request body carries it (30,000 at most); the admin page renders the preview as Markdown |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -17740,3 +17741,49 @@ tool's result, which did not say what it answered, so the rule is unchanged.
 - All three fail without the change (checked).
 
 Not yet measured: the same dry run with these changes.
+
+## Stage 173.2 — A run keeps the change it graded {#stage-173-2}
+
+**Measured.** The prototype server ran 45fbe86 (2026-12-03). It used the stage 173.1 task, base
+typed "dsh", a dry run, and Lumen deepseek-v4-flash.
+
+- **Result:** `graded`, verdict pass, package `word_count`, 4 files.
+- **Wall time:** 563.6 s.
+  - The engine took about 75 s: 16 model calls and 26 tool calls (20 reads, 3 writes, the entry,
+    the package's tests, 2 listings). Its last call was 19,884 input tokens; 3,350 output tokens
+    across all 16 calls.
+  - The grade took about 489 s. The base suite was 474.4 s of it (5,622 passed), the package's 5
+    tests 0.5 s, and `validators_bench` 6.9 s. It ran in a container of the agent's image with
+    no network.
+- **What 173.1 fixed:** "dsh" resolved, and different empty searches no longer stalled the run.
+  The engine still spent 6 calls on the architecture doc's format, despite the prompt's example.
+- **The gap:** nobody could read what had passed. The clone is deleted when the run ends, a dry
+  run pushes nothing, the transcript cuts each call's arguments at about 160 characters, and the
+  preview held the report and the transcript but no diff. The head commit existed nowhere.
+- **A second gap:** the admin page showed the preview as plain text, so its Markdown appeared
+  literally.
+
+**Change.**
+- After the host commits, `admin_run.change_diff` keeps `git diff --stat --patch base head` on the
+  job as `diff`, cut at 100,000 characters with the full length stated. It is kept for a rejected
+  change too, where it says what failed.
+- `GET /agent/admin/changes/<id>` returns it. The list does not, so that answer stays small.
+- `pr_body` carries the diff in a folded block, cut at 30,000 characters with a note that the
+  branch holds the whole change. GitHub refuses a body over 65,536 characters, and the report and
+  the transcript share that space.
+- A fence inside the diff or the transcript is broken with a zero-width space, so it cannot close
+  the block.
+- The admin page renders the preview with the page's own Markdown renderer, which escapes every
+  tag. GitHub's `<details>` folds become headings. A run with no preview (one that opened a pull
+  request) shows the diff under "The change".
+
+**Tests.**
+- A dry run's job holds the package's lines and the entry's in `diff`, its preview holds them
+  in a `diff` block, the job read back has the same diff, and the list leaves it out.
+- A 60,000-character diff is cut in the body, the body stays under 65,536 characters, and a fence
+  in the transcript does not close its block.
+- Both fail without the change (checked).
+
+**Not addressed.** The base suite is 84% of a run's time, and a run ties up the agent's container
+for that long. Whether a package-only change needs the whole suite, or a subset the gate can
+justify from paths, is a question for the gate, not the engine.

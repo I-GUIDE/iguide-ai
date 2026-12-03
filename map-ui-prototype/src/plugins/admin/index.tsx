@@ -8,7 +8,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useShell } from '../../shell/ShellContext';
 import type { FrontendPlugin } from '../../shell/plugin';
+import { renderMarkdown } from '../../markdown';
 import { type AdminJob, FINAL, getJob, listJobs, startJob } from './api';
+
+/** The pull request body as the page shows it. GitHub folds its <details> blocks; the page's
+ *  renderer escapes every tag, so each becomes a heading instead of showing as literal text. */
+function previewHtml(body: string): string {
+  const md = body
+    .replace(/<details><summary>([^<]*)<\/summary>/g, '**$1**')
+    .replace(/<\/details>/g, '');
+  return renderMarkdown(md, (u) => u);
+}
 
 const STATE_TEXT: Record<string, string> = {
   queued: 'Queued', cloning: 'Cloning the repository', working: 'The engine is making the change',
@@ -41,7 +51,10 @@ function JobRow({ job, onOpen, open, detail }: { job: AdminJob; onOpen(): void; 
           {labels.length ? <div className="plugin-when">needs review from: {labels.join(', ')}</div> : null}
           {detail.pr_preview ? (
             <details><summary>The pull request it would open</summary>
-              <pre className="skill-md">{detail.pr_preview}</pre></details>
+              <div className="md admin-preview" dangerouslySetInnerHTML={{ __html: previewHtml(detail.pr_preview) }} />
+            </details>
+          ) : detail.diff ? (
+            <details><summary>The change</summary><pre className="skill-md">{detail.diff}</pre></details>
           ) : null}
           {detail.transcript ? <pre className="skill-md">{detail.transcript.slice(-4000)}</pre> : null}
         </div>

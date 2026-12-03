@@ -175,3 +175,19 @@ def test_an_empty_search_names_its_query(repo):
     a, b = repo.search_repo("nothing here"), repo.search_repo("nor here", "docs", "*.md")
     assert a["matches"] == b["matches"] == [] and a != b
     assert b["pattern"] == "nor here" and b["directory"] == "docs" and b["glob"] == "*.md"
+
+
+def test_a_dry_run_keeps_the_change_it_graded(source):  # noqa: F811
+    """Stage 173.2: the prototype server's passing dry run left no copy of the change. The clone is
+    deleted, nothing is pushed, and the transcript cuts arguments short."""
+    def engine(work, prompt):
+        return ae.agent_engine(work, prompt, llm=_script(), runner=admin_gate.local_runner)
+
+    job = ar.start("Add a doubler plugin", "admin-1", engine=engine, dry_run=True, background=False)
+    assert job["state"] == "graded", job.get("error")
+    for path, text in PLUGIN.items():
+        assert path in job["diff"]
+    assert "+    return x * 2" in job["diff"] and "+A doubler plugin, because numbers needed doubling." in job["diff"]
+    assert "```diff\n" in job["pr_preview"] and "+    return x * 2" in job["pr_preview"]
+    assert ar.get(job["id"], "admin-1")["diff"] == job["diff"]
+    assert "diff" not in ar.list_jobs("admin-1")[0], "the list stays small"

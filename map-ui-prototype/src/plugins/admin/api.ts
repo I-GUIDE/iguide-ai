@@ -6,7 +6,7 @@ export interface AdminJob {
   id: string; task: string; state: string; verdict?: string; pr_url?: string; error?: string;
   branch?: string; base?: string; head?: string; created?: number; updated?: number;
   report?: { reasons?: string[]; protected?: Record<string, string[]>; scope?: string; package?: string | null };
-  transcript?: string; dry_run?: boolean; pr_preview?: string;
+  transcript?: string; dry_run?: boolean; pr_preview?: string; diff?: string;
 }
 
 /** A run's states that will not change any more. */

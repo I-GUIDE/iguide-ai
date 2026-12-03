@@ -339,3 +339,13 @@ def test_a_branch_named_as_typed_is_found_in_the_clone(source):
     assert job["base"] == head and seen["has_feature"]
     job = ar.start("t", "admin-1", base="no-such-branch", engine=engine, dry_run=True, background=False)
     assert job["state"] == "failed" and "no commit or branch 'no-such-branch'" in job["error"]
+
+
+def test_a_long_diff_is_cut_in_the_pull_request_and_kept_on_the_job(monkeypatch):
+    monkeypatch.setattr(ar.admin_gate, "render", lambda report: "GATE")
+    diff = "+x\n" * 20_000
+    body = ar.pr_body(ar.Job(id="abcdef123456", task="t", owner="o", diff=diff,
+                             transcript="```\nfence\n```"))
+    assert "(cut here; the branch holds the whole change)" in body
+    assert len(body) < 65_536, "GitHub refuses a longer body"
+    assert body.count("```") == 4, "a fence inside the transcript cannot close the block"
