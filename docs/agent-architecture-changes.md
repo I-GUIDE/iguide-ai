@@ -92,6 +92,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 77 | [An answer whose figures no result holds is not shipped](#stage-77) | 2026-10-17 | always on, whatever the validation setting: when at least 3 figures are stated and 60% or more resolve to nothing the turn recorded, those statements are taken out and the answer says they could not be computed, naming the failed code runs |
 | 78 | [A code run can be watched, stopped and reviewed while it runs](#stage-78) | 2026-10-17 | 180 s limit (cap 600); a heartbeat and a run bar in the UI; Stop cancels the turn on the server and kills the container; rule checks before the run; a model reviews the running code with a live stack sample and stops it on a critical verdict it can back with the code (performance stops wait for 30 s and a re-check); a timed-out run names the line it was on; inspect_vector reports vertices |
 | 85 | [Every model call has a timeout](#stage-85) | 2026-10-19 | `AGENT_LLM_TIMEOUT_SECONDS` (240 s; 280 s on AnvilGPT, under its 300 s gateway) and `AGENT_LLM_MAX_RETRIES` (1, was the client's 2) on every chat model; a timeout reads "Model call timed out after N s …" and the supervisor stops re-routing to the stalled model; still no `max_tokens` |
+| 170.1–170.2 | [CORS answers with credentials, and the platform's sites are always allowed](#stage-170-1) | 2026-12-03 | `CORS(app, origins=cors_allowed_origins(), supports_credentials=True)`; a `*` is dropped from `AGENT_CORS_ORIGINS` / `ALLOWED_DOMAIN_LIST`; `https://*.i-guide.io` (anchored) is always allowed. Ported from `dsh` |
 
 Stages 8, 9 and 10 began as independent branches and **merged into `prototype`** at `e0e1f92`
 (identity) and `b511460` (the decider and tool-surface work), with `c180490` closing the upload
@@ -12123,3 +12124,44 @@ The issue was paused for discussion on 2026-09-18 and picked up for the Hawaii d
   - the supervisor asks a timed-out model once, records a fatal failure with the message, and still answers.
 - **Deployed pins.** The same tests and the neighbouring provider/peer-failure suites (87) pass inside `iguide-lockbuild:agent-api` (openai 3.14.1, langchain-openai 1.6.2, as `constraints.txt` pins).
 - **Not deployed.**
+
+## Stage 170.1–170.2 — CORS answers with credentials, and the platform's sites are always allowed {#stage-170-1}
+
+Numbered as on `dsh`, where these two stages were first made (commits f61fbec, d9e9165, d699fdb).
+`prototype` has no `gateway/` package, so the change is ported by hand into `api/server.py`, where
+`prototype` keeps its CORS setup. The behaviour and the tests are the same.
+
+**Why.** On 2026-12-03 a page on `https://dev.i-guide.io` called the agent's `/agent/chat/stream`
+with `credentials: 'include'` (the platform's pages send their session cookie) and the browser
+refused the answer: "The value of the 'Access-Control-Allow-Credentials' header in the response is ''
+which must be 'true' when the request's credentials mode is 'include'". Measured with
+`curl -X OPTIONS` and `Origin: https://dev.i-guide.io`, the preflight answered 200 with
+`Access-Control-Allow-Origin: https://dev.i-guide.io`, from the deployment's `ALLOWED_DOMAIN_LIST`,
+but with no `Access-Control-Allow-Credentials` header at all: `CORS(app, origins=_cors_origins())`
+sends it only with `supports_credentials=True`. The maintainer then asked, the same day, to "Allow
+i-guide.io domains to send jwt tokens and API key", so that each deployment does not have to list
+every platform host itself.
+
+That dev server (`ai-backend-dev.i-guide.io`, token mode on the dev tier) serves another team's
+frontend at `https://dev.i-guide.io/iguide-ai`, and on 2026-12-03 the maintainer moved it from
+`dsh` back to `prototype`. Without this port it would refuse that page's every request again.
+
+**Change** (`api/server.py`):
+- CORS is installed with `supports_credentials=True`. A listed origin gets
+  `Access-Control-Allow-Origin` with its own name and `Access-Control-Allow-Credentials: true`; an
+  unlisted one gets neither.
+- `_no_wildcard` drops any entry containing `*` from `AGENT_CORS_ORIGINS` and `ALLOWED_DOMAIN_LIST`,
+  with a warning. With credentials on, flask_cors answers a `*` by echoing whatever origin asked,
+  which would let any site make signed-in requests.
+- `PLATFORM_ORIGIN = ^https://([a-z0-9-]+\.)*i-guide\.io$` (case-insensitive) is always appended by
+  `cors_allowed_origins()`: i-guide.io and any subdomain, over HTTPS only, anchored at both ends so a
+  lookalike (`i-guide.io.evil.example`, `evil-i-guide.io`) or plain http does not match. Their pages
+  may send their JWT (cookie or `Authorization`) and `X-API-KEY`.
+
+**Tests** (`rag_pipeline/tests/test_api_auth.py`, the three from `dsh`):
+- A `*` is dropped from both settings.
+- A preflight through the real app, reloaded with `ALLOWED_DOMAIN_LIST=["https://dev.i-guide.io"]`,
+  gives the listed origin both headers and an unlisted origin neither.
+- Six `*.i-guide.io` origins are allowed with credentials and with `authorization`, `x-api-key` and
+  `content-type`; plain http, three lookalikes and example.com get nothing.
+- All three fail with the `api/server.py` change removed (checked); the file's 20 tests pass with it.
