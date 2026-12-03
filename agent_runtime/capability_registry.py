@@ -19,12 +19,11 @@ binds, wherever the binding is made: its own builder in ``graph.py``, or ``build
 and ``collect_tools``, which the test reaches by running the peer's real assembly code. Bind a
 toolset without describing it and that test fails with its name and the place it is bound.
 
-The ``code`` capability is the one whose peer is swapped per request (``code_peer``, falling back
-to ``AGENT_CODE_PEER``), so its description is per BACKEND — ``describe_code_peer``. The LangChain
-peer binds ``CAPABILITIES["code"]``; a CLI peer binds none of it and is described as itself. The
-decider's ``code`` line stayed hand-written when the ``analyze`` line was generated, and it
-drifted both ways: a code-only entry here never reached it, and it promised every backend the
-LangChain toolkit, plus "saved workflows", which the code peer cannot run.
+The decider's ``code`` line stayed hand-written when the ``analyze`` line was generated, and it
+drifted both ways: a code-only entry here never reached it, and it promised the code peer "saved
+workflows", which it cannot run. It is generated from ``CAPABILITIES["code"]``
+(``describe_code_peer``). Until stage 171 the code peer could be swapped for an agentic CLI, which
+was described separately; the CLIs are detached (``experiments/cli_peers/``).
 """
 
 from __future__ import annotations
@@ -85,10 +84,6 @@ EVIDENCE_CONSUMERS: Dict[str, FrozenSet[str]] = {
     "code_peer": frozenset({RUN_LIBRARY, STAGE_INPUTS, SEARCH_METHODS}),
     # default_analyze_fn: execute_code and the method tools, but NOT the staging tools.
     "analyze_peer": frozenset({RUN_LIBRARY, SEARCH_METHODS}),
-    # claude_peer / opencode_peer: none, deliberately. Their container keeps network access and the
-    # model credential, a trust tier below the execute_code sandbox, so submitter-authored library
-    # code does not run there (extraction review, D1). They hold none of the agent's tools either.
-    "cli_peer": frozenset(),
 }
 
 
@@ -217,53 +212,12 @@ def describe(capability: str, *, skill_roots: Optional[Sequence[str]] = None) ->
     return "; ".join(out)
 
 
-# --- The code peer is swappable, so "what code can do" depends on which one runs ----------
-#
-# ``code_peer`` on the request, falling back to ``AGENT_CODE_PEER``, selects the LangChain peer
-# (which binds ``CAPABILITIES["code"]``) or an agentic CLI (``agent_runtime/claude_peer.py``,
-# ``agent_runtime/opencode_peer.py``) that binds NONE of it. Describing the toolkit while a CLI
-# runs tells the supervisor about tools that are not there.
+# --- What the code peer can do ------------------------------------------------------------
 
-#: Which description row each backend reads, keyed by the backend name the code node resolves.
-#: ``code_peer`` and ``cli_peer`` are the names the per-consumer capability table on the
-#: extraction work gives these same two peers, so when that table lands its rows are read here
-#: by the same key instead of being kept in a parallel structure.
-CODE_PEER_CONSUMER: Dict[str, str] = {
-    "langchain": "code_peer",
-    "claude": "cli_peer",
-    "opencode": "cli_peer",
-}
+def describe_code_peer(*, skill_roots: Optional[Sequence[str]] = None) -> str:
+    """The inventory clause list for the code peer, which binds ``CAPABILITIES["code"]``.
 
-#: How the decider names each CLI backend.
-CLI_PEER_NAMES: Dict[str, str] = {"claude": "Claude Code", "opencode": "opencode"}
-
-#: What a CLI peer has INSTEAD of the toolkit. Each clause is a fact of the two CLI modules: a
-#: fresh container per run that keeps network access (``build_docker_argv``, held by a test),
-#: uploads staged into ``/work``, evidence and analysis inlined into the brief and capped
-#: (``_build_peer_prompt``; files an earlier step produced are NOT staged), and any GeoJSON it
-#: writes turned into a layer (``build_map_layers``).
-CLI_PEER: Tuple[str, ...] = (
-    "writing, running and debugging its own code, with network access to install packages and "
-    "fetch data",
-    "reading the conversation's uploaded files, staged into its working directory",
-    "working from the evidence and analysis results gathered before it starts, abridged into "
-    "its brief as text",
-    "putting any GeoJSON file it writes on the map",
-)
-
-
-def is_cli_code_peer(backend: str) -> bool:
-    """Whether ``backend`` is a CLI peer: none of the toolkit, and no ``request_capability``."""
-    return CODE_PEER_CONSUMER.get(backend) == "cli_peer"
-
-
-def describe_code_peer(backend: str, *, skill_roots: Optional[Sequence[str]] = None) -> str:
-    """The inventory clause list for the code peer ``backend`` names.
-
-    ``backend`` is what ``supervisor.graph._code_peer_backend`` resolved for this request:
-    ``langchain``, ``claude`` or ``opencode``. An unrecognised name reads as the LangChain peer,
-    because that is what the code node runs for it.
-    """
-    if is_cli_code_peer(backend):
-        return "; ".join(CLI_PEER)
+    Until stage 171 this was per backend, because a request could swap the code peer for an
+    agentic CLI (opencode, Claude Code) that bound none of the toolkit. The CLIs were experiments
+    and are detached (``experiments/cli_peers/``)."""
     return describe("code", skill_roots=skill_roots)

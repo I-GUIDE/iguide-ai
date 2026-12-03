@@ -1,6 +1,6 @@
 """Sandboxed `claude` (Claude Code) backend for the code peer (``AGENT_CODE_PEER=claude``).
 
-Sibling of :mod:`agent_runtime.opencode_peer`, and deliberately its twin: one
+Sibling of :mod:`experiments.cli_peers.opencode_peer`, and deliberately its twin: one
 **fresh hardened container per run** (read-only rootfs, dropped capabilities,
 no-new-privileges, cpu/mem/pid limits, ``/work`` the only writable mount), the
 agentic CLI iterating internally — write code, run it, read the error, retry —
@@ -82,7 +82,7 @@ from typing import Any, Dict, List, Optional
 # process after its first reprojection kills the child before exec (see fork_safe).
 from agent_runtime import fork_safe
 from agent_runtime.code_execution import _clip, _host_user, _timed_out_output, _work_root
-from agent_runtime.opencode_peer import (
+from experiments.cli_peers.opencode_peer import (
     CODE_PEER_ENV,
     _build_peer_prompt,
     _persist_artifacts,

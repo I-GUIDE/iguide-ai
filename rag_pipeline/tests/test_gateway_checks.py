@@ -94,9 +94,10 @@ def test_facts_know_when_code_runs_pass_the_service(env):
     assert checks.facts_for({}, {}).code_runs_known is False
     env.setenv("AGENT_CODE_EXEC_SERVICE_URL", "http://code-exec:5057")
     assert checks.facts_for({}, {}).code_runs_known is True
-    assert checks.facts_for({}, {"codePeer": "claude"}).code_runs_known is False
+    # A CLI code peer ran code the service never saw until stage 171; naming one changes nothing.
+    assert checks.facts_for({}, {"codePeer": "claude"}).code_runs_known is True
     env.setenv("AGENT_CODE_PEER", "opencode")
-    assert checks.facts_for({}, {}).code_runs_known is False
+    assert checks.facts_for({}, {}).code_runs_known is True
 
 
 def test_a_correction_joins_the_agents_banner_instead_of_adding_one():

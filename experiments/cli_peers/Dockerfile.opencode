@@ -1,7 +1,7 @@
 # Sandbox image for the opencode code peer (AGENT_CODE_PEER=opencode).
 #
 # Build:    docker build -f Dockerfile.opencode -t agent-opencode .
-# Runtime:  agent_runtime/opencode_peer.py launches one hardened container per
+# Runtime:  experiments/cli_peers/opencode_peer.py launched one hardened container per
 #           run from this image (override the name via AGENT_OPENCODE_IMAGE).
 #
 # The container runs read-only as the host uid with HOME=/work (a throwaway

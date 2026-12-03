@@ -17,12 +17,6 @@ export interface AgentConfig {
   provider?: string;
   /** Reasoning models only (gpt-5.x, o-series): 'none'|'low'|'medium'|'high'|'xhigh'. */
   reasoningEffort?: string;
-  /** Which agent writes the CODE — a different axis from `model`, which is what
-   *  writes the ANSWER. 'langchain' | 'claude' | 'opencode'. Empty = server default. */
-  codePeer?: string;
-  /** Model for a CLI code peer, e.g. 'sonnet' | 'opus'. Empty = that peer's default.
-   *  Independent of `model`, which is what writes the ANSWER. */
-  codePeerModel?: string;
   /** Orchestration shape: '' = deployment default, 'peers' = supervisor routes between a
    *  search peer and an analyze peer, 'unified' = one agent does both in one context,
    *  'single' = one loop with no supervisor routing at all, its last message the answer.
@@ -57,17 +51,6 @@ export interface ModelCatalogue {
                 *  answered a tool-call probe with a refusal or with no structured call, and
                 *  the agent binds tools on every step. Not in `models`. */
                hidden?: Record<string, string> }[];
-  /** The code-peer backends a request may select. A second axis, reported under its
-   *  own key so nothing conflates "which model answers" with "which agent codes". */
-  code_peers?: {
-    default: string;
-    peers: { id: string; label: string; available: boolean;
-             /** Why not, when unavailable: 'no credential' | 'image not built'. */
-             reason?: string | null;
-             model?: string; auth?: string | null;
-             /** Selectable models for this peer, as aliases. Absent = not selectable. */
-             models?: string[] }[];
-  };
 }
 
 export interface UiConfig {
@@ -514,10 +497,6 @@ export async function streamChat(
     ...(cfg.model ? { model: cfg.model } : {}),
     ...(cfg.provider ? { provider: cfg.provider } : {}),
     ...(cfg.reasoningEffort ? { reasoning_effort: cfg.reasoningEffort } : {}),
-    // Absent = the deployment's AGENT_CODE_PEER default, so a client that never
-    // sets it behaves exactly as it did before the control existed.
-    ...(cfg.codePeer ? { code_peer: cfg.codePeer } : {}),
-    ...(cfg.codePeerModel ? { code_peer_model: cfg.codePeerModel } : {}),
     // Absent = the deployment's AGENT_UNIFIED_PEER default. Sent as a boolean because the
     // server reads it as one; the two named options exist so the UI can say what they mean.
     ...(cfg.orchestration ? { unifiedPeer: cfg.orchestration === 'unified' } : {}),

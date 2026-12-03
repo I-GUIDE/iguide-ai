@@ -76,13 +76,9 @@ def _run_peers(run_supervisor, default_decide_fn, default_search_fn, default_ana
         chat_history=chat_history,
         llm=cfg.llm,
         thread_id=cfg.thread_id,
-        # The decider is built from the same code_peer and skill_roots as code_fn below, so its
-        # `code` line describes the backend that will run, and its `code` and `analyze` lines the
-        # skills those peers will actually have (all three peers get these same skill_roots).
-        # Left to build_supervisor_graph's default, it would describe the env default instead.
-        decide_fn=default_decide_fn(
-            llm=cfg.llm, code_peer=cfg.code_peer, skill_roots=cfg.skill_roots,
-        ),
+        # The decider is built from the same skill_roots as the peers below, so its `code` and
+        # `analyze` lines describe the skills those peers will actually have.
+        decide_fn=default_decide_fn(llm=cfg.llm, skill_roots=cfg.skill_roots),
         search_fn=default_search_fn(
             llm=cfg.llm,
             tool_strategy=cfg.tool_strategy,
@@ -105,8 +101,7 @@ def _run_peers(run_supervisor, default_decide_fn, default_search_fn, default_ana
         ),
         code_fn=default_code_fn(
             llm=cfg.llm, skill_roots=cfg.skill_roots, code_exec=cfg.code_exec,
-            input_file_ids=cfg.input_file_ids, code_peer=cfg.code_peer,
-            code_peer_model=cfg.code_peer_model,
+            input_file_ids=cfg.input_file_ids,
         ),
         # The search NODE needs the allowlist too, so its no-platform-evidence web fallback
         # respects a request that excluded web_search.

@@ -150,14 +150,14 @@ class _Recorder:
         return '{"next": "done", "reason": "recorded"}'
 
 
-def _decider_prompt(*, code_peer=None, skill_roots=None) -> str:
+def _decider_prompt(*, skill_roots=None) -> str:
     """What the decider is ACTUALLY sent: built by ``default_decide_fn`` itself, the way
     ``decide()`` builds it for a live request. Composing the description here instead is the
     mistake this file used to make."""
     from agent_runtime.supervisor.graph import default_decide_fn
 
     llm = _Recorder()
-    assert default_decide_fn(llm=llm, code_peer=code_peer, skill_roots=skill_roots)(
+    assert default_decide_fn(llm=llm, skill_roots=skill_roots)(
         {"query": "q"}, dict(ALL_ACTIONS)) == "done"
     assert len(llm.prompts) == 1
     return llm.prompts[0]
@@ -231,7 +231,7 @@ def _probe() -> dict:
             llm=llm, include_mcp_tools=True, code_exec=True, input_file_ids=upload)(
             "probe", [], {"thread_id": "probe", "unified_peer": True}),
         "code": lambda upload: graph.default_code_fn(
-            llm=llm, code_exec=True, input_file_ids=upload, code_peer="langchain")(
+            llm=llm, code_exec=True, input_file_ids=upload)(
             "probe", [], {"thread_id": "probe"}),
     }
     found = {peer: {} for peer in runs}
@@ -556,15 +556,6 @@ def test_both_toolkit_peers_are_told_the_same_skills_clause(one_skill):
     assert clause in _line(prompt, "analyze") and clause in _line(prompt, "code")
 
 
-@pytest.mark.parametrize("peer", ["claude", "opencode"])
-def test_with_a_cli_code_peer_analyze_is_where_skills_are(peer, one_skill):
-    """A CLI peer binds no skill loader, so the skills clause leaves the code line, and it stays
-    on the analyze line. Code-only, the prompt said nothing about skills at all here."""
-    prompt = _decider_prompt(code_peer=peer, skill_roots=one_skill)
-    assert "packaged skills" in _line(prompt, "analyze")
-    assert "skill" not in _line(prompt, "code").lower()
-
-
 def test_nothing_promises_saved_workflows(one_skill, no_skills):
     """The code peer cannot run a saved workflow. A notebook workflow packaged as a skill runs
     through an MCP tool, and the code peer never binds MCP tools. The phrase was the skill
@@ -574,131 +565,29 @@ def test_nothing_promises_saved_workflows(one_skill, no_skills):
     assert not any("saved workflow" in t.summary.lower()
                    for caps in CAPABILITIES.values() for t in caps)
     for roots in (one_skill, no_skills):
-        for peer in (None, "claude", "opencode"):
-            assert "saved workflow" not in _decider_prompt(
-                code_peer=peer, skill_roots=roots).lower()
+        assert "saved workflow" not in _decider_prompt(skill_roots=roots).lower()
 
 
-# --- the selected code peer is the one described ---------------------------------------------
+# --- the code peer is always the built-in one (stage 171) -------------------------------------
 
-@pytest.mark.parametrize("peer,name", [("claude", "Claude Code"), ("opencode", "opencode")])
-def test_a_cli_code_peer_is_described_as_itself(peer, name, one_skill):
-    """A CLI peer runs in its own container with network and binds none of the LangChain
-    toolkit, so promising it that toolkit sends work to tools that are not there."""
-    from agent_runtime.capability_registry import CAPABILITIES, CLI_PEER
-
-    prompt = _decider_prompt(code_peer=peer, skill_roots=one_skill)
-    line = _line(prompt, "code")
-    assert f"({name})" in line
-    assert "network access" in line
-    assert all(clause in line for clause in CLI_PEER)
-    claimed = [t.summary for t in CAPABILITIES["code"] if t.summary in line]
-    assert not claimed, f"a CLI peer is described with toolsets it does not bind: {claimed}"
-    assert "same toolkit as analyze" not in line
-    assert "none of the tools listed for analyze" in line
-    assert "cannot request another capability" in line
-    # And the generic sentence about requests no longer offers the code peer as its example.
-    assert "(e.g. code needs evidence)" not in prompt
-    assert "(e.g. analyze needs evidence)" in prompt
-
-
-def test_the_langchain_peer_keeps_the_request_example(one_skill):
-    """The built-in peer DOES have request_capability, so its example is unchanged."""
+def test_the_code_peer_keeps_the_request_example(one_skill):
+    """The code peer has request_capability, so the decider's example names it."""
     assert "(e.g. code needs evidence)" in _decider_prompt(skill_roots=one_skill)
 
 
-def test_the_env_default_selects_the_description_when_the_request_names_none(monkeypatch):
-    monkeypatch.setenv("AGENT_CODE_PEER", "opencode")
-    assert "(opencode)" in _line(_decider_prompt(), "code")
-
-
-def test_the_request_wins_over_the_env_default(monkeypatch):
-    """Same precedence as the code node: a request naming langchain opts out of a CLI default,
-    and a request naming a CLI overrides a different one."""
-    monkeypatch.setenv("AGENT_CODE_PEER", "claude")
-    line = _line(_decider_prompt(code_peer="langchain"), "code")
-    assert "It can currently do: geocoding" in line and "Claude Code" not in line
-    assert "(opencode)" in _line(_decider_prompt(code_peer="opencode"), "code")
-
-
-def test_one_resolution_decides_what_runs_and_what_is_described(monkeypatch):
-    """The decider and the code node must not each resolve the peer: two copies of
-    `code_peer or AGENT_CODE_PEER` would let the supervisor describe one peer while another
-    runs. Both go through _code_peer_backend, so replacing it moves both at once."""
-    import agent_runtime.opencode_peer as ocp
+def test_naming_a_cli_selects_nothing(monkeypatch, one_skill):
+    """The agentic CLIs (opencode, Claude Code) are detached experiments since stage 171. A
+    deployment's AGENT_CODE_PEER or a request's codePeer naming one changes neither what the
+    decider is told nor what the code node runs, and the request no longer carries the field."""
     import agent_runtime.supervisor.graph as g
+    from gateway.request_contract import _normalize_agent_chat_request
 
-    asked = []
-    monkeypatch.setattr(g, "_code_peer_backend", lambda code_peer=None: asked.append(code_peer)
-                        or "opencode")
-    ran = []
-    monkeypatch.setattr(ocp, "run_opencode_code_peer",
-                        lambda q, **kw: ran.append(q) or {"answer": "", "tool_calls": [],
-                                                          "tool_results": []})
-    assert "(opencode)" in _line(_decider_prompt(code_peer="from-the-request"), "code")
-    g.default_code_fn(code_peer="from-the-request")("q", [], {})
-    assert ran == ["q"], "the code node ran what the shared resolution chose"
-    assert asked and set(asked) == {"from-the-request"}
-
-
-@pytest.mark.parametrize("request_peer,env,expected", [
-    (None, None, "langchain"),
-    (None, "claude", "claude"),
-    (None, "opencode", "opencode"),
-    ("claude", "opencode", "claude"),
-    ("langchain", "claude", "langchain"),
-    ("Claude-Code", None, "claude"),
-    ("something-else", None, "langchain"),
-])
-def test_the_resolution_itself(monkeypatch, request_peer, env, expected):
-    from agent_runtime.supervisor.graph import _code_peer_backend
-
-    if env is None:
-        monkeypatch.delenv("AGENT_CODE_PEER", raising=False)
-    else:
-        monkeypatch.setenv("AGENT_CODE_PEER", env)
-    assert _code_peer_backend(request_peer) == expected
-
-
-def test_the_request_reaches_the_decider_through_orchestration(monkeypatch):
-    """Per-request selection only helps if the request's code_peer reaches the decider: built
-    by build_supervisor_graph's default, the decider would describe the env default while
-    default_code_fn(code_peer=...) ran something else."""
-    import agent_runtime.supervisor.graph as sg
-    from agent_runtime.strategy import OrchestrationConfig
-    from agent_runtime.supervisor.orchestration import run_supervisor_orchestration
-
-    monkeypatch.setenv("AGENT_LOOP", "peers")       # the decider is the peers' (stage 167)
-    captured = {}
-
-    def fake_run_supervisor(query, **kwargs):
-        captured.update(kwargs)
-        return {"final_answer": "", "audit": {}}
-
-    monkeypatch.setattr(sg, "run_supervisor", fake_run_supervisor)
-    for name in ("default_search_fn", "default_analyze_fn", "default_code_fn"):
-        monkeypatch.setattr(sg, name, lambda **kwargs: (lambda *a, **k: None))
-    llm = _Recorder()
-    run_supervisor_orchestration("q", [], OrchestrationConfig(llm=llm, code_peer="claude"))
-    captured["decide_fn"]({"query": "q"}, dict(ALL_ACTIONS))
-    assert "(Claude Code)" in _line(llm.prompts[-1], "code")
-
-
-# --- the CLI description held to the CLI's real binding --------------------------------------
-
-@pytest.mark.parametrize("peer", ["claude", "opencode"])
-def test_a_cli_peer_container_really_keeps_network(peer, tmp_path):
-    """The decider is told a CLI peer has network access. That is true because neither
-    build_docker_argv passes `--network none` — the reverse of execute_code. If a deployment
-    hardening ever adds it, this fails here instead of the decider routing a fetch to a peer
-    that can no longer make one."""
-    from agent_runtime.capability_registry import CLI_PEER
-
-    if peer == "claude":
-        from agent_runtime.claude_peer import build_docker_argv
-    else:
-        from agent_runtime.opencode_peer import build_docker_argv
-    argv = build_docker_argv(tmp_path, "probe", "model", "prompt")
-    pairs = list(zip(argv, argv[1:]))
-    assert ("--network", "none") not in pairs and "--network=none" not in argv
-    assert any("network access" in clause for clause in CLI_PEER)
+    monkeypatch.setenv("AGENT_CODE_PEER", "claude")
+    line = _line(_decider_prompt(skill_roots=one_skill), "code")
+    assert "It can currently do:" in line and "Claude Code" not in line and "network access" not in line
+    assert "code_peer" not in g.default_code_fn.__code__.co_varnames
+    normalized = _normalize_agent_chat_request({"userQuery": "q", "codePeer": "opencode",
+                                               "codePeerModel": "opus"})
+    assert "code_peer" not in normalized and "code_peer_model" not in normalized
+    assert not (GRAPH.parents[2] / "agent_runtime" / "opencode_peer.py").exists()
+    assert not (GRAPH.parents[2] / "agent_runtime" / "claude_peer.py").exists()

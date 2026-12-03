@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_runtime import opencode_peer as ocp
+from experiments.cli_peers import opencode_peer as ocp
 
 
 @pytest.fixture(autouse=True)

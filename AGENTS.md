@@ -1,7 +1,7 @@
 # Working on this repo (any coding agent)
 
 Instructions for AI coding agents. `CLAUDE.md` is a symlink to this file, so Claude Code,
-opencode (which this repo runs as a code peer), Cursor and Codex all read the same text.
+opencode, Cursor and Codex all read the same text.
 
 Everything below is a fact that cost someone time to discover, or a convention that is
 deliberate and will look wrong if you don't know why. Structure, stack and file layout are
@@ -961,24 +961,13 @@ is the same quiet substitution in a new place. NOTE that the service file
 (`examples/webapp/server.py`) is UNTRACKED — rs-embed gitignores `examples/**` — so that half
 of the change lives only on the deployment and in `~/webapp-backups/`.
 
-**The code PEER is swappable, and that is a different thing.** `execute_code` is a tool the
-LangChain peer calls; `AGENT_CODE_PEER` replaces the peer itself with an agentic CLI that
-iterates inside its own container — write, run, read the error, retry — and returns the same
-flat `answer`/`tool_calls`/`tool_results` shape, so synthesis and the trace pipeline cannot
-tell which ran. Two are wired: `opencode` (`agent_runtime/opencode_peer.py`, pointed at the
-deployment's OpenAI-compatible endpoint) and `claude` (`agent_runtime/claude_peer.py`,
-Anthropic, `ANTHROPIC_API_KEY`). Each needs its sandbox image built first —
-`Dockerfile.opencode` / `Dockerfile.claude`. Unlike `execute_code` these containers **keep
-network**, because a CLI with no LLM endpoint does nothing; the hardening is the rest of the
-flag set, not the network.
-
-The Claude peer takes **either** credential, and they bill different accounts:
-`CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) authenticates as a Claude *subscription*
-and counts against that person's plan; `ANTHROPIC_API_KEY` is metered API billing. The token
-wins when both are set. This is not a free swap: `--bare` never reads OAuth, so it is passed
-only on the API-key path, and the CLAUDE.md auto-discovery it would have suppressed is closed
-instead by renaming any staged upload named `CLAUDE.md` — an uploaded file must not become a
-brief for an agent running with permissions skipped.
+**The agentic CLIs are detached, and nothing may rely on them** (stage 171, the maintainer's
+decision of 2026-12-03). opencode and Claude Code could once replace the code peer
+(`AGENT_CODE_PEER`, a request's `codePeer`), and admin mode used opencode as its engine. They
+were experiments and backup plans, never what users ran. Their modules, Dockerfiles and tests are
+in `experiments/cli_peers/`, which no agent code imports. The code peer is always the built-in
+one, and a request or a deployment naming a CLI selects nothing. Do not wire one back in, and do
+not design new work around one: admin mode's engine is the agent's own loop.
 
 **A Claude subscription token is an inference credential, and it still will not run the
 agent.** `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` is scoped `user:inference`; sent as
@@ -988,41 +977,7 @@ and returns real tool calls (sent as `x-api-key` it is a 401 — that is the who
 model with no API key. What stops it is commercial, and the API says so itself: *"Third-party
 apps now draw from extra usage, not plan limits."* The plan's included quota covers Claude Code,
 not an app built on the same token, so a turn 400s until someone adds extra usage — which is
-metered spending, i.e. an API key by another name. The CODE PEER is unaffected: it runs the CLI,
-which is not a third-party app.
-
-**A CLI peer's tool surface is deliberately wide.** Measured from inside the sandbox: it has
-Bash/Read/Write/Edit, sub-agents, and WebFetch/WebSearch, and code it runs reaches the
-internet (`urlopen` returned 200) — because unlike the `execute_code` sandbox it is NOT
-`--network none`. So swapping the peer swaps the network posture of generated code, and its
-web tools do not pass through this agent's own two-step caps or `AGENT_WEB_ALLOWED_PORTS`.
-That is a decision, not an oversight: a peer that can install a package, read the traceback
-and retry is the point of running one, and the CONTAINER carries the safety. Narrow it with
-`AGENT_CLAUDE_ALLOWED_TOOLS` if a deployment wants that; it is unset on purpose.
-
-A CLI peer has none of the AGENT's tools, so no `add_map_layer` — but its geodata still
-reaches the map: `map_layers.layers_for_artifacts` turns any `.geojson` it wrote into a
-descriptor and the peer wrapper emits it, from the request's trace context, through the same
-`build_map_layers` boundary every tool's layer crosses.
-
-**The supervisor is told which code peer will run.** The decider's `code` line is generated per
-backend by `_code_capability_line` (`agent_runtime/supervisor/graph.py`), through the same
-`_code_peer_backend` resolution the code node uses. The LangChain peer gets its inventory from
-`capability_registry`; a CLI peer gets `CLI_PEER` from the same file. That CLI description is
-declared, not derived, so a change to a CLI container's posture (its network, what is staged,
-what reaches its brief) has to be mirrored in `CLI_PEER`. Only the network clause is held by a test.
-
-**A conversation keeps its project directory between turns** (`claudesess_<thread>` under
-`AGENT_CODE_EXEC_WORK_ROOT`), so the CLI resumes with `--continue` and its `pip install
---user` cache survives; the container is still fresh each run. Two things that forced
-themselves on the design: artifact persistence walks the whole dir, so without a
-size+mtime manifest every earlier file is re-uploaded every turn; and the CLAUDE.md guard
-must be scoped to THIS TURN's uploads, or it renames the CLI's own `.claude` state and
-`--continue` silently finds no history.
-
-Do not assume a CLI's flags. Claude Code 2.1.x has **no** `--max-turns`, and an unknown flag
-makes the CLI exit non-zero — which reads as "the peer failed", not "somebody guessed". Check
-`--help` in the built image and pin the check in a test.
+metered spending, i.e. an API key by another name.
 
 ## Recording why, not just what
 
@@ -1381,7 +1336,7 @@ change says about itself:
 - **If you add a path that grades, guards or deploys, add it to `PROTECTED`** in that file. A path
   missing from the list is a change nobody is asked to review.
 
-The run around it is `agent_runtime/admin_run.py` (stage 168): a fresh clone, the opencode engine edits it, the host commits, the gate grades, and only a pass is opened as a draft pull request against `prototype` (`POST /agent/admin/changes`, admins in token mode and local mode). The GitHub token reaches git only through the environment; keep it out of every argv. A deployment grades in a fresh container of the agent's image with no network (`AGENT_ADMIN_TEST_IMAGE`, stage 170), and refuses runs without it; the grade includes the base commit's `validators_bench --fixtures --check`.
+The run around it is `agent_runtime/admin_run.py` (stage 168): a fresh clone, an engine edits it (the agent's own loop, not a CLI: stage 171), the host commits, the gate grades, and only a pass is opened as a draft pull request against `prototype` (`POST /agent/admin/changes`, admins in token mode and local mode). The GitHub token reaches git only through the environment; keep it out of every argv. A deployment grades in a fresh container of the agent's image with no network (`AGENT_ADMIN_TEST_IMAGE`, stage 170), and refuses runs without it; the grade includes the base commit's `validators_bench --fixtures --check`.
 
 ## Deployment
 

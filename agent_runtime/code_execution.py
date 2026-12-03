@@ -1249,7 +1249,6 @@ def _session_workspace(session: Optional[str]) -> Optional[Path]:
     # Slug PLUS a digest of the real key. The slug alone is many-to-one — it maps every
     # unsafe character to "_" and then truncates — so thread ids 'sess:42' and 'sess_42',
     # both raw client input, would land in one directory and share its files and its package
-    # cache. claude_peer.session_dir carries the same digest for the same reason.
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", key)[:40]
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
     try:

@@ -587,61 +587,6 @@ def agent_dashboard():
     return send_file(_DASHBOARD_PAGE)
 
 
-def _list_code_peers():
-    """The code-peer backends a request may select, and which one is the default.
-
-    A CLI peer needs BOTH a credential and its sandbox image. Reporting only the
-    credential offered opencode as available on a host where its image had never
-    been built, which fails at run time with a docker error — the picker has to
-    tell "not configured" apart from "not built".
-    """
-    import os as _os
-
-    from agent_runtime import fork_safe
-    from agent_runtime.claude_peer import (DEFAULT_CLAUDE_IMAGE, SELECTABLE_MODELS,
-                                           resolve_claude_settings, selects_claude)
-    from agent_runtime.opencode_peer import (CODE_PEER_ENV, DEFAULT_OPENCODE_IMAGE,
-                                             resolve_llm_settings, selects_opencode)
-
-    def _image_present(env_var, default_name):
-        name = _os.getenv(env_var, default_name)
-        try:
-            return fork_safe.run(["docker", "image", "inspect", name],
-                                 capture_output=True, timeout=5).returncode == 0
-        except Exception:  # noqa: BLE001 - no docker, no answer, never a page error
-            return False
-
-    env_value = _os.getenv(CODE_PEER_ENV) or ""
-    default = ("opencode" if selects_opencode(env_value)
-               else "claude" if selects_claude(env_value) else "langchain")
-    claude = resolve_claude_settings()
-    try:
-        opencode_ready = bool(resolve_llm_settings().get("api_key"))
-    except Exception:  # noqa: BLE001
-        opencode_ready = False
-    claude_image = _image_present("AGENT_CLAUDE_IMAGE", DEFAULT_CLAUDE_IMAGE)
-    opencode_image = _image_present("AGENT_OPENCODE_IMAGE", DEFAULT_OPENCODE_IMAGE)
-    return {
-        "default": default,
-        "peers": [
-            {"id": "langchain", "label": "Built-in peer (generates code, runs execute_code)",
-             "available": True},
-            {"id": "claude", "label": "Claude Code CLI (sandboxed, iterates on its own)",
-             "available": bool(claude["credential"]) and claude_image,
-             "reason": None if (claude["credential"] and claude_image)
-                       else ("no credential" if not claude["credential"] else "image not built"),
-             "model": claude["model"], "auth": claude["auth"],
-             # Aliases, so the list cannot pin itself to a retired id. The CLI refuses
-             # an unknown one locally, before any API call, so a bad pick costs nothing.
-             "models": list(SELECTABLE_MODELS)},
-            {"id": "opencode", "label": "opencode CLI (sandboxed, iterates on its own)",
-             "available": opencode_ready and opencode_image,
-             "reason": None if (opencode_ready and opencode_image)
-                       else ("no credential" if not opencode_ready else "image not built")},
-        ],
-    }
-
-
 @app.route('/agent/ui-config', methods=['GET'])
 def agent_ui_config():
     """What the browser needs to know before it can render its own chrome.
@@ -1654,13 +1599,6 @@ def agent_models():
         logger.warning("model catalogue unavailable: %s", exc)
         catalogue = {"default": {"provider": "openai", "model": "gpt-4o-2024-11-20"},
                      "providers": [], "error": str(exc)}
-    # The code PEER is a second, independent axis: which agent writes the code, not
-    # which model writes the answer. It rides along on this endpoint so a client
-    # needs one call, but it is reported under its own key so nothing conflates them.
-    try:
-        catalogue["code_peers"] = _list_code_peers()
-    except Exception as exc:  # noqa: BLE001 - a peer list must never break the page
-        logger.warning("code peer catalogue unavailable: %s", exc)
     return jsonify(catalogue)
 
 
@@ -2607,9 +2545,7 @@ def agent_chat():
                 skill_roots=normalized.get("skill_roots"),
                 verbose=bool(normalized.get("verbose", False)),
                 code_exec=normalized.get("code_exec"),
-                code_peer=normalized.get("code_peer"),
                 unified_peer=normalized.get("unified_peer"),
-                code_peer_model=normalized.get("code_peer_model"),
                 llm_provider=normalized.get("llm_provider"),
                 llm_model=normalized.get("llm_model"),
                 reasoning_effort=normalized.get("reasoning_effort"),
@@ -3228,9 +3164,7 @@ def agent_chat_stream():
                     verbose=bool(normalized.get("verbose", False)),
                     agent_dev=normalized.get("agent_dev"),
                     code_exec=normalized.get("code_exec"),
-                    code_peer=normalized.get("code_peer"),
                     unified_peer=normalized.get("unified_peer"),
-                    code_peer_model=normalized.get("code_peer_model"),
                     llm_provider=normalized.get("llm_provider"),
                     llm_model=normalized.get("llm_model"),
                     reasoning_effort=normalized.get("reasoning_effort"),

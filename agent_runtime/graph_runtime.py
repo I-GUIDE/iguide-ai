@@ -101,8 +101,6 @@ def run_agent_query(
     checkpointer: Optional[Any] = DEFAULT_CHECKPOINTER,
     skill_roots: Optional[List[str]] = None,
     code_exec: Optional[bool] = None,
-    code_peer: Optional[str] = None,
-    code_peer_model: Optional[str] = None,
     unified_peer: Optional[bool] = None,
     input_file_ids: Optional[List[str]] = None,
 ) -> dict:
@@ -122,8 +120,6 @@ def run_agent_query(
         checkpointer=checkpointer,
         skill_roots=skill_roots,
         code_exec=code_exec,
-        code_peer=code_peer,
-        code_peer_model=code_peer_model,
         unified_peer=unified_peer,
         input_file_ids=input_file_ids,
     )
@@ -187,8 +183,6 @@ def stream_agent_query_events(
     skill_roots: Optional[List[str]] = None,
     agent_dev: Optional[bool] = None,
     code_exec: Optional[bool] = None,
-    code_peer: Optional[str] = None,
-    code_peer_model: Optional[str] = None,
     unified_peer: Optional[bool] = None,
     input_file_ids: Optional[List[str]] = None,
     trace_recorder: Optional[Any] = None,
@@ -263,8 +257,6 @@ def stream_agent_query_events(
                     checkpointer=checkpointer,
                     skill_roots=skill_roots,
                     code_exec=code_exec,
-                    code_peer=code_peer,
-                    code_peer_model=code_peer_model,
                     unified_peer=unified_peer,
                     input_file_ids=input_file_ids,
                 )

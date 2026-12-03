@@ -196,10 +196,10 @@ def _peer_builds() -> dict:
         "analyze+mcpModules": lambda: g.default_analyze_fn(
             llm=object(), code_exec=True, mcp_modules=_every_mcp_module())(
             "q", [], dict(_SPLIT)),
-        "code": lambda: g.default_code_fn(llm=object(), code_exec=True, code_peer="langchain")(
+        "code": lambda: g.default_code_fn(llm=object(), code_exec=True)(
             "q", [], dict(_STATE)),
         "code+upload": lambda: g.default_code_fn(
-            llm=object(), code_exec=True, code_peer="langchain", input_file_ids=["file_abc"])(
+            llm=object(), code_exec=True, input_file_ids=["file_abc"])(
             "q", [], dict(_STATE)),
     }
 

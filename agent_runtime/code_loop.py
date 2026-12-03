@@ -19,8 +19,7 @@ run depends on lived in places the loop did not own:
 This module is that loop, written out: one function that calls the model, runs its tool
 calls, and stops for a reason it can name. ``AGENT_CODE_LOOP=own`` selects it (the default is
 ``langchain``, the graph). The swap is the two executor-construction lines in
-``supervisor.graph.default_code_fn``, the same place ``AGENT_CODE_PEER`` swaps the whole peer
-for a CLI; the supervisor graph, its nodes and edges and the checkpointer are not touched.
+``supervisor.graph.default_code_fn``; the supervisor graph, its nodes and edges and the checkpointer are not touched.
 
 What stays LangChain, on purpose, so the comparison measures the loop and nothing else:
 

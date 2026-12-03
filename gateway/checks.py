@@ -94,16 +94,13 @@ def facts_for(body: Dict[str, Any], data: Dict[str, Any]) -> TurnFacts:
     asked = client_profile.requested_validation(data)
     layers = ((body.get("mapState") or {}).get("layers")) if isinstance(body.get("mapState"),
                                                                         dict) else None
-    peer = str(data.get("codePeer") or data.get("code_peer")
-               or os.getenv("AGENT_CODE_PEER") or "").strip().lower()
     return TurnFacts(
         chat_only=bool(body.get("chatOnly")),
         validation=client_profile.validation_default() if asked is None else bool(asked),
         map_before=bool(layers),
-        # A CLI code peer runs code in its own container, which the service never starts, so its
-        # runs are not in the record and their absence says nothing.
-        code_runs_known=bool((os.getenv("AGENT_CODE_EXEC_SERVICE_URL") or "").strip())
-        and peer not in {"opencode", "claude"},
+        # Every code run goes through the service when it is set, so its record is complete.
+        # (Until stage 171 a CLI code peer ran code the service never saw.)
+        code_runs_known=bool((os.getenv("AGENT_CODE_EXEC_SERVICE_URL") or "").strip()),
         code_runs=records.runs)
 
 

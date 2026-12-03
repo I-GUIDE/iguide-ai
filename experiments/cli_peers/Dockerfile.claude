@@ -1,7 +1,7 @@
 # Sandbox image for the Claude Code peer (AGENT_CODE_PEER=claude).
 #
 # Build:    docker build -f Dockerfile.claude -t agent-claude .
-# Runtime:  agent_runtime/claude_peer.py launches one hardened container per
+# Runtime:  experiments/cli_peers/claude_peer.py launched one hardened container per
 #           run from this image (override the name via AGENT_CLAUDE_IMAGE).
 #
 # Sibling of Dockerfile.opencode, and deliberately the same shape: read-only

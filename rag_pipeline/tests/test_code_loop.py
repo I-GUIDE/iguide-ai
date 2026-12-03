@@ -348,7 +348,7 @@ def _run_code_peer(monkeypatch, llm):
 
     monkeypatch.setattr(langchain.agents, "create_agent", stop)
     monkeypatch.setenv("AGENT_SKILLS_ENABLED", "0")
-    fn = graph.default_code_fn(llm=llm, code_exec=False, input_file_ids=None, code_peer="langchain")
+    fn = graph.default_code_fn(llm=llm, code_exec=False, input_file_ids=None)
     log = turn_log.new_log()
     with turn_log.bind(log, "code", "Task: q"):
         return fn("q", [], {"thread_id": "sess-1"})
@@ -412,7 +412,7 @@ def _runaway(monkeypatch, loop: str):
     monkeypatch.setenv("AGENT_SKILLS_ENABLED", "0")
     monkeypatch.setattr(ef, "prepare_peer_tools", lambda tools, **kw: [measure])
     fn = graph.default_code_fn(llm=ToolAwareFake(messages=iter(replies)), code_exec=False,
-                               input_file_ids=None, code_peer="langchain")
+                               input_file_ids=None)
     state = {"thread_id": f"runaway-{loop}", "query": "q"}
     log = turn_log.new_log()
     with turn_log.bind(log, "code", "Task: q"):

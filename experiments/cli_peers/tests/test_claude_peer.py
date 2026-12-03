@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_runtime import claude_peer as ccp
+from experiments.cli_peers import claude_peer as ccp
 
 
 @pytest.fixture(autouse=True)
@@ -67,7 +67,7 @@ def test_flag_values(monkeypatch, value, expected):
 def test_the_two_peers_do_not_both_claim_a_flag_value(monkeypatch):
     """One env var selects one backend. If both answered to the same value the
     dispatch order would silently decide, which is not a decision anyone made."""
-    from agent_runtime.opencode_peer import is_opencode_peer_enabled
+    from experiments.cli_peers.opencode_peer import is_opencode_peer_enabled
 
     for value in ("claude", "opencode"):
         monkeypatch.setenv("AGENT_CODE_PEER", value)
@@ -380,7 +380,7 @@ def test_a_per_request_choice_overrides_the_env_default(monkeypatch):
     monkeypatch.setattr(ccp, "run_claude_code_peer",
                         lambda q, **kw: seen.append("claude") or {"answer": "c", "tool_calls": [],
                                                                   "tool_results": []})
-    import agent_runtime.opencode_peer as ocp
+    import experiments.cli_peers.opencode_peer as ocp
     monkeypatch.setattr(ocp, "run_opencode_code_peer",
                         lambda q, **kw: seen.append("opencode") or {"answer": "o", "tool_calls": [],
                                                                     "tool_results": []})
@@ -576,7 +576,7 @@ def test_written_geodata_is_emitted_as_a_map_layer(monkeypatch, tmp_path):
     """End to end for the gap this closes: the peer has no tools, so nothing emitted a
     map_layer on its behalf and its geodata arrived as a download link only. The wrapper
     runs in the request's trace context, which is where a tool callback would have been."""
-    import agent_runtime.claude_peer as peer
+    import experiments.cli_peers.claude_peer as peer
 
     emitted = []
     monkeypatch.setattr("agent_runtime.streaming_trace.emit_trace_event",
@@ -602,7 +602,7 @@ def test_written_geodata_is_emitted_as_a_map_layer(monkeypatch, tmp_path):
 
 def test_nothing_is_emitted_when_the_peer_wrote_no_geodata(monkeypatch):
     """A code run that produced a CSV and a plot must not manufacture a map."""
-    import agent_runtime.claude_peer as peer
+    import experiments.cli_peers.claude_peer as peer
 
     emitted = []
     monkeypatch.setattr("agent_runtime.streaming_trace.emit_trace_event",

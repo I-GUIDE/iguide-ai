@@ -167,6 +167,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 168 | [Admin mode's run: a task becomes a draft pull request](#stage-168) | 2026-12-02 | Fresh clone at a base, the opencode engine edits it, the host commits, the stage 133 gate grades, and only a pass is pushed and opened as a draft against `prototype`. Token through the environment only. `POST /agent/admin/changes` starts a background job, for admins in token mode and local mode |
 | 169 | [Admin mode's page](#stage-169) | 2026-12-02 | A left-panel section where an admin starts a run and follows it to the gate's verdict and the draft pull request. A page plugin may declare `allowed`, a probe that fails closed: the admin plugin loads only when `GET /agent/admin/changes` says yes in time. Local mode shows it and ran a job to its recorded failure; dev mode and a dead agent fetch none of it |
 | 170 | [The grade runs in a container with no network, and includes the harness](#stage-170) | 2026-12-02 | `container_runner`: each grading step in a fresh container of the agent's image, `--network none`, read-only, no capabilities, the tree its only mount. A deployment without `AGENT_ADMIN_TEST_IMAGE` refuses runs; local mode may grade in-process. The base commit's `validators_bench --fixtures --check` joins the grade |
+| 171 | [The agentic CLIs are detached from the agent](#stage-171) | 2026-12-03 | opencode and Claude Code as the code peer, and opencode as admin mode's engine, move to `experiments/cli_peers/` (maintainer: experiments, not to be relied on). No request field, environment variable, server list or page control selects one; the decider describes one code peer |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -17478,4 +17479,48 @@ chunk.
 The grade is ready for a real admin run. What remains is outside the code: the token, the engine
 image and its Lumen settings, a mode where an admin can call the route, and the user's go-ahead
 for the first run that opens a pull request.
+
+## Stage 171 — The agentic CLIs are detached from the agent {#stage-171}
+
+**Why.** The maintainer's decision (2026-12-03): "Detach all the clis from the agent. We never use
+opencode and claude code as the code peer actually those are treated as experiments and backup
+plans. So do not rely on them in the future." Two CLIs could replace the agent's code peer,
+opencode (`agent_runtime/opencode_peer.py`) and Claude Code (`agent_runtime/claude_peer.py`),
+selected by `AGENT_CODE_PEER` or a request's `codePeer` and `codePeerModel`. Admin mode's first
+engine was opencode (stage 168). The prototype never ran them for users; the server had neither
+image.
+
+**Change.**
+- **Moved out of the agent.** The two modules, `Dockerfile.opencode` and `Dockerfile.claude`, and
+  their tests are now in `experiments/cli_peers/`, with a README. Nothing in `agent_runtime/`,
+  `api/` or `gateway/` imports that directory, and neither test suite runs its tests. It is a
+  record and a starting point, not kept working.
+- **No way to select one.**
+  - The selection is gone: `_code_peer_backend`, the `code_peer` and `code_peer_model`
+    parameters (`default_code_fn`, `default_decide_fn`, `OrchestrationConfig`, the orchestration,
+    graph runtime and chat service), and the request contract's `codePeer`/`codePeerModel`. A
+    client that still sends them is ignored.
+  - The server's `code_peers` list in `GET /agent/models` is gone, and so is the page's "Code
+    peer" and "Peer model" picker.
+  - `manifest.HOST_REQUEST_FIELDS` still reserves the names, so no plugin can take them.
+- **The decider describes one code peer.** `describe_code_peer` no longer takes a backend.
+  `CLI_PEER`, `CLI_PEER_NAMES` and `is_cli_code_peer` are gone, and so is the evidence row
+  `cli_peer`: a reader without a row of its own gets the reference view, as before.
+- **The gateway's code-run judge** treats the record as complete whenever the code execution
+  service is set, since every code run goes through it now.
+- **Admin mode has no engine until the agent's own** (stage 172): `start()` refuses a run without
+  one.
+- **AGENTS.md** replaces its CLI-peer paragraphs with one: the CLIs are detached, and nothing may
+  rely on them. The plan's Phase 3 names the agent's own loop as the engine.
+
+**Not changed:** `LLM_PROVIDER=claude-cli` (`agent_runtime/chat_claude_cli.py`,
+`rag_pipeline/llm_claude_cli.py`). That is the Claude CLI used as a *model* for development and
+extraction batches, already kept off deployments by `test_deployment_contract.py`, and a
+different question from the code peer. It is the user's to decide.
+
+**Tests.** The tests that selected or described a CLI are removed, and the CLI brief's tests moved
+with the modules. `test_supervisor_knows_its_peers.py` adds `test_naming_a_cli_selects_nothing`:
+with `AGENT_CODE_PEER=claude` the decider's code line is the built-in peer's, `default_code_fn`
+takes no `code_peer`, the request contract drops `codePeer`, and the modules are not in
+`agent_runtime/`. The gateway's judge test now expects a known record whatever a request names.
 

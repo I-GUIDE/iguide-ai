@@ -117,8 +117,6 @@ def build_orchestrator_graph(
     checkpointer: Optional[Any] = DEFAULT_CHECKPOINTER,
     skill_roots: Optional[List[str]] = None,
     code_exec: Optional[bool] = None,
-    code_peer: Optional[str] = None,
-    code_peer_model: Optional[str] = None,
     unified_peer: Optional[bool] = None,
     input_file_ids: Optional[List[str]] = None,
 ) -> Any:
@@ -218,8 +216,6 @@ def build_orchestrator_graph(
             enabled_search_methods=enabled_search_methods, smart_tool_routing=smart_tool_routing,
             forced_intent=forced_intent, thread_id=thread_id, checkpointer=checkpointer,
             skill_roots=skill_roots, code_exec=code_exec, input_file_ids=input_file_ids,
-            code_peer=code_peer,
-            code_peer_model=code_peer_model,
             unified_peer=unified_peer,
         )
         strategy = get_orchestration_strategy()

@@ -736,8 +736,8 @@ def _ledger_rows(*contexts: Any) -> List[Dict[str, Any]]:
             used.add(ri)
         rows.append(row)
 
-    # The CLI peers build {"name", "args"} / {"name", "content"} with no ids at all
-    # (claude_peer, opencode_peer), so an id-less pair still needs positional matching — but
+    # A record built with {"name", "args"} / {"name", "content"} and no ids at all (the detached
+    # CLI peers did this, and an older record may) still needs positional matching — but
     # only among the leftovers, and only within one tool name.
     leftover = [(i, n, p) for i, n, cid, p in results if i not in used and not cid]
     for idx, (ri, name, rpart) in enumerate(leftover):
@@ -3076,9 +3076,8 @@ def _refs_in_history(chat_history: Optional[List[Any]]) -> Dict[str, List[str]]:
     to plain text.
 
     So read the references out of the conversation itself. This is strictly better than relying
-    on the replay even before that change lands: the ``claude`` and ``opencode`` peers return a
-    plain dict and never had a checkpointed thread, so an artifact THEY produced in an earlier
-    turn has never been re-offerable.
+    on the replay even before that change lands: a peer that returns a plain dict and keeps no
+    checkpointed thread (the detached CLI peers did) leaves nothing to replay.
 
     A file id is only trusted here because it was already emitted to this user in this
     conversation — an id the model invents still fails the check.
@@ -3227,86 +3226,34 @@ def _capability_inventory(capability: str, skill_roots: Optional[List[str]] = No
         return "geospatial analysis over the evidence or uploaded files"
 
 
-def _code_peer_backend(code_peer: Optional[str] = None) -> str:
-    """Which code peer runs: ``"opencode"``, ``"claude"`` or ``"langchain"``.
+def _code_capability_line(skill_roots: Optional[List[str]] = None) -> str:
+    """The decider's ``code`` line: what the code peer can do, generated like the ``analyze``
+    line. The inventory comes from ``capability_registry`` and the skills clause from the same
+    discovery over the same roots the peer's skill tools are built from.
 
-    The request's ``code_peer`` wins, falling back to ``AGENT_CODE_PEER``; anything neither CLI
-    accepts (``"langchain"`` included) is the built-in peer. ONE resolution, read by the code
-    node that runs the peer AND by the decider that describes it. Two copies would let the
-    supervisor describe one peer while another one runs, which is the drift this exists to end.
-    """
-    from agent_runtime.claude_peer import selects_claude
-    from agent_runtime.opencode_peer import CODE_PEER_ENV, selects_opencode
-
-    choice = code_peer if code_peer else os.getenv(CODE_PEER_ENV)
-    if selects_opencode(choice):
-        return "opencode"
-    if selects_claude(choice):
-        return "claude"
-    return "langchain"
-
-
-def _code_capability_line(code_peer: Optional[str] = None,
-                          skill_roots: Optional[List[str]] = None) -> str:
-    """The decider's ``code`` line, for the code peer THIS request will run.
-
-    Generated, like the ``analyze`` line, and for the same reason. The hand-written version told
-    every request that the code peer "binds the same toolkit as analyze, plus packaged skills and
-    saved workflows": it binds no tool that runs a saved workflow, the deployed image shipped no
-    skills, and a CLI peer has none of that toolkit. The inventory comes from
-    ``capability_registry`` keyed on the backend ``_code_peer_backend`` resolves, and the skills
-    clause from the same discovery over the same roots the peer's skill tools are built from.
+    Until stage 171 a request (``codePeer``) or ``AGENT_CODE_PEER`` could swap the code peer for an
+    agentic CLI (opencode, Claude Code), and this line described whichever ran. The CLIs were
+    experiments and are detached (``experiments/cli_peers/``): the code peer is always this one.
     """
     head = "- code: produce and run NEW code for work no existing tool covers."
     try:
-        from agent_runtime.capability_registry import (
-            CLI_PEER_NAMES, describe_code_peer, is_cli_code_peer,
-        )
+        from agent_runtime.capability_registry import describe_code_peer
 
-        backend = _code_peer_backend(code_peer)
-        inventory = describe_code_peer(backend, skill_roots=skill_roots)
-        cli = is_cli_code_peer(backend)
+        inventory = describe_code_peer(skill_roots=skill_roots)
     except Exception:  # noqa: BLE001 - a prompt must still be produced
-        # No inventory rather than a guessed one: an unknown peer described as having tools it
-        # may lack is the failure this function exists to remove.
+        # No inventory rather than a guessed one.
         logger.exception("code peer description unavailable; the decider gets no inventory")
         return head + "\n"
-    if not cli:
-        return f"{head} It can currently do: {inventory}\n"
-    return (
-        f"{head} For this request it is an agentic coding CLI ({CLI_PEER_NAMES[backend]}) in its "
-        f"own sandboxed container. It can currently do: {inventory}. It has none of the tools "
-        "listed for analyze and cannot request another capability mid-run, and what earlier "
-        "steps produced reaches it only as that abridged text, never as files. So work one of "
-        "those tools does — a boundary, a DEM, an embedding — is analyze's, and anything else "
-        "the CLI needs it fetches with its own code. Each run is a write-run-debug loop that can "
-        "take minutes.\n"
-    )
+    return f"{head} It can currently do: {inventory}\n"
 
 
-def _capability_request_example(code_peer: Optional[str] = None) -> str:
-    """The example in the decider's "peers may REQUEST a capability" sentence.
-
-    It named the code peer unconditionally, and a CLI code peer has no ``request_capability``
-    tool, so for one the example names analyze, which always has it. Same resolution as the code
-    line, so the two sentences cannot disagree about which peer runs.
-    """
-    try:
-        from agent_runtime.capability_registry import is_cli_code_peer
-
-        cli = is_cli_code_peer(_code_peer_backend(code_peer))
-    except Exception:  # noqa: BLE001 - a prompt must still be produced
-        cli = False
-    return "analyze needs evidence" if cli else "code needs evidence"
-
-
-def default_decide_fn(llm: Optional[Any] = None, *, code_peer: Optional[str] = None,
+def default_decide_fn(llm: Optional[Any] = None, *,
                       skill_roots: Optional[List[str]] = None) -> DecideFn:
     """LLM-driven next-action chooser with a deterministic heuristic fallback.
 
-    ``code_peer`` and ``skill_roots`` are the request's, the same two values ``default_code_fn``
-    is built with, so the ``code`` line describes the peer that will actually run. The
-    ``analyze`` line reads ``skill_roots`` too, because that peer binds the same skill loaders.
+    ``skill_roots`` are the request's, the value ``default_code_fn`` is built with, so the
+    ``code`` line describes the peer that will actually run. The ``analyze`` line reads them too,
+    because that peer binds the same skill loaders.
     """
 
     def decide(state: SupervisorState, distilled: Dict[str, Any]) -> str:
@@ -3333,7 +3280,7 @@ def default_decide_fn(llm: Optional[Any] = None, *, code_peer: Optional[str] = N
             "tools do not. "
             "Model names (gse, tessera, prithvi, terrafm, satmae, ...) are ARGUMENTS, not datasets "
             "to retrieve — a request naming one is analyze work, not search.\n"
-            + _code_capability_line(code_peer, skill_roots)
+            + _code_capability_line(skill_roots)
             + "- done: stop; a grounded final answer is composed automatically from the "
             "conversation + evidence + analysis results + code\n\n"
             f"Actions available this step: {', '.join(available)}. "
@@ -3347,7 +3294,7 @@ def default_decide_fn(llm: Optional[Any] = None, *, code_peer: Optional[str] = N
             "find'), the answer is composed from that conversation, so 'done' is enough unless "
             "genuinely new external information is needed.\n"
             "Peers may also REQUEST a capability they need (e.g. "
-            + _capability_request_example(code_peer) + "); such "
+            + "code needs evidence" + "); such "
             "requests are fulfilled automatically before you are consulted again.\n"
             "`map_layer_delivered` in Progress means a layer is ALREADY on the user's map. When "
             "the request was to see something and it is there, choose `done` — `code` exists for "
@@ -4712,8 +4659,7 @@ def _decision_sentence(nxt: str, why: str) -> Optional[str]:
 def unified_peer_enabled(state: Optional[Dict[str, Any]] = None) -> bool:
     """Whether search and analyze run as ONE agent. Off by default.
 
-    Per-REQUEST when the caller sets it, falling back to the env default — the same shape as
-    code_peer. Without that, comparing the two architectures would mean restarting the
+    Per-REQUEST when the caller sets it, falling back to the env default. Without that, comparing the two architectures would mean restarting the
     deployment between arms, so the two shapes could never be exercised side by side.
     """
     if isinstance(state, dict):
@@ -5154,33 +5100,11 @@ _CODE_NOT_RUN_BLOCKED_OBSERVATION = (
 
 def default_code_fn(*, llm: Optional[Any] = None, skill_roots: Optional[List[str]] = None,
                     code_exec: Optional[bool] = None,
-                    input_file_ids: Optional[List[str]] = None,
-                    code_peer: Optional[str] = None,
-                    code_peer_model: Optional[str] = None) -> CodeFn:
+                    input_file_ids: Optional[List[str]] = None) -> CodeFn:
     """Code peer: writes code, and can request_capability(search/analyze) when it
     lacks the context to do so (model-driven — no nested search tool)."""
 
     def fn(query: str, evidence: List[Any], state: "SupervisorState") -> Any:
-        # AGENT_CODE_PEER swaps the whole peer for a sandboxed agentic CLI, which
-        # iterates internally — no request_capability, no nested tools. Two are
-        # wired: `opencode` (OpenAI-compatible endpoint) and `claude` (Anthropic).
-        # A per-request `code_peer` overrides the env default; anything else
-        # (including "langchain") means the built-in peer below. The decider describes
-        # the peer through the same _code_peer_backend, so it cannot describe another.
-        backend = _code_peer_backend(code_peer)
-        if backend == "opencode":
-            from agent_runtime.opencode_peer import run_opencode_code_peer
-
-            return run_opencode_code_peer(
-                query, evidence=evidence, state=state, input_file_ids=input_file_ids,
-            )
-        if backend == "claude":
-            from agent_runtime.claude_peer import run_claude_code_peer
-
-            return run_claude_code_peer(
-                query, evidence=evidence, state=state, input_file_ids=input_file_ids,
-                model=code_peer_model,
-            )
         from agent_runtime.executor_factory import (
             agent_config,
             build_agent_executor,
@@ -5203,8 +5127,8 @@ def default_code_fn(*, llm: Optional[Any] = None, skill_roots: Optional[List[str
         from agent_runtime.code_execution import is_code_exec_enabled
         _code_prompt = plugins.with_sections(CODE_PEER_PROMPT + _sandbox_note(), turn)
         # AGENT_CODE_LOOP=own runs these same tools in the peer's own loop (stage 94,
-        # agent_runtime/code_loop.py) instead of a create_agent graph. The same swap point as
-        # AGENT_CODE_PEER above: the tools, the prompt, the thread key and the session's face
+        # agent_runtime/code_loop.py) instead of a create_agent graph. The tools, the prompt,
+        # the thread key and the session's face
         # (run / turn_artifacts) are the same, so everything after this line is unchanged.
         from agent_runtime import code_loop
 

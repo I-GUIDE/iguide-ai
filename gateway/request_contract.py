@@ -209,14 +209,8 @@ def _normalize_agent_chat_request(data: dict) -> dict:
             if not is_code_exec_enabled():
                 logger.info("codeExec=true ignored: code execution is off for this deployment")
                 code_exec = None
-    # Which code-peer backend runs THIS request: "langchain" (the built-in peer),
-    # "opencode" or "claude". Absent, the AGENT_CODE_PEER env default applies, so a
-    # client that never sends it behaves exactly as before.
-    code_peer = _coalesce(data.get("codePeer"), data.get("code_peer"))
-    # Model for a CLI code peer — an alias like "sonnet"/"opus", or a full id. Only
-    # meaningful when that peer is the one running; the built-in peer uses the same
-    # model as the answer, which the `model` field above already selects.
-    code_peer_model = _coalesce(data.get("codePeerModel"), data.get("code_peer_model"))
+    # codePeer / codePeerModel selected an agentic CLI as the code peer until stage 171. The CLIs
+    # are detached (experiments/cli_peers/), so a client that still sends them is ignored.
     # Per-request A/B of the orchestration shape. Without this the two architectures could
     # only be compared by restarting the deployment between arms.
     unified_peer = _coalesce(data.get("unifiedPeer"), data.get("unified_peer"))
@@ -240,8 +234,6 @@ def _normalize_agent_chat_request(data: dict) -> dict:
         "verbose": verbose,
         "agent_dev": agent_dev,
         "code_exec": code_exec,
-        "code_peer": (str(code_peer).strip() or None) if code_peer else None,
-        "code_peer_model": (str(code_peer_model).strip() or None) if code_peer_model else None,
         "unified_peer": (str(unified_peer).strip().lower() in {"1", "true", "yes", "on"}
                          if unified_peer is not None else None),
         # FORCED in demo mode and DROPPED in token mode, neither of them merely defaulted. The

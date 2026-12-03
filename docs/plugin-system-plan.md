@@ -1582,9 +1582,12 @@ tasks run for real (they need the engine image and a token on the server).
 **Who and where.** Role 2 or lower (`_require_admin` in `api/server.py`), token mode only, plus
 local mode for development. Never demo.
 
-**The engine exists:** the CLI code peer (`claude_peer.py`, `opencode_peer.py`). Admin mode points
-it at a fresh clone of this repository at a named commit, not at a user's workspace. The container
-holds the model credential and nothing else: no `.env`, no cluster address, no platform secret.
+**The engine is the agent's own loop** (decided 2026-12-03). The plan first named the CLI code peer
+(opencode, Claude Code). Those are detached experiments since stage 171 and nothing relies on
+them. The loop engine (`code_loop`) runs with a repository toolset: it reads anything in a fresh
+clone of this repository at a named commit, writes only inside the one plugin package, its tests
+and the architecture doc, and runs the package's tests in the grading container. It has no
+shell and no network of its own.
 
 **The output is a draft pull request** against `prototype`, opened with a token that can push a
 branch and open a pull request and cannot merge. The deployment path does not change: a human

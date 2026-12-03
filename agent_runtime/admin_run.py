@@ -6,10 +6,9 @@ Stage 133 built the grader (``admin_gate``). This is the rest of the path, in th
 1. **A fresh clone** of this repository at a named base commit, in a directory of its own under the
    work root. ``git clone --no-local`` copies only what is committed, so the deployment's ``.env``
    and every other untracked file stay out of it.
-2. **The engine edits the clone.** The default is the opencode CLI in its hardened container
-   (``opencode_peer.build_docker_argv``) with the clone as ``/work``, on the deployment's own model
-   endpoint: the container holds the model credential and nothing else. The engine is told the
-   scope it will be graded on, and is not trusted to keep to it.
+2. **The engine edits the clone.** It is told the scope it will be graded on, and is not trusted
+   to keep to it. Stage 168 used the opencode CLI; the CLIs are detached experiments since stage
+   171 (``experiments/cli_peers/``), and the engine is the agent's own loop (stage 172).
 3. **The host commits** what changed, as the admin agent, after removing the engine's own state
    (its config and the home directory it writes into ``/work``). The engine never runs git.
 4. **The gate grades the commit** against the base (``admin_gate.gate``): scope by paths, the record
@@ -58,6 +57,9 @@ TRANSCRIPT_CHARS = 6000
 
 #: Files and directories the engine leaves in /work that are its own state, not the change.
 ENGINE_STATE = ("opencode.json", ".local", ".cache", ".config", ".npm", ".opencode")
+
+NO_ENGINE = ("no engine: the agent's own engine is not built yet (the CLI engine was detached in "
+             "stage 171)")
 
 STATES = ("queued", "cloning", "working", "grading", "opening", "opened", "failed", "rejected")
 
@@ -202,34 +204,6 @@ def engine_prompt(task: str) -> str:
 Engine = Callable[[Path, str], Dict[str, Any]]
 
 
-def opencode_engine(work: Path, prompt: str) -> Dict[str, Any]:
-    """The opencode CLI in its hardened container, with the clone as /work."""
-    from agent_runtime import opencode_peer as oc
-
-    settings = oc.resolve_llm_settings()
-    if not settings["api_key"]:
-        return {"ok": False, "error": "no model credential for the opencode engine", "transcript": ""}
-    (work / oc._CONFIG_FILENAME).write_text(
-        json.dumps(oc.build_opencode_config(settings["model"], settings["base_url"]), indent=2),
-        encoding="utf-8")
-    try:
-        os.chmod(work, 0o777)
-    except OSError:
-        pass
-    name = f"agentadmin_{uuid.uuid4().hex[:12]}"
-    argv = oc.build_docker_argv(work, name, settings["model"], prompt)
-    timeout = int(os.getenv("AGENT_ADMIN_TIMEOUT", "1800"))
-    env = {**os.environ, oc._API_KEY_ENV: settings["api_key"]}
-    try:
-        proc = fork_safe.run(argv, capture_output=True, text=True, env=env, timeout=timeout + 5)
-    except subprocess.TimeoutExpired:
-        fork_safe.run(["docker", "kill", name], capture_output=True)
-        return {"ok": False, "error": f"the engine timed out after {timeout}s", "transcript": ""}
-    out = oc._strip_ansi(proc.stdout or "") + ("\n" + oc._strip_ansi(proc.stderr) if proc.stderr else "")
-    return {"ok": proc.returncode == 0, "error": None if proc.returncode == 0 else f"exit {proc.returncode}",
-            "transcript": out.strip()}
-
-
 def _clear_engine_state(work: Path) -> None:
     for name in ENGINE_STATE:
         target = work / name
@@ -300,10 +274,11 @@ def github_opener(job: Job, work: Path) -> str:
 def run(job: Job, *, engine: Optional[Engine] = None, opener: Optional[Opener] = None,
         gate_kwargs: Optional[Dict[str, Any]] = None) -> Job:
     """Carry one job through every step, saving its state as it goes. Never raises."""
-    engine = engine or opencode_engine
     opener = opener or github_opener
     work = _work_root() / job.id
     try:
+        if engine is None:
+            raise AdminRunError(NO_ENGINE)
         job.state = "cloning"; _save(job)
         clone(job, work)
         job.state = "working"; _save(job)
@@ -355,6 +330,8 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
     if not shutil.which("git"):
         raise AdminRunError("git is not installed where the agent runs, so a run cannot clone "
                             "or commit (the agent's image installs it since stage 168)")
+    if engine is None:
+        raise AdminRunError(NO_ENGINE)
     job = Job(id=uuid.uuid4().hex[:12], task=task, owner=str(owner), base=base)
     _save(job)
     if background:
@@ -366,4 +343,4 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
 
 
 __all__ = ["AdminRunError", "Job", "STATES", "clone", "commit", "engine_prompt", "get", "github_opener",
-           "list_jobs", "opencode_engine", "pr_body", "run", "start"]
+           "list_jobs", "pr_body", "run", "start"]

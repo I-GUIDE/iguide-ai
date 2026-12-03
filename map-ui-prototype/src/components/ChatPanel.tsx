@@ -32,7 +32,7 @@ export interface ChatMessage {
 export type Mode = 'live' | 'local';
 export interface AgentCfg { endpoint: string; uploadEndpoint: string; apiKey: string;
                             model?: string; provider?: string; reasoningEffort?: string;
-                            codePeer?: string; codePeerModel?: string; orchestration?: string;
+                            orchestration?: string;
                             validation?: string }
 
 // How tall the composer may grow before it starts scrolling. Four lines holds every staged
@@ -660,49 +660,6 @@ export function ChatPanel(p: Props) {
                 <option value="off">Off: answer sooner, unchecked</option>
               </select>
             </label>
-            {/* A SECOND axis, deliberately its own control: `Model` picks what writes
-                the answer, this picks what writes the code. A peer whose sandbox image or
-                credential is missing is shown but disabled — absent from the list would
-                read as "not built", which is a different problem from "not configured". */}
-            {p.models?.code_peers && (
-              <label>Code peer
-                <select value={p.cfg.codePeer || ''}
-                        onChange={(e) => {
-                          // Drop a model chosen for the previous peer. Carrying 'opus'
-                          // onto a backend that never heard of it is how a stale
-                          // reasoning_effort used to 400 every later turn.
-                          p.onSetCfg({ ...p.cfg, codePeer: e.target.value, codePeerModel: '' });
-                        }}>
-                  <option value="">
-                    Server default ({p.models.code_peers.default})
-                  </option>
-                  {p.models.code_peers.peers.map((peer) => (
-                    <option key={peer.id} value={peer.id} disabled={!peer.available}
-                            title={peer.label}>
-                      {/* Just the peer. Its model is the control next to this one, and
-                          showing "claude (sonnet)" here read as a fixed pairing. */}
-                      {peer.id}
-                      {peer.available ? '' : ` — ${peer.reason || 'unavailable'}`}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {/* Only for a peer that HAS selectable models, and only once one is chosen:
-                the built-in peer codes with whatever `Model` above already picked. */}
-            {(() => {
-              const peer = p.models?.code_peers?.peers.find((x) => x.id === p.cfg.codePeer);
-              if (!peer?.models?.length) return null;
-              return (
-                <label>Peer model
-                  <select value={p.cfg.codePeerModel || ''}
-                          onChange={(e) => p.onSetCfg({ ...p.cfg, codePeerModel: e.target.value })}>
-                    <option value="">Peer default{peer.model ? ` (${peer.model})` : ''}</option>
-                    {peer.models.map((m) => <option key={m} value={m}>{m}</option>)}
-                  </select>
-                </label>
-              );
-            })()}
             <label className="wide">Chat endpoint
               <input value={p.cfg.endpoint} onChange={(e) => p.onSetCfg({ ...p.cfg, endpoint: e.target.value })} />
             </label>
