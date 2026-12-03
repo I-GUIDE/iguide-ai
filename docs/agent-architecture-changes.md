@@ -179,6 +179,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 176 | [Open a graded dry run as it stands](#stage-176) | 2026-12-03 | A dry run that passed could be opened only by running the task again for real: a new engine run that could write something else, and a second grade (489 s on the server). The kept patch is now applied to a fresh clone of the same base and opened only if its tree is the tree the gate graded; nothing runs again, and a mismatch or a failed opening leaves the graded run as it was |
 | 177 | [The engine meets the rules across plugins before the grade](#stage-177) | 2026-12-03 | On the server a real run wrote a word_count plugin at order 300, which binds after ask_user; a base test fails on that, and the engine first saw it at the grade, 650 s into the run. The engine's own test call now also runs the base's tests that load every plugin together once the package's own tests pass (25 files, 36 s, found by what they say), and the prompt's example no longer teaches order 300 |
 | 178 | [Files wait in the composer; the trace is folded](#stage-178) | 2026-12-03 | A picked file was uploaded at once and announced by a chat message, with no way to take it back, and an image showed only as its name. Files now wait in the composer as chips (images as thumbnails), can be removed, and are uploaded when the message is sent; the sent message shows them, images as images. The trace is folded by default and its header says the current step. Same endpoint and fields |
+| 179 | [The engine's search takes a file](#stage-179) | 2026-12-03 | On the server the look_at_image run passed a file as search_repo's directory five times; each search came back empty because the file became a prefix ("builtin.py/"), the engine read the empty results as a broken tool, and the run spent its 30 calls before writing its tests or its entry (job 10714e1521f4, rejected). A file given as the directory is now the file searched, and a path that is neither file nor directory is an error naming it |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -18278,3 +18279,34 @@ admin mode (job `…`)". The opener test now asserts that first line and that ne
 nor `claude.ai/code` appears; it failed on the old body before the line was removed. The 127 admin
 tests pass.
 
+## Stage 179 — The engine's search takes a file {#stage-179}
+
+**Seen on the server.** The prototype server ran the look_at_image task as an admin dry run on
+`9a5b857` (job `10714e1521f4`, base `495753c9`, Lumen deepseek-v4-flash). It was rejected in 102 s
+with one gate reason: "the change touches agent_runtime/ and adds no entry to
+docs/agent-architecture-changes.md". The engine used all 30 model calls (`AGENT_ADMIN_MAX_STEPS`).
+About 28 went to reading and searching, then one `write_package_file` (the 136-line module). It
+wrote no tests and no entry, so `run_package_tests` never ran.
+
+A real share of those calls was `search_repo` with a FILE as `directory`. It searched
+`agent_runtime/file_store.py` for "media_type|content_type|mime", "_FILE_ID" and "FILE_ID", and
+`agent_runtime/plugins/builtin.py` for "order=" and "order". Every search came back empty. The
+engine said "the search tool may have an issue with the directory", which was right. The directory
+became the prefix `agent_runtime/plugins/builtin.py/`, which no file path starts with, so a file
+silently matched nothing rather than failing. The word_count run (job `2bc1599a16c3`) made the same
+call, but it had steps to spare.
+
+**Change.** In `RepoTools.search_repo`:
+- A path that names a file is the one file searched.
+- A path that is neither a file nor a directory returns `ok: false`, naming the path and pointing at
+  `list_repo_files`. It no longer returns an empty match list that reads as "not in the repository".
+- Searching a file is what the engine meant each time, so this saves the step an error would cost.
+
+**Tests.** `test_a_file_given_as_the_directory_is_searched_and_a_missing_one_is_named` searches
+`rag_pipeline/tests/test_core.py` as the directory and finds its line. A missing path is refused,
+naming the path. Fail-first: on `495753c` it fails, because the file search returns no matches.
+The 128 admin tests pass.
+
+**Not changed: the step limit.** Thirty calls was enough for word_count (14), and this run's
+shortfall was mostly empty searches. The run is continued by a follow-up message (stage 175) rather
+than fixed by hand.

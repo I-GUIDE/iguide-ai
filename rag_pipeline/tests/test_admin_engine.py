@@ -185,6 +185,17 @@ def test_an_empty_search_names_its_query(repo):
     assert b["pattern"] == "nor here" and b["directory"] == "docs" and b["glob"] == "*.md"
 
 
+def test_a_file_given_as_the_directory_is_searched_and_a_missing_one_is_named(repo):
+    """Stage 179: on the prototype server the engine passed a FILE as ``directory``
+    ("agent_runtime/plugins/builtin.py", pattern "order=") five times in one run. Each came back
+    empty, because the prefix became "builtin.py/", and the run spent its 30 calls before writing
+    its tests (job 10714e1521f4). A file is now searched; a path that is neither is an error."""
+    one = repo.search_repo(r"6 \* 7", "rag_pipeline/tests/test_core.py")
+    assert one["ok"] and one["matches"] == ["rag_pipeline/tests/test_core.py:2: assert 6 * 7 == 42"]
+    gone = repo.search_repo("x", "rag_pipeline/nowhere")
+    assert not gone["ok"] and "rag_pipeline/nowhere" in gone["error"]
+
+
 def test_a_dry_run_keeps_the_change_it_graded(source):  # noqa: F811
     """Stage 173.2: the prototype server's passing dry run left no copy of the change. The clone is
     deleted, nothing is pushed, and the transcript cuts arguments short."""

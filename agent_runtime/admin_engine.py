@@ -229,10 +229,20 @@ class RepoTools:
         except re.error as exc:
             return {"ok": False, **query, "error": f"not a regular expression: {exc}"}
         rel_dir = self._rel(directory)
+        # A file given as the directory is the file searched. It used to become the prefix
+        # "builtin.py/", which matches nothing, so the engine read five empty searches of a file it
+        # knew held the answer as a broken tool and spent its steps elsewhere (stage 179).
+        if rel_dir != "." and self._abs(rel_dir).is_file():
+            only = rel_dir
+        elif rel_dir != "." and not self._abs(rel_dir).is_dir():
+            return {"ok": False, **query, "error": f"no file or directory {rel_dir}; give a path from "
+                    "the repository's root (list_repo_files shows them)"}
+        else:
+            only = ""
         prefix = "" if rel_dir == "." else rel_dir.rstrip("/") + "/"
         hits: List[str] = []
         for rel in self._files():
-            if not rel.startswith(prefix):
+            if (rel != only) if only else not rel.startswith(prefix):
                 continue
             if glob and not (fnmatch.fnmatch(rel, glob) or fnmatch.fnmatch(rel.rsplit("/", 1)[-1], glob)):
                 continue
