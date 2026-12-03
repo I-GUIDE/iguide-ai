@@ -18090,3 +18090,45 @@ intended. It is: the tab shows what would be opened (`pr_preview`), and a reject
 nothing. Why it was rejected is the timeline's grade row, with the gate's reasons, and the
 composer below it takes a follow-up.
 
+### 177.1 — On the server, and the engine's own stage number
+
+**Seen on the server.** The prototype server deployed `aea6b1c` to the new VM (frontend
+`index-BISnbwVB.js`; its suites: 5,561 and 86 passed). It ran the same word_count dry run on Lumen
+deepseek-v4-flash: job `a0f9d08c5e85`, base `dsh`.
+
+Result:
+
+| measure | stage 176 (`6fc668cf42ab`) | stage 177 (`a0f9d08c5e85`) |
+|---|---|---|
+| verdict | rejected (`test_ask_user`) | **pass** |
+| wall time | 651.6 s | 731.9 s |
+| engine model calls | 30 | 15 |
+| events | 86 | 55 |
+| rounds | 1 (a second round passed, 731.8 s total) | 1 |
+
+- **Gate.** Base suite 5,643 passed, 0 failed, in 8 m 52 s; own tests 5 passed.
+- **The check ran, but caught nothing.** The engine called `run_package_tests` once. Own tests 5
+  passed. Registry tests ok: 26 files, 409 passed, in 124.5 s (119.6 s inside pytest).
+  - That is about three times the 36 s measured locally. The VM's runner is slower, and the
+    grade's base suite is slower there in proportion.
+  - Nothing was caught because the engine chose order 230 from the start. Its reasoning said
+    "order=230 (below ask_user's 240) to avoid the test_ask_user failure", after reading the
+    doc's latest entries, this one among them. So the corrected example, or this entry, steered
+    it, and the check was not exercised live as a catch. The unit test holds the catch.
+- **Page.** The run's timeline row showed "The base's tests that load every plugin (26 files):
+  409 passed" under the package's own "5 passed". The page logged no errors of its own.
+
+**The engine numbered its entry.** It titled its section "Stage 178 — A word_count plugin". The
+numbers in this doc are given when a change lands, and other changes take numbers in the
+meantime, so a number the engine writes is a guess that a reviewer has to correct.
+
+**Change.** `add_architecture_entry` refuses an entry with a heading of the form "Stage N". Its
+error says what to write instead (`## <short title>`) and why. Nothing is written. A check rather
+than a line in the prompt, per AGENTS.md. The engine tests' own entries lost their stage numbers
+to match. `test_admin_run`'s entry, written straight to the file and never through the tool, keeps
+its own.
+
+**Tests.** The architecture-entry test now also offers "## Stage 178 — A word_count plugin": it is
+refused, naming the heading, and the doc is unchanged. Fail-first: on `aea6b1c` that test fails.
+`test_admin_engine.py`: 32 passed.
+

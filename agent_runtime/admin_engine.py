@@ -55,6 +55,7 @@ OUTPUT_TAIL = 4000
 #: engine first met one at the grade, a whole run later. Found by what the file says, not listed,
 #: so a new registry-wide test is run without anyone adding it here.
 REGISTRY_MARK = "registry()"
+_NUMBERED_HEADING = re.compile(r"^#+\s*Stage\s+\d+\b.*$", re.MULTILINE | re.IGNORECASE)
 REGISTRY_TESTS_DIR = "rag_pipeline/tests"
 
 SYSTEM_PROMPT = """\
@@ -290,6 +291,13 @@ class RepoTools:
         body = str(text or "").strip()
         if len(body) < 40:
             return {"ok": False, "error": "say what changed and why, with any measurement"}
+        numbered = _NUMBERED_HEADING.search(body)
+        if numbered:
+            # Stage 177: a live run titled its entry "Stage 178". The doc's numbers are given when a
+            # change lands, and other changes take them meanwhile, so a number here is a guess.
+            return {"ok": False, "error": f"leave the stage number out of the heading ({numbered.group(0).strip()!r}): "
+                                          "write '## <short title>'. The number is given when the change is merged, "
+                                          "because other changes take numbers in the meantime."}
         doc = self._abs(admin_gate.ARCH_DOC)
         with open(doc, "a", encoding="utf-8") as fh:
             fh.write("\n\n" + body + "\n")

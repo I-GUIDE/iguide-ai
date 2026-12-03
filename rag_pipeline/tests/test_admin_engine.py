@@ -19,7 +19,12 @@ from agent_runtime import admin_engine as ae
 from agent_runtime import admin_gate
 from agent_runtime import admin_run as ar
 
-from rag_pipeline.tests.test_admin_run import BASE, ENTRY, PKG, PKG_TESTS, PLUGIN, git, source, write  # noqa: F401
+from rag_pipeline.tests.test_admin_run import BASE, PKG, PKG_TESTS, PLUGIN, git, source, write  # noqa: F401
+
+
+# The engine's entry has no stage number (stage 177); test_admin_run's ENTRY, written straight to
+# the file, keeps its own.
+ENTRY = "\n## A doubler plugin\n\nA doubler plugin, because numbers needed doubling.\n"
 
 
 class ScriptedModel(GenericFakeChatModel):
@@ -79,6 +84,9 @@ def test_the_architecture_entry_is_appended(repo):
     doc = repo.work / "docs/agent-architecture-changes.md"
     before = doc.read_text()
     assert not repo.add_architecture_entry("too short")["ok"]
+    numbered = repo.add_architecture_entry("## Stage 178 — A word_count plugin\n\n" + "x" * 60)
+    assert not numbered["ok"] and "leave the stage number out" in numbered["error"]
+    assert doc.read_text() == before, "a refused entry writes nothing"
     assert repo.add_architecture_entry(ENTRY)["ok"]
     after = doc.read_text()
     assert after.startswith(before) and after.rstrip().endswith("numbers needed doubling.")
@@ -301,7 +309,7 @@ def test_the_timeline_route_reads_after_a_number_and_says_when_it_is_done(source
 HALVE = {f"{PKG}/doubler/__init__.py": "def double(x):\n    return x * 2\n\n\ndef halve(x):\n    return x / 2\n",
          f"{PKG_TESTS}/doubler/test_halve.py":
              "from agent_runtime.plugins.packages.doubler import halve\n\n\ndef test_halve():\n    assert halve(84) == 42\n"}
-HALVE_ENTRY = "\n## Stage 3\n\nThe doubler also halves, because the admin asked.\n"
+HALVE_ENTRY = "\n## The doubler also halves\n\nThe doubler also halves, because the admin asked.\n"
 
 
 def _round_two(extra=()):
