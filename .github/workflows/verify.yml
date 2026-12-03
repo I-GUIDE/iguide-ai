@@ -16,7 +16,7 @@ name: verify
 
 on:
   push:
-    branches: [prototype]
+    branches: [dev]
   pull_request:
   workflow_dispatch:
 
