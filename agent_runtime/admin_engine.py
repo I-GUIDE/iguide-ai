@@ -21,6 +21,7 @@ The model is the process default, or ``AGENT_ADMIN_PROVIDER`` / ``AGENT_ADMIN_MO
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import inspect
 import json
 import logging
@@ -28,6 +29,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, List, Optional
 
@@ -46,6 +48,14 @@ MAX_READ_LINES = 400
 MAX_SEARCH = 80
 MAX_FILE_BYTES = 200_000
 OUTPUT_TAIL = 4000
+
+#: The base commit's tests that load every plugin together (stage 177): a top-level test file of
+#: rag_pipeline/tests that builds the registry. A package's own tests cannot see a rule that holds
+#: across plugins (ask_user is bound last, no two plugins bind one tool name), and before this the
+#: engine first met one at the grade, a whole run later. Found by what the file says, not listed,
+#: so a new registry-wide test is run without anyone adding it here.
+REGISTRY_MARK = "registry()"
+REGISTRY_TESTS_DIR = "rag_pipeline/tests"
 
 SYSTEM_PROMPT = """\
 You change a clone of the I-GUIDE agent's repository to do one task, with the tools you are given:
@@ -71,10 +81,12 @@ What a change looks like:
         return [StructuredTool.from_function(func=count_things, name="count_things",
                                              description="What it does.")]
 
-    PLUGIN = Plugin(id="<id>", peers=BOTH, order=300, tools=_tools,
+    PLUGIN = Plugin(id="<id>", peers=BOTH, order=230, tools=_tools,
                     about="one line on what it adds")
 
-  A tool's name must not be one another plugin binds. Return JSON text from a tool when the result
+  order is where the plugin's tools go in the list a loop binds, lowest first; the orders the
+  other plugins use are in agent_runtime/plugins/builtin.py. A tool's name must not be one another
+  plugin binds. Return JSON text from a tool when the result
   has fields.
 - Tests go in rag_pipeline/tests/plugin_packages/<id>/test_<id>.py, with an empty __init__.py
   beside them. Import the package (from agent_runtime.plugins.packages.<id> import PLUGIN) and test
@@ -90,7 +102,8 @@ What a change looks like:
     **Tests.** What the tests check, and what run_package_tests reported.
 
 Read the manifest and the one example, then write. Large files are cheaper to search than to read
-whole. Run the package's tests, and fix what fails. When you are done, say in a few lines what you
+whole. Run the package's tests, and fix what fails. Once the package's own tests pass, the same run
+also runs the base commit's tests that load every plugin together, which the grade runs too. When you are done, say in a few lines what you
 changed and what the tests showed.
 """
 
@@ -105,6 +118,7 @@ class RepoTools:
         self.work_root = work_root
         self.package: Optional[str] = None
         self.written: List[str] = []
+        self._registry_seen: Dict[str, Dict[str, Any]] = {}
         # A follow-up's clone carries the change so far, uncommitted (stage 175): that change's
         # package is this one's, so a later round cannot start a second.
         self.package = self._carried_package()
@@ -283,8 +297,30 @@ class RepoTools:
             self.written.append(admin_gate.ARCH_DOC)
         return {"ok": True, "path": admin_gate.ARCH_DOC, "appended_chars": len(body)}
 
+    def registry_tests(self) -> List[str]:
+        """The base's test files that build the whole plugin registry (``REGISTRY_MARK``)."""
+        root = self.work / REGISTRY_TESTS_DIR
+        found: List[str] = []
+        for path in sorted(root.glob("test_*.py")) if root.is_dir() else ():
+            try:
+                if REGISTRY_MARK in path.read_text(encoding="utf-8", errors="replace"):
+                    found.append(f"{REGISTRY_TESTS_DIR}/{path.name}")
+            except OSError:
+                continue
+        return found
+
+    def _package_digest(self, pkg: str) -> str:
+        digest = hashlib.sha256()
+        for root in (admin_gate.PACKAGES_DIR, admin_gate.PACKAGE_TESTS_DIR):
+            base = self.work / root / pkg
+            for path in sorted(base.rglob("*")) if base.is_dir() else ():
+                if path.is_file() and "__pycache__" not in path.parts:
+                    digest.update(str(path.relative_to(self.work)).encode() + b"\0" + path.read_bytes() + b"\0")
+        return digest.hexdigest()
+
     def run_package_tests(self, package: str = "") -> Dict[str, Any]:
-        """Run the package's tests on a copy of the repository as it now stands."""
+        """Run the package's tests on a copy of the repository as it now stands. When they pass,
+        the base commit's tests that load every plugin together run on the same copy."""
         pkg = str(package or self.package or "").strip()
         if not pkg or not admin_gate._PACKAGE_ID.match(pkg):
             return {"ok": False, "error": "name the package, or write its files first"}
@@ -296,6 +332,7 @@ class RepoTools:
         if root is not None:
             root.mkdir(parents=True, exist_ok=True)
         scratch = Path(tempfile.mkdtemp(prefix="admin-engine-", dir=str(root) if root else None))
+        registry: Optional[Dict[str, Any]] = None
         try:
             tree = scratch / "tree"
             for rel in self._files():
@@ -303,10 +340,41 @@ class RepoTools:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(self.work / rel, dest)
             code, text = runner(tree, [*admin_gate.PYTEST, tests, *admin_gate.PYTEST_FLAGS], TEST_TIMEOUT_S)
+            parsed = admin_gate.parse_pytest(text, code)
+            if parsed["ok"]:
+                registry = self._run_registry_tests(pkg, runner, tree)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
+        out = {**parsed, "package": pkg, "where": isolation, "output": text[-OUTPUT_TAIL:]}
+        if registry is not None:
+            out["registry_tests"] = registry
+            if not registry["ok"]:
+                out["ok"] = False
+                out["summary"] = (f"the package's own tests: {parsed['summary']}; the base's tests "
+                                  f"that load every plugin together: {registry['summary']}")
+        return out
+
+    def _run_registry_tests(self, pkg: str, runner: admin_gate.Runner, tree: Path) -> Dict[str, Any]:
+        files = self.registry_tests()
+        if not files:
+            return {"ok": True, "summary": "the base has no test that loads every plugin", "files": 0}
+        key = self._package_digest(pkg)
+        seen = self._registry_seen.get(key)
+        if seen is not None:
+            return {**seen, "repeat": "the package has not changed since this ran; the earlier result"}
+        started = time.monotonic()
+        code, text = runner(tree, [*admin_gate.PYTEST, *files, *admin_gate.PYTEST_FLAGS], TEST_TIMEOUT_S)
         parsed = admin_gate.parse_pytest(text, code)
-        return {**parsed, "package": pkg, "where": isolation, "output": text[-OUTPUT_TAIL:]}
+        result: Dict[str, Any] = {
+            "ok": parsed["ok"], "passed": parsed["passed"], "failed": parsed["failed"],
+            "errors": parsed["errors"], "failing": parsed["failing"], "summary": parsed["summary"],
+            "files": len(files), "seconds": round(time.monotonic() - started, 1),
+            "about": "the base commit's tests that build the whole plugin registry, with this package in it",
+        }
+        if not parsed["ok"]:
+            result["output"] = text[-OUTPUT_TAIL:]
+        self._registry_seen[key] = result
+        return result
 
     def tools(self) -> List[Any]:
         from langchain_core.tools import StructuredTool

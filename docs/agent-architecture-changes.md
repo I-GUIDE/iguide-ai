@@ -177,6 +177,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 174 | [An admin run, live, beside the chat](#stage-174) | 2026-12-03 | An admin followed a run by its state word and read what the engine did only afterwards, as one transcript cutting each call at 240 characters. A run now records a timeline as it goes (each state, what the model said with its calls, each result, the grade) and the admin page shows it in the pane beside the chat: tool calls with what they asked and what came back, the change file by file, the pull request |
 | 175 | [Talk to a run: follow-ups and Stop](#stage-175) | 2026-12-03 | A run was one shot: a change that was nearly right could only be redone from the start, and a run going the wrong way ran to the end. An ended run now takes the admin's next message: the same job, its change so far applied to a fresh clone, the engine told what it did and what the gate said, then graded again. A running engine can be stopped at its next step, and what it wrote is kept for a follow-up |
 | 176 | [Open a graded dry run as it stands](#stage-176) | 2026-12-03 | A dry run that passed could be opened only by running the task again for real: a new engine run that could write something else, and a second grade (489 s on the server). The kept patch is now applied to a fresh clone of the same base and opened only if its tree is the tree the gate graded; nothing runs again, and a mismatch or a failed opening leaves the graded run as it was |
+| 177 | [The engine meets the rules across plugins before the grade](#stage-177) | 2026-12-03 | On the server a real run wrote a word_count plugin at order 300, which binds after ask_user; a base test fails on that, and the engine first saw it at the grade, 650 s into the run. The engine's own test call now also runs the base's tests that load every plugin together once the package's own tests pass (25 files, 36 s, found by what they say), and the prompt's example no longer teaches order 300 |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -18007,4 +18008,85 @@ touches no network, driven in Chromium:
   as a draft pull request" with the address.
 - The composer gave way to "follow-ups go on GitHub".
 - The page logged no errors.
+
+## Stage 177 — The engine meets the rules across plugins before the grade {#stage-177}
+
+**Why.** The server ran a real admin task on the new VM at `80c7805`: a dry run asking for a
+word_count plugin, on Lumen deepseek-v4-flash. Job `6fc668cf42ab` was rejected after 651.6 s,
+86 events and 30 model calls. Its package and its own tests were fine. One base test failed:
+`test_ask_user.py::test_it_is_bound_last_so_switching_it_on_moves_no_other_tool`. The engine had
+written `order=300`, so word_count's tool bound after `ask_user` (order 240), and switching
+`ask_user` on no longer only added a tool at the end.
+
+The engine could not have seen this:
+- `run_package_tests` ran the package's own tests and nothing else. A rule that holds across
+  plugins (`ask_user` last, no two plugins binding one tool name, each manifest held to its
+  factory) is in the base's tests, and those ran only at the grade, a whole run later.
+- **The prompt taught the value.** The engine prompt's example manifest read `order=300`. The
+  model copied it.
+
+A follow-up on another job, telling it ask_user's order, got a pass at order 230. That cost a
+second round and a person reading the gate's report. AGENTS.md prefers a check to a mandate, so
+the fix is a check the engine runs, plus correcting the example, not a line saying "order must be
+below 240".
+
+**Change.** In `agent_runtime/admin_engine.py`:
+- **What runs.** Once the package's own tests pass, `run_package_tests` also runs, on the same
+  copy of the clone, the base's tests that load every plugin together.
+- **Which tests.** They are found by what the file says (`REGISTRY_MARK = "registry()"`, in a
+  top-level `rag_pipeline/tests/test_*.py`), not from a list, so a new registry-wide test is run
+  without anyone adding it here. In this repository that is 25 files, `test_ask_user.py` among
+  them.
+- **How a failure reads.** The result carries `registry_tests` (passed, failed, the failing test
+  names, its output on a failure). A failure there makes the call's `ok` false, with a summary
+  naming both runs.
+- **Run once per package content.** The registry tests are keyed by a digest of the package's
+  files and its tests. A second call on an unchanged package answers from the earlier run and
+  says so (`repeat`). The engine cannot write the base's tests, so nothing else can change their
+  result.
+- **When they do not run.** A package whose own tests fail does not run them; its own failure
+  comes first.
+- **The prompt.** The example's order is now 230. The prompt says where the other plugins' orders
+  are (`builtin.py`), and that a passing package run also runs these tests. It states what
+  exists, not a rule.
+- **The page.** A `run_package_tests` row shows the registry tests' summary under the package's
+  output, and their failing names and output when they fail. Before, a passing package output
+  would have hidden the failure that turned the call red.
+
+The grade is unchanged. It still runs the whole base suite, which remains the authority. This
+moves the failure earlier; it does not replace the grade.
+
+**Measured**, in a clone of this repository with the change committed, local runner, the server's
+case rebuilt (word_count, one tool, `order=300`, one own test):
+
+| call | ok | seconds | registry tests |
+|---|---|---|---|
+| order 300 | no | 40.8 | 1 failed, 376 passed: the same `test_ask_user` test the gate failed |
+| order 230 | yes | 40.4 | 377 passed |
+| order 230 again | yes | 1.7 | the earlier result (`repeat`) |
+
+So a call costs about 36 s more once per package version. The rejected run found the same failure
+at 651.6 s.
+
+The other set considered was every test file that imports the plugins package: 38 files, 691
+tests, 107.8 s. That is three times the cost for files that mostly test one plugin, which the
+grade runs anyway.
+
+**Tests.** `test_admin_engine.py`, on the small layout `test_admin_run` builds, with a base test
+standing in for a rule across plugins (every package's `ORDER` below 240):
+- **Order 300 fails.** A package at `ORDER = 300` passes its own test, but the call is not ok, and
+  `failing` names the base test. At 230 the call passes.
+- **When the registry tests run.** A package whose own test fails does not run them. A passing
+  package runs them once, and the second call on unchanged files answers from that run. The
+  runner is counted: the registry test file ran once.
+- **This repository.** Its registry tests include `test_ask_user.py`, and every order the
+  prompt's example shows is below `ask_user`'s real order.
+
+Fail-first: with the engine at `80c7805` all three fail, two from the missing call result and
+attribute, and the third, the prompt's example, on `order=300`.
+
+**A rejected run has no Pull request tab, on purpose.** The server asked whether this is
+intended. It is: the tab shows what would be opened (`pr_preview`), and a rejected run opens
+nothing. Why it was rejected is the timeline's grade row, with the gate's reasons, and the
+composer below it takes a follow-up.
 

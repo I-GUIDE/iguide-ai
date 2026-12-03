@@ -47,7 +47,14 @@ function ToolBody({ row }: { row: ToolRow }) {
       case 'read_repo_file': return <pre className="tl-code">{String(r.text ?? '')}{r.more ? `\n… ${r.more}` : ''}</pre>;
       case 'search_repo': return <pre className="tl-code">{(r.matches || []).join('\n') || '(nothing found)'}</pre>;
       case 'list_repo_files': return <pre className="tl-code">{(r.files || []).join('\n')}{r.truncated ? `\n… ${r.truncated}` : ''}</pre>;
-      case 'run_package_tests': return <pre className={`tl-code${r.ok ? '' : ' del'}`}>{String(r.output ?? json(r))}</pre>;
+      case 'run_package_tests': {
+        // Stage 177: the base's tests that load every plugin run after the package's own pass.
+        const reg = r.registry_tests;
+        return <>
+          <pre className={`tl-code${r.ok || (reg && reg.ok === false) ? '' : ' del'}`}>{String(r.output ?? json(r))}</pre>
+          {reg && <pre className={`tl-code${reg.ok ? '' : ' del'}`}>{`The base's tests that load every plugin (${reg.files} files): ${reg.summary}${reg.repeat ? ` (${reg.repeat})` : ''}`}{reg.ok ? '' : `\n${(reg.failing || []).join('\n')}${reg.output ? `\n\n${reg.output}` : ''}`}</pre>}
+        </>;
+      }
       case 'write_package_file': case 'edit_package_file': case 'add_architecture_entry': return null;
       default: return <pre className="tl-code">{json(r)}</pre>;
     }

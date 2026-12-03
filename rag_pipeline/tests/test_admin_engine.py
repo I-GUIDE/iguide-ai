@@ -563,3 +563,71 @@ def test_the_open_route(source, monkeypatch):  # noqa: F811
     assert client.post("/agent/admin/changes/abcabcabcabc/open").status_code == 409
     monkeypatch.setattr(ar, "open_graded", lambda *a, **k: None)
     assert client.post("/agent/admin/changes/abcabcabcabc/open").status_code == 404
+
+
+# --- stage 177: the base's registry-wide tests run in the engine's own test call ----------------
+
+# A rule that holds across plugins, as test_ask_user's "bound last" does: no package's tools may
+# go after position 240. The package's own tests cannot see it.
+REGISTRY_RULE = {
+    "rag_pipeline/tests/test_registry_rule.py":
+        "import importlib, pkgutil\n"
+        "import agent_runtime.plugins.packages as packages\n\n\n"
+        "def registry():\n"
+        "    return {m.name: importlib.import_module(f'{packages.__name__}.{m.name}')\n"
+        "            for m in pkgutil.iter_modules(packages.__path__)}\n\n\n"
+        "def test_every_package_binds_before_ask_user():\n"
+        "    for name, module in registry().items():\n"
+        "        assert getattr(module, 'ORDER', 0) < 240, name\n",
+}
+LATE = "ORDER = 300\n\n\ndef double(x):\n    return x * 2\n"
+
+
+def test_a_rule_across_plugins_fails_the_engines_own_test_run(repo):
+    write(repo.work, REGISTRY_RULE)
+    write(repo.work, PLUGIN)
+    write(repo.work, {f"{PKG}/doubler/__init__.py": LATE})
+    assert repo.registry_tests() == ["rag_pipeline/tests/test_registry_rule.py"]
+    result = repo.run_package_tests("doubler")
+    assert result["passed"] == 1, "the package's own test passes"
+    assert not result["ok"], result
+    reg = result["registry_tests"]
+    assert not reg["ok"] and reg["failing"] == [
+        "rag_pipeline/tests/test_registry_rule.py::test_every_package_binds_before_ask_user"]
+    assert "registry" in result["summary"] or "every plugin" in result["summary"]
+    write(repo.work, {f"{PKG}/doubler/__init__.py": LATE.replace("300", "230")})
+    fixed = repo.run_package_tests("doubler")
+    assert fixed["ok"] and fixed["registry_tests"]["ok"] and fixed["registry_tests"]["passed"] == 1, fixed
+
+
+def test_the_registry_tests_wait_for_the_package_and_are_not_run_twice_on_one_package(repo, monkeypatch):
+    write(repo.work, REGISTRY_RULE)
+    write(repo.work, PLUGIN)
+    write(repo.work, {f"{PKG}/doubler/__init__.py": "def double(x):\n    return x * 3\n"})
+    calls = []
+    real = admin_gate.local_runner
+
+    def counting(tree, argv, timeout):  # noqa: ANN001
+        calls.append([a for a in argv if a.endswith(".py") or "plugin_packages" in a])
+        return real(tree, argv, timeout)
+
+    repo.runner = counting
+    failing = repo.run_package_tests("doubler")
+    assert not failing["ok"] and "registry_tests" not in failing, "the package's own failure first"
+    write(repo.work, PLUGIN)
+    assert repo.run_package_tests("doubler")["ok"]
+    again = repo.run_package_tests("doubler")
+    assert again["ok"] and again["registry_tests"].get("repeat")
+    assert sum(1 for c in calls if "rag_pipeline/tests/test_registry_rule.py" in c) == 1, calls
+
+
+def test_this_repository_s_registry_tests_include_ask_user_s_and_the_prompt_respects_it():
+    root = Path(__file__).resolve().parents[2]
+    tools = ae.RepoTools(root)
+    assert "rag_pipeline/tests/test_ask_user.py" in tools.registry_tests()
+    from agent_runtime import plugins
+    ask = next(p for p in plugins.registry().plugins() if p.id == "ask_user")
+    import re
+    shown = [int(n) for n in re.findall(r"order=(\d+)", ae.SYSTEM_PROMPT)]
+    assert shown and all(n < ask.order_for("analyze") for n in shown), \
+        "the prompt's example must not teach an order that binds after ask_user"
