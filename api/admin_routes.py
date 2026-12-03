@@ -3,6 +3,9 @@
 ``POST /agent/admin/changes`` ``{task, base?, dryRun?}`` starts a run that ends in a draft pull request
 when the host's gate passes (a dry run ends graded, with the pull request it would open, stage 173) (``agent_runtime/admin_run.py``), and answers 202 with the job. ``GET
 /agent/admin/changes`` lists the caller's jobs and ``GET /agent/admin/changes/<id>`` reads one.
+``GET /agent/admin/changes/<id>/events?after=n`` is the run's live timeline (stage 174).
+``POST /agent/admin/changes/<id>/messages`` ``{text}`` continues a finished run and ``POST
+/agent/admin/changes/<id>/stop`` stops one (stage 175).
 
 Who may: a signed-in admin (role 2 or lower) in token mode; in dev mode an I-GUIDE account with the
 admin role, or the configured API key (stage 172); the developer in local mode. Never demo mode. The caller is decided in
@@ -47,5 +50,54 @@ def make_blueprint(caller: Caller) -> Blueprint:
         if record is None:
             return jsonify({"error": "no such job"}), 404
         return jsonify(record)
+
+    @bp.route("/agent/admin/changes/<job_id>/events", methods=["GET"])
+    def change_events(job_id):
+        """The run's timeline after event ``after`` (stage 174), with the job's state, so a reader
+        polls one route while the run goes and stops when ``done``."""
+        owner, refused = caller()
+        if refused is not None:
+            return refused
+        try:
+            after = max(0, int(request.args.get("after") or 0))
+        except ValueError:
+            return jsonify({"error": "after must be a number"}), 400
+        found = admin_run.events(job_id, owner, after)
+        if found is None:
+            return jsonify({"error": "no such job"}), 404
+        record = admin_run.get(job_id, owner) or {}
+        return jsonify({"events": found, "state": record.get("state"),
+                        "done": record.get("state") in admin_run.FINAL_STATES})
+
+    @bp.route("/agent/admin/changes/<job_id>/messages", methods=["POST"])
+    def change_message(job_id):
+        """The admin's next message on a finished run: the engine continues the same change and
+        it is graded again (stage 175)."""
+        owner, refused = caller()
+        if refused is not None:
+            return refused
+        data = request.get_json(silent=True) or {}
+        try:
+            job = admin_run.follow_up(job_id, owner, str(data.get("text") or ""))
+        except admin_run.AdminRunError as exc:
+            return jsonify({"error": str(exc)}), 409 if isinstance(exc, admin_run.AdminRunConflict) else 400
+        if job is None:
+            return jsonify({"error": "no such job"}), 404
+        job.pop("diff", None)
+        return jsonify(job), 202
+
+    @bp.route("/agent/admin/changes/<job_id>/stop", methods=["POST"])
+    def change_stop(job_id):
+        """Stop a run's engine at its next step; what it wrote is kept (stage 175)."""
+        owner, refused = caller()
+        if refused is not None:
+            return refused
+        answer = admin_run.stop(job_id, owner)
+        if answer is None:
+            return jsonify({"error": "no such job"}), 404
+        if answer != "stopping":
+            return jsonify({"error": "the engine is not running: only a run that is cloning or "
+                                     "working can be stopped"}), 409
+        return jsonify({"state": "stopping"}), 202
 
     return bp

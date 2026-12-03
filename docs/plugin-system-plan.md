@@ -1579,7 +1579,12 @@ The grade runs in a container with no network and includes the base commit's off
 check ([stage 170](agent-architecture-changes.md#stage-170)). Dev mode admits an I-GUIDE admin or
 the API key ([stage 172](agent-architecture-changes.md#stage-172)). The engine is the agent's own
 loop, and a dry run grades a change and opens nothing
-([stage 173](agent-architecture-changes.md#stage-173)). Not built: the seeded and adversarial tasks
+([stage 173](agent-architecture-changes.md#stage-173)). A run is followed live in the pane beside the
+chat: each step, each tool call with what came back, the change file by file
+([stage 174](agent-architecture-changes.md#stage-174)). A follow-up message continues the same change and
+grades it again, and a running engine can be stopped
+([stage 175](agent-architecture-changes.md#stage-175)). Next: a graded dry run opened as it stands
+(stage 176). Not built: the seeded and adversarial tasks
 run for real with a model (they need the test image and, to open, a token on the server).
 
 **Who and where.** Role 2 or lower (`_require_admin` in `api/server.py`) in token mode; in dev mode

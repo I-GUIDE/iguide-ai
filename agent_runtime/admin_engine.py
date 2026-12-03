@@ -105,6 +105,20 @@ class RepoTools:
         self.work_root = work_root
         self.package: Optional[str] = None
         self.written: List[str] = []
+        # A follow-up's clone carries the change so far, uncommitted (stage 175): that change's
+        # package is this one's, so a later round cannot start a second.
+        self.package = self._carried_package()
+
+    def _carried_package(self) -> Optional[str]:
+        done = fork_safe.run(["git", "-C", str(self.work), "status", "--porcelain", "--untracked-files=all"],
+                             capture_output=True, text=True, timeout=60)
+        if done.returncode != 0:
+            return None
+        for line in done.stdout.splitlines():
+            package = self._package_of(line[3:].strip().strip('"'))
+            if package and admin_gate._PACKAGE_ID.match(package):
+                return package
+        return None
 
     # --- paths --------------------------------------------------------------------------------
     def _rel(self, path: str) -> str:
@@ -335,6 +349,37 @@ def _transcript(messages: List[Any], answer: str) -> str:
     return ("Tool calls:\n" + "\n".join(lines) + "\n\n" if lines else "") + "Report:\n" + (answer or "(none)")
 
 
+def _message_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content)
+    return str(content or "")
+
+
+def timeline_observer(emit: Callable[..., None]) -> Callable[[Any], None]:
+    """The loop's observer for admin mode's live timeline (stage 174): what the model said and the
+    calls it made, each result with the call it answers, and a check's observation."""
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    def observe(message: Any) -> None:
+        if isinstance(message, AIMessage):
+            emit("say", text=_message_text(message.content).strip(),
+                 calls=[{"id": c.get("id"), "name": c.get("name"), "args": c.get("args") or {}}
+                        for c in (message.tool_calls or [])])
+        elif isinstance(message, ToolMessage):
+            text = _message_text(message.content)
+            try:
+                result: Any = json.loads(text)
+            except ValueError:
+                result = text
+            ok = result.get("ok", True) is not False if isinstance(result, dict) else True
+            emit("result", id=message.tool_call_id, name=message.name or "", ok=ok, result=result)
+        elif isinstance(message, HumanMessage):
+            emit("check", text=_message_text(message.content))
+    return observe
+
+
 def agent_engine(work: Path, prompt: str, *, llm: Any = None,
                  runner: Optional[admin_gate.Runner] = None) -> Dict[str, Any]:
     """Run the agent's own loop on ``work`` to do ``prompt``; ``{ok, transcript, error?}``."""
@@ -353,6 +398,8 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
         system_prompt_override=SYSTEM_PROMPT, thread_key=None, task=prompt,
         agent_name="admin_engine", step_limit=max_steps())
     session.instrument_thread = f"admin-{Path(work).name}::admin_engine"
+    emit = admin_run.emitter()          # read here, in the run's thread
+    session.observer = timeline_observer(emit)
     from agent_runtime import turn_log
 
     # A run of its own, as a turn has: the repeat memo and the progress rule read this log.
@@ -367,7 +414,9 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
         out["error"] = "the engine wrote nothing"
     elif not answer:
         out["error"] = "the engine ended without a report"
+    emit("engine", ok=out["ok"], steps=session.steps, package=repo.package, written=list(repo.written),
+         **({"error": out["error"]} if out.get("error") else {}))
     return out
 
 
-__all__ = ["RepoTools", "SYSTEM_PROMPT", "agent_engine", "max_steps"]
+__all__ = ["RepoTools", "SYSTEM_PROMPT", "agent_engine", "max_steps", "timeline_observer"]

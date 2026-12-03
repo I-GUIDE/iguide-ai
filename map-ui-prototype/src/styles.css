@@ -938,3 +938,75 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .admin-panel .admin-detail ul { margin: 4px 0; padding-left: 18px; font-size: 11.5px; }
 .admin-panel .admin-preview { font-size: 11.5px; max-height: 60vh; overflow: auto; overflow-wrap: anywhere; }
 .admin-panel .admin-preview pre { max-width: 100%; overflow-x: auto; font-size: 10.5px; }
+.admin-panel .admin-job.is-current { box-shadow: inset 3px 0 0 var(--brand); }
+
+/* Admin mode's run, live, in the pane beside the chat (stage 174): a timeline of the engine's
+   steps, the change file by file, the pull request. Reading width, monospace where it is code. */
+.admin-run .admin-run-head > * { flex: none; white-space: nowrap; }
+.admin-run .admin-run-head > .admin-run-task { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.admin-run-state.s-graded, .admin-run-state.s-opened { color: #127658; }
+.admin-run-state.s-rejected, .admin-run-state.s-failed { color: #a4321f; }
+.admin-run-bar { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.admin-run-sum { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.admin-run-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 40px; }
+.admin-tl { max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.tl-task { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--panel); }
+.tl-label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 2px; }
+.tl-task .md p:last-child, .tl-say p:last-child { margin-bottom: 0; }
+.tl-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; margin: 6px 0 2px; }
+.tl-state time { margin-left: auto; font-variant-numeric: tabular-nums; }
+.tl-state .tl-error { flex-basis: 100%; }
+.tl-dot { width: 8px; height: 8px; border-radius: 50%; background: #9aa1a9; }
+.tl-state.s-graded .tl-dot, .tl-state.s-opened .tl-dot { background: #158664; }
+.tl-state.s-rejected .tl-dot, .tl-state.s-failed .tl-dot { background: #c2412d; }
+.tl-say { padding: 2px 0 2px 12px; border-left: 2px solid var(--brand); color: var(--ink); line-height: 1.5; }
+.tl-check { padding: 6px 10px; border-radius: 6px; background: #fff7e6; color: #6b4a00; font-size: 12.5px; white-space: pre-wrap; }
+.tl-note { color: var(--muted); font-size: 12px; padding-left: 2px; }
+.tl-error { color: #a4321f; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tl-grade { border-radius: 8px; padding: 8px 12px; font-size: 13px; }
+.tl-grade.pass { background: #e9f6f0; color: #0f5e47; }
+.tl-grade.fail { background: #fdf1ef; color: #7a271a; }
+.tl-grade ul { margin: 4px 0 0; padding-left: 18px; }
+.tl-tool { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.tl-tool > summary { display: flex; align-items: baseline; gap: 8px; padding: 5px 10px; cursor: pointer; list-style: none; font-size: 12.5px; min-width: 0; }
+.tl-tool > summary::-webkit-details-marker { display: none; }
+.tl-tool[open] > summary { border-bottom: 1px solid var(--line); }
+.tl-mark { flex: none; width: 8px; height: 8px; border-radius: 50%; align-self: center; background: #158664; }
+.tl-tool.err .tl-mark { background: #c2412d; }
+.tl-tool.running .tl-mark { background: #c99a06; animation: tl-pulse 1s ease-in-out infinite; }
+.tl-name { flex: none; font-size: 12px; font-weight: 600; }
+.tl-arg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: #3b4046; }
+.tl-res { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11.5px; }
+.tl-tool.err .tl-res { color: #a4321f; }
+.tl-body { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; }
+.tl-code { margin: 0; max-height: 420px; overflow: auto; padding: 8px 10px; border-radius: 6px; background: var(--soft); font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
+.tl-code.add { background: #edf8f2; }
+.tl-code.del { background: #fdf1ef; }
+.tl-entry { font-size: 12.5px; padding: 4px 8px; border-left: 2px solid var(--line); }
+.tl-working { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; padding: 6px 2px; }
+.tl-spinner { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--brand); animation: tl-spin .8s linear infinite; }
+@keyframes tl-spin { to { transform: rotate(360deg); } }
+@keyframes tl-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .tl-spinner, .tl-tool.running .tl-mark { animation: none; } }
+.admin-diff { max-width: 1100px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+.df-file { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden; }
+.df-file > summary { display: flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer; background: var(--soft); font-size: 12.5px; }
+.df-file > summary code { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.df-new { font-size: 11px; padding: 0 6px; border-radius: 8px; background: #e9f6f0; color: #0f5e47; }
+.df-add { color: #127658; font-variant-numeric: tabular-nums; }
+.df-del { color: #a4321f; font-variant-numeric: tabular-nums; }
+.df-lines { margin: 0; overflow-x: auto; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.df-lines > span { display: block; padding: 0 10px; white-space: pre; min-height: 1.5em; }
+.df-lines .df-add { background: #edf8f2; color: #0f3d2e; }
+.df-lines .df-del { background: #fdf1ef; color: #5c1d12; }
+.df-lines .df-hunk { background: #eef3fb; color: #3a5a8c; }
+.df-lines .df-meta { color: var(--muted); font-style: italic; }
+.admin-pr { max-width: 900px; margin: 0 auto; }
+.tl-user { align-self: flex-end; max-width: 80%; margin: 10px 0 4px; padding: 6px 12px; border-radius: 10px; background: var(--soft2); }
+.tl-user .md p:last-child { margin-bottom: 0; }
+.admin-stop { color: #a4321f; border-color: #f1c9c3; }
+.admin-compose { display: flex; gap: 8px; align-items: flex-end; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--panel); }
+.admin-compose textarea { flex: 1; font: inherit; font-size: 13px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; resize: vertical; min-height: 40px; color: var(--ink); background: #fff; }
+.admin-compose-note { padding: 8px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.admin-pr .admin-preview { font-size: 13px; overflow-wrap: anywhere; }
+.admin-pr .admin-preview pre { overflow-x: auto; font-size: 11.5px; }

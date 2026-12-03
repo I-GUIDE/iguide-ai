@@ -38,6 +38,7 @@ import subprocess
 import threading
 import time
 import uuid
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -66,11 +67,21 @@ PR_DIFF_CHARS = 30_000
 ENGINE_STATE = ("opencode.json", ".local", ".cache", ".config", ".npm", ".opencode")
 
 STATES = ("queued", "cloning", "working", "grading", "opening", "opened", "graded", "failed",
-          "rejected")
+          "rejected", "stopped")
+FINAL_STATES = frozenset({"opened", "graded", "failed", "rejected", "stopped"})
+# What a follow-up may continue (stage 175). An opened change is a pull request: a person reviews
+# what is there, and a later round would move it under them.
+CONTINUABLE = frozenset({"graded", "rejected", "failed", "stopped"})
+MAX_ROUNDS = 12
+PATCH_BYTES = 5_000_000
 
 
 class AdminRunError(RuntimeError):
     pass
+
+
+class AdminRunConflict(AdminRunError):
+    """The run is in a state that does not allow this now (a route answers 409)."""
 
 
 @dataclass
@@ -90,6 +101,9 @@ class Job:
     dry_run: bool = False
     pr_preview: str = ""
     diff: str = ""
+    events: int = 0                  # how many timeline events the run has recorded (stage 174)
+    messages: List[str] = field(default_factory=list)   # the admin's follow-ups, in order (stage 175)
+    rounds: int = 1
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
 
@@ -142,6 +156,94 @@ def list_jobs(owner: str, limit: int = 20) -> List[Dict[str, Any]]:
             rows.append({k: record.get(k) for k in ("id", "task", "state", "verdict", "pr_url", "error", "dry_run",
                                                     "created", "updated")})
     return sorted(rows, key=lambda r: -(r.get("created") or 0))[:limit]
+
+
+# --- the timeline (stage 174) -------------------------------------------------------------------
+# What a run did, as it does it: each state, each thing the engine said, each tool call with its
+# arguments and what came back. One JSON line per event beside the job's record, numbered from 1, so
+# a reader asks for what came after the last number it holds. Append-only; never edited.
+
+EVENTS_MAX = 3000                    # a run of 60 steps writes a few hundred; past this, nothing more
+EVENT_TEXT_CHARS = 6000              # one string in an event, cut with a note
+_EVENTS_LOCK = threading.Lock()
+_CURRENT: ContextVar[Optional[Job]] = ContextVar("admin_run_job", default=None)
+
+
+def _events_path(job_id: str) -> Path:
+    return _jobs_dir() / f"{job_id}.events.jsonl"
+
+
+def _patch_path(job_id: str) -> Path:
+    """The whole change as a patch, kept to carry it into a follow-up's clone (stage 175). The
+    job's ``diff`` is for reading and may be cut; this is not."""
+    return _jobs_dir() / f"{job_id}.patch"
+
+
+# The runs this process is carrying, by job id: (turn handle, the job being run). Stop reaches the
+# engine through the handle, and records on the running job so the timeline's numbering holds.
+_RUNNING: Dict[str, Any] = {}
+_RUNNING_LOCK = threading.Lock()
+
+
+def _cut(value: Any) -> Any:
+    if isinstance(value, str):
+        if len(value) <= EVENT_TEXT_CHARS:
+            return value
+        return value[:EVENT_TEXT_CHARS] + f"\n[... {len(value) - EVENT_TEXT_CHARS:,} more characters]"
+    if isinstance(value, dict):
+        return {str(k): _cut(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_cut(v) for v in value]
+    return value
+
+
+def record_event(job: Job, kind: str, **data: Any) -> None:
+    """Append one event to ``job``'s timeline. Never raises: a timeline that cannot be written costs
+    the reader a view, not the run its work."""
+    try:
+        with _EVENTS_LOCK:
+            if job.events >= EVENTS_MAX:
+                return
+            job.events += 1
+            line = {"n": job.events, "t": round(time.time(), 3), "kind": kind, **_cut(data)}
+            with _events_path(job.id).open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
+    except Exception:  # noqa: BLE001
+        logger.warning("admin run %s: an event was not recorded", job.id, exc_info=True)
+
+
+def emitter() -> Callable[..., None]:
+    """For the engine: ``emit(kind, **data)`` records on the job this thread is running, or does
+    nothing outside a run. Read it in the run's own thread, as ``admin_engine`` does."""
+    job = _CURRENT.get()
+    if job is None:
+        return lambda kind, **data: None
+    return lambda kind, **data: record_event(job, kind, **data)
+
+
+def events(job_id: str, owner: Optional[str] = None, after: int = 0) -> Optional[List[Dict[str, Any]]]:
+    """The events numbered after ``after``, or None when there is no such job (or it is another
+    admin's)."""
+    if get(job_id, owner) is None:
+        return None
+    path = _events_path(job_id)
+    if not path.is_file():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if int(event.get("n") or 0) > after:
+            out.append(event)
+    return out
+
+
+def _set_state(job: Job, state: str) -> None:
+    job.state = state
+    _save(job)
+    record_event(job, "state", state=state)
 
 
 # --- the steps ----------------------------------------------------------------------------------
@@ -307,46 +409,194 @@ def github_opener(job: Job, work: Path) -> str:
     return str(resp.json().get("html_url") or "")
 
 
+def _keep_change(job: Job, work: Path) -> None:
+    """After a commit: the readable diff on the job, and the whole patch beside it."""
+    job.diff = change_diff(work, job.base, job.head)
+    proc = fork_safe.run(["git", "-C", str(work), "diff", "--binary", "--no-color", "--no-ext-diff",
+                          job.base, job.head], capture_output=True, timeout=120)
+    patch = proc.stdout if proc.returncode == 0 else b""
+    path = _patch_path(job.id)
+    if patch and len(patch) <= PATCH_BYTES:
+        path.write_bytes(patch)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _carry(job: Job, work: Path) -> List[str]:
+    """Apply the change so far to a fresh clone, uncommitted; the files it touches."""
+    path = _patch_path(job.id)
+    if not path.is_file():
+        return []
+    proc = fork_safe.run(["git", "-C", str(work), "apply", "--binary", "--whitespace=nowarn", str(path)],
+                         capture_output=True, text=True, timeout=120)
+    if proc.returncode != 0:
+        raise AdminRunError(f"the change so far does not apply to {job.base[:12]}: "
+                            f"{(proc.stderr or '').strip()[:300]}")
+    names = fork_safe.run(["git", "-C", str(work), "apply", "--numstat", str(path)],
+                          capture_output=True, text=True, timeout=60).stdout
+    return [ln.split("\t", 2)[2] for ln in names.splitlines() if ln.count("\t") >= 2]
+
+
+def follow_up_prompt(job: Job, message: str, carried: List[str]) -> str:
+    earlier = "".join(f"- {m}\n" for m in job.messages[:-1])
+    report = (job.transcript.rsplit("Report:", 1)[-1].strip() if "Report:" in job.transcript else "")[-3000:]
+    return (
+        engine_prompt(job.task)
+        + "\n\nThis continues a change already made. The clone holds it, uncommitted"
+        + (": " + ", ".join(carried) if carried else " (it had written nothing)") + ".\n"
+        + (f"Earlier follow-ups from the admin:\n{earlier}" if earlier else "")
+        + (f"Your last report:\n{report}\n" if report else "")
+        + (f"The gate's last verdict: {job.verdict}"
+           + (f" ({'; '.join(job.report.get('reasons') or [])[:1000]})" if job.report.get("reasons") else "")
+           + "\n" if job.verdict else "")
+        + f"\nThe admin now asks:\n{message}\n\nRead what is there before changing it."
+    )
+
+
 def run(job: Job, *, engine: Optional[Engine] = None, opener: Optional[Opener] = None,
-        gate_kwargs: Optional[Dict[str, Any]] = None) -> Job:
-    """Carry one job through every step, saving its state as it goes. Never raises."""
+        gate_kwargs: Optional[Dict[str, Any]] = None, follow_up: str = "") -> Job:
+    """Carry one job through every step, saving its state as it goes. Never raises. With
+    ``follow_up``, a later round: the change so far is applied to the clone and the engine is
+    asked to continue it (stage 175)."""
+    from agent_runtime import turn_control
+
     opener = opener or github_opener
     engine = engine or default_engine()
-    work = _work_root() / job.id
+    work = _work_root() / f"{job.id}-r{job.rounds}"
+    bound = _CURRENT.set(job)
+    handle = turn_control.begin(job.owner)
+    with _RUNNING_LOCK:
+        _RUNNING[job.id] = (handle, job)
+    earlier = job.transcript
     try:
-        job.state = "cloning"; _save(job)
-        clone(job, work)
-        job.state = "working"; _save(job)
-        result = engine(work, engine_prompt(job.task))
-        job.transcript = str(result.get("transcript") or "")[-50_000:]
-        if not result.get("ok"):
-            raise AdminRunError(f"the engine did not finish: {result.get('error') or 'no reason given'}")
+        with turn_control.bound(handle):
+            _set_state(job, "cloning")
+            clone(job, work)
+            record_event(job, "cloned", base=job.base)
+            prompt = engine_prompt(job.task)
+            if follow_up:
+                carried = _carry(job, work)
+                record_event(job, "carried", files=carried)
+                prompt = follow_up_prompt(job, follow_up, carried)
+                job.verdict, job.report, job.pr_preview = "", {}, ""
+            turn_control.raise_if_cancelled()
+            _set_state(job, "working")
+            result = engine(work, prompt)
+            round_text = str(result.get("transcript") or "")
+            job.transcript = ((earlier + f"\n\n--- Round {job.rounds}: {follow_up[:200]}\n" if follow_up else "")
+                              + round_text)[-50_000:]
+            if not result.get("ok"):
+                raise AdminRunError(f"the engine did not finish: {result.get('error') or 'no reason given'}")
         if not commit(job, work):
             raise AdminRunError("the engine changed nothing")
-        job.diff = change_diff(work, job.base, job.head)
-        job.state = "grading"; _save(job)
+        _keep_change(job, work)
+        record_event(job, "committed", head=job.head, branch=job.branch)
+        _set_state(job, "grading")
         job.report = admin_gate.gate(work, job.base, job.head,
                                      **{"work_root": _work_root(), **(gate_kwargs or {})})
         job.verdict = job.report.get("verdict") or "fail"
+        record_event(job, "graded", verdict=job.verdict, reasons=job.report.get("reasons") or [])
         if job.verdict != "pass":
             job.state = "rejected"
             job.error = "; ".join(job.report.get("reasons") or [])[:2000]
-            _save(job)
             return job
         if job.dry_run:
             job.pr_preview = pr_body(job)
             job.state = "graded"
             return job
-        job.state = "opening"; _save(job)
+        _set_state(job, "opening")
         job.pr_url = opener(job, work)
         job.state = "opened"
+    except turn_control.TurnCancelled:
+        # What the engine wrote before the stop is kept, ungraded, so a follow-up can go on from it.
+        job.state, job.error = "stopped", "stopped by the admin"
+        try:
+            if work.is_dir() and commit(job, work):
+                _keep_change(job, work)
+                record_event(job, "committed", head=job.head, branch=job.branch, partial=True)
+        except Exception:  # noqa: BLE001
+            logger.warning("admin run %s: the stopped work was not kept", job.id, exc_info=True)
     except Exception as exc:  # noqa: BLE001 - a run ends in a recorded state, whatever happened
         logger.warning("admin run %s failed", job.id, exc_info=True)
         job.state, job.error = "failed", f"{type(exc).__name__}: {exc}"[:2000]
     finally:
+        with _RUNNING_LOCK:
+            _RUNNING.pop(job.id, None)
+        turn_control.end(handle)
         _save(job)
+        record_event(job, "state", state=job.state, **({"error": job.error} if job.error else {}),
+                     **({"pr_url": job.pr_url} if job.pr_url else {}))
+        _save(job)                   # the event count
+        _CURRENT.reset(bound)
         shutil.rmtree(work, ignore_errors=True)
     return job
+
+
+def _load(job_id: str, owner: str) -> Optional[Job]:
+    record = get(job_id, owner)
+    if record is None:
+        return None
+    known = {f for f in Job.__dataclass_fields__}
+    return Job(**{k: v for k, v in record.items() if k in known})
+
+
+def stop(job_id: str, owner: str) -> Optional[str]:
+    """Ask a run's engine to stop at its next step. ``stopping``, or ``not_running`` when this
+    process is not carrying the run's engine (it is grading, opening, or done); None when there
+    is no such job of ``owner``'s."""
+    from agent_runtime import turn_control
+
+    record = get(job_id, owner)
+    if record is None:
+        return None
+    with _RUNNING_LOCK:
+        handle, job = _RUNNING.get(job_id) or (None, None)
+    if handle is None or job.state not in ("queued", "cloning", "working"):
+        return "not_running"
+    if turn_control.request_cancel(handle.id, owner, reason="stopped by the admin") != "cancelled":
+        return "not_running"
+    record_event(job, "stop", text="Stop requested")
+    return "stopping"
+
+
+def follow_up(job_id: str, owner: str, message: str, *, engine: Optional[Engine] = None,
+              opener: Optional[Opener] = None, background: bool = True) -> Optional[Dict[str, Any]]:
+    """Continue a finished run with the admin's next message (stage 175): the same job, its
+    change so far applied to a fresh clone, the engine told what it did and what is asked now,
+    and the result graded again. None when there is no such job of ``owner``'s."""
+    message = str(message or "").strip()
+    if not message:
+        raise AdminRunError("a message is required")
+    if len(message) > MAX_TASK_CHARS:
+        raise AdminRunError(f"a message is at most {MAX_TASK_CHARS} characters")
+    job = _load(job_id, owner)
+    if job is None:
+        return None
+    with _RUNNING_LOCK:
+        if job_id in _RUNNING:
+            raise AdminRunConflict("the run is still going: stop it or wait for it to end")
+    if job.state not in CONTINUABLE:
+        raise AdminRunConflict(f"a run that is {job.state} cannot be continued"
+                            + (": its pull request is open for review" if job.state == "opened" else ""))
+    if job.rounds >= MAX_ROUNDS:
+        raise AdminRunError(f"a run takes at most {MAX_ROUNDS} rounds; start a new one")
+    if not job.dry_run and opener is None and not (os.getenv(TOKEN_ENV) or "").strip():
+        raise AdminRunError(f"{TOKEN_ENV} is not set, so this change cannot be opened")
+    job.messages.append(message)
+    job.rounds += 1
+    job.error = ""                   # the verdict is cleared once the engine has been told it
+    job.state = "queued"
+    _save(job)
+    record_event(job, "user", text=message, round=job.rounds)
+    record_event(job, "state", state="queued")
+    _save(job)
+    kwargs = {"engine": engine, "opener": opener, "follow_up": message}
+    if background:
+        threading.Thread(target=run, args=(job,), kwargs=kwargs,
+                         name=f"admin-run-{job.id}-r{job.rounds}", daemon=True).start()
+    else:
+        run(job, **kwargs)
+    return asdict(job)
 
 
 def default_engine() -> Engine:
@@ -385,6 +635,8 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
                             "run to see the change graded")
     job = Job(id=uuid.uuid4().hex[:12], task=task, owner=str(owner), base=base, dry_run=bool(dry_run))
     _save(job)
+    record_event(job, "state", state="queued", task=task, dry_run=bool(dry_run))
+    _save(job)
     if background:
         threading.Thread(target=run, args=(job,), kwargs={"engine": engine, "opener": opener},
                          name=f"admin-run-{job.id}", daemon=True).start()
@@ -393,6 +645,7 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
     return asdict(job)
 
 
-__all__ = ["AdminRunError", "Job", "STATES", "clone", "commit", "default_engine", "engine_prompt", "get",
+__all__ = ["AdminRunConflict", "AdminRunError", "FINAL_STATES", "Job", "STATES", "clone", "commit", "default_engine", "engine_prompt", "emitter", "events",
+           "follow_up", "follow_up_prompt", "get", "record_event", "stop",
            "github_opener",
            "list_jobs", "pr_body", "run", "start"]

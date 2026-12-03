@@ -174,6 +174,8 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 173 | [Admin mode's engine is the agent's own loop; a dry run grades and opens nothing](#stage-173) | 2026-12-03 | `admin_engine.agent_engine`: `code_loop` with seven repository tools (list, read, search anywhere but `.git`; write and edit one package and its tests; append the architecture entry; run the package's tests on a copy, in the grading container on a deployment). No shell, git or network. `dryRun` ends a run `graded` with the pull request it would open; a real run without a token is refused before it starts |
 | 173.1 | [The first dry run on the server, and what it found](#stage-173-1) | 2026-12-03 | The prototype server's first two dry runs failed: base "dsh" was "no commit" (a fresh clone has it only as origin/dsh), and the engine read for 27 calls, wrote nothing, and was stopped by the progress rule after three different searches that found nothing returned identical bytes. A typed branch now resolves as origin/<name>; each search result names its query; the engine's prompt gives the plugin contract, a tool-binding example and the entry's shape |
 | 173.2 | [A run keeps the change it graded](#stage-173-2) | 2026-12-03 | The server's word_count dry run passed the gate (engine 16 calls and 75 s; grade 489 s), and its change could not be read: the clone is deleted, nothing is pushed, and the transcript cuts arguments. The job now keeps `git diff base..head` (100,000 characters at most) and the pull request body carries it (30,000 at most); the admin page renders the preview as Markdown |
+| 174 | [An admin run, live, beside the chat](#stage-174) | 2026-12-03 | An admin followed a run by its state word and read what the engine did only afterwards, as one transcript cutting each call at 240 characters. A run now records a timeline as it goes (each state, what the model said with its calls, each result, the grade) and the admin page shows it in the pane beside the chat: tool calls with what they asked and what came back, the change file by file, the pull request |
+| 175 | [Talk to a run: follow-ups and Stop](#stage-175) | 2026-12-03 | A run was one shot: a change that was nearly right could only be redone from the start, and a run going the wrong way ran to the end. An ended run now takes the admin's next message: the same job, its change so far applied to a fresh clone, the engine told what it did and what the gate said, then graded again. A running engine can be stopped at its next step, and what it wrote is kept for a follow-up |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -17787,3 +17789,154 @@ typed "dsh", a dry run, and Lumen deepseek-v4-flash.
 **Not addressed.** The base suite is 84% of a run's time, and a run ties up the agent's container
 for that long. Whether a package-only change needs the whole suite, or a subset the gate can
 justify from paths, is a question for the gate, not the engine.
+
+
+## Stage 174 — An admin run, live, beside the chat {#stage-174}
+
+**Why.** The maintainer asked for a fuller change log in dev mode, closer to how Claude Code or
+dsh's desktop app shows an agent working (2026-12-03). Through stage 173.2 an admin saw only:
+- a state word in a list in the left panel, read every 5 seconds;
+- the end of a transcript, after the run. It listed each call's name and arguments cut at 240
+  characters, then the report. It had no results, no model text and no timing.
+
+The server's word_count run (stage 173.2) had 26 tool calls in 75 s. Most were reads, and six went
+on the architecture doc's format. The transcript showed none of that: not what each read returned,
+nor where the six went. The diff stage 173.2 added was one block of text.
+
+**Change.**
+- **The loop reports what it adds.** `OwnPeerSession.observer` is called with each message the
+  loop adds, as it adds it: a reply, a tool's result, a check's observation. It cannot change the
+  message and never sees the request. One that raises is logged and ignored. It is unset
+  everywhere except admin mode's engine.
+- **A run records a timeline.** Each event is one JSON line beside the job's record
+  (`<id>.events.jsonl`), numbered from 1. `admin_run.record_event` writes it and never raises.
+  - Kinds: `state` (each state, with the error or the pull request at the end), `cloned`, `say`
+    (the model's text and the calls it made, with their arguments), `result` (each result, parsed,
+    with its call's id and whether it was refused), `check`, `engine` (calls, package, files
+    written), `committed`, `graded` (verdict and reasons).
+  - Each string is cut at 6,000 characters with a note, and a run stops recording at 3,000 events.
+  - The engine reads `admin_run.emitter()` in the run's own thread, since the job is a context
+    variable of that thread.
+- **A route reads it.** `GET /agent/admin/changes/<id>/events?after=n` returns the events after
+  `n`, the job's state, and `done`. Like the other admin routes, it serves only the caller's own
+  job; another admin's is a 404.
+- **The page shows the run in the pane beside the chat** (the `main` slot, key `admin-run`), not in
+  the left panel. Starting a run opens it, and a row's button opens an older one. The pane:
+  - polls every 1.5 s until `done`, then reads the job once;
+  - follows the newest row unless the reader has scrolled up;
+  - shows the elapsed time.
+- **The pane has three views:**
+  - **Timeline.** The task, then each state, what the model said (Markdown), and each tool call
+    as a row with a one-line reading of what it asked and what came back. A row is "running" until
+    its result arrives. Opening a row shows the detail: the content written, both sides of an
+    edit, the entry rendered, the lines read, the matches, the tests' output, or a refusal in full.
+    The engine's summary and the gate's verdict and reasons close the timeline.
+  - **Changes.** `job.diff` split into files, with added and removed counts, coloured lines, and
+    "new" on a created file.
+  - **Pull request.** The preview, or the link to the opened pull request.
+- **The pure part has a check.** `timeline.ts` pairs results with calls, writes the one-line
+  readings and splits the diff. `npm run check:admin` covers it.
+
+**Tests.**
+- `test_admin_engine.py`:
+  - A dry run records its states in order, each call with its arguments, each result as data on
+    its call's id, the engine summary before the commit, and the grade. Its numbering is
+    contiguous, and `after` returns only what follows.
+  - A refused call is on the timeline as refused, and a failed run ends on a `failed` state with
+    its error.
+  - A long argument is cut.
+  - An observer that raises costs the loop nothing. It still saw every message.
+  - The route returns events after a number and `done`. A non-number is a 400, another admin's
+    run a 404.
+  - All five fail without the change (checked).
+- `npm run check:admin`: 18 checks.
+
+**Seen.** A local server ran a dry run with a scripted model pausing 1.2 s a step; the loop,
+tools, commit, gate and routes were real. Driven in Chromium:
+- Starting it opened the pane.
+- Rows arrived while the run went: three calls and a spinner at 4 s.
+- It ended with 9 call rows. The refused write to `api/server.py` showed red, with its content and
+  the error.
+- Changes listed 4 files, 12 added lines.
+- The Pull request view showed the diff.
+- The page logged no errors.
+
+No real model ran: there is no model key in this environment. The server session will run one on
+the new prototype VM.
+
+
+## Stage 175 — Talk to a run: follow-ups and Stop {#stage-175}
+
+**Why.** The maintainer asked for the admin page to work more like an interactive coding agent
+(2026-12-03). In Claude Code or dsh you correct an agent as it goes: "rename it", "add a test for
+that", or Esc when it heads the wrong way. Through stage 174 an admin run was one shot:
+- **Nearly right meant starting over.** The fix was a new run with a longer task. The engine read
+  the repository again from nothing: on the server's word_count run (stage 173.2), 20 of its 26
+  calls were reads.
+- **A run going the wrong way could not be stopped.** It ran to its step limit and then to the
+  grade, which took 489 s on the server.
+
+**Change.**
+- **A follow-up continues the same job.** `admin_run.follow_up(job_id, owner, message)` runs a
+  new round on the same job, and the job counts them in `rounds`.
+  - Allowed when the run has ended `graded`, `rejected`, `failed` or `stopped`, up to 12 rounds.
+  - Refused for an opened change: a person is reviewing that pull request, and a later round
+    would move it under them.
+- **What a round does:**
+  - Clones fresh at the job's base commit.
+  - Applies the change so far, uncommitted, from `<id>.patch`, the whole `git diff --binary` kept
+    beside the job after each commit (5 MB at most). The job's `diff` is for reading and may be
+    cut, so it is not used.
+  - Tells the engine the original task, the files carried, earlier follow-ups, its last report,
+    the gate's last verdict with reasons, and the new message.
+  - Commits the whole change against the base and grades it as any run.
+- **The package stays the same across rounds.** `RepoTools` reads the package from the carried,
+  uncommitted files, so a later round writing another package is refused as "a second package".
+  The gate would fail it anyway; refusing at the call costs one step, not a whole round.
+- **Stop.** The engine runs under a `turn_control` handle, and `admin_run.stop` cancels it. The
+  loop already checks for cancellation before each step and each tool call (stage 78's Stop for
+  chat turns), so nothing new was needed in the loop. Only a run that is queued, cloning or
+  working can be stopped; a grade in progress runs to its end. A stopped run:
+  - commits what the engine wrote and keeps the diff and patch, ungraded;
+  - ends in the new state `stopped`, which a follow-up can continue.
+- **The timeline records the rounds.** New events: `user` (the message and its round), `carried`
+  (the files applied), and `stop`. `committed` carries `partial` after a stop. A follow-up's
+  transcript is appended under `--- Round n`.
+- **Routes.**
+  - `POST /agent/admin/changes/<id>/messages` `{text}`: 202 with the job, without its diff. 409
+    while the run is going or once it is opened, 404 for another admin's job.
+  - `POST /agent/admin/changes/<id>/stop`: 202, or 409 when no engine is running.
+  - The refusals are `AdminRunConflict`, so the route decides the 409 from the type, not the text.
+- **The page.**
+  - A Stop button in the run's header while the engine can be stopped.
+  - A composer under the timeline once the run ends ("Continue"; Ctrl or Cmd+Enter sends).
+  - The admin's message appears as their own row, then the polling resumes from the last event
+    number, so the timeline grows rather than restarts.
+
+**A fix found by the first test.** The follow-up cleared the job's verdict before the round
+began, so the engine was never told the gate's last grade. The verdict is now cleared after the
+prompt is written.
+
+**Tests.**
+- `test_admin_engine.py`:
+  - A follow-up round, on a clone holding round one's file, writes halve. Its prompt holds the
+    message, the last report, the files and the verdict. The job is graded with both rounds in
+    its diff, and its timeline is numbered contiguously through both rounds.
+  - Writing a second package in a later round is refused.
+  - Refusals: another admin's job, an empty message, an opened change, the round limit, and
+    stopping an ended run.
+  - Stop: a gated model holds the engine's second step, the test stops it and releases the gate,
+    and the run ends `stopped`. Its first write is in the diff, the call issued after the stop
+    never ran, and a follow-up from there is graded.
+  - The two routes, including 409 and 404.
+- Fail-first, in a copy of the tree: without the carried package, and with the verdict cleared
+  early, the two tests that hold them fail.
+- `npm run check:admin`: 19 checks.
+
+**Seen.** On the scripted local server (stage 174), driven in Chromium:
+- Stop pressed after the first rows: the run ended `Stopped` with 3 calls.
+- The composer appeared, and "Add **halve** as well" started round 2. It showed as the admin's
+  row, the composer hid while the run went, and the round passed the gate.
+- The Changes view listed 3 files.
+- The page logged no errors.
+

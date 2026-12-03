@@ -499,6 +499,10 @@ class OwnPeerSession:
         # The "<session>::<peer>" label the per-call instrumentation files a session under when it
         # has no thread (admin mode's engine, stage 173.1), else its calls read "supervisor".
         self.instrument_thread: Optional[str] = None
+        # Shown each message the loop adds (a reply, a tool's result, a check's observation), as
+        # it is added: admin mode's live timeline (stage 174). Never sees the request and cannot
+        # change the message; an observer that raises is logged and ignored.
+        self.observer: Optional[Callable[[BaseMessage], None]] = None
         self._by_name: Dict[str, Any] = {str(getattr(t, "name", "")): t for t in self.tools}
         # What the MODEL is shown. The loop runs calls through self.tools either way, so each
         # call is still validated by its tool's own schema; trimming only shortens the request
@@ -633,6 +637,7 @@ class OwnPeerSession:
                 ai.name = self.agent_name
             finish_instrumentation(record, ai)
             history.append(_with_id(ai))
+            self._observe(ai)
             calls = list(getattr(ai, "tool_calls", None) or [])
             self._issued.update(c.get("id") for c in calls if c.get("id"))
             invalid = list(getattr(ai, "invalid_tool_calls", None) or [])
@@ -647,6 +652,7 @@ class OwnPeerSession:
                 fired.add(failed[0])
                 self.checks_handled.add(failed[0])
                 history.append(_with_id(HumanMessage(content=failed[1])))
+                self._observe(history[-1])
                 continue
             for bad in invalid:
                 history.append(_with_id(ToolMessage(
@@ -655,8 +661,17 @@ class OwnPeerSession:
                     name=bad.get("name") or "", status="error")))
             for call in calls:
                 history.append(_with_id(self._run_call(call, config)))
+                self._observe(history[-1])
         logger.warning("code loop run %s ended at its step limit (%d model calls)", run, limit)
         history.append(_with_id(AIMessage(content=step_limit_text(limit))))
+
+    def _observe(self, message: BaseMessage) -> None:
+        if self.observer is None:
+            return
+        try:
+            self.observer(message)
+        except Exception:  # noqa: BLE001 - watching a run must never cost it
+            logger.warning("code loop: the observer failed", exc_info=True)
 
     def _ask(self, system: SystemMessage, messages: List[BaseMessage], config: Any,
              step: int) -> Any:

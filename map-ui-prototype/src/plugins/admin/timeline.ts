@@ -1,0 +1,146 @@
+// What an admin run's pane shows, from what the server recorded (architecture stage 174). Pure
+// functions, so `npm run check:admin` holds them without a page: the run's events made into the
+// rows of a timeline (each tool call beside the result that answers it), a one-line reading of a
+// call and of its result, and the change's unified diff split into files.
+
+export interface AdminEvent {
+  n: number; t: number; kind: string;
+  state?: string; error?: string; pr_url?: string; task?: string; dry_run?: boolean;
+  text?: string; calls?: { id?: string; name?: string; args?: Record<string, unknown> }[];
+  id?: string; name?: string; ok?: boolean; result?: unknown;
+  steps?: number; package?: string | null; written?: string[];
+  verdict?: string; reasons?: string[]; head?: string; branch?: string; base?: string;
+  round?: number; files?: string[]; partial?: boolean;
+}
+
+export interface ToolRow {
+  type: 'tool'; key: string; name: string; args: Record<string, unknown>; t: number;
+  /** Absent while the call runs. */
+  result?: { ok: boolean; value: unknown; t: number };
+}
+export type Row =
+  | { type: 'state'; key: string; state: string; t: number; error?: string; pr_url?: string }
+  | { type: 'say'; key: string; text: string; t: number }
+  | { type: 'check'; key: string; text: string; t: number }
+  | { type: 'engine'; key: string; ok: boolean; steps: number; written: string[]; error?: string; t: number }
+  | { type: 'graded'; key: string; verdict: string; reasons: string[]; t: number }
+  | { type: 'note'; key: string; text: string; t: number }
+  | { type: 'user'; key: string; text: string; round: number; t: number }
+  | ToolRow;
+
+/** The rows of the timeline, in the order things happened. A result is put on its call's row,
+ *  so a call shows as running until its result arrives. */
+export function buildRows(events: AdminEvent[]): Row[] {
+  const rows: Row[] = [];
+  const byCall = new Map<string, ToolRow>();
+  for (const e of events) {
+    const key = `e${e.n}`;
+    if (e.kind === 'state' && e.state) rows.push({ type: 'state', key, state: e.state, t: e.t, error: e.error, pr_url: e.pr_url });
+    else if (e.kind === 'say') {
+      if (e.text && e.text.trim()) rows.push({ type: 'say', key, text: e.text.trim(), t: e.t });
+      (e.calls || []).forEach((c, i) => {
+        const row: ToolRow = { type: 'tool', key: `${key}.${i}`, name: c.name || '?', args: c.args || {}, t: e.t };
+        rows.push(row);
+        if (c.id) byCall.set(c.id, row);
+      });
+    } else if (e.kind === 'result') {
+      const row = e.id ? byCall.get(e.id) : undefined;
+      const result = { ok: e.ok !== false, value: e.result, t: e.t };
+      if (row) row.result = result;
+      else rows.push({ type: 'tool', key, name: e.name || '?', args: {}, t: e.t, result });
+    } else if (e.kind === 'check' && e.text) rows.push({ type: 'check', key, text: e.text, t: e.t });
+    else if (e.kind === 'engine') rows.push({ type: 'engine', key, ok: !!e.ok, steps: e.steps || 0, written: e.written || [], error: e.error, t: e.t });
+    else if (e.kind === 'graded') rows.push({ type: 'graded', key, verdict: e.verdict || 'fail', reasons: e.reasons || [], t: e.t });
+    else if (e.kind === 'cloned') rows.push({ type: 'note', key, text: `Cloned at ${(e.base || '').slice(0, 12)}`, t: e.t });
+    else if (e.kind === 'committed') rows.push({ type: 'note', key, text: `Committed ${(e.head || '').slice(0, 12)} on ${e.branch || 'a branch'}${e.partial ? ' (what was written before the stop, not graded)' : ''}`, t: e.t });
+    else if (e.kind === 'user' && e.text) rows.push({ type: 'user', key, text: e.text, round: e.round || 2, t: e.t });
+    else if (e.kind === 'carried') {
+      const n = (e.files || []).length;
+      rows.push({ type: 'note', key, text: n ? `Carried the change so far into the clone: ${n} file${n === 1 ? '' : 's'}` : 'There was no change to carry; starting from the base', t: e.t });
+    } else if (e.kind === 'stop') rows.push({ type: 'note', key, text: 'Stop requested: the engine stops at its next step', t: e.t });
+  }
+  return rows;
+}
+
+const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v));
+
+/** What a call asked for, in a few words: the path it reads or writes, the pattern it searches. */
+export function callSummary(name: string, args: Record<string, unknown>): string {
+  const path = str(args.path);
+  switch (name) {
+    case 'read_repo_file': {
+      const from = Number(args.start_line) || 1;
+      return from > 1 ? `${path} from line ${from}` : path;
+    }
+    case 'list_repo_files': return `${str(args.directory) || '.'}${args.pattern ? ` matching ${str(args.pattern)}` : ''}`;
+    case 'search_repo': return `/${str(args.pattern)}/ in ${str(args.directory) || '.'}${args.glob ? ` (${str(args.glob)})` : ''}`;
+    case 'write_package_file': return `${path} (${lineCount(str(args.content))} lines)`;
+    case 'edit_package_file': return path;
+    case 'add_architecture_entry': return firstLine(str(args.text));
+    case 'run_package_tests': return str(args.package) || 'the package';
+    default: return Object.entries(args).map(([k, v]) => `${k}=${str(v).slice(0, 40)}`).join(', ');
+  }
+}
+
+/** What came back, in a few words. A refusal reads as its error. */
+export function resultSummary(name: string, value: unknown): string {
+  if (value == null || typeof value !== 'object') return str(value).slice(0, 120);
+  const r = value as Record<string, any>;
+  if (r.ok === false && r.error) return String(r.error);
+  switch (name) {
+    case 'read_repo_file': {
+      const shown = String(r.text || '').split('\n').length;
+      return `lines ${r.from ?? 1}–${(r.from ?? 1) + shown - 1} of ${r.total_lines ?? '?'}`;
+    }
+    case 'list_repo_files': return `${r.count ?? 0} file${r.count === 1 ? '' : 's'}`;
+    case 'search_repo': return `${r.count ?? (r.matches || []).length} match${(r.count ?? 0) === 1 ? '' : 'es'}`;
+    case 'write_package_file': return `${r.replaced ? 'replaced' : 'created'}, ${r.lines ?? '?'} lines`;
+    case 'edit_package_file': return 'edited';
+    case 'add_architecture_entry': return `appended ${r.appended_chars ?? '?'} characters`;
+    case 'run_package_tests': return r.summary || `${r.passed ?? 0} passed, ${r.failed ?? 0} failed`;
+    default: return r.ok === false ? 'failed' : 'done';
+  }
+}
+
+function lineCount(text: string): number {
+  return text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0;
+}
+function firstLine(text: string): string {
+  const line = text.split('\n').map((l) => l.trim()).find((l) => l) || '';
+  return line.replace(/^#+\s*/, '').slice(0, 90);
+}
+
+export interface DiffLine { kind: 'add' | 'del' | 'ctx' | 'hunk' | 'meta'; text: string }
+export interface DiffFile { path: string; added: number; removed: number; isNew: boolean; lines: DiffLine[] }
+
+/** A `git diff --stat --patch` split into files. The stat before the first file is dropped: the
+ *  counts are read from the lines themselves, so a cut diff still counts what it shows. */
+export function parseDiff(diff: string): DiffFile[] {
+  const files: DiffFile[] = [];
+  let cur: DiffFile | null = null;
+  let inHunk = false;
+  for (const line of (diff || '').split('\n')) {
+    const head = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+    if (head) {
+      cur = { path: head[2], added: 0, removed: 0, isNew: false, lines: [] };
+      files.push(cur); inHunk = false;
+      continue;
+    }
+    if (!cur) continue;
+    if (line.startsWith('@@')) { inHunk = true; cur.lines.push({ kind: 'hunk', text: line }); continue; }
+    if (!inHunk) {
+      if (line.startsWith('new file mode')) cur.isNew = true;
+      continue;                 // index, ---, +++ and mode lines say nothing the header does not
+    }
+    if (line.startsWith('+')) { cur.added += 1; cur.lines.push({ kind: 'add', text: line.slice(1) }); }
+    else if (line.startsWith('-')) { cur.removed += 1; cur.lines.push({ kind: 'del', text: line.slice(1) }); }
+    else if (line.startsWith('\\')) cur.lines.push({ kind: 'meta', text: line });
+    else if (line.startsWith('… (cut at')) cur.lines.push({ kind: 'meta', text: line });   // admin_run.change_diff's note
+    else cur.lines.push({ kind: 'ctx', text: line.slice(1) });
+  }
+  // A trailing blank from the final newline is not a context line.
+  for (const f of files) {
+    while (f.lines.length && f.lines[f.lines.length - 1].kind === 'ctx' && f.lines[f.lines.length - 1].text === '') f.lines.pop();
+  }
+  return files;
+}

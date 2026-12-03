@@ -7,10 +7,15 @@ export interface AdminJob {
   branch?: string; base?: string; head?: string; created?: number; updated?: number;
   report?: { reasons?: string[]; protected?: Record<string, string[]>; scope?: string; package?: string | null };
   transcript?: string; dry_run?: boolean; pr_preview?: string; diff?: string;
+  messages?: string[]; rounds?: number;
 }
 
 /** A run's states that will not change any more. */
-export const FINAL = new Set(['opened', 'graded', 'rejected', 'failed']);
+export const FINAL = new Set(['opened', 'graded', 'rejected', 'failed', 'stopped']);
+/** The ended states a follow-up may continue (stage 175); an opened change is under review. */
+export const CONTINUABLE = new Set(['graded', 'rejected', 'failed', 'stopped']);
+/** The states in which the engine can be stopped. */
+export const STOPPABLE = new Set(['queued', 'cloning', 'working']);
 
 async function call(cfg: AgentConfig, path: string, init: RequestInit = {}): Promise<any> {
   return withTokenRetry(async () => {
@@ -29,3 +34,15 @@ export const getJob = (cfg: AgentConfig, id: string): Promise<AdminJob> =>
 export const startJob = (cfg: AgentConfig, task: string, base: string, dryRun = false): Promise<AdminJob> =>
   call(cfg, '/agent/admin/changes', { method: 'POST',
     body: JSON.stringify({ task, ...(base ? { base } : {}), ...(dryRun ? { dryRun: true } : {}) }) });
+import type { AdminEvent } from './timeline';
+
+/** The run's timeline after event `after` (stage 174), with its state; `done` once it will not move. */
+export const getEvents = (cfg: AgentConfig, id: string, after: number): Promise<{ events: AdminEvent[]; state: string; done: boolean }> =>
+  call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/events?after=${after}`);
+
+/** The admin's next message on an ended run: the engine continues the same change (stage 175). */
+export const sendMessage = (cfg: AgentConfig, id: string, text: string): Promise<AdminJob> =>
+  call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text }) });
+/** Stop the run's engine at its next step; what it wrote is kept. */
+export const stopRun = (cfg: AgentConfig, id: string): Promise<{ state: string }> =>
+  call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/stop`, { method: 'POST', body: '{}' });
