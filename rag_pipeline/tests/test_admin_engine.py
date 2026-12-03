@@ -149,3 +149,29 @@ def test_a_real_run_without_a_token_is_refused_before_it_starts(source, monkeypa
 
 def test_the_default_engine_is_the_agents_loop():
     assert ar.default_engine() is ae.agent_engine
+
+
+def test_searches_that_find_nothing_are_not_read_as_repeats(source):  # noqa: F811
+    """Stage 173.1, from the prototype server's first dry run (2026-12-03): three different
+    searches that found nothing returned the same bytes, the progress rule read them as repeats,
+    and the run ended before any write. Each result now names its own query."""
+    steps = [("search_repo", {"pattern": p, "directory": "docs"})
+             for p in ("Adding to this document", "How to add an entry", "Entry format")]
+    steps += [("write_package_file", {"path": p, "content": t}) for p, t in PLUGIN.items()]
+    steps += [("add_architecture_entry", {"text": ENTRY}), ("run_package_tests", {"package": "doubler"})]
+    replies = [AIMessage(content="", tool_calls=[_call(n, a, i)]) for i, (n, a) in enumerate(steps)]
+    replies.append(AIMessage(content="Added the doubler plugin; 1 passed."))
+
+    def engine(work, prompt):
+        return ae.agent_engine(work, prompt, llm=ScriptedModel(messages=iter(replies)),
+                               runner=admin_gate.local_runner)
+
+    job = ar.start("Add a doubler plugin", "admin-1", engine=engine, dry_run=True, background=False)
+    assert job["state"] == "graded", job.get("error")
+    assert "[Stopped" not in job["transcript"]
+
+
+def test_an_empty_search_names_its_query(repo):
+    a, b = repo.search_repo("nothing here"), repo.search_repo("nor here", "docs", "*.md")
+    assert a["matches"] == b["matches"] == [] and a != b
+    assert b["pattern"] == "nor here" and b["directory"] == "docs" and b["glob"] == "*.md"

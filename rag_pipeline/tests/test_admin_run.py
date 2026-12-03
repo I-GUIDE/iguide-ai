@@ -318,3 +318,24 @@ def test_dev_mode_without_a_configured_key_the_key_admits_nobody(dev, monkeypatc
     assert _post(client, {}).status_code == 403
     assert _post(client, {"Authorization": "Bearer a.alice.1"}).status_code == 202
     assert started == ["user-alice"]
+
+
+def test_a_branch_named_as_typed_is_found_in_the_clone(source):
+    """Stage 173.1: a fresh clone has every branch but the default only as origin/<name>, and the
+    prototype server's first dry run failed on base "dsh" with "no commit"."""
+    git(source, "checkout", "-q", "-b", "feature")
+    write(source, {"rag_pipeline/tests/test_feature.py": "def test_feature():\n    pass\n"})
+    git(source, "add", "-A")
+    git(source, "commit", "-q", "-m", "feature")
+    head = git(source, "rev-parse", "HEAD")
+    git(source, "checkout", "-q", "prototype")
+    seen = {}
+
+    def engine(work, prompt):
+        seen["has_feature"] = (work / "rag_pipeline/tests/test_feature.py").exists()
+        return {"ok": True, "transcript": "nothing"}
+
+    job = ar.start("t", "admin-1", base="feature", engine=engine, dry_run=True, background=False)
+    assert job["base"] == head and seen["has_feature"]
+    job = ar.start("t", "admin-1", base="no-such-branch", engine=engine, dry_run=True, background=False)
+    assert job["state"] == "failed" and "no commit or branch 'no-such-branch'" in job["error"]

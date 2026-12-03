@@ -176,10 +176,16 @@ def clone(job: Job, dest: Path) -> None:
     if proc.returncode != 0:
         raise AdminRunError(f"could not clone {src}: {(proc.stderr or '').strip()[:400]}")
     base = job.base or f"origin/{base_branch()}"
-    try:
-        job.base = _git(dest, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
-    except AdminRunError:
-        raise AdminRunError(f"no commit {base!r} in {src}") from None
+    # A fresh clone has only the default branch locally; every other branch is origin/<name>. The
+    # admin types a branch's name, so "dsh" is tried as given and then as origin/dsh (stage 173.1:
+    # on the prototype server "dsh" failed as "no commit").
+    for candidate in (base, f"origin/{base}"):
+        found = _git(dest, "rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}", check=False).strip()
+        if found:
+            job.base = found
+            break
+    else:
+        raise AdminRunError(f"no commit or branch {base!r} in {src}")
     job.branch = f"admin/{_slug(job.task)}-{job.id[:6]}"
     _git(dest, "checkout", "--quiet", "-b", job.branch, job.base)
 

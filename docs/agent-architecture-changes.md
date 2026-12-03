@@ -172,6 +172,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 171 | [The agentic CLIs are detached from the agent](#stage-171) | 2026-12-03 | opencode and Claude Code as the code peer, and opencode as admin mode's engine, move to `experiments/cli_peers/` (maintainer: experiments, not to be relied on). No request field, environment variable, server list or page control selects one; the decider describes one code peer |
 | 172 | [Admin mode in dev mode: an I-GUIDE admin, or the API key](#stage-172) | 2026-12-03 | The VM runs in dev mode, where admin mode admitted nobody. Dev mode now reads the caller's platform token for admin mode: an account with the admin role is admitted as itself, and otherwise the configured API key admits, with its runs under one owner. Token, local and demo modes are unchanged |
 | 173 | [Admin mode's engine is the agent's own loop; a dry run grades and opens nothing](#stage-173) | 2026-12-03 | `admin_engine.agent_engine`: `code_loop` with seven repository tools (list, read, search anywhere but `.git`; write and edit one package and its tests; append the architecture entry; run the package's tests on a copy, in the grading container on a deployment). No shell, git or network. `dryRun` ends a run `graded` with the pull request it would open; a real run without a token is refused before it starts |
+| 173.1 | [The first dry run on the server, and what it found](#stage-173-1) | 2026-12-03 | The prototype server's first two dry runs failed: base "dsh" was "no commit" (a fresh clone has it only as origin/dsh), and the engine read for 27 calls, wrote nothing, and was stopped by the progress rule after three different searches that found nothing returned identical bytes. A typed branch now resolves as origin/<name>; each search result names its query; the engine's prompt gives the plugin contract, a tool-binding example and the entry's shape |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -17684,3 +17685,58 @@ entry, so a change cannot widen its own write rule without a reviewer being name
 
 Not yet measured: a run with a real model. That is the server's dry run of the word_count task on
 Lumen deepseek-v4-flash.
+
+## Stage 173.1 — The first dry run on the server, and what it found {#stage-173-1}
+
+**Measured.** The prototype server ran 69f1510 with `AGENT_ADMIN_PROVIDER=lumen` and
+`AGENT_ADMIN_MODEL=deepseek-v4-flash`, no GitHub token (2026-12-03). The task was "Add a built-in
+plugin package word_count that binds one tool, count_words(text), returning the number of
+whitespace-separated words, with tests." Two dry runs:
+
+1. **Base "dsh": failed in 7 s**, "no commit 'dsh' in https://github.com/I-GUIDE/iguide-ai.git". A
+   fresh clone has only the default branch locally; every other branch is `origin/<name>`, and
+   `clone` resolved the base exactly as typed.
+2. **Base "origin/dsh": failed in 42.9 s**, "the engine wrote nothing".
+   - 13 model calls, 27 tool calls, all reads.
+   - Input grew from about 13k to 41,140 tokens a call; output was 63 to 207 tokens a call.
+   - The reading was sensible: AGENTS.md, the manifest, three real packages and their tests,
+     `builtin.py`.
+   - The run then looked for how to write an architecture entry with three searches for a heading
+     that does not exist ("Adding to this document", and two variants). Each found nothing, and
+     the progress rule ended the run: "2 consecutive steps added nothing".
+
+**Why the progress rule fired.** The rule was right about what it was shown. A step counts as
+progress when a result's content is new (`turn_log.close_step`, by digest), and `search_repo`
+answered every empty search with the same bytes, `{"ok": true, "matches": [], "count": 0}`,
+whatever the pattern. Three different searches were three identical results. The fault was the
+tool's result, which did not say what it answered, so the rule is unchanged.
+
+**Change.**
+- `search_repo` puts its `pattern`, `directory` and `glob` in every result, an error included.
+- `admin_run.clone` tries the base as given, then `origin/<base>`. A base that is neither fails
+  with "no commit or branch".
+- The engine's system prompt now holds what the run spent its calls finding:
+  - packages are found by themselves;
+  - `context_overflow` is the smallest example;
+  - a tool-binding `PLUGIN` in full;
+  - where tests go and what they import;
+  - the shape of an architecture entry (`## title`, **Why.**, **Change.**, **Tests.**);
+  - "read the manifest and the one example, then write".
+
+  The example was checked: a package written from it loads and its tool binds in both loops, and
+  321 plugin, registry, catalog and single-loop tests pass with it in place.
+- `read_repo_file` reads 150 lines by default, down from 200.
+- The engine's model calls were filed as peer "supervisor" with session "", because instrumentation
+  labels a call by its thread key and the engine has none. A thread key would also write a
+  conversation log on a deployment with `AGENT_CONVERSATION_LOG=1`. So `OwnPeerSession` gets an
+  `instrument_thread` used only for that label, and the engine's calls read
+  `admin-<job>::admin_engine`.
+
+**Tests.**
+- A scripted run makes three different empty searches, then writes. It now ends `graded`; before,
+  it was stopped.
+- An empty search names its query.
+- A branch typed by name is found in the clone, and an unknown one fails with its name.
+- All three fail without the change (checked).
+
+Not yet measured: the same dry run with these changes.

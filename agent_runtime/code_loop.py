@@ -496,6 +496,9 @@ class OwnPeerSession:
         self.tools: List[Any] = list(tools)
         self.system_prompt = system_prompt
         self.thread_key = thread_key
+        # The "<session>::<peer>" label the per-call instrumentation files a session under when it
+        # has no thread (admin mode's engine, stage 173.1), else its calls read "supervisor".
+        self.instrument_thread: Optional[str] = None
         self._by_name: Dict[str, Any] = {str(getattr(t, "name", "")): t for t in self.tools}
         # What the MODEL is shown. The loop runs calls through self.tools either way, so each
         # call is still validated by its tool's own schema; trimming only shortens the request
@@ -877,7 +880,7 @@ class OwnPeerSession:
         request = SimpleNamespace(model=self.llm, system_message=system, tools=self.tools,
                                   messages=messages)
         return ef.instrumentation_record(
-            thread=self.thread_key or "", model=self.llm, tools=self.tools, messages=messages,
+            thread=self.thread_key or self.instrument_thread or "", model=self.llm, tools=self.tools, messages=messages,
             system_message=system, ceiling=lambda: ef._derive_budget(request))
 
     def _system_message(self) -> SystemMessage:

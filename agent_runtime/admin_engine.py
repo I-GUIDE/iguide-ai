@@ -47,19 +47,52 @@ MAX_SEARCH = 80
 MAX_FILE_BYTES = 200_000
 OUTPUT_TAIL = 4000
 
-SYSTEM_PROMPT = (
-    "You change a clone of the I-GUIDE agent's repository to do one task, with the tools you are "
-    "given: list, read and search any file; write and edit files of ONE plugin package and its "
-    "tests; append an entry to the architecture doc; and run the package's tests. You cannot run "
-    "a shell, git or anything on the network.\n\n"
-    "A built-in plugin is a directory agent_runtime/plugins/packages/<id>/ whose __init__.py "
-    "defines PLUGIN (agent_runtime/plugins/manifest.py says what a Plugin holds; the packages "
-    "already there are worked examples, and AGENTS.md describes the attach points). Its tests go "
-    "in rag_pipeline/tests/plugin_packages/<id>/, with an __init__.py beside them.\n\n"
-    "Read before you write: the manifest, one existing package and its tests. Run the package's "
-    "tests before you finish, and fix what fails. When you are done, say in a few lines what you "
-    "changed and what the tests showed."
-)
+SYSTEM_PROMPT = """\
+You change a clone of the I-GUIDE agent's repository to do one task, with the tools you are given:
+list, read and search any file; write and edit files of ONE plugin package and its tests; append an
+entry to the architecture doc; and run the package's tests. You cannot run a shell, git or anything
+on the network.
+
+What a change looks like:
+- agent_runtime/plugins/packages/<id>/__init__.py defines PLUGIN. Packages there are found by
+  themselves; nothing else needs registering. agent_runtime/plugins/manifest.py (class Plugin) lists
+  every field; agent_runtime/plugins/packages/context_overflow/ is the smallest package, and
+  rag_pipeline/tests/plugin_packages/context_overflow/ its tests.
+- A plugin that binds a tool looks like this:
+
+    from agent_runtime.plugins.manifest import BOTH, Plugin
+
+    def _tools(ctx):
+        from langchain_core.tools import StructuredTool
+
+        def count_things(text: str) -> str:
+            \"\"\"What the tool does, for the model that calls it.\"\"\"
+            ...
+        return [StructuredTool.from_function(func=count_things, name="count_things",
+                                             description="What it does.")]
+
+    PLUGIN = Plugin(id="<id>", peers=BOTH, order=300, tools=_tools,
+                    about="one line on what it adds")
+
+  A tool's name must not be one another plugin binds. Return JSON text from a tool when the result
+  has fields.
+- Tests go in rag_pipeline/tests/plugin_packages/<id>/test_<id>.py, with an empty __init__.py
+  beside them. Import the package (from agent_runtime.plugins.packages.<id> import PLUGIN) and test
+  what its functions return.
+- The architecture entry, appended with add_architecture_entry, is a section:
+
+    ## <Short title of the change>
+
+    **Why.** What the task asked and why it is needed.
+
+    **Change.** What the package does and how.
+
+    **Tests.** What the tests check, and what run_package_tests reported.
+
+Read the manifest and the one example, then write. Large files are cheaper to search than to read
+whole. Run the package's tests, and fix what fails. When you are done, say in a few lines what you
+changed and what the tests showed.
+"""
 
 
 class RepoTools:
@@ -138,7 +171,7 @@ class RepoTools:
             out["truncated"] = f"showing {MAX_LIST} of {len(files)}; narrow the directory or pattern"
         return out
 
-    def read_repo_file(self, path: str, start_line: int = 1, max_lines: int = 200) -> Dict[str, Any]:
+    def read_repo_file(self, path: str, start_line: int = 1, max_lines: int = 150) -> Dict[str, Any]:
         """Lines of one file, numbered."""
         rel = self._rel(path)
         target = self._abs(rel)
@@ -147,7 +180,7 @@ class RepoTools:
             return {"ok": False, "error": f"no file {rel}", **({"did_you_mean": near} if near else {})}
         lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
         start = max(1, int(start_line or 1))
-        count = max(1, min(int(max_lines or 200), MAX_READ_LINES))
+        count = max(1, min(int(max_lines or 150), MAX_READ_LINES))
         chunk = lines[start - 1:start - 1 + count]
         out = {"ok": True, "path": rel, "total_lines": len(lines), "from": start,
                "text": "\n".join(f"{start + i:5d}  {ln}" for i, ln in enumerate(chunk))}
@@ -157,10 +190,15 @@ class RepoTools:
 
     def search_repo(self, pattern: str, directory: str = ".", glob: str = "") -> Dict[str, Any]:
         """Lines matching a regular expression, as path:line: text."""
+        # Every result names its own query. Without it, two searches that found nothing returned
+        # the same bytes, and the progress rule read the second as a repeat of the first: on the
+        # prototype server (2026-12-03) three different empty searches ended a run before any
+        # write (stage 173.1).
+        query = {"pattern": pattern, "directory": directory or ".", **({"glob": glob} if glob else {})}
         try:
             rx = re.compile(pattern)
         except re.error as exc:
-            return {"ok": False, "error": f"not a regular expression: {exc}"}
+            return {"ok": False, **query, "error": f"not a regular expression: {exc}"}
         rel_dir = self._rel(directory)
         prefix = "" if rel_dir == "." else rel_dir.rstrip("/") + "/"
         hits: List[str] = []
@@ -180,9 +218,9 @@ class RepoTools:
                 if rx.search(line):
                     hits.append(f"{rel}:{n}: {line.strip()[:200]}")
                     if len(hits) >= MAX_SEARCH:
-                        return {"ok": True, "matches": hits,
+                        return {"ok": True, **query, "matches": hits,
                                 "truncated": f"stopped at {MAX_SEARCH} matches; narrow the search"}
-        return {"ok": True, "matches": hits, "count": len(hits)}
+        return {"ok": True, **query, "matches": hits, "count": len(hits)}
 
     def write_package_file(self, path: str, content: str) -> Dict[str, Any]:
         """Create or replace a file of the plugin package or its tests."""
@@ -314,6 +352,7 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
         llm=llm, tools=repo.tools(), prepare=lambda found, **_: list(found),
         system_prompt_override=SYSTEM_PROMPT, thread_key=None, task=prompt,
         agent_name="admin_engine", step_limit=max_steps())
+    session.instrument_thread = f"admin-{Path(work).name}::admin_engine"
     from agent_runtime import turn_log
 
     # A run of its own, as a turn has: the repeat memo and the progress rule read this log.
