@@ -5,7 +5,8 @@ when the host's gate passes (a dry run ends graded, with the pull request it wou
 /agent/admin/changes`` lists the caller's jobs and ``GET /agent/admin/changes/<id>`` reads one.
 ``GET /agent/admin/changes/<id>/events?after=n`` is the run's live timeline (stage 174).
 ``POST /agent/admin/changes/<id>/messages`` ``{text}`` continues a finished run and ``POST
-/agent/admin/changes/<id>/stop`` stops one (stage 175).
+/agent/admin/changes/<id>/stop`` stops one (stage 175). ``POST /agent/admin/changes/<id>/open`` opens
+a graded dry run as it stands (stage 176).
 
 Who may: a signed-in admin (role 2 or lower) in token mode; in dev mode an I-GUIDE account with the
 admin role, or the configured API key (stage 172); the developer in local mode. Never demo mode. The caller is decided in
@@ -79,6 +80,21 @@ def make_blueprint(caller: Caller) -> Blueprint:
         data = request.get_json(silent=True) or {}
         try:
             job = admin_run.follow_up(job_id, owner, str(data.get("text") or ""))
+        except admin_run.AdminRunError as exc:
+            return jsonify({"error": str(exc)}), 409 if isinstance(exc, admin_run.AdminRunConflict) else 400
+        if job is None:
+            return jsonify({"error": "no such job"}), 404
+        job.pop("diff", None)
+        return jsonify(job), 202
+
+    @bp.route("/agent/admin/changes/<job_id>/open", methods=["POST"])
+    def change_open(job_id):
+        """Open a graded dry run as a draft pull request, exactly as graded (stage 176)."""
+        owner, refused = caller()
+        if refused is not None:
+            return refused
+        try:
+            job = admin_run.open_graded(job_id, owner)
         except admin_run.AdminRunError as exc:
             return jsonify({"error": str(exc)}), 409 if isinstance(exc, admin_run.AdminRunConflict) else 400
         if job is None:

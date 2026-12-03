@@ -57,7 +57,8 @@ export function buildRows(events: AdminEvent[]): Row[] {
     else if (e.kind === 'carried') {
       const n = (e.files || []).length;
       rows.push({ type: 'note', key, text: n ? `Carried the change so far into the clone: ${n} file${n === 1 ? '' : 's'}` : 'There was no change to carry; starting from the base', t: e.t });
-    } else if (e.kind === 'stop') rows.push({ type: 'note', key, text: 'Stop requested: the engine stops at its next step', t: e.t });
+    } else if (e.kind === 'promote') rows.push({ type: 'note', key, text: 'Opening the graded change as it stands: no engine and no grade run again', t: e.t });
+    else if (e.kind === 'stop') rows.push({ type: 'note', key, text: 'Stop requested: the engine stops at its next step', t: e.t });
   }
   return rows;
 }

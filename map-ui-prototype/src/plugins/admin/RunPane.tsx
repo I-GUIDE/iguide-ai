@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { useShell } from '../../shell/ShellContext';
 import { createStore, useStore } from '../../shell/store';
-import { type AdminJob, CONTINUABLE, STOPPABLE, getEvents, getJob, sendMessage, stopRun } from './api';
+import { type AdminJob, CONTINUABLE, STOPPABLE, getEvents, getJob, openGraded, sendMessage, stopRun } from './api';
 import { STATE_TEXT, markdownHtml, previewHtml } from './preview';
 import { type AdminEvent, type DiffFile, type Row, type ToolRow, buildRows, callSummary, parseDiff, resultSummary } from './timeline';
 
@@ -180,6 +180,13 @@ export function RunPane() {
       setPoll((p) => p + 1);
     } catch (e: any) { setProblem(String(e?.message || e)); } finally { setSending(false); }
   };
+  const openIt = async () => {
+    if (!id || !job) return;
+    const ok = window.confirm(`Open this change as a draft pull request?\n\nThe server pushes the branch ${job.branch || ''} and opens a draft pull request against the base branch, with exactly the change the gate graded. Nothing runs again. A person still reviews and merges it.`);
+    if (!ok) return;
+    try { await openGraded(shellRef.current.agentConfig(), id); setDone(false); setPoll((p) => p + 1); }
+    catch (e: any) { setProblem(String(e?.message || e)); }
+  };
   const stopIt = async () => {
     if (!id) return;
     try { await stopRun(shellRef.current.agentConfig(), id); setPoll((p) => p + 1); }
@@ -267,6 +274,12 @@ export function RunPane() {
                     onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }} />
           <button type="submit" className="demoback" disabled={sending || !draft.trim()}>{sending ? 'Sending…' : 'Continue'}</button>
         </form>
+      )}
+      {done && state === 'graded' && job?.dry_run && (
+        <div className="admin-compose-note admin-open">
+          <span>Passed the gate. Opening it pushes this exact change as a draft pull request.</span>
+          <button type="button" className="demoback" onClick={() => void openIt()}>Open as a draft pull request</button>
+        </div>
       )}
       {done && state === 'opened' && <div className="admin-compose-note">The pull request is open for review; follow-ups go on GitHub.</div>}
     </div>

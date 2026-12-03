@@ -104,6 +104,8 @@ class Job:
     events: int = 0                  # how many timeline events the run has recorded (stage 174)
     messages: List[str] = field(default_factory=list)   # the admin's follow-ups, in order (stage 175)
     rounds: int = 1
+    tree: str = ""                   # the graded commit's tree: what opening a dry run must rebuild (stage 176)
+    promoted: bool = False           # a dry run opened as it stood, without running again (stage 176)
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
 
@@ -373,6 +375,8 @@ def pr_body(job: Job) -> str:
     labels = sorted((job.report.get("protected") or {}).keys())
     parts = [f"Proposed by admin mode (job `{job.id}`). Draft: a person reviews and merges.",
              f"\n**Task**\n\n{job.task}",
+             *([("\n**Follow-ups from the admin**\n\n" + "\n".join(f"{i}. {m}" for i, m in enumerate(job.messages, 2)))]
+               if job.messages else []),
              "\n**The host's gate**\n\n" + admin_gate.render(job.report)]
     if labels:
         parts.append("\n**Needs review from:** " + ", ".join(labels))
@@ -412,6 +416,7 @@ def github_opener(job: Job, work: Path) -> str:
 def _keep_change(job: Job, work: Path) -> None:
     """After a commit: the readable diff on the job, and the whole patch beside it."""
     job.diff = change_diff(work, job.base, job.head)
+    job.tree = _git(work, "rev-parse", f"{job.head}^{{tree}}").strip()
     proc = fork_safe.run(["git", "-C", str(work), "diff", "--binary", "--no-color", "--no-ext-diff",
                           job.base, job.head], capture_output=True, timeout=120)
     patch = proc.stdout if proc.returncode == 0 else b""
@@ -551,7 +556,7 @@ def stop(job_id: str, owner: str) -> Optional[str]:
         return None
     with _RUNNING_LOCK:
         handle, job = _RUNNING.get(job_id) or (None, None)
-    if handle is None or job.state not in ("queued", "cloning", "working"):
+    if handle is None or job is None or job.state not in ("queued", "cloning", "working"):
         return "not_running"
     if turn_control.request_cancel(handle.id, owner, reason="stopped by the admin") != "cancelled":
         return "not_running"
@@ -596,6 +601,74 @@ def follow_up(job_id: str, owner: str, message: str, *, engine: Optional[Engine]
                          name=f"admin-run-{job.id}-r{job.rounds}", daemon=True).start()
     else:
         run(job, **kwargs)
+    return asdict(job)
+
+
+def _open_graded(job: Job, opener: Opener) -> Job:
+    """Open a graded dry run as it stands (stage 176): the kept patch on a fresh clone of the same
+    base, committed, and opened only if its tree is the one the gate graded. Nothing runs again:
+    the grade was of this tree against this base. Never raises."""
+    work = _work_root() / f"{job.id}-open"
+    bound = _CURRENT.set(job)
+    try:
+        clone(job, work)
+        files = _carry(job, work)
+        if not files:
+            raise AdminRunError("the graded change was not kept, so it cannot be opened as it stands; "
+                                "run it again without a dry run")
+        if not commit(job, work):
+            raise AdminRunError("the kept change applied as nothing")
+        tree = _git(work, "rev-parse", "HEAD^{tree}").strip()
+        if tree != job.tree:
+            raise AdminRunError(f"the rebuilt change is not the one the gate graded (tree {tree[:12]}, "
+                                f"graded {job.tree[:12]}); run it again without a dry run")
+        record_event(job, "committed", head=job.head, branch=job.branch, tree=tree)
+        job.dry_run, job.promoted = False, True
+        job.pr_url = opener(job, work)
+        job.state = "opened"
+    except Exception as exc:  # noqa: BLE001 - it ends in a recorded state, whatever happened
+        logger.warning("admin run %s: opening failed", job.id, exc_info=True)
+        # Still the graded dry run it was: nothing was opened, and it can be tried again.
+        job.state, job.dry_run, job.promoted = "graded", True, False
+        job.error = f"opening failed: {type(exc).__name__}: {exc}"[:2000]
+    finally:
+        with _RUNNING_LOCK:
+            _RUNNING.pop(job.id, None)
+        _save(job)
+        record_event(job, "state", state=job.state, **({"error": job.error} if job.error else {}),
+                     **({"pr_url": job.pr_url} if job.pr_url else {}))
+        _save(job)
+        _CURRENT.reset(bound)
+        shutil.rmtree(work, ignore_errors=True)
+    return job
+
+
+def open_graded(job_id: str, owner: str, *, opener: Optional[Opener] = None,
+                background: bool = True) -> Optional[Dict[str, Any]]:
+    """Open a graded dry run as a draft pull request, exactly as graded (stage 176). None when
+    there is no such job of ``owner``'s."""
+    job = _load(job_id, owner)
+    if job is None:
+        return None
+    with _RUNNING_LOCK:
+        if job_id in _RUNNING:
+            raise AdminRunConflict("the run is still going")
+        if job.state != "graded" or not job.dry_run:
+            raise AdminRunConflict("only a dry run that passed the gate can be opened as it stands")
+        if not job.tree or not _patch_path(job.id).is_file():
+            raise AdminRunError("this run kept no copy of its change (it ran before stage 176); "
+                                "run it again without a dry run")
+        if opener is None and not (os.getenv(TOKEN_ENV) or "").strip():
+            raise AdminRunError(f"{TOKEN_ENV} is not set on the server, so nothing can be opened")
+        _RUNNING[job_id] = (None, job)        # held, so a follow-up cannot start under it
+    job.error = ""
+    _set_state(job, "opening")
+    record_event(job, "promote", text="Opening the graded change as it stands")
+    if background:
+        threading.Thread(target=_open_graded, args=(job, opener or github_opener),
+                         name=f"admin-open-{job.id}", daemon=True).start()
+    else:
+        _open_graded(job, opener or github_opener)
     return asdict(job)
 
 
@@ -646,6 +719,6 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
 
 
 __all__ = ["AdminRunConflict", "AdminRunError", "FINAL_STATES", "Job", "STATES", "clone", "commit", "default_engine", "engine_prompt", "emitter", "events",
-           "follow_up", "follow_up_prompt", "get", "record_event", "stop",
+           "follow_up", "follow_up_prompt", "get", "open_graded", "record_event", "stop",
            "github_opener",
            "list_jobs", "pr_body", "run", "start"]

@@ -78,5 +78,7 @@ eq('a follow-up is the admin\'s row, then the change carried',
     ['note', 'Stop requested: the engine stops at its next step'],
     ['note', 'Committed abc on admin/x (what was written before the stop, not graded)']]);
 
+eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]).map((r: any) => r.type), ['note']);
+
 if (failed) { console.error(`${failed} failed`); process.exit(1); }
 console.log('all passed');

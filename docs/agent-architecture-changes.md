@@ -176,6 +176,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 173.2 | [A run keeps the change it graded](#stage-173-2) | 2026-12-03 | The server's word_count dry run passed the gate (engine 16 calls and 75 s; grade 489 s), and its change could not be read: the clone is deleted, nothing is pushed, and the transcript cuts arguments. The job now keeps `git diff base..head` (100,000 characters at most) and the pull request body carries it (30,000 at most); the admin page renders the preview as Markdown |
 | 174 | [An admin run, live, beside the chat](#stage-174) | 2026-12-03 | An admin followed a run by its state word and read what the engine did only afterwards, as one transcript cutting each call at 240 characters. A run now records a timeline as it goes (each state, what the model said with its calls, each result, the grade) and the admin page shows it in the pane beside the chat: tool calls with what they asked and what came back, the change file by file, the pull request |
 | 175 | [Talk to a run: follow-ups and Stop](#stage-175) | 2026-12-03 | A run was one shot: a change that was nearly right could only be redone from the start, and a run going the wrong way ran to the end. An ended run now takes the admin's next message: the same job, its change so far applied to a fresh clone, the engine told what it did and what the gate said, then graded again. A running engine can be stopped at its next step, and what it wrote is kept for a follow-up |
+| 176 | [Open a graded dry run as it stands](#stage-176) | 2026-12-03 | A dry run that passed could be opened only by running the task again for real: a new engine run that could write something else, and a second grade (489 s on the server). The kept patch is now applied to a fresh clone of the same base and opened only if its tree is the tree the gate graded; nothing runs again, and a mismatch or a failed opening leaves the graded run as it was |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -17938,5 +17939,72 @@ prompt is written.
 - The composer appeared, and "Add **halve** as well" started round 2. It showed as the admin's
   row, the composer hid while the run went, and the round passed the gate.
 - The Changes view listed 3 files.
+- The page logged no errors.
+
+
+## Stage 176 — Open a graded dry run as it stands {#stage-176}
+
+**Why.** A dry run is how an admin reviews a change before anything reaches GitHub. Through stage
+175, though, a passing dry run could become a pull request only by starting the task again
+without the dry-run switch. That had two costs:
+- **A different change.** A model run twice does not write the same change twice, so the pull
+  request was not the change the admin had read.
+- **A second grade.** On the server the grade took 489 s, 474 s of it the base suite (stage
+  173.2).
+
+The point of reviewing first is that what you reviewed is what is opened.
+
+**Change.**
+- After each commit the job keeps the commit's tree id (`tree`), beside the patch stage 175
+  keeps.
+- `admin_run.open_graded(job_id, owner)` takes a job that is `graded` and a dry run, and:
+  1. clones the same base commit fresh;
+  2. applies the kept patch and commits it on the same branch name;
+  3. compares the new commit's tree with `tree`;
+  4. opens it with the usual opener only if they are equal.
+- **Why this is not re-graded.** The gate graded that tree against that base. The new commit's
+  id differs (its time), but a grade reads paths and contents, and both are the tree. A rebuild
+  that differs is refused: "not the one the gate graded; run it again without a dry run".
+- **Refusals.**
+  - It needs `AGENT_ADMIN_GITHUB_TOKEN` on the server, which is still unset there until the
+    user confirms the first opening run to the server session.
+  - It refuses a run that is not a passing dry run, a run that is going, and a job from before
+    this stage, which has no kept tree.
+  - While it opens, a follow-up is refused.
+- **A failure changes nothing.** A failed opening (GitHub refuses, the tree differs) returns the
+  job to `graded` with the reason in `error`, so the admin can try again. Nothing was opened.
+- **The opened job.** It becomes `opened`, with `promoted` true and `dry_run` false. The
+  pull request body says it is a draft for a person to review.
+- **The body lists follow-ups.** The pull request body now lists a run's follow-ups (stage 175)
+  after the task, numbered by round, so a reviewer sees everything that was asked.
+- **The timeline:** a `promote` event, the new commit with its tree, and the final state with
+  the pull request's address.
+- **Route:** `POST /agent/admin/changes/<id>/open`, 202, or 409 for a run that cannot be opened,
+  or 404.
+- **The page.** Under a passing dry run, beside the composer: "Open as a draft pull request".
+  It asks once, naming the branch, before anything is pushed.
+
+**Tests.**
+- `test_admin_engine.py`:
+  - A graded dry run opens with the graded tree, the graded file, and nothing left uncommitted
+    in the clone. The job is `opened`, `promoted` and no longer a dry run, its last event names
+    the pull request, and opening it again is refused.
+  - A patch edited after the grade (`x * 2` to `x * 3`) is not opened, and the job stays
+    `graded`.
+  - A refused opening leaves the job `graded` with GitHub's reason, and a second try opens it.
+  - Refusals: another admin's job, no token, no kept tree, a rejected run.
+  - The pull request body lists the follow-ups by round.
+  - The route: 202, 409, 404.
+- Fail-first, in a copy of the tree: without the tree comparison, and without the follow-ups in
+  the body, the two tests that hold them fail.
+- `npm run check:admin`: 20 checks.
+
+**Seen.** On the scripted local server, with a stand-in opener that returns an address and
+touches no network, driven in Chromium:
+- A passing dry run showed the button.
+- The confirmation named the branch.
+- The timeline added the opening note and a second commit on the same branch, and ended "Opened
+  as a draft pull request" with the address.
+- The composer gave way to "follow-ups go on GitHub".
 - The page logged no errors.
 

@@ -7,7 +7,7 @@ export interface AdminJob {
   branch?: string; base?: string; head?: string; created?: number; updated?: number;
   report?: { reasons?: string[]; protected?: Record<string, string[]>; scope?: string; package?: string | null };
   transcript?: string; dry_run?: boolean; pr_preview?: string; diff?: string;
-  messages?: string[]; rounds?: number;
+  messages?: string[]; rounds?: number; tree?: string; promoted?: boolean;
 }
 
 /** A run's states that will not change any more. */
@@ -46,3 +46,6 @@ export const sendMessage = (cfg: AgentConfig, id: string, text: string): Promise
 /** Stop the run's engine at its next step; what it wrote is kept. */
 export const stopRun = (cfg: AgentConfig, id: string): Promise<{ state: string }> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/stop`, { method: 'POST', body: '{}' });
+/** Open a graded dry run as a draft pull request, exactly as graded (stage 176). */
+export const openGraded = (cfg: AgentConfig, id: string): Promise<AdminJob> =>
+  call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/open`, { method: 'POST', body: '{}' });

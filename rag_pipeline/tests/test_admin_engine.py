@@ -462,3 +462,104 @@ def test_the_message_and_stop_routes(source, monkeypatch):  # noqa: F811
     assert client.post("/agent/admin/changes/ffffffffffff/messages", json={"text": "x"}).status_code == 404
     assert client.post(f"/agent/admin/changes/{job['id']}/stop").status_code == 409, "it has ended"
     assert client.post("/agent/admin/changes/ffffffffffff/stop").status_code == 404
+
+
+# --- opening a graded dry run as it stands (stage 176) -----------------------------------------
+
+def _graded(owner="admin-1"):
+    def engine(work, prompt):
+        return ae.agent_engine(work, prompt, llm=_script(), runner=admin_gate.local_runner)
+
+    job = ar.start("Add a doubler plugin", owner, engine=engine, dry_run=True, background=False)
+    assert job["state"] == "graded", job.get("error")
+    return job
+
+
+def test_a_graded_dry_run_opens_exactly_what_was_graded(source):  # noqa: F811
+    job = _graded()
+    seen = []
+
+    def opener(j, work):
+        seen.append((j.branch, git(work, "rev-parse", "HEAD^{tree}"), git(work, "status", "--porcelain"),
+                     (work / f"{PKG}/doubler/__init__.py").read_text(), j.dry_run, pr_body_text(j)))
+        return "https://github.com/I-GUIDE/iguide-ai/pull/999"
+
+    def pr_body_text(j):
+        return ar.pr_body(j)
+
+    opened = ar.open_graded(job["id"], "admin-1", opener=opener, background=False)
+    assert opened["state"] == "opened" and opened["pr_url"].endswith("/pull/999"), opened.get("error")
+    assert opened["promoted"] is True and opened["dry_run"] is False
+    ((branch, tree, status, text, dry, body),) = seen
+    assert branch == job["branch"] and tree == job["tree"] and status == "", "the graded tree, committed"
+    assert text == PLUGIN[f"{PKG}/doubler/__init__.py"] and dry is False
+    assert "Draft: a person reviews and merges." in body
+    kinds = [e["kind"] for e in ar.events(job["id"], "admin-1")]
+    assert kinds[-4:] == ["state", "promote", "committed", "state"]
+    assert ar.events(job["id"], "admin-1")[-1]["pr_url"].endswith("/pull/999")
+    with pytest.raises(ar.AdminRunConflict, match="only a dry run that passed"):
+        ar.open_graded(job["id"], "admin-1", opener=opener, background=False)
+
+
+def test_a_change_that_does_not_rebuild_to_the_graded_tree_is_not_opened(source):  # noqa: F811
+    job = _graded()
+    patch = ar._patch_path(job["id"])
+    patch.write_text(patch.read_text().replace("+    return x * 2", "+    return x * 3"))
+    opened = ar.open_graded(job["id"], "admin-1", opener=lambda j, w: pytest.fail("opened"), background=False)
+    assert opened["state"] == "graded" and opened["dry_run"] is True and not opened["pr_url"]
+    assert "not the one the gate graded" in opened["error"]
+
+
+def test_a_failed_opening_leaves_the_graded_run_to_try_again(source):  # noqa: F811
+    job = _graded()
+
+    def refused(j, w):
+        raise ar.AdminRunError("GitHub refused the pull request: HTTP 422")
+
+    after = ar.open_graded(job["id"], "admin-1", opener=refused, background=False)
+    assert after["state"] == "graded" and after["dry_run"] is True and "HTTP 422" in after["error"]
+    again = ar.open_graded(job["id"], "admin-1", opener=lambda j, w: "https://example.org/pull/1", background=False)
+    assert again["state"] == "opened"
+
+
+def test_what_opening_refuses(source, monkeypatch):  # noqa: F811
+    job = _graded()
+    assert ar.open_graded(job["id"], "admin-2") is None
+    monkeypatch.delenv(ar.TOKEN_ENV, raising=False)
+    with pytest.raises(ar.AdminRunError, match="is not set on the server"):
+        ar.open_graded(job["id"], "admin-1", background=False)
+    record = ar._load(job["id"], "admin-1")
+    record.tree = ""
+    ar._save(record)
+    with pytest.raises(ar.AdminRunError, match="kept no copy"):
+        ar.open_graded(job["id"], "admin-1", opener=lambda j, w: "x", background=False)
+    record.tree, record.state = job["tree"], "rejected"
+    ar._save(record)
+    with pytest.raises(ar.AdminRunConflict):
+        ar.open_graded(job["id"], "admin-1", opener=lambda j, w: "x", background=False)
+
+
+def test_the_pull_request_lists_the_follow_ups(source):  # noqa: F811
+    job = ar._load(_graded()["id"], "admin-1")
+    job.messages = ["Add halve", "Rename it"]
+    body = ar.pr_body(job)
+    assert "**Follow-ups from the admin**\n\n2. Add halve\n3. Rename it" in body
+
+
+def test_the_open_route(source, monkeypatch):  # noqa: F811
+    import api.server as server
+
+    monkeypatch.setenv("AGENT_MODE", "local")
+    client = server.app.test_client()
+    seen = []
+    monkeypatch.setattr(ar, "open_graded", lambda job_id, owner: seen.append((job_id, owner))
+                        or {"id": job_id, "state": "opening", "diff": "big"})
+    resp = client.post("/agent/admin/changes/abcabcabcabc/open")
+    assert resp.status_code == 202 and "diff" not in resp.get_json() and seen == [("abcabcabcabc", "local-admin")]
+
+    def conflict(*a, **k):
+        raise ar.AdminRunConflict("only a dry run that passed")
+    monkeypatch.setattr(ar, "open_graded", conflict)
+    assert client.post("/agent/admin/changes/abcabcabcabc/open").status_code == 409
+    monkeypatch.setattr(ar, "open_graded", lambda *a, **k: None)
+    assert client.post("/agent/admin/changes/abcabcabcabc/open").status_code == 404
