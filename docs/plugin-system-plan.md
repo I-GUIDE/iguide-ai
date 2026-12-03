@@ -1599,7 +1599,7 @@ clone of this repository at a named commit, writes only inside the one plugin pa
 and the architecture doc, and runs the package's tests in the grading container. It has no
 shell and no network of its own. Built in stage 173 (`agent_runtime/admin_engine.py`).
 
-**The output is a draft pull request** against `prototype`, opened with a token that can push a
+**The output is a draft pull request** against `dev` (`prototype` until the branch was renamed on 2026-12-03), opened with a token that can push a
 branch and open a pull request and cannot merge. The deployment path does not change: a human
 merges, and a human fast-forwards `snapshot`.
 

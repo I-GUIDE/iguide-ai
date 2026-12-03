@@ -18132,3 +18132,22 @@ its own.
 refused, naming the heading, and the doc is unchanged. Fail-first: on `aea6b1c` that test fails.
 `test_admin_engine.py`: 32 passed.
 
+
+### 177.2 — The pull request base is `dev`
+
+On 2026-12-03, at the user's request, the repository's branches were renamed: `prototype` became
+`dev` (now the default branch) and `snapshot` became `app-snapshot`. Checked with
+`git ls-remote`: `dev`, `app-snapshot` and `dsh` exist, `prototype` and `snapshot` do not, and
+`HEAD` points at `dev`.
+
+GitHub's API redirects an old branch name, but `git fetch` and `git push` do not. So an admin run
+on the default base would have failed at the clone, and a pull request against `prototype` could
+not have been opened.
+
+`admin_run.DEFAULT_BASE_BRANCH` is now `"dev"`. The test repository `test_admin_run` builds
+starts on `dev`, and the opened pull request's base is asserted to be `dev`. A run whose base is
+given (`AGENT_ADMIN_BASE_BRANCH`, or a run's `base` such as `dsh`) is unaffected.
+
+AGENTS.md's admin paragraph and the plan doc name `dev`. AGENTS.md's deployment section, which
+names `snapshot`, is corrected on `dev` by I-GUIDE/iguide-ai#195 and is left alone here, so the two
+branches do not conflict when merged.
