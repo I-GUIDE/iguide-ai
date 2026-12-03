@@ -180,6 +180,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 177 | [The engine meets the rules across plugins before the grade](#stage-177) | 2026-12-03 | On the server a real run wrote a word_count plugin at order 300, which binds after ask_user; a base test fails on that, and the engine first saw it at the grade, 650 s into the run. The engine's own test call now also runs the base's tests that load every plugin together once the package's own tests pass (25 files, 36 s, found by what they say), and the prompt's example no longer teaches order 300 |
 | 178 | [Files wait in the composer; the trace is folded](#stage-178) | 2026-12-03 | A picked file was uploaded at once and announced by a chat message, with no way to take it back, and an image showed only as its name. Files now wait in the composer as chips (images as thumbnails), can be removed, and are uploaded when the message is sent; the sent message shows them, images as images. The trace is folded by default and its header says the current step. Same endpoint and fields |
 | 179 | [The engine's search takes a file](#stage-179) | 2026-12-03 | On the server the look_at_image run passed a file as search_repo's directory five times; each search came back empty because the file became a prefix ("builtin.py/"), the engine read the empty results as a broken tool, and the run spent its 30 calls before writing its tests or its entry (job 10714e1521f4, rejected). A file given as the directory is now the file searched, and a path that is neither file nor directory is an error naming it |
+| 180 | [Each change to a file says what the file is now](#stage-180) | 2026-12-03 | Round 2 of the look_at_image run made four successful edits of one file, each answered with the same bytes ({ok, path, package}); the progress rule read the last two as repeats and ended the run mid-refactor with the module importing neither function it called (job 10714e1521f4, 7 calls, rejected). An edit now answers with the line it landed on, the file's line count and a short digest of its content; a rewrite and an architecture entry carry the same, so a result differs whenever the file does |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -18310,3 +18311,43 @@ The 128 admin tests pass.
 **Not changed: the step limit.** Thirty calls was enough for word_count (14), and this run's
 shortfall was mostly empty searches. The run is continued by a follow-up message (stage 175) rather
 than fixed by hand.
+
+## Stage 180 — Each change to a file says what the file is now {#stage-180}
+
+**Seen on the server.** The prototype server deployed `63f0950` (image `eb68dbf770bc`) and continued
+job `10714e1521f4` with the follow-up message (stage 175). The job had survived the container's
+recreation. Round 2 was rejected in 67 s after 7 model calls, for the same reason as round 1: no
+architecture entry. This time the engine had not run out of calls. It was stopped by the progress
+rule (stage 42): "the last 2 steps added nothing new to this turn's record".
+
+Stage 179's fix held: both of the round's searches with a file as `directory` found their two
+definitions. The stop was a false positive with the same shape as stage 173.1:
+- Steps 5 to 7 were four successful `edit_package_file` calls on the module: the stage number out
+  of the docstring, order 230 to 100, the imports changed to `from agent_runtime.executor_factory
+  import build_llm, lumen_offered` (so the tests can patch the module's names), and the tool body
+  changed to the bare names.
+- Each returned exactly `{"ok": true, "path": …, "package": "look_at_image"}`. The rule saw the
+  same bytes twice and ended the run in the middle of the refactor.
+- The module was left calling `executor_factory.build_llm` and `executor_factory.lumen_offered`
+  with `executor_factory` no longer imported. Its `when` would raise `NameError` the moment the
+  registry evaluated it.
+
+The same false positive was waiting in two other places. A rewrite answered with `replaced` and
+`lines`, so two versions of a file with as many lines looked alike. An architecture entry answered
+with its length alone.
+
+**Change.** Each tool that changes a file now answers with what the file is afterwards: its line
+count and the first 12 hex digits of its content's sha256.
+- `edit_package_file` adds the line the edit landed on.
+- `add_architecture_entry` adds the entry's heading.
+- A result therefore differs from every earlier one exactly when the file does. The rule still
+  stops a real repeat: an edit refused twice in the same way answers with the same bytes, as before.
+
+This fixes the tool's answer, not the rule. The rule reads the turn's record (stage 42) and is
+right to treat identical answers as no progress; the answers were wrong to be identical when the
+file had changed.
+
+**Tests.** `test_each_change_to_a_file_answers_with_what_the_file_is_now` makes two rewrites with
+the same line count, two edits of one file and two entries of one length, and each pair must
+differ. It also checks the edit lines (1 and 2) and the line count. Fail-first: on `63f0950` the
+two edits answer with identical dicts. The engine tests pass (34), and the admin tests (129).

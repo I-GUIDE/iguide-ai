@@ -185,6 +185,23 @@ def test_an_empty_search_names_its_query(repo):
     assert b["pattern"] == "nor here" and b["directory"] == "docs" and b["glob"] == "*.md"
 
 
+def test_each_change_to_a_file_answers_with_what_the_file_is_now(repo):
+    """Stage 180: on the prototype server four successful edits of one file returned the same
+    bytes ({ok, path, package}), and the progress rule read the last two as repeats and ended the
+    run mid-refactor, before its tests and its entry (job 10714e1521f4, round 2). The same holds for
+    a rewrite with as many lines, and for two entries of one length."""
+    path = f"{PKG}/doubler/__init__.py"
+    first = repo.write_package_file(path, "a = 1\nb = 1\n")
+    second = repo.write_package_file(path, "a = 2\nb = 1\n")
+    assert first["ok"] and second["ok"] and first != second
+    e1, e2 = repo.edit_package_file(path, "a = 2", "a = 3"), repo.edit_package_file(path, "b = 1", "b = 3")
+    assert e1["ok"] and e2["ok"] and e1 != e2
+    assert e1["line"] == 1 and e2["line"] == 2 and e2["lines"] == 2
+    n1 = repo.add_architecture_entry("## One\n\n" + "x" * 50)
+    n2 = repo.add_architecture_entry("## Two\n\n" + "y" * 50)
+    assert n1["ok"] and n2["ok"] and n1 != n2
+
+
 def test_a_file_given_as_the_directory_is_searched_and_a_missing_one_is_named(repo):
     """Stage 179: on the prototype server the engine passed a FILE as ``directory``
     ("agent_runtime/plugins/builtin.py", pattern "order=") five times in one run. Each came back

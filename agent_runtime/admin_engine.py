@@ -109,6 +109,13 @@ changed and what the tests showed.
 """
 
 
+
+def _file_now(text: str) -> Dict[str, Any]:
+    """A file's line count and a short digest of its content: a change's result then differs from
+    every earlier one exactly when the file does (stage 180)."""
+    return {"lines": text.count("\n") + (0 if text.endswith("\n") or not text else 1),
+            "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]}
+
 class RepoTools:
     """The engine's tools over one clone, and the one package its writes are held to."""
 
@@ -275,8 +282,7 @@ class RepoTools:
         self.package = package
         if rel not in self.written:
             self.written.append(rel)
-        return {"ok": True, "path": rel, "package": package, "replaced": existed,
-                "lines": data.count("\n") + (0 if data.endswith("\n") or not data else 1)}
+        return {"ok": True, "path": rel, "package": package, "replaced": existed, **_file_now(data)}
 
     def edit_package_file(self, path: str, old: str, new: str) -> Dict[str, Any]:
         """Replace one exact snippet of a package file with another."""
@@ -290,11 +296,15 @@ class RepoTools:
         if found != 1:
             return {"ok": False, "error": (f"the snippet appears {found} times in {rel}; give one that "
                                            "appears exactly once, with enough surrounding lines")}
-        target.write_text(text.replace(old, str(new or ""), 1), encoding="utf-8")
+        line = text[:text.index(old)].count("\n") + 1
+        after = text.replace(old, str(new or ""), 1)
+        target.write_text(after, encoding="utf-8")
         self.package = package
         if rel not in self.written:
             self.written.append(rel)
-        return {"ok": True, "path": rel, "package": package}
+        # Where the edit landed and what the file is now. Four edits of one file once answered with
+        # identical bytes, and the progress rule ended the run as if it were repeating (stage 180).
+        return {"ok": True, "path": rel, "package": package, "line": line, **_file_now(after)}
 
     def add_architecture_entry(self, text: str) -> Dict[str, Any]:
         """Append a section to the architecture doc: what changed, why, and any measurement."""
@@ -313,7 +323,8 @@ class RepoTools:
             fh.write("\n\n" + body + "\n")
         if admin_gate.ARCH_DOC not in self.written:
             self.written.append(admin_gate.ARCH_DOC)
-        return {"ok": True, "path": admin_gate.ARCH_DOC, "appended_chars": len(body)}
+        return {"ok": True, "path": admin_gate.ARCH_DOC, "appended_chars": len(body),
+                "heading": body.splitlines()[0][:120], **_file_now(doc.read_text(encoding="utf-8"))}
 
     def registry_tests(self) -> List[str]:
         """The base's test files that build the whole plugin registry (``REGISTRY_MARK``)."""
