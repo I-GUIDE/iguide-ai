@@ -168,6 +168,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 169 | [Admin mode's page](#stage-169) | 2026-12-02 | A left-panel section where an admin starts a run and follows it to the gate's verdict and the draft pull request. A page plugin may declare `allowed`, a probe that fails closed: the admin plugin loads only when `GET /agent/admin/changes` says yes in time. Local mode shows it and ran a job to its recorded failure; dev mode and a dead agent fetch none of it |
 | 170 | [The grade runs in a container with no network, and includes the harness](#stage-170) | 2026-12-02 | `container_runner`: each grading step in a fresh container of the agent's image, `--network none`, read-only, no capabilities, the tree its only mount. A deployment without `AGENT_ADMIN_TEST_IMAGE` refuses runs; local mode may grade in-process. The base commit's `validators_bench --fixtures --check` joins the grade |
 | 170.1 | [CORS answers with credentials, and never for "*"](#stage-170-1) | 2026-12-03 | A page on dev.i-guide.io calling the prototype agent with `credentials: 'include'` was refused by the browser: the preflight allowed the origin but sent no `Access-Control-Allow-Credentials`. The agent and the gateway front now send it for the listed origins, and a "*" in the list is dropped |
+| 170.2 | [The platform's own sites may send their JWT and API key](#stage-170-2) | 2026-12-03 | Any `https://*.i-guide.io` page is an allowed CORS origin with credentials, by an anchored pattern, whatever the deployment lists, so the platform's pages can send their JWT (cookie or Authorization) and X-API-KEY |
 | 171 | [The agentic CLIs are detached from the agent](#stage-171) | 2026-12-03 | opencode and Claude Code as the code peer, and opencode as admin mode's engine, move to `experiments/cli_peers/` (maintainer: experiments, not to be relied on). No request field, environment variable, server list or page control selects one; the decider describes one code peer |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
@@ -17552,3 +17553,32 @@ called `CORS(app, origins=_cors_origins())`, and flask_cors sends that header on
   gives the listed origin both headers and an unlisted origin neither.
 - A `*` is dropped from both settings.
 - The first test fails with the flag removed (checked).
+
+## Stage 170.2 — The platform's own sites may send their JWT and API key {#stage-170-2}
+
+**Why.** The maintainer, 2026-12-03: "Allow i-guide.io domains to send jwt tokens and API key".
+Stage 170.1 made the agent answer with credentials, but only for the origins a deployment lists
+(`AGENT_CORS_ORIGINS` / `ALLOWED_DOMAIN_LIST`). The prototype server listed `https://dev.i-guide.io`
+and four localhost forms, so the platform's other sites were refused, and every deployment had to
+name each platform host itself.
+
+**Change.**
+- `gateway/request_contract.PLATFORM_ORIGIN` is
+  `^https://([a-z0-9-]+\.)*i-guide\.io$`, case-insensitive. It matches i-guide.io and any
+  subdomain, over HTTPS only.
+- `cors_allowed_origins()` is the listed origins plus that pattern. `api/server.py` and the gateway
+  front install CORS with it, with credentials.
+- A matching page gets `Access-Control-Allow-Origin` with its own name and
+  `Access-Control-Allow-Credentials: true`. Its requested headers come back allowed, so the platform's
+  JWT (a cookie, or `Authorization`) and `X-API-KEY` reach the agent.
+- The pattern is compiled, not a `*` string, so stage 170.1's rule that drops `*` from the
+  configured list still holds.
+- It is anchored at both ends. A lookalike host (`i-guide.io.evil.example`, `evil-i-guide.io`,
+  `xi-guide.io`) or plain `http` does not match.
+- CORS only lets the browser show the answer. Whether a caller is let in is still decided by the
+  API key gate and the token check, unchanged.
+
+**Tests** (`rag_pipeline/tests/test_api_auth.py`): with no origin configured, a preflight from six
+`*.i-guide.io` origins (mixed case included) gets the origin echoed, credentials, and `authorization`,
+`x-api-key` and `content-type` allowed. Plain http, three lookalike hosts and an unrelated site get no
+CORS headers. The test fails with the pattern removed (checked).

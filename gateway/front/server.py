@@ -102,7 +102,7 @@ def _install_cors() -> None:
     routes keep the agent's headers as they come back, so nothing is sent twice."""
     from flask_cors import CORS
 
-    origins = request_contract._cors_origins()
+    origins = request_contract.cors_allowed_origins()
     resources = {r"/agent/chat/stream": {"origins": origins}}
     # The storage routes too, for when the front answers them. A forwarded response already
     # carries the agent's headers, and flask_cors leaves a response that has them alone.

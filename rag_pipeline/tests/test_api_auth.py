@@ -149,3 +149,33 @@ def test_a_listed_origin_may_send_credentials_and_an_unlisted_one_gets_nothing(m
     finally:
         monkeypatch.delenv("ALLOWED_DOMAIN_LIST", raising=False)
         importlib.reload(srv)
+
+
+def test_the_platforms_sites_may_send_their_jwt_and_api_key(monkeypatch):
+    """Any https://*.i-guide.io page may call with credentials, Authorization and X-API-KEY,
+    whatever the deployment lists; a lookalike host or plain http may not."""
+    import importlib
+
+    import api.server as srv
+
+    monkeypatch.delenv("AGENT_CORS_ORIGINS", raising=False)
+    monkeypatch.delenv("ALLOWED_DOMAIN_LIST", raising=False)
+    try:
+        importlib.reload(srv)
+        client = srv.app.test_client()
+        pre = {"Access-Control-Request-Method": "POST",
+               "Access-Control-Request-Headers": "content-type, authorization, x-api-key"}
+        for origin in ("https://dev.i-guide.io", "https://platform.i-guide.io", "https://i-guide.io",
+                       "https://agent.i-guide.io", "https://a.b.i-guide.io", "https://DEV.I-GUIDE.IO"):
+            r = client.options("/agent/chat/stream", headers={"Origin": origin, **pre})
+            assert r.headers.get("Access-Control-Allow-Origin") == origin, origin
+            assert r.headers.get("Access-Control-Allow-Credentials") == "true", origin
+            allowed = {h.strip().lower() for h in r.headers.get("Access-Control-Allow-Headers", "").split(",")}
+            assert {"authorization", "x-api-key", "content-type"} <= allowed, (origin, allowed)
+        for origin in ("http://dev.i-guide.io", "https://i-guide.io.evil.example", "https://evil-i-guide.io",
+                       "https://i-guide.io:8443.evil.example", "https://xi-guide.io", "https://example.com"):
+            r = client.options("/agent/chat/stream", headers={"Origin": origin, **pre})
+            assert r.headers.get("Access-Control-Allow-Origin") is None, origin
+            assert r.headers.get("Access-Control-Allow-Credentials") is None, origin
+    finally:
+        importlib.reload(srv)

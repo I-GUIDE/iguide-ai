@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import os
 from typing import Any, Optional
 
@@ -31,6 +32,19 @@ def _no_wildcard(origins: list) -> list:
     if len(kept) != len(origins):
         logger.warning("CORS origins may not contain '*' (the API sends credentials); ignoring it.")
     return kept
+
+
+#: The I-GUIDE platform's own sites: i-guide.io and any subdomain of it (dev., platform., agent.),
+#: over HTTPS only. Their pages call the agent with their session cookie or Authorization header
+#: (the platform's JWT) and the X-API-KEY header, so they are always allowed, with credentials,
+#: whatever the deployment lists. Anchored at both ends, so a lookalike host
+#: (i-guide.io.example.com, evil-i-guide.io) or plain http does not match.
+PLATFORM_ORIGIN = re.compile(r"^https://([a-z0-9-]+\.)*i-guide\.io$", re.IGNORECASE)
+
+
+def cors_allowed_origins() -> list:
+    """What CORS is installed with: the deployment's listed origins, then the platform's sites."""
+    return [*_cors_origins(), PLATFORM_ORIGIN]
 
 
 def _cors_origins() -> list:
@@ -316,6 +330,6 @@ def _sse_event(name, data):
 
 __all__ = ["DEMO_MODEL_DEFAULT", "DEMO_PROVIDER_DEFAULT", "PERSISTENT_MEMORY_ENV",
            "_assert_chat_memory_owner", "_client_may_choose_the_model", "_coalesce",
-           "_cors_origins", "_daily_limit_refusal", "_demo_mode", "_demo_model",
+           "_cors_origins", "cors_allowed_origins", "PLATFORM_ORIGIN", "_daily_limit_refusal", "_demo_mode", "_demo_model",
            "_normalize_agent_chat_request", "_parse_enabled_search_methods", "_parse_mcp_modules",
            "_persistent_memory_allowed", "_sse_event"]

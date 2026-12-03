@@ -28,7 +28,7 @@ from api import internal_routes as _internal_routes  # gateway G3a; inert unless
 # read as they did. A new sign-in or request rule goes there, not here.
 from gateway.request_contract import (DEMO_MODEL_DEFAULT, DEMO_PROVIDER_DEFAULT,  # noqa: F401
                                       PERSISTENT_MEMORY_ENV, _assert_chat_memory_owner,
-                                      _client_may_choose_the_model, _coalesce, _cors_origins,
+                                      _client_may_choose_the_model, _coalesce, _cors_origins, cors_allowed_origins,
                                       _daily_limit_refusal, _demo_mode, _demo_model,
                                       _normalize_agent_chat_request,
                                       _parse_enabled_search_methods, _parse_mcp_modules,
@@ -57,8 +57,10 @@ logger = logging.getLogger(__name__)
 # supports_credentials: the platform's pages call the agent with `credentials: 'include'` (their
 # session cookie), and a browser refuses the answer unless it carries
 # Access-Control-Allow-Credentials: true (dev.i-guide.io against the prototype server, 2026-12-03).
-# Safe only with an explicit list, which _cors_origins guarantees: it drops a "*".
-CORS(app, origins=_cors_origins(), supports_credentials=True)
+# Safe only with an explicit list, which _cors_origins guarantees: it drops a "*". The platform's
+# own sites (https://*.i-guide.io) are always on it, by an anchored pattern (cors_allowed_origins),
+# so their pages may send their JWT (cookie or Authorization) and X-API-KEY.
+CORS(app, origins=cors_allowed_origins(), supports_credentials=True)
 
 swagger = Swagger(app)
 
