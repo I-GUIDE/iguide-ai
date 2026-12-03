@@ -330,6 +330,6 @@ def _sse_event(name, data):
 
 __all__ = ["DEMO_MODEL_DEFAULT", "DEMO_PROVIDER_DEFAULT", "PERSISTENT_MEMORY_ENV",
            "_assert_chat_memory_owner", "_client_may_choose_the_model", "_coalesce",
-           "_cors_origins", "cors_allowed_origins", "PLATFORM_ORIGIN", "_daily_limit_refusal", "_demo_mode", "_demo_model",
+           "_cors_origins", "cors_allowed_origins", "_daily_limit_refusal", "_demo_mode", "_demo_model",
            "_normalize_agent_chat_request", "_parse_enabled_search_methods", "_parse_mcp_modules",
            "_persistent_memory_allowed", "_sse_event"]
