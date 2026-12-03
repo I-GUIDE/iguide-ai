@@ -234,7 +234,7 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .reason { border: 1px solid var(--line); border-radius: 14px; background: var(--soft); overflow: hidden; margin-bottom: 12px; }
 .reason summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 11px 14px; font-weight: 600; color: #3b4046; font-size: 13px; }
 .reason summary::-webkit-details-marker { display: none; }
-.reason .tally { font-weight: 500; color: #8a9099; font-size: 12px; }
+.reason .tally { font-weight: 500; color: #8a9099; font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reason .chev { margin-left: auto; color: #9aa0a6; transition: transform .15s ease; }
 .reason[open] .chev { transform: rotate(180deg); }
 .reason .body { padding: 4px 16px 12px; border-top: 1px solid var(--line); }
@@ -397,7 +397,7 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 
 /* composer */
 .composer { padding: 8px 18px 12px; }
-.box { display: flex; align-items: flex-end; gap: 8px; background: #fff; border: 1px solid var(--line); border-radius: 26px; box-shadow: var(--shadow); padding: 8px; }
+.box { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; background: #fff; border: 1px solid var(--line); border-radius: 26px; box-shadow: var(--shadow); padding: 8px; }
 /* Without min-width:0 the textarea's automatic minimum is its cols-derived width (~180px),
    which put the composer's real floor above the pane's. */
 /* Height is set by ChatPanel's grow effect (COMPOSER_MAX_ROWS lines, measured from this
@@ -1011,3 +1011,23 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .admin-compose-note { padding: 8px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .admin-pr .admin-preview { font-size: 13px; overflow-wrap: anywhere; }
 .admin-pr .admin-preview pre { overflow-x: auto; font-size: 11.5px; }
+
+/* Files waiting in the composer (user, 2026-12-03): a row inside the box, above the text. An
+   image is a thumbnail, anything else a chip with its name and size; each has a remove button. */
+.attach-row { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 4px 2px; }
+.attach-chip { position: relative; display: flex; align-items: center; gap: 8px; max-width: 240px; height: 52px; padding: 6px 28px 6px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); }
+.attach-chip.img { width: 52px; padding: 0; overflow: hidden; }
+.attach-chip.img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attach-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.attach-name { font-size: 13px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.attach-size { font-size: 11px; color: var(--muted); }
+.attach-x { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border: 0; border-radius: 50%; background: rgba(31,35,40,.72); color: #fff; font-size: 14px; line-height: 20px; padding: 0; cursor: pointer; }
+.attach-x:hover, .attach-x:focus-visible { background: #1f2328; }
+.attach-chip:not(.img) .attach-x { top: 50%; transform: translateY(-50%); background: transparent; color: var(--muted); }
+.attach-chip:not(.img) .attach-x:hover { color: var(--ink); background: var(--soft2); }
+
+/* The files a sent message carried, above its bubble: images as images. */
+.sent-files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 78%; margin-bottom: 6px; }
+.sent-img { max-width: 220px; max-height: 180px; border-radius: 12px; border: 1px solid var(--line); object-fit: cover; display: block; background: var(--soft); }
+.sent-file { display: flex; align-items: center; gap: 8px; max-width: 240px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+

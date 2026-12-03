@@ -10,9 +10,25 @@ import { host } from '../shell/host';
 import { SlotList, useShell } from '../shell/ShellContext';
 import type { ComposerApi } from '../shell/plugin';
 
+/** A file the user attached to a message. `preview` is a blob URL for an image, made in this tab
+ *  (gone after a reload, when the thumbnail is fetched from `download_url` instead). */
+export interface Attachment {
+  name: string;
+  size?: number;
+  image?: boolean;
+  file_id?: string;
+  download_url?: string;
+  preview?: string;
+}
+
+/** A file waiting in the composer: held in the page, uploaded only when the message is sent. */
+export interface Attaching { file: File; preview?: string }
+
 export interface ChatMessage {
   role: 'user' | 'agent';
   text?: string;
+  /** What the user attached to this message (user messages only). */
+  attachments?: Attachment[];
   html?: string;
   /** The answer's markdown, kept beside its `html` so a reopened conversation is rendered by
    *  today's renderer rather than the one it was saved under (see rerenderMessages). */
@@ -47,9 +63,13 @@ interface Props {
   cfg: AgentCfg;
   showSettings: boolean;
   resolveUrl: (u: string) => string;
-  onSend: (text: string) => void;
+  /** Sends a message with the files waiting in the composer. A promise of `false` means it was
+   *  not sent (the upload failed), and the files go back into the composer. */
+  onSend: (text: string, files?: Attaching[]) => void | Promise<boolean | void>;
   onStop: () => void;
   onUpload: (files: File[]) => void;
+  /** Fetches one of the agent's files as a blob URL (a saved image's thumbnail). */
+  loadFile?: (url: string) => Promise<string>;
   onSetMode: (m: Mode) => void;
   onSetCfg: (c: AgentCfg) => void;
   /** A question handed in from outside the composer (the Demos sidebar): put in the composer,
@@ -157,6 +177,74 @@ export function visibleSteps(trace: TraceLine[]): number {
 // runs to hundreds of characters, and a transcript where every row is a paragraph is unreadable
 // — but the interesting half of a stack trace is the part that got cut. Clamped, clickable.
 const TRACE_CLAMP = 140;
+
+/** What the agent is doing now, for a folded trace: its latest step, in words. */
+export function currentStatus(trace: TraceLine[]): string {
+  const last = [...trace].reverse().find((t) => (t.text || '').trim());
+  const text = (last?.text || '').replace(/\s+/g, ' ').trim();
+  if (!text) return 'thinking…';
+  return text.length > STATUS_CLAMP ? `${text.slice(0, STATUS_CLAMP)}…` : text;
+}
+const STATUS_CLAMP = 90;
+const stepCount = (n: number) => `${n} step${n === 1 ? '' : 's'}`;
+
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
+export function isImageFile(f: { name: string; type?: string }): boolean {
+  return (f.type || '').startsWith('image/') || IMAGE_EXT.test(f.name);
+}
+
+function sizeText(n?: number): string {
+  if (n == null) return '';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** One file waiting in the composer: an image as a thumbnail, anything else as a chip. */
+function AttachChip({ name, size, preview, onRemove }: { name: string; size?: number; preview?: string;
+                                                        onRemove: () => void }) {
+  return (
+    <div className={`attach-chip${preview ? ' img' : ''}`} title={name}>
+      {preview ? <img src={preview} alt={name} /> : (
+        <>
+          <FileIcon name={name} />
+          <span className="attach-text"><span className="attach-name">{name}</span>
+            {size != null && <span className="attach-size">{sizeText(size)}</span>}</span>
+        </>
+      )}
+      <button type="button" className="attach-x" onClick={onRemove} aria-label={`Remove ${name}`} title="Remove">×</button>
+    </div>
+  );
+}
+
+/** A sent image: the tab's own copy while it lasts, else fetched from the agent. */
+function SentImage({ a, loadFile }: { a: Attachment; loadFile?: (url: string) => Promise<string> }) {
+  const [src, setSrc] = useState(a.preview || '');
+  const [failed, setFailed] = useState(false);
+  const fetchIt = () => {
+    if (!a.download_url || !loadFile) { setFailed(true); return; }
+    loadFile(a.download_url).then(setSrc, () => setFailed(true));
+  };
+  useEffect(() => { if (!a.preview) fetchIt(); }, [a.preview, a.download_url]);  // eslint-disable-line react-hooks/exhaustive-deps
+  if (failed || !src) {
+    return <div className="sent-file"><FileIcon name={a.name} /><span className="attach-name">{a.name}</span></div>;
+  }
+  return <img className="sent-img" src={src} alt={a.name} title={a.name}
+              onError={() => { if (src === a.preview && a.download_url) fetchIt(); else setFailed(true); }} />;
+}
+
+/** The files a user message carried, above its bubble. */
+function SentFiles({ files, loadFile }: { files: Attachment[]; loadFile?: (url: string) => Promise<string> }) {
+  return (
+    <div className="sent-files">
+      {files.map((a, i) => a.image
+        ? <SentImage key={i} a={a} loadFile={loadFile} />
+        : <div className="sent-file" key={i} title={a.name}><FileIcon name={a.name} />
+            <span className="attach-text"><span className="attach-name">{a.name}</span>
+              {a.size != null && <span className="attach-size">{sizeText(a.size)}</span>}</span></div>)}
+    </div>
+  );
+}
 
 function TraceRow({ row, debug }: { row: Row; debug?: boolean }) {
   const { folded } = row;
@@ -344,13 +432,16 @@ function AgentTurn({ m, resolveUrl, onStop, onAnswer, awaiting }: {
     <div className="turn">
       <div className="ai-label">I-GUIDE AI{m.streaming && <span className="spin" />}</div>
       {m.trace && m.trace.length > 0 && (
-        <details className="reason" open={m.streaming}>
+        // Folded by default (user, 2026-12-03), while it runs too: the header says what the agent
+        // is doing now, and one click shows every step. Not tied to `streaming`, so a trace the
+        // reader opened stays open when the answer arrives.
+        <details className="reason">
           {/* The tally counts what is SHOWN. Counting the stored array called a turn with seven
               tool calls "28 steps", most of them the folded model lines. */}
           {/* Counts what is SHOWN, and runs now show expanded — so this is every row again,
               minus the folded model ladder. Counting the collapsed rows instead called a
               fifteen-row transcript "7 steps" while fifteen rows sat under it. */}
-          <summary>Reasoning<span className="tally">{m.streaming ? 'thinking…' : `${visibleSteps(m.trace)} steps`}</span><span className="chev">▾</span></summary>
+          <summary>Reasoning<span className="tally">{m.streaming ? currentStatus(m.trace) : stepCount(visibleSteps(m.trace))}</span><span className="chev">▾</span></summary>
           <div className="body">
             {m.trace.some((t) => t.raw) && (
               <button type="button" className="trace-mode" onClick={toggleDebug} aria-pressed={debug}
@@ -416,6 +507,7 @@ const BOTTOM_SLACK_PX = 32;
 
 export function ChatPanel(p: Props) {
   const [text, setText] = useState('');
+  const [pending, setPending] = useState<Attaching[]>([]);
   const [sent, setSent] = useState(0);
   const shell = useShell();
   // The chat's own starter questions, unless a plugin has others for what is open now (a
@@ -533,15 +625,39 @@ export function ChatPanel(p: Props) {
   const send = (t: string) => {
     const v = t.trim();
     if (!v || p.busy) return;
+    const files = pending;
     setText('');
+    setPending([]);
     // A panel above the composer hears that the question was asked, so it can forget what it
     // had staged.
     setSent((n) => n + 1);
     // Sending re-attaches. You asked the question; you want to watch the answer arrive, even
     // if you had scrolled up to re-read something before hitting enter.
     pinnedRef.current = true;
-    p.onSend(v);
+    const out = p.onSend(v, files.length ? files : undefined);
+    if (files.length && out && typeof (out as Promise<unknown>).then === 'function') {
+      void (out as Promise<boolean | void>).then((ok) => {
+        if (ok === false) {
+          setPending((now) => (now.length ? now : files));
+          setText((now) => (now.trim() ? now : v));
+        }
+      });
+    }
   };
+
+  // Files wait in the composer until the message is sent, so one attached by mistake can be
+  // taken out first. An image gets a thumbnail.
+  const addFiles = (fs: File[]) => {
+    if (!fs.length) return;
+    setPending((now) => [...now, ...fs.map((file) => ({
+      file, preview: isImageFile(file) ? URL.createObjectURL(file) : undefined }))]);
+    taRef.current?.focus();
+  };
+  const removeFile = (i: number) => setPending((now) => {
+    const gone = now[i];
+    if (gone?.preview) URL.revokeObjectURL(gone.preview);
+    return now.filter((_, j) => j !== i);
+  });
 
   // The Demos sidebar asks through here, so a step is exactly a typed question: same trimming,
   // same busy check, same scroll pinning.
@@ -675,10 +791,13 @@ export function ChatPanel(p: Props) {
         onWheel={markDriving} onTouchMove={markDriving}
         onMouseDown={markDriving} onKeyDown={markDriving}
         onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => { e.preventDefault(); const fs = Array.from(e.dataTransfer.files || []); if (fs.length) p.onUpload(fs); }}>
+        onDrop={(e) => { e.preventDefault(); addFiles(Array.from(e.dataTransfer.files || [])); }}>
         {p.messages.map((m, i) => m.role === 'user' ? (
           <div className="turn user" key={i}>
             <div className="who you">You</div>
+            {m.attachments && m.attachments.length > 0 && (
+              <div className="row right"><SentFiles files={m.attachments} loadFile={p.loadFile} /></div>
+            )}
             <div className="row right"><div className="bubble user">{m.text}</div></div>
           </div>
         ) : <AgentTurn key={i} m={m} resolveUrl={p.resolveUrl} onStop={p.onStop}
@@ -703,15 +822,30 @@ export function ChatPanel(p: Props) {
 
       <div className="composer">
         <SlotList name="composer.top" />
-        <div className="box">
+        <div className="box" onDragOver={(e) => e.preventDefault()}
+             onDrop={(e) => { e.preventDefault(); addFiles(Array.from(e.dataTransfer.files || [])); }}>
+          {pending.length > 0 && (
+            <div className="attach-row" aria-label="Files to send with this message">
+              {pending.map((a, i) => (
+                <AttachChip key={`${a.file.name}:${i}`} name={a.file.name} size={a.file.size}
+                            preview={a.preview} onRemove={() => removeFile(i)} />
+              ))}
+            </div>
+          )}
           <SlotList name="composer.buttons" />
           <label className="circle attach" title="Attach files">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.5l-8.5 8.5a5 5 0 01-7-7l9-9a3.5 3.5 0 015 5l-9 9a2 2 0 01-3-3l8-8" /></svg>
-            <input type="file" multiple style={{ display: 'none' }} onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) p.onUpload(fs); (e.target as HTMLInputElement).value = ''; }} />
+            <input type="file" multiple style={{ display: 'none' }} onChange={(e) => { addFiles(Array.from(e.target.files || [])); (e.target as HTMLInputElement).value = ''; }} />
           </label>
           <textarea ref={taRef} value={text} rows={1}
-            placeholder={p.mode === 'live' ? 'Ask me anything…' : 'Offline demo — try “show hospitals here”'}
+            placeholder={pending.length ? 'Ask about the attached files…' : p.mode === 'live' ? 'Ask me anything…' : 'Offline demo — try “show hospitals here”'}
             onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => {
+              // A pasted screenshot or copied file is attached like a picked one; pasted text is
+              // left to the textarea.
+              const fs = Array.from(e.clipboardData?.files || []);
+              if (fs.length) { e.preventDefault(); addFiles(fs); }
+            }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(text); } }} />
           {p.busy ? (
             <button className="circle stop" onClick={p.onStop} title="Stop the agent" aria-label="Stop">

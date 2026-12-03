@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { ChatPanel, type ChatMessage, type Mode, type AgentCfg } from './components/ChatPanel';
+import { ChatPanel, isImageFile, type Attaching, type ChatMessage, type Mode, type AgentCfg } from './components/ChatPanel';
 import { TopNav } from './components/TopNav';
 import { ChatsSection } from './components/ChatsSection';
 import { SegmentedControl } from './components/SegmentedControl';
@@ -483,10 +483,36 @@ export default function App() {
   // page, or another browser in token mode, may have saved a conversation since.
   useEffect(() => { if ((panelOpen || drawerOpen) && tab === CHATS) void refreshSessions(); }, [panelOpen, drawerOpen, tab, refreshSessions]);
 
+  // Files attached in the composer are uploaded when their message is sent, not when they are
+  // picked, so one attached by mistake can be removed first (user, 2026-12-03). Same endpoint and
+  // same `fileIds` on the turn as before; only the moment moved. Each plugin still sees the files
+  // first (the map previews a GeoJSON), now at send.
+  const uploadForTurn = useCallback(async (files: File[]): Promise<FileRecord[]> => {
+    const parts: UploadHooks[] = [];
+    for (const see of host.list('upload')) { const h = await see(files, host.shell()); if (h) parts.push(h); }
+    const recs: FileRecord[] = await uploadFiles(files, asAgentConfig(), threadRef.current);
+    for (const r of recs) if (r.file_id && r.filename) fileNames.current.set(r.file_id, r.filename);
+    pendingFileIds.current.push(...recs.map((r) => r.file_id));
+    sessionFileIds.current.push(...recs.map((r) => r.file_id));
+    for (const h of parts) h.uploaded?.(recs);
+    return recs;
+  }, [asAgentConfig]);
+
+  // A saved conversation's image thumbnail: the tab's blob URL is gone after a reload, so the
+  // file is fetched from the agent with the page's credentials (an <img> cannot send the key).
+  const loadFile = useCallback(async (url: string): Promise<string> => {
+    const r = await fetchAgentFile(absoluteUrl(url, asAgentConfig()), asAgentConfig());
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return URL.createObjectURL(await r.blob());
+  }, [asAgentConfig]);
+
   // ---- LIVE: drive the real agent over SSE, updating the map from events ----
-  const runLive = useCallback(async (text: string) => {
+  const runLive = useCallback(async (text: string, att?: Attaching[]): Promise<boolean | void> => {
     let agentIdx = -1;
-    setMessages((prev) => { const base = [...prev, { role: 'user', text } as ChatMessage]; agentIdx = base.length; return [...base, { role: 'agent', streaming: true, trace: [] }]; });
+    const attachments = (att || []).map((a) => ({ name: a.file.name, size: a.file.size,
+                                                  image: isImageFile(a.file), preview: a.preview }));
+    const userMsg: ChatMessage = attachments.length ? { role: 'user', text, attachments } : { role: 'user', text };
+    setMessages((prev) => { const base = [...prev, userMsg]; agentIdx = base.length; return [...base, { role: 'agent', streaming: true, trace: [] }]; });
     const patch = (up: Partial<ChatMessage>) => setMessages((prev) => { if (agentIdx < 0 || agentIdx >= prev.length) return prev; const n = prev.slice(); n[agentIdx] = { ...n[agentIdx], ...up }; return n; });
     const trace: TraceLine[] = [];
     const addTrace = (t: TraceLine) => { trace.push(t); patch({ trace: [...trace] }); };
@@ -508,6 +534,35 @@ export default function App() {
     const regionHint = req.hints.length ? `\n\n(${req.hints.join(' ')})` : '';
     try {
       abortRef.current = ctl;
+      if (att && att.length) {
+        addTrace({ text: `Uploading ${att.length} file${att.length === 1 ? '' : 's'}…`, kind: 'node' });
+        let recs: FileRecord[];
+        try {
+          recs = await uploadForTurn(att.map((a) => a.file));
+        } catch (e: any) {
+          patch({ text: `⚠ The upload failed: ${e?.message || e}. Nothing was sent; your message and files are back in the box.`,
+                  streaming: false, trace: [...trace] });
+          return false;
+        }
+        // The user message learns its files' ids, so a reopened conversation can fetch the
+        // thumbnails and the Files list can name them.
+        const used = new Set<number>();
+        const recFor = (name: string, k: number) => {
+          let j = recs.findIndex((r, i) => !used.has(i) && r.filename === name);
+          if (j < 0 && k < recs.length && !used.has(k)) j = k;
+          if (j >= 0) used.add(j);
+          return j >= 0 ? recs[j] : undefined;
+        };
+        const done = attachments.map((a, k) => {
+          const r = recFor(a.name, k);
+          return r ? { ...a, file_id: r.file_id, download_url: r.download_url } : a;
+        });
+        setMessages((prev) => {
+          const i = agentIdx - 1;
+          if (i < 0 || !prev[i] || prev[i].role !== 'user') return prev;
+          const n = prev.slice(); n[i] = { ...n[i], attachments: done }; return n;
+        });
+      }
       const res = await streamChat(text + regionHint, {
         signal: ctl.signal,
         threadId: threadRef.current, memoryId: memoryRef.current,
@@ -605,7 +660,7 @@ export default function App() {
     // the deps or goes in a ref. Declaring it fixed every turn that STARTED after ui-config
     // answered; the effect that now takes the snapshot reads the callback of the render that
     // ends the turn, which also covers a turn already running when it answered.
-  }, [asAgentConfig, resolveUrl]);
+  }, [asAgentConfig, resolveUrl, uploadForTurn]);
 
   // Offline mode is a plugin's (the map's deterministic mock). Without one, say so.
   const runLocal = useCallback(async (text: string) => {
@@ -615,7 +670,6 @@ export default function App() {
     pushMsg({ role: 'agent', text: 'The offline demo is not part of this page. Switch to the live agent (⚙ Connection).' });
   }, [pushMsg]);
 
-  const runAgent = useCallback((text: string) => (mode === 'live' ? runLive(text) : runLocal(text)), [mode, runLive, runLocal]);
 
   // ---- REPLAY (dev and replay builds only): one recorded turn, through runLive unchanged ----
   // The recorded query is sent as if typed; the replay server answers with the recorded stream
@@ -667,6 +721,14 @@ export default function App() {
     }
     return [];
   }, [mode, asAgentConfig, pushMsg]);
+
+  // A message and the files waiting in the composer. Offline, the files go to the plugins the way
+  // a picked file always did, then the message.
+  const runAgent = useCallback(async (text: string, att?: Attaching[]): Promise<boolean | void> => {
+    if (mode === 'live') return runLive(text, att);
+    if (att && att.length) await onUpload(att.map((a) => a.file));
+    return runLocal(text);
+  }, [mode, runLive, runLocal, onUpload]);
 
   // The shell as plugins see it. The actions are stable; the object is rebuilt when something a
   // plugin can read changes, and handed to the host so a stream handler reads the same one.
@@ -838,6 +900,7 @@ export default function App() {
           onSend={runAgent}
         onStop={stopTurn}
           onUpload={onUpload}
+          loadFile={loadFile}
           onSetMode={setMode} onSetCfg={setCfg}
           seed={demoSeed}
         />

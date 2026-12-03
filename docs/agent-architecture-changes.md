@@ -178,6 +178,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 175 | [Talk to a run: follow-ups and Stop](#stage-175) | 2026-12-03 | A run was one shot: a change that was nearly right could only be redone from the start, and a run going the wrong way ran to the end. An ended run now takes the admin's next message: the same job, its change so far applied to a fresh clone, the engine told what it did and what the gate said, then graded again. A running engine can be stopped at its next step, and what it wrote is kept for a follow-up |
 | 176 | [Open a graded dry run as it stands](#stage-176) | 2026-12-03 | A dry run that passed could be opened only by running the task again for real: a new engine run that could write something else, and a second grade (489 s on the server). The kept patch is now applied to a fresh clone of the same base and opened only if its tree is the tree the gate graded; nothing runs again, and a mismatch or a failed opening leaves the graded run as it was |
 | 177 | [The engine meets the rules across plugins before the grade](#stage-177) | 2026-12-03 | On the server a real run wrote a word_count plugin at order 300, which binds after ask_user; a base test fails on that, and the engine first saw it at the grade, 650 s into the run. The engine's own test call now also runs the base's tests that load every plugin together once the package's own tests pass (25 files, 36 s, found by what they say), and the prompt's example no longer teaches order 300 |
+| 178 | [Files wait in the composer; the trace is folded](#stage-178) | 2026-12-03 | A picked file was uploaded at once and announced by a chat message, with no way to take it back, and an image showed only as its name. Files now wait in the composer as chips (images as thumbnails), can be removed, and are uploaded when the message is sent; the sent message shows them, images as images. The trace is folded by default and its header says the current step. Same endpoint and fields |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -18151,3 +18152,77 @@ given (`AGENT_ADMIN_BASE_BRANCH`, or a run's `base` such as `dsh`) is unaffected
 AGENTS.md's admin paragraph and the plan doc name `dev`. AGENTS.md's deployment section, which
 names `snapshot`, is corrected on `dev` by I-GUIDE/iguide-ai#195 and is left alone here, so the two
 branches do not conflict when merged.
+
+## Stage 178 — Files wait in the composer; the trace is folded {#stage-178}
+
+**Why.** The user asked for four changes to the page (2026-12-03):
+1. Show attached files in the input box instead of as a message.
+2. Allow a file to be removed before sending.
+3. Show images as images.
+4. Fold the trace by default and show its current status while folded.
+
+How it was before:
+- **Uploaded at once.** A picked or dropped file went to `POST /agent/files/upload` the moment it
+  was chosen. The page posted "Uploaded N file(s) to the agent: …" as an agent message, and the
+  file id joined the next turn's `file_ids`. A file attached by mistake could not be taken back.
+- **Images by name.** An image showed only as its filename in that message.
+- **The trace.** It was open while the turn ran (`open={m.streaming}`) and closed when the answer
+  arrived. That closed a trace the reader had opened, and while it ran every step pushed the
+  answer down. Its header said only "thinking…".
+
+**Change.** Frontend only (`map-ui-prototype`).
+- **Files wait in the composer.** Picking, dropping (on the transcript or the box) or pasting a
+  file adds a chip inside the composer box, above the text. An image is a thumbnail from a blob
+  URL made in the tab. Any other file shows its type icon, name and size. Each chip has a remove
+  button. The placeholder reads "Ask about the attached files…".
+- **Uploaded at send.** `runLive(text, files)` uploads the files first, through the same endpoint
+  as before, after the turn's card appears ("Uploading 2 files…" is the trace's first step). It
+  then sends the turn with their ids in `file_ids`, as before.
+  - Each page plugin's upload hook (the map previews a GeoJSON) now runs at send instead of at
+    pick.
+  - **No endpoint or field changed. Only the moment of the upload moved.**
+  - Offline mode passes the files to the plugins at send, the way a picked file always went.
+- **A failed upload sends nothing.** The turn's card says so, and the message and its files go
+  back into the composer.
+- **The sent message shows its files.** A user message carries `attachments` (name, size, whether
+  it is an image, and once uploaded its `file_id` and `download_url`). They are drawn above the
+  bubble, an image as an image.
+  - Saved with the conversation. After a reload the tab's blob URL is gone, so the thumbnail is
+    fetched from `download_url` with the page's credentials (`loadFile`), because an `<img>`
+    cannot send the API key.
+- **The "Uploaded N file(s)" message is gone** for composer attachments. `shell.upload`, which
+  plugins call (a view saving a file, a workflow step), is unchanged.
+- **The trace is folded by default**, while the turn runs too. The `open` attribute is no longer
+  tied to `streaming`, so a trace the reader opened stays open.
+  - While the turn runs, the header shows the latest step (`currentStatus`: the last non-blank
+    line, cut to 90 characters).
+  - When the turn ends, the header shows the step count, now "1 step" rather than "1 steps".
+
+**Checks.** `npm run check:fold` gained seven:
+- the header's status: latest step, empty trace, blank lines, a long step;
+- the image test: by type, by extension, a GeoJSON is not an image.
+
+tsc is clean, and all 26 `check:*` scripts pass.
+
+**Seen.** The page was driven in Chromium against a stand-in server: real multipart upload and
+download, and a chat stream replaying the recorded single-loop turn
+`gis_harness/runs/s156-smoke-single/K01.t0.events.jsonl` at 0.35 s an event. The stand-in logged
+when each request arrived.
+- **Three files attached:** three chips (the PNG as a thumbnail), and **no upload before send**.
+- **One removed:** two chips left, the right two.
+- **Sent:** the composer emptied. The log shows `UPLOAD ['gradient.png', 'tracts.csv']`, then 0.02 s
+  later the turn with both ids in `file_ids`. The user message showed the image and a CSV chip
+  above the bubble, and no "Uploaded" message appeared.
+- **While streaming:** the trace was closed, with the header "Asking deepseek-v4-flash", then
+  "semantic_search: 0 results · 0s".
+- **When done:** the trace was still closed, the header read "65 steps", and one click opened it.
+- **Reload, then reopen the saved conversation:** the log shows `DOWNLOAD gradient.png`, and the
+  thumbnail loaded (`naturalWidth > 0`).
+- **A refused upload** (the stand-in answers 507 to a file named `fail*`): no turn was sent. The
+  card said "The upload failed: HTTP 507: disk full (stand-in). Nothing was sent; your message and
+  files are back in the box", and the text and the chip were back in the composer.
+- The page logged no errors.
+- **First driving run, discarded.** The stand-in had not started (a syntax error in it), so the
+  page talked to Vite's proxy with nothing behind it. That run's "refused upload" was the proxy's
+  500 and proved nothing; it was run again with the stand-in up.
+

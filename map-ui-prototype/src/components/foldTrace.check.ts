@@ -7,7 +7,7 @@
  *
  * The fixture is a REAL turn, copied from the live trace on 2026-09-09 rather than invented,
  * because the thing being measured is how many rows a real turn renders. */
-import { foldTrace, visibleSteps } from './ChatPanel';
+import { currentStatus, foldTrace, isImageFile, visibleSteps } from './ChatPanel';
 
 // The turn measured live on 2026-09-09: "Show me the city boundary of Savoy, Illinois."
 const savoy = [
@@ -67,6 +67,15 @@ eq('the tally counts every visible row', visibleSteps(savoy), 14);
 eq('  ...every stored row, this turn asking the model once', visibleSteps(savoy), savoy.length);
 eq('a second model line is excluded, being folded away', visibleSteps(
   [...savoy, { text: 'Asking gpt-5.6-luna', kind: 'llm' }]), 14);
+
+// The folded trace's header while a turn runs: its latest step (user, 2026-12-03).
+eq('a folded trace says the latest step', currentStatus(savoy), savoy[savoy.length - 1].text.replace(/\s+/g, ' ').trim().slice(0, 90) + (savoy[savoy.length - 1].text.length > 90 ? '…' : ''));
+eq('an empty trace says it is thinking', currentStatus([]), 'thinking…');
+eq('blank lines are skipped', currentStatus([{ text: 'Searching the knowledge base' }, { text: '  ' }]), 'Searching the knowledge base');
+eq('a long step is cut to one line', currentStatus([{ text: 'x'.repeat(200) }]).length, 91);
+eq('an image is known by its type', isImageFile({ name: 'shot', type: 'image/png' }), true);
+eq('or its extension', isImageFile({ name: 'map.JPG' }), true);
+eq('a GeoJSON is not an image', isImageFile({ name: 'tracts.geojson', type: 'application/geo+json' }), false);
 
 console.log(bad ? `\n${bad} FAILED` : '\nall passed');
 process.exit(bad ? 1 : 0);
