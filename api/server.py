@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import logging
 import json
 from functools import wraps
@@ -38,6 +39,29 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def _no_wildcard(origins: list) -> list:
+    """The list without "*". CORS is sent with credentials (the platform's pages send their
+    cookie), and with credentials flask_cors answers a "*" by echoing whatever origin asked, which
+    would let any site make signed-in requests. Name each origin instead."""
+    kept = [o for o in origins if "*" not in o]
+    if len(kept) != len(origins):
+        logger.warning("CORS origins may not contain '*' (the API sends credentials); ignoring it.")
+    return kept
+
+
+#: The I-GUIDE platform's own sites: i-guide.io and any subdomain of it (dev., platform., agent.),
+#: over HTTPS only. Their pages call the agent with their session cookie or Authorization header
+#: (the platform's JWT) and the X-API-KEY header, so they are always allowed, with credentials,
+#: whatever the deployment lists. Anchored at both ends, so a lookalike host
+#: (i-guide.io.example.com, evil-i-guide.io) or plain http does not match.
+PLATFORM_ORIGIN = re.compile(r"^https://([a-z0-9-]+\.)*i-guide\.io$", re.IGNORECASE)
+
+
+def cors_allowed_origins() -> list:
+    """What CORS is installed with: the deployment's listed origins, then the platform's sites."""
+    return [*_cors_origins(), PLATFORM_ORIGIN]
+
+
 def _cors_origins() -> list:
     """Cross-origin allowlist.
 
@@ -48,14 +72,14 @@ def _cors_origins() -> list:
     """
     raw = str(os.getenv("AGENT_CORS_ORIGINS") or "").strip()
     if raw:
-        return [o.strip() for o in raw.split(",") if o.strip()]
+        return _no_wildcard([o.strip() for o in raw.split(",") if o.strip()])
 
     legacy = str(os.getenv("ALLOWED_DOMAIN_LIST") or "").strip()
     if legacy:
         try:
             parsed = json.loads(legacy)
             if isinstance(parsed, list):
-                return [str(o).strip() for o in parsed if str(o).strip()]
+                return _no_wildcard([str(o).strip() for o in parsed if str(o).strip()])
         except ValueError:
             logger.warning("ALLOWED_DOMAIN_LIST is not valid JSON; ignoring it.")
 
@@ -67,7 +91,13 @@ def _cors_origins() -> list:
     return []
 
 
-CORS(app, origins=_cors_origins())
+# supports_credentials: the platform's pages call the agent with `credentials: 'include'` (their
+# session cookie), and a browser refuses the answer unless it carries
+# Access-Control-Allow-Credentials: true (dev.i-guide.io against the prototype server, 2026-12-03).
+# Safe only with an explicit list, which _cors_origins guarantees: it drops a "*". The platform's
+# own sites (https://*.i-guide.io) are always on it, by an anchored pattern (cors_allowed_origins),
+# so their pages may send their JWT (cookie or Authorization) and X-API-KEY.
+CORS(app, origins=cors_allowed_origins(), supports_credentials=True)
 
 swagger = Swagger(app)
 
