@@ -83,7 +83,10 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
   const mine = new Set(switches?.installed ?? []);
   const rows = [...list.plugins].filter((r) => r.offer !== 'install' || mine.has(r.id)).sort((a, b) =>
     STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state) || a.id.localeCompare(b.id));
-  const c = list.counts || {};
+  // Counted from the rows shown, not the list's own counts: those describe the deployment, and
+  // leave out a Market built-in this user installed or count one they did not (stage 182.1).
+  const c: Record<string, number> = {};
+  for (const r of rows) c[r.state] = (c[r.state] ?? 0) + 1;
   const tally = [`${c.on ?? 0} on`, c.off ? `${c.off} off` : '', c.disabled ? `${c.disabled} disabled` : '']
     .filter(Boolean).join(' · ');
   return (

@@ -18520,3 +18520,28 @@ store):
   Uninstall.
 - Uninstall from there: it left Installed.
 - No page errors.
+
+**On the prototype server** (dsh `8165725`, 2026-12-04, recorded by the server session):
+- The deploy: four streams had started and four ended before the recreate, so none was cut off.
+  The container was healthy after 15 s. Rollback tags were left for `3c50370`.
+- The API: `GET /agent/tool-switches` gave `installable: ["look_at_image"]`, `installed: []`. The
+  catalog row read `offer: "install"`, `state: "on"`.
+- Before install:
+  - Installed did not list the plugin, and the Market showed it with Install.
+  - A turn with `red_blue_halves.png` bound 89 tools without `look_at_image`. The model read the
+    pixels with `execute_code` twice (3 deepseek calls, about 26 s), and the answer was exact.
+  - The answer did not mention the Market. The prompt's note was sent, and the model did not need
+    to point at it: it had another way to answer.
+- Install: `PUT /agent/tool-installs/look_at_image` answered 200.
+- After install, the same turn:
+  - 90 tools were bound, and step 1 called `look_at_image`, which gemma answered in 2.03 s.
+  - Model calls: 3 (deepseek-v4-flash twice, gemma-4-31b-it once), 0.00903 coins, about 9 s.
+  - The answer was correct.
+- A plain text turn bound 56 tools with `look_at_image` among them. That matches "every turn"
+  once installed.
+- The plugin is left installed on the team profile.
+
+**182.1, the count above Built-in tools.** The server session saw "33 on · 5 off" before and after
+the install. The tally read the catalog's own counts, which describe the deployment as if every
+Market built-in were installed: they counted `look_at_image` for a user who had not installed it,
+and did not change when one did. It is now counted from the rows the list shows.
