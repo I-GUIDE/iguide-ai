@@ -19060,3 +19060,5 @@ line above. There were no page errors, and the server logged
 
 Also `test_plugin_panels.py` (terrain's element list), and three checks in `panels.check.ts` (which
 fields a tool button is missing; arguments filled from fields, literals kept, empty dropped).
+The full suite: 5,725 passed, 29 skipped, 0 failed (`rag_pipeline/tests/` and `tests/`). The frontend
+typechecks and builds, and the panels, shell and tool-control checks pass.
