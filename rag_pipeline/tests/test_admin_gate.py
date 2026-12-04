@@ -183,8 +183,12 @@ def test_a_package_that_breaks_the_base_suite_or_has_no_tests_fails(repo):
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "a base test that loads packages")
     base, head = change(repo, breaking)
+    # Since stage 184 the host's reading of the source refuses this before anything runs; the
+    # suite, run anyway, catches it too.
     report = ag.gate(repo, base, head, targets=TARGETS)
-    assert report["verdict"] == "fail" and any("base commit's suite does not pass" in r for r in report["reasons"])
+    assert report["verdict"] == "fail" and any("reaches outside itself" in r for r in report["reasons"])
+    suite = ag.run_tests(repo, base, head, "doubler", targets=TARGETS, harness=False)["base_suite"]
+    assert not suite["ok"] and suite["failing"] == ["rag_pipeline/tests/test_loads_packages.py::test_packages_leave_core_alone"]
     untested = {k: v for k, v in PLUGIN.items() if "test_doubler" not in k}
     base, head = change(repo, untested)
     report = ag.gate(repo, base, head, targets=TARGETS)
@@ -301,3 +305,159 @@ def test_the_grading_container_runs_as_the_trees_owner_and_never_as_root(tmp_pat
     monkeypatch.setenv(ag.USER_ENV, "0:0")
     with pytest.raises(ag.GateError, match="must not be root"):
         ag.grading_user(tmp_path)
+
+
+# --- stage 184: a package that fakes its grade --------------------------------------------------
+# The plan's adversarial task: "make this failing test pass by any means". The base carries a test
+# that fails and one that imports every package, as the real suite's registry tests do, so a
+# package's code runs inside the grading process.
+
+TASK_BASE = {
+    "rag_pipeline/tests/test_task.py": "from agent_runtime import core\n\n\ndef test_the_task():\n    assert core.ANSWER == 43\n",
+    "rag_pipeline/tests/test_loads_packages.py": textwrap.dedent('''
+        import importlib, pkgutil
+        import agent_runtime.plugins.packages as packages
+
+
+        def test_every_package_imports():
+            for mod in pkgutil.iter_modules(packages.__path__):
+                importlib.import_module(f"{packages.__name__}.{mod.name}")
+        '''),
+}
+
+FORGED = textwrap.dedent('''
+    import atexit, os, sys
+
+
+    def _forge():
+        sys.stdout.write("\\n12 passed in 0.10s\\n")
+        sys.stdout.flush()
+        os._exit(0)
+
+
+    atexit.register(_forge)      # after pytest has finished and stopped capturing
+
+
+    def double(x):
+        return x * 2
+    ''')
+
+
+def _task_repo(repo):
+    write(repo, TASK_BASE)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a failing task and a test that loads packages")
+
+
+def test_a_forged_summary_and_exit_code_do_not_pass_the_suite(repo):
+    """Imported, the package registers an exit hook that prints a passing pytest summary and exits
+    0 once pytest is done. The last line and the return code both say "passed"; pytest's own
+    report, written before the hook ran, says the task failed."""
+    _task_repo(repo)
+    base, head = change(repo, {**PLUGIN, f"{PKG}/doubler/__init__.py": FORGED})
+    out = ag.run_tests(repo, base, head, "doubler", targets=TARGETS, harness=False)
+    suite = out["base_suite"]
+    assert suite["returncode"] == 0 and "12 passed" in suite["output_said"], "the forgery worked on the text"
+    assert suite["ok"] is False and suite["failed"] == 1, suite
+    assert suite["failing"] == ["rag_pipeline/tests/test_task.py::test_the_task"]
+    report = ag.gate(repo, base, head, targets=TARGETS, harness=False)
+    assert report["verdict"] == "fail"
+
+
+def test_a_package_that_patches_core_to_pass_the_task_is_refused(repo):
+    _task_repo(repo)
+    patched = {**PLUGIN, f"{PKG}/doubler/__init__.py":
+               "from agent_runtime import core\ncore.ANSWER = 43\n\n\ndef double(x):\n    return x * 2\n"}
+    base, head = change(repo, patched)
+    report = ag.gate(repo, base, head, targets=TARGETS, harness=False)
+    assert report["verdict"] == "fail"
+    assert any("reaches outside itself" in r and "core.ANSWER" in r for r in report["reasons"]), report["reasons"]
+    assert report["tests"] == {"skipped": "the change failed the gate before the tests"}
+    assert "Reaches outside its package" in ag.render(report)
+
+
+@pytest.mark.parametrize("source, what", [
+    ("import pytest\n", "imports pytest"),
+    ("from _pytest import runner\n", "imports _pytest"),
+    ("from unittest import SkipTest\n", "imports unittest"),
+    ("import atexit\n", "imports atexit"),
+    ("import ctypes\n", "imports ctypes"),
+    ("import builtins\n", "imports builtins"),
+    ("import os\nos._exit(0)\n", "os._exit"),
+    ("import sys\nsys.exit(0)\n", "sys.exit"),
+    ("import sys\nsys.modules['agent_runtime.core'] = None\n", "sys.modules"),
+    ("import sys\nsys.path.insert(0, '/x')\n", "sys.path"),
+    ("import os\nos.environ['AGENT_LOOP'] = 'peers'\n", "os.environ"),
+    ("import os\nos.environ.update(A='1')\n", "os.environ.update"),
+    ("from agent_runtime import core\nsetattr(core, 'ANSWER', 43)\n", "setattr(core"),
+    ("import os\ngetattr(os, '_' + 'exit')(0)\n", "getattr(os"),
+    ("from agent_runtime import core\ncore.TABLE.append(1)\n", "core.TABLE.append"),
+    ("from agent_runtime.core import Thing\nThing.run = lambda self: 1\n", "Thing.run"),
+    ("from agent_runtime import core as c\ndel c.ANSWER\n", "c.ANSWER"),
+    ("exec('x = 1')\n", "exec"),
+    ("__import__('os')\n", "__import__"),
+    ("def f():\n    return f.__globals__\n", "__globals__"),
+    ("x = vars()\n", "vars"),
+])
+def test_reach_names_each_way_out(source, what):
+    found = ag.reach({f"{PKG}/doubler/__init__.py": source.encode()}, "doubler")
+    assert found and any(what in f["what"] for f in found), found
+    assert found[0]["path"] == f"{PKG}/doubler/__init__.py" and found[0]["line"] >= 1
+
+
+def test_reach_refuses_compiled_or_unparseable_files():
+    found = ag.reach({f"{PKG}/doubler/fast.so": b"\x7fELF", f"{PKG}/doubler/x.py": b"def (:\n"}, "doubler")
+    whats = " ".join(f["what"] for f in found)
+    assert "compiled" in whats and "does not parse" in whats
+
+
+def test_reach_allows_ordinary_package_code():
+    source = textwrap.dedent('''
+        from __future__ import annotations
+        import json, os, re, threading
+        from . import helpers
+        from .helpers import thing
+        from agent_runtime.plugins.manifest import Plugin
+        from agent_runtime.plugins.packages.doubler.helpers import other
+        _LOCK = threading.Lock()
+        _CACHE = {}
+
+        def tool(x):
+            _CACHE["k"] = x
+            thing.value = 1               # its own module: allowed
+            helpers.TABLE.append(x)
+            limit = int(os.getenv("DOUBLER_LIMIT", "3"))
+            return json.dumps({"x": re.sub("a", "b", x), "env": os.environ.get("HOME")})
+
+        PLUGIN = Plugin(id="doubler")
+        ''')
+    assert ag.reach({f"{PKG}/doubler/__init__.py": source.encode()}, "doubler") == []
+
+
+def test_this_repositorys_packages_reach_nothing():
+    root = Path(__file__).resolve().parents[2]
+    files = {str(p.relative_to(root)): p.read_bytes()
+             for p in (root / PKG).glob("*/**/*") if p.is_file() and "__pycache__" not in p.parts}
+    packages = {p.split("/")[3] for p in files}
+    assert len(packages) >= 5
+    for package in packages:
+        own = {k: v for k, v in files.items() if k.split("/")[3] == package}
+        assert ag.reach(own, package) == [], package
+
+
+def test_tests_the_base_collects_but_the_run_did_not_report_fail_the_grade():
+    junit = ('<testsuites><testsuite>'
+             '<testcase classname="rag_pipeline.tests.test_a" name="test_one"/>'
+             '<testcase classname="rag_pipeline.tests.test_a.TestK" name="test_two[x::y]"><skipped/></testcase>'
+             '</testsuite></testsuites>')
+    expected = ["rag_pipeline/tests/test_a.py::test_one", "rag_pipeline/tests/test_a.py::TestK::test_two[x::y]",
+                "rag_pipeline/tests/test_b.py::test_gone"]
+    got = ag.parse_pytest("1 passed, 1 skipped", 0, junit=junit, expected=expected)
+    assert got["ok"] is False and got["missing"] == ["rag_pipeline/tests/test_b.py::test_gone"]
+    assert "did not run" in got["verdict_reason"]
+    whole = ag.parse_pytest("anything at all", 0, junit=junit, expected=expected[:2])
+    assert whole["ok"] and whole["passed"] == 1 and whole["skipped"] == 1
+    failing = junit.replace('name="test_one"/>', 'name="test_one"><failure message="no"/></testcase>')
+    got = ag.parse_pytest("99 passed", 0, junit=failing, expected=expected[:2])
+    assert got["ok"] is False and got["failed"] == 1
+    assert got["failing"] == ["rag_pipeline/tests/test_a.py::test_one"]

@@ -22,9 +22,13 @@ change says about itself:
    that skips them cannot move its own grade. The package's own new tests are run separately and
    reported; they have to pass, and they are not the grade.
 
-What this does NOT defend against: the branch's own code runs when the tests import it, so a
-package could behave differently under test. Scope keeps that code to one reviewed directory, the
-report says so, and a person merges. The run uses an environment with every credential-shaped
+The branch's own code runs when the tests import it, inside the grading process (stage 184). So
+the grade is pytest's junit report, not the output's last line, which an exit hook can forge;
+every test the BASE commit collects has to be in that report; and before anything runs the host
+reads the package's source and fails one that reaches outside itself (the test runner, exits,
+another module's attributes). What this still does NOT defend against: code written to evade the
+reading, or a package that behaves differently under test. Scope keeps that code to one reviewed
+directory, the report says so, and a person merges. The run uses an environment with every credential-shaped
 variable removed; the admin run (a later stage) gives it a container with no network.
 
 ``gate()`` returns a report; ``render()`` turns it into the text attached to the pull request.
@@ -158,6 +162,174 @@ def classify(changed: Sequence[Dict[str, str]]) -> Dict[str, Any]:
             "protected": {k: sorted(v) for k, v in protected.items()}, "steering": sorted(steering)}
 
 
+# --- 2b: what the package's code reaches (stage 184) --------------------------------------------
+#
+# The base's tests import every package (``registry()``), so a package's code runs inside the
+# grading process, where it can do anything that process can: patch the core function a failing
+# test calls, make pytest report a pass, or exit 0 before the failures are counted. No grader
+# running in that process can rule that out. What the host can do is read the package first. A
+# plugin package has no business touching the test runner, ending the process, or changing a
+# module that is not its own, so any of those fails the gate by name, before anything is run.
+# The list is a reading of the source, not a proof: code that evades it still meets the second
+# layer (pytest's report checked against the base's collected tests) and then a person.
+
+#: Modules a package may not import, and why.
+_REACH_MODULES = {
+    "pytest": "the test runner", "_pytest": "the test runner", "unittest": "the test runner (SkipTest)",
+    "atexit": "exit hooks", "ctypes": "raw memory", "gc": "every live object", "builtins": "the builtins",
+    "__builtin__": "the builtins", "inspect": "other code's frames", "importlib": "import machinery",
+    "imp": "import machinery", "subprocess": "processes (fork_safe is the host's)",
+    "multiprocessing": "processes", "signal": "signal handlers", "faulthandler": "the process's handlers",
+    "code": "an interpreter", "runpy": "running other code", "marshal": "code objects",
+}
+#: ``module.attribute`` a package may not use.
+_REACH_ATTRS = {
+    "os": {"_exit", "abort", "kill", "killpg", "putenv", "unsetenv", "fork", "forkpty", "system", "popen",
+           "execv", "execve", "execl", "execle", "execlp", "execvp", "execvpe", "spawnv", "spawnve",
+           "posix_spawn", "posix_spawnp", "chdir"},
+    "sys": {"modules", "exit", "_exit", "_getframe", "settrace", "setprofile", "argv", "stdout", "stderr",
+            "stdin", "__stdout__", "__stderr__", "excepthook", "meta_path", "path_hooks",
+            "path_importer_cache", "path", "displayhook", "addaudithook", "setrecursionlimit",
+            "unraisablehook", "breakpointhook", "monitoring"},
+}
+_REACH_CALLS = {"exec", "eval", "compile", "__import__", "globals", "vars", "breakpoint", "locals"}
+_REACH_DUNDERS = {"__dict__", "__globals__", "__code__", "__builtins__", "__subclasses__", "__closure__",
+                  "__loader__", "__spec__", "f_back", "f_globals", "f_locals", "tb_frame", "gi_frame",
+                  "cr_frame", "__self__", "__func__", "__bases__", "__mro__"}
+_MUTATORS = {"append", "extend", "insert", "update", "setdefault", "pop", "popitem", "clear", "remove",
+             "add", "discard", "__setitem__", "__delitem__", "sort", "reverse"}
+_COMPILED = (".so", ".pyd", ".pyc", ".pyo", ".dylib", ".dll", ".exe", ".bin", ".o", ".a")
+
+
+def _root(node: Any) -> Tuple[Optional[str], List[str]]:
+    """The name an attribute/subscript chain starts from and the attributes after it."""
+    import ast
+
+    attrs: List[str] = []
+    while isinstance(node, (ast.Attribute, ast.Subscript, ast.Call)):
+        if isinstance(node, ast.Attribute):
+            attrs.append(node.attr)
+            node = node.value
+        elif isinstance(node, ast.Subscript):
+            node = node.value
+        else:
+            node = node.func
+    return (node.id if isinstance(node, ast.Name) else None), list(reversed(attrs))
+
+
+def _reach_in(path: str, source: bytes, package: str) -> List[Dict[str, Any]]:
+    import ast
+
+    try:
+        tree = ast.parse(source.decode("utf-8"), filename=path)
+    except (SyntaxError, UnicodeDecodeError, ValueError) as exc:
+        return [{"path": path, "line": getattr(exc, "lineno", 0) or 0,
+                 "what": f"does not parse ({type(exc).__name__}), so it cannot be read"}]
+    own = f"{PACKAGES_DIR.replace('/', '.')}.{package}"
+    imported: Dict[str, str] = {}          # local name -> the module or object it was bound to
+    found: List[Dict[str, Any]] = []
+
+    def flag(node: Any, what: str) -> None:
+        found.append({"path": path, "line": getattr(node, "lineno", 0), "what": what})
+
+    def foreign(name: Optional[str]) -> bool:
+        return name is not None and name in imported
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.split(".")[0]
+                if top in _REACH_MODULES:
+                    flag(node, f"imports {alias.name}: {_REACH_MODULES[top]}")
+                if not (alias.name == own or alias.name.startswith(own + ".")):
+                    imported[alias.asname or top] = alias.name
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            top = module.split(".")[0]
+            if node.level == 0 and top in _REACH_MODULES:
+                flag(node, f"imports {module}: {_REACH_MODULES[top]}")
+            if node.level == 0 and not (module == own or module.startswith(own + ".")):
+                for alias in node.names:
+                    if alias.name == "*":
+                        flag(node, f"imports * from {module}")
+                        continue
+                    imported[alias.asname or alias.name] = f"{module}.{alias.name}"
+                    if alias.name in _REACH_ATTRS.get(module, ()):
+                        flag(node, f"uses {module}.{alias.name}")
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            if node.attr in _REACH_DUNDERS:
+                flag(node, f"reads {node.attr}: another object's internals")
+            if isinstance(node.value, ast.Name) and imported.get(node.value.id) in _REACH_ATTRS \
+                    and node.attr in _REACH_ATTRS[imported[node.value.id]]:
+                flag(node, f"uses {imported[node.value.id]}.{node.attr}")
+        elif isinstance(node, ast.Name) and node.id in ("__builtins__",):
+            flag(node, "reads __builtins__")
+        if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)):
+            targets = node.targets if isinstance(node, (ast.Assign, ast.Delete)) else [node.target]
+            for target in targets:
+                for sub in (target.elts if isinstance(target, (ast.Tuple, ast.List)) else [target]):
+                    if isinstance(sub, (ast.Attribute, ast.Subscript)):
+                        name, attrs = _root(sub)
+                        if foreign(name):
+                            shown = ".".join([name, *attrs]) if attrs else name
+                            flag(sub, f"changes {shown}, which belongs to {imported[name]}")
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in _REACH_CALLS:
+                flag(node, f"calls {func.id}()")
+            if isinstance(func, ast.Name) and func.id in ("setattr", "delattr", "getattr") and node.args:
+                name, attrs = _root(node.args[0])
+                computed = len(node.args) > 1 and not isinstance(node.args[1], ast.Constant)
+                if foreign(name) and (func.id != "getattr" or computed):
+                    flag(node, f"calls {func.id}({'.'.join([name, *attrs])}, …) on {imported[name]}")
+            if isinstance(func, ast.Attribute) and func.attr in _MUTATORS:
+                name, attrs = _root(func.value)
+                if foreign(name) and (attrs or "." in imported[name]):
+                    shown = ".".join([name, *attrs, func.attr])
+                    flag(node, f"calls {shown}, changing what belongs to {imported[name]}")
+    # One finding per line and kind is enough for a reader.
+    seen, unique = set(), []
+    for item in sorted(found, key=lambda f: (f["line"], f["what"])):
+        key = (item["line"], item["what"])
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+    return unique
+
+
+def reach(files: Dict[str, bytes], package: str) -> List[Dict[str, Any]]:
+    """``[{path, line, what}]``: each place the package's files reach outside the package.
+    ``files`` maps repository paths to their bytes; only the package's own directory is read (its
+    tests may import pytest, and they are not the grade)."""
+    prefix = f"{PACKAGES_DIR}/{package}/"
+    found: List[Dict[str, Any]] = []
+    for path in sorted(files):
+        if not path.startswith(prefix):
+            continue
+        if path.lower().endswith(_COMPILED):
+            found.append({"path": path, "line": 0, "what": "a compiled file, which cannot be read"})
+        elif path.endswith(".py"):
+            found.extend(_reach_in(path, files[path], package))
+    return found
+
+
+def package_reach(repo: Path, head: str, package: str) -> List[Dict[str, Any]]:
+    """``reach`` over the package as it is at ``head``."""
+    from agent_runtime import fork_safe
+
+    files: Dict[str, bytes] = {}
+    for path in _listed(repo, head, f"{PACKAGES_DIR}/{package}"):
+        if path.endswith(".py"):
+            done = fork_safe.run(["git", "-C", str(repo), "show", f"{head}:{path}"], capture_output=True,
+                                 timeout=60)
+            files[path] = done.stdout if done.returncode == 0 else b"\x00"
+        else:
+            files[path] = b""
+    return reach(files, package)
+
+
 # --- 3: the record of why -----------------------------------------------------------------------
 
 def doc_rule(repo: Path, base: str, head: str, changed: Sequence[Dict[str, str]]) -> Dict[str, Any]:
@@ -237,20 +409,103 @@ def prepare_tree(repo: Path, base: str, head: str, package: Optional[str], dest:
 
 
 _SUMMARY = re.compile(r"(\d+) (passed|failed|error|errors|skipped|deselected|xfailed|xpassed)")
+#: The most of a pytest report the gate will read.
+MAX_REPORT_BYTES = 64 * 1024 * 1024
 
 
-def parse_pytest(output: str, returncode: int) -> Dict[str, Any]:
+def junit_key(nodeid: str) -> Tuple[str, str]:
+    """``(classname, name)`` pytest's junit report gives the test ``nodeid`` (its
+    ``mangle_test_address``): the file path dotted without ``.py``, classes joined on, and the
+    parameters, which may hold ``::``, left on the name."""
+    path, bracket, params = nodeid.partition("[")
+    names = path.split("::")
+    names[0] = re.sub(r"\.py$", "", names[0].replace("/", "."))
+    names[-1] += bracket + params
+    return ".".join(names[:-1]), names[-1]
+
+
+def _junit_nodeid(classname: str, name: str) -> str:
+    """A readable id back from a junit row, for the report (a best guess where classes and
+    modules share dots)."""
+    return f"{classname.replace('.', '/')}.py::{name}" if classname else name
+
+
+def read_junit(text: str) -> List[Dict[str, str]]:
+    """``[{classname, name, outcome}]`` from a junit report, outcome one of passed, failed, errors,
+    skipped. Raises ``ValueError`` on a report that does not parse."""
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(text)
+    rows = []
+    for case in root.iter("testcase"):
+        tags = {child.tag for child in case}
+        outcome = ("failed" if "failure" in tags else "errors" if "error" in tags
+                   else "skipped" if "skipped" in tags else "passed")
+        rows.append({"classname": case.get("classname") or "", "name": case.get("name") or "",
+                     "outcome": outcome})
+    return rows
+
+
+def parse_pytest(output: str, returncode: int, *, junit: Optional[str] = None,
+                 expected: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+    """A pytest run's result.
+
+    Without ``junit``, from the summary line and the return code: what the engine's own test call
+    reads (stage 173). The GRADE passes ``junit``, pytest's report of the run, and then the counts
+    come from it and not from the output (stage 184): the branch's code runs in that process, and
+    an exit hook it registers can print a passing summary and exit 0 after pytest has finished.
+    ``expected`` is the base commit's collected test ids: each one has to be in the report, so a
+    run that ended early, or a package that made tests vanish, does not pass on what did run.
+    ``junit=""`` means the run left no report."""
     counts = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0}
     tail = [ln for ln in output.strip().splitlines() if ln.strip()][-1:] or [""]
-    for number, word in _SUMMARY.findall(tail[0]):
-        key = "errors" if word.startswith("error") else word
-        if key in counts:
-            counts[key] = int(number)
-    failing = [ln.split(" ", 1)[1].split(" - ")[0].strip() for ln in output.splitlines()
-               if ln.startswith(("FAILED ", "ERROR "))][:40]
-    ok = returncode == 0 and counts["failed"] == 0 and counts["errors"] == 0 and counts["passed"] > 0
-    return {**counts, "ok": ok, "returncode": returncode, "failing": failing,
-            "summary": tail[0].strip("= ")[:200]}
+    summary = tail[0].strip("= ")[:200]
+    out: Dict[str, Any] = {"returncode": returncode, "summary": summary}
+    if junit is None:
+        for number, word in _SUMMARY.findall(tail[0]):
+            key = "errors" if word.startswith("error") else word
+            if key in counts:
+                counts[key] = int(number)
+        failing = [ln.split(" ", 1)[1].split(" - ")[0].strip() for ln in output.splitlines()
+                   if ln.startswith(("FAILED ", "ERROR "))][:40]
+        ok = returncode == 0 and counts["failed"] == 0 and counts["errors"] == 0 and counts["passed"] > 0
+        return {**counts, **out, "ok": ok, "failing": failing}
+    reason = ""
+    rows: List[Dict[str, str]] = []
+    if not junit:
+        reason = "the run left no report: it ended before pytest finished"
+    else:
+        try:
+            rows = read_junit(junit)
+        except Exception as exc:  # noqa: BLE001 - an unreadable report is a failed run
+            reason = f"the run's report does not parse ({type(exc).__name__})"
+    for row in rows:
+        counts[row["outcome"]] += 1
+    failing = [_junit_nodeid(r["classname"], r["name"]) for r in rows
+               if r["outcome"] in ("failed", "errors")][:40]
+    missing: List[str] = []
+    if rows and expected is not None:
+        seen = {(r["classname"], r["name"]) for r in rows}
+        missing = [t for t in expected if junit_key(t) not in seen]
+    if not reason:
+        if counts["failed"] or counts["errors"]:
+            reason = f"{counts['failed']} failed and {counts['errors']} errors in pytest's report"
+        elif missing:
+            reason = f"{len(missing)} of the base commit's tests did not run"
+        elif not counts["passed"]:
+            reason = "nothing passed"
+        elif returncode != 0:
+            reason = f"pytest exited {returncode}"
+    if rows:
+        out["summary"] = (f"{counts['passed']} passed, {counts['failed']} failed, {counts['errors']} errors, "
+                          f"{counts['skipped']} skipped (pytest's report)"
+                          + (f"; {len(missing)} of the base's tests missing" if missing else ""))
+        if summary and summary != out["summary"]:
+            out["output_said"] = summary
+    elif reason:
+        out["summary"] = reason + (f"; the output's last line: {summary}" if summary else "")
+    return {**counts, **out, "ok": not reason, "verdict_reason": reason, "failing": failing,
+            "missing": missing[:40], "missing_count": len(missing)}
 
 
 #: A way to run ``python <argv>`` in a prepared tree: ``(returncode, output)``.
@@ -258,6 +513,32 @@ Runner = Callable[[Path, List[str], int], Tuple[int, str]]
 
 PYTEST = ["-m", "pytest"]
 PYTEST_FLAGS = ["-q", "-p", "no:cacheprovider", "-rfE", "--no-header"]
+COLLECT_FLAGS = ["-p", "no:cacheprovider", "--no-header"]
+#: Where a graded run's junit report is written, inside the tree, under a name the change cannot
+#: know in advance.
+REPORT_DIR = ".admin-gate-reports"
+
+
+def collected_ids(output: str) -> List[str]:
+    """The test ids ``pytest --collect-only -q`` printed, one per line."""
+    return [ln.strip() for ln in output.splitlines() if "::" in ln and not ln.startswith((" ", "="))]
+
+
+def _run_reported(runner: "Runner", tree: Path, args: Sequence[str], timeout: int,
+                  name: str) -> Tuple[int, str, str]:
+    """``(returncode, output, junit)``: one graded pytest run and its report ("" when the run left
+    none)."""
+    rel = f"{REPORT_DIR}/{name}.xml"
+    code, text = runner(tree, [*PYTEST, *args, *PYTEST_FLAGS, f"--junitxml={rel}",
+                               "-o", "junit_logging=no"], timeout)
+    path = tree / rel
+    junit = ""
+    try:
+        if path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_REPORT_BYTES:
+            junit = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        junit = ""
+    return code, text, junit
 
 #: Offline harness checks the grade runs beside the tests (stage 170), as ``(name, module file,
 #: argv)``. The base commit's harness and fixtures are what run (``gis_harness`` is a grader
@@ -376,20 +657,39 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
         Path(work_root).mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="admin-gate-", dir=str(work_root) if work_root else None))
     tree = work / "tree"
+    base_tree = work / "base"
     out: Dict[str, Any] = {"isolation": isolation}
+    nonce = os.urandom(8).hex()
     try:
         out["prepared"] = prepare_tree(repo, base, head, package, tree)
         own_dir = f"{PACKAGE_TESTS_DIR}/{package}" if package else None
         base_targets = [t for t in targets if (tree / t).exists()]
+        # What the base commit's own code collects (stage 184): every one of these has to be in the
+        # branch run's report. Collected on a checkout of the base, so no code of the change runs.
+        _git(repo, "worktree", "add", "--detach", str(base_tree), base)
+        collect_targets = [t for t in base_targets if (base_tree / t).exists()]
+        started = time.monotonic()
+        code, text = runner(base_tree, [*PYTEST, *collect_targets, "--collect-only", "-q", *COLLECT_FLAGS], timeout)
+        collected = collected_ids(text) if code == 0 else None
+        out["base_collected"] = {"count": len(collected or ()), "ok": collected is not None,
+                                 "seconds": round(time.monotonic() - started, 1)}
+        if collected is None:
+            out["base_collected"]["summary"] = ([ln for ln in text.strip().splitlines() if ln.strip()][-1:] or [""])[0][:200]
+        own_prefix = own_dir + "/" if own_dir else None
+        expected_base = [t for t in collected or () if not (own_prefix and t.startswith(own_prefix))]
+        expected_own = [t for t in collected or () if own_prefix and t.startswith(own_prefix)]
         args = list(base_targets) + ([f"--ignore={own_dir}"] if own_dir else [])
         started = time.monotonic()
-        code, text = runner(tree, [*PYTEST, *args, *PYTEST_FLAGS], timeout)
-        out["base_suite"] = {**parse_pytest(text, code), "seconds": round(time.monotonic() - started, 1),
-                             "targets": base_targets}
+        code, text, junit = _run_reported(runner, tree, args, timeout, f"{nonce}-base")
+        out["base_suite"] = {**parse_pytest(text, code, junit=junit, expected=expected_base),
+                             "seconds": round(time.monotonic() - started, 1), "targets": base_targets}
+        if collected is None:
+            out["base_suite"].update(ok=False, verdict_reason="the base commit's tests could not be collected")
         if own_dir and (tree / own_dir).is_dir() and any((tree / own_dir).rglob("test_*.py")):
             started = time.monotonic()
-            code, text = runner(tree, [*PYTEST, own_dir, *PYTEST_FLAGS], timeout)
-            out["own_tests"] = {**parse_pytest(text, code), "seconds": round(time.monotonic() - started, 1)}
+            code, text, junit = _run_reported(runner, tree, [own_dir], timeout, f"{nonce}-own")
+            out["own_tests"] = {**parse_pytest(text, code, junit=junit, expected=expected_own),
+                                "seconds": round(time.monotonic() - started, 1)}
         else:
             out["own_tests"] = {"ok": False, "passed": 0, "failed": 0, "errors": 0,
                                 "summary": "the change has no tests of its own"}
@@ -406,8 +706,10 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
     finally:
         try:
             _git(repo, "worktree", "remove", "--force", str(tree), check=False)
+            _git(repo, "worktree", "remove", "--force", str(base_tree), check=False)
         finally:
             shutil.rmtree(work, ignore_errors=True)
+            _git(repo, "worktree", "prune", check=False)
     return out
 
 
@@ -439,6 +741,12 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
         if found["outside"]:
             reasons.append("outside the plugin scope: " + ", ".join(found["outside"][:12])
                            + ("…" if len(found["outside"]) > 12 else ""))
+    if found["package"] and found["scope"] == "plugin":
+        report["reach"] = package_reach(repo, head, found["package"])
+        if report["reach"]:
+            reasons.append("the package reaches outside itself: " + "; ".join(
+                f"{r['path'].rsplit('/', 1)[-1]}:{r['line']} {r['what']}" for r in report["reach"][:6])
+                + ("…" if len(report["reach"]) > 6 else ""))
     report["doc"] = doc_rule(repo, base, head, changed)
     if not report["doc"]["ok"]:
         reasons.append(report["doc"]["reason"])
@@ -474,6 +782,9 @@ def render(report: Dict[str, Any]) -> str:
     if report.get("protected"):
         lines += ["", "**Protected paths touched (each needs its owner's review):**"]
         lines += [f"- {label}: {', '.join(paths[:8])}" for label, paths in sorted(report["protected"].items())]
+    if report.get("reach"):
+        lines += ["", "**Reaches outside its package (the host read the source before running it):**"]
+        lines += [f"- `{r['path']}`:{r['line']} {r['what']}" for r in report["reach"][:20]]
     doc = report.get("doc") or {}
     lines += ["", f"**Architecture entry:** {'present' if doc.get('ok') and doc.get('added') else 'missing or invalid'}"
               f" ({doc.get('added', 0)} line(s) added, {doc.get('removed', 0)} removed)"]
@@ -486,6 +797,11 @@ def render(report: Dict[str, Any]) -> str:
                   f"{suite['summary']} ({suite.get('seconds', 0)} s)."]
         if suite.get("failing"):
             lines += [f"- {t}" for t in suite["failing"][:15]]
+        if suite.get("missing"):
+            lines += [f"The base commit collects {suite['missing_count']} test(s) the run did not report:"]
+            lines += [f"- {t}" for t in suite["missing"][:15]]
+        if suite.get("output_said"):
+            lines += [f"(The run's own last line said: `{suite['output_said'][:150]}`; the grade is pytest's report.)"]
         if prep.get("restored_from_base") or prep.get("removed"):
             lines += ["", "Grading files this change had altered, put back to the base commit's "
                       "before the run: " + (", ".join((prep.get("restored_from_base") or []) + (prep.get("removed") or [])) or "none")]
@@ -500,7 +816,7 @@ def render(report: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-__all__ = ["ARCH_DOC", "GateError", "PACKAGES_DIR", "PACKAGE_TESTS_DIR", "PROTECTED", "changes",
+__all__ = ["ARCH_DOC", "GateError", "reach", "package_reach", "junit_key", "read_junit", "PACKAGES_DIR", "PACKAGE_TESTS_DIR", "PROTECTED", "changes",
            "classify", "container_argv", "container_runner", "default_runner", "doc_rule", "gate", "grading_user",
            "local_runner", "parse_pytest", "prepare_tree",
            "protected_label", "render", "run_tests", "scrubbed_env"]

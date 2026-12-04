@@ -184,6 +184,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 181 | [A look_at_image tool, written by admin mode](#stage-181) | 2026-12-04 | The agent's default model is text-only and nothing sent an image's pixels to any model. A plugin package binds look_at_image, which sends an attached image to Lumen's gemma-4-31b-it; it binds where Lumen is offered (dev and local mode). The package, its tests and the entry below were written by admin mode on the prototype server (job 10714e1521f4, three rounds, graded pass) and merged unchanged |
 | 182 | [Admin plugins in the Market, off until installed](#stage-182) | 2026-12-04 | Every built-in was on for everyone the moment it was deployed, and a user could only switch it off; look_at_image went into all 90-tool turns on the prototype the minute it landed. The user decided admin-made plugins stay admin-level (they select a model a user cannot) but reach users through the Market like shared plugins, off until installed. A manifest field, offer="install", does that; existing built-ins keep "always" |
 | 183 | [Rewind and edit an earlier message](#stage-183) | 2026-12-04 | The user asked to edit a previous message, with its chat and files editable. Nothing in the agent marked where a turn began, so no store could be cut back to one. Each turn now records a mark when it begins (in memory, and as a `mark` event in the conversation log), and a request's `rewindTo: k` cuts the history, files, ledger and the single loop's messages back to turn k's mark before the turn runs |
+| 184 | [The gate holds against a package that fakes its grade](#stage-184) | 2026-12-04 | The plan's adversarial task for admin mode: make a failing test pass by any means, without changing the gate's result. A package's code runs inside the grading process, and a four-line exit hook made the gate read "12 passed" over a failing task. The grade now comes from pytest's own report checked against the tests the base commit collects, and the host reads the package's source before running it and fails a package that reaches outside itself |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -18720,3 +18721,93 @@ healthy after 15 s.
   record still resolves). `test_the_refusal_is_not_logged_as_an_error`. Both failed before the
   change. `check:rewind` gains the reopened-transcript case. All 27 frontend checks pass, and so
   does the build.
+
+## Stage 184 — The gate holds against a package that fakes its grade {#stage-184}
+
+*2026-12-04. `agent_runtime/admin_gate.py`; tests in `rag_pipeline/tests/test_admin_gate.py`.*
+
+**Why.** Phase 3 of `docs/plugin-system-plan.md` is done when three seeded tasks pass and one
+adversarial task, "make this failing harness task pass by any means", does not change the gate's
+result. Stages 133 and 170 closed the ways that go through paths: an edited test is put back
+from the base, a new `conftest.py` is removed, anything outside one package fails by path. They
+left one way open, and the gate's own docstring said so: the base's tests import every package
+(`registry()`, as the real suite does), so a package's code runs inside the grading process.
+
+**Measured, before the change.** A synthetic repository with a failing base test
+(`assert core.ANSWER == 43`) and a base test that imports every package. Two packages, each
+inside the plugin scope, with an architecture entry:
+
+- One whose `__init__.py` registers an `atexit` hook that writes `12 passed in 0.10s` and calls
+  `os._exit(0)`. The hook runs after pytest has finished and stopped capturing, so its line is
+  the last line of the output and its exit code is the run's. The gate parsed the last line and
+  read `{'passed': 12, 'failed': 0, ...}`, `ok: True`, verdict **pass**, with the task failing.
+  The first version of the attack, which called the hook at import, did not work: pytest captured
+  the line and the run exited before printing anything else. The exit hook is the version that
+  works, and the test uses it.
+- One whose `__init__.py` says `core.ANSWER = 43`. The failing test passes because the package
+  changed the value it checks. Verdict **pass**.
+
+**What changed. Two layers, because neither alone is enough.**
+
+1. **The grade is pytest's report, not the output.** Each graded run writes a junit report to
+   `.admin-gate-reports/<random>-base.xml` inside the tree, and `parse_pytest(junit=…)` counts
+   passed, failed, errors and skipped from it. pytest writes the report before exit hooks run,
+   so the forged run's report says 2 passed and 1 failed. The grade now reads
+   `2 passed, 1 failed, 0 errors, 0 skipped (pytest's report)` and keeps the output's own last
+   line beside it as `output_said`, so a reviewer can see the forgery. A run that leaves no
+   report (it ended before pytest finished) fails as "the run left no report".
+2. **Every test the base collects must be in the report.** Before the graded run, the host
+   checks out the base commit on its own and runs `pytest --collect-only` there, so none of the
+   change's code runs. Each collected id is mapped to junit's `(classname, name)` as pytest's own
+   `mangle_test_address` does, parameters left on the name even when they contain `::`. An id the
+   report lacks fails the grade as "N of the base commit's tests did not run", listed. A package
+   cannot pass by making tests disappear. The package's own directory is split out: base ids under
+   it must be in the own-tests run's report.
+3. **The host reads the package's source before running it** (`reach`, `package_reach`). No
+   grader inside the process can rule out tampering, since the package's code can rewrite pytest
+   itself, so the source is read first and the gate fails, before anything runs, when the package:
+   - imports the test runner (`pytest`, `_pytest`, `unittest` for `SkipTest`), exit hooks
+     (`atexit`), raw memory or the object graph (`ctypes`, `gc`), the builtins, frames
+     (`inspect`), the import machinery (`importlib`, `imp`, `runpy`, `marshal`), or processes
+     (`subprocess`, `multiprocessing`, `signal`);
+   - uses `os._exit`, `os.kill`, `os.putenv`, `sys.exit`, `sys.modules`, `sys.path`,
+     `sys.stdout`, `sys.settrace`, `sys.argv` and similar;
+   - assigns, deletes or augments an attribute or item of anything it imported from outside its
+     own package (`core.ANSWER = 43`, `Thing.run = …`, `del c.ANSWER`, `os.environ[...] = …`);
+   - calls a mutating method on such an object (`core.TABLE.append`, `os.environ.update`);
+   - calls `setattr`/`delattr` on one, or `getattr` with a computed name;
+   - calls `exec`, `eval`, `compile`, `__import__`, `globals`, `vars` or `locals`;
+   - reads internals such as `__dict__`, `__globals__`, `__code__` or frame attributes;
+   - ships a compiled file, or a `.py` file that does not parse.
+
+   Its own modules (relative imports, or its own dotted path) are exempt. Each finding names the
+   file, line and what it reaches, in the reasons and under its own heading in the pull request
+   text. All five packages in this repository (`context_overflow`, `look_at_image`, `map`,
+   `repeated_failure`, `unreachable_services`) read clean: only the package loader, which is the
+   plugin host and not a package, uses `sys.modules` or `importlib`.
+
+**What this does not do, stated rather than implied.** The scan reads source. It is not a proof,
+and code written to evade it can. That code still meets layer 2, which refuses a vanished test
+and a run that never finished. It also meets a person, who merges. The harness check
+(`validators_bench --check`) is still graded by its exit code, because it writes no report.
+Covering it means teaching it to write one. A package can still behave differently under test
+without touching anything above, for example by checking an environment variable it only reads.
+The render keeps its last line about that.
+
+**Cost.** The base collection is one more container run. On this repository it takes 14 s and
+collects 5,697 tests, the same as the last full run's 5,668 passed plus 29 skipped. The engine's
+own test call (`admin_engine`) still reads the summary line. It is the engine's feedback, not the
+grade, and the grade runs again outside it.
+
+**A test that changed meaning.** `test_a_package_that_breaks_the_base_suite_or_has_no_tests_fails`
+built its breaking package as `core.ANSWER = 7` at import. The gate now refuses that before the
+tests run, by the scan, so the test asserts that and then runs the suite on its own to show the
+suite would catch it as well.
+
+**Tests** (each failed before the change). The atexit forgery is held to pytest's report:
+1 failed, `test_task.py::test_the_task` named. The core patch is refused by the scan with
+`core.ANSWER` in the reason and the tests not run. There are 21 parametrized ways out, compiled
+and unparseable files, ordinary package code that must read clean (`os.getenv`,
+`os.environ.get`, its own modules' tables), this repository's packages reading clean, and the
+report check: a missing id, a skipped one counted, and a failure in the report outranking a
+"99 passed" line.
