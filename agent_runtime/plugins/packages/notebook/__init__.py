@@ -607,7 +607,8 @@ PANEL = {
     "title": "Notebook", "slot": "composer", "widget": "notebook",
     "controls": [
         {"type": "text", "text": (
-            "Cells run in a live kernel in the sandbox, with no network. It keeps its variables "
+            "Cells run in a live kernel in the sandbox, which reaches the network only where this "
+            "deployment lets code runs reach it (by default it does not). It keeps its variables "
             "between runs, as in Jupyter; Run all restarts it and runs every cell from the top.")},
         {"type": "input", "id": "path", "label": "Notebook"},
         {"type": "input", "id": "index", "label": "Cell index (from 0, as the tools count)"},

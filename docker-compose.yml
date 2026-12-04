@@ -307,8 +307,11 @@ services:
   # out. Squid from Debian; it allows the level's hosts only (AGENT_CODE_EXEC_EGRESS: packages,
   # geodata, or all where AGENT_CODE_EXEC_EGRESS_ALLOW_ALL=1), only on public addresses, within
   # per-run caps, and logs each request with its run and turn to the egress_log volume.
-  # AGENT_CODE_EXEC_EGRESS_SECRET (in gateway.env) signs each run's login; the code-exec service
-  # needs the same value. It reads gateway.env only, never .env: nothing else here needs a secret.
+  # AGENT_CODE_EXEC_EGRESS_SECRET (in gateway.env) signs each run's login, and whatever starts the
+  # runs needs the same value. With the code-exec service (docker-compose.gateway.yml) that is the
+  # service, which reads gateway.env. Without it agent-api starts them and reads .env only, so put
+  # the secret in .env as well; missing, agent-api warns "... is unset; the run stays --network
+  # none" and every run stays offline (Stage G2.2).
   egress-proxy:
     profiles: ["gateway"]
     build:

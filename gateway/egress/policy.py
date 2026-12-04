@@ -377,7 +377,6 @@ http_port {port} ssl-bump tls-cert={cert} generate-host-certificates=off
 visible_hostname egress-proxy
 cache deny all
 cache_mem 0 MB
-dns_v4_first on
 forwarded_for delete
 via off
 httpd_suppress_version_string on

@@ -546,3 +546,9 @@ def test_the_service_records_each_run_under_its_turn(service, clean_env):
     assert len(recorded) == 1 and recorded[0]["run"].startswith("agentexec_")
     assert records.runs("another-turn-0001") == []
     assert records.runs("../etc") is None
+
+
+def test_no_directive_squid_5_calls_obsolete():
+    """Squid 5.7 logged "ERROR: Directive 'dns_v4_first' is obsolete" on every reconfigure."""
+    for lvl in ("packages", "geodata", "all"):
+        assert "dns_v4_first" not in _conf(lvl)

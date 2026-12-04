@@ -28,6 +28,9 @@ yarn-debug.log*
 yarn-error.log*
 package-lock.json
 
+# Gateway secrets (docker-compose.gateway.yml): never in the repository
+gateway.env
+
 # Logs
 *.log
 wkt_errors.log

@@ -233,6 +233,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
 | G2.1 | [Each user's compute environment, applied to their runs](#stage-g2-1) | 2026-12-01 | Behind `AGENT_CODE_EXEC_EGRESS_PROFILES` (off by default). Each run carries its user's level and added hosts (stage 124's record) in a profile the proxy reads and the run cannot reach; Squid asks a helper for each run's allowlist, on the CONNECT host and again on the TLS SNI. A user at `off` gets no network, the deployment's blocklist wins, and every address must still be public |
 | G2.2 | [The `all` egress level allowed no host](#stage-g2-2) | 2026-12-04 | `all` wrote `dstdomain -n .` and `ssl::server_name .`, which Squid 5.7 matched against no host, so the level refused everything. Now `dstdom_regex -n .` and `ssl::server_name_regex .`; the address rule and caps are unchanged |
+| G2.3 | [Five more findings from giving a notebook sandbox network](#stage-g2-3) | 2026-12-04 | Squid's obsolete `dns_v4_first` dropped; the compose comment says where the egress secret goes without the code-exec service; `gateway.env` git-ignored; the admin-frontend image builds from a clone (the lock is git-ignored); the notebook panel no longer says the kernel has no network |
 | G3b | [Storage answered at the gateway, and history pushed into the turn](#stage-g3b) | 2026-12-01 | Behind `AGENT_GATEWAY_STORAGE` on the front (off by default). The front answers conversations, traces, files, examples and the admin usage routes with the agent's own view functions, loads each turn's history after the agent's ownership check and sends it with the turn, and writes the turn's record that the agent hands back as the stream's last event. With history pushed, the agent makes no read or write of the conversation store for the turn |
 | G3c | [The gateway's final judges over an answer](#stage-g3c) | 2026-12-01 | Behind `AGENT_GATEWAY_CHECKS` on the front (off by default). The relayed answer is judged against records the gateway holds itself: its chat-only decision, the `map_layer` events it relayed, and the code runs its service started. A claim with no record behind it gets a correction in the agent's one banner, and the stored answer gets the same one. No retry, no edit to `supervisor/graph.py`. The embedding-model judge is not built: the gateway has no record of which model ran |
 | G3d | [The agent's secrets out](#stage-g3d) | 2026-12-01 | The agent can run with no platform signing secret, no OpenSearch credential and no model key. The front signs callers in on every forwarded route (`AGENT_GATEWAY_SIGNIN`) and the agent believes it; a new read-only search proxy (`gateway/search_proxy`) holds the search cluster's credentials and serves only knowledge-base reads; the model keys were already in the model proxy (G1). `AGENT_GATEWAY_NO_SECRETS=1` makes the agent refuse to start while it still holds one. All off by default |
@@ -14908,6 +14909,52 @@ server's measurement above.
 **Not done.** A deployment already running `all` keeps its old `squid.conf` until the egress image
 is rebuilt from this commit. The `dns_v4_first` warning (obsolete in Squid 5) is harmless and left
 alone.
+
+## Stage G2.3 — Five more findings from giving a notebook sandbox network {#stage-g2-3}
+
+2026-12-04. Reported by the server-management session alongside G2.2. It found them while giving
+the scratch server's notebook sandbox network through the egress proxy, at the user's request.
+The prototype has no sandbox network.
+
+**1. `dns_v4_first` is obsolete in Squid 5.** Squid logged "ERROR: Directive 'dns_v4_first' is
+obsolete" on every configure and reconfigure. The directive did nothing, so `squid_conf` no
+longer writes it. Test: `test_no_directive_squid_5_calls_obsolete`, at every level.
+
+**2. Without the code-exec service, agent-api never received the egress secret.** compose said
+`AGENT_CODE_EXEC_EGRESS_SECRET` lives in `gateway.env`, and that only the code-exec service needs
+it. In the direct layout, agent-api starts the runs itself and reads `.env` only. It saw no
+secret, logged "is unset; the run stays --network none", and every run stayed offline.
+
+The compose comment now says the secret belongs to whatever starts the runs, and must be in
+`.env` too when there is no service. Adding `gateway.env` to agent-api's `env_file` was rejected.
+That file holds the model keys, and G3d's point is that agent-api holds none of them
+(`AGENT_GATEWAY_NO_SECRETS`). This fix is the comment only, so it has no test.
+
+**3. `gateway.env` was not git-ignored.** compose tells operators to put secrets in it, and the
+repository is public. It is now in `.gitignore`. Test: `test_gateway_env_is_never_committed`.
+
+**4. The stage 214 image did not build from a clone.** `deploy/admin-frontend.Dockerfile` copied
+`map-ui-prototype/package-lock.json`. `.gitignore` leaves every `package-lock.json` out of the
+repository, so the file is in no clone. The server built it only after generating a lock itself.
+
+The Dockerfile now copies `package*.json` and runs `npm ci` when a lock is present, `npm install`
+otherwise. Test: `test_the_grading_image_copies_only_what_a_clone_has` requires a tracked file
+for every `COPY` source. It fails on the old Dockerfile.
+
+This corrects stage 214's claim that the image holds one lock's packages. With no tracked lock,
+the base never has one, so the gate's lock comparison never applies. The image's packages are
+whatever `npm install` resolved when it was built. A change still cannot add a package: every
+`package.json` edit except added `check:*` scripts is refused. Tracking the lock would make the
+packages reproducible, but un-ignoring it is a repository decision left to the maintainer.
+
+**5. The notebook panel said the kernel has no network.** The text read "Cells run in a live
+kernel in the sandbox, with no network". On the scratch server, with egress on, a cell fetched
+example.com (status 200), and the proxy logged it under the kernel's run id. The panel now says
+the kernel reaches the network only where the deployment lets code runs reach it, and not by
+default. `test_notebook_panel.py` pinned the old words; it now requires their absence.
+
+**Tests.** The three new tests fail on the old files (3 failed). The admin gate, admin frontend,
+gateway egress and notebook package suites pass: 167 passed, 6 skipped.
 
 ## Stage G3b — Storage answered at the gateway, and history pushed into the turn {#stage-g3b}
 

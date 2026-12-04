@@ -307,3 +307,32 @@ def test_a_real_grade_with_this_checkouts_packages(tmp_path, monkeypatch):
     out = af.grade(base, broken, [{"path": "src/shell/tabs.ts", "status": "M"}], runner=runner,
                    work_root=tmp_path / "w2", only=only)
     assert out["tsc"]["ok"] and out["failing"] == ["check:tabs"]
+
+
+# --- the grading image builds from a clone (Stage G2.2) --------------------------------------------
+
+def _tracked(pattern: str) -> list:
+    root = Path(__file__).resolve().parents[2]
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "--", pattern],
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        pytest.skip("not a git checkout")
+    return [line for line in out.stdout.splitlines() if line]
+
+
+def test_the_grading_image_copies_only_what_a_clone_has():
+    """The Dockerfile once copied map-ui-prototype/package-lock.json, which .gitignore leaves out
+    of every clone, so the image did not build from the repository (the server's report)."""
+    root = Path(__file__).resolve().parents[2]
+    text = (root / "deploy" / "admin-frontend.Dockerfile").read_text(encoding="utf-8")
+    copies = [line.split()[1:-1] for line in text.splitlines() if line.startswith("COPY ")]
+    assert copies
+    for sources in copies:
+        for src in sources:
+            assert _tracked(src), f"COPY {src}: no tracked file matches it"
+
+
+def test_gateway_env_is_never_committed():
+    root = Path(__file__).resolve().parents[2]
+    out = subprocess.run(["git", "-C", str(root), "check-ignore", "-q", "gateway.env"])
+    assert out.returncode == 0, "gateway.env holds the gateway's secrets and must be git-ignored"
