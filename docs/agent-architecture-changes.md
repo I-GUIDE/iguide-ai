@@ -18669,3 +18669,54 @@ page were all real.
   conversation is still running…".
 - No page errors in either run.
 
+**On the prototype server (2026-12-04, `3279c67`, every turn on deepseek-v4-flash).** Deployed
+with a backup and rollback tags; no streams were in flight at the recreate, and the server was
+healthy after 15 s.
+
+1. **Text edit passed.** "What is the capital of Illinois?", then "And its population?". The first
+   message was edited to "What is the capital of Indiana?" (`rewind: kept 0 turn(s), dropped 2`).
+   The transcript and the answer were about Indianapolis only. "What did I ask you before this
+   message?" answered "What is the capital of Indiana?", with no mention of Illinois.
+   `chat_history` afterwards held the two Indiana-era questions only.
+2. **File edit: the history passed, the file list failed.** Turn 2 attached towns.csv, and its run
+   wrote count_csv_rows.py. Turn 2 was edited with the CSV chip removed. The edited turn did not
+   see the CSV and answered from the image. But "is there a CSV attached to this conversation?"
+   answered yes, from `list_conversation_files`, which still listed towns.csv and the script.
+   The file store keys a conversation by the request's `threadId`, and the rewind had cut every
+   store but that one. Fixed in 183.1, below.
+3. **Map layers passed.** Champaign, then Piatt; the second message was edited to Vermilion. The
+   panel dropped Piatt when the edit was sent, and showed Champaign and Vermilion after the turn.
+4. **Refusal passed** on a conversation from before the deploy: the notice named the reason, the
+   transcript was unchanged, and the edit stayed in the composer. Two nits, both fixed in 183.1:
+   the server logged the refusal at ERROR, and the conversation's count went from 3 messages to
+   5, because the page's "Continuing …" line and the refusal notice were saved as messages.
+5. **No pencil during a running turn**, checked over three turns.
+6. **Built-in count passed:** "33 on · 5 off", matching the rows.
+
+**183.1, the dropped turns' files, and the page's own lines.**
+
+- **Files.** Each mark now records when its turn began (`at`, in memory and in the log's `mark`
+  event). A rewind hides, for the conversation's file-store session, the uploads attached only
+  on dropped turns plus every file of that session written since the first dropped turn began.
+  Uploads arrive before the turn that attaches them, so they are found from the session files
+  the cut removed, not by time. A file the edited message attaches again is not hidden, and is
+  brought back if it was. The list is kept in the file store (`hidden_files/<digest>.json`), so
+  it survives a restart. `find_files` honours it, which covers both `list_conversation_files` and
+  staging a file the code names by filename. The records stay, so a download link printed in a
+  dropped answer still resolves for its owner. Marks recorded before 183.1 have no time, so
+  rewinding to them hides uploads only, and the log line says how many files were hidden.
+- **Log level.** A refused edit is logged at INFO as "Agent chat edit refused (reason)". Any other
+  invalid request is still an error.
+- **The "Continuing … — N messages, N layers restored" line is gone**, at the maintainer's
+  suggestion. The transcript and the map show what came back. The line was saved with the
+  conversation, one more copy on every reopen, and counted. A session plugin's `restore` now
+  returns only what could NOT come back ("2 map layer(s) no longer available"), and the page
+  adds a line only then. Lines the page writes about the conversation are marked `notice`, and
+  are shown but never saved or counted. Old copies of the line in saved conversations are left
+  out when they are reopened (`withoutPageNotices`), matched narrowly enough that an answer
+  beginning with the same words is kept.
+- **Tests.** `test_the_dropped_turns_files_leave_the_conversations_file_list` (an upload and an
+  output of the dropped turn leave; a file re-attached to the edit stays; the dropped upload's
+  record still resolves). `test_the_refusal_is_not_logged_as_an_error`. Both failed before the
+  change. `check:rewind` gains the reopened-transcript case. All 27 frontend checks pass, and so
+  does the build.

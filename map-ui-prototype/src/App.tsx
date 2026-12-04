@@ -23,7 +23,7 @@ import { unavailableChoice } from './modelChoice';
 import { REPLAY_KEY, ReplayStrip, type ReplayVerdict } from './components/ReplayStrip';
 import { layerVerdicts, type ReplayMeta } from './replay';
 import {
-  deleteLocalCopies, deleteSession, listSessions, loadSession, newSessionId, rerenderMessages, saveSession, titleFor,
+  deleteLocalCopies, deleteSession, listSessions, loadSession, newSessionId, rerenderMessages, saveSession, titleFor, withoutPageNotices,
   type SessionSummary, type StoredSession,
 } from './sessionStore';
 
@@ -335,7 +335,8 @@ export default function App() {
       createdAt: now, updatedAt: now,
       threadId: threadRef.current,
       memoryId: memoryRef.current,
-      messages: msgs,
+      // A notice is about the page, not the conversation: not saved, not counted.
+      messages: msgs.filter((m) => !m.notice),
       layers: [],
       fileIds: [...new Set(sessionFileIds.current)],
       model: cfg.model, provider: cfg.provider,
@@ -416,12 +417,16 @@ export default function App() {
     memoryRef.current = rec.memoryId ?? null;
     sessionFileIds.current = [...(rec.fileIds || [])];
     pendingFileIds.current = [...(rec.fileIds || [])];
-    setMessages(rerenderMessages(rec.messages || [], resolveUrl));
-    // Each plugin brings back its part (the map re-fetches the layers) and says what it did.
-    const parts: string[] = [`${(rec.messages || []).length} messages`];
-    for (const part of host.list('session')) parts.push(...await part.restore(rec, host.shell()));
-    if ((rec.fileIds || []).length) parts.push(`${(rec.fileIds || []).length} file(s) re-attached`);
-    pushMsg({ role: 'agent', text: `Continuing "${rec.title}" — ${parts.join(', ')}.` });
+    setMessages(rerenderMessages(withoutPageNotices(rec.messages || []), resolveUrl));
+    // Each plugin brings back its part (the map re-fetches the layers). The transcript and the
+    // map show what came back, so the page says nothing more unless a part could not come back
+    // (stage 183.1). The "Continuing … — N messages, N layers restored" line it used to add was
+    // saved with the conversation, one more on every reopen, and counted as a message.
+    const missing: string[] = [];
+    for (const part of host.list('session')) missing.push(...await part.restore(rec, host.shell()));
+    if (missing.length) {
+      pushMsg({ role: 'agent', notice: true, text: `Not everything in this conversation could be brought back: ${missing.join(', ')}.` });
+    }
   }, [resolveUrl, pushMsg, tokenMode, asAgentConfig, foldIfNarrow]);
 
   const resetConversation = useCallback(() => {
@@ -620,7 +625,7 @@ export default function App() {
       if (edit && res.errorReason === 'rewind_refused') {
         // Refused before it ran (a rewind the server could not do): the conversation is as it
         // was, so the transcript goes back too, and the edit back into the composer.
-        setMessages([...before, { role: 'agent', text: `⚠ The message was not edited: ${res.error}` }]);
+        setMessages([...before, { role: 'agent', notice: true, text: `⚠ The message was not edited: ${res.error}` }]);
         return false;
       }
       // A question's answer text lists its options, for a client that draws no buttons. This one

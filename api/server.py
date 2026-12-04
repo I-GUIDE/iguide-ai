@@ -3391,7 +3391,7 @@ def agent_chat_stream():
             except ValueError as e:
                 # A validation error IS actionable as written — it describes the caller's own
                 # malformed request — so it is passed through rather than genericised.
-                logger.error(f"Agent chat stream validation error: {str(e)}")
+                _log_chat_validation(e)
                 refused = {"error": str(e), "code": "invalid_request", "retryable": False}
                 if getattr(e, "reason", None):
                     # An edit of an earlier message that was not made (stage 183): the client
@@ -3434,11 +3434,20 @@ def agent_chat_stream():
             },
         )
     except ValueError as e:
-        logger.error(f"Agent chat stream validation error: {str(e)}")
+        _log_chat_validation(e)
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         logger.error(f"Error processing agent chat stream: {str(e)}", exc_info=True)
         return jsonify({"error": f"Internal server error: {str(e)}"}), 500
+
+
+def _log_chat_validation(exc: ValueError) -> None:
+    """A refused rewind (stage 183) is the expected answer to an edit that cannot be made, and is
+    logged as information; any other invalid request stays an error (stage 183.1)."""
+    if getattr(exc, "reason", None):
+        logger.info("Agent chat edit refused (%s): %s", exc.reason, exc)
+    else:
+        logger.error(f"Agent chat stream validation error: {str(exc)}")
 
 
 @app.route('/query/batch', methods=['POST'])

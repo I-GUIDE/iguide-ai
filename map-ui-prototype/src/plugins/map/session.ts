@@ -54,7 +54,7 @@ export const mapSession: SessionHooks = {
       if (first?.data) fitView(first.data);
     }
     const missing = (rec.layers || []).length - restored.length;
-    return [`${restored.length} layer(s) restored`, ...(missing > 0 ? [`${missing} no longer available`] : [])];
+    return missing > 0 ? [`${missing} map layer(s) no longer available`] : [];
   },
 
   // An earlier message is being edited (stage 183): the layers the dropped turns added come off,

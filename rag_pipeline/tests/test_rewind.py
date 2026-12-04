@@ -218,3 +218,58 @@ def test_truncate_memory_keeps_the_first_entries(monkeypatch):
     assert mm.truncate_memory("m", 1) == 2
     assert updates == [[{"userQuery": "a"}]]
     assert mm.truncate_memory("m", 3) == 0 and len(updates) == 1, "nothing to cut: no write"
+
+
+def test_the_dropped_turns_files_leave_the_conversations_file_list(monkeypatch):
+    """Stage 183.1, from the prototype server: after an edit dropped turn 2, the agent's history
+    was clean but list_conversation_files still listed turn 2's upload and the script its run
+    wrote, because the file store keys a conversation by the request's threadId, which the rewind
+    never touched. A file the edited message attaches again stays listed."""
+    import json
+    import time
+
+    from agent_runtime import file_store
+    from agent_runtime.langchain_file_tools import list_conversation_files_tool
+
+    agent = Agent(monkeypatch)
+    inner = agent.stream
+
+    def stream(query, **kw):
+        n = len(agent.seen) + 1
+        file_store.create_output_file(f"turn{n}_output.py", "print(1)\n")
+        yield from inner(query, **kw)
+
+    monkeypatch.setattr(acs, "stream_agent_query_events", stream)
+    token = file_store.set_session("conv")
+    try:
+        a = file_store.create_output_file("a.png", "x")["file_id"]
+        agent.turn("one", files=[a])
+        time.sleep(0.02)
+        b = file_store.create_output_file("towns.csv", "x")["file_id"]
+        c = file_store.create_output_file("keep_me.csv", "x")["file_id"]
+        agent.turn("two", files=[b, c])
+        time.sleep(0.02)
+        agent.turn("two, edited", files=[c], rewind_to=1)
+
+        listed = sorted(f["filename"] for f in json.loads(list_conversation_files_tool())["files"])
+        assert listed == ["a.png", "keep_me.csv", "turn1_output.py", "turn3_output.py"], listed
+        # And code that names the file by its filename does not stage the dropped one.
+        assert file_store.find_files("towns.csv", include_unowned=False) == []
+        # A download link printed in the dropped answer still resolves for its owner.
+        assert file_store.get_file_record(b) is not None
+    finally:
+        file_store.reset_session(token)
+
+
+def test_the_refusal_is_not_logged_as_an_error(caplog):
+    """An expected refusal is the caller's request being declined, not a server fault."""
+    import logging
+
+    from api import server
+
+    with caplog.at_level(logging.INFO):
+        server._log_chat_validation(rewind.RewindRefused("no", "not_recorded"))
+        server._log_chat_validation(ValueError("bad field"))
+    levels = {r.getMessage(): r.levelno for r in caplog.records}
+    assert any(lvl == logging.INFO and "no" in msg for msg, lvl in levels.items())
+    assert any(lvl == logging.ERROR and "bad field" in msg for msg, lvl in levels.items())

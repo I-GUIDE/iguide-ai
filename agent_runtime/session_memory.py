@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional
 
@@ -297,16 +298,17 @@ def append_mark(thread_id: Optional[str], before: int,
     measures the log's own lists when it is applied."""
     if not thread_id:
         return
+    at = time.time()
     with _LOCK:
         mark = {"before": int(before), "turns": _absolute(thread_id, "turns", _STORE),
                 "files": _absolute(thread_id, "files", _FILES),
                 "actions": _absolute(thread_id, "actions", _ACTIONS),
-                "streams": dict(streams or {})}
+                "streams": dict(streams or {}), "at": at}
         _MARKS.setdefault(thread_id, []).append(mark)
         _MARKS.move_to_end(thread_id)
         while len(_MARKS) > _max_threads():
             _MARKS.popitem(last=False)
-    _log(thread_id, "mark", {"before": int(before)})
+    _log(thread_id, "mark", {"before": int(before), "at": at})
 
 
 def get_marks(thread_id: Optional[str]) -> List[Dict[str, Any]]:

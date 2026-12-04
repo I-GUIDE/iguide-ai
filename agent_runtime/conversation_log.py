@@ -162,7 +162,8 @@ def _apply(view: View, event: Dict[str, Any]) -> None:
     elif kind == "mark":
         view.marks.append({"before": int(event.get("before") or 0), "turns": len(view.turns),
                            "files": len(view.files), "actions": len(view.actions),
-                           "streams": {name: len(s.messages) for name, s in view.streams.items()}})
+                           "streams": {name: len(s.messages) for name, s in view.streams.items()},
+                           "at": float(event.get("at") or 0)})
     elif kind == "rewind":
         keep = int(event.get("keep") if event.get("keep") is not None else -1)
         if 0 <= keep < len(view.marks):

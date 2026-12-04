@@ -728,13 +728,16 @@ def _stream_turn(
 
 
 def _rewind_first(rewind_to: Optional[int], thread_id: Optional[str], memory_id: Optional[str],
-                  use_persistent_memory: bool, others: int) -> None:
+                  use_persistent_memory: bool, others: int, attached: Any = ()) -> None:
     if rewind_to is None:
         return
+    from agent_runtime.file_store import current_session
+
     pushed = pushed_memory.current() if use_persistent_memory else None
     rewind.rewind(thread_scope.scoped(thread_id or memory_id) if (thread_id or memory_id) else None,
                   rewind_to, others_running=others, memory_id=memory_id or thread_id,
-                  persistent=use_persistent_memory, pushed=pushed)
+                  persistent=use_persistent_memory, pushed=pushed,
+                  file_session=current_session(), attached=attached)
 
 
 def _key(kwargs: Mapping[str, Any]) -> Optional[str]:
@@ -747,7 +750,7 @@ def run_agent_chat(*, rewind_to: Optional[int] = None, **kwargs: Any) -> Dict[st
     (an edited earlier message, stage 183); a refusal raises ``rewind.RewindRefused``."""
     with rewind.turn_running(_key(kwargs)) as others:
         _rewind_first(rewind_to, kwargs.get("thread_id"), kwargs.get("memory_id"),
-                      bool(kwargs.get("use_persistent_memory", True)), others)
+                      bool(kwargs.get("use_persistent_memory", True)), others, kwargs.get("file_ids") or ())
         return _run_turn(**kwargs)
 
 
@@ -757,7 +760,7 @@ def stream_agent_chat_events(*, rewind_to: Optional[int] = None,
     until the stream ends or its reader goes away."""
     with rewind.turn_running(_key(kwargs)) as others:
         _rewind_first(rewind_to, kwargs.get("thread_id"), kwargs.get("memory_id"),
-                      bool(kwargs.get("use_persistent_memory", True)), others)
+                      bool(kwargs.get("use_persistent_memory", True)), others, kwargs.get("file_ids") or ())
         yield from _stream_turn(**kwargs)
 
 

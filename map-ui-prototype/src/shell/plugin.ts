@@ -122,7 +122,8 @@ export interface TurnHooks {
 export interface SessionHooks {
   /** Fields this plugin adds to the saved conversation. */
   snapshot(): Partial<StoredSession>;
-  /** Bring back what `snapshot` saved. Returns phrases for the "Continuing …" line. */
+  /** Bring back what `snapshot` saved. Returns a phrase for each thing that could NOT come back
+   *  ("2 layer(s) no longer available"); nothing when all of it did (stage 183.1). */
   restore(rec: StoredSession, shell: Shell): Promise<string[]>;
   /** A new conversation starts. */
   reset(shell: Shell): void;

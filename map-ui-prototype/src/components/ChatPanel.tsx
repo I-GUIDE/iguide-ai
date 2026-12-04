@@ -31,6 +31,9 @@ export interface EditRequest { index: number; keep: Attachment[] }
 export interface ChatMessage {
   role: 'user' | 'agent';
   text?: string;
+  /** A line the page wrote about the conversation, not part of it (stage 183.1): a refused edit,
+   *  what a reopened conversation could not bring back. Shown, never saved or counted. */
+  notice?: boolean;
   /** What the user attached to this message (user messages only). */
   attachments?: Attachment[];
   html?: string;

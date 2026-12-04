@@ -1,5 +1,6 @@
 // node check for planEdit (stage 183): which turns the server keeps and which files leave.
 import { planEdit } from './rewind';
+import { withoutPageNotices } from './sessionStore';
 import type { ChatMessage } from './components/ChatPanel';
 
 let failed = 0;
@@ -34,5 +35,20 @@ eq('nothing is attached once every file is removed', [first.sessionFileIds, firs
 const last = planEdit(msgs, 6, [{ name: 'd.csv', file_id: 'file_d' }], all, []);
 eq('editing the last keeps two', last.rewindTo, 2);
 eq('keeping every file changes no file', last.sessionFileIds, all);
+
+// --- stage 183.1: the page's own lines are not part of the conversation ---------------------
+{
+  const saved = [
+    { role: 'user' as const, text: 'q' },
+    { role: 'agent' as const, text: 'Continuing "q" — 2 messages, 1 layer(s) restored.' },
+    { role: 'agent' as const, markdown: 'an answer', text: 'an answer' },
+    { role: 'agent' as const, text: 'Continuing "q" — 3 messages, 1 layer(s) restored, 1 file(s) re-attached.' },
+    { role: 'agent' as const, notice: true, text: '⚠ The message was not edited: …' },
+    { role: 'agent' as const, markdown: 'Continuing "the analysis" — 2 messages was the plan', text: 'Continuing "the analysis" — 2 messages was the plan' },
+  ];
+  const kept = withoutPageNotices(saved);
+  eq('a reopened conversation drops the old Continuing lines and page notices',
+    kept.map((m) => m.text), ['q', 'an answer', 'Continuing "the analysis" — 2 messages was the plan']);
+}
 
 if (failed) { console.error(`${failed} failed`); process.exit(1); }

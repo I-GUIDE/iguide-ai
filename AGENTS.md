@@ -758,7 +758,9 @@ and ledger. A turn after a restart then sends the model the same request as with
 - **A conversation can be rewound to an earlier turn** (`rewindTo`, `agent_runtime/rewind.py`,
   stage 183): each turn records a `mark` where it begins, and a `rewind` event cuts the view back
   to one. New per-conversation state in the log must be cut there too (in `_apply`'s `rewind`), or
-  an edited message will still see what the dropped turns left behind.
+  an edited message will still see what the dropped turns left behind. State kept outside the log
+  needs its own cut: the file store keys a conversation by the request's `threadId`, and its
+  dropped files stayed listed until the rewind hid them (`file_store.hide_files`, stage 183.1).
 
 Three things cost a deploy cycle each and are worth not rediscovering. `tool_results` entries
 are `{name, tool_call_id, content}` with content a JSON **string** — reading `output`/`result`

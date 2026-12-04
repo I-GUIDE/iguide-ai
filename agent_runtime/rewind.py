@@ -20,8 +20,10 @@ What is refused, with the reason, rather than half done:
 * the marks do not line up with the client's count, which happens for turns from before this
   stage, after a restart with the log off, or when the history and the marks disagree.
 
-Left as they are, and said in the architecture doc: the traces of dropped turns, and files that
-dropped turns wrote into the conversation's sandbox workspace.
+The dropped turns' files leave the file store's lookups for the conversation (stage 183.1); their
+records stay, so a printed download link still resolves. Left as they are, and said in the
+architecture doc: the traces of dropped turns, and files that dropped turns wrote into the
+conversation's sandbox workspace.
 """
 from __future__ import annotations
 
@@ -106,7 +108,8 @@ def _marks(thread_id: str) -> tuple:
 
 def rewind(thread_id: Optional[str], keep: int, *, others_running: int = 0,
            memory_id: Optional[str] = None, persistent: bool = False,
-           pushed: Any = None) -> Dict[str, Any]:
+           pushed: Any = None, file_session: Optional[str] = None,
+           attached: Any = ()) -> Dict[str, Any]:
     """Keep the conversation's first ``keep`` turns. Raises :class:`RewindRefused`."""
     if not thread_id:
         raise RewindRefused("There is no conversation to rewind: send its threadId.",
@@ -140,8 +143,9 @@ def rewind(thread_id: Optional[str], keep: int, *, others_running: int = 0,
                                 "history_unavailable") from exc
     from agent_runtime import conversation_log
     from agent_runtime.code_loop import THREADS
-    from agent_runtime.session_memory import forget, truncate_to_mark
+    from agent_runtime.session_memory import forget, get_session_files, truncate_to_mark
 
+    files_before = get_session_files(thread_id)
     if from_log:
         if not conversation_log.append(thread_id, "rewind", {"keep": keep}):
             raise RewindRefused("The rewind could not be recorded in the conversation's log.",
@@ -152,11 +156,36 @@ def rewind(thread_id: Optional[str], keep: int, *, others_running: int = 0,
     else:
         truncate_to_mark(thread_id, keep)
         THREADS.cut(thread_id, mark.get("streams") or {})
+    hidden = _hide_dropped_files(file_session, files_before, get_session_files(thread_id),
+                                 mark.get("at"), attached)
     dropped_turns = len(marks) - keep
-    logger.info("rewind: kept %d turn(s), dropped %d (history entries removed: %d; from %s)",
-                keep, dropped_turns, dropped_history, "the log" if from_log else "memory")
-    return {"kept": keep, "dropped": dropped_turns, "files": mark.get("files"),
+    logger.info("rewind: kept %d turn(s), dropped %d (history entries removed: %d; files hidden: %d; "
+                "from %s)", keep, dropped_turns, dropped_history, hidden,
+                "the log" if from_log else "memory")
+    return {"kept": keep, "dropped": dropped_turns, "files": mark.get("files"), "files_hidden": hidden,
             "source": "log" if from_log else "memory"}
+
+
+def _hide_dropped_files(file_session: Optional[str], before: List[str], after: List[str],
+                        since: Any, attached: Any) -> int:
+    """Leave the dropped turns' files out of the file store's lookups for this conversation (stage
+    183.1): uploads attached only on dropped turns, and every file of the conversation written
+    since the first dropped turn began. A file the edited message attaches again is kept. Never
+    raises: the rewind has happened, and a file left listed is the lesser fault."""
+    if not file_session:
+        return 0
+    try:
+        from agent_runtime import file_store
+
+        again = {str(f) for f in attached or () if f}
+        dropped = (set(before) - set(after)) | set(file_store.session_files_since(file_session, float(since or 0)))
+        dropped -= again
+        file_store.hide_files(file_session, dropped)
+        file_store.unhide_files(file_session, again)
+        return len(dropped)
+    except Exception:  # noqa: BLE001
+        logger.warning("rewind: the dropped turns' files could not be hidden", exc_info=True)
+        return 0
 
 
 __all__: List[str] = ["RewindRefused", "parse", "turn_running", "record_mark", "rewind"]

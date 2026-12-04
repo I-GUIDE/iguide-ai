@@ -455,6 +455,67 @@ def managed_path_record(path: Any, *, write: bool = False) -> Optional[Dict[str,
     return record
 
 
+# Files of a conversation that an edit of an earlier message dropped (stage 183.1). The store
+# keys a conversation by the request's threadId, and a rewind cuts the agent's own stores, so
+# without this list the dropped turns' uploads and outputs stayed in every lookup a later turn
+# makes (list_conversation_files, staging by filename). The records and their bytes stay: a
+# download link printed in the dropped answer still resolves for its owner.
+
+def _hidden_path(session: str) -> Path:
+    import hashlib
+
+    return storage_root() / "hidden_files" / (hashlib.sha256(session.encode("utf-8")).hexdigest()[:40] + ".json")
+
+
+def hidden_files(session: Optional[str]) -> set:
+    if not session:
+        return set()
+    try:
+        return set(json.loads(_hidden_path(session).read_text(encoding="utf-8")).get("ids") or [])
+    except Exception:  # noqa: BLE001 - nothing recorded, or unreadable: nothing hidden
+        return set()
+
+
+def _write_hidden(session: str, ids: set) -> None:
+    path = _hidden_path(session)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"ids": sorted(ids)}), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def hide_files(session: Optional[str], ids: Any) -> None:
+    """Leave ``ids`` out of this conversation's lookups."""
+    ids = {str(i) for i in ids or () if i}
+    if session and ids:
+        _write_hidden(session, hidden_files(session) | ids)
+
+
+def unhide_files(session: Optional[str], ids: Any) -> None:
+    """Bring ``ids`` back: a file the user attached again."""
+    ids = {str(i) for i in ids or () if i}
+    held = hidden_files(session)
+    if session and ids & held:
+        _write_hidden(session, held - ids)
+
+
+def session_files_since(session: Optional[str], since: float) -> List[str]:
+    """Ids of this conversation's own records whose file was written at or after ``since``."""
+    if not session or not since:
+        return []
+    out = []
+    for meta_path in _metadata_dir().glob("*.json"):
+        try:
+            record = json.loads(meta_path.read_text(encoding="utf-8"))
+            if record.get("session") != session:
+                continue
+            if _record_path(record).stat().st_mtime >= since:
+                out.append(str(record.get("file_id")))
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
 def find_files(name: Optional[str] = None, *, suffix: Optional[str] = None,
                kind: Optional[str] = None, limit: int = 20,
                session: Any = _UNSET,
@@ -485,6 +546,7 @@ def find_files(name: Optional[str] = None, *, suffix: Optional[str] = None,
     # `session` and stays visible to everyone: the store holds 1,325 of them and hiding the lot
     # would break every reuse the demo depends on. Pass session=None to search across all.
     want_session = current_session() if session is _UNSET else session
+    hidden = hidden_files(want_session)
     out: List[Dict[str, Any]] = []
     for meta_path in _metadata_dir().glob("*.json"):
         try:
@@ -500,6 +562,8 @@ def find_files(name: Optional[str] = None, *, suffix: Optional[str] = None,
             continue
         owner = record.get("session")
         if want_session and owner and owner != want_session:
+            continue
+        if hidden and record.get("file_id") in hidden:
             continue
         if want_session and not owner and not include_unowned:
             continue

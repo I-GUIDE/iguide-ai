@@ -132,6 +132,14 @@ export function answerMarkdown(m: ChatMessage): string | undefined {
  * Only a finished answer that was rendered (`html` set). A streaming message, an error (no
  * html, a `⚠` text) and an answer with no stored markdown keep exactly what was saved.
  */
+/** A saved transcript without the lines the page wrote about it (stage 183.1): ``notice``
+ *  messages, and the "Continuing "…" — N messages, …" line every reopen used to append, which
+ *  conversations saved before then still carry, one per reopen. */
+export function withoutPageNotices(messages: ChatMessage[]): ChatMessage[] {
+  return messages.filter((m) => !m.notice
+    && !(m.role === 'agent' && !m.markdown && !m.html && /^Continuing ".*" — \d+ messages/.test(m.text || '')));
+}
+
 export function rerenderMessages(messages: ChatMessage[],
                                  resolveUrl: (u: string) => string): ChatMessage[] {
   return messages.map((m) => {
