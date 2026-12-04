@@ -114,6 +114,10 @@ class View:
     turns: List[Dict[str, Any]] = field(default_factory=list)
     files: List[str] = field(default_factory=list)
     actions: List[Dict[str, Any]] = field(default_factory=list)
+    # Where each turn began (stage 183): the lengths of the lists above and of each stream when
+    # its ``mark`` event was applied, plus ``before``, the turns its history held. A ``rewind``
+    # cuts everything back to one of them.
+    marks: List[Dict[str, Any]] = field(default_factory=list)
     offset: int = 0
     events: int = 0
 
@@ -155,8 +159,23 @@ def _apply(view: View, event: Dict[str, Any]) -> None:
                 view.files.append(str(f))
     elif kind == "actions":
         view.actions.extend(dict(r) for r in (event.get("rows") or []) if isinstance(r, dict))
+    elif kind == "mark":
+        view.marks.append({"before": int(event.get("before") or 0), "turns": len(view.turns),
+                           "files": len(view.files), "actions": len(view.actions),
+                           "streams": {name: len(s.messages) for name, s in view.streams.items()}})
+    elif kind == "rewind":
+        keep = int(event.get("keep") if event.get("keep") is not None else -1)
+        if 0 <= keep < len(view.marks):
+            mark = view.marks[keep]
+            del view.turns[mark["turns"]:], view.files[mark["files"]:]
+            del view.actions[mark["actions"]:], view.marks[keep:]
+            for name, found in view.streams.items():
+                del found.messages[mark["streams"].get(name, 0):]
+                # A compaction names messages and folds turns; after a cut it may name ones that
+                # are gone, so the stream starts uncompacted and compacts again when it must.
+                found.compaction = None
     elif kind == "cleared":
-        view.turns, view.files, view.actions = [], [], []
+        view.turns, view.files, view.actions, view.marks = [], [], [], []
     # An unknown kind is a later version's: skipped, never an error.
 
 

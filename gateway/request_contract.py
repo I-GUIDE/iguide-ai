@@ -238,6 +238,10 @@ def _normalize_agent_chat_request(data: dict) -> dict:
     # Per-request A/B of the orchestration shape. Without this the two architectures could
     # only be compared by restarting the deployment between arms.
     unified_peer = _coalesce(data.get("unifiedPeer"), data.get("unified_peer"))
+    # Keep the conversation's first N turns before this one runs: the user edited an earlier
+    # message (stage 183). A malformed value is the caller's error, refused here.
+    from agent_runtime.rewind import parse as _parse_rewind
+    rewind_to = _parse_rewind(_coalesce(data.get("rewindTo"), data.get("rewind_to")))
 
     return {
         "user_query": str(user_query).strip() if user_query is not None else "",
@@ -277,6 +281,7 @@ def _normalize_agent_chat_request(data: dict) -> dict:
             (str(llm_model).strip() or None)
             if (llm_model and _client_may_choose_the_model()) else None),
         "reasoning_effort": (str(reasoning_effort).strip() or None) if reasoning_effort else None,
+        "rewind_to": rewind_to,
     }
 
 

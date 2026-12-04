@@ -114,6 +114,10 @@ export function mapTurn(turn: TurnCtx): TurnHooks {
   // only in the trace: the trace is folded once the turn ends, and the answer above it may say
   // the layer is on the map.
   const undrawn: string[] = [];
+  // The layers on the map when the turn began: what is there at its end and was not then is what
+  // this turn added, kept on its message so an edit that drops the turn can take them off
+  // (stage 183).
+  const before = new Set(layersNow().map((l) => l.id));
 
   const drawLayer = async (layer: MapLayerEvent) => {
     refs.mapLayerDelivered = true;
@@ -246,6 +250,8 @@ export function mapTurn(turn: TurnCtx): TurnHooks {
           + 'the turn was saved without it', kind: 'warn' });
       }
       if (undrawn.length) turn.patch({ mapWarnings: [...undrawn] });
+      const added = layersNow().map((l) => l.id).filter((id) => !before.has(id));
+      if (added.length) turn.patch({ mapLayerIds: added });
     },
   };
 }

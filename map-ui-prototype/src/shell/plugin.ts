@@ -8,7 +8,7 @@
 // the page: its interface is a declared panel the page draws (src/panels.ts).
 import type { ComponentType } from 'react';
 import type { AgentConfig, FileRecord, StreamOpts, StreamResult, TraceLine } from '../agentClient';
-import type { AgentCfg, ChatMessage, Mode } from '../components/ChatPanel';
+import type { AgentCfg, Attachment, ChatMessage, Mode } from '../components/ChatPanel';
 import type { ReplayMeta } from '../replay';
 import type { StoredSession } from '../sessionStore';
 import type { SlotDecl } from './slots';
@@ -126,6 +126,10 @@ export interface SessionHooks {
   restore(rec: StoredSession, shell: Shell): Promise<string[]>;
   /** A new conversation starts. */
   reset(shell: Shell): void;
+  /** An earlier message is being edited (stage 183): ``dropped`` are the messages from it on,
+   *  which leave the conversation, ``kept`` those before it, and ``keepFiles`` the edited
+   *  message's files the user kept. Undo what the dropped turns added. */
+  rewind?(dropped: ChatMessage[], kept: ChatMessage[], keepFiles: Attachment[], shell: Shell): void;
 }
 
 export interface UploadHooks {

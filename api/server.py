@@ -2584,6 +2584,7 @@ def agent_chat():
                 llm_provider=normalized.get("llm_provider"),
                 llm_model=normalized.get("llm_model"),
                 reasoning_effort=normalized.get("reasoning_effort"),
+                rewind_to=normalized.get("rewind_to"),
             )
             return jsonify(_format_agent_chat_result(raw)), 200
         finally:
@@ -3203,6 +3204,7 @@ def agent_chat_stream():
                     llm_provider=normalized.get("llm_provider"),
                     llm_model=normalized.get("llm_model"),
                     reasoning_effort=normalized.get("reasoning_effort"),
+                    rewind_to=normalized.get("rewind_to"),
                 ):
                     event_name = str(item.get("event") or "message")
                     payload = item.get("data") or {}
@@ -3390,8 +3392,12 @@ def agent_chat_stream():
                 # A validation error IS actionable as written — it describes the caller's own
                 # malformed request — so it is passed through rather than genericised.
                 logger.error(f"Agent chat stream validation error: {str(e)}")
-                yield _sse_event("error", {"error": str(e), "code": "invalid_request",
-                                           "retryable": False})
+                refused = {"error": str(e), "code": "invalid_request", "retryable": False}
+                if getattr(e, "reason", None):
+                    # An edit of an earlier message that was not made (stage 183): the client
+                    # puts its transcript back, since nothing of the conversation changed.
+                    refused.update(reason="rewind_refused", detail=e.reason)
+                yield _sse_event("error", refused)
             except Exception as e:
                 logger.error(f"Error streaming agent chat: {str(e)}", exc_info=True)
                 if error_emitted:

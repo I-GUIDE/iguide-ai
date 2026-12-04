@@ -1031,3 +1031,12 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .sent-img { max-width: 220px; max-height: 180px; border-radius: 12px; border: 1px solid var(--line); object-fit: cover; display: block; background: var(--soft); }
 .sent-file { display: flex; align-items: center; gap: 8px; max-width: 240px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 
+
+/* Editing an earlier message (stage 183): a quiet pencil beside a sent message, shown on hover
+   and to the keyboard, and a line above the composer while the edit is open. */
+.msg-edit { align-self: center; border: 0; background: none; box-shadow: none; color: var(--muted); padding: 4px; border-radius: 8px; cursor: pointer; opacity: 0; transition: opacity .12s; }
+.turn.user:hover .msg-edit, .msg-edit:focus-visible { opacity: 1; }
+.msg-edit:hover { background: var(--soft); color: var(--ink); }
+@media (hover: none) { .msg-edit { opacity: .7; } }
+.bubble.user.is-editing { outline: 2px dashed var(--muted); outline-offset: 3px; }
+.edit-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--muted); padding: 0 4px 8px; }

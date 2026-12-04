@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { ChatPanel, isImageFile, type Attaching, type ChatMessage, type Mode, type AgentCfg } from './components/ChatPanel';
+import { planEdit } from './rewind';
+import { ChatPanel, isImageFile, type Attaching, type ChatMessage, type EditRequest, type Mode, type AgentCfg } from './components/ChatPanel';
 import { TopNav } from './components/TopNav';
 import { ChatsSection } from './components/ChatsSection';
 import { SegmentedControl } from './components/SegmentedControl';
@@ -507,12 +508,29 @@ export default function App() {
   }, [asAgentConfig]);
 
   // ---- LIVE: drive the real agent over SSE, updating the map from events ----
-  const runLive = useCallback(async (text: string, att?: Attaching[]): Promise<boolean | void> => {
+  const runLive = useCallback(async (text: string, att?: Attaching[], edit?: EditRequest): Promise<boolean | void> => {
     let agentIdx = -1;
-    const attachments = (att || []).map((a) => ({ name: a.file.name, size: a.file.size,
-                                                  image: isImageFile(a.file), preview: a.preview }));
+    const fresh = (att || []).map((a) => ({ name: a.file.name, size: a.file.size,
+                                            image: isImageFile(a.file), preview: a.preview }));
+    // An edited message keeps the files of the original the user left in (stage 183).
+    const attachments = [...(edit?.keep || []), ...fresh];
     const userMsg: ChatMessage = attachments.length ? { role: 'user', text, attachments } : { role: 'user', text };
-    setMessages((prev) => { const base = [...prev, userMsg]; agentIdx = base.length; return [...base, { role: 'agent', streaming: true, trace: [] }]; });
+    // Editing an earlier message: the turns from it on are dropped here and on the server
+    // (`rewindTo`, the number of turns kept), and their files leave the conversation unless kept.
+    const before = messagesRef.current;
+    let rewindTo: number | undefined;
+    if (edit) {
+      const plan = planEdit(before, edit.index, edit.keep, sessionFileIds.current, pendingFileIds.current);
+      rewindTo = plan.rewindTo;
+      sessionFileIds.current = plan.sessionFileIds;
+      pendingFileIds.current = plan.pendingFileIds;
+      for (const part of host.list('session')) part.rewind?.(plan.dropped, plan.kept, edit.keep, host.shell());
+    }
+    setMessages((prev) => {
+      const base = [...(edit ? prev.slice(0, edit.index) : prev), userMsg];
+      agentIdx = base.length;
+      return [...base, { role: 'agent', streaming: true, trace: [] }];
+    });
     const patch = (up: Partial<ChatMessage>) => setMessages((prev) => { if (agentIdx < 0 || agentIdx >= prev.length) return prev; const n = prev.slice(); n[agentIdx] = { ...n[agentIdx], ...up }; return n; });
     const trace: TraceLine[] = [];
     const addTrace = (t: TraceLine) => { trace.push(t); patch({ trace: [...trace] }); };
@@ -553,10 +571,10 @@ export default function App() {
           if (j >= 0) used.add(j);
           return j >= 0 ? recs[j] : undefined;
         };
-        const done = attachments.map((a, k) => {
+        const done = [...(edit?.keep || []), ...fresh.map((a, k) => {
           const r = recFor(a.name, k);
           return r ? { ...a, file_id: r.file_id, download_url: r.download_url } : a;
-        });
+        })];
         setMessages((prev) => {
           const i = agentIdx - 1;
           if (i < 0 || !prev[i] || prev[i].role !== 'user') return prev;
@@ -568,7 +586,7 @@ export default function App() {
         threadId: threadRef.current, memoryId: memoryRef.current,
         fileIds: pendingFileIds.current, agentDev: true,
         ...req.opts,
-        extra: req.extra,
+        extra: rewindTo === undefined ? req.extra : { ...req.extra, rewindTo },
       }, asAgentConfig(), {
         // A plugin that handles an event owns it (the map's map_layer and map_action).
         onEvent: (name, payload) => {
@@ -599,6 +617,12 @@ export default function App() {
         onCodeProgress: (cp) => patch({ progress: cp.stage === 'finished' ? undefined : { ...cp, at: Date.now() } }),
       });
       pendingFileIds.current = []; // attached to the thread server-side now
+      if (edit && res.errorReason === 'rewind_refused') {
+        // Refused before it ran (a rewind the server could not do): the conversation is as it
+        // was, so the transcript goes back too, and the edit back into the composer.
+        setMessages([...before, { role: 'agent', text: `⚠ The message was not edited: ${res.error}` }]);
+        return false;
+      }
       // A question's answer text lists its options, for a client that draws no buttons. This one
       // draws them, so the card shows the question alone.
       const shown = res.question?.options.length ? res.question.question : res.answer;
@@ -724,8 +748,8 @@ export default function App() {
 
   // A message and the files waiting in the composer. Offline, the files go to the plugins the way
   // a picked file always did, then the message.
-  const runAgent = useCallback(async (text: string, att?: Attaching[]): Promise<boolean | void> => {
-    if (mode === 'live') return runLive(text, att);
+  const runAgent = useCallback(async (text: string, att?: Attaching[], edit?: EditRequest): Promise<boolean | void> => {
+    if (mode === 'live') return runLive(text, att, edit);
     if (att && att.length) await onUpload(att.map((a) => a.file));
     return runLocal(text);
   }, [mode, runLive, runLocal, onUpload]);
@@ -898,6 +922,7 @@ export default function App() {
           models={models}
           mode={mode} cfg={cfg} showSettings={showSettings && !demoMode && !tokenMode} resolveUrl={resolveUrl}
           onSend={runAgent}
+          canEdit={mode === 'live'}
         onStop={stopTurn}
           onUpload={onUpload}
           loadFile={loadFile}

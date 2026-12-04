@@ -361,6 +361,9 @@ export interface StreamResult {
   threadId?: string;
   memoryId?: string;
   error?: string;
+  /** The error's `reason`, when the server gave one (`rewind_refused`: the edit was not made,
+   *  and nothing of the conversation changed). */
+  errorReason?: string;
 }
 
 export function apiBase(cfg: AgentConfig): string {
@@ -660,6 +663,7 @@ export async function streamChat(
         break;
       case 'error':
         state.error = p.error || p.message || 'Request failed';
+        if (p.reason) state.errorReason = String(p.reason);
         break;
       // The graph's own progress: "Routing the request", "Running analysis workflow",
       // "supervisor -> analyze (decision)", "Composing answer". There was no case for it, so

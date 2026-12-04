@@ -85,7 +85,7 @@ import time
 import uuid
 from collections import OrderedDict
 from types import SimpleNamespace
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 
@@ -303,6 +303,11 @@ class _CompactionStore:
         with self._lock:
             self._items.clear()
 
+    def forget(self, key: str) -> None:
+        """Start a thread uncompacted, in this process (a rewind cut it, stage 183)."""
+        with self._lock:
+            self._items.pop(key, None)
+
 
 COMPACTIONS = _CompactionStore()
 
@@ -459,6 +464,39 @@ class ThreadStore:
     def clear(self) -> None:
         with self._lock:
             self._threads.clear()
+
+    # -- rewinding (stage 183) -----------------------------------------------------------------
+    def keys_of(self, conversation: str) -> List[str]:
+        """The loop threads this process holds for a conversation (``<conversation>::<label>``)."""
+        with self._lock:
+            return self._keys_of(conversation)
+
+    def _keys_of(self, conversation: str) -> List[str]:
+        prefix = f"{conversation}{conversation_log.SEPARATOR}"
+        return [k for k in self._threads if k.startswith(prefix)]
+
+    def lengths(self, conversation: str) -> Dict[str, int]:
+        """Each held thread's length, by its label: what a turn's mark records."""
+        with self._lock:
+            return {conversation_log.split(k)[1]: len(self._threads[k])
+                    for k in self._keys_of(conversation)}
+
+    def cut(self, conversation: str, lengths: Mapping[str, int]) -> None:
+        """Cut each held thread back to the length a mark recorded (0 for one begun after it),
+        and start it uncompacted. Memory only: the log is cut by its own ``rewind`` event."""
+        for key in self.keys_of(conversation):
+            keep = int(lengths.get(conversation_log.split(key)[1], 0))
+            with self._lock:
+                if key in self._threads:
+                    del self._threads[key][keep:]
+            COMPACTIONS.forget(key)
+
+    def forget(self, conversation: str) -> None:
+        """Drop this process's copy of a conversation's threads; its log is the record."""
+        for key in self.keys_of(conversation):
+            with self._lock:
+                self._threads.pop(key, None)
+            COMPACTIONS.forget(key)
 
 
 THREADS = ThreadStore()

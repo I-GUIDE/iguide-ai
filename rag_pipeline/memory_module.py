@@ -767,6 +767,25 @@ def update_memory(
         raise
 
 
+def truncate_memory(memory_id: str, keep: int) -> int:
+    """Keep the first ``keep`` entries of a conversation's history and drop the rest: the user
+    rewound to an earlier message to edit it (architecture stage 183). Returns how many went.
+
+    The snapshot the client renders is not touched here: the client writes it whole after the
+    edited turn, as after any turn."""
+    client = _get_opensearch_client()
+    doc = client.get(index=MEMORY_INDEX, id=memory_id)
+    if _is_tombstone(doc["_source"]):
+        raise ConversationDeleted(f"conversation {memory_id} was deleted")
+    chat_history = list(doc["_source"].get("chat_history", []))
+    keep = max(0, int(keep))
+    if len(chat_history) <= keep:
+        return 0
+    client.update(index=MEMORY_INDEX, id=memory_id,
+                  body={"doc": {"chat_history": chat_history[:keep], "updatedAt": _now()}})
+    return len(chat_history) - keep
+
+
 def delete_memory(memory_id: str) -> None:
     try:
         _get_opensearch_client().delete(index=MEMORY_INDEX, id=memory_id)

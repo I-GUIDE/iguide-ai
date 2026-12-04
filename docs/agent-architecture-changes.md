@@ -183,6 +183,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 180 | [Each change to a file says what the file is now](#stage-180) | 2026-12-03 | Round 2 of the look_at_image run made four successful edits of one file, each answered with the same bytes ({ok, path, package}); the progress rule read the last two as repeats and ended the run mid-refactor with the module importing neither function it called (job 10714e1521f4, 7 calls, rejected). An edit now answers with the line it landed on, the file's line count and a short digest of its content; a rewrite and an architecture entry carry the same, so a result differs whenever the file does |
 | 181 | [A look_at_image tool, written by admin mode](#stage-181) | 2026-12-04 | The agent's default model is text-only and nothing sent an image's pixels to any model. A plugin package binds look_at_image, which sends an attached image to Lumen's gemma-4-31b-it; it binds where Lumen is offered (dev and local mode). The package, its tests and the entry below were written by admin mode on the prototype server (job 10714e1521f4, three rounds, graded pass) and merged unchanged |
 | 182 | [Admin plugins in the Market, off until installed](#stage-182) | 2026-12-04 | Every built-in was on for everyone the moment it was deployed, and a user could only switch it off; look_at_image went into all 90-tool turns on the prototype the minute it landed. The user decided admin-made plugins stay admin-level (they select a model a user cannot) but reach users through the Market like shared plugins, off until installed. A manifest field, offer="install", does that; existing built-ins keep "always" |
+| 183 | [Rewind and edit an earlier message](#stage-183) | 2026-12-04 | The user asked to edit a previous message, with its chat and files editable. Nothing in the agent marked where a turn began, so no store could be cut back to one. Each turn now records a mark when it begins (in memory, and as a `mark` event in the conversation log), and a request's `rewindTo: k` cuts the history, files, ledger and the single loop's messages back to turn k's mark before the turn runs |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -18545,3 +18546,124 @@ store):
 the install. The tally read the catalog's own counts, which describe the deployment as if every
 Market built-in were installed: they counted `look_at_image` for a user who had not installed it,
 and did not change when one did. It is now counted from the rows the list shows.
+
+## Stage 183 — Rewind and edit an earlier message {#stage-183}
+
+**Why.** The user asked: "Can we have rewind and edit previous message? The files and chat should be
+editable." Before this stage a sent message could not be changed. To ask again differently, the user
+started a new conversation, or wrote a correction that the agent had to read beside the turn it
+corrected. The second way left the wrong turn in the history and its files attached.
+
+**What was in the way.** Nothing marked where a turn began. Five records each held part of a
+conversation, and none could be cut back to a turn:
+- the conversation document's `chat_history` (one entry per turn, appended);
+- session memory's turns, files and ledger (each capped, so a list index drifts once the cap drops
+  old entries);
+- the single loop's message history (`code_loop.THREADS`, one list per thread);
+- the conversation log (append-only, stage 135);
+- the client's own transcript.
+
+**What a rewind is.** A request field, `rewindTo: k` (also `rewind_to`), on `/agent/chat/stream`
+and `/agent/chat`. It keeps the conversation's first `k` turns and drops the rest before the turn
+runs. The turn then runs as turn `k`. The field is additive: absent, a request behaves exactly as
+before. `HOST_REQUEST_FIELDS` lists it, so a plugin cannot declare it (stage 151). No route was
+added or changed.
+
+**Marks.** Each turn records where it begins, once its history is loaded (`rewind.record_mark`):
+- `before`: how many turns its history held;
+- the absolute length of session memory's turns, files and ledger. The entries a cap dropped are
+  counted (`_DROPPED`), so a cap does not move where a later turn began;
+- the length of each of the conversation's loop threads.
+
+With the log on, the mark is also a `mark` event. The log's view measures its own lists when it
+applies the event, so the log's marks need no numbers from this process. A `rewind {keep}` event
+cuts the view's turns, files, actions, marks and every stream back to mark `keep`. It also clears
+each stream's compaction: a compaction names messages and folds turns, and after a cut it may name
+ones that are gone.
+
+**Doing it** (`agent_runtime/rewind.py`):
+1. The marks come from the log when it has the conversation, otherwise from memory.
+2. A persistent history is cut first (`memory_module.truncate_memory`). If that fails, nothing local
+   is cut.
+3. With the log: the `rewind` event is written, and this process's copies of the conversation are
+   dropped (`session_memory.forget`, `THREADS.forget`), because they would otherwise win where they
+   hold more (`_logged`, `ThreadStore.get`).
+4. Without the log: memory is cut to the mark (`truncate_to_mark`, `THREADS.cut`), and the thread
+   starts uncompacted.
+
+**Refused, with a reason, rather than half done** (`RewindRefused`, a `ValueError`, so the stream
+answers it as an `invalid_request` error with `reason: "rewind_refused"` and the detail):
+- **`turn_running`**: another turn of the conversation is running. `turn_running` counts each
+  turn while its stream is read.
+- **`peers_loop`**: the turn runs on the peers. Their LangGraph checkpoints are not in the log and
+  are not cut, and the peers are frozen (2026-12-01).
+- **`gateway_memory`**: the gateway holds the history (G3b). The gateway, not the agent, writes it.
+- **`not_recorded`**: the marks do not line up with `k`. Mark `k` must say that `k` turns came
+  before it. This happens for turns from before this stage, after a restart with the log off, or
+  when the history and the marks disagree.
+- **`history_unavailable`** and **`log_unwritable`**: the cut could not be stored.
+
+**Left as they are:**
+- The traces of dropped turns (`chat_traces`).
+- Files that dropped turns wrote into the sandbox workspace (`/work`). The ledger rows naming them
+  are gone, so the next turn is not told about them, but a run that lists `/work` sees them.
+- A layer change a dropped turn made with `map_action` (hide, rename, remove) is not undone. The
+  layers it added are removed (below).
+
+**The page.**
+- A sent message shows a pencil on hover. It puts the message's text and files back in the
+  composer, under a line saying that sending replaces it and everything after it, with Cancel.
+- The original's files are chips that can be removed. New files can be added beside them.
+- On send, `planEdit` (`src/rewind.ts`, checked by `check:rewind`) works out three things:
+  - `rewindTo`: the user messages before the edited one;
+  - which files leave the conversation: those of the dropped messages, unless kept;
+  - which files the edited turn attaches again: the kept ones, which the server forgot with the
+    turn.
+- The transcript is cut, and each frontend plugin's `rewind` session hook undoes what the dropped
+  turns added.
+- The map records the layers each turn added on its message (`mapLayerIds`), and takes them off,
+  except one a kept turn also added, or the upload of a kept file.
+- If the server refuses (`reason: "rewind_refused"`), the transcript is put back as it was, the
+  edit goes back into the composer, and a notice says why.
+- The conversation's snapshot is written whole after the turn, as after any turn.
+
+**Tests.** `test_rewind.py`, 11 tests:
+- An edited second message runs with only the first turn in its history. The second turn's upload
+  goes, the new one is attached, and the loop thread and ledger are cut. The next turn goes on from
+  the edit.
+- Rewinding to 0 keeps nothing.
+- The thread starts uncompacted.
+- With the log on, a rewind after a restart works from the log's marks, and holds after a second
+  restart.
+- A cap that dropped old ledger rows does not move where a turn began.
+- Refused while another turn runs, on the peers, with the gateway's history, and when the marks do
+  not line up. A refused edit runs nothing and cuts nothing.
+- A persistent history is cut first, and its failure cuts nothing local.
+- The request field: its parsing, its refusals, and that it is a host field.
+- `truncate_memory` keeps the first entries and writes nothing when there is nothing to cut.
+
+Fail-first: all 11 fail without the change.
+
+**One bug found while testing:** `ThreadStore.lengths` took the store's lock and then called
+`keys_of`, which takes the same lock, which is not reentrant. The first stream test hung. The fix
+is an unlocked `_keys_of` for callers that already hold the lock.
+
+**Driven in Chromium** against the real agent server in local mode, with the conversation log on.
+Only the model loop was replaced, by a stand-in that answers with the history and files it was
+given (no model credential in this environment). The route, the rewind, the log, uploads and the
+page were all real.
+- Three turns: "one" with `a.csv`, "two" with `b.csv` and `c.csv`, then "three".
+- The pencil on "two" put "two" in the composer, with `b.csv` and `c.csv` as chips and the banner
+  shown.
+- `b.csv` was removed, the text changed to "two, edited", and the message sent.
+- The transcript became "one", "two, edited". The server logged `rewind: kept 1 turn(s), dropped 2
+  … from the log`.
+- The stand-in was given history `['one']`, the files `a.csv` and `c.csv`, and 2 loop messages
+  (the first turn's).
+- The next turn, "four", was given `['one', 'two, edited']` and 4 loop messages.
+- A refusal was driven by answering the edited turn's stream with the server's refusal. The
+  request carried `rewindTo: 0`. The transcript stayed "one", "two", the composer held
+  "one, edited" with the banner, and the notice read "The message was not edited: A turn of this
+  conversation is still running…".
+- No page errors in either run.
+

@@ -755,6 +755,10 @@ and ledger. A turn after a restart then sends the model the same request as with
   whole when what is stored is not its beginning (`reset`).
 - A run's messages are written when the run ends, so a process killed mid-turn loses that turn.
   The peers' LangGraph checkpoints are not in the log.
+- **A conversation can be rewound to an earlier turn** (`rewindTo`, `agent_runtime/rewind.py`,
+  stage 183): each turn records a `mark` where it begins, and a `rewind` event cuts the view back
+  to one. New per-conversation state in the log must be cut there too (in `_apply`'s `rewind`), or
+  an edited message will still see what the dropped turns left behind.
 
 Three things cost a deploy cycle each and are worth not rediscovering. `tool_results` entries
 are `{name, tool_call_id, content}` with content a JSON **string** — reading `output`/`result`

@@ -57,6 +57,17 @@ export const mapSession: SessionHooks = {
     return [`${restored.length} layer(s) restored`, ...(missing > 0 ? [`${missing} no longer available`] : [])];
   },
 
+  // An earlier message is being edited (stage 183): the layers the dropped turns added come off,
+  // except one a kept turn also added, or the upload of a file the edited message keeps.
+  rewind(dropped, kept, keepFiles) {
+    const ids = (ms: typeof dropped) => ms.flatMap((m) => ((m as any).mapLayerIds as string[] | undefined) ?? []);
+    const stays = new Set(ids(kept));
+    const keptFiles = new Set(keepFiles.map((a) => a.download_url).filter(Boolean).map((u) => fileKey(u!)));
+    const gone = new Set(ids(dropped).filter((id) => !stays.has(id)));
+    setLayers((prev) => prev.filter((l) => !gone.has(l.id)
+      || (!!(l as any).sourceUrl && keptFiles.has(fileKey((l as any).sourceUrl)))));
+  },
+
   // The shell closes the pane itself; this clears what was on it.
   reset() {
     refs.uploadContext = '';

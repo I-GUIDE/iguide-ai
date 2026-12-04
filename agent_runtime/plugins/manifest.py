@@ -35,7 +35,7 @@ HOST_REQUEST_FIELDS = frozenset("""
     smartToolRouting smart_tool_routing skillPaths skill_paths skillRoots skill_roots
     availableSkills available_skills agentDev agent_dev verbose forcedIntent forced_intent
     unifiedPeer unified_peer conversationName conversation_name recentK recent_k reactHistory
-    react_history keepFiles
+    react_history keepFiles rewindTo rewind_to
 """.split())
 
 

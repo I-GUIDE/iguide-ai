@@ -60,6 +60,12 @@ _FILES: "OrderedDict[str, List[str]]" = OrderedDict()
 # turn died. The answer had been in hand the whole time; nothing remembered it.
 _ACTIONS: "OrderedDict[str, List[Dict[str, Any]]]" = OrderedDict()
 
+# Where each turn began, for rewinding (stage 183): one mark per turn with the ABSOLUTE length of
+# each list above (what was trimmed off the front by a cap is counted in _DROPPED), so a cap that
+# drops old entries does not move where a later turn began.
+_MARKS: "OrderedDict[str, List[Dict[str, Any]]]" = OrderedDict()
+_DROPPED: Dict[str, Dict[str, int]] = {}
+
 _DEFAULT_MAX_TURNS = 50
 _DEFAULT_MAX_THREADS = 500
 _DEFAULT_MAX_FILES = 50
@@ -161,13 +167,14 @@ def append_session_turn(thread_id: Optional[str], user_query: str, answer: str) 
 
         max_turns = _max_turns()
         if len(turns) > max_turns:
+            _dropped(thread_id, "turns", len(turns) - max_turns)
             del turns[: len(turns) - max_turns]
 
         _STORE.move_to_end(thread_id)  # most-recently used
 
         max_threads = _max_threads()
         while len(_STORE) > max_threads:
-            _STORE.popitem(last=False)  # evict least-recently used
+            _evicted(_STORE.popitem(last=False)[0])  # evict least-recently used
     _log(thread_id, "turn", entry)
 
 
@@ -202,11 +209,12 @@ def append_session_files(thread_id: Optional[str], file_ids: Optional[List[str]]
         cur.extend(added)
         max_files = _max_files()
         if len(cur) > max_files:
+            _dropped(thread_id, "files", len(cur) - max_files)
             del cur[: len(cur) - max_files]
         _FILES.move_to_end(thread_id)
         max_threads = _max_threads()
         while len(_FILES) > max_threads:
-            _FILES.popitem(last=False)
+            _evicted(_FILES.popitem(last=False)[0])
     if added:
         _log(thread_id, "files", {"ids": added})
 
@@ -243,11 +251,12 @@ def append_session_actions(thread_id: Optional[str],
         max_actions = _max_actions()
         if len(cur) > max_actions:
             # Drop the OLDEST: a follow-up is nearly always about recent work.
+            _dropped(thread_id, "actions", len(cur) - max_actions)
             del cur[: len(cur) - max_actions]
         _ACTIONS.move_to_end(thread_id)
         max_threads = _max_threads()
         while len(_ACTIONS) > max_threads:
-            _ACTIONS.popitem(last=False)
+            _evicted(_ACTIONS.popitem(last=False)[0])
     _log(thread_id, "actions", {"rows": rows})
 
 
@@ -259,7 +268,91 @@ def clear_session(thread_id: Optional[str]) -> None:
         _STORE.pop(thread_id, None)
         _FILES.pop(thread_id, None)
         _ACTIONS.pop(thread_id, None)
+        _MARKS.pop(thread_id, None)
+        _DROPPED.pop(thread_id, None)
     _log(thread_id, "cleared", {})
+
+
+# --- where each turn began (stage 183) ----------------------------------------------------------
+
+def _dropped(thread_id: str, field: str, n: int) -> None:
+    counts = _DROPPED.setdefault(thread_id, {})
+    counts[field] = counts.get(field, 0) + n
+
+
+def _evicted(thread_id: str) -> None:
+    """A thread one of the lists evicted: its marks no longer line up with what is held."""
+    _MARKS.pop(thread_id, None)
+    _DROPPED.pop(thread_id, None)
+
+
+def _absolute(thread_id: str, field: str, held: Dict[str, List[Any]]) -> int:
+    return _DROPPED.get(thread_id, {}).get(field, 0) + len(held.get(thread_id) or [])
+
+
+def append_mark(thread_id: Optional[str], before: int,
+                streams: Optional[Dict[str, int]] = None) -> None:
+    """Note where a turn begins: ``before`` is how many turns its history held, ``streams`` the
+    length of each loop thread of the conversation. Written to the log as a ``mark`` event, which
+    measures the log's own lists when it is applied."""
+    if not thread_id:
+        return
+    with _LOCK:
+        mark = {"before": int(before), "turns": _absolute(thread_id, "turns", _STORE),
+                "files": _absolute(thread_id, "files", _FILES),
+                "actions": _absolute(thread_id, "actions", _ACTIONS),
+                "streams": dict(streams or {})}
+        _MARKS.setdefault(thread_id, []).append(mark)
+        _MARKS.move_to_end(thread_id)
+        while len(_MARKS) > _max_threads():
+            _MARKS.popitem(last=False)
+    _log(thread_id, "mark", {"before": int(before)})
+
+
+def get_marks(thread_id: Optional[str]) -> List[Dict[str, Any]]:
+    """This process's marks for the conversation, oldest first."""
+    if not thread_id:
+        return []
+    with _LOCK:
+        return [dict(m) for m in _MARKS.get(thread_id) or []]
+
+
+def truncate_to_mark(thread_id: Optional[str], keep: int) -> Optional[Dict[str, Any]]:
+    """Cut this process's turns, files and actions back to where turn ``keep`` began, and drop
+    that mark and every later one. Returns the mark, or None when there is none for ``keep``.
+    Memory only: the log is cut by its own ``rewind`` event."""
+    if not thread_id:
+        return None
+    with _LOCK:
+        marks = _MARKS.get(thread_id) or []
+        if not 0 <= keep < len(marks):
+            return None
+        mark = marks[keep]
+        counts = _DROPPED.setdefault(thread_id, {})
+        for field, held in (("turns", _STORE), ("files", _FILES), ("actions", _ACTIONS)):
+            rows = held.get(thread_id)
+            dropped = counts.get(field, 0)
+            kept = mark[field] - dropped
+            if rows is None:
+                continue
+            if kept < 0:
+                # Entries a cap already dropped: none of what is held predates the mark.
+                del rows[:]
+                counts[field] = mark[field]
+            else:
+                del rows[kept:]
+        del marks[keep:]
+        return dict(mark)
+
+
+def forget(thread_id: Optional[str]) -> None:
+    """Drop this process's copy of a conversation, writing nothing: its log is the record."""
+    if not thread_id:
+        return
+    with _LOCK:
+        for held in (_STORE, _FILES, _ACTIONS, _MARKS):
+            held.pop(thread_id, None)
+        _DROPPED.pop(thread_id, None)
 
 
 def reset_all() -> None:
@@ -268,12 +361,18 @@ def reset_all() -> None:
         _STORE.clear()
         _FILES.clear()
         _ACTIONS.clear()
+        _MARKS.clear()
+        _DROPPED.clear()
 
 
 __all__ = [
     "append_session_turn",
     "append_session_files",
     "append_session_actions",
+    "append_mark",
+    "get_marks",
+    "truncate_to_mark",
+    "forget",
     "get_session_actions",
     "build_session_memory_doc",
     "clear_session",

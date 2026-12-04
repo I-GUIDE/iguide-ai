@@ -24,6 +24,10 @@ export interface Attachment {
 /** A file waiting in the composer: held in the page, uploaded only when the message is sent. */
 export interface Attaching { file: File; preview?: string }
 
+/** An earlier message being edited (stage 183): its place in the transcript, and the files it
+ *  had that the user kept. Sending replaces it and every message after it. */
+export interface EditRequest { index: number; keep: Attachment[] }
+
 export interface ChatMessage {
   role: 'user' | 'agent';
   text?: string;
@@ -65,7 +69,9 @@ interface Props {
   resolveUrl: (u: string) => string;
   /** Sends a message with the files waiting in the composer. A promise of `false` means it was
    *  not sent (the upload failed), and the files go back into the composer. */
-  onSend: (text: string, files?: Attaching[]) => void | Promise<boolean | void>;
+  onSend: (text: string, files?: Attaching[], edit?: EditRequest) => void | Promise<boolean | void>;
+  /** Whether an earlier message can be edited here (the live agent); off hides the button. */
+  canEdit?: boolean;
   onStop: () => void;
   onUpload: (files: File[]) => void;
   /** Fetches one of the agent's files as a blob URL (a saved image's thumbnail). */
@@ -509,6 +515,9 @@ export function ChatPanel(p: Props) {
   const [text, setText] = useState('');
   const [pending, setPending] = useState<Attaching[]>([]);
   const [sent, setSent] = useState(0);
+  // The earlier message being edited, if one is (stage 183). Its files the user keeps are shown
+  // as chips beside the new ones, and are sent again without uploading.
+  const [editing, setEditing] = useState<EditRequest | null>(null);
   const shell = useShell();
   // The chat's own starter questions, unless a plugin has others for what is open now (a
   // panel's), and not on a tab that brings its own (the Workflows steps).
@@ -626,24 +635,39 @@ export function ChatPanel(p: Props) {
     const v = t.trim();
     if (!v || p.busy) return;
     const files = pending;
+    const edit = editing;
     setText('');
     setPending([]);
+    setEditing(null);
     // A panel above the composer hears that the question was asked, so it can forget what it
     // had staged.
     setSent((n) => n + 1);
     // Sending re-attaches. You asked the question; you want to watch the answer arrive, even
     // if you had scrolled up to re-read something before hitting enter.
     pinnedRef.current = true;
-    const out = p.onSend(v, files.length ? files : undefined);
-    if (files.length && out && typeof (out as Promise<unknown>).then === 'function') {
+    const out = p.onSend(v, files.length ? files : undefined, edit ?? undefined);
+    if ((files.length || edit) && out && typeof (out as Promise<unknown>).then === 'function') {
       void (out as Promise<boolean | void>).then((ok) => {
         if (ok === false) {
           setPending((now) => (now.length ? now : files));
           setText((now) => (now.trim() ? now : v));
+          if (edit) setEditing((now) => now ?? edit);
         }
       });
     }
   };
+
+  // Edit an earlier message: its text and its files go back into the composer, and sending
+  // replaces it and everything after it (stage 183).
+  const startEdit = (i: number) => {
+    const m = p.messages[i];
+    if (!m || m.role !== 'user' || p.busy) return;
+    setEditing({ index: i, keep: (m.attachments || []).filter((a) => a.file_id) });
+    setText(m.text || '');
+    setPending([]);
+    taRef.current?.focus();
+  };
+  const cancelEdit = () => { setEditing(null); setText(''); setPending([]); };
 
   // Files wait in the composer until the message is sent, so one attached by mistake can be
   // taken out first. An image gets a thumbnail.
@@ -798,7 +822,15 @@ export function ChatPanel(p: Props) {
             {m.attachments && m.attachments.length > 0 && (
               <div className="row right"><SentFiles files={m.attachments} loadFile={p.loadFile} /></div>
             )}
-            <div className="row right"><div className="bubble user">{m.text}</div></div>
+            <div className="row right">
+              {p.canEdit && !p.busy && (
+                <button type="button" className="msg-edit" onClick={() => startEdit(i)}
+                        title="Edit this message" aria-label="Edit this message">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" /></svg>
+                </button>
+              )}
+              <div className={`bubble user${editing?.index === i ? ' is-editing' : ''}`}>{m.text}</div>
+            </div>
           </div>
         ) : <AgentTurn key={i} m={m} resolveUrl={p.resolveUrl} onStop={p.onStop}
                        onAnswer={send} awaiting={i === p.messages.length - 1 && !p.busy} />)}
@@ -822,10 +854,22 @@ export function ChatPanel(p: Props) {
 
       <div className="composer">
         <SlotList name="composer.top" />
+        {editing && (
+          <div className="edit-banner" role="status">
+            <span>Editing an earlier message. Sending replaces it and everything after it.</span>
+            <button type="button" className="demoback" onClick={cancelEdit}>Cancel</button>
+          </div>
+        )}
         <div className="box" onDragOver={(e) => e.preventDefault()}
              onDrop={(e) => { e.preventDefault(); addFiles(Array.from(e.dataTransfer.files || [])); }}>
-          {pending.length > 0 && (
+          {(pending.length > 0 || (editing?.keep.length ?? 0) > 0) && (
             <div className="attach-row" aria-label="Files to send with this message">
+              {/* The edited message's own files, already uploaded: kept unless removed. */}
+              {editing?.keep.map((a, i) => (
+                <AttachChip key={`kept:${a.file_id}:${i}`} name={a.name} size={a.size}
+                            preview={a.image ? a.preview : undefined}
+                            onRemove={() => setEditing((e) => e && { ...e, keep: e.keep.filter((_, j) => j !== i) })} />
+              ))}
               {pending.map((a, i) => (
                 <AttachChip key={`${a.file.name}:${i}`} name={a.file.name} size={a.file.size}
                             preview={a.preview} onRemove={() => removeFile(i)} />

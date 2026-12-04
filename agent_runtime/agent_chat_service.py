@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, Generator, List, Mapping, Optional, Sequence
 from uuid import uuid4
 
-from . import identity, pushed_memory, thread_scope
+from . import identity, pushed_memory, rewind, thread_scope
 from .file_store import get_file_record
 from .graph_runtime import run_agent_query, stream_agent_query_events
 from .runtime_utils import sanitize_answer_links
@@ -276,7 +276,7 @@ def _for_client(event: Dict[str, Any], agent_key: Optional[str],
     return event
 
 
-def run_agent_chat(
+def _run_turn(
     *,
     user_input: str,
     thread_id: Optional[str] = None,
@@ -328,6 +328,7 @@ def run_agent_chat(
         # preserved locally within the session (keyed by thread_id).
         memory_doc = build_session_memory_doc(agent_thread_id)
 
+    rewind.record_mark(agent_thread_id, len((memory_doc or {}).get("chat_history") or []))
     # Files attached on ANY earlier turn of this session stay accessible: union the
     # session's tracked file_ids with this turn's, so "visualize it" / "execute it"
     # still reach an upload from a previous turn.
@@ -463,7 +464,7 @@ def _trace_event_cap() -> int:
         return 4000
 
 
-def stream_agent_chat_events(
+def _stream_turn(
     *,
     user_input: str,
     thread_id: Optional[str] = None,
@@ -560,6 +561,8 @@ def stream_agent_chat_events(
             },
         }
 
+    # Where this turn begins, so a later edit of this message can rewind to it (stage 183).
+    rewind.record_mark(agent_thread_id, len((memory_doc or {}).get("chat_history") or []))
     # Carry files attached on earlier turns of this session (see run_agent_chat).
     effective_file_ids = list(dict.fromkeys([*get_session_files(agent_thread_id), *normalized_file_ids]))
 
@@ -722,6 +725,40 @@ def stream_agent_chat_events(
         # history on the way out.
         raise stream_error
     yield {"event": "response", "data": final_response}
+
+
+def _rewind_first(rewind_to: Optional[int], thread_id: Optional[str], memory_id: Optional[str],
+                  use_persistent_memory: bool, others: int) -> None:
+    if rewind_to is None:
+        return
+    pushed = pushed_memory.current() if use_persistent_memory else None
+    rewind.rewind(thread_scope.scoped(thread_id or memory_id) if (thread_id or memory_id) else None,
+                  rewind_to, others_running=others, memory_id=memory_id or thread_id,
+                  persistent=use_persistent_memory, pushed=pushed)
+
+
+def _key(kwargs: Mapping[str, Any]) -> Optional[str]:
+    client = kwargs.get("thread_id") or kwargs.get("memory_id")
+    return thread_scope.scoped(client) if client else None
+
+
+def run_agent_chat(*, rewind_to: Optional[int] = None, **kwargs: Any) -> Dict[str, Any]:
+    """One turn. ``rewind_to`` keeps the conversation's first that many turns before it runs
+    (an edited earlier message, stage 183); a refusal raises ``rewind.RewindRefused``."""
+    with rewind.turn_running(_key(kwargs)) as others:
+        _rewind_first(rewind_to, kwargs.get("thread_id"), kwargs.get("memory_id"),
+                      bool(kwargs.get("use_persistent_memory", True)), others)
+        return _run_turn(**kwargs)
+
+
+def stream_agent_chat_events(*, rewind_to: Optional[int] = None,
+                             **kwargs: Any) -> Generator[Dict[str, Any], None, None]:
+    """One streamed turn; ``rewind_to`` as in :func:`run_agent_chat`. The turn counts as running
+    until the stream ends or its reader goes away."""
+    with rewind.turn_running(_key(kwargs)) as others:
+        _rewind_first(rewind_to, kwargs.get("thread_id"), kwargs.get("memory_id"),
+                      bool(kwargs.get("use_persistent_memory", True)), others)
+        yield from _stream_turn(**kwargs)
 
 
 __all__ = ["run_agent_chat", "stream_agent_chat_events"]
