@@ -246,6 +246,8 @@ class RepoTools:
         self.package: Optional[str] = None
         self.written: List[str] = []
         self._registry_seen: Dict[str, Dict[str, Any]] = {}
+        # The change's fingerprint when its related tests last passed (stage 194).
+        self._tested: Optional[str] = None
         # A follow-up's clone carries the change so far, uncommitted (stage 175): that change's
         # package is this one's, so a later round cannot start a second.
         self.package = self._carried_package() if scope == "plugin" else None
@@ -439,17 +441,38 @@ class RepoTools:
                 return {"ok": False, "error": f"no file or directory {rel}"}
             targets.append(rel)
         chosen = "named" if targets else "the change's own tests and the base's tests that name a module it changed"
-        if not targets:
-            targets = self.related_tests()
+        related = self.related_tests() if self.scope == "core" or not targets else []
+        # A named run also runs the base's tests that name a module the change touched. On the
+        # prototype server (2026-12-04) a core run changed llm_timeout.py and model_client.py, ran
+        # only the test file it had rewritten, and submitted; the gate then failed it on four tests
+        # in test_model_client.py that this list would have run (stage 194).
+        added = [t for t in related if not any(t == n or t.startswith(n.rstrip("/") + "/") for n in targets)]
+        targets = [*targets, *added]
         if not targets:
             return {"ok": False, "error": "no tests to run: write the change's own test under "
                                           "rag_pipeline/tests/ first, or name the tests to run"}
+        fingerprint = self._fingerprint()
         code, text, isolation = self._run_on_copy(targets)
         parsed = admin_gate.parse_pytest(text, code)
         out = {**parsed, "ran": targets, "chosen": chosen, "where": isolation, "output": text[-OUTPUT_TAIL:]}
+        if named and added:
+            out["also_ran"] = added
+            out["why_also"] = "the base's tests that name a module this change touched"
         if not out["ok"]:
             out["finding"] = "the tests ran and did not all pass"
+        elif set(related) <= set(targets):
+            self._tested = fingerprint
         return out
+
+    def _fingerprint(self) -> str:
+        """The change as it stands, as one hash of its paths and bytes."""
+        digest = hashlib.sha256()
+        for row in self.working_changes():
+            digest.update(f"{row['status']} {row['path']}\0".encode())
+            target = self.work / row["path"]
+            if row["status"] != "D" and target.is_file():
+                digest.update(target.read_bytes())
+        return digest.hexdigest()
 
     def _run_on_copy(self, targets: List[str]) -> tuple:
         runner, isolation = (self.runner, "as given") if self.runner else admin_gate.default_runner()
@@ -672,6 +695,10 @@ class RepoTools:
         else:
             out["core_footprint"] = self.core_footprint(changed)
             out["own_tests"] = admin_gate.own_tests(changed)
+            if self._tested != self._fingerprint():
+                out["tests_not_run"] = ("the change's own tests and the base's tests that name a module "
+                                        "it changed have not passed on the change as it now stands; "
+                                        "run_tests before finishing")
             rewritten = admin_gate.rewritten_tests(changed)
             if rewritten["modified"] or rewritten["deleted"]:
                 out["tests_rewritten"] = rewritten

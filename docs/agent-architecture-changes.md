@@ -199,6 +199,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 190.2 | [The prototype server's check of 188–190.1](#stage-190-2) | 2026-12-04 | A core run that rewrote a test failed after its whole base suite: `git checkout` inside the grading tree, which `grading_user` had handed to uid 1000, met git's "dubious ownership" as root. The change's versions are now written from the repository with `git show` and re-owned, and a failure there fails the own tests instead of losing the report. `edit_file` strips read_repo_file's line numbers from a snippet and, on a miss, returns the file's nearest lines verbatim (two core runs spent every edit on that). The run list carries `scope`, so the page's "core" tag shows |
 | 192.1 | [The notebook runner is data, not a module](#stage-192-1) | 2026-12-04 | Found by the full admin suite after 192: `test_this_repositorys_packages_reach_nothing` holds every built-in package to the gate's reach rule, and `sandbox_runner.py` uses exec, eval and sys.modules. It is `sandbox_runner.txt` now: the agent only copies it into the sandbox, and a package has no way to execute a data file in-process (exec, compile, runpy and importlib are all refused) |
 | 193 | [Test a notebook on the platform's JupyterHub, as a dedicated test account](#stage-193) | 2026-12-04 | The maintainer's ask. A built-in plugin package, `platform_jupyter`, binds `notebook_test_on_platform` in the single loop when the deployment sets the hub's URL, a test account and its token. It uploads the notebook and the files its cells name, runs the code cells in a fresh kernel over the Jupyter kernel websocket, writes the outputs back, and removes the run's directory. The user approves every run. One core line: the token's name joins `SECRET_NAMES`. Not yet run against a real hub |
+| 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -19789,3 +19790,78 @@ token set on the server as a secret.
 - a missing notebook names `notebook_read` and `notebook_edit` as the way to get one.
 
 The package passes the gate's reach rule (`test_this_repositorys_packages_reach_nothing`).
+
+
+## Stage 194 — The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests {#stage-194}
+
+The server deployed `5558cae` (stages 190.2, 191, 192, 192.1) on 2026-12-04 and ran five checks
+on deepseek-v4-flash. Three passed as designed:
+
+- the gate's own-test preparation no longer runs git in the grading tree (no `GateError`; the
+  rewritten file restored from the base, its 10 base tests excused);
+- `nearest` turned a failed `edit_file` into a matching one on the next step;
+- every core run carries the `core` tag;
+- a notebook turn: 8 steps, 37 s, two `notebook_run`s with per-cell outputs and a downloadable
+  notebook that passes `nbformat.validate`, and the plot as `image/png`.
+
+Two findings changed code.
+
+**QGIS fetched from the network.** With terrain switched off, "compute the slope map around
+Urbana" took 16 steps and 3 min 32 s. One of them was `qgis_processing_run` with `gdal:translate`
+on `/vsicurl/https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=…`.
+`qgis_process` and the PyQGIS worker run in the agent's own container, and GDAL opens a URL as
+readily as a path. So this is a fetch with none of `fetch_public_data`'s rules: no allowlist, no
+check that the address is public, no size cap. The same argument reaches the model proxy, the
+search cluster, `agent-db` or the cloud metadata address. It is also how the switch was got
+around.
+
+- **Change** (`rag_pipeline/qgis_headless_tools.py`). `refuse_network_refs` reads every string
+  in a QGIS tool's arguments, nested ones included (an `EXTRA` option, a layer list, an output),
+  and raises `NetworkReference` before anything starts. It refuses:
+  - a GDAL network filesystem (`/vsicurl`, `/vsis3`, `/vsigs`, `/vsiaz` and their kin, nested
+    in `/vsizip/` too);
+  - any `scheme://` but `file:`;
+  - a GDAL connection prefix (`PG:`, `WFS:`, `MySQL:`, …);
+  - a server provider (`postgres`, `wms`, `wfs`, …);
+  - an algorithm whose id says it downloads (`native:filedownloader`).
+- The refusal names the tools that fetch under rules: `dem_for_region`, `admin_boundary`,
+  `overpass_search` and `fetch_public_data`, each giving a file_id QGIS can read.
+- A basemap is the one fetch QGIS keeps. `basemap_url` must be https with a host name that
+  resolves only to public addresses (`public_data_tools.resolve_public`, the egress proxy's
+  rule).
+- **Not covered.** An absolute local path is still read, as before. A tile host that resolves
+  differently by the time the worker fetches is not re-checked.
+
+**A named test run skipped a changed module's tests.** The `AGENT_LLM_MAX_RETRIES` core run
+changed `llm_timeout.py` (+3/−3) and `model_client.py` (+1/−1). It ran `run_tests` only with the
+test file it had rewritten, and submitted. The gate ran the base suite and failed it on four
+tests in `test_model_client.py`, which `related_tests()` would have picked if it had run
+`run_tests` with no paths. The rejection was right; the engine had no way to learn it in time.
+
+- **Change** (`agent_runtime/admin_engine.py`). In the core scope, a run with named paths also
+  runs `related_tests()`: the change's own tests and the base's tests that name a module it
+  touched. They are reported as `also_ran`. A passing run that covered them stores the change's
+  fingerprint, a hash of its paths and bytes. `check_change` reports `tests_not_run` until such a
+  run has passed on the change as it now stands, so an edit after the run asks for another.
+
+**Seen, not changed.**
+
+- The terrain answer quoted the switched-off note but did not say where to switch terrain back
+  on. One sample. Earlier runs of the same prompt took 12 steps and 3, so variance is the likelier
+  cause than stage 191, whose prompt bytes are unchanged.
+- About 3,800 of that answer's 5,261 characters were untagged deliberation ("I have all the data
+  I need… Actually…"). Stage 187.1's fix covers tagged thinking only. Telling untagged
+  deliberation from an answer needs a measured rule, not a guess.
+- The passing core run's new test was not checked to fail without the change. The gate could run
+  a change's new tests against the base's code and report it. Not built.
+
+**Tests** (each failed before its change):
+
+- `rag_pipeline/tests/test_qgis_reads_files_only.py` (14): the server's exact `/vsicurl` argument
+  and eight relatives refused before `qgis_process` starts, with the alternatives named; nested
+  and `EXTRA` and output references; a downloading algorithm; files and `file://` still run; the
+  render, summary and buffer tools; the basemap rule.
+- `test_a_named_run_also_runs_the_base_s_tests_of_a_changed_module`.
+- `test_check_change_says_when_the_tests_have_not_passed_on_the_change_as_it_stands`.
+- `test_the_core_scope_runs_the_change_s_tests_and_the_base_s_tests_that_name_its_modules`: its
+  named-run assertion now includes the change's own test.

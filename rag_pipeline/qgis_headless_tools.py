@@ -258,6 +258,81 @@ def _stage_shapefile_siblings(part_path: Path, record: Optional[Mapping[str, Any
     return str(tmp / f"{stem}.shp")
 
 
+# --- QGIS reads files, never the network (architecture stage 194) ---------------------------------
+# qgis_process and the PyQGIS worker run in the agent's own container, which can reach the
+# services beside it (the model proxy, the search cluster, the cloud metadata address). GDAL
+# opens a URL as readily as a path: on 2026-12-04 a turn with terrain switched off read 3DEP
+# through `gdal:translate` on `/vsicurl/https://elevation.nationalmap.gov/...`. That is a fetch
+# with no allowlist, no address check and no size cap, beside fetch_public_data, which has all
+# three. So every QGIS input and output must be a file; network data comes in through a tool
+# that fetches it under those rules, and then by its file_id.
+_NETWORK_VSI = re.compile(r"(?i)/vsi(?:curl|curl_streaming|s3|s3_streaming|gs|gs_streaming|az|"
+                          r"az_streaming|adls|oss|oss_streaming|swift|swift_streaming|webhdfs|hdfs)"
+                          r"(?![a-z])")
+_URL = re.compile(r"(?i)(?<![a-z0-9+.-])(?!file:)[a-z][a-z0-9+.-]*://")
+_CONNECTION = re.compile(r"(?i)^\s*(?:pg|postgresql|mysql|mssql|oci|odbc|mongodbv3|es|elasticsearch|"
+                         r"wfs|wms|wcs|wmts|oapif|ogcapi|eeda|stacit|stacta|csw|ngw|carto|"
+                         r"amigocloud|plscenes|daas|http|https|ftp)\s*:")
+_NETWORK_PROVIDERS = {"postgres", "postgresql", "mssql", "oracle", "hana", "db2", "wms", "wfs",
+                      "wcs", "oapif", "arcgisfeatureserver", "arcgismapserver", "mdal_network"}
+_NETWORK_ALGORITHMS = ("download", "httprequest", "http_request")
+
+
+class NetworkReference(ValueError):
+    """A QGIS argument that would make QGIS or GDAL reach the network."""
+
+
+def _network_kind(text: str) -> Optional[str]:
+    if _NETWORK_VSI.search(text):
+        return "a GDAL network filesystem"
+    if _URL.search(text):
+        return "a URL"
+    if _CONNECTION.match(text):
+        return "a database or web-service connection"
+    return None
+
+
+def refuse_network_refs(value: Any, where: str) -> None:
+    """Raise ``NetworkReference`` when any string inside ``value`` reaches the network."""
+    if isinstance(value, str):
+        kind = _network_kind(value)
+        if kind:
+            raise NetworkReference(
+                f"{where} reaches the network ({kind}: {value[:120]!r}). QGIS reads files only: it "
+                "runs inside the agent's own container, which can reach services no turn should. "
+                "Fetch the data with a tool made for it, then pass the file_id it returns: "
+                "dem_for_region for USGS elevation, admin_boundary for boundaries, overpass_search "
+                "for OpenStreetMap features, fetch_public_data for an approved https URL.")
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            refuse_network_refs(key, where)
+            if str(key).lower() == "provider" and str(item).strip().lower() in _NETWORK_PROVIDERS:
+                raise NetworkReference(f"{where} names the {item!r} provider, which reads from a "
+                                       "server; QGIS reads files only here")
+            refuse_network_refs(item, f"{where}.{key}")
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            refuse_network_refs(item, where)
+
+
+def check_basemap_url(url: Optional[str]) -> None:
+    """A basemap is the one thing QGIS fetches: tiles, from https on a public address only."""
+    if not url:
+        return
+    from urllib.parse import urlsplit
+
+    from agent_runtime.public_data_tools import Refused, resolve_public
+
+    parts = urlsplit(str(url).strip())
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise NetworkReference("basemap_url must be an https tile URL with a host name, such as "
+                               "https://tile.openstreetmap.org/{z}/{x}/{y}.png")
+    try:
+        resolve_public(parts.hostname)
+    except Refused as exc:
+        raise NetworkReference(f"basemap_url is refused: {exc}") from None
+
+
 def _resolve_layer_ref(ref: Any) -> Any:
     if not isinstance(ref, str):
         return ref
@@ -429,6 +504,10 @@ def qgis_processing_run_tool(
         raise ValueError("algorithm is required, for example 'native:buffer'.")
 
     parameters = _parse_json_object(parameters_json, field_name="parameters_json")
+    if any(word in algorithm.lower() for word in _NETWORK_ALGORITHMS):
+        raise NetworkReference(f"{algorithm} downloads from the network, which QGIS does not do "
+                               "here; fetch_public_data downloads an approved https URL")
+    refuse_network_refs(parameters, "parameters_json")
     timeout = _bounded_timeout(timeout_sec, default=DEFAULT_PROCESSING_TIMEOUT_SEC)
     job_id, job_dir = _new_job_dir(session_id)
     effective_parameters = _normalize_processing_parameters(parameters, job_dir)
@@ -507,6 +586,7 @@ def qgis_metric_buffer_tool(
     timeout_sec: int = DEFAULT_PROCESSING_TIMEOUT_SEC,
 ) -> str:
     """Create a metric buffer by reprojecting before running QGIS native:buffer."""
+    refuse_network_refs([input_layer, projected_crs, target_crs, output_filename], "the buffer's arguments")
     source = str(_resolve_layer_ref(str(input_layer or "").strip()))
     if not source:
         raise ValueError("input_layer is required.")
@@ -766,6 +846,8 @@ def pyqgis_layer_summary_tool(
     path = str(layer_path or "").strip()
     if not path:
         raise ValueError("layer_path is required.")
+    refuse_network_refs({"layer_path": path, "provider": str(provider or "ogr"),
+                         "layer_name": layer_name}, "the layer")
     path = str(_resolve_layer_ref(path))
     timeout = _bounded_timeout(timeout_sec, default=DEFAULT_PYQGIS_TIMEOUT_SEC)
     spec = {
@@ -790,7 +872,11 @@ def pyqgis_render_map_tool(
     timeout_sec: int = DEFAULT_PYQGIS_TIMEOUT_SEC,
 ) -> str:
     """Render vector/raster layers to a PNG with a standalone headless PyQGIS process."""
-    layers = _normalize_layer_specs(_parse_json_array(layers_json, field_name="layers_json"))
+    raw_layers = _parse_json_array(layers_json, field_name="layers_json")
+    refuse_network_refs(raw_layers, "layers_json")
+    refuse_network_refs([output_filename, extent_json, crs], "the map's arguments")
+    check_basemap_url(basemap_url)
+    layers = _normalize_layer_specs(raw_layers)
     if not layers:
         raise ValueError("layers_json must contain at least one layer object.")
     timeout = _bounded_timeout(timeout_sec, default=DEFAULT_PYQGIS_TIMEOUT_SEC)
