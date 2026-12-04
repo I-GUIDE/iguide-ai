@@ -248,6 +248,7 @@ def test_a_switched_off_tool_is_marked_in_the_capability_listing(introspect, ter
     right now?" was answered here: no "off" list, and terrain named as live."""
     out = json.loads(introspect.invoke({}))
     assert "dem_for_region" in out["switched_off_for_you"]["plugins"]["terrain"]
+    assert out["available_to_you"] == out["total_tools"] - len(out["switched_off_for_you"]["plugins"]["terrain"])
     detail = json.loads(introspect.invoke({"topic": "elevation"}))
     dem = next(t for t in detail["detail"] if t["name"] == "dem_for_region")
     assert dem["switched_off_for_you"] == "terrain"
@@ -271,3 +272,30 @@ def test_with_nothing_switched_off_the_listing_says_nothing_about_it(introspect,
 
     monkeypatch.setattr(plugin_prefs, "switched_off_for_turn", lambda: frozenset())
     assert "switched_off_for_you" not in json.loads(introspect.invoke({}))
+
+
+def test_a_plugins_tool_names_are_built_once_for_a_while(monkeypatch, terrain_off):
+    """mcp fetches its tools remotely, so the names are kept (the prototype server's review)."""
+    from agent_runtime import plugins
+
+    built = []
+    real = plugins.registry().get("terrain")
+    original = real.tools
+
+    def counting(ctx):
+        built.append(1)
+        return original(ctx)
+
+    import dataclasses
+
+    monkeypatch.setattr(terrain_off, "_TOOL_NAMES", {})
+    patched = dataclasses.replace(real, tools=counting)
+
+    class Reg:
+        def get(self, pid):
+            return patched
+
+    monkeypatch.setattr(plugins, "registry", lambda: Reg())
+    first = terrain_off.off_tools_for_turn()
+    second = terrain_off.off_tools_for_turn()
+    assert first == second and "dem_for_region" in first and len(built) == 1

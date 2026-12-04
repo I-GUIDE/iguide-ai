@@ -47,7 +47,7 @@ def strip_sandbox_uris(text: Optional[str]) -> str:
 
 
 _THINK_CLOSE = "</think>"
-_THINK_OPEN_RE = re.compile(r"^\s*<think>", re.IGNORECASE)
+_THINK_OPEN = "<think>"
 
 
 def strip_inline_reasoning(text: Optional[str]) -> str:
@@ -57,16 +57,29 @@ def strip_inline_reasoning(text: Optional[str]) -> str:
     ``content``, ended by ``</think>`` (its opening tag is often in the chat template, so only
     the closing one arrives). Measured on the prototype server, 2026-12-04 (stage 187.1): a
     deepseek-v4-flash answer to "compute the slope map around Urbana" reached the user starting
-    with its reasoning and a literal ``</think>``. Everything up to the last closing tag is
-    dropped. If nothing follows it, only the tags go, so an answer is never emptied here.
+    with its reasoning and a literal ``</think>``.
+
+    Only a LEADING block goes: the text up to the FIRST closing tag, when no opening tag stands
+    before it except at the very start. An answer that explains the tags ("models wrap their
+    reasoning in <think>…</think>") has an opening tag mid-text and is left whole, and a later
+    mention of the tag after a leaked block survives (the prototype server's review of the first
+    version, which cut at the last tag). If nothing follows the block, only its tags go, so an
+    answer is never emptied here.
     """
-    if not text or _THINK_CLOSE not in text.lower():
+    if not text:
         return text or ""
-    cut = text.lower().rfind(_THINK_CLOSE)
-    rest = text[cut + len(_THINK_CLOSE):].strip()
-    if rest:
-        return rest
-    return _THINK_OPEN_RE.sub("", text[:cut]).strip()
+    low = text.lower()
+    close = low.find(_THINK_CLOSE)
+    if close < 0:
+        return text
+    opened = low.find(_THINK_OPEN)
+    if 0 <= opened < close and text[:opened].strip():
+        return text                          # an opening tag mid-text: the answer quotes them
+    head = text[:close]
+    if 0 <= opened < close:
+        head = head[opened + len(_THINK_OPEN):]
+    rest = text[close + len(_THINK_CLOSE):].strip()
+    return rest if rest else head.strip()
 
 
 def sanitize_answer_links(

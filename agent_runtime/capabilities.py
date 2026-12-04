@@ -343,6 +343,9 @@ def make_capability_tools(**config: Any) -> List[Any]:
         out: Dict[str, Any] = {"areas": index, "total_tools": len(distinct),
                                "listings": sum(a["tools"] for a in index)}
         if off:
+            # The total is the deployment's; this is what the user's own turns have (the prototype
+            # server's review: an answer named terrain's tools as off and "all 95 tools" as live).
+            out["available_to_you"] = len(distinct - set(off))
             by_plugin: Dict[str, List[str]] = {}
             for name, pid in sorted(off.items()):
                 by_plugin.setdefault(pid, []).append(name)

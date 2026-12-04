@@ -286,25 +286,38 @@ def off_tools_for_turn() -> Dict[str, str]:
     off = switched_off_for_turn()
     if not off:
         return {}
+    out: Dict[str, str] = {}
+    for pid in sorted(off):
+        for name in _tool_names_of(pid):
+            out[name] = pid
+    return out
+
+
+#: Seconds a plugin's tool names are kept. Building a factory is cheap for most plugins, but
+#: ``mcp`` fetches its tools from remote servers (the prototype server's review, stage 187.1).
+TOOL_NAMES_TTL_S = 600.0
+_TOOL_NAMES: Dict[str, Any] = {}
+
+
+def _tool_names_of(pid: str) -> List[str]:
+    import time
+
     from agent_runtime import plugins
 
-    out: Dict[str, str] = {}
+    hit = _TOOL_NAMES.get(pid)
+    if hit is not None and time.monotonic() - hit[0] < TOOL_NAMES_TTL_S:
+        return hit[1]
+    names: List[str] = []
     try:
-        reg = plugins.registry()
-    except Exception:  # noqa: BLE001
-        return {}
-    for pid in sorted(off):
-        try:
-            plugin = reg.get(pid)
-            if plugin.tools is None:
-                continue
-            for tool in plugin.tools(plugins.TurnContext(peer="analyze", unified=True)) or []:
-                name = getattr(tool, "name", None)
-                if name:
-                    out[str(name)] = pid
-        except Exception:  # noqa: BLE001
-            logger.warning("plugin_prefs: could not list %s's tools", pid, exc_info=True)
-    return out
+        plugin = plugins.registry().get(pid)
+        if plugin.tools is not None:
+            names = [str(t.name) for t in plugin.tools(plugins.TurnContext(peer="analyze", unified=True)) or []
+                     if getattr(t, "name", None)]
+    except Exception:  # noqa: BLE001 - a plugin that cannot be built names nothing, not cached
+        logger.warning("plugin_prefs: could not list %s's tools", pid, exc_info=True)
+        return []
+    _TOOL_NAMES[pid] = (time.monotonic(), names)
+    return names
 
 
 def market_note(ctx: Any) -> str:

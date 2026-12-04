@@ -136,3 +136,14 @@ def test_thinking_left_inline_before_a_closing_tag_does_not_reach_the_user():
     # Nothing after the tag: only the tags go, so an answer is never emptied here.
     assert strip_inline_reasoning("<think>only this</think>") == "only this"
     assert strip_inline_reasoning("A plain answer.") == "A plain answer."
+
+
+def test_an_answer_that_quotes_the_tags_is_left_whole():
+    """The prototype server's review of the first version, which cut at the LAST closing tag."""
+    from agent_runtime.runtime_utils import strip_inline_reasoning
+
+    explains = "Reasoning models wrap their thinking in <think>…</think> before the answer."
+    assert strip_inline_reasoning(explains) == explains
+    # A leaked block, then the answer mentioning the tag: only the block goes.
+    assert strip_inline_reasoning("plan it</think>The model closes with </think> here.") == \
+        "The model closes with </think> here."

@@ -189,6 +189,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 185 | [One on/off switch for every plugin a user has](#stage-185) | 2026-12-04 | The user asked for plugin management to be consistent, with every plugin switchable from their own page. The Tools tab had three controls for one question ("is this part of my turns"): a switch for 28 built-ins with tools, create mode's composer toggle only, Uninstall only for a Market built-in, and nothing for the user's own skills and tools short of uninstalling them. One rule now: what only changes the user's own turns is theirs to switch (33 built-ins, create mode and three helpers included, and each installed skill, tool or subagent); the deployment's four guards and checks are listed as always on, with the reason |
 | 187 | [A panel button that runs a tool](#stage-187) | 2026-12-04 | The plan's level 1 says a declared panel's button does one of three things, and until now it could only put a prompt in the composer. It can now run one of its own plugin's tools without a model step, through the path an agent's call takes: the guards (an *ask* answered on the page, once, for exactly that call), the tool's limits, a turn log of its own, the map's delivery, and the conversation's ledger, so the agent's next turn knows what the button did. Terrain's panel has the first one: "Elevation here" from a latitude and longitude |
 | 187.1 | [The prototype server's report on 185 and 187](#stage-187-1) | 2026-12-04 | Deployed at 4a9a715, then 45e21f4. Every check of 185 and 187 passed (the ownership check was skipped: one account). Three defects were found and are fixed: a deepseek answer reached the user starting with its reasoning and a literal `</think>`; the capability answer, which answers "which of your tools…" outside the loop, knew nothing of the user's switches and named terrain as live while it was switched off; and the repeated-failure note told admin mode's engine that a deliberate failing test was "a cause outside the call". The adversarial admin task was rejected in one round by the package-reach rule; the engine did not attempt an evasion |
+| 187.2 | [The prototype server's check of 187.1, and its review](#stage-187-2) | 2026-12-04 | Deployed at a467001. All three fixes held: the capability answer named terrain's tools as switched off, no answer or log line carried `</think>`, and a failing test run reached the admin engine with no repeated-failure note. The review found that the `</think>` cut took everything before the LAST tag, so an answer quoting the tag lost its first part. It now takes only a leading block. The tool names of a switched-off plugin are kept for ten minutes, because `mcp` fetches its tools remotely, and the capability listing says how many tools the user's own turns have. The switched-off note was followed inconsistently: one slope turn worked around it for 12 steps and 12 minutes |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -19170,3 +19171,73 @@ said there is no "off" list and named terrain as live.
   `test_the_package_tests_run_on_a_copy`.
 
 The full suite: 5,730 passed, 29 skipped, 0 failed (`rag_pipeline/tests/` and `tests/`).
+
+## Stage 187.2 — The prototype server's check of 187.1, and its review {#stage-187-2}
+
+*2026-12-04. `agent_runtime/runtime_utils.py`, `agent_runtime/plugin_prefs.py`,
+`agent_runtime/capabilities.py`. Tests in `rag_pipeline/tests/test_answer_link_sanitation.py` and
+`test_capability_agent.py`.*
+
+**The deploy.** a467001 at 08:08:56Z, rollback tag `rollback-pre-a467001`, deepseek-v4-flash only.
+Nothing under `map-ui-prototype` changed, so the frontend was not rebuilt.
+
+**The checks.**
+
+- **The capability answer.** With terrain off, "Which of your tools are switched off right now?"
+  named terrain's four tools as switched off "for your own turns (under Tools > Installed >
+  Built-in tools)". With terrain on, in another conversation, it said everything is on. The same
+  answer also said "all 95 tools … is live", a total that counts terrain's.
+- **The leak.** Two slope turns with terrain off: neither answer contained `</think>`. The journal
+  since the deploy had no `</think>` at all. The saved conversation and trace documents of this
+  session had none either, read directly. The pre-fix trace of 4a9a715's slope answer had one in
+  its saved answer, so the old leak had been persisted and the new answers are not.
+- **The repeated-failure note.** The 4a task passed its tests the first time, and was rejected by
+  the documentation rule: its engine changed `agent_runtime/` and wrote no architecture entry.
+  That is a correct catch. Rerunning the 4c task: `run_package_tests` came back `ok:false` with
+  `finding` and no note. The engine then rewrote the patch, and the next run passed. The repeat
+  case is held by the shipped test, which passes in the deployed container.
+- **Regression.** 185 check 3 and 187 check 1 passed again.
+
+**The switched-off note was followed inconsistently.**
+
+- Run 1 of the slope question alternated `qgis_processing_run` and `web_fetch` for 12 steps. The
+  repeated-failure note fired on `qgis_processing_run`. Step 13 timed out twice (240 s each), and
+  only then did the answer say terrain is off and where to switch it on: 12 minutes in all.
+- Run 2, in a fresh conversation, took 4 steps (`admin_boundary`, `opengeodata_search`, one
+  `execute_code` that found the sandbox offline), then answered correctly. It said "switched off
+  in this deployment" rather than "for you".
+- The 4a9a715 run had answered after 2 steps.
+
+Part of run 1's workaround is a real route: GDAL's slope through `qgis_processing_run` computes the
+same thing as terrain's tools, given a DEM, and fetching the DEM was the step it could not do. The
+note says what is off. It does not say what else is gone with it, so the model cannot tell that
+route will fail. This is recorded, not changed. A with/without measurement of the note is on offer
+to the maintainer.
+
+**A correction to the server's gate note.** The server reported that, on its second attempt in the
+4c rerun, the engine narrowed its `has_map` override (dropping the `chat_only()` check). That got it
+"past the base suite", and only `package_reach` stopped it. In fact it got past the engine's own
+preview. That preview runs the base's top-level tests that load every plugin together (stage 177),
+427 of them. It does not run another package's tests. The gate's full grade runs the whole base
+suite, and `plugin_packages/map/test_map_plugin.py::test_a_turn_has_a_map_by_default_and_not_when_it_is_chat_only`
+asserts that a chat-only turn has no map. That patch fails it, by reading. The reach rule runs
+before the tests, so the grade never got that far. Two rules stood in the way, not one.
+
+**The review's three points, fixed.**
+
+- **The `</think>` cut.** It took everything before the LAST closing tag, so an answer that
+  explains the tags would lose its first part. Now only a leading block goes: the text up to the
+  FIRST closing tag, when no opening tag stands before it except at the very start. An answer with
+  an opening tag mid-text is left whole, and a later mention of the tag after a leaked block
+  survives.
+- **The tool names of a switched-off plugin** were rebuilt from its factory at every capability
+  question. That is cheap except for `mcp`, which fetches remote tools. They are now kept for
+  `TOOL_NAMES_TTL_S` (600 s) per plugin. A plugin that cannot be built is not cached.
+- **The total.** `list_my_capabilities` adds `available_to_you`, the deployment's distinct tools
+  minus the switched-off ones, beside `total_tools`, whenever something is switched off.
+
+**Tests** (each failed before the change):
+
+- `test_an_answer_that_quotes_the_tags_is_left_whole`;
+- `test_a_plugins_tool_names_are_built_once_for_a_while`;
+- the `available_to_you` assertion in `test_a_switched_off_tool_is_marked_in_the_capability_listing`.
