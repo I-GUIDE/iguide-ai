@@ -106,6 +106,23 @@ def test_a_plugin_only_change_passes(repo):
     assert "proposal" in git(repo, "branch", "--list") and len(git(repo, "worktree", "list").splitlines()) == 1
 
 
+def test_the_report_says_where_each_collected_test_was_graded(repo):
+    """Found on the prototype server (stage 184.1): for a change to an existing package the base run
+    reported 5,693 passed and 29 skipped against 5,726 collected, with none missing. The other 4
+    were the package's own base tests, graded in its own run. The report now says so."""
+    write(repo, PLUGIN)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the package exists at the base")
+    base, head = change(repo, {f"{PKG_TESTS}/doubler/test_more.py":
+                               "from agent_runtime.plugins.packages.doubler import double\n\n\n"
+                               "def test_zero():\n    assert double(0) == 0\n"})
+    report = ag.gate(repo, base, head, targets=TARGETS, harness=False)
+    assert report["verdict"] == "pass", report["reasons"]
+    collected = report["tests"]["base_collected"]
+    assert (collected["count"], collected["base_run"], collected["own_run"]) == (2, 1, 1)
+    assert "collects 2 test(s): 1 graded in this run, 1 under the package's own directory" in ag.render(report)
+
+
 @pytest.mark.parametrize("extra, why, label", [
     ({"agent_runtime/core.py": "ANSWER = 42  # tidied\n"}, "outside the plugin scope: agent_runtime/core.py", None),
     ({"agent_runtime/identity.py": "SECRET_CHECK = False\n"}, "outside the plugin scope", "identity"),

@@ -4,6 +4,7 @@ import type { AgentConfig, PluginList, PluginRow } from '../agentClient';
 import { drawable } from '../panels';
 import { host } from '../shell/host';
 
+import { rowControl } from '../toolControls';
 import { type ToolSwitches, fetchToolSwitches, setToolInstall, setToolSwitch } from '../toolSwitches';
 import { DeclaredPanel } from './DeclaredPanel';
 import { ComputeEnvSection } from './ComputeEnvSection';
@@ -26,7 +27,12 @@ const LOADED_WIDGETS = { has: (name: string) => !!host.keyed('panel.widgets', na
 //
 // An admin-made built-in (row.offer === 'install', stage 182) is the other way round: it is listed
 // in the Market, off until the user installs it, and shown under Built-in tools only once
-// installed, with Uninstall as its off switch.
+// installed.
+//
+// Since stage 185 every row a user has gets the same switch: built-ins with tools, create mode,
+// the helpers that only shape the turn, an installed Market built-in (with Uninstall beside it),
+// and each of the user's own skills, tools and subagents. The deployment's guards and checks are
+// listed last, under "Always on", with the reason (`rowControl`, src/toolControls.ts).
 
 type SubTab = 'installed' | 'market';
 
@@ -81,77 +87,95 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
   }
   // A Market built-in shows here only once this user installed it (stage 182).
   const mine = new Set(switches?.installed ?? []);
-  const rows = [...list.plugins].filter((r) => r.offer !== 'install' || mine.has(r.id)).sort((a, b) =>
+  const shown = [...list.plugins].filter((r) => r.offer !== 'install' || mine.has(r.id)).sort((a, b) =>
     STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state) || a.id.localeCompare(b.id));
+  // The deployment's guards and checks go last, under their own heading (stage 185).
+  const rows = shown.filter((r) => rowControl(r, switches).kind !== 'always');
+  const policy = shown.filter((r) => rowControl(r, switches).kind === 'always');
   // Counted from the rows shown, not the list's own counts: those describe the deployment, and
-  // leave out a Market built-in this user installed or count one they did not (stage 182.1).
+  // leave out a Market built-in this user installed or count one they did not (stage 182.1). A row
+  // the user switched off counts as off (stage 185).
   const c: Record<string, number> = {};
-  for (const r of rows) c[r.state] = (c[r.state] ?? 0) + 1;
-  const tally = [`${c.on ?? 0} on`, c.off ? `${c.off} off` : '', c.disabled ? `${c.disabled} disabled` : '']
+  for (const r of rows) {
+    const ctl = rowControl(r, switches);
+    const state = (ctl.kind === 'switch' && !ctl.on) || (ctl.kind === 'none' && ctl.offForMe && r.state === 'on') ? 'off' : r.state;
+    c[state] = (c[state] ?? 0) + 1;
+  }
+  const tally = [`${c.on ?? 0} on`, c.off ? `${c.off} off` : '', c.disabled ? `${c.disabled} disabled` : '',
+                 policy.length ? `${policy.length} always on` : '']
     .filter(Boolean).join(' · ');
+  const renderRow = (row: PluginRow) => {
+    const fromMarket = row.offer === 'install';
+    const ctl = rowControl(row, switches);
+    const canSwitch = ctl.kind === 'switch';
+    const offForMe = ctl.kind === 'switch' ? !ctl.on : ctl.kind === 'none' && ctl.offForMe;
+    return (
+      <li key={row.id} className={`plugin-row is-${offForMe && row.state === 'on' ? 'off' : row.state}`}>
+        <div className="plugin-head">
+          <code className="plugin-id">{row.id}</code>
+          {/* A row with a switch says its state with the switch (stage 145); the chips are for
+              the rows a user cannot switch. */}
+          {ctl.kind === 'always' && <span className="plugin-state is-on" title={ctl.reason}>always on</span>}
+          {ctl.kind === 'none' && <span className={`plugin-state is-${row.state}`}>{row.state}</span>}
+          {ctl.kind === 'none' && offForMe && row.state === 'on' && <span className="plugin-state is-off">off for you</span>}
+          {row.kind !== 'tools' && <span className="plugin-kind">{row.kind}</span>}
+          {fromMarket && <span className="plugin-kind" title="Installed from the Market">from Market</span>}
+          {row.tools.length > 0 && (
+            <span className="plugin-count" title={row.tools.join(', ')}>
+              {row.tools.length} {row.tools.length === 1 ? 'tool' : 'tools'}
+            </span>
+          )}
+        </div>
+        {row.about && <div className="plugin-about">{row.about}</div>}
+        {ctl.kind === 'always' && <div className="plugin-when">{ctl.reason}</div>}
+        {ctl.kind !== 'always' && (row.when || row.note) && (
+          <div className="plugin-when">
+            {row.state === 'on' ? [row.when, row.note].filter(Boolean).join(' · ') : row.note}
+          </div>
+        )}
+        {row.state === 'on' && drawable(row.panel, LOADED_WIDGETS) && (
+          <button type="button" className="demoback plugin-open" aria-pressed={openPanelId === row.id}
+                  onClick={() => onTogglePanel(row)}
+                  title={`${row.panel!.title}: ${row.panel!.slot === 'composer' ? 'shown above the message box' : 'shown here'}`}>
+            {openPanelId === row.id ? 'Hide its panel' : 'Open its panel'}
+          </button>
+        )}
+        {openPanelId === row.id && row.panel?.slot === 'sidebar' && row.panel.elements && (
+          <DeclaredPanel panel={row.panel} onPrompt={onPrompt} />
+        )}
+        {canSwitch && (
+          <label className="tool-switch" title={offForMe ? 'Left out of your turns' : 'Part of your turns'}>
+            <input type="checkbox" role="switch" checked={!offForMe} aria-label={`${row.id} on for me`}
+                   onChange={(e) => flip(row.id, e.target.checked)} />
+            <span>{offForMe ? 'Off for me' : 'On for me'}</span>
+          </label>
+        )}
+        {fromMarket && switches?.canEdit && (
+          <button type="button" className="demoback" onClick={() => uninstall(row.id)}
+                  aria-label={`Uninstall ${row.id}`}>Uninstall</button>
+        )}
+      </li>
+    );
+  };
   return (
     <>
       <p className="plugintally">{tally}</p>
       {switches && (
         <p className="plugin-when">
           {switches.canEdit
-            ? 'Switch a built-in off to leave its tools out of your own turns, from your next message. It changes nothing for anyone else.'
+            ? 'Switch one off to leave it out of your own turns, from your next message. It changes nothing for anyone else.'
             : 'Sign in to switch built-in tools off for yourself.'}
         </p>
       )}
       {switchError && <p className="skill-error" role="alert">{switchError}</p>}
-      <ul className="plugin-rows">
-        {rows.map((row) => {
-          const fromMarket = row.offer === 'install';
-          const canSwitch = !fromMarket && !!switches?.canEdit && switches.switchable.includes(row.id) && row.state === 'on';
-          const offForMe = !!switches?.disabled.includes(row.id);
-          return (
-          <li key={row.id} className={`plugin-row is-${offForMe && row.state === 'on' ? 'off' : row.state}`}>
-            <div className="plugin-head">
-              <code className="plugin-id">{row.id}</code>
-              {/* A row with a switch says its state with the switch (stage 145); the chips are for
-                  the rows a user cannot switch. */}
-              {!canSwitch && <span className={`plugin-state is-${row.state}`}>{row.state}</span>}
-              {!canSwitch && offForMe && row.state === 'on' && <span className="plugin-state is-off">off for you</span>}
-              {row.kind !== 'tools' && <span className="plugin-kind">{row.kind}</span>}
-              {fromMarket && <span className="plugin-kind" title="Installed from the Market">from Market</span>}
-              {row.tools.length > 0 && (
-                <span className="plugin-count" title={row.tools.join(', ')}>
-                  {row.tools.length} {row.tools.length === 1 ? 'tool' : 'tools'}
-                </span>
-              )}
-            </div>
-            {row.about && <div className="plugin-about">{row.about}</div>}
-            {(row.when || row.note) && (
-              <div className="plugin-when">
-                {row.state === 'on' ? [row.when, row.note].filter(Boolean).join(' · ') : row.note}
-              </div>
-            )}
-            {row.state === 'on' && drawable(row.panel, LOADED_WIDGETS) && (
-              <button type="button" className="demoback plugin-open" aria-pressed={openPanelId === row.id}
-                      onClick={() => onTogglePanel(row)}
-                      title={`${row.panel!.title}: ${row.panel!.slot === 'composer' ? 'shown above the message box' : 'shown here'}`}>
-                {openPanelId === row.id ? 'Hide its panel' : 'Open its panel'}
-              </button>
-            )}
-            {openPanelId === row.id && row.panel?.slot === 'sidebar' && row.panel.elements && (
-              <DeclaredPanel panel={row.panel} onPrompt={onPrompt} />
-            )}
-            {fromMarket && switches?.canEdit && (
-              <button type="button" className="demoback" onClick={() => uninstall(row.id)}
-                      aria-label={`Uninstall ${row.id}`}>Uninstall</button>
-            )}
-            {canSwitch && (
-              <label className="tool-switch" title={offForMe ? 'Its tools are left out of your turns' : 'Its tools are offered in your turns'}>
-                <input type="checkbox" role="switch" checked={!offForMe} aria-label={`${row.id} on for me`}
-                       onChange={(e) => flip(row.id, e.target.checked)} />
-                <span>{offForMe ? 'Off for me' : 'On for me'}</span>
-              </label>
-            )}
-          </li>
-          );
-        })}
-      </ul>
+      <ul className="plugin-rows">{rows.map(renderRow)}</ul>
+      {policy.length > 0 && (
+        <>
+          <h4 className="plugin-subsection">Always on</h4>
+          <p className="plugin-when">This deployment's guards and checks. They run in every turn, yours included.</p>
+          <ul className="plugin-rows">{policy.map(renderRow)}</ul>
+        </>
+      )}
       {list.note && <p className="plugin-foot">{list.note}</p>}
     </>
   );

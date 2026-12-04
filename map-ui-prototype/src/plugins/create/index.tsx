@@ -5,10 +5,14 @@
 // `VITE_UI_WITHOUT=create`), and it shows its button only while the agent has create mode: with
 // the backend's `create_mode` plugin switched off (`AGENT_PLUGINS_DISABLED=create_mode`) the
 // button used to show and do nothing. If the agent cannot be asked, the button shows, as before.
+// Since stage 185 a user can switch create mode off for themselves under Tools, like any plugin,
+// and the button goes with it, at once (the switch is announced on the window, SWITCHES_EVENT).
 //
 // It needs the Tools plugin: what it makes is a draft the user reads and installs under Tools.
 import { useEffect } from 'react';
 import { fetchPlugins } from '../../agentClient';
+import { onForMe } from '../../toolControls';
+import { SWITCHES_EVENT, type ToolSwitches, fetchToolSwitches } from '../../toolSwitches';
 import { useShell } from '../../shell/ShellContext';
 import type { FrontendPlugin } from '../../shell/plugin';
 import { createStore, useStore } from '../../shell/store';
@@ -25,11 +29,16 @@ interface CreateState {
 
 export const store = createStore<CreateState>({ on: false, available: null });
 
-/** The agent's answer about its plugins, read as: is create mode there to enter? */
-export function availableFrom(list: { plugins: { id: string; state: string }[] } | null): boolean | null {
-  if (!list) return null;
-  const row = list.plugins.find((p) => p.id === BACKEND_ID);
-  return !!row && row.state === 'on';
+/** The agent's answer about its plugins and the user's switches, read as: is create mode there to
+ *  enter for this user? */
+export function availableFrom(list: { plugins: { id: string; state: string }[] } | null,
+                              switches: ToolSwitches | null = null): boolean | null {
+  return onForMe(BACKEND_ID, list, switches);
+}
+
+function settle(available: boolean | null) {
+  // A mode the agent does not have, or the user switched off, cannot stay on.
+  store.set((s) => ({ on: available === false ? false : s.on, available }));
 }
 
 /** Asks the agent once it is live, and again when the connection changes. Draws nothing. */
@@ -39,13 +48,18 @@ function CreateAvailability() {
   useEffect(() => {
     if (!live) return;
     let current = true;
-    void fetchPlugins(shell.agentConfig()).then((list) => {
+    let list: Awaited<ReturnType<typeof fetchPlugins>> = null;
+    const cfgNow = shell.agentConfig();
+    void Promise.all([fetchPlugins(cfgNow), fetchToolSwitches(cfgNow)]).then(([l, switches]) => {
       if (!current) return;
-      const available = availableFrom(list);
-      // A mode the agent does not have cannot stay on.
-      store.set((s) => ({ on: available === false ? false : s.on, available }));
+      list = l;
+      settle(availableFrom(l, switches));
     });
-    return () => { current = false; };
+    const follow = (e: Event) => {
+      if (current && list) settle(availableFrom(list, (e as CustomEvent<ToolSwitches>).detail));
+    };
+    globalThis.addEventListener?.(SWITCHES_EVENT, follow);
+    return () => { current = false; globalThis.removeEventListener?.(SWITCHES_EVENT, follow); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, cfg.endpoint, cfg.apiKey]);
   return null;

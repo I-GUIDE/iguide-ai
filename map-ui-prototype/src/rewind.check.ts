@@ -51,4 +51,15 @@ eq('keeping every file changes no file', last.sessionFileIds, all);
     kept.map((m) => m.text), ['q', 'an answer', 'Continuing "the analysis" — 2 messages was the plan']);
 }
 
+{
+  // Stage 183 saved the refused-edit line as a plain message (prototype server, stage 184.1).
+  const saved: ChatMessage[] = [
+    { role: 'user', text: 'q' },
+    { role: 'agent', text: '⚠ The message was not edited: This conversation\'s turns cannot be lined up' },
+    { role: 'agent', text: 'an answer', markdown: 'an answer' },
+    { role: 'agent', text: '⚠ The upload failed: offline. Nothing was sent.' },
+  ];
+  eq('the old refused-edit line is dropped, other warnings stay',
+    withoutPageNotices(saved).map((m) => m.text), ['q', 'an answer', '⚠ The upload failed: offline. Nothing was sent.']);
+}
 if (failed) { console.error(`${failed} failed`); process.exit(1); }

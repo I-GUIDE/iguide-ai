@@ -8,7 +8,7 @@ import { SegmentedControl } from './SegmentedControl';
 import {
   type GithubPreview, type SkillIssue, type SkillListing, type SkillView, SkillRefused, checkGithub,
   createSkill, deleteSkill, getSkill, importGithub, installSkill, listSkills, openSharedSkill,
-  previewGithub, setSkillPublic, shareSkill, skillExportUrl, skillShareUrl, uninstallSkill,
+  previewGithub, setSkillPublic, shareSkill, skillExportUrl, skillShareUrl, uninstallSkill, setSkillOn,
   unshareSkill, updateFromGithub,
 } from '../skills';
 
@@ -79,7 +79,7 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff }
   };
 
   return (
-    <li className={`plugin-row skill-row${skill.takenDown ? ' is-off' : ''}`}>
+    <li className={`plugin-row skill-row${skill.takenDown || (skill.installed && skill.on === false) ? ' is-off' : ''}`}>
       <div className="plugin-head">
         <code className="plugin-id">{skill.name}</code>
         {skill.kind === 'agent' && <span className="plugin-state skill-tool" title={`A subagent definition: a helper the agent can hand reading or searching to. It may use ${skill.agent?.tools ? skill.agent.tools.join(', ') || 'no tools' : 'every tool the turn has'}, within the turn's own tools.`}>subagent</span>}
@@ -93,7 +93,8 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff }
         {skill.mine
           ? <span className={`plugin-kind skill-vis is-${skill.visibility}`}>{skill.visibility}</span>
           : <span className="plugin-kind">by {skill.author}</span>}
-        {skill.installed && <span className="plugin-state is-on">installed</span>}
+        {/* Installed rows say on or off with their switch (stage 185); the chip is for the Market. */}
+        {skill.installed && where !== 'installed' && <span className="plugin-state is-on">installed</span>}
         {skill.updateAvailable && <span className="plugin-state skill-update">update</span>}
         <span className="plugin-count" title={`version ${skill.version}`}>v{short(skill.installedVersion || skill.version)}</span>
       </div>
@@ -121,6 +122,15 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff }
           <button type="button" className="demoback" disabled={busy}
                   title={`Move from version ${short(skill.installedVersion)} to ${short(skill.version)}`}
                   onClick={() => act(() => installSkill(cfg, skill.id), `${skill.name} updated.`)}>Update</button>
+        )}
+        {skill.installed && where === 'installed' && (
+          <label className="tool-switch" title={skill.on === false ? 'Left out of your turns' : 'Part of your turns'}>
+            <input type="checkbox" role="switch" checked={skill.on !== false} disabled={busy}
+                   aria-label={`${skill.name} on for me`}
+                   onChange={(e) => { const on = e.target.checked;
+                     void act(() => setSkillOn(cfg, skill.id, on), `${skill.name} is ${on ? 'on' : 'off'} for your turns.`); }} />
+            <span>{skill.on === false ? 'Off for me' : 'On for me'}</span>
+          </label>
         )}
         {skill.installed && where === 'installed' && (
           <button type="button" className="demoback" disabled={busy}

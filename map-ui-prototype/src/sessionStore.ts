@@ -135,9 +135,14 @@ export function answerMarkdown(m: ChatMessage): string | undefined {
 /** A saved transcript without the lines the page wrote about it (stage 183.1): ``notice``
  *  messages, and the "Continuing "…" — N messages, …" line every reopen used to append, which
  *  conversations saved before then still carry, one per reopen. */
+// Lines older pages saved as if they were messages: the reopen line (before stage 183.1), and the
+// refused-edit line stage 183 saved without the notice flag (found on the prototype server: a
+// conversation of 2 turns counted 6 messages).
+const LEGACY_NOTICE = /^(Continuing ".*" — \d+ messages|⚠ The message was not edited: )/;
+
 export function withoutPageNotices(messages: ChatMessage[]): ChatMessage[] {
   return messages.filter((m) => !m.notice
-    && !(m.role === 'agent' && !m.markdown && !m.html && /^Continuing ".*" — \d+ messages/.test(m.text || '')));
+    && !(m.role === 'agent' && !m.markdown && !m.html && LEGACY_NOTICE.test(m.text || '')));
 }
 
 export function rerenderMessages(messages: ChatMessage[],

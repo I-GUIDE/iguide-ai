@@ -23,7 +23,9 @@ def make_blueprint(caller: Callable[[], Tuple[Any, Optional[Any]]]) -> Blueprint
         out = {"disabled": plugin_prefs.disabled(user), "switchable": plugin_prefs.switchable(),
                "canEdit": bool(getattr(user, "id", None)),
                # The Market built-ins (stage 182): what the caller installed, and what can be.
-               "installed": plugin_prefs.installed(user), "installable": plugin_prefs.installable()}
+               "installed": plugin_prefs.installed(user), "installable": plugin_prefs.installable(),
+               # What stays on whatever the caller does, and why (stage 185).
+               "alwaysOn": plugin_prefs.always_on()}
         if identity.is_stand_in(user):
             # The shared dev profile (stage 126): the Tools tab says so, since everyone holding
             # this deployment's key shares these settings.

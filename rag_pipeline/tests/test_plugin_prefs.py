@@ -30,11 +30,17 @@ def tools_for(user):
         identity.reset_user(token)
 
 
-def test_only_tool_plugins_are_switchable():
+def test_what_only_changes_the_users_own_turns_is_theirs_to_switch():
+    """Stage 185: one rule for every built-in. Tools, create mode and the helpers that only shape
+    the user's own turns can be switched; guards and checks are the deployment's. user_plugins
+    binds the user's own tools, each of which has its own switch."""
     ids = set(pp.switchable())
-    assert "terrain" in ids and "geocode" in ids
-    assert not ids & {"user_plugins", "create_mode"}, "switched elsewhere"
-    assert not ids & {"rules", "stand_in_answer", "user_hooks"}, "guards and checks are not switchable"
+    assert {"terrain", "geocode", "create_mode"} <= ids
+    assert {"context_overflow", "repeated_failure", "unreachable_services"} <= ids, "helpers"
+    assert "look_at_image" in ids, "a Market built-in, once installed"
+    assert not ids & {"rules", "stand_in_answer", "user_hooks", "map"}, "guards and checks"
+    assert "user_plugins" not in ids, "each of the user's own tools is switched on its own"
+    assert set(pp.always_on()) == {"rules", "stand_in_answer", "user_hooks", "map"}
 
 
 def test_switching_off_removes_its_tools_for_that_user_only():
@@ -119,3 +125,62 @@ def test_the_single_loop_is_told_what_the_user_switched_off():
         identity.reset_user(token)
     assert "switched off these built-in tools" in text and "terrain (" in text
     assert "Tools > Installed > Built-in tools" in text
+
+
+def test_create_mode_switched_off_binds_nothing_and_says_nothing():
+    from agent_runtime import create_mode
+
+    reg = plugins.registry()
+    ctx = plugins.TurnContext(peer="analyze", thread_id="t", code_exec=True)
+    token, mode = identity.set_user(ALICE), create_mode.set_on(True)
+    try:
+        assert reg.get("create_mode").when(ctx), "the gate is open for this test"
+        draft = {t.name for t in reg.get("create_mode").tools(ctx)}
+        assert draft and draft <= {t.name for t in reg.resolve_tools(ctx)}
+        assert "create_mode" in [pid for pid, _ in reg.prompt_sections(ctx)]
+        pp.set_on(ALICE, "create_mode", False)
+        assert not draft & {t.name for t in reg.resolve_tools(ctx)}
+        assert "create_mode" not in [pid for pid, _ in reg.prompt_sections(ctx)]
+    finally:
+        create_mode.reset(mode)
+        identity.reset_user(token)
+
+
+def test_an_installed_market_plugin_can_be_switched_off_and_stays_installed():
+    pp.set_installed(ALICE, "look_at_image", True)
+    pp.set_on(ALICE, "look_at_image", False)
+    assert pp.installed(ALICE) == ["look_at_image"]
+    token = identity.set_user(ALICE)
+    try:
+        assert "look_at_image" in pp.off_for_turn()
+        pp.set_on(ALICE, "look_at_image", True)
+        assert "look_at_image" not in pp.off_for_turn()
+    finally:
+        identity.reset_user(token)
+
+
+def test_a_helper_switched_off_adds_no_note():
+    reg = plugins.registry()
+    ctx = plugins.TurnContext(peer="analyze", thread_id="t")
+    token = identity.set_user(ALICE)
+    try:
+        pp.set_on(ALICE, "repeated_failure", False)
+        assert "repeated_failure" in pp.off_for_turn()
+        notes = reg.result_notes({"name": "x", "args": {}, "id": "c"},
+                                 {"content": "{}", "status": "error"}, ctx)
+        assert all(pid != "repeated_failure" for pid, _ in notes)
+    finally:
+        identity.reset_user(token)
+
+
+def test_the_view_lists_what_stays_on_and_why():
+    from api.plugin_prefs_routes import make_blueprint
+
+    app = Flask(__name__)
+    app.register_blueprint(make_blueprint(lambda: (ALICE, None)))
+    got = app.test_client().get("/agent/tool-switches").get_json()
+    assert "create_mode" in got["switchable"] and "repeated_failure" in got["switchable"]
+    assert set(got["alwaysOn"]) == {"rules", "stand_in_answer", "user_hooks", "map"}
+    assert all(isinstance(why, str) and why for why in got["alwaysOn"].values())
+    r = app.test_client().put("/agent/tool-switches/create_mode", json={"on": False})
+    assert r.status_code == 200 and "create_mode" in r.get_json()["disabled"]

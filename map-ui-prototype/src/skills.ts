@@ -55,6 +55,9 @@ export interface SkillView {
   mine: boolean;
   visibility: 'private' | 'link' | 'public';
   installed: boolean;
+  /** Installed and switched on for the caller's own turns (stage 185). Absent from an older
+   *  agent, where every install is on. */
+  on?: boolean;
   /** The version this user installed, which an edit does not move. */
   installedVersion?: string | null;
   updateAvailable: boolean;
@@ -191,6 +194,12 @@ export async function installSkill(cfg: AgentConfig, id: string, version?: strin
 
 export async function uninstallSkill(cfg: AgentConfig, id: string): Promise<void> {
   await call(cfg, `/agent/skills/${enc(id)}/install`, { method: 'DELETE' });
+}
+
+/** Switch an installed skill, tool or subagent on or off for the caller's own turns, keeping the
+ *  install (stage 185). */
+export async function setSkillOn(cfg: AgentConfig, id: string, on: boolean): Promise<SkillView> {
+  return call(cfg, `/agent/skills/${enc(id)}/switch`, { method: 'PUT', body: JSON.stringify({ on }) }, true);
 }
 
 export async function setSkillPublic(cfg: AgentConfig, id: string, on: boolean): Promise<SkillView> {

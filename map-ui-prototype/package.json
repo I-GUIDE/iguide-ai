@@ -34,6 +34,7 @@
     "check:question": "esbuild src/question.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/questioncheck.mjs && node node_modules/.cache/questioncheck.mjs",
     "check:coderun": "esbuild src/codeRun.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/coderuncheck.mjs && node node_modules/.cache/coderuncheck.mjs",
     "check:rewind": "esbuild src/rewind.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/rewindcheck.mjs && node node_modules/.cache/rewindcheck.mjs",
+    "check:toolcontrols": "esbuild src/toolControls.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/toolcontrolscheck.mjs --loader:.tsx=tsx --jsx=automatic && node node_modules/.cache/toolcontrolscheck.mjs",
     "check:admin": "esbuild src/plugins/admin/timeline.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/admincheck.mjs && node node_modules/.cache/admincheck.mjs"
   },
   "dependencies": {

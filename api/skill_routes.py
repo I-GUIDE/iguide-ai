@@ -185,6 +185,19 @@ def make_blueprint(caller: Caller) -> Blueprint:
         record = user_skills.install(user, skill_id, (data or {}).get("version"))
         return jsonify(user_skills.view(record, user))
 
+    @bp.route("/agent/skills/<skill_id>/switch", methods=["PUT"])
+    @guarded
+    def switch(user, skill_id):
+        """PUT ``{on: bool}``: switch an installed skill, tool or subagent on or off for the
+        caller's own turns, from their next turn, keeping the install (stage 185). 409 when it is
+        not installed."""
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict) or not isinstance(data.get("on"), bool):
+            return jsonify({"error": "send {\"on\": true} or {\"on\": false}"}), 400
+        record = user_skills.set_on(user, skill_id, data["on"])
+        logger.info("Skill switch: %s %s", skill_id, "on" if data["on"] else "off")
+        return jsonify(user_skills.view(record, user))
+
     @bp.route("/agent/skills/<skill_id>/share", methods=["POST", "DELETE"])
     @guarded
     def share(user, skill_id):

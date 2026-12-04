@@ -352,3 +352,48 @@ def test_a_shipped_skill_wins_over_an_installed_one_of_the_same_name(monkeypatch
         identity.reset_user(token)
     load = next(t for t in tools if t.name == "load_skill")
     assert "SHIPPED copy." in load.description and "Estimates flood depth" not in load.description
+
+
+# --- the on/off switch on an installed item (stage 185) ---------------------------------------
+
+def test_an_installed_skill_switched_off_leaves_the_turn_and_stays_installed():
+    alice = client_as(ALICE)
+    skill = made(alice)
+    res = alice.put(f"/agent/skills/{skill['id']}/switch", json={"on": False})
+    assert res.status_code == 200, res.get_json()
+    got = res.get_json()
+    assert got["installed"] is True and got["on"] is False
+    assert names_in_turn(ALICE) == set(), "off is out of the turn"
+    assert alice.get("/agent/skills").get_json()["mine"][0]["on"] is False
+    alice.put(f"/agent/skills/{skill['id']}/switch", json={"on": True})
+    assert names_in_turn(ALICE) == {"flood-depth"}
+
+
+def test_an_update_keeps_the_switch_where_the_user_left_it():
+    alice = client_as(ALICE)
+    skill = made(alice)
+    alice.put(f"/agent/skills/{skill['id']}/switch", json={"on": False})
+    alice.post(f"/agent/skills/{skill['id']}/install", json={})
+    assert alice.get(f"/agent/skills/{skill['id']}").get_json()["on"] is False
+    assert names_in_turn(ALICE) == set()
+
+
+def test_the_switch_refuses_what_is_not_installed_and_a_bad_body():
+    alice = client_as(ALICE)
+    skill = made(alice)
+    assert alice.put(f"/agent/skills/{skill['id']}/switch", json={"on": "no"}).status_code == 400
+    alice.delete(f"/agent/skills/{skill['id']}/install")
+    res = alice.put(f"/agent/skills/{skill['id']}/switch", json={"on": False})
+    assert res.status_code == 409 and "install" in res.get_json()["error"]
+
+
+def test_a_switched_off_item_is_left_out_of_every_reader(monkeypatch):
+    alice = client_as(ALICE)
+    skill = made(alice)
+    user_skills.set_on(user(ALICE), skill["id"], False)
+    entries = user_skills._installs(ALICE)
+    assert entries and entries[0]["off"] is True
+    for reader in (user_skills.installed_roots, user_skills.installed_agents,
+                   user_skills.installed_plugins):
+        assert reader(user(ALICE)) == []
+    assert user_skills.has_installed_plugins(user(ALICE)) is False

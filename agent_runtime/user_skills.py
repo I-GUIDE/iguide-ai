@@ -617,6 +617,30 @@ def _install_of(user_id: str, skill_id: str) -> Optional[Dict[str, Any]]:
     return next((e for e in _installs(user_id) if e.get("id") == skill_id), None)
 
 
+def _active(user_id: str) -> List[Dict[str, Any]]:
+    """The installs that join *user_id*'s turns: every install not switched off (stage 185)."""
+    return [e for e in _installs(user_id) if not e.get("off")]
+
+
+def set_on(user: Any, skill_id: str, on: bool) -> Dict[str, Any]:
+    """Switch one installed skill, tool or subagent on or off for the caller's own turns, keeping
+    the install and its pinned version (stage 185). 409 when it is not installed: installing is
+    what puts it in the list a switch belongs to."""
+    uid = _require_user(user)
+    with _locked():
+        record = _visible(skill_id, user)
+        entries = _installs(uid)
+        entry = next((e for e in entries if e.get("id") == skill_id), None)
+        if entry is None:
+            raise Conflict(f"{record.get('name')!r} is not installed; install it first")
+        if on:
+            entry.pop("off", None)
+        else:
+            entry["off"] = True
+        _save_installs(uid, entries)
+    return record
+
+
 # --- the client's view ------------------------------------------------------------------------
 
 def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[str, Any]:
@@ -631,6 +655,8 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
         "description": record.get("description"), "author": record.get("author") or "",
         "version": latest, "mine": mine, "visibility": visibility(record),
         "installed": bool(install),
+        # Installed and switched on for the caller's turns (stage 185); false when not installed.
+        "on": bool(install) and not install.get("off"),
         "installedVersion": (install or {}).get("version"),
         "updateAvailable": bool(install) and install.get("version") != latest,
         "files": record.get("files") or [], "bytes": record.get("bytes") or 0,
@@ -944,9 +970,13 @@ def install(user: Any, skill_id: str, version: Optional[str] = None) -> Dict[str
             if clash:
                 raise Conflict(f"you already have a plugin whose tool is named {record['tool']!r} "
                                "installed; uninstall it first")
+        previous = _install_of(uid, skill_id) or {}
         entries = [e for e in _installs(uid) if e.get("id") != skill_id]
-        entries.append({"id": skill_id, "version": version, "installed_at": _now(),
-                        "own": _is_owner(record, user)})
+        entry = {"id": skill_id, "version": version, "installed_at": _now(),
+                 "own": _is_owner(record, user)}
+        if previous.get("off"):
+            entry["off"] = True  # an update moves the version, not the user's switch (stage 185)
+        entries.append(entry)
         _save_installs(uid, entries)
         if record.get("draft") and _is_owner(record, user):
             # The owner read the draft create mode submitted and installed it: that is the approval.
@@ -1160,7 +1190,7 @@ def installed_roots(user: Any) -> List[Path]:
     if not uid:
         return []
     roots: List[Path] = []
-    for entry in _installs(uid):
+    for entry in _active(uid):
         try:
             record = _read_def(entry["id"])
         except NotFound:
@@ -1183,7 +1213,7 @@ def installed_agents(user: Any) -> List[Dict[str, Any]]:
     if not uid:
         return []
     out: List[Dict[str, Any]] = []
-    for entry in _installs(uid):
+    for entry in _active(uid):
         try:
             record = _read_def(entry["id"])
             if record.get("kind") != "agent" or not _can_view(record, user):
@@ -1207,7 +1237,7 @@ def has_installed_plugins(user: Any) -> bool:
     uid = _uid(user)
     if not uid:
         return False
-    for entry in _installs(uid):
+    for entry in _active(uid):
         try:
             if _read_def(entry["id"]).get("kind") == "plugin":
                 return True
@@ -1223,7 +1253,7 @@ def installed_plugins(user: Any) -> List[Tuple[Dict[str, Any], Dict[str, bytes]]
     if not uid:
         return []
     out: List[Tuple[Dict[str, Any], Dict[str, bytes]]] = []
-    for entry in _installs(uid):
+    for entry in _active(uid):
         try:
             record = _read_def(entry["id"])
             if record.get("kind") != "plugin" or not _can_view(record, user):
@@ -1244,6 +1274,6 @@ __all__ = [
     "AGENT_FILE", "Conflict", "Invalid", "LimitReached", "NotFound", "SignInRequired", "SkillStoreError",
     "check", "content_version", "create", "delete", "export_zip", "file_bytes", "files_from_skill_md",
     "files_from_zip", "get", "install", "installed_roots", "is_moderator", "limits", "list_for",
-    "open_shared", "set_public", "set_taken_down", "share", "uninstall", "unshare", "update",
+    "open_shared", "set_on", "set_public", "set_taken_down", "share", "uninstall", "unshare", "update",
     "view", "visibility",
 ]

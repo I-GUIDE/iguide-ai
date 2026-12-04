@@ -722,6 +722,7 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 /* Skills in the Tools tab (stage 115). */
 .pluginpanel .plugin-section { margin: 14px 0 6px; font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); }
 .pluginpanel .plugin-section:first-child { margin-top: 2px; }
+.pluginpanel .plugin-subsection { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .pluginpanel .skill-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .pluginpanel .skill-actions .demoback { font-size: 12px; text-decoration: none; }
 .pluginpanel .demoback.danger { color: #b42318; }

@@ -6,16 +6,27 @@ that binds tools, and from their next turn its tools are not bound, so the model
 Before this, the only way was a rule that refused the tool, which still offered it to the model and
 cost a step each time it was called.
 
-**It only removes tools.** Guards and checks (``before_tool``, ``turn_end_check``) are not
-switchable: they are the deployment's policy, and a user's own rules or hooks are managed where they
-are kept. A user cannot switch ON what the deployment left off; the deployment always wins.
+**What only changes the user's own turns is theirs to switch (stage 185).** That is every plugin
+that binds tools (create mode included: switched off, its composer button goes too), and every
+plugin whose only hooks shape the turn for the model: a prompt section, step context, a restriction
+of the tool list, a note on a result, an answer to a failed model request. Guards and checks
+(``before_tool``, ``turn_end_check``) and the map's delivery (``after_tool``) are the deployment's
+policy and stay on: ``always_on()`` lists them with the reason, so the Tools tab can say why. A
+switchable plugin that also guards (``compute_env``) keeps its guard when switched off. A user's own
+rules or hooks are managed where they are kept. A user cannot switch ON what the deployment left
+off; the deployment always wins.
 
-Plugins a user already controls elsewhere are not listed: ``user_plugins`` (their own tools, each
-installed or uninstalled) and ``create_mode`` (the composer's toggle).
+``user_plugins`` is not one switch: it binds the user's own tools, and each of those is switched on
+its own (``user_skills.set_on``).
+
+Until stage 185 only tool-binding plugins could be switched, create mode was left to its toggle,
+and a Market built-in could only be uninstalled. The same page then had three kinds of control for
+one question, "is this part of my turns", and helpers with no tools had none.
 
 **Installs (stage 182).** A built-in whose manifest says ``offer="install"`` (an admin-made plugin)
 is the other way round: off until the user installs it from the Tools tab's Market, and off again
-when they uninstall it. It is not switchable, since uninstalling is its off switch. The same file
+when they uninstall it. Installed, it has the same on/off switch as any other (stage 185), so it can
+be paused without losing the install. The same file
 holds both lists. An installed plugin still binds only where its own gate is open, and the
 deployment still wins: a plugin the deployment left out cannot be installed.
 """
@@ -47,20 +58,49 @@ class as_all_installed:
     def __exit__(self, *exc: Any) -> None:
         _ALL_INSTALLED.reset(self._token)
 
-#: Switched per item or per turn elsewhere, so not offered here.
-NOT_SWITCHABLE = frozenset({"user_plugins", "create_mode"})
+#: Switched per item elsewhere (each of the user's own tools), so not offered here.
+NOT_SWITCHABLE = frozenset({"user_plugins"})
+
+#: Hooks that only shape the turn the model sees. A plugin with any of these, or with tools, is
+#: the user's to switch.
+_AID_HOOKS = ("prompt_sections", "step_context", "restrict", "result_note", "on_request_error")
+
+#: Hooks that are the deployment's policy, with what the Tools tab says about each.
+_POLICY_HOOKS = (("before_tool", "guards tool calls"), ("turn_end_check", "checks the answer"),
+                 ("after_tool", "delivers results"))
 
 
 class PrefsError(ValueError):
     pass
 
 
+def _is_switchable(plugin: Any) -> bool:
+    if plugin.id in NOT_SWITCHABLE:
+        return False
+    return plugin.tools is not None or any(getattr(plugin, h, None) is not None for h in _AID_HOOKS)
+
+
 def switchable() -> List[str]:
-    """Ids of the loaded plugins a user may switch off: those that bind tools."""
+    """Ids of the loaded plugins a user may switch off: those that bind tools or only shape the
+    turn (stage 185), Market built-ins included."""
     from agent_runtime import plugins
 
-    return [p.id for p in plugins.registry().plugins()
-            if p.tools is not None and p.id not in NOT_SWITCHABLE and p.offer != "install"]
+    return [p.id for p in plugins.registry().plugins() if _is_switchable(p)]
+
+
+def always_on() -> Dict[str, str]:
+    """``{id: reason}`` for the loaded plugins a user cannot switch: the deployment's guards,
+    checks and delivery. The reason says which, in the words the Tools tab shows."""
+    from agent_runtime import plugins
+
+    out: Dict[str, str] = {}
+    for p in plugins.registry().plugins():
+        if _is_switchable(p) or p.id in NOT_SWITCHABLE:
+            continue
+        does = [words for hook, words in _POLICY_HOOKS if getattr(p, hook, None) is not None]
+        if does:
+            out[p.id] = "the deployment's: it " + " and ".join(does)
+    return out
 
 
 def installable() -> List[str]:
@@ -203,12 +243,21 @@ def note_for_turn() -> str:
     map around Urbana" spent 105 s on workarounds (a geodata search, code that tried to fetch
     elevation) before giving up. Told, the model can say which tools are off and where to switch
     them back on."""
-    off = sorted(switched_off_for_turn())
-    if not off:
-        return ""
     from agent_runtime import plugins
 
     reg = plugins.registry()
+    # Only tools the request could need: a helper switched off, or create mode (which needs the
+    # user's own toggle anyway), is nothing the model should mention (stage 185).
+    off = []
+    for pid in sorted(switched_off_for_turn()):
+        try:
+            plugin = reg.get(pid)
+        except Exception:  # noqa: BLE001
+            continue
+        if plugin.tools is not None and pid != "create_mode" and plugin.offer != "install":
+            off.append(pid)
+    if not off:
+        return ""
     parts = []
     for pid in off:
         try:
@@ -255,5 +304,5 @@ def market_note(ctx: Any) -> str:
             "are not in this turn: " + "; ".join(parts) + ". If the request needs one, say so and "
             "that they can install it under Tools > Market, instead of working around it.\n")
 
-__all__ = ["NOT_SWITCHABLE", "PrefsError", "as_all_installed", "disabled", "installable", "installed", "market_note", "not_installed_for_turn",
+__all__ = ["NOT_SWITCHABLE", "always_on", "PrefsError", "as_all_installed", "disabled", "installable", "installed", "market_note", "not_installed_for_turn",
            "off_for_turn", "save", "note_for_turn", "set_installed", "set_on", "switched_off_for_turn", "switchable"]

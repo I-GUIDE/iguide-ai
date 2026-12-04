@@ -44,10 +44,13 @@ def tools_for(user):
         return {t.name for t in plugins.registry().resolve_tools(ctx)}
 
 
-def test_look_at_image_is_offered_in_the_market_and_not_switchable():
+def test_look_at_image_is_offered_in_the_market_and_switchable_once_installed():
+    """Stage 182 made uninstalling its only off switch. Stage 185 gives it the same switch as every
+    other plugin, so it can be paused without losing the install; switched on, it still joins a
+    turn only once installed (test_it_joins_a_users_turns_only_once_installed)."""
     assert plugins.registry().get("look_at_image").offer == "install"
     assert "look_at_image" in pp.installable()
-    assert "look_at_image" not in pp.switchable(), "uninstalling is its off switch"
+    assert "look_at_image" in pp.switchable()
     assert "terrain" not in pp.installable(), "the built-ins as they were stay always on"
 
 

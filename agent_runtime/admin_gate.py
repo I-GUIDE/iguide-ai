@@ -678,6 +678,9 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
         own_prefix = own_dir + "/" if own_dir else None
         expected_base = [t for t in collected or () if not (own_prefix and t.startswith(own_prefix))]
         expected_own = [t for t in collected or () if own_prefix and t.startswith(own_prefix)]
+        # Said in the report, because a reader adds passed and skipped and compares with the count:
+        # the package's own base tests are graded in its own run, not the base run (stage 184.1).
+        out["base_collected"].update(base_run=len(expected_base), own_run=len(expected_own))
         args = list(base_targets) + ([f"--ignore={own_dir}"] if own_dir else [])
         started = time.monotonic()
         code, text, junit = _run_reported(runner, tree, args, timeout, f"{nonce}-base")
@@ -795,6 +798,12 @@ def render(report: Dict[str, Any]) -> str:
         suite, own, prep = tests["base_suite"], tests["own_tests"], tests.get("prepared") or {}
         lines += ["", "**The base commit's suite, run on this change's code:** "
                   f"{suite['summary']} ({suite.get('seconds', 0)} s)."]
+        collected = tests.get("base_collected") or {}
+        if collected.get("ok"):
+            lines += [f"The base commit collects {collected['count']} test(s): "
+                      f"{collected.get('base_run', collected['count'])} graded in this run"
+                      + (f", {collected['own_run']} under the package's own directory in its own run"
+                         if collected.get("own_run") else "") + ". Each has to be in the report."]
         if suite.get("failing"):
             lines += [f"- {t}" for t in suite["failing"][:15]]
         if suite.get("missing"):
