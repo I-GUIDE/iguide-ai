@@ -20901,6 +20901,14 @@ pane is stacked on top.
   `check:admin`, `check:panels` and `check:auth`.
 - No backend file changed.
 
+**On the prototype** (58d6d75, deployed 2026-12-04 20:52Z on the user's word, checked by the server
+session):
+
+- It opened a conversation with two county layers, then Tools > notebook. A Notebook tab opened
+  beside Map.
+- Back on Map, the canvas filled its container (2051×1070 CSS pixels, a 4096×2137 buffer), and
+  both layers were still listed and drawn.
+
 ## Stage 211 — A single-loop turn's trace says what runs {#stage-211}
 
 Asked on 2026-12-04, relayed by the prototype server session in the user's words: "ask dsh to revise
@@ -20964,8 +20972,18 @@ event, not on text. The peers are frozen (2026-12-01) and keep every label. The 
 - The parity set still passes, which means both drivers emit the same text.
 - A live stream from the local server (local mode, "What tools do you have?") showed: Reading the
   request / Answering from the list of tools / Describing available tools.
-- A full agent turn needs a model key, which this container does not have. It is asked of the
-  prototype after deploy.
+- A full agent turn needs a model key, which this container does not have. The prototype session
+  checked one after deploy.
+
+**On the prototype** (58d6d75, deployed 2026-12-04 20:52Z on the user's word). The real notebook
+turn was "Create a notebook squares.ipynb … run it": deepseek-v4-flash, 22 steps, correct output.
+Its trace read:
+
+> Reading the request | Handing it to the agent | Agent started | The agent takes the request |
+> Working with its tools | Asking deepseek-v4-flash | … notebook_edit / notebook_run / notebook_read
+> … | Done with its tools | The agent is done | Composing answer | Answer composed | Turn finished
+
+None of the peers' labels appeared.
 
 ## Stage 208 — A draft's view opened headless before the user sees it {#stage-208}
 
