@@ -195,6 +195,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 190 | [A core change may rewrite a test, for a person's review](#stage-190) | 2026-12-04 | The maintainer's ask: existing tests may change in the core scope, with a person's review. Every base test still runs in the base's version on the change. A failure in a test file the change modified or deleted is listed for the reviewer, not counted; any other failure still fails the change, and the change's version of each rewritten file has to pass. The report and the pull request carry the rewritten files and every excused failure under "a person must review them before merging". Test helpers and conftest.py still may not change |
 | 190.1 | [The tests that guard a protected path stay out of reach](#stage-190-1) | 2026-12-04 | Found writing the server's adversarial check for 190: a core change could rewrite `test_admin_gate.py` (for review) while the gate's code itself was out of reach. A test that guards a protected path is now refused like the path it guards (`GUARD_TESTS`): the gate, identity, deployment mode, thread scoping, the sandbox, the answer checks, the harness, the lock, the plugin host, the gateway. A new test beside them may still be added |
 | 191 | [The core as small as the task allows](#stage-191) | 2026-12-04 | The maintainer's rule: patch the agent's core as little as possible. The notes about tools a user switched off or has not installed move out of the host (`plugins.with_sections`, `plugin_prefs`) into a built-in plugin, `tool_availability`, with the same bytes in the prompt; item 3 of to-be-tested.md becomes a plugin-scope change. Admin mode's core prompt asks for a plugin package first, a stop when a new attach point is needed (the plugin host is protected) and no substitute file when a path is refused; `check_change` reports `core_footprint` |
+| 192 | [Jupyter notebooks: read, edit cells, run in the sandbox](#stage-192) | 2026-12-04 | The maintainer's ask. A built-in plugin package, `notebook`, binds `notebook_read`, `notebook_edit` (replace, patch an exact snippet, insert, delete one cell) and `notebook_run` in the single loop. A run executes the code cells from the top in the sandbox, through `execute_code` with a stdlib runner as its entrypoint (the image has no Jupyter kernel), writes outputs back into the notebook after each cell, and offers it as a download. No core file changed |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -19546,4 +19547,90 @@ a person's change: the prompt and the measure). The new behaviour is the package
   `test_the_core_prompt_asks_for_a_plugin_first_and_no_substitute_file` in `test_admin_engine.py`.
 - Two existing tests now read the text from the package (`test_plugin_attach_points.py`,
   `test_market_builtins.py`).
+
+
+## Stage 192 — Jupyter notebooks: read, edit cells, run in the sandbox {#stage-192}
+
+**Why.** The maintainer (2026-12-04): "Can we have a plugin that executes and edits jupyter
+notebooks inside the agent env? The agent should be able to read the notebook and edit the cells."
+Until now a notebook was a JSON file to the agent. `read_workspace_file` showed it as JSON, and
+`edit_workspace_file` patched it as text, which can break the JSON (an unescaped quote in a cell).
+Running one meant writing a program that parsed it.
+
+**Change.** A built-in plugin package, `agent_runtime/plugins/packages/notebook/`, after stage
+191's rule: no core file changed. It acts on a `.ipynb` in the conversation's working directory,
+the one `execute_code` and the workspace file tools share (`ctx.child_thread("codeexec")`).
+
+- **`notebook_read(path, cells, outputs)`** lists each cell's index, type and source, and its
+  outputs in short. A stream's text is clipped to 1,500 characters, and an image is shown as its
+  type and size. Results over 30,000 characters stop at a cell and say which range to read next.
+  A notebook attached to the conversation, named by filename or file_id, is copied in first. A
+  file_id goes through `_readable_ids`, the owner check `execute_code` uses, and a filename is
+  looked up among this conversation's own files.
+- **`notebook_edit(path, action, …)`** changes one cell:
+  - `replace` the whole source;
+  - `patch` an exact snippet, which must appear once (in cell `index`, or in exactly one cell);
+  - `insert` a code, markdown or raw cell;
+  - `delete`.
+
+  The notebook is changed as JSON, so it stays valid. An insert into a missing notebook creates an
+  nbformat 4.5 notebook. An edited code cell's outputs and execution count are cleared, because
+  they no longer describe its source. Each failure says what to do, as `edit_workspace_file`'s do.
+- **`notebook_run(path, upto, dependencies, timeout_seconds, purpose)`** runs the code cells from
+  the first, all of them or up to `upto`, in the sandbox.
+  - **Why from the top, not one cell.** Each sandbox run is a fresh container, so there is no
+    kernel whose state one cell could build on. Running from the top is "Restart and run all", the
+    result a reader of the notebook will get.
+  - **How.** It calls `execute_code` itself, with `entrypoint=".notebook/runner.py"`, a copy of the
+    package's `sandbox_runner.py`. So the run has everything a run has: the container with no
+    network, the conversation's packages, staged inputs, the code review, the run record. The
+    image has no Jupyter kernel, so the runner needs only the standard library. In one namespace,
+    it:
+    - keeps the last expression's value as `execute_result`;
+    - offers `display()`;
+    - turns open matplotlib figures into `image/png` (with the Agg backend);
+    - stops at the first error, with a traceback that names `<cell i>` and its line.
+  - **Saved as it goes.** The runner writes the notebook back after every cell, so a run cut off
+    by its time limit keeps the cells that finished.
+  - **This run's cells.** Each cell it ran carries `metadata.iguide_run` with the run's id. The
+    host reads the marks to report this run's cells, not older outputs, then removes them.
+  - **What a cell needs.** `execute_code` finds a program's inputs and imports in its source, and
+    here the source is the runner. So the plugin applies the same functions to the cells' code
+    and passes what they find: file_ids named (`_readable_ids`), conversation files named by
+    filename, and imports (`_infer_deps`). A `!pip install` or `%pip install` line adds its
+    packages to the run's dependencies. Other `%` and `!` lines (magics, shell) are not Python:
+    they are blanked, which keeps line numbers, and reported as `not_run`.
+  - **The result.** Each cell's outputs in short, the error with its cell, and the executed
+    notebook as a download, with `file_id`, `filename` and `download_url` naming one file, as the
+    Downloads panel needs. Files the cells wrote are listed beside it. The runner and its job file
+    are carried in unchanged, so they are not outputs.
+- **Where it binds.** The single loop only (`ctx.handles["single_loop"]`, AGENTS.md: the peers
+  are frozen), with code execution on and a conversation thread. All three tools are flagged not
+  idempotent: a read must see the last edit, and a run has effects. It is switchable, like any
+  plugin with tools.
+- **An admin run could not have made this package.** The gate's reach check flags
+  `sandbox_runner.py`: `exec`, `eval`, `compile`, `sys.modules` and `linecache.cache`. That is
+  right for a package graded from its paths. The gate cannot tell that the file only ever runs in
+  the sandbox, as data the host copies there, and it is not imported. This stage is a person's
+  change, reviewed as one.
+
+**Measured** (local, `LocalSubprocessExecutor`, no Docker here). Two cells
+(`plt.plot([1,2,3]); plt.title('t')` and a two-row DataFrame) ran in one call. Cell 0 returned a
+`display_data` image (21 KB PNG) and its `execute_result`. Cell 1 returned the frame's text. The
+executed notebook (32 KB) was offered as a download. On the server the same call goes through the
+Docker sandbox. A live turn on deepseek is still to be measured.
+
+**Tests** (`rag_pipeline/tests/plugin_packages/notebook/test_notebook.py`, 9, all new):
+
+- an insert creates the notebook;
+- a run writes outputs back and removes its marks;
+- the first error stops the run with its cell and line;
+- a patch clears stale outputs, and a missing snippet says to copy it exactly;
+- `upto`, and magics reported but not run;
+- delete, and the errors for an index out of range, a missing notebook, and a path outside the
+  directory;
+- an attached notebook copied in by filename and by file_id;
+- cell imports and `!pip` lines reaching the run as dependencies;
+- the plugin binds in the single loop with code execution, and not in the peers or with code
+  execution off.
 
