@@ -21631,3 +21631,29 @@ five scripted turns of `notebook` and `map_layer` events through the page's own 
 
 **Not done, pending the user.** The prototype session showed the user a design that removes the
 panel widget above the composer and adds a "+" menu to the tab strip. The user has not decided.
+
+## Stage 209.1 — A tab highlights as one shape {#stage-209-1}
+
+**Why.** The user, on the prototype at `58d6d75`: "The color changing area of the tab seems to be a
+subarea of the tab which looks weird." Hovering a tab's name drew a grey pill inside the tab. The
+prototype server's session traced it. `.maintab-name` and `.maintabs-hide` are `<button>`s, and
+`styles.css`'s global button rule gave them a 999px radius and a shadow. Its hover fill,
+`button:hover:not(:disabled)` (specificity 0,2,1), beat `.maintab-name`'s `background: none`
+(0,1,0).
+
+**What changed** (`styles.css`, after the strip's rules):
+
+- The strip's buttons drop the radius and the shadow.
+- The name and the hide button take no fill on hover. A tab that is not in front takes the fill as
+  a whole, on its own 8px corners.
+- The × keeps its 6px highlight.
+- Keyboard focus on a tab's name outlines the whole tab.
+
+The notebook pane's header buttons (Run all, Download, Close) are meant to be the page's pill
+buttons, and are unchanged.
+
+**Measured** (browser, computed styles with the pointer on a background tab's name):
+
+- the tab: `rgb(244, 245, 246)` on `8px 8px 0 0`;
+- the name inside it: transparent, radius 0, no shadow;
+- the hide button: the same as the name.

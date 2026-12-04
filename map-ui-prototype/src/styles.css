@@ -60,6 +60,15 @@ a { color: var(--link); }
 .maintab-close:hover, .maintab-close:focus-visible { opacity: 1; background: var(--soft); }
 .maintabs-hide { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; padding: 0 8px; }
 .maintabs-hide:hover { color: var(--ink); }
+/* The strip's buttons are parts of a tab, not the page's pill buttons: the global button rule (a
+   999px radius, a shadow, and a fill on hover at higher specificity) drew a pill inside the tab on
+   hover (stage 209.1). The whole tab takes the hover; the × keeps its own small highlight. */
+.maintab-name, .maintab-close, .maintabs-hide { border-radius: 0; box-shadow: none; }
+.maintab-name:hover:not(:disabled), .maintabs-hide:hover:not(:disabled) { background: none; }
+.maintab:not(.on):hover { background: var(--soft); color: var(--ink); }
+.maintab-close { border-radius: 6px; }
+.maintab-name:focus-visible { outline: none; }
+.maintab:has(.maintab-name:focus-visible) { outline: 2px solid var(--brand); outline-offset: -2px; }
 .chat { height: 100%; width: 460px; flex: none; background: var(--bg); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 .app.chat-only .chat { flex: 1; width: auto; max-width: 900px; margin: 0 auto; border-left: none; }
 /* clamp() is the safety net the drag arithmetic cannot be: 100% resolves against .workspace, so
