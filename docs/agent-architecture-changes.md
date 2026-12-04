@@ -18795,7 +18795,11 @@ without touching anything above, for example by checking an environment variable
 The render keeps its last line about that.
 
 **Cost.** The base collection is one more container run. On this repository it takes 14 s and
-collects 5,697 tests, the same as the last full run's 5,668 passed plus 29 skipped. The engine's
+collects 5,697 tests, the same as the last full run's 5,668 passed plus 29 skipped. Run on the
+whole real suite with these commits (5,695 passed, 29 skipped, 0 failed, 548 s), every one of
+the 5,724 collected ids was found in pytest's report under `junit_key`. None was missing, so
+the mapping holds for this repository's parametrized names. The grade read
+`5695 passed, 0 failed, 0 errors, 29 skipped (pytest's report)`, ok. The engine's
 own test call (`admin_engine`) still reads the summary line. It is the engine's feedback, not the
 grade, and the grade runs again outside it.
 
