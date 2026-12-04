@@ -527,9 +527,9 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
                 "`cells`: '3' for one cell, '2-5' for a span, '' for all, in order; the first "
                 "error stops. The kernel starts on first use (a new kernel has run nothing yet); "
                 "`restart=true` restarts it first. Outputs are written into the notebook and "
-                "summarised here; files the cells wrote are offered as downloads. The sandbox has "
-                "no network: packages the cells import, '!pip install' lines and `dependencies` "
-                "are installed before the cells run. `timeout_seconds`: the whole call, default "
+                "summarised here; files the cells wrote are offered as downloads. Packages the "
+                "cells import, '!pip install' lines and `dependencies` are installed before the "
+                "cells run, which reach the network only as execute_code's runs do. `timeout_seconds`: the whole call, default "
                 "300, at most 1800; a cell past it is interrupted."),
         ),
         StructuredTool.from_function(
@@ -569,8 +569,8 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
                 "first error stops the run. The notebook is saved with its outputs (stdout, the "
                 "last expression's value, display(), matplotlib figures) and offered as a "
                 "download; the result gives each cell's outputs in short and the error with its "
-                "cell index. The sandbox has no network: packages a cell imports, and a "
-                "'!pip install' line's, are installed before the run, and `dependencies` adds "
+                "cell index. Packages a cell imports, and a '!pip install' line's, are installed "
+                "before the run (whose network is execute_code's), and `dependencies` adds "
                 "more. Files attached to the conversation are in the working directory, as for "
                 "execute_code. `purpose`: a few words for the user."),
         ),

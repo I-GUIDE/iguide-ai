@@ -234,6 +234,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | G2.1 | [Each user's compute environment, applied to their runs](#stage-g2-1) | 2026-12-01 | Behind `AGENT_CODE_EXEC_EGRESS_PROFILES` (off by default). Each run carries its user's level and added hosts (stage 124's record) in a profile the proxy reads and the run cannot reach; Squid asks a helper for each run's allowlist, on the CONNECT host and again on the TLS SNI. A user at `off` gets no network, the deployment's blocklist wins, and every address must still be public |
 | G2.2 | [The `all` egress level allowed no host](#stage-g2-2) | 2026-12-04 | `all` wrote `dstdomain -n .` and `ssl::server_name .`, which Squid 5.7 matched against no host, so the level refused everything. Now `dstdom_regex -n .` and `ssl::server_name_regex .`; the address rule and caps are unchanged |
 | G2.3 | [Five more findings from giving a notebook sandbox network](#stage-g2-3) | 2026-12-04 | Squid's obsolete `dns_v4_first` dropped; the compose comment says where the egress secret goes without the code-exec service; `gateway.env` git-ignored; the admin-frontend image builds from a clone (the lock is git-ignored); the notebook panel no longer says the kernel has no network |
+| G2.4 | [The code reviewer is told the run's network as it is](#stage-g2-4) | 2026-12-04 | Stage 78's reviewer prompt said "no network" always, and with egress on it called a live Overpass request unreachable. Its sandbox line now comes from the run's posture: none, raw network, or the proxy with its caps. The notebook tools stop saying the sandbox is offline |
 | G3b | [Storage answered at the gateway, and history pushed into the turn](#stage-g3b) | 2026-12-01 | Behind `AGENT_GATEWAY_STORAGE` on the front (off by default). The front answers conversations, traces, files, examples and the admin usage routes with the agent's own view functions, loads each turn's history after the agent's ownership check and sends it with the turn, and writes the turn's record that the agent hands back as the stream's last event. With history pushed, the agent makes no read or write of the conversation store for the turn |
 | G3c | [The gateway's final judges over an answer](#stage-g3c) | 2026-12-01 | Behind `AGENT_GATEWAY_CHECKS` on the front (off by default). The relayed answer is judged against records the gateway holds itself: its chat-only decision, the `map_layer` events it relayed, and the code runs its service started. A claim with no record behind it gets a correction in the agent's one banner, and the stored answer gets the same one. No retry, no edit to `supervisor/graph.py`. The embedding-model judge is not built: the gateway has no record of which model ran |
 | G3d | [The agent's secrets out](#stage-g3d) | 2026-12-01 | The agent can run with no platform signing secret, no OpenSearch credential and no model key. The front signs callers in on every forwarded route (`AGENT_GATEWAY_SIGNIN`) and the agent believes it; a new read-only search proxy (`gateway/search_proxy`) holds the search cluster's credentials and serves only knowledge-base reads; the model keys were already in the model proxy (G1). `AGENT_GATEWAY_NO_SECRETS=1` makes the agent refuse to start while it still holds one. All off by default |
@@ -14955,6 +14956,60 @@ default. `test_notebook_panel.py` pinned the old words; it now requires their ab
 
 **Tests.** The three new tests fail on the old files (3 failed). The admin gate, admin frontend,
 gateway egress and notebook package suites pass: 167 passed, 6 skipped.
+
+## Stage G2.4 — The code reviewer is told the run's network as it is {#stage-g2-4}
+
+2026-12-04. Reported by the server-management session. The run was on the localhost scratch
+server at 877707a, with `AGENT_CODE_EXEC_EGRESS=all` through the egress proxy.
+
+**Why.** The user ran a turn that built a Chicago drive network with osmnx. Stage 78's reviewer
+(`code_watch.py`) flagged line 20 as "stuck in a network request to overpass-api.de, which is
+unreachable". The proxy's log shows the request was live:
+
+- at 22:33:13, `CONNECT overpass-api.de:443` was allowed;
+- at 22:33:36, the tunnel closed after 5,583 bytes, in the same second the server logged "Turn
+  67882070e20e stopped on request".
+
+The request had been running for about 23 s when the turn was stopped. The cause was
+`_REVIEW_SYSTEM`, which described the sandbox as "(2 CPUs, 4 GB, no network)" whatever runs had.
+The agent's own prompts already handle this: `sandbox_capability_note()` adds `EXEC_NETWORK_NOTE`
+to execute_code's description while runs have network. The reviewer never got that note.
+
+**Change.**
+- The reviewer's system prompt takes its sandbox line from `sandbox_posture()`. It reads the same
+  checks as the agent's note (`exec_network()`, `_runs_have_egress()`, which includes a user at
+  `off` under per-user profiles). It then reports one of three postures:
+  - "no network";
+  - "outbound network" for raw network;
+  - the proxy with its caps: "public hosts on the deployment's list, at most 30 requests per run,
+    20 a minute and 500 MB in all". These are read from `gateway.egress.policy`, so an operator's
+    caps are the ones the reviewer hears.
+- If the setting cannot be read, the line is "no network", the default for runs.
+- The reviewer's thread copies the turn's context (`copy_context`), so the per-user check sees
+  the user.
+- The notebook tools (`notebook_execute`, `notebook_run`) said "The sandbox has no network". They
+  now say that cells reach the network only as execute_code's runs do, and execute_code's
+  description carries the deployment's note. The panel text was fixed in G2.3.
+
+The server session's remark that a whole-city drive graph through public Overpass is unlikely to
+fit one 180 s run at these caps is about the agent's tool choice (`overpass_search`, or a bbox).
+It is left alone.
+
+**Tests.** `test_code_watch.py` gains three tests:
+- with no network, the text reads "(2 CPUs, 4 GB, no network)";
+- at `packages`, it names the proxy and "at most 30 requests per run" and never says "no
+  network";
+- `default_reviewer` sends that text to the model (through a fake LLM).
+
+`test_notebook_panel.py` gains one test: the notebook module no longer says the sandbox is
+offline. The four tests fail on the old code (3 and 1 failed). `test_code_watch.py` passes (71)
+and the notebook package suite passes (103 passed, 6 skipped, with code_watch).
+
+**Not changed.** Prompts and descriptions elsewhere that say "NO network" (geocode_places,
+stage_element, kb_method_search's library line, the claim checker) are left as they were. Each
+is in a turn whose execute_code description carries `EXEC_NETWORK_NOTE`, which says it
+"overrides any instruction elsewhere that says the sandbox has no network". The claim checker
+runs its own checks and is not told otherwise.
 
 ## Stage G3b — Storage answered at the gateway, and history pushed into the turn {#stage-g3b}
 

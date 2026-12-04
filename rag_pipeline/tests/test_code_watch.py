@@ -652,3 +652,52 @@ def test_the_code_step_says_what_it_did():
     assert _code_step_summary({"tool_results": [ok]}) == "Code step finished: 1 run"
     assert _code_step_summary({"tool_results": [other]}) == "Code step finished"
     assert _code_step_summary("not a dict") == "Code step finished"
+
+
+# --- the reviewer is told the run's network as it is (Stage G2.4) -----------------------------------
+
+def _clear_network(monkeypatch):
+    for name in ("AGENT_CODE_EXEC_NETWORK", "AGENT_CODE_EXEC_EGRESS", "AGENT_CODE_EXEC_EGRESS_SECRET",
+                 "AGENT_CODE_EXEC_EGRESS_PROFILES", "AGENT_CODE_EXEC_EGRESS_ALLOW_ALL"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_the_reviewer_hears_no_network_when_runs_have_none(monkeypatch):
+    from agent_runtime import code_watch as cw
+
+    _clear_network(monkeypatch)
+    text = cw.review_system()
+    assert "(2 CPUs, 4 GB, no network)" in text and "{sandbox}" not in text
+
+
+def test_the_reviewer_hears_the_proxy_and_its_caps_when_runs_have_egress(monkeypatch):
+    """Scratch server, 2026-12-04: with egress at all, the reviewer called a live Overpass request
+    "stuck … unreachable" while the proxy had allowed it and was tunnelling it."""
+    from agent_runtime import code_watch as cw
+
+    _clear_network(monkeypatch)
+    monkeypatch.setenv("AGENT_CODE_EXEC_EGRESS", "packages")
+    monkeypatch.setenv("AGENT_CODE_EXEC_EGRESS_MAX_REQUESTS", "30")
+    text = cw.review_system()
+    assert "no network" not in text
+    assert "through a proxy" in text and "at most 30 requests per run" in text
+
+
+def test_the_default_reviewer_sends_that_text(monkeypatch):
+    from agent_runtime import code_watch as cw
+    from agent_runtime import executor_factory
+
+    _clear_network(monkeypatch)
+    monkeypatch.setenv("AGENT_CODE_EXEC_EGRESS", "packages")
+    monkeypatch.delenv("AGENT_CODE_REVIEW_MODEL", raising=False)
+    monkeypatch.delenv("AGENT_CODE_REVIEW_PROVIDER", raising=False)
+    sent = []
+
+    class Fake:
+        def invoke(self, messages):
+            sent.extend(messages)
+            return type("R", (), {"content": "{}"})()
+
+    monkeypatch.setattr(executor_factory, "build_default_llm", lambda *a, **k: Fake())
+    cw.default_reviewer("program")
+    assert "through a proxy" in sent[0].content and "no network" not in sent[0].content

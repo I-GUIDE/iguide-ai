@@ -232,3 +232,14 @@ def test_a_turns_run_executes_the_working_copy_not_the_attachment_of_the_same_na
     assert got["ok"], got
     assert got["ran"][0]["source"] == "print('edited')"
     assert got["ran"][0]["outputs"] == [{"type": "stdout", "text": "edited\n"}]
+
+
+def test_no_tool_description_says_the_sandbox_is_offline():
+    """With the egress proxy on, a kernel's cell fetched example.com (Stage G2.4). Whether runs
+    have network is execute_code's note to give, from the deployment, not a fixed sentence here."""
+    from pathlib import Path
+
+    import agent_runtime.plugins.packages.notebook as nb
+
+    text = Path(nb.__file__).read_text(encoding="utf-8")
+    assert "The sandbox has" not in text and "with no network" not in text

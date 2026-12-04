@@ -632,8 +632,8 @@ def describe_inputs(inputs: Sequence[Dict[str, Any]], *, budget_s: float = 8.0) 
 
 # --------------------------------------------------------------------------- the reviewer
 
-_REVIEW_SYSTEM = """You review a Python program that is RUNNING right now in a sandbox (2 CPUs, 4 GB, \
-no network). It works on geospatial data for the task below. Your job is to decide whether it should \
+_REVIEW_SYSTEM = """You review a Python program that is RUNNING right now in a sandbox \
+({sandbox}). It works on geospatial data for the task below. Your job is to decide whether it should \
 be STOPPED now because it is critically wrong. Stopping costs the whole run, so say "critical" only \
 for one of these, and only with a specific line:
 
@@ -736,6 +736,32 @@ def accept_verdict(verdict: Any, *, code: str, brief: str, frames: Sequence[Dict
     return True, ""
 
 
+def sandbox_posture() -> str:
+    """What the reviewed run can reach, as the run really has it (Stage G2.4). The prompt once
+    said "no network" whatever the deployment gave runs, and with the egress proxy on the reviewer
+    called a live Overpass request "stuck … unreachable" while the proxy was tunnelling it."""
+    base = "2 CPUs, 4 GB"
+    try:
+        from agent_runtime import code_execution as ce
+
+        if ce.exec_network():
+            return f"{base}, outbound network"
+        if ce._runs_have_egress():
+            from gateway.egress import policy
+
+            return (f"{base}, outbound network through a proxy: public hosts on the deployment's "
+                    f"list, at most {policy.max_requests()} requests per run, "
+                    f"{policy.per_minute()} a minute and {policy.max_mb()} MB in all, so a "
+                    "request to such a host can succeed and may take tens of seconds")
+    except Exception:  # noqa: BLE001 - an unreadable setting is told as what runs default to
+        logger.warning("could not read the run's network posture", exc_info=True)
+    return f"{base}, no network"
+
+
+def review_system() -> str:
+    return _REVIEW_SYSTEM.replace("{sandbox}", sandbox_posture(), 1)
+
+
 def default_reviewer(prompt: str) -> str:
     """One model call. The deployment's model unless AGENT_CODE_REVIEW_MODEL names another."""
     from langchain_core.messages import HumanMessage, SystemMessage
@@ -746,7 +772,7 @@ def default_reviewer(prompt: str) -> str:
     provider = (os.getenv("AGENT_CODE_REVIEW_PROVIDER") or "").strip()
     llm = build_llm(provider=provider or None, model=model or None) if (model or provider) \
         else build_default_llm()
-    reply = llm.invoke([SystemMessage(content=_REVIEW_SYSTEM), HumanMessage(content=prompt)])
+    reply = llm.invoke([SystemMessage(content=review_system()), HumanMessage(content=prompt)])
     content = getattr(reply, "content", reply)
     if isinstance(content, list):
         content = "".join(str(p.get("text", "")) if isinstance(p, dict) else str(p)
