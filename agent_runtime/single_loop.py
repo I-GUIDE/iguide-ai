@@ -259,6 +259,30 @@ def decide(state: Mapping[str, Any], _distilled: Any = None) -> str:
     return "done" if "analyze" in (state.get("actions") or []) else "analyze"
 
 
+def earlier_results(thread_id: Optional[str]) -> List[Dict[str, Any]]:
+    """The tool results the single loop's stored history holds for this conversation, in the
+    shape of a turn's ``tool_results`` (stage 199).
+
+    A follow-up answered from what the loop read in an earlier turn states the figures as the
+    tool gave them (232.85 m), while the ledger keeps curated, rounded facts (232.9). These are
+    what the model saw, so the number scan reads them too. Tool results only: the model's own
+    earlier messages are not a source. Never raises; no history is an empty list."""
+    if not thread_id:
+        return []
+    try:
+        from langchain_core.messages import ToolMessage
+
+        from agent_runtime import code_loop
+        from agent_runtime.executor_factory import child_thread_id
+
+        history = code_loop.THREADS.get(child_thread_id(thread_id, THREAD_ROLE))
+    except Exception:  # noqa: BLE001 - the scan goes on without them
+        return []
+    return [{"name": str(getattr(m, "name", "") or "tool"), "tool_call_id": m.tool_call_id,
+             "content": m.content if isinstance(m.content, str) else str(m.content)}
+            for m in history or [] if isinstance(m, ToolMessage)]
+
+
 # --- the loop ---------------------------------------------------------------------------------
 
 def make_loop_fn(*, llm: Optional[Any], input_file_ids: Optional[List[str]] = None,
@@ -567,5 +591,5 @@ def supervisor_kwargs(cfg: Any) -> Dict[str, Any]:
 
 
 __all__ = ["STAND_IN_OBSERVATION", "stand_in_check", "stand_in_figures", "CANNOT_ANSWER_RULE", "CHOICES", "EARLIER_WORK_RULE", "ENV", "PEERS", "SCHEMAS_ENV",
-           "SINGLE", "decide", "make_loop_fn", "make_synthesize_fn", "persona", "requested",
+           "SINGLE", "decide", "earlier_results", "make_loop_fn", "make_synthesize_fn", "persona", "requested",
            "reset_requested", "selected", "set_requested", "supervisor_kwargs", "trimmed_schemas"]

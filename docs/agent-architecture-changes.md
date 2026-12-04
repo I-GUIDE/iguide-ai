@@ -203,6 +203,10 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
 | 197 | [A tool that runs code is an execution record](#stage-197) | 2026-12-04 | The prototype server measured `code_not_run` firing after `notebook_run`: the check counted only a model call named `execute_code`, so a turn that ran the notebook and listed its cells was told nothing ran, ran the code again, and said the notebook had run "in the prior turn". `ToolFlags.executes_code` now says a tool runs code; `notebook_run` and `notebook_test_on_platform` declare it, and the execution checks read `plugins.tools_flagged("executes_code")` beside `execute_code` |
+| 198 | [Skills only through the skills plugin](#stage-198) | 2026-12-04 | The maintainer's item 1. With every switchable plugin off, the prototype measured 2 tools still bound, `list_available_skills` and `load_skill`: `prepare_peer_tools` appended `make_skill_tools` to every preloaded list, a fix from before skills were a plugin. The append is gone; the registry's skills plugin is the only source. All off: 2 tools before, 0 after; all on: 69 either way |
+| 199 | [A follow-up's figures from the loop's own history](#stage-199) | 2026-12-04 | The prototype server's designed conversation at `63b2fdb` (stable arm, trial 2, turn 4): a correct follow-up with no tool call, reading 232.85 m and 205.33 m from turn 2's tool results, was replaced by the untraceable-figures notice. The ledger the scan read holds rounded facts (232.9). The number scan's facts now include the tool results the single loop's stored history holds (`single_loop.earlier_results`) |
+| 200 | [The note about switches stays on](#stage-200) | 2026-12-04 | The maintainer's item 2. With everything off, the prototype's prompt was the same 6,648 characters it had with no switch, because `tool_availability`, the plugin that says what is off, was switched off with the rest. `Plugin.always_on` (a reason) keeps a plugin out of the user's switches and lists it under Always on; `tool_availability` declares it. All off: 6,648 characters and no note before, 9,890 with the note after |
+| 201 | [A promise with no action is handed back once](#stage-201) | 2026-12-04 | The maintainer's item 3. With everything off, three of four questions on the prototype ended on a promise and 0 tool calls ("Let me geocode both places first.", 1.3 s). A core check in the single loop: a turn with no tool call whose reply ends on an announced step gets one more step with that observation (make the call, answer from what you know, or say the tool is not available). In the core because a plugin's check is gone when everything is off. Replayed over 443 recorded answers: 0 fire |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -20010,6 +20014,185 @@ step before the change, and answers in two steps with one run after it.
 - `test_the_tools_that_run_code_say_so_in_their_manifest`: both tools are flagged, and a
   `notebook_run` call alone is an execution record with a successful outcome.
 
+## Stage 198 — Skills only through the skills plugin {#stage-198}
+
+**Why.** The maintainer's first item of six, so that a plugin switch changes what the model is
+given. Measured by the prototype server session at `5558cae` (deepseek-v4-flash, one process in
+local mode, every switchable plugin and the user's plugins off for that process only): 58 tools
+bound with everything on, 2 with everything off, and the two were `list_available_skills` and
+`load_skill`. `executor_factory.prepare_peer_tools`, which every loop's list passes through
+(`code_loop.open_session`, `build_agent_executor`), appended `make_skill_tools` to any preloaded
+list. That was the fix for the analyze peer missing its skills, made before the skills were a
+plugin. Since stage 107 the registry binds them, so with the plugin on the append was a no-op
+(the dedup), and with it off it put them back. What it put back was also not what the plugin
+binds: the deployment's roots only, without the user's installed skills, and without the
+workspace a loaded skill is staged into.
+
+**What changed.** A preloaded list is the whole list: `prepare_peer_tools` adds nothing. No new
+hook. The comment in `subagents.run_child` and the paragraph in `AGENTS.md` that relied on the
+append now say it is gone; the child's filter stays, so nothing preparation adds later can widen a
+child.
+
+Two paths without the plugin lose the skill tools, and that is intended. The standalone
+`build_code_agent_executor` (the old `run_code_agent_query`, not used by a turn) and the
+capability agent's own loop, which still has `list_available_skills` through its `list_*`
+discovery; item 4 revisits that agent.
+
+**Measured** (local, the single loop's session over the registry's list, the analyze peer's view
+with a file attached and code execution on, every switchable plugin off for one user):
+
+| | everything on | everything off |
+|---|---|---|
+| before | 69 | 2 (`list_available_skills`, `load_skill`) |
+| after | 69 | 0 |
+
+(69 here and 58 on the server: the probe here counts with a file attached and code execution on.)
+
+**Tests.**
+
+- `test_skills_only_through_the_plugin.py` (new, 2, both fail first): a user who switched skills
+  off has neither tool bound in the single loop's session, and nobody else's turn changes;
+  preparing a list adds no tool.
+- `test_tool_set_gaps.py`: the test that the analyze peer gets the skill tools from a preloaded
+  list now builds that list from the registry, where they come from.
+
+## Stage 199 — A follow-up's figures from the loop's own history {#stage-199}
+
+**Why.** Measured by the prototype server session at `63b2fdb`: the designed conversation, 3
+trials per context arm, deepseek-v4-flash, single loop. The trim arm was 12/12 and the stable arm
+11/12. The one miss (stable, t2, turn 4) lost no fact. The loop's answer was right: GEOID
+17019001100 at 232.85 m, 17019010701 at 205.33 m, 27.5 m apart, every figure in that trial's turn-2
+tool results (232.8534, 205.3294). The untraceable-figures guard (stage 77) replaced it with "6 of
+the 9 figures ... do not appear in any result". All six turn-4 answers in both arms made no tool
+call and read the figures from the record. The scan's facts were this turn's results (none), the
+ledger rows of earlier turns, and the earlier answers. The ledger keeps curated facts, rounded
+(232.9 and 205.3 appear 50 times in turn 2's events). The model had the exact values in its
+context, from the tool messages its history holds, and the scan never read those. The other five
+answers passed because their figures happened to match what the ledger carries. The server's
+cause was "likely, not proven". The scripted reproduction below shows it: the same answer is
+replaced without the history and kept with it.
+
+**What changed.** `single_loop.earlier_results(thread_id)` returns the tool messages in the single
+loop's stored history for the conversation (`code_loop.THREADS`, the durable log's view when
+`AGENT_CONVERSATION_LOG=1`), in a turn's `tool_results` shape. The synthesize node adds them to
+the results `facts.build` reads. Tool results only: the model's own earlier messages are not a
+source, and earlier answers are matched through the chat history as before. Rounding was not
+loosened. A figure with more digits than the record does not match a rounder value, which would
+let invented decimals through. The writer's note is unchanged, because `render` lists typed facts
+only. A rewind cuts the history, so it cuts these results too. The peers have no such thread, so
+for them nothing is added.
+
+Not covered: after a compaction, the older tool messages are replaced by a summary. A figure only
+in that summary is not read.
+
+**Measured.** Scripted, the measured turn's shape: an answer with six figures, no tool call this
+turn, and turn 2's result in the loop's history. Before the change, "6 of 6 figures" and the
+answer replaced. After it, the answer is kept. Without the history, it is still replaced. Live:
+the server's next designed-conversation pass.
+
+**Tests** (`test_follow_up_figures_from_the_loop_history.py`, new, 3; the first fails first):
+
+- figures the loop read two turns ago ground the follow-up;
+- without them the same answer is still cut;
+- only tool messages count, and no thread or no history is an empty list.
+
+## Stage 200 — The note about switches stays on {#stage-200}
+
+**Why.** The maintainer's item 2 of six. In the prototype server session's all-off probe at
+`5558cae` (every switchable plugin off for one process, deepseek-v4-flash), the system prompt was
+6,648 characters with everything on and with everything off, byte for byte, with no word about
+what was off. `tool_availability` (stage 191) writes that note, and it is a plugin with only a
+prompt section. Stage 185 makes any such plugin the user's to switch, so "everything off"
+switched it off too. Of the four questions in that probe, three answered with a promise and no
+tool call ("Let me geocode both places first."). Item 3 is about those promises. A model that is
+not told its tools are off cannot say so either.
+
+**What changed.** The maintainer offered two ways: put it in `always_on`, or move the note into
+the host. The host way would put text back in the core that stage 191 took out of it, so it was
+not taken. The way taken is data on the manifest.
+
+- `Plugin.always_on: str` (`plugins/manifest.py`), the reason a user may not switch it off, in the
+  Tools tab's words. Empty is the usual rule.
+- `plugin_prefs._is_switchable` is false for such a plugin. `always_on()` lists it with that
+  reason, so the route and the Tools tab's "Always on" show it with no frontend change.
+- `tool_availability` declares "it tells the model which tools you switched off, so it can say
+  so".
+- A switch saved before this change is dropped on read: `disabled()` keeps only switchable ids.
+  Nobody's stored file needs editing.
+
+No core file names the plugin.
+
+**Measured** (local, `single_loop.system_prompt` for one user, every switchable plugin then off):
+
+| | everything on | everything off | note present when off |
+|---|---|---|---|
+| before | 6,970 | 6,648 | no |
+| after | 6,970 | 9,890 | yes |
+
+The prototype's figure (6,648 both ways) has fewer plugin sections on, because this probe has
+no deployment profile. When everything is off the note is 3,242 characters, one clause per
+switched-off built-in. That is long. Whether to shorten it to ids is left to the persona item,
+which is measured on the harness.
+
+**Tests.**
+
+- `plugin_packages/tool_availability/test_tool_availability.py` (+3, all fail first): with
+  everything off the prompt says what is off and where to switch it back on; the plugin is
+  always on, with its reason, and cannot be switched; a switch saved earlier is ignored.
+- `test_plugin_prefs.py`: the two exact always-on sets include `tool_availability`.
+
+## Stage 201 — A promise with no action is handed back once {#stage-201}
+
+**Why.** The maintainer's item 3 of six. In the prototype server session's all-off probe at
+`5558cae` (deepseek-v4-flash, single loop, every switchable plugin off), three of the four
+questions made 0 tool calls, and the final answer was a promise:
+
+- the Chicago–Urbana distance, 1.3 s: "Let me geocode both places first.";
+- flooding datasets, 2.8 s;
+- slope, 2.1 s.
+
+A reply with no tool call ends the loop's run, so the step it announces never happens, and
+nothing checked for it. The distance needs no tool at all.
+
+The check must be in the core. A plugin's `turn_end_check` runs only while its plugin is on, and
+the case that produced this is everything off.
+
+**What changed** (`agent_runtime/code_loop.py`):
+
+- `CHECK_UNKEPT_PROMISE` (`promise_without_action`) runs first among the in-loop checks of
+  `_final_check`. It applies only in the single loop's own session (`step_context_turn` with
+  `handles["single_loop"]`): the peers are frozen, and a subagent reports to its parent. It
+  fires when the turn so far has no tool call and `unkept_promise(answer)` finds that the reply's
+  last sentence announces a step.
+- That sentence must start (after an "Okay,"/"Sure."/"First,") with "let me", "let's", "I'll",
+  "I will", "I'm going to" and the like, followed by a verb. The verbs that close or introduce
+  an answer are excluded: "let me know", "let me explain", "I'll be brief", "need", "wait" and a
+  few others. A conditional offer ("If you provide the NIR band, I'll compute…") does not start
+  the sentence, so it is not a promise.
+- Like every in-loop check, it gives one more step, once per run, with the observation
+  `UNKEPT_PROMISE_OBSERVATION`. The observation says that a reply without a tool call ends the
+  turn, and that the model can make the call now or answer from what it knows. If the tool is not
+  in its list, it can say so plainly, and that the user may have switched it off under Tools >
+  Installed > Built-in tools. A capability statement, not a mandate. `AGENT_CODE_LOOP_CHECKS=0`
+  turns it off with the others.
+
+**Measured.**
+
+- **False positives**, replayed over every recorded answer in `gis_harness/runs/` and
+  `dsh_proof/`: 443 distinct answers, 0 fire. 38 of them have "let me", "I'll" or "I will" in
+  their last 300 characters. All 38 are conditional offers or "let me know", and none fires.
+- **The four questions live:** not measured here. The prototype server's next all-off probe is
+  the check. Done means each gets a real answer or a plain "X is switched off".
+
+**Tests** (`test_promise_without_action.py`, new, 12; the six that need the check fail first):
+
+- four promise shapes are handed back once, and the next reply is the answer;
+- it still fires with no tools bound;
+- a second promise ends the run;
+- four answers that are not promises are left alone (closing with "let me know", "let me
+  explain:", "I'll be brief:", and a plain answer);
+- a turn that called a tool is not checked;
+- a peer's session is not checked.
 
 ## Stage NB1 — The notebook panel: view, edit and run a notebook beside the chat {#stage-nb1}
 
@@ -20110,6 +20293,16 @@ Suite (Python 3.11, Linux, offline): 5806 passed and 29 skipped at the base comm
 the map's events were the registry's only stream events; they now check the map's own two, since
 the notebook declares one of its own. `npm run build`, `npm run check:shell` and every `check:*`
 script pass, `check:notebook` new.
+
+**Measured on the prototype server** (557bf3a deployed, Chrome, deepseek-v4-flash, by the server's
+session, 2026-12-04): every step above passed. The `notebook` row read "On for me"; the deployed
+sandbox image has matplotlib (one 572×432 image); the fix turn took 14 s, 3 loop steps, ledger
+`notebook_edit`, `notebook_run`, no `code_not_run`; screen against the working copy, by SHA-256 of
+each cell's source, outputs and PNG: 4/4 after Run all and 4/4 after the fix turn. One nit, fixed
+after: the transcript line ran the error into the next sentence with no full stop
+(`panelRun.describeRun`; `check:notebook` held it). The Fix prompt carries the cell's source but not
+its error; the agent reads the error from the notebook. Not yet tested there: whether the picker
+lists a notebook the agent creates.
 
 **Not done, and why.** Opening or refreshing writes a `notebook_read` row to the ledger, which the
 agent's next turn reads; a read the user made is a fact about the conversation, and a route

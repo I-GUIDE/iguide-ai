@@ -132,6 +132,35 @@ CHECK_CODE_NOT_RUN = "code_not_run"
 CHECK_DEAD_END = "tool_dead_end"
 CHECK_MAP_CLAIM = "map_not_delivered"
 CHECK_MODEL_MISMATCH = "model_mismatch"
+CHECK_UNKEPT_PROMISE = "promise_without_action"
+
+# A reply that ends by announcing a step ("Let me geocode both places first.") in a turn that has
+# made no tool call (stage 201). A reply with no tool call ends the turn, so the step never
+# happens. Read on the last sentence only, and not for the phrases that close an answer ("let me
+# know") or introduce one ("let me explain").
+_PROMISE_RE = re.compile(
+    r"^(?:(?:ok(?:ay)?|sure|alright|all right|great|right|now|next|first|then|so)[,!.]?\s+)*"
+    r"(?:let me|let's|let us|i'll|i will|i'm going to|i am going to|i shall)\s+"
+    r"(?:(?:now|first|then|next|quickly|also|go ahead and|start by|begin by)\s+)*"
+    r"(?!(?:know|explain|be|clarify|summari[sz]e|note|say|add|put|answer|repeat|recap|"
+    r"emphasi[sz]e|mention|need|wait|leave|stop|end)\b)[a-z]+",
+    re.I)
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?:])\s+")
+UNKEPT_PROMISE_OBSERVATION = (
+    "Your reply announces a step (\"{promise}\") but makes no tool call. A reply without a tool "
+    "call ends the turn: the user receives this text and nothing after it. Either make the call "
+    "now, or answer from what you already know. If the tool you would need is not in your tool "
+    "list, say plainly that it is not available this turn; the user may have switched it off "
+    "under Tools > Installed > Built-in tools.")
+
+
+def unkept_promise(answer: str) -> Optional[str]:
+    """The announcing sentence a reply ends on, or None."""
+    sentences = [x.strip() for x in _SENTENCE_END_RE.split(str(answer or "").strip()) if x.strip()]
+    if not sentences:
+        return None
+    last = sentences[-1].lstrip("*_#> ").strip()
+    return last if _PROMISE_RE.match(last) else None
 
 # LangGraph's tool node's own words (langgraph.prebuilt.tool_node), so a failure reads the same
 # to the model under either loop.
@@ -883,6 +912,18 @@ class OwnPeerSession:
             return check, observation
 
         try:
+            # In the core, not a plugin: with every plugin switched off a plugin's check is gone,
+            # and that is the turn that produced it (stage 201). The single loop only.
+            single = self.step_context_turn is not None and bool(
+                (getattr(self.step_context_turn, "handles", None) or {}).get("single_loop"))
+            if CHECK_UNKEPT_PROMISE not in fired and single and not turn["tool_calls"]:
+                promise = unkept_promise(answer)
+                if promise:
+                    return failed(
+                        CHECK_UNKEPT_PROMISE, "promise_without_action",
+                        UNKEPT_PROMISE_OBSERVATION.format(promise=promise[:160]),
+                        message="the answer announces a step and no tool was called; "
+                                "continuing the run")
             if (CHECK_CODE_NOT_RUN not in fired and "execute_code" in names
                     and not g._has_execution_record(turn)
                     and g._ships_unrun_code(answer, any_fence=True)):
@@ -1209,6 +1250,7 @@ def open_session(*, llm: Optional[Any], tools: Sequence[Any], system_prompt_over
 
 
 __all__ = ["CHECKS_ENV", "CHECK_CODE_NOT_RUN", "CHECK_DEAD_END", "CHECK_MAP_CLAIM",
+           "CHECK_UNKEPT_PROMISE", "UNKEPT_PROMISE_OBSERVATION", "unkept_promise",
            "CHECK_MODEL_MISMATCH", "DEFAULT_MAX_STEPS", "LOOP_ENV", "MAX_STEPS_ENV",
            "OwnPeerSession", "THREADS", "ThreadStore", "checks_enabled", "loop_choice",
            "max_steps", "open_session", "selected", "step_limit_text"]

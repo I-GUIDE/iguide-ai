@@ -88,4 +88,6 @@ PLUGIN = Plugin(
     id="tool_availability", peers=BOTH, order=999,
     prompt_sections=prompt_sections,
     about="tells the model which tools this user switched off or has not installed",
+    # Stage 200: with every plugin off, this one was off too and the prompt said nothing.
+    always_on="it tells the model which tools you switched off, so it can say so",
 )

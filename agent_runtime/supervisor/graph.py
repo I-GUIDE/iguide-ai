@@ -6031,7 +6031,13 @@ def make_nodes(
             _log = turn_log.get_log(state.get("turn_log_id"))
             _results = [*((ar or {}).get("tool_results") or [] if isinstance(ar, dict) else []),
                         *((cr or {}).get("tool_results") or [] if isinstance(cr, dict) else [])]
-            fact_set = turn_facts.build(log=_log, results=_results, query=q, evidence=evidence,
+            # The tool results the single loop read in earlier turns of this conversation
+            # (stage 199): a follow-up answered from them states their figures exactly.
+            from agent_runtime.single_loop import earlier_results as _earlier_results
+
+            _earlier = _earlier_results(state.get("thread_id"))
+            fact_set = turn_facts.build(log=_log, results=[*_results, *_earlier], query=q,
+                                        evidence=evidence,
                                         prior_rows=_rows,
                                         history=_raw_history_text(state.get("chat_history")))
             _facts_text = fact_set.render()

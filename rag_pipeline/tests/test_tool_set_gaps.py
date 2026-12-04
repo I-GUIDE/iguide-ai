@@ -13,8 +13,9 @@ import pytest
 #
 # build_agent_executor accepted skill_roots but forwarded it ONLY into _collect_tools, which is
 # skipped when preloaded_tools is supplied. default_analyze_fn passes both, so the analyze peer
-# silently had neither list_available_skills nor load_skill. The code peer worked only because
-# it calls make_skill_tools itself.
+# silently had neither list_available_skills nor load_skill. That was fixed by appending them in
+# prepare_peer_tools; since stage 198 they come from the skills plugin in the registry instead,
+# so a user who switches the plugin off is not given them back.
 
 def _bound_tools(monkeypatch, **kwargs):
     seen = {}
@@ -43,14 +44,18 @@ def a_tool():
     return preloaded
 
 
-def test_a_preloaded_peer_still_gets_the_skill_tools(monkeypatch, a_tool):
-    names = _bound_tools(monkeypatch, preloaded_tools=[a_tool], skill_roots=None)
+def test_the_analyze_peer_s_list_carries_the_skill_tools(monkeypatch, a_tool):
+    from agent_runtime import plugins
+
+    ctx = plugins.TurnContext(peer="analyze", thread_id="t", code_exec=True)
+    resolved = plugins.registry().resolve_tools(ctx)
+    names = _bound_tools(monkeypatch, preloaded_tools=[a_tool, *resolved], skill_roots=None)
     assert "preloaded" in names
     assert "list_available_skills" in names and "load_skill" in names
 
 
 def test_the_skill_tools_are_not_added_twice(monkeypatch, a_tool):
-    """The code peer already calls make_skill_tools itself; the dedup makes this a no-op."""
+    """A list that already holds them is bound as it is."""
     from agent_runtime.skills import make_skill_tools
 
     names = _bound_tools(monkeypatch,
