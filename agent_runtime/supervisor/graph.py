@@ -5474,9 +5474,8 @@ def default_synthesize_fn(llm: Optional[Any] = None, *, evidence_limit: int = 8,
 # Graph
 # ---------------------------------------------------------------------------
 
-def build_supervisor_graph(
+def make_nodes(
     *,
-    checkpointer: Optional[Any] = None,
     decide_fn: Optional[DecideFn] = None,
     search_fn: Optional[SearchFn] = None,
     analyze_fn: Optional[AnalyzeFn] = None,
@@ -5489,8 +5488,12 @@ def build_supervisor_graph(
     # Needed by the node itself, not just by the search peer: the last-resort web fallback must
     # honour a request that deliberately excluded web_search.
     enabled_search_methods: Optional[List[str]] = None,
-) -> Any:
-    """Compile the supervisor-over-peers graph. Workers default to existing agents."""
+) -> "Nodes":
+    """The turn's nodes, bound to its workers. Workers default to existing agents.
+
+    Until stage 196 these were closures inside ``build_supervisor_graph``, so the checks after
+    the answer existed only inside a compiled LangGraph. The bodies are unchanged; both drivers
+    call them: the graph for the peers, and ``drive`` for the single loop."""
     top_k = top_k if top_k is not None else _default_top_k()
     decide = decide_fn or default_decide_fn(llm=llm)
     do_search = search_fn or default_search_fn(llm=llm)
@@ -6316,21 +6319,61 @@ def build_supervisor_graph(
         return {"answer": text, "final_answer": text, "audit": {}, "action_rows": [],
                 "question": payload, "distilled": {**_distill(merged), "answer": text}}
 
-    def _after_peer(state: SupervisorState) -> str:
-        return "ask" if state.get("question") else "supervisor"
+    return Nodes(supervisor=supervisor_node, search=search_node, analyze=analysis_node,
+                 code=code_node, synthesize=synthesize_node, clarify=clarify_node, ask=ask_node)
 
+
+class Nodes:
+    """The graph's nodes by name. Every node takes the state and returns an update."""
+
+    __slots__ = ("supervisor", "search", "analyze", "code", "synthesize", "clarify", "ask")
+
+    def __init__(self, **nodes: Callable[[Dict[str, Any]], Dict[str, Any]]) -> None:
+        for name in self.__slots__:
+            setattr(self, name, nodes[name])
+
+
+def _after_peer(state: SupervisorState) -> str:
+    return "ask" if state.get("question") else "supervisor"
+
+
+def _route(state: SupervisorState) -> str:
+    """Where the supervisor's decision goes: a peer, or ``synthesize`` for done."""
+    nxt = state.get("next_action", "done")
+    return nxt if nxt in ("search", "analyze", "code") else "synthesize"
+
+
+def build_supervisor_graph(
+    *,
+    checkpointer: Optional[Any] = None,
+    decide_fn: Optional[DecideFn] = None,
+    search_fn: Optional[SearchFn] = None,
+    analyze_fn: Optional[AnalyzeFn] = None,
+    code_fn: Optional[CodeFn] = None,
+    synthesize_fn: Optional[SynthesizeFn] = None,
+    llm: Optional[Any] = None,
+    top_k: Optional[int] = None,
+    do_rerank: bool = True,
+    do_audit: bool = True,
+    enabled_search_methods: Optional[List[str]] = None,
+) -> Any:
+    """Compile the supervisor-over-peers graph over ``make_nodes``."""
+    nodes = make_nodes(decide_fn=decide_fn, search_fn=search_fn, analyze_fn=analyze_fn,
+                       code_fn=code_fn, synthesize_fn=synthesize_fn, llm=llm, top_k=top_k,
+                       do_rerank=do_rerank, do_audit=do_audit,
+                       enabled_search_methods=enabled_search_methods)
     builder = StateGraph(SupervisorState)
-    builder.add_node("supervisor", supervisor_node)
-    builder.add_node("ask", ask_node)
-    builder.add_node("search", search_node)
-    builder.add_node("analyze", analysis_node)
-    builder.add_node("code", code_node)
-    builder.add_node("synthesize", synthesize_node)
+    builder.add_node("supervisor", nodes.supervisor)
+    builder.add_node("ask", nodes.ask)
+    builder.add_node("search", nodes.search)
+    builder.add_node("analyze", nodes.analyze)
+    builder.add_node("code", nodes.code)
+    builder.add_node("synthesize", nodes.synthesize)
 
     from agent_runtime.clarify_policy import policy as _clarify_policy
 
     if _clarify_policy() == "ask":
-        builder.add_node("clarify", clarify_node)
+        builder.add_node("clarify", nodes.clarify)
         builder.add_edge(START, "clarify")
         builder.add_conditional_edges(
             "clarify",
@@ -6340,9 +6383,8 @@ def build_supervisor_graph(
     else:
         builder.add_edge(START, "supervisor")
     builder.add_conditional_edges(
-        "supervisor",
-        lambda s: s.get("next_action", "done"),
-        {"search": "search", "analyze": "analyze", "code": "code", "done": "synthesize"},
+        "supervisor", _route,
+        {"search": "search", "analyze": "analyze", "code": "code", "synthesize": "synthesize"},
     )
     # Peers loop back to the supervisor (restores dynamic ordering / multi-hop).
     builder.add_edge("search", "supervisor")
@@ -6376,6 +6418,47 @@ def build_supervisor_graph(
     return builder.compile(checkpointer=checkpointer)
 
 
+def _initial_state(query: str, chat_history: Optional[List[Any]], thread_id: Optional[str],
+                   max_steps: int, unified_peer: Optional[bool]) -> Tuple[Dict[str, Any], Any]:
+    """A turn's first state and its log, the same for both drivers."""
+    log = turn_log.new_log()
+    log.thread_id = thread_id
+    # The turn after a question: the reply is a fragment ("the one in Illinois"), so the peers
+    # get the request it answers with it. Also where an approval the reply grants is recorded.
+    from agent_runtime import ask_user
+
+    query = ask_user.resolved_query(query, thread_id) or query
+    initial = {
+        "query": query,
+        "chat_history": chat_history or [],
+        "thread_id": thread_id,
+        "unified_peer": unified_peer,
+        "evidence": [],
+        "needs": [],
+        "actions": [],
+        "step": 0,
+        "max_steps": max_steps,
+        "turn_log_id": log.id,
+    }
+    return initial, log
+
+
+def _run_recorded(initial: Dict[str, Any], log: Any, run: Callable[[], Any]) -> Dict[str, Any]:
+    try:
+        state = run()
+    except Exception:
+        # The ledger used to be written only at the end of synthesis, so a turn that raised
+        # left no trace of what it had already done. The log has it.
+        try:
+            _record_turn(initial)
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+    if isinstance(state, dict):
+        state.setdefault("turn_log_summary", log.summary())
+    return state
+
+
 def run_supervisor(
     query: str,
     *,
@@ -6400,37 +6483,8 @@ def run_supervisor(
     # and `evidence`, so a follow-up would start at step 8 and route straight to `done`.
     run_thread = f"{thread_id or 'auto'}::run::{uuid.uuid4().hex[:12]}"
     config = {"configurable": {"thread_id": run_thread}}
-    log = turn_log.new_log()
-    log.thread_id = thread_id
-    # The turn after a question: the reply is a fragment ("the one in Illinois"), so the peers
-    # get the request it answers with it. Also where an approval the reply grants is recorded.
-    from agent_runtime import ask_user
-
-    query = ask_user.resolved_query(query, thread_id) or query
-    initial = {
-        "query": query,
-        "chat_history": chat_history or [],
-        "thread_id": thread_id,
-        "unified_peer": unified_peer,
-        "evidence": [],
-        "needs": [],
-        "actions": [],
-        "step": 0,
-        "max_steps": max_steps,
-        "turn_log_id": log.id,
-    }
-    try:
-        state = graph.invoke(initial, config)
-    except Exception:
-        # The ledger used to be written only at the end of synthesis, so a turn that raised
-        # left no trace of what it had already done. The log has it.
-        try:
-            _record_turn(initial)
-        except Exception:  # noqa: BLE001
-            pass
-        raise
-    if isinstance(state, dict):
-        state.setdefault("turn_log_summary", log.summary())
+    initial, log = _initial_state(query, chat_history, thread_id, max_steps, unified_peer)
+    state = _run_recorded(initial, log, lambda: graph.invoke(initial, config))
     # Handed back so a caller that wants the partial state after an unexpected failure has a
     # key to read it with. Recording it is the difference between "unused" and "unrecoverable".
     if isinstance(state, dict):
@@ -6438,9 +6492,82 @@ def run_supervisor(
     return state
 
 
+# --- the single loop's driver (stage 196) -------------------------------------------------------
+#
+# The single loop ran through the compiled graph from stage 109 to 195, because the checks after
+# the answer lived only as closures inside it. With the nodes lifted out (``make_nodes``), the
+# loop's turn is a plain walk over the same nodes in the order the graph's edges would take them:
+# no LangGraph, no checkpoint. The supervisor node is still called: it is a few dictionary
+# operations with the fixed decider, and it is what sets the turn's plan, releases a re-grounding
+# pass's queued need, stops on a fatal failure, and emits the supervisor's events, which clients
+# read. A node's update replaces the keys it names, as LangGraph's channels do for a state with no
+# reducers (``SupervisorState`` has none).
+
+#: LangGraph's default recursion limit, kept: a walk that does not end is a bug either way.
+DRIVE_LIMIT = 25
+
+
+class DriveLimitReached(RuntimeError):
+    """The walk took more steps than ``DRIVE_LIMIT``."""
+
+
+def drive(nodes: Nodes, state: Dict[str, Any], *, clarify: bool) -> Dict[str, Any]:
+    """Walk the graph's edges over ``nodes`` from ``state``; the final state."""
+    state = dict(state)
+
+    def step(name: str) -> None:
+        update = getattr(nodes, name)(state)
+        if update:
+            state.update(update)
+
+    node = "supervisor"
+    if clarify:
+        step("clarify")
+        if (state.get("clarify") or {}).get("ask"):
+            return state
+    for _ in range(DRIVE_LIMIT):
+        step(node)
+        if node == "supervisor":
+            node = _route(state)
+        elif node == "search":
+            node = "supervisor"
+        elif node in ("analyze", "code"):
+            node = _after_peer(state)
+        elif node == "ask":
+            return state
+        elif node == "synthesize":
+            if not state.get("reground"):
+                return state
+            node = "supervisor"
+    raise DriveLimitReached(f"the turn took more than {DRIVE_LIMIT} steps")
+
+
+def run_single_loop(
+    query: str,
+    *,
+    chat_history: Optional[List[Any]] = None,
+    llm: Optional[Any] = None,
+    thread_id: Optional[str] = None,
+    max_steps: int = DEFAULT_MAX_STEPS,
+    unified_peer: Optional[bool] = None,
+    **node_kwargs: Any,
+) -> Dict[str, Any]:
+    """``run_supervisor`` for the single loop: the same nodes and state, walked by ``drive``."""
+    from agent_runtime.clarify_policy import policy as _clarify_policy
+
+    node_kwargs.pop("checkpointer", None)
+    nodes = make_nodes(llm=llm, **node_kwargs)
+    initial, log = _initial_state(query, chat_history, thread_id, max_steps, unified_peer)
+    return _run_recorded(initial, log,
+                         lambda: drive(nodes, initial, clarify=_clarify_policy() == "ask"))
+
+
 __all__ = [
     "SupervisorState",
     "build_supervisor_graph",
+    "drive",
+    "make_nodes",
+    "run_single_loop",
     "run_supervisor",
     "default_decide_fn",
     "default_search_fn",

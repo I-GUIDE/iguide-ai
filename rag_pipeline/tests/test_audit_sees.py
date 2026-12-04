@@ -95,7 +95,7 @@ def test_the_supervisor_builds_the_rows_with_the_shared_renderer():
 
     from agent_runtime.supervisor import graph
 
-    src = inspect.getsource(graph.build_supervisor_graph) if hasattr(
-        graph, "build_supervisor_graph") else inspect.getsource(graph)
+    src = inspect.getsource(graph.make_nodes) if hasattr(
+        graph, "make_nodes") else inspect.getsource(graph)
     assert '"this_turn": _ledger_lines(_turn_rows)' in src
     assert "_turn_rows = [*_ledger_rows(ar, cr)" in src

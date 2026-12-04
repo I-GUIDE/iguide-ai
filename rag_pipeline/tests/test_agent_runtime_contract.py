@@ -91,6 +91,7 @@ def stub_orchestrator(monkeypatch):
         return _canned_supervisor_state()
 
     monkeypatch.setattr(sg, "run_supervisor", fake_run_supervisor)
+    monkeypatch.setattr(sg, "run_single_loop", fake_run_supervisor)   # the single loop, stage 196
     for name in ("default_search_fn", "default_analyze_fn", "default_code_fn"):
         monkeypatch.setattr(sg, name, lambda **kwargs: (lambda *a, **k: None))
     return None
@@ -392,6 +393,7 @@ def stub_supervisor(monkeypatch):
         return {"final_answer": FINAL_ANSWER, "audit": {}, "evidence": [], "actions": ["search", "done"]}
 
     monkeypatch.setattr(sg, "run_supervisor", fake_run_supervisor)
+    monkeypatch.setattr(sg, "run_single_loop", fake_run_supervisor)   # the single loop, stage 196
     monkeypatch.setattr(sg, "default_search_fn", lambda **k: (lambda *a, **kw: []))
     monkeypatch.setattr(sg, "default_analyze_fn", lambda **k: (lambda *a, **kw: {}))
     monkeypatch.setattr(sg, "default_code_fn", lambda **k: (lambda *a, **kw: {}))

@@ -201,6 +201,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 193 | [Test a notebook on the platform's JupyterHub, as a dedicated test account](#stage-193) | 2026-12-04 | The maintainer's ask. A built-in plugin package, `platform_jupyter`, binds `notebook_test_on_platform` in the single loop when the deployment sets the hub's URL, a test account and its token. It uploads the notebook and the files its cells name, runs the code cells in a fresh kernel over the Jupyter kernel websocket, writes the outputs back, and removes the run's directory. The user approves every run. One core line: the token's name joins `SECRET_NAMES`. Not yet run against a real hub |
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
+| 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -19901,3 +19902,73 @@ base suite.
 - `test_a_new_test_that_passes_on_the_base_is_reported_not_failed`.
 
 The 192 admin tests pass.
+
+
+## Stage 196 — The single loop's turn without LangGraph {#stage-196}
+
+**Why.** The maintainer's proposal, 2026-12-04, sent through the prototype server's session: stop
+running the single loop through the supervisor graph. Stage 109 made the single loop five
+substitutions handed to `run_supervisor` (a constant decider, no-op search and code peers, the loop
+in the analyze slot, its own writer). It did so because the checks after the answer existed only as
+closures inside `build_supervisor_graph`, about 850 lines of it. So every single-loop turn
+compiled a LangGraph and wrote a checkpoint. Of the graph, the single loop uses:
+
+- the routing ladder, of which only three rules still act: release a re-grounding pass's queued
+  need, stop on a fatal failure, set the plan;
+- two nodes that do nothing (`_no_search`, `_no_code`);
+- a checkpoint nobody reads (`checkpoint_thread_id` has no reader outside `graph.py` and one test).
+
+What it needs from the graph: the checks in `_synthesize_core`, the containment in `_run_peer` and
+`synthesize_node`, the one re-grounding pass (4 of 18 runs at stage 109), the ask and clarify
+exits, the state keys the checks read by name, and the node events clients read.
+
+**Change** (`agent_runtime/supervisor/graph.py`):
+
+- `make_nodes(...)` returns the nodes (`Nodes`: supervisor, search, analyze, code, synthesize,
+  clarify, ask), bound to the turn's workers. Their bodies are the closures', unmoved in
+  indentation and unchanged. `build_supervisor_graph` calls it and wires the same edges.
+  `_after_peer` and the supervisor's route (`_route`) are module functions both drivers share.
+- `drive(nodes, state, clarify=…)` walks those edges as plain code:
+  1. clarify first, when that policy is on, and stop there if it asks;
+  2. supervisor, then where the supervisor routes: a peer, or synthesize;
+  3. after a peer, the ask node if it left a question, else the supervisor again;
+  4. after synthesize, the supervisor once more if it asked for a re-grounding pass, else the end.
+  A node's update replaces the keys it names, as LangGraph's channels do: `SupervisorState`
+  declares no reducers. A walk longer than LangGraph's default limit, 25, raises
+  `DriveLimitReached`.
+- **The supervisor node is still called.** It is a few dictionary operations with the fixed
+  decider. It is where the turn's log id and plan are set, where a queued need is released or
+  dropped, and where a fatal failure stops the turn. Its `node_completed` and `decision` events
+  are part of the sequence clients read. Dropping it would have meant rewriting those rules a
+  second time, beside the peers' copy.
+- `run_single_loop` builds the initial state exactly as `run_supervisor` does (`_initial_state`:
+  the ask reply joined to its request, the turn's log) and records the turn the same way on an
+  exception (`_run_recorded`). It compiles nothing and writes no checkpoint. `orchestration.py`
+  calls it when the single loop is selected; the peers still call `run_supervisor`.
+
+**Measured.**
+
+- **Parity**, `test_single_loop_driver_parity.py`, scripted turns through both drivers, fully
+  stubbed: one pass; a re-grounding pass; a question that ends the turn; a loop that raises; a
+  composition that raises; the clarification gate asking first. In each, the final state is
+  equal (all but the log id and the checkpoint key), and so are the trace events (event, node,
+  stage, route, message, in order) and the workers' call counts.
+- **Overhead**, the re-grounding turn, 20 runs each in one process: 84 ms and then 33 ms a turn
+  through the graph (cold, then warm), 8.2 ms and 7.6 ms plain. Small beside the model calls; the
+  point is one path less to read, not speed.
+- **Not measured here:** recorded live turns, and the harness. The prototype server's harness pass
+  on deepseek-v4-flash, against `63b2fdb`, is the check of correctness, model calls and time.
+
+**Not done, and why.** Retiring the frozen peers would remove the graph, `supervisor_node`'s
+routing and `default_decide_fn`. It is a separate decision: 22 test files build or run the graph.
+`build_supervisor_graph` and `run_supervisor` are unchanged in behaviour for them.
+
+**Tests.**
+
+- `test_single_loop_driver_parity.py` (10): the six parity cases; the routes they name; the
+  single loop compiles no graph and has no checkpoint key; a walk that never ends is stopped.
+- Updated, since the single loop's entry moved:
+  - `test_single_loop.py`'s two orchestration tests say which driver ran;
+  - `test_supervisor_graph.py`'s two orchestrate tests and `test_agent_runtime_contract.py`'s
+    two stubs replace both entries;
+  - `test_audit_sees.py` and `test_action_ledger.py` read the nodes' source from `make_nodes`.

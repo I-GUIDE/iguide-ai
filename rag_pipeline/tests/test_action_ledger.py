@@ -241,7 +241,7 @@ def test_every_peer_and_the_router_see_the_ledger():
     # lines to the grounding auditor as part of the execution record.
     src = inspect.getsource(graph)
     assert "_budgeted(_prior_actions(state))" in src
-    syn = inspect.getsource(graph.build_supervisor_graph)
+    syn = inspect.getsource(graph.make_nodes)   # the nodes, since stage 196
     # Synthesis and the auditor share ONE rendering. Delivery itself is asserted behaviourally
     # by test_the_note_reaches_the_answerer_* — a grep cannot tell "wired" from "wired to a
     # channel that discards it", which is exactly how the chat_history route shipped broken.
@@ -459,7 +459,7 @@ def test_the_sanitizer_allowlist_includes_the_history_references():
     """Pin the wiring, since the helper alone protects nothing."""
     import inspect
 
-    src = inspect.getsource(g.build_supervisor_graph)
+    src = inspect.getsource(g.make_nodes)   # the nodes, since stage 196
     assert 'hist_refs = _refs_in_history(state.get("chat_history"))' in src
     assert '*hist_refs["file_ids"]' in src
     assert '*hist_refs["urls"]' in src
@@ -809,7 +809,7 @@ def test_the_auditor_sees_the_visible_state_too():
     """"the layer is on your map" is exactly the claim it used to flag as unsupported."""
     import inspect
 
-    src = inspect.getsource(g.build_supervisor_graph)
+    src = inspect.getsource(g.make_nodes)   # the nodes, since stage 196
     assert "*_visible_state_lines(_rows)" in src, "the auditor's rendering must include it"
 
 
