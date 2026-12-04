@@ -19886,3 +19886,94 @@ cleaned up; a missing kernelspec named before upload.
 spawn timing, the hub's proxy in front of the websocket and the platform's spawner (and whether
 its image sets `delete_to_trash` or `allow_hidden`) are first seen in the live run (step 2 of the
 plan for this plugin).
+
+## Stage 193.2 — Design: a gateway home for the hub token (not built) {#stage-193-2}
+
+**Why.** With `AGENT_GATEWAY_NO_SECRETS=1` (G3d) the agent refuses to start while it holds
+`AGENT_PLATFORM_JUPYTER_TOKEN` (stage 193 put the name in `SECRET_NAMES`), so such a deployment
+cannot offer `notebook_test_on_platform` at all. The token needs a place on the gateway's side,
+as the search cluster's credentials got in G3d. This entry is the design. Nothing here is built,
+and building it waits for the maintainer's yes.
+
+**Shape: a hub proxy, like the search proxy.** A new gateway service, `gateway/hub_proxy/`
+(`python -m gateway.hub_proxy`, loopback port 5059; in compose the service `hub-proxy`, from the
+agent's own image, in `docker-compose.gateway-secrets.yml`, no published port). It holds
+`AGENT_PLATFORM_JUPYTER_URL`, `_USER` and `_TOKEN`. The agent holds none of them; it gets
+`AGENT_PLATFORM_JUPYTER_PROXY=http://hub-proxy:5059`. The proxy forwards each allowed request to
+the hub and adds `Authorization: token …` there. Redirects are off, and it uses
+`trust_env=False`, as the search proxy does. The token never leaves the gateway, in a request or
+in an error (the scrub moves with it).
+
+**The plugin's side** (a plugin change only, no core line):
+
+- `settings()` accepts `AGENT_PLATFORM_JUPYTER_PROXY` in place of the three. It is then the URL,
+  the token is a placeholder the proxy ignores, and `held_secrets()` sees nothing. The `https`
+  rule does not apply to it: it is an internal address, like `OPENSEARCH_NODE=http://search-proxy:5058`.
+- The approval card still names the hub's host and the account, so it asks the proxy
+  (`GET /_hub` → `{"host", "user"}`, cached for the process). If the proxy does not answer, the
+  gate stays shut: no card can be written that does not say where the cells will run.
+- `hub.py` is unchanged: the proxy serves the same paths under the same prefix, so `Hub` talks to
+  it as it talks to a hub. The kernel websocket is relayed too (below).
+
+**What the proxy allows** (`gateway/hub_proxy/policy.py`, refusals are 403 naming the reason, as
+in the search proxy), and only for the configured account `<u>`:
+
+- `GET /hub/api/users/<u>`, `POST /hub/api/users/<u>/server` (body `{}` only: no `user_options`,
+  so the agent cannot choose a bigger image or profile than the account's default);
+- under `/user/<u>/api/`: `GET kernelspecs`; `GET|PUT|DELETE contents/iguide-agent-tests/…` and
+  nothing else in the contents API; `POST sessions` whose body's `path` is under
+  `iguide-agent-tests/`; `DELETE sessions/<id>`; `POST kernels/<id>/interrupt|restart`; and the
+  websocket `kernels/<id>/channels`;
+- for `<id>`: only sessions and kernels this proxy created. It keeps the ids from the session
+  POST's answer until the session's DELETE, or for at most 2 h.
+
+Everything else is refused: another user's paths, the hub's admin API, token routes, terminals,
+`api/contents` outside the run root, and listing sessions or kernels.
+
+**What the policy does not buy, said plainly.** A kernel runs whatever code a cell holds, as the
+account, with the account's files and network. The proxy narrows the REST surface and keeps the
+secret out of the agent. It does not narrow what a cell can do. That boundary stays where stage
+193 put it: a dedicated, disposable account, and the user's approval of each run.
+
+**The websocket.** The proxy accepts the agent's websocket and opens its own to the hub, adding
+the token. It relays frames both ways unchanged (text and binary), with the legacy framing
+`hub.py` uses, and asks the hub for no subprotocol. Both sockets close when either does. A frame
+cap (64 MB, as `Hub.connect` has) and an idle limit (the run's 1,800 s plus margin) bound it.
+Starlette's `WebSocket` serves the agent's side, and `websockets` (already locked in
+`constraints.txt`) is the client to the hub.
+
+**Attribution and a record the gateway holds.** The agent sends `X-Iguide-User` and
+`X-Iguide-Turn` on each call, read in the calling thread as the model proxy requires. Until G3
+they are the agent's word, as the model proxy's are, and a relayed turn's attribution from
+`gateway/turns.py` wins. The proxy writes one record per session under
+`<file store>/hub_runs/`: user, turn, notebook path, times, how many cells were sent, and
+whether the run's directory was gone at the end. That gives the G3c judges something of their
+own. A judge could then correct an answer that says a notebook "was tested on the platform"
+when the gateway relayed no run for the turn. That judge is not part of this design's first
+slice.
+
+**What stays in the agent.** The approval (`before_tool` asks, every call). The proxy could
+require proof of approval, but the approval is answered in the agent's next turn, and the front
+sees only the reply text. Making the front check it is a G3 question for later, not this slice.
+
+**Shared token.** `AGENT_HUB_PROXY_TOKEN`, optional, on both sides, as `AGENT_MODEL_PROXY_TOKEN`:
+a request without it is a 404. Without it, the proxy relies on having no published port, like
+every gateway service.
+
+**Tests it would need** (offline, stubbed where used):
+
+- the policy table: each allowed request passes, and each refused one is a 403 naming its reason,
+  including a session POST outside the run root, `user_options` on the server POST, another
+  user's path, and an id the proxy did not create;
+- the token is added upstream and appears in no response, not even when the hub echoes it in an
+  error;
+- the websocket relays text and binary frames both ways, and closes when either side closes;
+- the plugin with `AGENT_PLATFORM_JUPYTER_PROXY` holds no secret (`held_secrets()` is empty),
+  shows the proxy's host and user on the card, and stays off when the proxy does not answer;
+- the existing fake-hub tests run unchanged through the proxy (an ASGI test client in front of
+  `FakeHub`), and `test_real_jupyter_server.py` gains a variant through the proxy.
+
+**Open questions for the maintainer.** (1) Should the proxy hold the only copy of the token, so
+that a non-gateway deployment keeps the direct path (the default here)? (2) Is the 2-hour id
+lifetime right, given the 1,800 s run cap? (3) Should the record of runs feed a judge in the
+first slice, or later?
