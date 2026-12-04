@@ -20628,14 +20628,59 @@ QGIS/PyQGIS, `qgis_map_image`, `qgis_metric_buffer`, `geocode_places`, `reverse_
 `execute_code`, `inspect_vector`, `render_map_image`, `reproject_vector`, `vector_spatial_join`,
 `vector_to_geojson`, `list_conversation_files` and `heatmap_image`.
 
-Not yet measured: model behaviour. The harness runs on the prototype server (deepseek-v4-flash),
-asked for there:
+**Measured: model behaviour** (reported by the prototype server's session, 2026-12-04).
 
-- the full set against 5558cae, which should not move, since the bytes are the same;
-- all-off;
-- partial sets.
+Setup:
+- deepseek-v4-flash, single loop, six harness tasks (T01, T03, T05, T11, T12, T13) × 3 trials;
+- scratch servers in local mode, each with its own switch store, switches set through
+  `plugin_prefs.save` for the dev stand-in;
+- every set but the first on `a92619c`.
 
-The stage is kept only on those numbers.
+| Set | Correct | Strict | Model calls/turn | s/turn, mean (median) | Input tokens/turn |
+|---|---|---|---|---|---|
+| full, 5558cae (before) | 18/18 | 12 | 6.2 | 54.6 (44.6) | 200k |
+| full, a92619c | 18/18 | 15 | 6.1 | 54.2 (41.9) | 197k |
+| all off (35 plugins) | 1/18 | 1 | 1.9 | 24.5 (10.9) | 6k |
+| geocode, qgis off | 18/18 | 12 | 5.6 | 55.1 (46.5) | 181k |
+| code_exec, geo_vector off | 14/18 | 9 | 14.1 | 192.1 (106.6) | 665k |
+| conversation_files off | 18/18 | 12 | 6.9 | 78.8 (44.9) | 221k |
+
+Per task:
+- **code_exec and geo_vector off:** T01 3/3, T03 3/3, T05 2/3, T11 2/3, T12 2/3, T13 2/3. The set
+  took 57.6 min, against about 16 for a full set.
+- **All off:** one T01 trial passed.
+
+**Kept.** On the full set the stage costs nothing: the same 18/18, strict 15 against 12, and calls
+and tokens a little lower, as identical bytes should give.
+
+What the partial sets show:
+- Switching off geocode and qgis, or conversation_files, keeps every task passing.
+  conversation_files off is slower on average because of a few long turns; the median does not
+  move.
+- code_exec with geo_vector off is the costly set: four failures, 2.3× the model calls, 3.5× the
+  time and 3.4× the tokens. The persona no longer names the code path, and the model works around
+  its absence at length rather than saying it cannot.
+
+**A probe of the live container with everything off** (55943f0; all 36 switchable plugins and
+user_plugins forced off in-process, tool_availability on):
+
+- **"What can you do?"** 31 s, 3 calls, through `list_my_capabilities`. The answer mentioned the
+  note about what is off.
+- **A distance:** 6.3 s, 2 calls. `tool_call_as_text` fired once. The answer then fell back to "I
+  could not compute this reliably … 9 of 9 figures": the number scan removed figures the model gave
+  from memory with no tool. That is correct, but on a turn whose tools are all switched off it does
+  not say why.
+- **Flooding:** 259 s for one model call, then the same fallback. The same prompt sent to Lumen
+  directly answered in 0.2 s to first token, so the stall is not the prompt. Cause not found.
+- **Slope:** 19 s, 2 calls. `promise_without_action` fired, and the retry answered properly: it
+  named terrain, geocode and geo_vector as switched off and said what to switch on.
+
+Open, not decided:
+- whether the number scan's fallback should say which tools are switched off when the turn has
+  none that computes;
+- whether the note about switched-off tools should tell the model to say a task needs one, rather
+  than work around it (the 14.1-call set);
+- the 240 s stall on one model call.
 
 **Tests** (`test_persona_slots.py`, new, 18). 16 fail first on d857759. The two that pass there
 are the peers' bytes and the system prompt starting with the persona, as they should:
