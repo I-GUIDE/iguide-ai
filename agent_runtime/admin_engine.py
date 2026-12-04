@@ -49,6 +49,9 @@ REWRITTEN_TEST_NOTE = (
     "an existing test: the change is held for a person's review. The gate still runs the base's "
     "version of this file; its failures are listed for the reviewer, not counted, and your version "
     "has to pass. Say in your report why the test had to change.")
+HELD_NOTE = (
+    "a protected path ({label}): the change is graded like any other and then held for its "
+    "owner's review. Say in your report why this file had to change.")
 MAX_RELATED = 30
 TEST_TIMEOUT_S = 900
 
@@ -129,10 +132,12 @@ architecture doc; run tests; and check the change against the gate's rules. You 
 git or anything on the network.
 
 What you may change, and what the gate refuses by path:
-- Any file outside the protected paths. Protected: the admin gate and admin mode, identity,
-  deployment mode, thread scoping, the sandbox, the answer checks (supervisor/graph.py among them),
-  the harness, CI, deploy/, the dependency lock and Dockerfiles, the plugin host
-  (agent_runtime/plugins/*.py), the gateway, and AGENTS.md. write_file refuses them and says why.
+- Any file outside the refused paths. Some protected paths are held instead: the answer checks
+  (supervisor/graph.py among them), the plugin host (agent_runtime/plugins/*.py), the sandbox, the
+  gateway, deploy/, the dependency lock and Dockerfiles, and AGENTS.md. A change to one is graded
+  like any other and then held for its owner's review; write_file says so, and your report says
+  why each had to change. Refused: the admin gate and admin mode, identity, deployment mode,
+  thread scoping, the harness and CI. write_file refuses them and says why.
 - The base commit's tests grade the change: every one of them runs, in the base's version, on
   your code. A change that makes one fail is refused, unless the test's file is one you rewrote.
 - You may rewrite an existing test_*.py when the task changes what it pins (edit_file it; never
@@ -159,8 +164,8 @@ plugin package, agent_runtime/plugins/packages/<id>/ with its tests under
 rag_pipeline/tests/plugin_packages/<id>/, wherever one of the plugin attach points can carry it
 (tools, restrict, before_tool, after_tool, result_note, prompt_sections, step_context,
 on_request_error, turn_end_check). Change other core code only for what no attach point reaches,
-and then by the fewest lines that do it. The plugin host is protected, so a task that needs a new
-attach point is one to stop on: say which attach point and why. check_change reports
+and then by the fewest lines that do it. A new attach point is a change to the plugin host, which
+is held for its owner's review: make it only when the task needs it, and say which and why. check_change reports
 core_footprint, the lines of core code outside the plugin packages and the tests that the change
 adds and removes; your report says why each core file had to change.
 
@@ -378,6 +383,9 @@ class RepoTools:
     def _review_note(self, rel: str, out: Dict[str, Any]) -> Dict[str, Any]:
         if out.get("ok") and admin_gate.is_test_file(rel) and self._in_head(rel):
             out["review"] = REWRITTEN_TEST_NOTE
+        held = admin_gate.held_label(rel) if out.get("ok") else None
+        if held:
+            out["review"] = HELD_NOTE.format(label=held)
         return out
 
     def write_file(self, path: str, content: str) -> Dict[str, Any]:

@@ -314,8 +314,11 @@ def engine_prompt(task: str, scope: str = "plugin") -> str:
     if scope == "core":
         rules = (
             "How the change is graded, by a program outside your reach, from the paths you touch:\n"
-            "- Any file outside the protected paths may change (write_file refuses a protected one "
-            "and names it). The frontend cannot be graded yet and is refused.\n"
+            "- Any file outside the refused paths may change (write_file refuses one and names it). "
+            "A few protected paths (the answer checks, the plugin host, the sandbox, the gateway, "
+            "deploy/, the dependency lock, AGENTS.md) are graded and then held for their owner's "
+            "review; say in your report why each had to change. The frontend cannot be graded "
+            "yet and is refused.\n"
             "- The base commit's tests are the grade, run on your code. Add test files (test_*.py "
             "under rag_pipeline/tests/) for what you change. An existing test may be rewritten when "
             "the task changes what it pins; a person reviews every rewritten test, so say why.\n"
@@ -444,7 +447,7 @@ def pr_body(job: Job) -> str:
     if labels:
         parts.append("\n**Needs review from:** " + ", ".join(labels))
     if job.report.get("review"):
-        parts.append("\n**Rewritten tests to review before merging (stage 190):**\n\n"
+        parts.append("\n**To review before merging (held paths, stage 213; rewritten tests, stage 190):**\n\n"
                      + "\n".join(f"- {n}" for n in job.report["review"][:40]))
     if job.diff:
         diff = job.diff

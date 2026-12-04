@@ -21702,3 +21702,47 @@ buttons, and are unchanged.
 - the tab: `rgb(244, 245, 246)` on `8px 8px 0 0`;
 - the name inside it: transparent, radius 0, no shadow;
 - the hide button: the same as the name.
+
+
+## Stage 213 — Protected paths in two tiers {#stage-213}
+
+**Asked for** on 2026-12-04 ("Go ahead with fixes 2 and 3 and the replay measurement"), after
+counting how much of this branch's own history admin mode could have produced.
+
+**The measurement that prompted it.** The last 76 stage commits on `dsh` (`git log --first-parent
+-n 80`, merges left out) were run through `core_path_reason` as they stood. 22 passed the core
+scope. Of the 54 that failed, 20 failed only on paths a person reviews before any merge anyway:
+the answer checks (`supervisor/graph.py`, `answer_checks.py`), the plugin host
+(`agent_runtime/plugins/*.py`), `AGENTS.md`, the dependency lock and Dockerfiles, `deploy/`, the
+gateway and the sandbox. Every admin change is a draft pull request a person merges, so for those
+paths the useful difference is "waits for its owner", not "fails". The other 34 stay refused after
+this stage, as designed. 30 of them touched the admin gate itself, which a change graded by the
+gate must not edit. Others touched a test guarding a refused path (29, overlapping), a helper or
+`conftest.py` (2), or the harness (1). The frontend is counted as it will be after stage 214.
+
+**What changed.** `admin_gate.HELD` names seven of the protected labels. `core_path_reason`
+returns no reason for a held path. The guard-test rule of stage 190.1 now applies only to a
+test guarding a refused label, so a test guarding a held path is an ordinary rewritten test
+(stage 190): the base's version still runs, its failures are excused and listed, and the change's
+version has to pass. `gate()` adds `held` (`{label: paths}`) to a core report. `review_notes`
+lists each held path with its owner ahead of the rewritten tests, and `render` prints the held
+paths under their own heading, apart from the refused ones. The pull request's "Needs review
+from" line already read `report["protected"]`, so it names held owners with no change. Its review
+heading now covers both. The engine's `write_file` and `edit_file` accept a held path and return
+`review` naming its owner (`HELD_NOTE`). The core system prompt and `engine_prompt` list the held
+paths before the refused ones and ask the engine to say why each changed.
+
+**What stays refused, and why.** The admin gate and admin mode, the harness, test helpers and
+pytest configuration, and CI decide whether a change passes. A change that can edit its own grader
+can pass anything, and a reviewer cannot be expected to spot that in a diff. Identity, deployment
+mode and thread scoping decide who the caller is and what they may reach. There a green suite says
+least about what a change would open, and a mistake is a breach rather than a bug. A label added
+to `PROTECTED` later is refused unless someone adds it to `HELD` deliberately
+(`test_the_tiers_cover_every_protected_label_exactly_once` pins the refused set).
+
+**Tests.** `rag_pipeline/tests/test_admin_gate_held.py`, 39 cases: 32 failed before the change and
+7 pinned what stays refused. Three existing cases that asserted `AGENTS.md`, the sandbox's, the
+plugin host's and the gateway's tests were refused were narrowed to the refused labels, here and
+in `test_admin_engine.py`. They are tests of the gate, changed by a person, which is the case
+stage 190.1 reserves for people.
+

@@ -753,7 +753,7 @@ def test_the_core_scope_writes_the_agents_code_and_new_tests_only(core_repo):
     for bad, why in (("rag_pipeline/tests/helpers.py", "a test helper"),
                      ("agent_runtime/identity.py", "protected (identity)"),
                      ("map-ui-prototype/src/App.tsx", "the frontend"),
-                     ("AGENTS.md", "the agents' instructions"),
+                     ("gis_harness/score.py", "protected (the harness)"),   # AGENTS.md is held since stage 213
                      ("rag_pipeline/tests/conftest.py", "steers pytest"),
                      ("docs/agent-architecture-changes.md", "add_architecture_entry")):
         with pytest.raises(ValueError, match=re.escape(why)):
