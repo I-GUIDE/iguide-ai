@@ -18642,7 +18642,9 @@ answers it as an `invalid_request` error with `reason: "rewind_refused"` and the
 - The request field: its parsing, its refusals, and that it is a host field.
 - `truncate_memory` keeps the first entries and writes nothing when there is nothing to cut.
 
-Fail-first: all 11 fail without the change.
+Fail-first: all 11 fail without the change. The full suite (`rag_pipeline/tests` and `tests`): 5,668
+passed, 29 skipped, 0 failed. Frontend: `tsc` is clean and all 27 check scripts pass, `check:rewind`
+among them.
 
 **One bug found while testing:** `ThreadStore.lengths` took the store's lock and then called
 `keys_of`, which takes the same lock, which is not reentrant. The first stream test hung. The fix
