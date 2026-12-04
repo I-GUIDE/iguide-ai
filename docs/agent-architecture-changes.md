@@ -204,6 +204,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
 | 197 | [A tool that runs code is an execution record](#stage-197) | 2026-12-04 | The prototype server measured `code_not_run` firing after `notebook_run`: the check counted only a model call named `execute_code`, so a turn that ran the notebook and listed its cells was told nothing ran, ran the code again, and said the notebook had run "in the prior turn". `ToolFlags.executes_code` now says a tool runs code; `notebook_run` and `notebook_test_on_platform` declare it, and the execution checks read `plugins.tools_flagged("executes_code")` beside `execute_code` |
 | 198 | [Skills only through the skills plugin](#stage-198) | 2026-12-04 | The maintainer's item 1. With every switchable plugin off, the prototype measured 2 tools still bound, `list_available_skills` and `load_skill`: `prepare_peer_tools` appended `make_skill_tools` to every preloaded list, a fix from before skills were a plugin. The append is gone; the registry's skills plugin is the only source. All off: 2 tools before, 0 after; all on: 69 either way |
+| 199 | [A follow-up's figures from the loop's own history](#stage-199) | 2026-12-04 | The prototype server's designed conversation at `63b2fdb` (stable arm, trial 2, turn 4): a correct follow-up with no tool call, reading 232.85 m and 205.33 m from turn 2's tool results, was replaced by the untraceable-figures notice. The ledger the scan read holds rounded facts (232.9). The number scan's facts now include the tool results the single loop's stored history holds (`single_loop.earlier_results`) |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -20052,4 +20053,44 @@ with a file attached and code execution on, every switchable plugin off for one 
   preparing a list adds no tool.
 - `test_tool_set_gaps.py`: the test that the analyze peer gets the skill tools from a preloaded
   list now builds that list from the registry, where they come from.
+
+## Stage 199 — A follow-up's figures from the loop's own history {#stage-199}
+
+**Why.** Measured by the prototype server session at `63b2fdb`: the designed conversation, 3
+trials per context arm, deepseek-v4-flash, single loop. The trim arm was 12/12 and the stable arm
+11/12. The one miss (stable, t2, turn 4) lost no fact. The loop's answer was right: GEOID
+17019001100 at 232.85 m, 17019010701 at 205.33 m, 27.5 m apart, every figure in that trial's turn-2
+tool results (232.8534, 205.3294). The untraceable-figures guard (stage 77) replaced it with "6 of
+the 9 figures ... do not appear in any result". All six turn-4 answers in both arms made no tool
+call and read the figures from the record. The scan's facts were this turn's results (none), the
+ledger rows of earlier turns, and the earlier answers. The ledger keeps curated facts, rounded
+(232.9 and 205.3 appear 50 times in turn 2's events). The model had the exact values in its
+context, from the tool messages its history holds, and the scan never read those. The other five
+answers passed because their figures happened to match what the ledger carries. The server's
+cause was "likely, not proven". The scripted reproduction below shows it: the same answer is
+replaced without the history and kept with it.
+
+**What changed.** `single_loop.earlier_results(thread_id)` returns the tool messages in the single
+loop's stored history for the conversation (`code_loop.THREADS`, the durable log's view when
+`AGENT_CONVERSATION_LOG=1`), in a turn's `tool_results` shape. The synthesize node adds them to
+the results `facts.build` reads. Tool results only: the model's own earlier messages are not a
+source, and earlier answers are matched through the chat history as before. Rounding was not
+loosened. A figure with more digits than the record does not match a rounder value, which would
+let invented decimals through. The writer's note is unchanged, because `render` lists typed facts
+only. A rewind cuts the history, so it cuts these results too. The peers have no such thread, so
+for them nothing is added.
+
+Not covered: after a compaction, the older tool messages are replaced by a summary. A figure only
+in that summary is not read.
+
+**Measured.** Scripted, the measured turn's shape: an answer with six figures, no tool call this
+turn, and turn 2's result in the loop's history. Before the change, "6 of 6 figures" and the
+answer replaced. After it, the answer is kept. Without the history, it is still replaced. Live:
+the server's next designed-conversation pass.
+
+**Tests** (`test_follow_up_figures_from_the_loop_history.py`, new, 3; the first fails first):
+
+- figures the loop read two turns ago ground the follow-up;
+- without them the same answer is still cut;
+- only tool messages count, and no thread or no history is an empty list.
 
