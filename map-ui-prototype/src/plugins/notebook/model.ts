@@ -129,10 +129,12 @@ export function chipText(sel: Selection, cells: NbCell[] | undefined): string {
   return `${name} · ${cellsPhrase(sel.cells)}${failed ? ' · error' : ''}`;
 }
 
-/** The message box's placeholder while cells are selected. */
+/** The message box's placeholder while cells are selected. It does not name the cells: the chip
+ *  right above it does, and "Ask why cell 3 failed…" (158 px) wrapped in the 144 px the box has
+ *  beside the map, notebook, attach and send buttons (stage 210.5). */
 export function placeholderFor(sel: Selection, cells: NbCell[] | undefined): string {
-  const failed = sel.cells.length === 1 && hasError(cells?.[sel.cells[0]]);
-  return failed ? `Ask why ${cellsPhrase(sel.cells)} failed…` : `Ask about ${cellsPhrase(sel.cells)}…`;
+  if (sel.cells.length > 1) return 'Ask about them…';
+  return hasError(cells?.[sel.cells[0]]) ? 'Why did it fail?' : 'Ask about it…';
 }
 
 /** What goes with the message: the request field (where; the server reads the cells from the

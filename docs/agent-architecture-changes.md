@@ -222,6 +222,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 210.2 | [The live kernel and NB1's notebook panel, merged](#stage-210-2) | 2026-12-04 | "Merge them: live kernel plus the AI buttons". NB1's `controls` are the one panel mechanism; the controls drive the live kernel, with Explain/Fix/Extend per cell. Fixed while merging: Fix carries the error, the Docker kernel's figures (the image's Agg backend), a refusal names the matching button. On Docker in the browser: Fix turn 18-24 s, screen = file on 4/4 checks |
 | 210.3 | [The prototype's findings on the notebook pane](#stage-210-3) | 2026-12-04 | The prototype's test of 30d0480. The page counts cells from 1, the tools from 0. Only Ctrl/Cmd+Enter saves an edit, and a failed save says so. A NameError names the code cells above it that have not run in this kernel. The Docker test skips when the daemon cannot see its temp directory |
 | 210.4 | [Select cells and ask the agent; icon buttons](#stage-210-4) | 2026-12-04 | Asked through the prototype session: "select a cell and then ask the agent … instead of showing the buttons", and "replacing them with svg icons". The request names the notebook and the cells; the server reads them from the saved file. Explain, Fix and Extend are gone |
+| 210.5 | [A placeholder that fits](#stage-210-5) | 2026-12-04 | Asked: "shorten the placeholder so it doesn't wrap". The chip names the cells, so the placeholder no longer does: "Why did it fail?", "Ask about it…", "Ask about them…", each within the 144 px the box has |
 | 211 | [A single-loop turn's trace says what runs](#stage-211) | 2026-12-04 | Asked through the prototype session: "revise the SSE messages to make them more consistent with what the agent is actually doing." A single-loop turn showed "Supervisor started / Next: analyze / Running analysis workflow / … / Supervisor finished", which a user read as the multi-agent version. The text of those events now comes from a table in `single_loop.py` in a single-loop turn ("Agent started / The agent takes the request / Working with its tools / …"). Event names, stages, nodes and routes are unchanged, and the peers keep their labels. Five scripted turns show no peer wording |
 | 212 | [The agent brings what it made to the front](#stage-212) | 2026-12-04 | A notebook the agent edits or runs comes to the front once a turn, one tab per path (`entry#thing` keys); the map comes forward on its first layer. |
 | 209.1 | [A tab highlights as one shape](#stage-209-1) | 2026-12-04 | The prototype showed the tab's name and × highlighting as separate pills; the whole tab now hovers as one. |
@@ -21779,6 +21780,31 @@ carries. The chip uses the existing `composer.top` slot.
   - the message went with `{"path": "growth.ipynb", "cells": [2]}`, and the conversation log holds
     the notebook plugin's note on cell 3;
   - the agent fixed the cell, and its output read `110.00000000000001`.
+
+## Stage 210.5 — A placeholder that fits {#stage-210-5}
+
+**Why.** Asked: "shorten the placeholder so it doesn't wrap". The screenshot of stage 210.4 showed
+"Ask why cell 3 failed…" breaking onto a second line, cut off.
+
+**Measured** in Chromium, with the pane open:
+
+- The message box leaves 144 px for text once a notebook exists. It sits beside four 42 px round
+  buttons with 8 px gaps (map, notebook, create, attach) and send. It is the same at 1280, 1500
+  and 1920 px windows, because the chat column keeps its width.
+- "Ask why cell 3 failed…" is 158 px, and "Ask about cells 12–14…" 163 px.
+
+**What changed.** The chip right above the box already says the notebook, the cells and "error",
+so the placeholder no longer names them:
+
+| Selected | Placeholder | Width of 144 px |
+|---|---|---|
+| one cell with an error | Why did it fail? | 104 px |
+| one cell | Ask about it… | 97 px |
+| several cells | Ask about them… | 124 px |
+
+A long cell number can no longer push the text over. Checked on screen with a failed cell 3, a
+range of cells 2–3, and cell 2: each placeholder sits on one line. `notebook.check.ts` holds the
+three texts.
 
 ## Stage 212 — The agent brings what it made to the front {#stage-212}
 

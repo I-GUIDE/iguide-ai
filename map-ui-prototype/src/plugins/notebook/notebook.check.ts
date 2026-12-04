@@ -68,9 +68,10 @@ eq('cells are said from 1', [cellsPhrase([0]), cellsPhrase([1, 2, 3]), cellsPhra
    ['cell 1', 'cells 2–4', 'cells 2, 5']);
 eq('the chip names the file, the cells, and an error', chipText({ path: 'work/demo.ipynb', cells: [1] }, [code('x'), broken]),
    'demo.ipynb · cell 2 · error');
-eq('the placeholder asks why a failed cell failed',
-   [placeholderFor({ path: 'a.ipynb', cells: [1] }, [code('x'), broken]), placeholderFor({ path: 'a.ipynb', cells: [0] }, [code('x')])],
-   ['Ask why cell 2 failed…', 'Ask about cell 1…']);
+eq('the placeholder asks why a failed cell failed, and leaves naming the cells to the chip',
+   [placeholderFor({ path: 'a.ipynb', cells: [1] }, [code('x'), broken]), placeholderFor({ path: 'a.ipynb', cells: [0] }, [code('x')]),
+    placeholderFor({ path: 'a.ipynb', cells: [0, 1] }, [code('x'), broken])],
+   ['Why did it fail?', 'Ask about it…', 'Ask about them…']);
 eq('the request names where, not what', selectionRequest({ path: 'a.ipynb', cells: [1, 2] }),
    { field: { path: 'a.ipynb', cells: [1, 2] }, hint: 'About cells 2–3 of the notebook a.ipynb, selected in the notebook pane.' });
 eq('cells the notebook no longer has leave the selection',
