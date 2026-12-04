@@ -572,6 +572,12 @@ class OwnPeerSession:
         # Which checks failed in the loop and were answered there, this turn. The supervisor's
         # outside checks read it so the same failure is not challenged twice.
         self.checks_handled: set = set()
+        # Checks the session's owner adds, ``(name, check)``: ``check(answer)`` returns an
+        # observation, or None when the ending reply passes. Run first, before the supervisor's,
+        # and whatever the turn's validation setting, because the owner asked for them; each
+        # once a run, like the others. Admin mode's engine uses one for the gate's rules that
+        # need no test run (stage 188). A check that raises is skipped.
+        self.own_checks: List[tuple] = []
 
     # -- the public face ------------------------------------------------------------------
     def run(self, query: str, *, chat_history: Optional[List[Any]] = None) -> Any:
@@ -835,6 +841,26 @@ class OwnPeerSession:
         (it is stopping legitimately), and the map check for a chat-only client (no map) and for
         a peer that cannot deliver a layer (nothing to tell it to call).
         """
+        if self.own_checks:
+            answer_now = ""
+            try:
+                from agent_runtime.runtime_utils import extract_final_answer
+
+                answer_now = extract_final_answer({"messages": history[start:]}) or ""
+            except Exception:  # noqa: BLE001
+                pass
+            for name, check in self.own_checks:
+                if name in fired:
+                    continue
+                try:
+                    observation = check(answer_now)
+                except Exception:  # noqa: BLE001 - a check must never cost the answer
+                    logger.warning("code loop: own check %s skipped", name, exc_info=True)
+                    continue
+                if observation:
+                    logger.info("code loop run %s: %s check failed; continuing the run",
+                                turn_log.active_run(), name)
+                    return name, str(observation)
         if not checks_enabled():
             return None
         from agent_runtime.client_profile import has_map

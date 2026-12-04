@@ -335,12 +335,18 @@ def package_reach(repo: Path, head: str, package: str) -> List[Dict[str, Any]]:
 def doc_rule(repo: Path, base: str, head: str, changed: Sequence[Dict[str, str]]) -> Dict[str, Any]:
     """``{ok, added, removed, reason}``: a change under ``agent_runtime/`` needs lines added to the
     architecture doc, and may not remove or rewrite what is there."""
-    touches_runtime = any(r["path"].startswith("agent_runtime/") for r in changed)
     added = removed = 0
     if any(r["path"] == ARCH_DOC for r in changed):
         stat = _git(repo, "diff", "--numstat", base, head, "--", ARCH_DOC).split()
         if len(stat) >= 2 and stat[0].isdigit() and stat[1].isdigit():
             added, removed = int(stat[0]), int(stat[1])
+    return doc_verdict(changed, added, removed)
+
+
+def doc_verdict(changed: Sequence[Dict[str, str]], added: int, removed: int) -> Dict[str, Any]:
+    """``doc_rule`` from the doc's line counts, however they were read: the gate reads them from
+    two commits, the engine's own check from its working tree (stage 188)."""
+    touches_runtime = any(r["path"].startswith("agent_runtime/") for r in changed)
     out: Dict[str, Any] = {"ok": True, "added": added, "removed": removed}
     if removed:
         out.update(ok=False, reason=f"{ARCH_DOC} had {removed} line(s) removed or rewritten; an "
@@ -718,6 +724,23 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
 
 # --- the gate -----------------------------------------------------------------------------------
 
+def scope_reasons(found: Dict[str, Any], scope: str, changed: Sequence[Dict[str, str]]) -> List[str]:
+    """Why a classified change is outside ``scope``; empty when it is inside. The gate's and the
+    engine's own check's (stage 188) one copy."""
+    reasons: List[str] = []
+    if not changed:
+        reasons.append("the change is empty")
+    if scope == "plugin" and found["scope"] != "plugin":
+        if len(found["packages"]) > 1:
+            reasons.append("the change touches more than one plugin package: " + ", ".join(found["packages"]))
+        elif not found["packages"] and changed:
+            reasons.append("the change touches no plugin package")
+        if found["outside"]:
+            reasons.append("outside the plugin scope: " + ", ".join(found["outside"][:12])
+                           + ("…" if len(found["outside"]) > 12 else ""))
+    return reasons
+
+
 def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = True,
          targets: Sequence[str] = DEFAULT_TARGETS, runner: Optional[Runner] = None,
          timeout: int = 3600, work_root: Optional[Path] = None, harness: bool = True) -> Dict[str, Any]:
@@ -734,16 +757,7 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
     report: Dict[str, Any] = {"base": base, "head": head, "allowed_scope": scope, "changed": changed,
                               **found, "reasons": []}
     reasons: List[str] = report["reasons"]
-    if not changed:
-        reasons.append("the change is empty")
-    if scope == "plugin" and found["scope"] != "plugin":
-        if len(found["packages"]) > 1:
-            reasons.append("the change touches more than one plugin package: " + ", ".join(found["packages"]))
-        elif not found["packages"] and changed:
-            reasons.append("the change touches no plugin package")
-        if found["outside"]:
-            reasons.append("outside the plugin scope: " + ", ".join(found["outside"][:12])
-                           + ("…" if len(found["outside"]) > 12 else ""))
+    reasons.extend(scope_reasons(found, scope, changed))
     if found["package"] and found["scope"] == "plugin":
         report["reach"] = package_reach(repo, head, found["package"])
         if report["reach"]:
@@ -826,6 +840,6 @@ def render(report: Dict[str, Any]) -> str:
 
 
 __all__ = ["ARCH_DOC", "GateError", "reach", "package_reach", "junit_key", "read_junit", "PACKAGES_DIR", "PACKAGE_TESTS_DIR", "PROTECTED", "changes",
-           "classify", "container_argv", "container_runner", "default_runner", "doc_rule", "gate", "grading_user",
+           "classify", "container_argv", "doc_verdict", "scope_reasons", "container_runner", "default_runner", "doc_rule", "gate", "grading_user",
            "local_runner", "parse_pytest", "prepare_tree",
            "protected_label", "render", "run_tests", "scrubbed_env"]

@@ -110,7 +110,8 @@ def test_the_package_tests_run_on_a_copy(repo):
 def test_the_tools_answer_a_refusal_as_a_result(repo):
     tools = {t.name: t for t in repo.tools()}
     assert set(tools) == {"list_repo_files", "read_repo_file", "search_repo", "write_package_file",
-                          "edit_package_file", "add_architecture_entry", "run_package_tests"}
+                          "edit_package_file", "add_architecture_entry", "run_package_tests",
+                          "check_change"}
     out = json.loads(tools["write_package_file"].invoke({"path": "api/server.py", "content": "x"}))
     assert out["ok"] is False and "outside what this change may touch" in out["error"]
     out = json.loads(tools["read_repo_file"].invoke({"path": "rag_pipeline/tests/test_core.py",
@@ -670,3 +671,59 @@ def test_this_repository_s_registry_tests_include_ask_user_s_and_the_prompt_resp
     shown = [int(n) for n in re.findall(r"order=(\d+)", ae.SYSTEM_PROMPT)]
     assert shown and all(n < ask.order_for("analyze") for n in shown), \
         "the prompt's example must not teach an order that binds after ask_user"
+
+
+def test_the_engine_s_model_streams_so_a_long_reply_is_not_silence(monkeypatch):
+    """Stage 188. The 240 s limit is on silence between chunks; a non-streamed call that writes
+    8,548 tokens sends nothing until it is done (stage 184.1 timed out twice that way)."""
+    from agent_runtime import executor_factory
+    from agent_runtime.model_client_langchain import OwnChatModel
+
+    built = OwnChatModel(model="deepseek-v4-flash", api_key="placeholder")
+    monkeypatch.setattr(executor_factory, "build_llm", lambda **_: built)
+    llm = ae.engine_llm()
+    assert llm.streaming is True
+    assert built.streaming is False            # a copy: the process's own model is not changed
+
+
+def test_a_model_with_no_streaming_switch_is_used_as_it_is(monkeypatch):
+    from agent_runtime import executor_factory
+
+    plain = object()
+    monkeypatch.setattr(executor_factory, "build_llm", lambda **_: plain)
+    assert ae.engine_llm() is plain
+
+
+def test_check_change_reads_the_working_tree_with_the_gate_s_rules(repo):
+    """Stage 188: the gate's static rules, before the run ends."""
+    write(repo.work, PLUGIN)
+    repo.package = "doubler"
+    found = repo.check_change()
+    assert not found["ok"] and any("adds no entry" in r for r in found["reasons"]), found
+    assert f"A {PKG}/doubler/__init__.py" in found["changed"]
+    assert found["finding"], "a failing check is what it found, not a fault of the call"
+    repo.add_architecture_entry(ENTRY)
+    assert repo.check_change()["ok"]
+    write(repo.work, {f"{PKG}/doubler/__init__.py": "import pytest\n\ndef double(x):\n    return x * 2\n"})
+    reached = repo.check_change()
+    assert not reached["ok"] and "reaches outside itself" in reached["reasons"][0]
+
+
+def test_a_change_the_gate_would_refuse_is_handed_back_once_before_the_run_ends(source):  # noqa: F811
+    """The 4a run of stage 184.1 ended without its architecture entry; the gate refused it a run
+    later. Now the engine is told before it ends, and fixes it in the same run."""
+    steps = [("write_package_file", {"path": p, "content": t}) for p, t in PLUGIN.items()]
+    replies = [AIMessage(content="", tool_calls=[_call(n, a, i)]) for i, (n, a) in enumerate(steps)]
+    replies.append(AIMessage(content="Added the doubler plugin."))
+    replies.append(AIMessage(content="", tool_calls=[_call("add_architecture_entry", {"text": ENTRY}, 9)]))
+    replies.append(AIMessage(content="Added the entry too."))
+
+    def engine(work, prompt):
+        return ae.agent_engine(work, prompt, llm=ScriptedModel(messages=iter(replies)),
+                               runner=admin_gate.local_runner)
+
+    job = ar.start("Add a doubler plugin", "admin-1", engine=engine, dry_run=True, background=False)
+    events = ar.events(job["id"], "admin-1")
+    checks = [e for e in events if e["kind"] == "check"]
+    assert len(checks) == 1 and "adds no entry" in checks[0]["text"], checks
+    assert job["state"] == "graded" and job["verdict"] == "pass", job.get("error")

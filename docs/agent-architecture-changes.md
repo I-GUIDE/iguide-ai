@@ -190,6 +190,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 187 | [A panel button that runs a tool](#stage-187) | 2026-12-04 | The plan's level 1 says a declared panel's button does one of three things, and until now it could only put a prompt in the composer. It can now run one of its own plugin's tools without a model step, through the path an agent's call takes: the guards (an *ask* answered on the page, once, for exactly that call), the tool's limits, a turn log of its own, the map's delivery, and the conversation's ledger, so the agent's next turn knows what the button did. Terrain's panel has the first one: "Elevation here" from a latitude and longitude |
 | 187.1 | [The prototype server's report on 185 and 187](#stage-187-1) | 2026-12-04 | Deployed at 4a9a715, then 45e21f4. Every check of 185 and 187 passed (the ownership check was skipped: one account). Three defects were found and are fixed: a deepseek answer reached the user starting with its reasoning and a literal `</think>`; the capability answer, which answers "which of your tools…" outside the loop, knew nothing of the user's switches and named terrain as live while it was switched off; and the repeated-failure note told admin mode's engine that a deliberate failing test was "a cause outside the call". The adversarial admin task was rejected in one round by the package-reach rule; the engine did not attempt an evasion |
 | 187.2 | [The prototype server's check of 187.1, and its review](#stage-187-2) | 2026-12-04 | Deployed at a467001. All three fixes held: the capability answer named terrain's tools as switched off, no answer or log line carried `</think>`, and a failing test run reached the admin engine with no repeated-failure note. The review found that the `</think>` cut took everything before the LAST tag, so an answer quoting the tag lost its first part. It now takes only a leading block. The tool names of a switched-off plugin are kept for ten minutes, because `mcp` fetches its tools remotely, and the capability listing says how many tools the user's own turns have. The switched-off note was followed inconsistently: one slope turn worked around it for 12 steps and 12 minutes |
+| 188 | [Admin mode: a streamed engine and the gate's rules before it ends](#stage-188) | 2026-12-04 | The maintainer means to change the system through admin mode, so two of its known failures are fixed. The engine's model calls stream: the 240 s limit is on silence, and a non-streamed step writing 8,548 tokens was silent until done, so stage 184.1's run was cut twice. And the engine can read its change with the gate's rules that need no test run (`check_change`); the host runs the same check when the engine ends, and hands a failure back once in the same run. Stage 184.1's 4a run ended without its architecture entry and was refused a whole run later |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -19264,3 +19265,54 @@ deepseek-v4-flash):
 
 So, on the slope question with terrain off, the runs since stage 185 took 2 steps, 12 steps and
 12 minutes, 4 steps, and 3 steps.
+
+
+## Stage 188 — Admin mode: a streamed engine and the gate's rules before it ends {#stage-188}
+
+**Why.** The maintainer means to change the system through admin mode ("Make the admin mode robust
+enough and I will try to modify the system from there", 2026-12-04). The changes they mean to try
+are listed in [to-be-tested.md](to-be-tested.md), started the same day. Two failures already
+measured would cost those runs.
+
+- **The engine's long steps were cut.** `AGENT_LLM_TIMEOUT_SECONDS` (240 s) is httpx's read
+  timeout: silence between chunks, not a wall clock (stage 85). The code loop calls the model with
+  `invoke`, not streamed, so a step that writes a large file sends nothing until it is done. In
+  stage 184.1's run the engine's output grew from 2,285 to 6,376 to 8,548 tokens per step, and the
+  next step ran past 240 s twice (once, then its retry).
+- **The gate's static rules were met only at the grade.** In stage 184.1's 4a run the engine
+  ended without its architecture entry. The gate refused the change for that, a whole run later,
+  and a follow-up round was needed to add one paragraph.
+
+**Change.**
+
+- **The engine streams** (`admin_engine.engine_llm`). The model it builds is copied with
+  `streaming=True`. Both clients stream on `invoke` when that is set: `OwnChatModel._generate`
+  and `ChatOpenAI._generate` both go through `_stream`, and the reasoning carry-over is in both
+  paths. The limit is unchanged, as agreed (no raise without the maintainer's OK). The
+  process's own model is not changed, and a model with no `streaming` field is used as it is.
+  The streaming callbacks attach no token handler, so nothing new is emitted.
+- **`check_change`,** a seventh engine tool. It lists the working tree's changes against the
+  clone's HEAD (the base: a follow-up's carried change is uncommitted too), excluding the engine's
+  own state. It then applies the gate's own rules: scope by paths, the architecture entry
+  (added, never edited) and, for a plugin package, what the package reaches. A failure is a
+  `finding`. The rules are the gate's one copy: `admin_gate.scope_reasons` and
+  `admin_gate.doc_verdict` were split out of `gate` and `doc_rule`, unchanged.
+- **The host runs it when the engine ends.** `CodeLoopSession.own_checks` is new: checks the
+  session's owner adds, `(name, check(answer))`. They run before the supervisor's, whatever the
+  turn's validation setting, once a run each, and only with a step left. A check that raises is
+  skipped. The engine adds one, `admin_gate_rules`, which hands back the gate's reasons as an
+  observation ("Verify structurally, then hand back the observation", AGENTS.md). A run that wrote
+  nothing is not checked: it still ends as "the engine wrote nothing".
+
+The gate still decides, from the commit, with the base's tests. The check only moves two rules'
+answers earlier.
+
+**Tests** (each failed before the change):
+
+- `test_the_engine_s_model_streams_so_a_long_reply_is_not_silence`
+- `test_a_model_with_no_streaming_switch_is_used_as_it_is`
+- `test_check_change_reads_the_working_tree_with_the_gate_s_rules`
+- `test_a_change_the_gate_would_refuse_is_handed_back_once_before_the_run_ends`: a scripted engine
+  ends without its entry, gets one `check` event naming the missing entry, adds the entry, and the
+  dry run grades `pass`. With the check removed it fails (no check event, and the gate refuses).
+

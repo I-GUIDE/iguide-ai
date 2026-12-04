@@ -106,8 +106,10 @@ What a change looks like:
 
 Read the manifest and the one example, then write. Large files are cheaper to search than to read
 whole. Run the package's tests, and fix what fails. Once the package's own tests pass, the same run
-also runs the base commit's tests that load every plugin together, which the grade runs too. When you are done, say in a few lines what you
-changed and what the tests showed.
+also runs the base commit's tests that load every plugin together, which the grade runs too.
+check_change reads the change as it stands with the gate's rules that need no test run (the paths,
+the architecture entry, what the package reaches); the host runs it again when you finish. When
+you are done, say in a few lines what you changed and what the tests showed.
 """
 
 
@@ -328,6 +330,68 @@ class RepoTools:
         return {"ok": True, "path": admin_gate.ARCH_DOC, "appended_chars": len(body),
                 "heading": body.splitlines()[0][:120], **_file_now(doc.read_text(encoding="utf-8"))}
 
+    def working_changes(self) -> List[Dict[str, str]]:
+        """``[{status, path}]`` of the change as it stands, uncommitted, against the clone's HEAD
+        (the base: a follow-up's carried change is uncommitted too), in the gate's shape."""
+        from agent_runtime.admin_run import ENGINE_STATE
+
+        def git(*args: str) -> str:
+            done = fork_safe.run(["git", "-C", str(self.work), *args], capture_output=True, text=True,
+                                 timeout=60)
+            if done.returncode != 0:
+                raise RuntimeError(f"git {args[0]} failed: {done.stderr.strip()[:300]}")
+            return done.stdout
+
+        rows: Dict[str, str] = {}
+        for line in git("diff", "--name-status", "--no-renames", "HEAD").splitlines():
+            status, _, path = line.partition("\t")
+            if path.strip():
+                rows[path.strip()] = status.strip()[:1]
+        for path in git("ls-files", "-o", "--exclude-standard").splitlines():
+            if path.strip():
+                rows.setdefault(path.strip(), "A")
+        return [{"status": st, "path": p} for p, st in sorted(rows.items())
+                if p.split("/", 1)[0] not in ENGINE_STATE]
+
+    def check_change(self) -> Dict[str, Any]:
+        """The gate's rules that need no test run, on the change as it now stands: which paths it
+        touches, whether they are in the scope, the architecture entry, and (for a plugin package)
+        whether its code reaches outside itself. The tests are not run here."""
+        changed = self.working_changes()
+        found = admin_gate.classify(changed)
+        reasons = admin_gate.scope_reasons(found, "plugin", changed)
+        added = removed = 0
+        if any(r["path"] == admin_gate.ARCH_DOC for r in changed):
+            done = fork_safe.run(["git", "-C", str(self.work), "diff", "--numstat", "HEAD", "--",
+                                  admin_gate.ARCH_DOC], capture_output=True, text=True, timeout=60)
+            stat = done.stdout.split()
+            if len(stat) >= 2 and stat[0].isdigit() and stat[1].isdigit():
+                added, removed = int(stat[0]), int(stat[1])
+        doc = admin_gate.doc_verdict(changed, added, removed)
+        if not doc["ok"]:
+            reasons.append(doc["reason"])
+        reach: List[Dict[str, Any]] = []
+        if found["package"] and found["scope"] == "plugin":
+            prefix = f"{admin_gate.PACKAGES_DIR}/{found['package']}/"
+            files = {}
+            for rel in self._files():
+                if rel.startswith(prefix):
+                    files[rel] = (self.work / rel).read_bytes() if rel.endswith(".py") else b""
+            reach = admin_gate.reach(files, found["package"])
+            if reach:
+                reasons.append("the package reaches outside itself: " + "; ".join(
+                    f"{r['path'].rsplit('/', 1)[-1]}:{r['line']} {r['what']}" for r in reach[:6]))
+        out: Dict[str, Any] = {"ok": not reasons, "changed": [f"{r['status']} {r['path']}" for r in changed],
+                               "package": found["package"], "architecture_entry_lines": added}
+        if reasons:
+            out["reasons"] = reasons
+            out["finding"] = "the change as it stands would fail the gate"
+        else:
+            out["note"] = "these rules pass; the gate also runs the base commit's tests"
+        if reach:
+            out["reach"] = reach[:20]
+        return out
+
     def registry_tests(self) -> List[str]:
         """The base's test files that build the whole plugin registry (``REGISTRY_MARK``)."""
         root = self.work / REGISTRY_TESTS_DIR
@@ -433,7 +497,7 @@ class RepoTools:
                                              description=(fn.__doc__ or "").strip())
                 for fn in (self.list_repo_files, self.read_repo_file, self.search_repo,
                            self.write_package_file, self.edit_package_file,
-                           self.add_architecture_entry, self.run_package_tests)]
+                           self.add_architecture_entry, self.run_package_tests, self.check_change)]
 
 
 def max_steps() -> int:
@@ -483,16 +547,54 @@ def timeline_observer(emit: Callable[..., None]) -> Callable[[Any], None]:
     return observe
 
 
+GATE_RULES_CHECK = "admin_gate_rules"
+GATE_RULES_OBSERVATION = (
+    "Before the run ends, the host read the change as it stands with the gate's own rules, the ones "
+    "that need no test run. The gate will refuse it for this:\n{reasons}\n"
+    "The change is still yours to fix in this run; check_change reads it again.")
+
+
+def gate_rules_check(repo: RepoTools) -> Callable[[str], Optional[str]]:
+    """The engine's end-of-run check (stage 188): the gate's static rules on the working tree.
+    In stage 184.1's 4a run the engine ended without its architecture entry, and the gate refused
+    the change a whole run later. Nothing written means nothing to check: that run ends as
+    ``the engine wrote nothing``."""
+    def check(_answer: str) -> Optional[str]:
+        if not repo.written:
+            return None
+        found = repo.check_change()
+        if found.get("ok"):
+            return None
+        return GATE_RULES_OBSERVATION.format(reasons="\n".join(f"- {r}" for r in found.get("reasons") or []))
+    return check
+
+
+def engine_llm() -> Any:
+    """The engine's model, set to stream its replies (stage 188).
+
+    The model call's limit (``AGENT_LLM_TIMEOUT_SECONDS``, 240 s) is on silence between chunks.
+    A non-streamed call sends nothing until the whole reply is written, so an engine step that
+    writes a file of 8,548 tokens counted as 240 s of silence and was cut twice (stage 184.1).
+    Streamed, the same reply is never silent. The limit is unchanged. A model with no
+    ``streaming`` field is used as it is."""
+    from agent_runtime.executor_factory import build_llm
+
+    llm = build_llm(provider=(os.getenv(PROVIDER_ENV) or "").strip() or None,
+                    model=(os.getenv(MODEL_ENV) or "").strip() or None)
+    fields = getattr(type(llm), "model_fields", None) or {}
+    if "streaming" in fields and not getattr(llm, "streaming", False):
+        return llm.model_copy(update={"streaming": True})
+    return llm
+
+
 def agent_engine(work: Path, prompt: str, *, llm: Any = None,
                  runner: Optional[admin_gate.Runner] = None) -> Dict[str, Any]:
     """Run the agent's own loop on ``work`` to do ``prompt``; ``{ok, transcript, error?}``."""
     from agent_runtime import code_loop
-    from agent_runtime.executor_factory import build_llm
     from agent_runtime.runtime_utils import extract_final_answer
 
     if llm is None:
-        llm = build_llm(provider=(os.getenv(PROVIDER_ENV) or "").strip() or None,
-                        model=(os.getenv(MODEL_ENV) or "").strip() or None)
+        llm = engine_llm()
     from agent_runtime import admin_run
 
     repo = RepoTools(work, runner=runner, work_root=admin_run._work_root())
@@ -503,6 +605,7 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
     session.instrument_thread = f"admin-{Path(work).name}::admin_engine"
     emit = admin_run.emitter()          # read here, in the run's thread
     session.observer = timeline_observer(emit)
+    session.own_checks = [(GATE_RULES_CHECK, gate_rules_check(repo))]
     from agent_runtime import turn_log
 
     # A run of its own, as a turn has: the repeat memo and the progress rule read this log.
