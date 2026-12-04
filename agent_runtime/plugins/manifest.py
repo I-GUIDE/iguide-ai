@@ -73,6 +73,12 @@ class ToolFlags:
     #: that knows the service's health may leave the tool out of a turn while it is down (stage
     #: 143, ``unreachable_services``).
     service: str = ""
+    #: The tool runs code in the sandbox, or on another kernel, and its JSON result says whether
+    #: the run succeeded as ``ok`` (stage 197). Such a call is an execution record for the checks
+    #: that ask whether code shown in an answer was run: ``notebook_run`` runs ``execute_code``
+    #: itself, and the code-not-run check, which looked for the name ``execute_code``, fired on a
+    #: turn whose notebook had just run.
+    executes_code: bool = False
 
 
 def _always(ctx: Any) -> bool:

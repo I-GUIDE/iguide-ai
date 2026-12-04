@@ -4931,14 +4931,22 @@ _CODE_LANG_FENCE_RE = re.compile(
     re.M | re.I)
 
 
+def _executing_tools() -> frozenset:
+    """``execute_code`` and every loaded tool that declares ``ToolFlags.executes_code`` (stage
+    197): a call of one of them is a record that code ran."""
+    from agent_runtime import plugins
+
+    return frozenset({"execute_code"}) | plugins.tools_flagged("executes_code")
+
+
 def _has_execution_record(artifacts: Dict[str, Any]) -> bool:
-    """Whether this peer run CALLED ``execute_code`` at all.
+    """Whether this peer run CALLED ``execute_code``, or a tool that runs code, at all.
 
     Gates the did-you-actually-run-it retry, which is about a peer that handed back a code
     block without trying it. A call that ran and FAILED is not that case — telling such a peer
     "you did not run it" would be false.
     """
-    return _called_tool(artifacts, "execute_code")
+    return _called_tool(artifacts, _executing_tools())
 
 
 def _execution_outcome(artifacts: Dict[str, Any]) -> Tuple[bool, str]:
@@ -4950,8 +4958,9 @@ def _execution_outcome(artifacts: Dict[str, Any]) -> Tuple[bool, str]:
     — so the outcome has to be read out of the payload, not inferred from the call.
     """
     ran, error = False, ""
+    executing = _executing_tools()
     for item in artifacts.get("tool_results") or []:
-        if not isinstance(item, dict) or str(item.get("name") or "") != "execute_code":
+        if not isinstance(item, dict) or str(item.get("name") or "") not in executing:
             continue
         try:
             parsed = json.loads(str(item.get("content") or ""))

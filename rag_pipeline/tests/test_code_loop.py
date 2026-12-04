@@ -919,3 +919,41 @@ def test_a_long_result_keeps_one_pointer_across_turns_of_a_thread(monkeypatch):
     first = OwnPeerSession(ToolAwareFake(messages=iter([])), TOOLS, "p", "thread-x")._inline(msg)
     second = OwnPeerSession(ToolAwareFake(messages=iter([])), TOOLS, "p", "thread-x")._inline(msg)
     assert first.content == second.content and n["saves"] == 1
+
+
+# --- stage 197: a tool that runs code is an execution record ------------------------------------
+
+def _notebook_run(path: str) -> str:
+    """Run a notebook's code cells in the sandbox."""
+    EXEC_RUNS["n"] += 1
+    return json.dumps({"ok": True, "path": path, "ran": [{"index": 0, "outputs": ["42"]}],
+                       "error": None})
+
+
+notebook_run = StructuredTool.from_function(func=_notebook_run, name="notebook_run",
+                                            description="Run a notebook.")
+
+
+def test_a_notebook_run_turn_that_shows_its_cells_is_not_told_it_ran_nothing(events):
+    # On the prototype server (63b2fdb, 2026-12-04) "run the whole notebook and report each
+    # cell's output" ran notebook_run, listed the cells' code, and was told the code was never
+    # run; it ran the code again through execute_code and said notebook_run had run "in the
+    # prior turn".
+    replies = [AIMessage(content="", tool_calls=[_call("notebook_run", {"path": "analysis.ipynb"}, 1)]),
+               AIMessage(content="Cell 0:\n```python\nprint(6 * 7)\n```\nOutput: 42"),
+               AIMessage(content="never")]
+    session = _session(replies, tools=[*CHECK_TOOLS, notebook_run])
+    run, _, _ = _in_turn(lambda: session.run("run the notebook and report each cell"))
+    assert run.answer.startswith("Cell 0:") and session.steps == 2
+    assert "code_not_executed" not in [n for n, _ in events]
+    assert EXEC_RUNS["n"] == 1, "nothing ran the code a second time"
+
+
+def test_the_tools_that_run_code_say_so_in_their_manifest():
+    from agent_runtime import plugins
+
+    flagged = plugins.tools_flagged("executes_code")
+    assert {"notebook_run", "notebook_test_on_platform"} <= flagged
+    assert sg._has_execution_record({"tool_calls": [{"name": "notebook_run"}]})
+    assert sg._execution_outcome({"tool_results": [
+        {"name": "notebook_run", "content": json.dumps({"ok": True})}]})[0] is True

@@ -370,7 +370,7 @@ def prompt_sections(ctx: Any) -> Optional[List[str]]:
 PLUGIN = Plugin(
     id="platform_jupyter", peers=ANALYZE, order=206, tools=_tools, when=_when,
     before_tool=_before_tool, prompt_sections=prompt_sections,
-    flags={TOOL: ToolFlags(idempotent=False)},
+    flags={TOOL: ToolFlags(idempotent=False, executes_code=True)},
     about="testing a notebook on the platform's JupyterHub as a dedicated test account; each run "
           "is approved by the user",
     summary="testing a notebook on the platform's JupyterHub, where it will be published",

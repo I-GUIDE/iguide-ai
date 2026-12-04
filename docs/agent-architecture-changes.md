@@ -202,6 +202,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
+| 197 | [A tool that runs code is an execution record](#stage-197) | 2026-12-04 | The prototype server measured `code_not_run` firing after `notebook_run`: the check counted only a model call named `execute_code`, so a turn that ran the notebook and listed its cells was told nothing ran, ran the code again, and said the notebook had run "in the prior turn". `ToolFlags.executes_code` now says a tool runs code; `notebook_run` and `notebook_test_on_platform` declare it, and the execution checks read `plugins.tools_flagged("executes_code")` beside `execute_code` |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -19972,3 +19973,40 @@ routing and `default_decide_fn`. It is a separate decision: 22 test files build 
   - `test_supervisor_graph.py`'s two orchestrate tests and `test_agent_runtime_contract.py`'s
     two stubs replace both entries;
   - `test_audit_sees.py` and `test_action_ledger.py` read the nodes' source from `make_nodes`.
+
+## Stage 197 — A tool that runs code is an execution record {#stage-197}
+
+**Why.** Measured on the prototype server at `63b2fdb` (turn `sess-935fd2b1`, deepseek-v4-flash,
+single loop), "Open analysis.ipynb, list its cells, then run the whole notebook and report each
+cell's output": `notebook_read`, then `notebook_run` returned `ok: true` after a 1.9 s sandbox run.
+The answer listed the cells' code in fences, and the loop's `code_not_run` check fired
+(`code_loop.py`, the check requires `g._has_execution_record`, which looked for a model call named
+`execute_code` only). `notebook_run` runs the sandbox itself, so the check could not see it. The
+model then wrote "You're right — … let me verify", ran the same code again through
+`execute_code`, and told the user `notebook_run` had run "in the prior turn", which was false.
+Cost: one extra sandbox run and one false statement on screen. The panel's planned "ask the AI to
+run it" path would have hit it on every use.
+
+**What changed.**
+
+- `ToolFlags.executes_code` (`agent_runtime/plugins/manifest.py`): the tool runs code in the
+  sandbox, or on a hub, as part of its call, so a successful call is an execution record.
+- `notebook_run` (the `notebook` package) and `notebook_test_on_platform` (`platform_jupyter`)
+  declare it. Neither is a name in the core.
+- `graph._executing_tools()` is `{"execute_code"} | plugins.tools_flagged("executes_code")`, and
+  `_has_execution_record` and `_execution_outcome` read it, so both the code loop's
+  `code_not_run` and dead-end checks and the peers' copies see the flagged tools. With the
+  plugins left out, the set is `execute_code` alone, as before.
+
+**Measured.** Not rerun live here; the prototype server's next pass on the same request is the
+check. The scripted reproduction of the turn (below) fired `code_not_executed` and ran a second
+step before the change, and answers in two steps with one run after it.
+
+**Tests** (`test_code_loop.py`, fail first with the core change stashed):
+
+- `test_a_notebook_run_turn_that_shows_its_cells_is_not_told_it_ran_nothing`: the measured
+  turn, scripted. `notebook_run`, then an answer with a `python` fence; no `code_not_executed`
+  event, two model steps, one run.
+- `test_the_tools_that_run_code_say_so_in_their_manifest`: both tools are flagged, and a
+  `notebook_run` call alone is an execution record with a successful outcome.
+

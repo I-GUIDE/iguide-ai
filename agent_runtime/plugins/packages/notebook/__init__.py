@@ -484,8 +484,10 @@ def _when(ctx: Any) -> bool:
 PLUGIN = Plugin(
     id="notebook", peers=ANALYZE, order=205, tools=_tools, when=_when,
     # None answered from the turn's log: a read must see the last edit, and a run has effects.
-    flags={name: ToolFlags(idempotent=False)
-           for name in ("notebook_read", "notebook_edit", "notebook_run")},
+    flags={"notebook_read": ToolFlags(idempotent=False),
+           "notebook_edit": ToolFlags(idempotent=False),
+           # A run is an execution record (stage 197): it runs execute_code itself.
+           "notebook_run": ToolFlags(idempotent=False, executes_code=True)},
     about="reading, editing and running Jupyter notebooks; cells run in the sandbox",
     summary="reading, editing cell by cell, and running Jupyter notebooks in the sandbox",
     summary_order=155,
