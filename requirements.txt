@@ -121,3 +121,8 @@ pydantic
 # Pinned explicitly although it already arrives transitively: identity must not stop
 # working because something else dropped its dependency on it.
 PyJWT>=2.8
+
+# A live notebook kernel on the LOCAL code backend (AGENT_CODE_EXEC_BACKEND=local, development
+# only), and the bridge's tests (agent_runtime/live_kernels.py, stage 194). The Docker sandbox
+# image installs its own copy (sandbox/Dockerfile); the agent never runs a cell in its process.
+ipykernel

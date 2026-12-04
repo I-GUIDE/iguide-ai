@@ -1,0 +1,89 @@
+"""The notebook as the user sees it, beside the chat (architecture stage 194).
+
+After each notebook tool call, the notebook it acted on is sent to the page as a ``notebook``
+stream event: its cells and outputs as they now stand on disk, and its kernel's state. The page's
+notebook pane (``map-ui-prototype/src/plugins/notebook/``) draws it, so the user watches the agent
+edit and run cells, and can run or edit one themselves (a declared panel action, through
+``panel_run``, the path every tool call takes).
+
+The event carries the notebook, not a diff: the pane may have missed earlier events (a reload, a
+second tab), and one notebook is small. Images past ``IMAGE_BUDGET`` in total are replaced by a
+line saying so, to keep one event bounded; the file on disk keeps them.
+"""
+from __future__ import annotations
+
+import copy
+import json
+from typing import Any, Dict, Mapping
+
+EVENT = "notebook"
+TOOLS = frozenset({"notebook_read", "notebook_edit", "notebook_run", "notebook_execute",
+                   "notebook_kernel"})
+IMAGE_BUDGET = 3 * 1024 * 1024       # characters of base64 image data in one event
+CELL_BUDGET = 200_000                # characters of one cell's non-image output text
+
+
+def _bounded(nb: Dict[str, Any]) -> Dict[str, Any]:
+    nb = copy.deepcopy(nb)
+    used = 0
+    for cell in nb.get("cells") or []:
+        for out in cell.get("outputs") or []:
+            data = out.get("data")
+            if isinstance(data, dict):
+                for mime in [m for m in data if m.startswith("image/")]:
+                    raw = data[mime]
+                    size = len(raw if isinstance(raw, str) else "".join(raw))
+                    if used + size > IMAGE_BUDGET:
+                        data.pop(mime)
+                        data.setdefault("text/plain", f"[an image of {size * 3 // 4 // 1024} KB is in "
+                                                      "the notebook file; it was left out of the live view]")
+                    else:
+                        used += size
+            text = out.get("text")
+            if isinstance(text, list):
+                text = "".join(text)
+            if isinstance(text, str) and len(text) > CELL_BUDGET:
+                out["text"] = text[:CELL_BUDGET] + f"\n[... {len(text) - CELL_BUDGET} more characters in the file]"
+    return nb
+
+
+def view(ws: Any, rel: str) -> Dict[str, Any]:
+    """The event's payload for the notebook at ``rel`` in the workspace ``ws``."""
+    from agent_runtime import live_kernels
+
+    from . import load
+
+    kernel = live_kernels.get(ws, rel)
+    return {"path": rel, "notebook": _bounded(load(ws / rel)),
+            "kernel": kernel.status() if kernel else {"state": "none"}}
+
+
+def after_tool(call: Mapping[str, Any], result: Mapping[str, Any], ctx: Any) -> None:
+    name = str(call.get("name") or "")
+    if name not in TOOLS or not getattr(ctx, "thread_id", None):
+        return
+    from agent_runtime.client_profile import chat_only
+
+    if chat_only():                       # a chat-only client has no pane to draw it in
+        return
+    try:
+        got = json.loads(str(result.get("content") or ""))
+    except ValueError:
+        return
+    rel = got.get("path") if isinstance(got, dict) else None
+    if not isinstance(rel, str) or not rel:
+        return
+    from agent_runtime.code_execution import session_workspace_dir
+    from agent_runtime.streaming_trace import emit_trace_event
+
+    from . import NotebookError
+
+    ws = session_workspace_dir(ctx.child_thread("codeexec"))
+    if ws is None or not (ws / rel).is_file():
+        return
+    try:
+        payload = view(ws, rel)
+    except NotebookError:
+        return
+    payload.update(tool=name, ok=bool(got.get("ok")))
+    emit_trace_event(EVENT, payload)

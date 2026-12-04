@@ -72,6 +72,13 @@ RUN pip install --no-cache-dir \
     spreg \
     pygeoda
 
+# A live Jupyter kernel for notebooks (architecture stage 194): ipykernel and jupyter_client.
+# agent_runtime/kernel_bridge.py starts the kernel inside the container and relays its protocol
+# over stdin/stdout, so the container keeps --network none. Without these, notebook_execute
+# reports that the sandbox has no kernel and notebook_run (no kernel needed) still works.
+RUN pip install --no-cache-dir ipykernel jupyter_client \
+ && python -c "import ipykernel, jupyter_client, IPython"
+
 # pykrige is the reference the invariant gate recomputes a hand-written ordinary kriging with
 # (agent_runtime/reference_sandbox.py). Without it the gate falls back to its own numpy
 # kriging and says so (`engine: numpy`).

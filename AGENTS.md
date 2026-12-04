@@ -944,6 +944,15 @@ suppress the reinstall for the life of the conversation. Both evictions rename t
 aside before deleting it, because another run of the same conversation may have it mounted into
 a live container — the analysis peer and the code peer share the `::codeexec` session.
 
+**A notebook can have a live kernel, and the kernel mounts the workspace itself** (stage 194,
+`agent_runtime/live_kernels.py`). `notebook_execute` runs cells in an IPython kernel kept alive in
+the sandbox, one per notebook, reaped when idle. The container keeps `--network none`:
+`kernel_bridge.py` runs inside it and relays the kernel protocol over its stdin and stdout. Unlike a
+run, it mounts the conversation's workspace read-write rather than a copy, because it outlives a
+call, so what a cell writes is there at once; the dependency cache is still read-only. Every
+notebook tool call sends the notebook to the page as a `notebook` event, and the pane runs cells
+only through the panel actions the plugin declares.
+
 **A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
 `skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at
 `/work/skills/<name>/` (`skills.stage_skill_files`, stage 114). It writes through

@@ -39,8 +39,9 @@ def _call(name="add_map_layer", result=RESULT, call_id="call_1"):
 def test_the_package_is_a_loaded_plugin_that_declares_its_two_events():
     reg = plugins.registry()
     assert reg.get("map") is map_plugin.PLUGIN
-    assert reg.event_owner == {"map_layer": "map", "map_action": "map"}
-    assert plugins.stream_events() == frozenset({"map_layer", "map_action"})
+    # The map's own events; another plugin may declare its own (the notebook's, stage 194).
+    assert {k: v for k, v in reg.event_owner.items() if v == "map"} == {"map_layer": "map", "map_action": "map"}
+    assert {"map_layer", "map_action"} <= plugins.stream_events()
     # It binds no tool, so there is nothing for a user to switch off.
     from agent_runtime import plugin_prefs
 
@@ -96,7 +97,7 @@ def test_with_the_plugin_left_out_no_layer_is_sent(monkeypatch):
 
     reg = PluginRegistry([*builtin_plugins(), *discover()], disabled=["map"])
     monkeypatch.setattr(plugins, "registry", lambda: reg)
-    assert plugins.stream_events() == frozenset() and not st.is_status_tier_event("map_layer")
+    assert not {"map_layer", "map_action"} & plugins.stream_events() and not st.is_status_tier_event("map_layer")
     assert _events(_call, agent_dev=True) == []
     # The map's tools are their own plugins and are still there.
     assert "map_delivery" in [p.id for p in reg.plugins()]

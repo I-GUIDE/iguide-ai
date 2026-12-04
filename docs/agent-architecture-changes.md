@@ -19977,3 +19977,123 @@ every gateway service.
 that a non-gateway deployment keeps the direct path (the default here)? (2) Is the 2-hour id
 lifetime right, given the 1,800 s run cap? (3) Should the record of runs feed a judge in the
 first slice, or later?
+
+## Stage 194 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-194}
+
+**Why.** The maintainer, 2026-12-04: "hold actual hub connection for later dev. Focus on making an
+actual agent native jupyter notebook env first", then, asked what that should mean, "live kernel +
+UI view", on all three code backends now. Stage 192's `notebook_run` is "Restart and run all" in a
+fresh container with a stdlib runner. It has no kernel, no state between calls, and no `%` or `!`
+lines. A person builds a notebook a cell at a time against a live kernel, and the user could not
+see the notebook at all.
+
+**Change, backend.**
+
+- `agent_runtime/kernel_bridge.py` runs **inside the sandbox**, as `python -c <its source> <cwd>`.
+  It starts an IPython kernel with `jupyter_client` and relays the kernel protocol (5.3) over the
+  container's stdin and stdout, one JSON object per line. The kernel's ZMQ ports are unreachable
+  from outside a `--network none` container, and this way they never need to be reached: the
+  container keeps no network. The bridge ends when its stdin closes, so a dead agent process takes
+  its containers with it (`--rm`).
+- `agent_runtime/live_kernels.py` is the agent's end: one kernel per (conversation workspace,
+  notebook path). Kernels shut down after `AGENT_NOTEBOOK_KERNEL_IDLE_S` idle (default 1,800 s),
+  past `AGENT_NOTEBOOK_KERNELS_MAX` (default 6; the least recently used goes), or on request.
+  There are three transports, one per backend:
+  - Docker: `DockerCodeExecutor.build_kernel_argv`, the run posture held open with `docker run -i`;
+  - the code execution service (G2): new routes `/v1/kernels`, `/send`, `/recv` (long poll) and
+    `DELETE`, with the container built by the service from paths, as a run's is;
+  - local: a child of the agent's Python, which then needs `ipykernel` (added to
+    `requirements.txt`; the sandbox image installs its own copy).
+- **The kernel mounts the workspace itself, read-write**, not a per-run copy, so what a cell
+  writes is in the workspace at once. The dependency cache stays read-only, as in a run. A cell
+  has the same reach as `execute_code`, whose copy is carried back to the workspace anyway.
+- `notebook/protocol.py` is the kernel protocol client, moved out of `platform_jupyter/hub.py`
+  (stage 193.1), which now imports it. A live kernel and a hub's websocket share one
+  implementation.
+- Two tools in the `notebook` plugin (`kernel_tools.py`), single loop only:
+  - `notebook_execute(path, cells, timeout_seconds, dependencies, restart)` runs a cell or a range
+    in the notebook's kernel, starting it on first use. Packages the cells import, `!pip install`
+    lines and `dependencies` are installed first, through one entrypoint run of the conversation's
+    own executor (the install phase is exactly a run's). The pip line itself goes to the kernel as
+    a comment. A cell past the call's time is interrupted; a kernel that does not answer within
+    15 s is restarted, and the result says the state is gone. Outputs are written into the notebook
+    as it is on disk at the end (a cell the user edited meanwhile keeps its outputs off), and files
+    the cells changed are offered as downloads. A new kernel says which earlier cells have not run
+    in it.
+  - `notebook_kernel(path, action)`: status, interrupt, restart, shutdown.
+  - `notebook_run` is unchanged: the from-the-top check a reader's run gives.
+- **The notebook goes to the page** (`notebook/live.py`). After every notebook tool call,
+  `after_tool` sends a `notebook` stream event (declared in `Plugin.events`): the notebook as it
+  now stands, and its kernel's state. Images past 3 MB in total and stream text past 200,000
+  characters per output are replaced by a line saying so; the file keeps them. A chat-only client
+  gets nothing.
+- **A widget panel may declare actions** (`validate_panel`, `panel_run.declared_button`; a core
+  change of a few lines). `{"widget", "actions": [{"tool", "args"}]}` lets a frontend widget run
+  those tools with those argument names through `panel_run`. That is stage 187's path: the guards,
+  the turn log, the ledger, the agent's next turn told what ran. Nothing else can be run from the
+  page, and no second route exists. The notebook declares `notebook_execute`, `notebook_run`,
+  `notebook_edit`, `notebook_kernel` and `notebook_read`.
+
+**Change, frontend** (`map-ui-prototype/src/plugins/notebook/`, `backend: 'notebook'`, needs
+`tools`).
+
+- **The pane** beside the chat (`main`, key `notebook`, taking turns with the map) shows the
+  notebook: markdown cells drawn as text elements (nothing a cell holds is parsed as HTML), code
+  cells with their counts and outputs, and the kernel's state.
+- **Its controls:** Run (one cell), Run all (restart and run every cell), Interrupt, Restart,
+  edit a cell (double-click; Shift+Enter saves), and Download (the `.ipynb` with outputs, built in
+  the page).
+- **Output HTML** (a DataFrame) is drawn in a frame with `sandbox=""` and a policy that loads
+  nothing. Images are `<img>` elements from data URLs, SVG included, so an output's script cannot
+  run.
+- **Where else it appears:**
+  - the first notebook of a conversation opens the pane;
+  - a composer button toggles it once a notebook exists;
+  - a widget under Tools lists the conversation's notebooks;
+  - the latest view of each notebook is saved with the conversation, by augmenting
+    `StoredSession`, with no shell edit.
+- **Checks:** `npm run check:notebook` holds the pure helpers (`nb.ts`).
+
+**Measured** (local backend; the agent in local mode; model Lumen deepseek-v4-flash).
+
+- The kernel starts in 1.0 s. Five cells (`x = 21`, `x * 2`, `%time`, `!echo`, a file write) run
+  in 4.2 s in the first call, kernel start included.
+- A live turn ("create cities.ipynb ... build it a cell at a time and run each cell in the live
+  kernel") took 44, 35, 38 and 41 s over four trials. Each time the model alternated
+  `notebook_edit` and `notebook_execute`, then checked with `notebook_run`. The pane opened on its
+  own with 4 cells, the DataFrame as a table and the chart.
+- In the browser: an edit saved from the pane cleared that cell's outputs. Running it alone gave
+  count `[4]`, from the variables the agent's run had left. Run all restarted and numbered the
+  cells `[1]` to `[3]`. Interrupt stopped a 120 s sleep after 4 s. After a page reload and reopening
+  the conversation, the notebook came back, and a cell ran in the same kernel (`[4]`).
+- The transcript gained one line per pane action, and the agent sees each in its ledger.
+- **A restart lost iopub at first.** `restart_kernel` returns before the new kernel's iopub socket
+  is joined (ZMQ's slow joiner), so the first request after it lost its `idle`, and the call waited
+  90 s and reported the kernel dead. That happened in 4 of 8 runs of the restart test. The bridge
+  now sends `kernel_info` until iopub answers before it reports "restarted", as JupyterLab's
+  server nudges. After that, 0 of 6 runs failed.
+
+**Not measured.** The Docker and service backends were not run: there is no Docker here. Their
+argv and the service's path checks are tested; the sandbox image needs a rebuild for `ipykernel`.
+Interactive widgets (ipywidgets) do not work: the pane draws outputs, and there is no comm channel
+back to the kernel.
+
+**Tests** (`rag_pipeline/tests/plugin_packages/notebook/test_live_kernel.py`, 12, all new; the
+kernel tests run a real ipykernel and skip without it):
+
+- state kept across calls, a magic and a shell line run, a written file offered;
+- a new kernel names the cells that have not run in it;
+- a cell past its time is interrupted and the kernel keeps its state;
+- restart and shutdown;
+- a sandbox that cannot hold a kernel names `notebook_run`;
+- the pip line goes to the kernel as a comment;
+- idle kernels are reaped;
+- the Docker argv keeps the run posture and mounts the workspace;
+- the service starts a kernel only in an `agentws_*` workspace under its root;
+- the page gets the notebook after a notebook call, and nothing after other tools or on a
+  chat-only turn;
+- images past the budget stay in the file;
+- the pane may run only the declared calls.
+
+`test_map_plugin.py`: two assertions that the map's events were the only stream events now say
+the map owns its two, since the notebook declares one.

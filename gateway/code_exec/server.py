@@ -23,6 +23,11 @@ Routes::
     GET  /v1/runs/<id>/egress  the run's network record (gateway/egress/log.py), once it ended
     DELETE /v1/runs/<id>
     POST /v1/probe             what the image ships, {name: version} or null
+    POST /v1/kernels           {workspace, cwd?, deps_cache?, turn?} -> {id}   a live notebook
+                               kernel (stage 194), its protocol relayed over the container's stdio
+    POST /v1/kernels/<id>/send {lines: [...]}   kernel messages, one JSON object per line
+    GET  /v1/kernels/<id>/recv?wait=   lines since the last recv, waiting up to 25 s for one
+    DELETE /v1/kernels/<id>
     GET  /health
 
 ``AGENT_CODE_EXEC_SERVICE_TOKEN``, when set, is required on every route but ``/health``.
@@ -295,6 +300,105 @@ def probe(request: Request, spec: Dict[str, Any]) -> JSONResponse:
     return JSONResponse({"versions": executor()._probe_versions()})
 
 
+# --- live notebook kernels (stage 194) ---------------------------------------------------------
+#
+# The service holds the container, as it holds a run's; the agent sends and receives the kernel's
+# lines over HTTP (agent_runtime/live_kernels.ServiceChannel). The container is built here from
+# paths, as a run's is: the conversation's workspace (``agentws_*``) and its dependency cache.
+
+_kernels: Dict[str, Dict[str, Any]] = {}
+_KERNEL_LINES = 100
+_KERNEL_LINE_BYTES = 8 * 1024 * 1024
+
+
+def _kernel_cwd(value: Any) -> str:
+    if value in (None, ""):
+        return ""
+    if not (isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_. /-]{0,200}", value)
+            and ".." not in value.split("/")):
+        raise Refused("cwd is a relative directory inside the workspace")
+    return value.strip("/")
+
+
+def _sweep_kernels() -> None:
+    """A kernel nobody has read from for the agent's idle limit and ten minutes more belongs to an
+    agent that is gone."""
+    from agent_runtime import live_kernels
+
+    limit = live_kernels.idle_seconds() + 600
+    now = time.monotonic()
+    with _lock:
+        stale = [k for k, v in _kernels.items() if now - v["last"] > limit or not v["proc"].alive()]
+    for key in stale:
+        with _lock:
+            kernel = _kernels.pop(key, None)
+        if kernel:
+            kernel["proc"].close()
+
+
+def _kernel(name: str) -> Dict[str, Any]:
+    with _lock:
+        kernel = _kernels.get(name)
+    if kernel is None:
+        raise Refused(f"no kernel {name}")
+    kernel["last"] = time.monotonic()
+    return kernel
+
+
+def start_kernel(request: Request, spec: Dict[str, Any]) -> JSONResponse:
+    from agent_runtime import live_kernels
+
+    workspace = _inside(spec.get("workspace"), "workspace", r"agentws_[A-Za-z0-9_.-]+")
+    cwd = _kernel_cwd(spec.get("cwd"))
+    if cwd and not (workspace / cwd).resolve().is_dir():
+        raise Refused("cwd does not exist in the workspace")
+    _sweep_kernels()
+    name = f"agentkernel_{uuid.uuid4().hex[:12]}"
+    argv = executor().build_kernel_argv(workspace, name, live_kernels.bridge_source(), cwd,
+                                        _deps_cache(spec), turn=_turn(spec),
+                                        egress_profile=_profile(spec))
+    from gateway.code_exec import records
+
+    records.note(_turn(spec), name)
+    proc = live_kernels.PipeProcess(argv)
+    with _lock:
+        _kernels[name] = {"proc": proc, "last": time.monotonic()}
+    return JSONResponse({"id": name})
+
+
+def send_kernel(request: Request, spec: Dict[str, Any]) -> JSONResponse:
+    kernel = _kernel(request.path_params["id"])
+    lines = spec.get("lines")
+    if not (isinstance(lines, list) and 0 < len(lines) <= _KERNEL_LINES
+            and all(isinstance(x, str) and len(x) <= _KERNEL_LINE_BYTES and "\n" not in x for x in lines)):
+        raise Refused(f"lines is a list of 1 to {_KERNEL_LINES} single-line strings")
+    try:
+        for line in lines:
+            kernel["proc"].send_line(line)
+    except ConnectionError as exc:
+        raise Refused(str(exc)) from None
+    return JSONResponse({"ok": True})
+
+
+def recv_kernel(request: Request, spec: Dict[str, Any]) -> JSONResponse:
+    kernel = _kernel(request.path_params["id"])
+    try:
+        wait = min(25.0, max(0.0, float(request.query_params.get("wait") or 0)))
+    except ValueError:
+        raise Refused("wait is a number of seconds")
+    lines, ended = kernel["proc"].read_lines(wait)
+    return JSONResponse({"lines": lines, "ended": ended,
+                         **({"stderr": kernel["proc"].stderr_tail()} if ended else {})})
+
+
+def delete_kernel(request: Request, spec: Dict[str, Any]) -> JSONResponse:
+    with _lock:
+        kernel = _kernels.pop(request.path_params["id"], None)
+    if kernel:
+        kernel["proc"].close()
+    return JSONResponse({"ok": True})
+
+
 async def health(request: Request) -> JSONResponse:
     return JSONResponse({"ok": True})
 
@@ -307,6 +411,10 @@ app = Starlette(routes=[
     Route("/v1/runs/{id}/signal", _guarded(signal_run), methods=["POST"]),
     Route("/v1/egress", _guarded(egress_of), methods=["GET"]),
     Route("/v1/probe", _guarded(probe), methods=["POST"]),
+    Route("/v1/kernels", _guarded(start_kernel), methods=["POST"]),
+    Route("/v1/kernels/{id}/send", _guarded(send_kernel), methods=["POST"]),
+    Route("/v1/kernels/{id}/recv", _guarded(recv_kernel), methods=["GET"]),
+    Route("/v1/kernels/{id}", _guarded(delete_kernel), methods=["DELETE"]),
     Route("/health", health, methods=["GET"]),
 ])
 

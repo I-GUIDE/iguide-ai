@@ -85,6 +85,11 @@ def _always(ctx: Any) -> bool:
 # Two forms:
 #   {"title", "slot", "widget": "<name>"}    a panel the frontend ships, named by the plugin. For
 #                                            a built-in whose controls are bespoke (rs-embed).
+#   {"title", "slot", "widget": "<name>", "actions": [{"tool", "args"}, ...]}
+#                                            a widget that may also run some of the plugin's own
+#                                            tools, each with only the arguments declared here,
+#                                            through ``panel_run`` (stage 194: the notebook pane
+#                                            runs and edits cells).
 #   {"title", "slot", "elements": [...]}     drawn from elements: text, an input, a choice, and a
 #                                            button that puts a prompt built from them in the
 #                                            composer, or (stage 187) runs one of the plugin's own
@@ -122,7 +127,27 @@ def validate_panel(plugin_id: str, panel: Any) -> None:
     if widget is not None:
         if not isinstance(widget, str) or not _WIDGET_RE.match(widget):
             raise bad("widget must be a lowercase name with hyphens")
+        actions = panel.get("actions")
+        if actions is None:
+            return
+        if not isinstance(actions, list) or not 0 < len(actions) <= 12:
+            raise bad("actions must be a list of 1 to 12 entries")
+        seen = set()
+        for i, act in enumerate(actions):
+            where = f"actions[{i}]"
+            if not isinstance(act, Mapping) or not isinstance(act.get("tool"), str) \
+                    or not _TOOL_RE.match(act["tool"]):
+                raise bad(f"{where}: tool must name one of the plugin's tools")
+            if act["tool"] in seen:
+                raise bad(f"{where}: {act['tool']} is declared twice")
+            seen.add(act["tool"])
+            args = act.get("args")
+            if not isinstance(args, Mapping) or not args or len(args) > 12 or not all(
+                    isinstance(k, str) and _FIELD_RE.match(k) for k in args):
+                raise bad(f"{where}: args must map 1 to 12 of the tool's parameter names to values")
         return
+    if panel.get("actions") is not None:
+        raise bad("actions go with a widget; elements declare their own tool buttons")
     if not isinstance(elements, list) or not 0 < len(elements) <= 30:
         raise bad("elements must be a list of 1 to 30 entries")
     fields: Dict[str, Any] = {}

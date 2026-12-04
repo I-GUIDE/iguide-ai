@@ -20,6 +20,17 @@ Why the whole notebook from the top on every run, and not one cell: each sandbox
 container, so there is no kernel whose state a single cell could build on. Running from the top is
 what "Restart and run all" does, and it is the result a reader of the notebook will get.
 
+Stage 194 adds the other way of working, a live kernel (``kernel_tools.py``):
+
+- ``notebook_execute`` runs one cell or a range in the notebook's own IPython kernel, kept alive
+  in the sandbox (``agent_runtime/live_kernels.py``), so a cell builds on the state the earlier
+  ones left, and ``%`` magics and ``!`` lines run;
+- ``notebook_kernel`` reports, interrupts, restarts or shuts down that kernel.
+
+After every notebook tool call the notebook is sent to the page (``live.py``, a ``notebook``
+stream event), where the notebook pane shows it and lets the user run or edit a cell through the
+panel actions this manifest declares.
+
 Only code that the sandbox runs ever executes a cell. This module reads and writes JSON in the
 workspace and starts the run; it never executes a cell itself.
 """
@@ -432,7 +443,53 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
                        "like 'Restart and run all'; the first error stops it.")
         return json.dumps(out, ensure_ascii=False, default=str)
 
+    def notebook_execute(path: str, cells: str = "", timeout_seconds: Optional[int] = None,
+                         dependencies: Optional[List[str]] = None, restart: bool = False) -> str:
+        from .kernel_tools import _json, execute_cells
+
+        try:
+            target = _find(path)
+            out = execute_cells(session=session_id, ws=_workspace(), target=target, rel=_rel(target),
+                                cells=cells, timeout_seconds=timeout_seconds,
+                                dependencies=dependencies, restart_first=bool(restart),
+                                executor=executor)
+        except (NotebookError, ValueError, OSError) as exc:
+            return _fail(exc)
+        return _json(out)
+
+    def notebook_kernel(path: str = "", action: str = "status") -> str:
+        from .kernel_tools import _json, kernel_action
+
+        try:
+            rel = _rel(_target(path)) if str(path or "").strip() else None
+            out = kernel_action(ws=_workspace(), rel=rel, action=action)
+        except (NotebookError, ValueError, OSError) as exc:
+            return _fail(exc)
+        return _json(out)
+
     return [
+        StructuredTool.from_function(
+            func=accept_null_defaults(notebook_execute), name="notebook_execute",
+            description=(
+                "Run code cells of a notebook in its live Jupyter (IPython) kernel in the sandbox, "
+                "as a person runs cells in Jupyter: the kernel keeps its variables between calls, "
+                "so a cell can use what earlier cells defined, and %magics and !shell lines run. "
+                "`cells`: '3' for one cell, '2-5' for a span, '' for all, in order; the first "
+                "error stops. The kernel starts on first use (a new kernel has run nothing yet); "
+                "`restart=true` restarts it first. Outputs are written into the notebook and "
+                "summarised here; files the cells wrote are offered as downloads. The sandbox has "
+                "no network: packages the cells import, '!pip install' lines and `dependencies` "
+                "are installed before the cells run. `timeout_seconds`: the whole call, default "
+                "300, at most 1800; a cell past it is interrupted."),
+        ),
+        StructuredTool.from_function(
+            func=accept_null_defaults(notebook_kernel), name="notebook_kernel",
+            description=(
+                "The live kernel of a notebook (see notebook_execute). `action`: 'status' (with "
+                "no `path`, every kernel of this conversation), 'interrupt' a running cell, "
+                "'restart' (every variable is lost), 'shutdown'. Idle kernels shut down by "
+                "themselves after a while."),
+        ),
         StructuredTool.from_function(
             func=accept_null_defaults(notebook_read), name="notebook_read",
             description=(
@@ -481,13 +538,42 @@ def _when(ctx: Any) -> bool:
     return bool(on and ctx.thread_id and ctx.handles.get("single_loop"))
 
 
+def prompt_sections(ctx: Any) -> Optional[List[str]]:
+    return ["\nJupyter notebooks: notebook_execute runs cells in a live kernel that keeps its state "
+            "between calls, as in Jupyter, so a notebook can be built and checked a cell at a time. "
+            "notebook_run runs the whole notebook from the top in a fresh interpreter, the result a "
+            "reader gets. The user sees the notebook beside the chat as it changes, and can run or "
+            "edit cells there too, so read a cell again before patching it.\n"]
+
+
+#: The page's notebook pane runs these, with these arguments, through ``panel_run`` (stage 187):
+#: the same path, guards and ledger as the agent's own calls. Nothing else can be run from it.
+PANEL = {
+    "title": "Notebooks", "slot": "sidebar", "widget": "notebook",
+    "actions": [
+        {"tool": "notebook_execute", "args": {"path": "{path}", "cells": "{cells}", "restart": "{restart}"}},
+        {"tool": "notebook_run", "args": {"path": "{path}"}},
+        {"tool": "notebook_edit", "args": {"path": "{path}", "action": "{action}", "index": "{index}",
+                                            "source": "{source}", "cell_type": "{cell_type}"}},
+        {"tool": "notebook_kernel", "args": {"path": "{path}", "action": "{action}"}},
+        {"tool": "notebook_read", "args": {"path": "{path}"}},
+    ],
+}
+
+from . import live as _live  # noqa: E402
+
 PLUGIN = Plugin(
     id="notebook", peers=ANALYZE, order=205, tools=_tools, when=_when,
     # None answered from the turn's log: a read must see the last edit, and a run has effects.
     flags={name: ToolFlags(idempotent=False)
-           for name in ("notebook_read", "notebook_edit", "notebook_run")},
-    about="reading, editing and running Jupyter notebooks; cells run in the sandbox",
-    summary="reading, editing cell by cell, and running Jupyter notebooks in the sandbox",
+           for name in ("notebook_read", "notebook_edit", "notebook_run", "notebook_execute",
+                        "notebook_kernel")},
+    after_tool=_live.after_tool, events=frozenset({_live.EVENT}), panel=PANEL,
+    prompt_sections=prompt_sections,
+    about="reading, editing and running Jupyter notebooks, in a live kernel or from the top; cells "
+          "run in the sandbox",
+    summary="reading, editing cell by cell, and running Jupyter notebooks in a live kernel in the "
+            "sandbox",
     summary_order=155,
     enabled_by="code execution, in the single loop",
 )
