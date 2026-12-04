@@ -146,7 +146,7 @@ What you may change, and what the gate refuses by path:
   changed. Test helpers and conftest.py may not change.
 - New tests go in a new test_*.py under rag_pipeline/tests/ (or tests/). A change to code needs at
   least one new or rewritten test. Write it so it fails without the change.
-- The frontend (map-ui-prototype/) cannot be graded yet, so it is refused.
+{frontend}
 - Code the change adds may not import the test runner (pytest, unittest), exit hooks (atexit), or
   end the process (sys.exit, os._exit).
 - Every change under agent_runtime/ needs an entry appended with add_architecture_entry:
@@ -178,6 +178,23 @@ tests that name a module you changed; fix what fails. check_change reads the cha
 rules that need no test run; the host runs it again when you finish. The gate then runs the whole
 base suite. When you are done, say in a few lines what you changed and what the tests showed.
 """
+
+FRONTEND_REFUSED = "- The frontend (map-ui-prototype/) cannot be graded yet, so it is refused."
+FRONTEND_GRADED = """\
+- The frontend (map-ui-prototype/) is graded (stage 214): tsc and the base's check:* scripts run on
+  your code, with the base's tsconfig, package.json and check files put back first. A change to
+  code under map-ui-prototype/src brings a check of its own: a src/**/*.check.ts (see the existing
+  ones) run by a new check:* script in package.json, or a rewritten check file. package.json may
+  only gain check:* scripts; dependencies, the lock and tsconfig are refused. run_frontend_checks
+  runs all of it on the change as it stands."""
+
+
+def core_system_prompt() -> str:
+    """The core scope's system prompt, with the frontend rule this deployment grades by."""
+    from agent_runtime import admin_frontend
+
+    return CORE_SYSTEM_PROMPT.replace("{frontend}", FRONTEND_GRADED if admin_frontend.enabled() else FRONTEND_REFUSED)
+
 
 
 _GUTTER = re.compile(r"^ *\d+  ")
@@ -249,6 +266,7 @@ class RepoTools:
         self.runner = runner
         self.work_root = work_root
         self.package: Optional[str] = None
+        self.frontend_runner: Any = None          # stage 214: admin_frontend.runner() unless set
         self.written: List[str] = []
         self._registry_seen: Dict[str, Dict[str, Any]] = {}
         # The change's fingerprint when its related tests last passed (stage 194).
@@ -659,6 +677,38 @@ class RepoTools:
                              timeout=60)
         return done.stdout if done.returncode == 0 else b""
 
+    def _work_bytes(self, rel: str) -> bytes:
+        target = self.work / rel
+        return target.read_bytes() if target.is_file() else b""
+
+    def run_frontend_checks(self) -> Dict[str, Any]:
+        """Run tsc and the frontend's check:* scripts on the change as it now stands, as the gate
+        will: the base's checks with the base's tsconfig, package.json and check files put back,
+        then the change's own new or rewritten checks."""
+        from agent_runtime import admin_frontend
+
+        runner = self.frontend_runner or admin_frontend.runner()
+        if runner is None:
+            return {"ok": False, "error": "no frontend grader is configured; the frontend is refused"}
+        changed = [{"path": r["path"][len(admin_frontend.FRONTEND) + 1:], "status": r["status"]}
+                   for r in self.working_changes() if r["path"].startswith(admin_frontend.FRONTEND + "/")]
+        root = Path(self.work_root) if self.work_root else None
+        if root is not None:
+            root.mkdir(parents=True, exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(prefix="admin-engine-front-", dir=str(root) if root else None))
+        try:
+            base_dir = admin_frontend.export(self.work, "HEAD", scratch / "base")
+            head_dir = scratch / "head"
+            shutil.copytree(self.work / admin_frontend.FRONTEND, head_dir,
+                            ignore=shutil.ignore_patterns("node_modules", "dist", ".cache", "*.tsbuildinfo"))
+            out = admin_frontend.grade(base_dir, head_dir, changed, runner=runner, work_root=scratch / "work")
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        out["summary"] = admin_frontend.summary(out)
+        if not out["ok"]:
+            out["finding"] = "the frontend checks did not all pass"
+        return out
+
     def check_change(self) -> Dict[str, Any]:
         """The gate's rules that need no test run, on the change as it now stands: which paths it
         touches, whether they are in the scope, the architecture entry, and (for a plugin package)
@@ -676,6 +726,10 @@ class RepoTools:
         doc = admin_gate.doc_verdict(changed, added, removed)
         if not doc["ok"]:
             reasons.append(doc["reason"])
+        if self.scope == "core" and not reasons:
+            from agent_runtime import admin_frontend
+
+            reasons.extend(admin_frontend.reasons(changed, self._head_bytes, self._work_bytes))
         reach: List[Dict[str, Any]] = []
         if self.scope == "core" and not reasons:
             files = {r["path"]: (self._head_bytes(r["path"]) if r["status"] != "A" else b"",
@@ -854,6 +908,10 @@ class RepoTools:
         if self.scope == "core":
             chosen = (self.list_repo_files, self.read_repo_file, self.search_repo, self.write_file,
                       self.edit_file, self.add_architecture_entry, self.run_tests, self.check_change)
+            from agent_runtime import admin_frontend
+
+            if admin_frontend.enabled():
+                chosen = (*chosen, self.run_frontend_checks)
         else:
             chosen = (self.list_repo_files, self.read_repo_file, self.search_repo,
                       self.write_package_file, self.edit_package_file,
@@ -964,7 +1022,7 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
     repo = RepoTools(work, runner=runner, work_root=admin_run._work_root(), scope=scope)
     session = code_loop.open_session(
         llm=llm, tools=repo.tools(), prepare=lambda found, **_: list(found),
-        system_prompt_override=CORE_SYSTEM_PROMPT if scope == "core" else SYSTEM_PROMPT,
+        system_prompt_override=core_system_prompt() if scope == "core" else SYSTEM_PROMPT,
         thread_key=None, task=prompt,
         agent_name="admin_engine", step_limit=max_steps())
     session.instrument_thread = f"admin-{Path(work).name}::admin_engine"

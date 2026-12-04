@@ -1400,8 +1400,8 @@ change says about itself:
 
 - **Scope is decided from paths, in the scope the run was started with** (stage 189). `plugin`:
   one plugin package (`agent_runtime/plugins/packages/<id>/`, its tests, and lines added to the
-  architecture doc). `core`: any path outside `PROTECTED`, never the frontend (`UNGRADED`: the grading image
-  cannot build it). A code change brings a new or rewritten `test_*.py`. A rewritten (or deleted)
+  architecture doc). `core`: any path outside `PROTECTED`, and the frontend only where a frontend grader is
+  configured (stage 214; otherwise `UNGRADED`). A code change brings a new or rewritten `test_*.py`. A rewritten (or deleted)
   test is held for a person's review (stage 190): the base's version still runs, a failure inside
   that file is listed (`excused`) rather than counted, any other failure still fails, and the
   change's version has to pass. Helpers and `conftest.py` stay refused, and so does a test that
@@ -1421,6 +1421,16 @@ change says about itself:
   and what they may do (identity, deployment mode, thread scoping). A test guarding a held path is
   a rewritten test; one guarding a refused path is refused. A new protected label is refused
   unless you put it in `HELD` on purpose.
+- **The frontend is graded where a grader is configured** (stage 214, `agent_runtime/admin_frontend.py`,
+  `AGENT_ADMIN_FRONTEND_IMAGE`, image from `deploy/admin-frontend.Dockerfile`; `local` in local mode).
+  `tsc` and the base's `check:*` scripts run on the change, after the base's `tsconfig*.json`,
+  `package.json` and check files (`src/**/*.check.ts`, `scripts/check-*.mjs`) are put back. A
+  change to `src/` code brings a check wired to a new `check:*` script (or rewrites a check file,
+  reviewed like a rewritten test). `package.json` may only gain `check:*` scripts; the lock and
+  `tsconfig` are refused, because the image holds one lock's packages and the gate refuses an
+  image built from another. Each command is a fresh container: no network, tree read-only. A new
+  frontend check must be a `check:*` script, or the gate will not run it. Unset, the frontend stays
+  refused (`UNGRADED`).
 
 The run around it is `agent_runtime/admin_run.py` (stage 168): a fresh clone, an engine edits it (the agent's own loop with a repository toolset, `agent_runtime/admin_engine.py`, stage 173; never a CLI, stage 171), the host commits, the gate grades, and only a pass is opened as a draft pull request against `dev` (a dry run stops at the grade, state `graded`, with the pull request it would open as `pr_preview`; every run records a timeline the admin page shows live beside the chat, `GET /agent/admin/changes/<id>/events`, stage 174; the engine's own test call also runs the base's tests that load every plugin together, found by `registry()` in the file, once its package's tests pass, stage 177; an ended run takes a follow-up that continues the same change from its kept patch and is graded again, and a working engine can be stopped, stage 175; a graded dry run opens as it stands, only when the rebuilt tree is the graded one, stage 176) (`POST /agent/admin/changes`: an admin in token mode; in dev mode an I-GUIDE account with the admin role, or the configured API key, stage 172; local mode). The GitHub token reaches git only through the environment; keep it out of every argv. An admin who connects their own GitHub account (a GitHub App's user token, `agent_runtime/github_link.py`, stage 207; off unless `AGENT_GITHUB_APP_CLIENT_ID`, `_CLIENT_SECRET` and `AGENT_GITHUB_LINK_KEY` are set) authors their runs' commits and pull requests; the shared `AGENT_ADMIN_GITHUB_TOKEN` is the fallback. The return from GitHub is finished by the page with its own sign-in, never by a redirect to the API, because the account is kept only for the admin who started. A deployment grades in a fresh container of the agent's image with no network (`AGENT_ADMIN_TEST_IMAGE`, stage 170), and refuses runs without it; the grade includes the base commit's `validators_bench --fixtures --check`.
 

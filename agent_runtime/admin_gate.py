@@ -796,6 +796,11 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
             code, text, junit = _run_reported(runner, tree, [own_dir], timeout, f"{nonce}-own")
             out["own_tests"] = {**parse_pytest(text, code, junit=junit, expected=expected_own),
                                 "seconds": round(time.monotonic() - started, 1)}
+        elif package is None:
+            # A core change with no Python file needs no Python test (scope_reasons); a frontend
+            # change brings a check of its own instead (stage 214).
+            out["own_tests"] = {"ok": True, "passed": 0, "failed": 0, "errors": 0,
+                                "summary": "none: the change touches no Python file"}
         else:
             out["own_tests"] = {"ok": False, "passed": 0, "failed": 0, "errors": 0,
                                 "summary": "the change has no tests of its own"}
@@ -904,6 +909,10 @@ def core_path_reason(path: str, status: str) -> Optional[str]:
         return f"{path}: a compiled file, which cannot be read"
     for why, patterns in UNGRADED:
         if any(fnmatch.fnmatch(path, pat) for pat in patterns):
+            from agent_runtime import admin_frontend   # stage 214: graded where a grader is configured
+
+            if path.startswith(admin_frontend.FRONTEND + "/") and admin_frontend.enabled():
+                return admin_frontend.path_reason(path[len(admin_frontend.FRONTEND) + 1:], status)
             return f"{path}: {why}"
     label = protected_label(path)
     if label == "the tests" and status != "A":
@@ -1037,7 +1046,8 @@ def scope_reasons(found: Dict[str, Any], scope: str, changed: Sequence[Dict[str,
 
 def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = True,
          targets: Sequence[str] = DEFAULT_TARGETS, runner: Optional[Runner] = None,
-         timeout: int = 3600, work_root: Optional[Path] = None, harness: bool = True) -> Dict[str, Any]:
+         timeout: int = 3600, work_root: Optional[Path] = None, harness: bool = True,
+         frontend_runner: Any = None) -> Dict[str, Any]:
     """The host's verdict on ``head`` as a change to ``base``: ``{verdict, reasons, ...}``.
 
     ``verdict`` is ``"pass"`` only when the change is inside ``scope``, carries its record of why,
@@ -1054,6 +1064,12 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
     reasons.extend(scope_reasons(found, scope, changed))
     if scope == "core":
         report["held"] = held_paths(changed)
+    from agent_runtime import admin_frontend
+
+    front = [r for r in changed if r["path"].startswith(admin_frontend.FRONTEND + "/")]
+    if scope == "core" and front and not reasons:
+        reasons.extend(admin_frontend.reasons(changed, lambda p: _show(repo, base, p),
+                                              lambda p: _show(repo, head, p)))
     if scope == "core" and not reasons:
         report["own_tests"] = own_tests(changed)
         report["tests_rewritten"] = rewritten_tests(changed)
@@ -1089,13 +1105,40 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
             if not check["ok"]:
                 reasons.append(f"the base commit's harness check {check['name']} does not pass on this "
                                f"change: {check['summary']}")
-    elif run:
+    if run and not reasons and scope == "core" and front:
+        report["frontend"] = _grade_frontend(repo, base, head, front, frontend_runner, work_root)
+        if not report["frontend"]["ok"]:
+            reasons.append("the frontend: " + admin_frontend.summary(report["frontend"]))
+    if run and reasons and "tests" not in report:
         report["tests"] = {"skipped": "the change failed the gate before the tests"}
     report["verdict"] = "pass" if not reasons else "fail"
     rewritten = report.get("tests_rewritten") or {}
     if rewritten.get("modified") or rewritten.get("deleted") or report.get("held"):
         report["review"] = review_notes(report)
     return report
+
+
+def _grade_frontend(repo: Path, base: str, head: str, front: Sequence[Dict[str, str]], runner: Any,
+                    work_root: Optional[Path]) -> Dict[str, Any]:
+    """Stage 214: tsc and the base's frontend checks on the change, in ``admin_frontend``."""
+    import tempfile
+
+    from agent_runtime import admin_frontend
+
+    runner = runner or admin_frontend.runner()
+    if runner is None:
+        return {"ok": False, "reason": "no frontend grader is configured"}
+    if work_root is not None:
+        Path(work_root).mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix="admin-gate-front-", dir=str(work_root) if work_root else None))
+    os.chmod(scratch, 0o755)            # admin_frontend's container reads the tree as uid 1000
+    try:
+        base_dir = admin_frontend.export(repo, base, scratch / "base")
+        head_dir = admin_frontend.export(repo, head, scratch / "head")
+        rel = [{"path": r["path"][len(admin_frontend.FRONTEND) + 1:], "status": r["status"]} for r in front]
+        return admin_frontend.grade(base_dir, head_dir, rel, runner=runner, work_root=scratch / "work")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def review_notes(report: Dict[str, Any]) -> List[str]:
@@ -1106,6 +1149,8 @@ def review_notes(report: Dict[str, Any]) -> List[str]:
              for label, paths in (report.get("held") or {}).items() for p in paths]
     notes += [f"modified test file {p}" for p in rewritten.get("modified") or []]
     notes += [f"deleted test file {p}" for p in rewritten.get("deleted") or []]
+    for name in (report.get("frontend") or {}).get("excused") or []:
+        notes.append(f"the base's frontend check {name} fails on this change; the change rewrote its check file")
     suite = ((report.get("tests") or {}).get("base_suite") or {})
     for test_id in suite.get("excused") or []:
         notes.append(f"the base's test {test_id} fails on this change; the change rewrote its file")
@@ -1175,6 +1220,14 @@ def render(report: Dict[str, Any]) -> str:
                       f"{'passed' if check['ok'] else 'FAILED'} ({check['summary']}, {check.get('seconds', 0)} s)."]
         if tests.get("isolation"):
             lines += ["", f"**Where it ran:** {tests['isolation']}."]
+    front = report.get("frontend") or {}
+    if front:
+        from agent_runtime import admin_frontend
+
+        lines += ["", f"**Frontend (stage 214):** {admin_frontend.summary(front)}."]
+        if front.get("where"):
+            lines += [f"Where it ran: {front['where']}. The base's tsconfig, package.json and check "
+                      "files were put back over the change first."]
     rewritten = report.get("tests_rewritten") or {}
     if rewritten.get("modified") or rewritten.get("deleted"):
         excused = ((tests.get("base_suite") or {}).get("excused") or []) if tests else []

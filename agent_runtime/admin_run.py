@@ -308,6 +308,15 @@ def clone(job: Job, dest: Path) -> None:
     _git(dest, "checkout", "--quiet", "-b", job.branch, job.base)
 
 
+def _frontend_rule() -> str:
+    from agent_runtime import admin_frontend
+
+    if admin_frontend.enabled():
+        return ("The frontend (map-ui-prototype/) is graded by tsc and its check:* scripts (stage 214); "
+                "a code change there brings a check of its own, and run_frontend_checks runs them.")
+    return "The frontend cannot be graded here and is refused."
+
+
 def engine_prompt(task: str, scope: str = "plugin") -> str:
     """What the engine is told. It states the scope the change will be graded on; the gate, not
     the engine, decides."""
@@ -317,8 +326,7 @@ def engine_prompt(task: str, scope: str = "plugin") -> str:
             "- Any file outside the refused paths may change (write_file refuses one and names it). "
             "A few protected paths (the answer checks, the plugin host, the sandbox, the gateway, "
             "deploy/, the dependency lock, AGENTS.md) are graded and then held for their owner's "
-            "review; say in your report why each had to change. The frontend cannot be graded "
-            "yet and is refused.\n"
+            "review; say in your report why each had to change. " + _frontend_rule() + "\n"
             "- The base commit's tests are the grade, run on your code. Add test files (test_*.py "
             "under rag_pipeline/tests/) for what you change. An existing test may be rewritten when "
             "the task changes what it pins; a person reviews every rewritten test, so say why.\n"

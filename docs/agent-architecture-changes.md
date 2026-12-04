@@ -226,6 +226,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 212 | [The agent brings what it made to the front](#stage-212) | 2026-12-04 | A notebook the agent edits or runs comes to the front once a turn, one tab per path (`entry#thing` keys); the map comes forward on its first layer. |
 | 209.1 | [A tab highlights as one shape](#stage-209-1) | 2026-12-04 | The prototype showed the tab's name and × highlighting as separate pills; the whole tab now hovers as one. |
 | 213 | [Protected paths in two tiers](#stage-213) | 2026-12-04 | 20 of the last 76 stages failed admin mode's scope only on paths a person reviews anyway; seven protected labels are now graded and held for their owner, the rest stay refused. |
+| 214 | [The admin gate grades the frontend](#stage-214) | 2026-12-04 | Every frontend path was refused for want of Node in the grading image. tsc and the base's check scripts now run on a change, with the base's settings and checks put back. Of the last 78 stage commits, 42 now pass by paths (36 after 213, 23 before it). |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -21915,4 +21916,87 @@ to `PROTECTED` later is refused unless someone adds it to `HELD` deliberately
 plugin host's and the gateway's tests were refused were narrowed to the refused labels, here and
 in `test_admin_engine.py`. They are tests of the gate, changed by a person, which is the case
 stage 190.1 reserves for people.
+
+
+## Stage 214 — The admin gate grades the frontend {#stage-214}
+
+**Asked for** on 2026-12-04 ("Go ahead with fixes 2 and 3 and the replay measurement"). Fix 3 was
+"grade the frontend". Every path under `map-ui-prototype/` was refused (`UNGRADED`) because the
+grading image had no Node toolchain, and that refused the frontend half of most product changes on
+this branch.
+
+**What grades a frontend change** (`agent_runtime/admin_frontend.py`):
+
+- **The base's checks, in the base's version.** Before anything runs, the base commit's
+  `tsconfig*.json`, `package.json` and every check file (`src/**/*.check.ts`,
+  `scripts/check-*.mjs`) are put back over the change. Then `tsc --noEmit -p .` and each of the
+  base's `check:*` scripts run on the change's code. This mirrors restoring the base's tests
+  (stage 133): a change cannot loosen the type check, or weaken a check, to pass.
+- **A check of its own.** A change to `.ts`/`.tsx` code under `src/` brings a check file run by a new
+  `check:*` script, or rewrites a check file a script runs. CSS needs none. The change's own checks
+  run in its own version.
+- **A rewritten check is reviewed.** Its base version still runs. A failure there is listed as
+  excused, not counted, as for a rewritten Python test (stage 190). The change's version has to pass,
+  and the review notes name the check.
+- **No new packages.** `package.json` may only gain `check:*` scripts. Changing the dependencies,
+  any other script, a base check's command, the lock, `.npmrc` or `tsconfig*.json` is refused. The
+  image holds the packages of one `package-lock.json`, so a person makes those changes and rebuilds
+  it. The gate compares the image's lock with the base's, and on a mismatch nothing runs and the
+  grade says to rebuild.
+
+**Where it runs.** `AGENT_ADMIN_FRONTEND_IMAGE` names the image (`deploy/admin-frontend.Dockerfile`:
+node 22 and `npm ci` of the lock at `/opt/frontend`). Each command runs in a fresh container:
+
+- `--network none`, `--cap-drop ALL` and a read-only root;
+- the tree mounted read-only at `/opt/frontend/app`, where node, esbuild and tsc find the packages
+  by walking up;
+- `node_modules` inside it a tmpfs, for esbuild's output.
+
+So code under test cannot change what a later check reads. `local` uses this checkout's
+`node_modules` and this machine's node, in local mode only. Unset, the frontend stays refused, as
+before. The engine gets `run_frontend_checks` and a prompt paragraph saying how the frontend is
+graded, only where a grader is configured. The gate's Python run counts a core change with no
+Python file as having no Python tests to run. Before this stage it failed for "no tests of its
+own", which no frontend-only change could satisfy.
+
+**Measured on this branch's history** (`git log --first-parent --no-merges -n 80 cc51f7f`, the 78
+stage commits, classified by path rules alone; tests not run):
+
+| Gate | Pass the core scope by paths |
+|---|---|
+| before stage 213 | 23 of 78 |
+| after stage 213 (held tier) | 36 |
+| after stage 214, with a grader configured | 42 |
+
+The three commits refused on frontend rules with a grader:
+
+- Stage 160 moved the map's check files, which changes four base check commands. That is refused;
+  it would be a person's change or a new set of checks.
+- Stages 161 and 182.1 changed frontend code with no check of their own. That is the rule working:
+  each would have had to bring one.
+
+The 36 still refused touched the admin gate or its guard tests (34 of them), a test helper, or the
+harness. Those were refused by design in stage 213.
+
+**Not graded:** what the page does in a browser. The replay in `gis_harness/screenshots` needs a
+browser in the image, which is left for later. AGENTS.md's "drive the real gesture" rule is not
+replaced by this grade.
+
+**Tests.** `rag_pipeline/tests/test_admin_frontend.py`, 29 cases. Before the module existed the
+file did not import, so all failed. They cover:
+
+- the path and `package.json` rules, and the own-check rule;
+- a grade with a recording runner: the base's files are what the base checks see, the change's
+  own checks run in its version, a rewritten check is excused, a type-check failure fails, and a
+  wrong lock runs nothing;
+- the configuration (unset, `local` only in local mode, an image);
+- the container's argv: no network, read-only tree, scratch `node_modules`;
+- the gate end to end, passing, and failing on a missing check and on a failing base check;
+- the engine's tool and prompt;
+- one real grade with this checkout's packages: `tsc` and `check:tabs` pass as the code stands,
+  `tsc` reports TS2322 for a type error, and `check:tabs` fails when the tab rule ignores
+  `background`.
+
+This container has no Docker daemon, so the image build and a container grade are for the
+prototype session to check on a scratch server.
 
