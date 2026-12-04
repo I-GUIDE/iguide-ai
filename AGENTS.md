@@ -550,7 +550,9 @@ included, and its composer button goes with it), a helper whose hooks only shape
 installed Market built-in, and each of their own skills, tools and subagents (`user_skills.set_on`).
 `switchable()` derives this from the manifest's hooks. A new plugin with only guards or checks
 (`before_tool`, `turn_end_check`, `after_tool`) is the deployment's: `always_on()` lists it, with
-the reason, and the Tools tab shows it under "Always on".
+the reason, and the Tools tab shows it under "Always on". A plugin that must stay on for another reason says why in
+its manifest (`Plugin.always_on`, stage 200): `tool_availability` does, because switching everything
+off used to switch off the note that says what is off.
 A built-in whose manifest says `offer="install"` (an admin-made one, stage 182) is the other way
 round: listed in the Tools tab's Market, off until a user installs it, and then no part of anyone
 else's turn, its guards and checks included. Admin mode's prompt asks for it on every new plugin.

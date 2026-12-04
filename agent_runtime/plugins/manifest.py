@@ -280,6 +280,10 @@ class Plugin:
     # like a shared plugin. For an admin-made plugin, so that each one does not lengthen every
     # user's tool list.
     offer: str = "always"
+    #: Why a user may not switch it off, in the words the Tools tab shows; "" for the usual rule
+    #: (stage 200). For a plugin whose job is to say what the user switched off: switching
+    #: everything off switched it off too, and the model was told nothing.
+    always_on: str = ""
     api_version: int = API_VERSION
 
     def __post_init__(self) -> None:
