@@ -101,6 +101,9 @@ def test_the_package_tests_run_on_a_copy(repo):
     write(repo.work, {f"{PKG}/doubler/__init__.py": "def double(x):\n    return x * 3\n"})
     failed = repo.run_package_tests("doubler")
     assert not failed["ok"] and failed["failed"] == 1 and "assert 63 == 42" in failed["output"]
+    # Tests that ran and failed are a finding, not a fault of the call (stage 187.1); a call that
+    # could not run any is not.
+    assert failed["finding"] and "finding" not in repo.run_package_tests("nopkg")
     assert not list((repo.work).rglob("__pycache__")), "the run leaves nothing in the clone"
 
 

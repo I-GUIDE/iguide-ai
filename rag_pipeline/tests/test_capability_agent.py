@@ -231,3 +231,43 @@ def test_a_new_registry_becomes_a_new_area(monkeypatch):
     detail = _j.loads(cap.make_capability_tools(include_mcp_tools=False)[0]
                       .invoke({"area": "brand_new"}))
     assert "brand_new_thing" in [t["name"] for d in detail["detail"] for t in d["tools"]]
+
+
+# --- the user's own switches (stage 187.1) ---------------------------------------------------------
+
+@pytest.fixture()
+def terrain_off(monkeypatch):
+    from agent_runtime import plugin_prefs
+
+    monkeypatch.setattr(plugin_prefs, "switched_off_for_turn", lambda: frozenset({"terrain"}))
+    return plugin_prefs
+
+
+def test_a_switched_off_tool_is_marked_in_the_capability_listing(introspect, terrain_off):
+    """On the prototype server, with terrain switched off, "Which of your tools are switched off
+    right now?" was answered here: no "off" list, and terrain named as live."""
+    out = json.loads(introspect.invoke({}))
+    assert "dem_for_region" in out["switched_off_for_you"]["plugins"]["terrain"]
+    detail = json.loads(introspect.invoke({"topic": "elevation"}))
+    dem = next(t for t in detail["detail"] if t["name"] == "dem_for_region")
+    assert dem["switched_off_for_you"] == "terrain"
+
+
+def test_the_capability_agent_is_told_what_the_user_switched_off(monkeypatch, terrain_off):
+    import agent_runtime.executor_factory as ef
+
+    captured = {}
+    monkeypatch.setattr(ef, "build_agent_executor",
+                        lambda **kw: captured.update(prompt=kw.get("system_prompt_override")) or object())
+    monkeypatch.setattr(ef, "invoke_agent_with_payload_fallback", lambda *a, **k: {"messages": []})
+    monkeypatch.setattr(ef, "build_default_llm", lambda: object())
+    describe_capabilities(query="Which of your tools are switched off right now?",
+                          include_mcp_tools=False)
+    assert "switched off these built-in tools" in captured["prompt"] and "terrain" in captured["prompt"]
+
+
+def test_with_nothing_switched_off_the_listing_says_nothing_about_it(introspect, monkeypatch):
+    from agent_runtime import plugin_prefs
+
+    monkeypatch.setattr(plugin_prefs, "switched_off_for_turn", lambda: frozenset())
+    assert "switched_off_for_you" not in json.loads(introspect.invoke({}))

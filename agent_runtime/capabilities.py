@@ -215,6 +215,25 @@ def collect_capability_inventory(
     }
 
 
+def _off_tools() -> Dict[str, str]:
+    """The caller's switched-off tools, ``{name: plugin id}``; {} when they cannot be read."""
+    try:
+        from agent_runtime.plugin_prefs import off_tools_for_turn
+
+        return off_tools_for_turn()
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _switch_note() -> str:
+    try:
+        from agent_runtime.plugin_prefs import note_for_turn
+
+        return note_for_turn()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _mechanical_summary(inventory: Dict[str, Any]) -> str:
     """Last-resort listing of the inventory when no LLM is reachable.
 
@@ -222,10 +241,12 @@ def _mechanical_summary(inventory: Dict[str, Any]) -> str:
     correct as tools change.
     """
     lines: List[str] = ["Available capabilities:"]
+    off = _off_tools()
     for entry in inventory.get("tools") or []:
         desc = entry.get("description") or ""
         first = desc.split(". ")[0].rstrip(".")
-        lines.append(f"- {entry['name']}" + (f" — {first}." if first else ""))
+        lines.append(f"- {entry['name']}" + (f" — {first}." if first else "")
+                     + (f" (switched off for you: {off[entry['name']]})" if entry["name"] in off else ""))
     code = inventory.get("code_execution") or {}
     if code.get("enabled") is not None:
         lines.append(f"- code execution: {'enabled' if code.get('enabled') else 'disabled'}"
@@ -305,6 +326,13 @@ def make_capability_tools(**config: Any) -> List[Any]:
         back every time so you can navigate instead of guessing.
         """
         areas = _registry_areas(**config)
+        off = _off_tools()
+        if off:
+            # The user's own switches (stage 187.1): a tool they switched off is not part of their
+            # turns, whatever the deployment has.
+            areas = [{"area": a["area"], "tools": [
+                {**t, "switched_off_for_you": off[t["name"]]} if t["name"] in off else t
+                for t in a["tools"]]} for a in areas]
         index = [{"area": a["area"], "tools": len(a["tools"]),
                   "tool_names": [t["name"] for t in a["tools"]]} for a in areas]
         # DISTINCT, not the sum of the per-area counts: a few tools are registered by more
@@ -314,6 +342,14 @@ def make_capability_tools(**config: Any) -> List[Any]:
         distinct = {t["name"] for a in areas for t in a["tools"]}
         out: Dict[str, Any] = {"areas": index, "total_tools": len(distinct),
                                "listings": sum(a["tools"] for a in index)}
+        if off:
+            by_plugin: Dict[str, List[str]] = {}
+            for name, pid in sorted(off.items()):
+                by_plugin.setdefault(pid, []).append(name)
+            out["switched_off_for_you"] = {
+                "plugins": by_plugin,
+                "note": ("The user switched these off for their own turns (Tools > Installed). "
+                         "They are not available to them until switched back on.")}
 
         want = (area or "").strip().lower().replace("-", "_").replace(" ", "_")
         if want:
@@ -437,7 +473,8 @@ def describe_capabilities(*, llm: Optional[Any] = None, query: Optional[str] = N
         active = llm or build_default_llm()
         executor = build_agent_executor(
             llm=active, preloaded_tools=tools,
-            system_prompt_override=CAPABILITY_AGENT_PROMPT,
+            # The note a turn's loop gets about the caller's switched-off tools (stage 187.1).
+            system_prompt_override=CAPABILITY_AGENT_PROMPT + _switch_note(),
         )
         resp = invoke_agent_with_payload_fallback(
             executor, query=(query or "What can you do?").strip(), chat_history=None)

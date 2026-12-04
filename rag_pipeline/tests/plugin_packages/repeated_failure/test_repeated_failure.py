@@ -59,3 +59,15 @@ def test_the_signature_is_a_tracebacks_last_line_with_numbers_blanked():
 def test_it_is_discovered_as_guidance_that_binds_nothing():
     assert "repeated_failure" in {p.id for p in packages.discover()}
     assert rf.PLUGIN.tools is None and _kind(rf.PLUGIN) == "guidance"
+
+
+def test_a_failure_the_result_calls_a_finding_is_not_noted():
+    """Admin mode's run_package_tests got the note on a deliberate failing test (prototype server,
+    2026-12-04, stage 187.1): tests that ran and failed are what the tool found."""
+    tests_failed = json.dumps({"ok": False, "summary": "1 failed, 3 passed", "failed": 1,
+                               "finding": "the tests ran and did not all pass"})
+    log = turn_log.new_log()
+    with turn_log.bind(log, "analyze", None):
+        assert _result(log, "run_package_tests", {"package": "p"}, tests_failed) is None
+        assert _result(log, "run_package_tests", {"package": "p"}, tests_failed) is None
+    assert turn_log.parse_result(tests_failed)["ok"] is False, "a finding is still not ok"

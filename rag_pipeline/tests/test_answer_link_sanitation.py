@@ -121,3 +121,18 @@ def test_drops_fabricated_download_offers_on_any_host():
     # ordinary element citation (no file extension, no download label) is untouched
     assert s("[NID](https://platform.i-guide.io/datasets/abc)") == \
         "[NID](https://platform.i-guide.io/datasets/abc)"
+
+
+# --- a reasoning model's thinking left inline (stage 187.1) ---------------------------------------
+
+def test_thinking_left_inline_before_a_closing_tag_does_not_reach_the_user():
+    from agent_runtime.runtime_utils import sanitize_answer_links, strip_inline_reasoning
+
+    leaked = ("The user wants a slope map. Terrain is switched off, so I should say so.\n</think>\n\n"
+              "Terrain is switched off for you. Switch it back on under Tools > Installed.")
+    assert sanitize_answer_links(leaked) == (
+        "Terrain is switched off for you. Switch it back on under Tools > Installed.")
+    assert strip_inline_reasoning("<think>plan</think>The answer.") == "The answer."
+    # Nothing after the tag: only the tags go, so an answer is never emptied here.
+    assert strip_inline_reasoning("<think>only this</think>") == "only this"
+    assert strip_inline_reasoning("A plain answer.") == "A plain answer."

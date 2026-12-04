@@ -115,7 +115,10 @@ def parse_result(content: Any, status: Optional[str] = None) -> Dict[str, Any]:
     elif isinstance(text, str) and re.match(r"\s*(?:Error|Traceback)\b", text):
         ok, error = False, text
     artifacts = sorted(set(re.findall(r"\b(?:file|layer)_[0-9a-f]{8,}\b", text or "")))
-    return {"ok": ok, "error": error, "artifacts": artifacts}
+    # A failed result may say its failure is what it found, not a fault of the call: a test runner
+    # whose tests ran and did not all pass (``finding``, stage 187.1). Still not ok.
+    finding = bool(not ok and isinstance(body, dict) and body.get("finding"))
+    return {"ok": ok, "error": error, "artifacts": artifacts, "finding": finding}
 
 
 def typed_outputs(content: Any) -> List[Dict[str, Any]]:

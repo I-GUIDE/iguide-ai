@@ -46,7 +46,10 @@ def result_note(call: Mapping[str, Any], result: Mapping[str, Any], ctx: Any) ->
     from agent_runtime import turn_log
 
     parsed = turn_log.parse_result(result.get("content"), result.get("status"))
-    if parsed["ok"]:
+    if parsed["ok"] or parsed.get("finding"):
+        # A finding is the tool doing its job: tests that ran and failed are not "a cause outside
+        # the call". Admin mode's run_package_tests got this note on a deliberate failure on the
+        # prototype server (2026-12-04, stage 187.1).
         return None
     sig = signature(parsed["error"])
     log = turn_log.active()

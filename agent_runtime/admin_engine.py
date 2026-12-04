@@ -383,6 +383,10 @@ class RepoTools:
                 out["ok"] = False
                 out["summary"] = (f"the package's own tests: {parsed['summary']}; the base's tests "
                                   f"that load every plugin together: {registry['summary']}")
+        if not out["ok"]:
+            # The tests ran: what failed is what they found, not a fault of this call
+            # (``turn_log.parse_result``'s ``finding``, stage 187.1).
+            out["finding"] = "the tests ran and did not all pass"
         return out
 
     def _run_registry_tests(self, pkg: str, runner: admin_gate.Runner, tree: Path) -> Dict[str, Any]:

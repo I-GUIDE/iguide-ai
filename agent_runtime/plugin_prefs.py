@@ -273,6 +273,40 @@ def note_for_turn() -> str:
 
 
 
+def off_tools_for_turn() -> Dict[str, str]:
+    """``{tool name: plugin id}`` for the tools the caller's switches leave out of their turns.
+
+    For the capability answer (``capabilities.py``), which lists the deployment's tools from the
+    factories and so knew nothing of a user's switches. On the prototype server (2026-12-04,
+    stage 187.1), with terrain switched off, "Which of your tools are switched off right now?"
+    was answered there, and it said there is no "off" list and named terrain as live. Each
+    switched-off plugin's own factory names its tools, whatever its gate says this turn (the
+    listing names the deployment's tools the same way). A plugin that cannot be built adds
+    nothing; this never raises."""
+    off = switched_off_for_turn()
+    if not off:
+        return {}
+    from agent_runtime import plugins
+
+    out: Dict[str, str] = {}
+    try:
+        reg = plugins.registry()
+    except Exception:  # noqa: BLE001
+        return {}
+    for pid in sorted(off):
+        try:
+            plugin = reg.get(pid)
+            if plugin.tools is None:
+                continue
+            for tool in plugin.tools(plugins.TurnContext(peer="analyze", unified=True)) or []:
+                name = getattr(tool, "name", None)
+                if name:
+                    out[str(name)] = pid
+        except Exception:  # noqa: BLE001
+            logger.warning("plugin_prefs: could not list %s's tools", pid, exc_info=True)
+    return out
+
+
 def market_note(ctx: Any) -> str:
     """What the loop is told about Market built-ins the caller could install, or "" for none.
 
@@ -305,4 +339,4 @@ def market_note(ctx: Any) -> str:
             "that they can install it under Tools > Market, instead of working around it.\n")
 
 __all__ = ["NOT_SWITCHABLE", "always_on", "PrefsError", "as_all_installed", "disabled", "installable", "installed", "market_note", "not_installed_for_turn",
-           "off_for_turn", "save", "note_for_turn", "set_installed", "set_on", "switched_off_for_turn", "switchable"]
+           "off_for_turn", "off_tools_for_turn", "save", "note_for_turn", "set_installed", "set_on", "switched_off_for_turn", "switchable"]

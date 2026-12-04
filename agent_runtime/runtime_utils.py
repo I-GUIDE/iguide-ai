@@ -46,6 +46,29 @@ def strip_sandbox_uris(text: Optional[str]) -> str:
     return _SANDBOX_URI_RE.sub("", text)
 
 
+_THINK_CLOSE = "</think>"
+_THINK_OPEN_RE = re.compile(r"^\s*<think>", re.IGNORECASE)
+
+
+def strip_inline_reasoning(text: Optional[str]) -> str:
+    """Drop a reasoning model's thinking when the provider left it inline in the answer.
+
+    A vLLM server whose reasoning parser did not split the reply puts the thinking in
+    ``content``, ended by ``</think>`` (its opening tag is often in the chat template, so only
+    the closing one arrives). Measured on the prototype server, 2026-12-04 (stage 187.1): a
+    deepseek-v4-flash answer to "compute the slope map around Urbana" reached the user starting
+    with its reasoning and a literal ``</think>``. Everything up to the last closing tag is
+    dropped. If nothing follows it, only the tags go, so an answer is never emptied here.
+    """
+    if not text or _THINK_CLOSE not in text.lower():
+        return text or ""
+    cut = text.lower().rfind(_THINK_CLOSE)
+    rest = text[cut + len(_THINK_CLOSE):].strip()
+    if rest:
+        return rest
+    return _THINK_OPEN_RE.sub("", text[:cut]).strip()
+
+
 def sanitize_answer_links(
     text: Optional[str],
     *,
@@ -67,7 +90,7 @@ def sanitize_answer_links(
     """
     if not text:
         return text or ""
-    out = strip_sandbox_uris(text)
+    out = strip_sandbox_uris(strip_inline_reasoning(text))
     ids = {str(i).lower() for i in (allowed_file_ids or []) if i}
     urls = {str(u) for u in (allowed_urls or []) if u}
     verifying = bool(ids or urls)
