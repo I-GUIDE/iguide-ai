@@ -50,9 +50,21 @@ same rules when saving. Do not split on commas alone.
 
 ## What the host checks, and what it cannot
 
-The host checks the manifest and that the page is one self-contained file. It cannot run a view,
-so there is no test to pass and no grade to earn: the user opens it and sees whether it works.
-Say that plainly when you hand it over, and say what you did not try.
+The host checks the manifest and that the page is one self-contained file. There is no test to
+pass and no grade to earn.
+
+Where the deployment has a browser for it, `plugin_draft_test` also opens the page headless, in
+the frame and under the policy the user's page gives it, with one sample file (`sample.csv`) in
+the conversation. It picks the first option of each list and presses each button, then reports
+under `view_check`: the page's own errors with their line (a `TypeError` or `ReferenceError` it
+catches itself included, since a status line saying "Could not read it" is still a fault), the
+requests it refused and why,
+anything the policy blocked, and what it saved or staged. Any of the first three fails the test,
+and `next` says which. A page that passes has opened and answered its own controls once, with one
+file. It has not been read by the user, so the user's first look still matters.
+
+Where `plugin_draft_test` reports no `view_check`, nothing opened the page: the user opens it and
+sees whether it works. Say that plainly when you hand it over, and say what you did not try.
 
 ## Who can use it
 
@@ -64,7 +76,7 @@ run in another person's browser, and shared plugins are not reviewed yet.
 The draft waits under Tools > Installed. The user reads the page's source and its capabilities
 on the card, installs it, and opens it with "Open its view".
 
-**The first time it is opened is its first test.** When the user reports what they saw (an error
+**Without `view_check`, the first time it is opened is its first test.** When the user reports what they saw (an error
 in the page, a button that stays disabled), fix that in `view.html` and submit again. If they had
 already installed it, start from it with `plugin_draft_start(existing="<its name>")` when the
 draft is not in this conversation, and tell them to press Update on its row.

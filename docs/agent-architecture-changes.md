@@ -213,6 +213,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 205 | [The persona from plugin slots](#stage-205) | 2026-12-04 | The maintainer's item 6: the single loop's persona named fifteen plugin tools whether or not they were bound. It is now a template of core text and thirteen slots, each filled by the plugin that binds what it names (`prompt_slot`, a new attach point). With every plugin on it is the same bytes as at 725e917 (with a map, with a file, chat-only). With every switchable plugin off it names no plugin tool: 3,622 characters against 6,648. Kept only once the harness measures it |
 | 206 | [A third markup shape, and a promise after the retry](#stage-206) | 2026-12-04 | The prototype's all-off probe at ed25115: Q1 ended in `<analysis_agent:geocode_places> {…}</analysis_agent:geocode_places>`, a third markup shape stage 203 did not read; on Q3 the promise check fired and the retry promised again, which shipped. The shape is read (JSON after the tag only), and an answer that still ends on a promise in a turn with no tool call gets a marked correction. 0 of 443 recorded answers trigger either |
 | 207 | [Each admin's own GitHub account](#stage-207) | 2026-12-04 | Asked: "Can each admin use their own github credential … and author their pull requests?" Every admin run had opened with one shared token. A GitHub App's user token now pushes and opens a connected admin's pull request, and the commit names them as author with the agent as co-author. The return from GitHub is finished by the page with its own sign-in, so an admin cannot keep another's account. Off unless the App is configured. Also fixed: the admin page's request loop, ~7,800 requests in a few seconds |
+| 208 | [A draft's view opened headless before the user sees it](#stage-208) | 2026-12-04 | A view (stage 139) was a page the host did not run, so the user was the first to open it. Where `AGENT_VIEW_CHECK_IMAGE` is set, `plugin_draft_test` now opens it in headless Chromium, in the page's own frame and policy with one sample file, and presses each control. A page error, a refused request or a blocked load fails the test. In a `--network none` container the shipped template passes (4 controls, 4 requests, 2.7 s in the browser, 3.0 s a call), a broken page fails for each fault it has, and so does the CSV case study's bug, which the page caught itself (seen through the debugger) |
 | 209 | [Tabs in the pane beside the chat](#stage-209) | 2026-12-04 | Asked: "Can we add tabs for the panels and allow multiple panels to be opened at the same time." The pane held one panel, and opening the notebook unmounted the map (camera and instance gone). It now holds tabs. Each open panel stays mounted behind the front one, hidden by `visibility`. In the browser the map stayed the same live instance across switches, and re-measured to its container (508×805) after a seam drag made behind the notebook. Frontend only |
 | 211 | [A single-loop turn's trace says what runs](#stage-211) | 2026-12-04 | Asked through the prototype session: "revise the SSE messages to make them more consistent with what the agent is actually doing." A single-loop turn showed "Supervisor started / Next: analyze / Running analysis workflow / … / Supervisor finished", which a user read as the multi-agent version. The text of those events now comes from a table in `single_loop.py` in a single-loop turn ("Agent started / The agent takes the request / Working with its tools / …"). Event names, stages, nodes and routes are unchanged, and the peers keep their labels. Five scripted turns show no peer wording |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
@@ -20965,4 +20966,95 @@ event, not on text. The peers are frozen (2026-12-01) and keep every label. The 
   request / Answering from the list of tools / Describing available tools.
 - A full agent turn needs a model key, which this container does not have. It is asked of the
   prototype after deploy.
+
+## Stage 208 — A draft's view opened headless before the user sees it {#stage-208}
+
+**Why.** A view (stage 139) is a page the host did not run. Create mode's test said "A view is a
+page the host does not run, so there is no test and no grade", and its `next` told the model to
+"tell the user it has not been opened yet". So the user was the first to open it. The kinds of
+fault that reached them are the kinds a browser shows at once:
+
+- an error on load or on a click;
+- a request for a capability the manifest never declared;
+- a script or image from another address, which the frame's policy blocks.
+
+Stage 154 shows such errors to the user once they open the view. That was the only place anyone
+saw them, and the model that wrote the page could not see them at all.
+
+**What.** `agent_runtime/view_check.py` opens the page in headless Chromium.
+
+- **The page's own frame.** The view document is the page's: the policy (`VIEW_CSP`), the helper
+  (`BOOTSTRAP`) and `sandbox="allow-scripts"`. These are copied from `bridge.ts`, and
+  `test_view_check.py` reads `bridge.ts` and fails if either side changes alone.
+- **The host's side of the bridge.** A top page plays the host's half: the same capability rules as
+  `decide`, one sample file (`sample.csv`) for `files.list` and `files.read`, and saves and stages
+  recorded, not acted on. It touches no store and no composer.
+- **The controls.** It picks the first option of each `select`, then presses up to 25 visible,
+  enabled buttons in document order.
+- **The report.** It records the page's errors (the browser's and the helper's, kept once, with
+  the line), refusals, policy blocks, requests, saves and stages.
+- **Errors the page catches itself.** The first build missed the case study's bug. The page wrote
+  to a missing element inside its own `try/catch` and showed the message in a status line, so
+  nothing went uncaught, and a reproduction of that page passed. The runner now turns on
+  Chromium's debugger (`Debugger.setPauseOnExceptions`). A caught `TypeError`, `ReferenceError`,
+  `SyntaxError` or `RangeError` counts as an error, with its line in the author's page and "caught
+  by the page". A plain `Error` does not count: a refused request rejects with one, and catching
+  that is what the page should do.
+- **The verdict.** The check fails on an error, a refusal or a block. A browser that does not start
+  or does not finish is `checked: false`, which is not a verdict on the page.
+
+`plugin_draft_test` runs it for any package with a view:
+
+- a package that is only a view gets `stage: "view"`, the report under `view_check`, and a `next`
+  derived from the first fault;
+- a package with a tool and a view fails when its view does, even if its tests pass.
+
+Off, the answer is the one it was. The guide's `references/views.md` says what a pass does and
+does not show.
+
+**Where it runs.**
+
+- `AGENT_VIEW_CHECK_IMAGE` names an image built from `sandbox/viewcheck.Dockerfile`: Playwright's
+  Python image with the Python package pinned to its browsers (1.63.0). That image ships the
+  browsers but, at this tag, not the package.
+- The container runs with `--network none`, `--read-only` (tmpfs `/tmp`), `--cap-drop ALL`,
+  `no-new-privileges`, `--pids-limit 512` and `--memory 1g`. The page, the harness and the runner
+  are mounted read-only.
+- `local` runs the runner in the agent's Python, in local mode only, for development.
+- It starts through `fork_safe.run`.
+- It needs a Docker socket, as per-run code execution does. A deployment that runs code through
+  the gateway's service has no socket, so the check reports "could not start" and the test answers
+  as before. Moving it into that service is not done.
+
+**Measured.**
+
+- In the container (this session's Docker; the image built from the same base with the wheels
+  fetched on the host, because `docker build` here cannot verify the session proxy's certificate),
+  the shipped view template passed. It pressed 4 controls, made 4 requests (`files.list`,
+  `files.read`, `files.save`, `composer.stage`), saved `edited_sample.csv` and staged "Summarise the
+  file sample.csv.". Three runs took 2.96 to 3.04 s a call, 2.69 to 2.74 s of it in the browser.
+- A page with an undefined handler, a `fetch` to another address and a remote image failed with
+  "Uncaught ReferenceError: nope is not defined" (line 1) and three policy blocks.
+- In local mode, a page asking `files.list` with no capability declared was refused with the
+  page's own message.
+- The case study's bug, reproduced as `rag_pipeline/tests/data/view_case_study_page.html`, passed
+  the first build. With the debugger it fails, in the container (1.9 s) and locally:
+  `TypeError: Cannot set properties of null (setting 'textContent')`, "line 17, caught by the
+  page". Line 17 is the line that wrote the row count. The shipped template still passes (2.8 s).
+  A refusal the page catches is listed as a refusal, not an error.
+
+**Tests.** `test_view_check.py` has 21 tests:
+
+- the frame constants equal `bridge.ts`;
+- the check is off by default, and `local` works only in local mode;
+- the container's flags;
+- a browser that does not start is not a verdict;
+- the verdict's merging and ordering;
+- create mode reports a pass, fails a page that throws, keeps the old answer when off, and fails a
+  tool whose view throws;
+- the case study's page, a caught error's line, and a caught refusal;
+- five cases in a real browser, which skip without Python Playwright.
+
+With the create-mode wiring reverted, the 3 wiring tests fail. The rest test the new module. The
+case-study test failed against the first build.
 

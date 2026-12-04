@@ -540,6 +540,17 @@ is prose about `sandboxed_plugins.py`, so a rule changed there has to be changed
 test. Every failing draft result carries `next` (`create_mode.next_step`), derived from the failure,
 and a failure repeated in the same conversation says it is a repeat.
 
+**A draft's view is opened headless before the user sees it** (`agent_runtime/view_check.py`, stage
+208), where `AGENT_VIEW_CHECK_IMAGE` names a browser image (`sandbox/viewcheck.Dockerfile`; `local`
+uses this Python, local mode only). The browser opens the page in the frame and under the policy
+of `bridge.ts`, plays the host with one sample file, and presses each control. `plugin_draft_test`
+fails on a page error (one it catches itself included, seen through the debugger), a refused
+request or a blocked load. The frame's constants are copied from
+`bridge.ts`, and `test_view_check.py` reads that file to hold them equal: change one and change the
+other. The browser runs with `--network none`, a read-only root and no capabilities, because the
+page is model-written. It needs a Docker socket, so where code runs through the gateway's service
+there is no browser, and the test answers as before.
+
 **A user's guards and checks run in the sandbox too** (`agent_runtime/sandboxed_hooks.py`, stage 123).
 A plugin may declare a `before_tool` guard for the tools it names (no wildcard) and an `answer_check`.
 Only the turn's own user's installed hooks run, and each sees only its payload. A guard that times

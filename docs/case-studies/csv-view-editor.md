@@ -94,9 +94,11 @@ quoting. Asked about it, the agent read the new file in 15 s and quoted the awkw
 
 ## What is still missing
 
-- **The host cannot test a view.** The obvious next step: open the page headless in the sandbox
-  with a fake bridge, on a sample file the plugin ships, and report console errors and failed
-  requests before the user sees it. It would have caught this run's bug.
+- **The host cannot test a view.** Built since as stage 208: create mode's test opens the page
+  headless with a fake bridge and one sample file, and presses its controls. A first build listened
+  only for uncaught errors and missed this run's bug, because the page caught the TypeError itself.
+  With the debugger watching caught exceptions it reports it: "TypeError: Cannot set properties of
+  null (setting 'textContent')", line 17, caught by the page.
 - **WebRTC from the frame** is unmeasured (above).
 - **Only the author can use a view.** Sharing waits for a review step for shared plugins.
 - **A view cannot draw on the map,** by design. A plugin that wants a new kind of layer asks for

@@ -1,0 +1,21 @@
+<select id="file"><option value="">Choose…</option></select>
+<button id="save" disabled>Save</button>
+<span id="status"></span>
+<table id="grid"></table>
+<script>
+const $ = (id) => document.getElementById(id);
+const say = (t) => { $('status').textContent = t; };
+(async () => {
+  const { files } = await iguide.call('files.list');
+  for (const f of files) { const o = document.createElement('option'); o.value = f.id; o.textContent = f.name; $('file').append(o); }
+})();
+$('file').addEventListener('change', async () => {
+  try {
+    const { text } = await iguide.call('files.read', { id: $('file').value });
+    const rows = text.trim().split('\n');
+    $('grid').innerHTML = rows.map((r) => '<tr><td>' + r + '</td></tr>').join('');
+    $('rowcount').textContent = rows.length + ' rows';
+    $('save').disabled = false;
+  } catch (e) { say('Could not read it: ' + e.message); }
+});
+</script>

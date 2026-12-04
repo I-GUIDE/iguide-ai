@@ -795,8 +795,8 @@ event. Not yet: groups, and a user's layer-management plugin, which need level 1
 *Built for a plugin's own author (stage 139), and tested on a case: a user asking create mode for
 a CSV viewer and editor ([case study](case-studies/csv-view-editor.md)). The frame is two frames,
 because one sandboxed frame could still navigate itself out with data; the capabilities are
-`files.read`, `files.save` and `composer.stage`; sharing waits for the review step. Next: the host
-opens a view headless before the user does, which would have caught the case's one bug.*
+`files.read`, `files.save` and `composer.stage`; sharing waits for the review step. The host opens a draft's view headless before the user does
+([stage 208](agent-architecture-changes.md#stage-208)), and it catches the case's one bug.*
 
 - The plugin's page runs in an `iframe` with `sandbox="allow-scripts"` and without
   `allow-same-origin`, under a restrictive content security policy. It is served from a separate
