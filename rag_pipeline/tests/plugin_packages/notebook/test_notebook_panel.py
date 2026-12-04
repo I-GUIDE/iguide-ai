@@ -85,10 +85,8 @@ def test_the_panel_is_a_widget_whose_controls_name_only_the_plugins_tools():
     assert by_label["Run all"]["args"] == {"path": "{path}", "restart": True}
     assert by_label["Interrupt"]["args"]["action"] == "interrupt"
     assert by_label["Restart"]["args"]["action"] == "restart"
-    prompts = [c for c in panel["controls"] if c.get("action") == "prompt"]
-    assert [p["label"] for p in prompts] == ["Explain", "Fix", "Extend"]
-    assert all("{index}" in p["template"] and "{source}" in p["template"] for p in prompts)
-    assert "{error}" in by_label["Fix"]["template"], "Fix carries the cell's error, not only its source"
+    assert not [c for c in panel["controls"] if c.get("action") == "prompt"], \
+        "asking about a cell is a selection and a message, not a button (stage 210.4)"
     text = " ".join(c.get("text", "") for c in panel["controls"])
     assert "live kernel" in text and "no network" in text
     assert live.EVENT in nbp.PLUGIN.events

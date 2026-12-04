@@ -597,15 +597,12 @@ def prompt_sections(ctx: Any) -> Optional[List[str]]:
             "edit cells there too, so read a cell again before patching it.\n"]
 
 
-_CELL = "\n\nThe cell's source:\n\n```\n{source}\n```"
-
-#: The notebook panel (stages NB1 and 210.2). The page's ``notebook`` widget draws it: a picker,
-#: the cells with their outputs, the kernel's state. These controls are everything its buttons
-#: may do. The tool buttons run through panel_run (guards, the turn log, a ledger row the agent's
-#: next turn reads), and a value written here as it is ("replace", "interrupt", ``True``) is the
-#: only value its button can send. The prompt buttons put a question in the composer for the user
-#: to read and send. ``error`` is the page's text for the cell's error, or a line saying it had
-#: none.
+#: The notebook panel (stages NB1, 210.2 and 210.4). The page's ``notebook`` widget draws it: a
+#: picker, the cells with their outputs, the kernel's state. These controls are everything its
+#: buttons may do. The tool buttons run through panel_run (guards, the turn log, a ledger row the
+#: agent's next turn reads), and a value written here as it is ("replace", "interrupt", ``True``)
+#: is the only value its button can send. Asking about a cell is not a button since 210.4: the
+#: user selects cells and writes to the agent in the chat (``selection``).
 PANEL = {
     "title": "Notebook", "slot": "composer", "widget": "notebook",
     "controls": [
@@ -613,8 +610,7 @@ PANEL = {
             "Cells run in a live kernel in the sandbox, with no network. It keeps its variables "
             "between runs, as in Jupyter; Run all restarts it and runs every cell from the top.")},
         {"type": "input", "id": "path", "label": "Notebook"},
-        {"type": "input", "id": "index", "label": "Cell"},
-        {"type": "input", "id": "error", "label": "The cell's error"},
+        {"type": "input", "id": "index", "label": "Cell index (from 0, as the tools count)"},
         {"type": "source", "id": "source", "label": "Cell source", "language": "python"},
         {"type": "button", "label": "Open", "action": "tool", "tool": "notebook_read",
          "args": {"path": "{path}"}},
@@ -628,19 +624,11 @@ PANEL = {
          "args": {"path": "{path}", "action": "restart"}},
         {"type": "button", "label": "Save cell", "action": "tool", "tool": "notebook_edit",
          "args": {"path": "{path}", "action": "replace", "index": "{index}", "source": "{source}"}},
-        {"type": "button", "label": "Explain", "action": "prompt",
-         "template": "Explain cell {index} of the notebook {path}." + _CELL},
-        {"type": "button", "label": "Fix", "action": "prompt",
-         "template": ("Fix cell {index} of the notebook {path}, and run it in the kernel to check "
-                      "the fix." + _CELL + "\n\n{error}")},
-        {"type": "button", "label": "Extend", "action": "prompt",
-         # The user finishes the sentence: the staged text ends where they type.
-         "template": ("Cell {index} of the notebook {path}:\n\n```\n{source}\n```\n\n"
-                      "Add a cell after it that ")},
     ],
 }
 
 from . import live as _live  # noqa: E402
+from . import selection as _selection  # noqa: E402
 
 PLUGIN = Plugin(
     id="notebook", peers=ANALYZE, order=205, tools=_tools, when=_when,
@@ -654,6 +642,10 @@ PLUGIN = Plugin(
            "notebook_execute": ToolFlags(idempotent=False, executes_code=True)},
     after_tool=_live.after_tool, events=frozenset({_live.EVENT}), panel=PANEL,
     prompt_sections=prompt_sections,
+    # The cells the user selected in the pane: where, from the page; what, from the file.
+    request_fields=_selection.FIELDS,
+    read_request=_selection.read_request, bind_request=_selection.bind_request,
+    step_context=_selection.step_context,
     about="reading, editing and running Jupyter notebooks, in a live kernel or from the top; cells "
           "run in the sandbox",
     summary="reading, editing cell by cell, and running Jupyter notebooks in a live kernel in the "

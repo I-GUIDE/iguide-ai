@@ -26,12 +26,13 @@ export async function runPanelTool(cfg: AgentConfig, pluginId: string,
 }
 
 /** A tool's `error` in words. Most tools give a string; a notebook run gives the failing cell
- *  as an object, which printed as "[object Object]" (stage NB1). */
+ *  as an object, which printed as "[object Object]" (stage NB1). Its `cell` is an index from 0,
+ *  as the tools count; a reader counts from 1, as the notebook pane does (stage 210.3). */
 export function errorText(err: unknown): string {
   if (!err) return 'see the trace';
   if (typeof err !== 'object') return String(err);
   const e = err as { ename?: string; evalue?: string; cell?: number; message?: string };
-  if (e.ename) return `${e.cell !== undefined ? `cell ${e.cell}: ` : ''}${e.ename}${e.evalue ? `: ${e.evalue}` : ''}`;
+  if (e.ename) return `${typeof e.cell === 'number' ? `cell ${e.cell + 1}: ` : ''}${e.ename}${e.evalue ? `: ${e.evalue}` : ''}`;
   if (e.message) return String(e.message);
   return JSON.stringify(err).slice(0, 300);
 }

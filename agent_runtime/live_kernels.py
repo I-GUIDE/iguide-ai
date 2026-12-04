@@ -340,6 +340,7 @@ class LiveKernel:
     session: str = field(default_factory=lambda: uuid.uuid4().hex)
     lock: threading.Lock = field(default_factory=threading.Lock)
     executed: int = 0              # cells run since the kernel (re)started
+    ran: set = field(default_factory=set)   # which cells (by index) ran since then
 
     @property
     def backend(self) -> str:

@@ -220,7 +220,12 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 210 | [A live Jupyter kernel per notebook, and the notebook beside the chat](#stage-210) | 2026-12-04 | The maintainer's "live kernel + UI view". `notebook_execute` runs cells in an IPython kernel kept alive in the sandbox, one per notebook; the container keeps `--network none` because `kernel_bridge.py` relays the kernel protocol over its stdio. Local, Docker and the code execution service. A `notebook` event sends the notebook to a pane beside the chat. A restart lost iopub in 4 of 8 runs until the bridge nudged (0 of 6 after) |
 | 210.1 | [The live kernel on Docker](#stage-210-1) | 2026-12-04 | The sandbox image built and the kernel run in real containers, directly and through the service, also as uid 1000: first call 3.7 s direct, 1.2 s via the service. Found and fixed: the bridge's watcher reported a restarting kernel as dead |
 | 210.2 | [The live kernel and NB1's notebook panel, merged](#stage-210-2) | 2026-12-04 | "Merge them: live kernel plus the AI buttons". NB1's `controls` are the one panel mechanism; the controls drive the live kernel, with Explain/Fix/Extend per cell. Fixed while merging: Fix carries the error, the Docker kernel's figures (the image's Agg backend), a refusal names the matching button. On Docker in the browser: Fix turn 18-24 s, screen = file on 4/4 checks |
+| 210.3 | [The prototype's findings on the notebook pane](#stage-210-3) | 2026-12-04 | The prototype's test of 30d0480. The page counts cells from 1, the tools from 0. Only Ctrl/Cmd+Enter saves an edit, and a failed save says so. A NameError names the code cells above it that have not run in this kernel. The Docker test skips when the daemon cannot see its temp directory |
+| 210.4 | [Select cells and ask the agent; icon buttons](#stage-210-4) | 2026-12-04 | Asked through the prototype session: "select a cell and then ask the agent … instead of showing the buttons", and "replacing them with svg icons". The request names the notebook and the cells; the server reads them from the saved file. Explain, Fix and Extend are gone |
 | 211 | [A single-loop turn's trace says what runs](#stage-211) | 2026-12-04 | Asked through the prototype session: "revise the SSE messages to make them more consistent with what the agent is actually doing." A single-loop turn showed "Supervisor started / Next: analyze / Running analysis workflow / … / Supervisor finished", which a user read as the multi-agent version. The text of those events now comes from a table in `single_loop.py` in a single-loop turn ("Agent started / The agent takes the request / Working with its tools / …"). Event names, stages, nodes and routes are unchanged, and the peers keep their labels. Five scripted turns show no peer wording |
+| 212 | [The agent brings what it made to the front](#stage-212) | 2026-12-04 | A notebook the agent edits or runs comes to the front once a turn, one tab per path (`entry#thing` keys); the map comes forward on its first layer. |
+| 209.1 | [A tab highlights as one shape](#stage-209-1) | 2026-12-04 | The prototype showed the tab's name and × highlighting as separate pills; the whole tab now hovers as one. |
+| 213 | [Protected paths in two tiers](#stage-213) | 2026-12-04 | 20 of the last 76 stages failed admin mode's scope only on paths a person reviews anyway; seven protected labels are now graded and held for their owner, the rest stay refused. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -21593,6 +21598,171 @@ in the browser):
 **For the prototype.** Rebuild `iguide-codeexec` for the RUN line stage 210 added to
 `sandbox/Dockerfile` (`pip install --no-cache-dir ipykernel jupyter_client`, with its import
 check).
+## Stage 210.3 — The prototype's findings on the notebook pane {#stage-210-3}
+
+**Why.** The prototype server's session tested `30d0480` on its scratch server. It reported four
+findings, each fixed here with a check that failed first.
+
+1. **Cells were numbered from 0 on the page.** The tools take an index from 0, and the pane and
+   the staged prompts used it as it was. The user's second cell read "cell 1".
+   - Every number a person reads now counts from 1:
+     - the cell's label ("Cell 3");
+     - Run and Edit, with their transcript lines;
+     - the run line ("The run stopped at cell 3");
+     - `describeRun`'s "It failed: cell 3: …", where `error.cell` is the tool's index.
+   - Arguments keep the index: `{index}` and `cells: "2"` stay 0-based.
+   - Text the model reads gives both ("cell 3 (index 2)"), so it can call a tool with what the
+     user said.
+2. **Shift+Enter saved half an edit.** Typing a new line with Shift+Enter saved the cell as it
+   was and closed the editor.
+   - Only Ctrl+Enter or ⌘+Enter saves now, and the hint says so.
+   - Measured in the browser: Shift+Enter kept the editor open with `"…\nprint(total)"`, and
+     Ctrl+Enter saved it.
+   - A save that fails keeps the editor and its text, and says why: a refusal, the tool's
+     `ok: false`, or a failed request. Before, nothing showed.
+   - `Shell.runTool` now resolves to the run's result (null when the request failed). It resolved
+     to nothing before, and no caller used the value.
+3. **A NameError said nothing about cells that had not run.** The stage-210 note covered only a
+   new kernel. A kernel that had restarted, or had run only some cells, raised a bare NameError.
+   - Each kernel now keeps the indexes of the cells it ran since it started or restarted
+     (`LiveKernel.ran`).
+   - A NameError in a cell gets `error.hint` when code cells above it have not run in this
+     kernel. The hint names those cells, as "3 (index 2)". It is also the run's first note, which
+     the pane shows.
+   - Markdown cells and cells that did run are not named. A name the cell itself got wrong gets no
+     hint: after cells 1 to 3 ran, `undefined_name` raised a bare NameError.
+   - `test_a_name_error_after_a_restart_names_the_cells_that_have_not_run` failed first (no
+     `hint` key), then passed.
+4. **The Docker test failed under Docker outside of Docker.** The scratch server's agent talks to
+   the host's daemon through a mounted socket. A pytest `tmp_path` is a path that daemon cannot
+   see, so the kernel's workspace mount was an empty directory on the host.
+   - The fixture now runs one container that looks for a file in `tmp_path`, and skips with the
+     reason when it finds none.
+   - The docstring says to run the test with `--basetemp` under a directory both sides mount at
+     the same path.
+   - Here, where the daemon is this machine's, the test runs (2 passed).
+
+## Stage 210.4 — Select cells and ask the agent; icon buttons {#stage-210-4}
+
+**Why.** The user, relayed by the prototype session, in three messages. The second replaced the
+first:
+
+- "Can we make the logic more agent centric instead of button centric, for example can we select
+  a cell and then ask the agent to explain in the chat instead of showing the buttons?"
+- "For those remaining buttons, also try replacing them with svg icons."
+
+The first message had asked for hover-only icons for Explain, Fix and Extend. The second
+withdrew it.
+
+**What the user does.**
+
+- Click a cell to select it. Shift-click selects a range, and Esc, the chip's × or "Clear"
+  clears it.
+- While cells are selected:
+  - a chip above the message box says which, for example "growth.ipynb · cell 3 · error";
+  - the box's placeholder reads "Ask why cell 3 failed…", or "Ask about cell 3…";
+  - whatever the user types goes with the selection, until they clear it.
+- The Explain, Fix and Extend buttons and their prompt controls are gone. So are the panel's
+  `number` and `error` inputs, which only they used.
+- A click on a selected cell keeps it selected. The suggested "click again to clear" was tried
+  and withdrawn. Double-clicking to edit starts with a click, so the cell was selected after the
+  edit. The click the user then made to ask about it unselected it. That was measured in the
+  browser, and the request went with no selection.
+
+**What the request carries: where, never what.**
+
+- The page sends `notebookSelection: {path, cells}`, with indexes from 0. It also adds a sentence
+  to the question ("About cell 3 of the notebook growth.ipynb, selected in the notebook pane."),
+  so the turn's record names the selection.
+- The notebook plugin declares the field (`request_fields`, `read_request`, `bind_request`;
+  `selection.py`). `clean` keeps only:
+  - a relative `.ipynb` path;
+  - up to 20 distinct non-negative integer indexes.
+
+  Anything else the page sends, such as a `source` key, is dropped.
+- The plugin's `step_context` reads the cells from the notebook in the conversation's working
+  directory, through `resolve_workspace_file`, the boundary the tools use. It gives the model,
+  numbered both ways:
+  - each cell's source;
+  - its saved outputs;
+  - its error: name, value and the traceback's last 12 lines, colour codes removed.
+
+  The model therefore reads the cell as saved, not as a page reports it. A page cannot put text
+  in front of the model by calling it a cell.
+- **Read once a turn.** The text is kept in `ctx.handles`. Re-read at each step, the agent's own
+  edit of the cell would change the text, and the loop would add it again, as if the user had
+  said something new (`test_read_once_a_turn_so_the_agents_own_edit_is_not_a_new_message`).
+- **Under 2,000 characters.** That is the most the single loop keeps of one plugin's step note
+  (`STEP_CONTEXT_MAX_CHARS`):
+  - source is cut at 700 characters, each output at 400, and the whole at 1,900;
+  - a cut text ends with the `notebook_read` call that reads the cells whole.
+- A notebook not in the working directory, a cell past the notebook's end, or a path outside the
+  directory is said as such, not guessed.
+
+**Icons.**
+
+- The pane header: a kernel pill with a dot (idle, busy, no kernel), then 30 px icon buttons:
+  - Run all, Interrupt, Restart;
+  - a divider;
+  - Download, Close.
+
+  Each has a title and an aria-label with the words.
+- The run triangle sits in the gutter under the `[n]` count. It shows on hover, on keyboard
+  focus, on the selected cell, and always on a device without hover.
+- An error output has an alert icon before its name.
+- The icons are Tabler's outline paths (MIT licence), vendored in `plugins/notebook/icons.tsx`
+  and drawn in `currentColor`. No font or dependency was added.
+
+**The shell.** It gained one slot, `composer.placeholder`: a hook whose first non-null answer
+replaces the message box's placeholder. The page has no other way to say what the next message
+carries. The chip uses the existing `composer.top` slot.
+
+**Two click bugs, found by driving the page.**
+
+- The first version ignored a click while the page held a text selection, so that the user could
+  copy. A shift-click leaves a real selection behind, and the next click, inside it, was taken
+  for copying and selected nothing.
+- The rule now is the mouse's movement: a click that moved more than 4 px between press and
+  release is a drag. A shift-press stops the browser from selecting text at all.
+
+**A phone, and a fix to stage 209.**
+
+- Below 760 px the page hides the pane beside the chat and keeps the chat.
+- Stage 209 wrapped the panes in `.mainpanes`, and that wrapper was not added to the rule. On an
+  iPhone 13 viewport the notebook's turn left an empty tab strip filling the screen, and the
+  composer was off it.
+- `.app.map-on .mainpanes` is now in the rule. Measured after the fix: the composer is visible,
+  and nothing is wider than the screen.
+- On a phone the notebook is therefore not shown, as the map is not. Cells can be selected only
+  where the pane fits.
+
+**Measured** (local mode; Lumen deepseek-v4-flash; Docker kernel; the page driven in Chromium):
+
+- A turn built growth.ipynb in 34 s, with 0 prompt buttons and 5 header icon buttons.
+- In the pane, cell 3 was edited to `sum(ratez)` and run, and showed `NameError` with its icon.
+- Clicking cell 3 showed the chip "growth.ipynb · cell 3 · error" and the placeholder "Ask why
+  cell 3 failed…".
+- A shift-click on cell 2 changed the chip to "cells 2–3". Esc removed it. A click on cell 3
+  selected it again.
+- The message "why does this fail? fix it and run it" went with
+  `notebookSelection: {"path": "growth.ipynb", "cells": [2]}`.
+- The conversation log (`AGENT_CONVERSATION_LOG=1`) holds the notebook plugin's step note: cell 3
+  (index 2) with its source and NameError traceback, read from the file.
+- In 20 to 42 s the agent fixed the cell (`sum(rates)`), ran it, and the pane showed `110.00000000000001`.
+
+**Tests.**
+
+- `rag_pipeline/tests/plugin_packages/notebook/test_cell_selection.py` (6): the request's
+  cleaning, the text and its numbering, once a turn, the missing cases, the 2,000-character fit,
+  and the registry accepting the field.
+- `test_notebook_panel.py` asserts that no prompt control is left.
+- `notebook.check.ts`:
+  - selection: click, shift-click both ways, a click keeps a selection, another notebook;
+  - the phrases, the chip and the placeholder;
+  - the request's shape;
+  - trimming a selection when cells disappear;
+  - the 1-based run line and `describeRun`.
+
 
 ## Stage 212 — The agent brings what it made to the front {#stage-212}
 

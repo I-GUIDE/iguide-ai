@@ -8,11 +8,16 @@
 // cells, and stages questions about them, through the controls the backend declares
 // (NotebookPane). No plugin code of a user's runs here, and this page can do nothing the declared
 // controls do not.
+//
+// Cells the user selects in the pane go with their next messages (stage 210.4): a chip above the
+// message box says which, and the request names the notebook and the cells, never their text. The
+// agent reads the cells from the saved file (agent_runtime/plugins/packages/notebook/selection.py).
 import { useEffect } from 'react';
 import type { StreamEvent, TabMarks } from './model';
-import { notes, tabMove } from './model';
+import { Icon } from './icons';
+import { chipText, notes, placeholderFor, selectionRequest, tabMove } from './model';
 import { NotebookPane } from './NotebookPane';
-import { EMPTY, KEY, loadPanel, nbStore, openBook, quietRead, receive } from './store';
+import { EMPTY, KEY, clearSelection, loadPanel, nbStore, openBook, quietRead, receive } from './store';
 import { host } from '../../shell/host';
 import { baseKey, instanceOf, tabKey } from '../../shell/tabs';
 import { useShell } from '../../shell/ShellContext';
@@ -85,6 +90,33 @@ function NotebookButton() {
   );
 }
 
+/** Inside the composer, above the box: the selected cells, which go with the next message. */
+function SelectionChip() {
+  const shell = useShell();
+  const sel = useStore(nbStore, (s) => s.selected);
+  const cells = useStore(nbStore, (s) => (s.selected ? s.books[s.selected.path]?.notebook.cells : undefined));
+  if (!sel) return null;
+  const text = chipText(sel, cells);
+  return (
+    <div className="nb-chip-row">
+      <span className="nb-chip" title="Sent with your message: the agent reads these cells from the saved notebook">
+        <button type="button" className="nb-chip-open" aria-label={`Show ${text} in the notebook`}
+                onClick={() => showBook(shell, sel.path)}>
+          <Icon name="notebook" size={14} /> {text}
+        </button>
+        <button type="button" className="nb-chip-x" aria-label={`Remove ${text} from the message`}
+                title="Remove from the message" onClick={clearSelection}><Icon name="close" size={13} /></button>
+      </span>
+    </div>
+  );
+}
+
+function usePlaceholder(): string | null {
+  const sel = useStore(nbStore, (s) => s.selected);
+  const cells = useStore(nbStore, (s) => (s.selected ? s.books[s.selected.path]?.notebook.cells : undefined));
+  return sel ? placeholderFor(sel, cells) : null;
+}
+
 /** Above the composer while the plugin's panel is open under Tools: what a run does, the
  *  conversation's notebooks, and a button to show the pane (stage NB1). */
 function NotebookWidget({ composer }: { composer: ComposerApi }) {
@@ -118,6 +150,8 @@ export const plugin: FrontendPlugin = {
     h.add('main', { Component: NotebookPane, useLabel: useTabLabel, stoppedNote: 'The kernel keeps what already ran.' },
           { key: KEY, order: 30 });
     h.add('composer.buttons', { Component: NotebookButton }, { order: 20 });
+    h.add('composer.top', { Component: SelectionChip }, { order: 20 });
+    h.add('composer.placeholder', { usePlaceholder }, { order: 20 });
     h.add('panel.widgets', {
       Component: NotebookWidget,
       suggestions: ['Make a notebook that plots y = x² for x from 0 to 10, building it a cell at a time'],
@@ -131,6 +165,17 @@ export const plugin: FrontendPlugin = {
       let ran = false;
       const marks: TabMarks = new Map();
       return {
+        // Selected cells go with each message the user sends (a panel button's run asks no
+        // request), until cleared: where they are, for the agent to read; and a sentence naming them,
+        // so the question's record says what it was about.
+        request(req) {
+          const sel = nbStore.get().selected;
+          if (!sel) return;
+          const { field, hint } = selectionRequest(sel);
+          req.extra.notebookSelection = field;
+          req.hints.push(hint);
+          turn.addTrace({ text: hint, kind: 'node' });
+        },
         events: { notebook: (payload: StreamEvent) => { got = true; onNotebook(payload, marks); } },
         toolCall: () => { ran = true; },
         settle: async () => {

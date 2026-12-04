@@ -84,6 +84,32 @@ def test_a_new_kernel_says_the_earlier_cells_have_not_run_in_it():
 
 
 @kernel
+def test_a_name_error_after_a_restart_names_the_cells_that_have_not_run():
+    """Stage 210.3: the prototype ran cell 3 of a kernel that had not run cells 1 and 2, and the
+    pane showed a bare NameError. A kernel that was not new said nothing about why."""
+    t = tools()
+    build(t, ["a = 1"])
+    assert call(t["notebook_edit"], path="a.ipynb", action="insert", source="# Notes", cell_type="markdown")["ok"]
+    build(t, ["b = a + 1", "b * 10"])
+    assert call(t["notebook_execute"], path="a.ipynb", cells="0-2")["ok"]
+    call(t["notebook_kernel"], path="a.ipynb", action="restart")
+    got = call(t["notebook_execute"], path="a.ipynb", cells="3")
+    assert got["error"]["ename"] == "NameError" and "new_kernel" not in got
+    hint = got["error"]["hint"]
+    assert hint == got["notes"][0], "the pane shows the first notes"
+    assert "cell 4 (index 3)" in hint and "1 (index 0), 3 (index 2)" in hint, hint
+    assert "2 (index 1)" not in hint, "a markdown cell is not run"
+    # Cells that did run in this kernel are not named; a NameError of the cell's own is not hinted.
+    assert call(t["notebook_execute"], path="a.ipynb", cells="0")["ok"]
+    got = call(t["notebook_execute"], path="a.ipynb", cells="3")
+    assert "1 (index 0)" not in got["error"]["hint"] and "3 (index 2)" in got["error"]["hint"]
+    assert call(t["notebook_execute"], path="a.ipynb", cells="2-3")["ok"]
+    assert call(t["notebook_edit"], path="a.ipynb", action="insert", source="undefined_name")["ok"]
+    got = call(t["notebook_execute"], path="a.ipynb", cells="4")
+    assert got["error"]["ename"] == "NameError" and "hint" not in got["error"]
+
+
+@kernel
 def test_a_cell_past_its_time_is_interrupted_and_the_kernel_keeps_its_state():
     t = tools()
     build(t, ["keep = 7", "import time\ntime.sleep(120)", "keep"])
