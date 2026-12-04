@@ -208,6 +208,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 200 | [The note about switches stays on](#stage-200) | 2026-12-04 | The maintainer's item 2. With everything off, the prototype's prompt was the same 6,648 characters it had with no switch, because `tool_availability`, the plugin that says what is off, was switched off with the rest. `Plugin.always_on` (a reason) keeps a plugin out of the user's switches and lists it under Always on; `tool_availability` declares it. All off: 6,648 characters and no note before, 9,890 with the note after |
 | 201 | [A promise with no action is handed back once](#stage-201) | 2026-12-04 | The maintainer's item 3. With everything off, three of four questions on the prototype ended on a promise and 0 tool calls ("Let me geocode both places first.", 1.3 s). A core check in the single loop: a turn with no tool call whose reply ends on an announced step gets one more step with that observation (make the call, answer from what you know, or say the tool is not available). In the core because a plugin's check is gone when everything is off. Replayed over 443 recorded answers: 0 fire |
 | 202 | ["What can you do?" lists the user's own set](#stage-202) | 2026-12-04 | The maintainer's item 4. With everything off, the prototype's capability answer listed the whole catalogue: it came from every `make_*tools` factory in the code. It now comes from what `resolve_tools` binds for the caller on this deployment's turns; switched-off and not-installed tools are named apart; areas are plugins. One user, everything on: 76 tools before (2 never bound, 15 bound ones missing), 91 after; everything off: 76 before, 0 after |
+| 203 | [A tool call written as text](#stage-203) | 2026-12-04 | The prototype's all-off probe at `213589c`: with no tools in the request, deepseek-v4-flash wrote its tool calls as DSML markup and it reached the user as the answer (2 of 4 questions; one after 242.8 s). The final answer drops the markup (`strip_tool_markup`, beside the inline-reasoning strip), and the single loop hands such a reply back once, naming the tool and whether it is bound (`tool_call_as_text`). 0 recorded answers hold the markup |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -20387,3 +20388,52 @@ There is no kernel: each run starts from the top, and the panel says so.
 
 24 of the 25 new Python tests fail on the base commit; the one that passes is the positive case
 "a widget declares its controls", which the base accepted by ignoring `controls`.
+
+## Stage 203 — A tool call written as text {#stage-203}
+
+**Why.** Measured by the prototype server session at `213589c` (deepseek-v4-flash, single loop,
+loopback local mode, every switchable plugin off), on the four questions of the all-off probe:
+
+- Q1 answered `<｜DSML｜tool_calls> <｜DSML｜invoke name="geocode_places"> …`, and Q3 the same.
+- Q2 took 242.8 s and ended "Let me start with a web search… `<｜DSML｜tool_calls> <invoke
+  name="web_search"> …`".
+
+The server's reading: a request that carries tools gets the model's template parsed into
+`tool_calls`, and with none bound nothing is parsed, so the markup arrives as content and goes to
+the user. Stage 201's check reads the last sentence, which here is markup, not "Let me…", so it
+would not have caught these.
+
+**What changed.**
+
+- `runtime_utils.tool_markup_names` reads DeepSeek's two template shapes. One is V3's
+  `<｜tool▁calls▁begin｜>…<｜tool▁sep｜>name`. The other is DSML, `<｜DSML｜tool_calls>` /
+  `<｜DSML｜invoke name="…">`, where an inner `<invoke>` may lack the prefix, plus plain
+  `<tool_calls>` / `<function_calls>`. `strip_tool_markup` removes each block from its opening
+  token to its closing one, or to the end when unclosed. An answer that was only markup becomes
+  one plain sentence naming what it tried to call, never empty. `sanitize_answer_links`, which
+  every final answer goes through (the synthesize node and both chat-service paths), applies it
+  beside stage 187.1's inline-reasoning strip.
+- `code_loop`: `CHECK_TOOL_MARKUP` (`tool_call_as_text`), single loop only, once a run, whatever
+  the turn did before. It runs before the promise check, so one hand-back covers a promise
+  followed by markup. The observation says text is not a call, nothing ran, and the user would
+  see the markup. For a tool not in the list: answer from what you know, or say it is not
+  available, perhaps switched off under Tools > Installed > Built-in tools. For a bound one: make
+  the call through the tool interface.
+
+Not changed: the T12 trace in `gis_harness/runs/s149-after/` has a DSML fragment inside a real
+call's arguments (`op: ">=\n<｜DSML｜parameter …"`). That is a server parser leak into `args`, and
+a different case.
+
+**Measured.** Replayed over every recorded answer in `gis_harness/runs/` and `dsh_proof/`: 0 hold
+the markup. The only hit is the T12 argument above. The probe's own shapes, scripted: the markup
+is handed back once and never reaches the user. Live: the server's next all-off probe.
+
+**Tests** (`test_tool_call_as_text.py`, new, 5; the three loop tests fail first, and the two strip
+tests could not import before):
+
+- each shape is read, and HTML-like prose is not;
+- it never reaches the user;
+- the loop is told once that nothing ran and the tool is not there;
+- a bound tool written as text is told to call it;
+- markup after a promise is caught by this check first.
+

@@ -82,6 +82,53 @@ def strip_inline_reasoning(text: Optional[str]) -> str:
     return rest if rest else head.strip()
 
 
+# A tool call the model wrote as TEXT (stage 203). DeepSeek's chat template has two shapes:
+# V3's `<｜tool▁calls▁begin｜>…<｜tool▁sep｜>name…` and the DSML one,
+# `<｜DSML｜tool_calls>` / `<｜DSML｜invoke name="x">` (an invoke inside may lack the prefix). A server
+# parses them into `tool_calls` when the request carries tools; with none bound (every plugin
+# switched off) the prototype's all-off probe at 213589c got them as the answer, and the user saw
+# the markup.
+_TOOL_MARKUP_START_RE = re.compile(
+    r"<\s*｜\s*(?:DSML\s*｜\s*)?(?:tool_calls|function_calls|invoke|tool▁calls▁begin|tool▁call▁begin)"
+    r"|<(?:tool_calls|function_calls)>", re.I)
+_TOOL_MARKUP_END_RE = re.compile(
+    r"</\s*｜\s*DSML\s*｜\s*(?:tool_calls|function_calls)\s*>|<\s*｜\s*tool▁calls▁end\s*｜\s*>"
+    r"|</(?:tool_calls|function_calls)>", re.I)
+_TOOL_MARKUP_NAME_RE = re.compile(r"invoke\s+name\s*=\s*\"([\w.-]+)\"|tool▁sep\s*｜\s*>\s*([\w.-]+)", re.I)
+
+
+def tool_markup_names(text: Optional[str]) -> List[str]:
+    """The tool names in tool-call markup written into *text*, in order; [] when there is none.
+    A block with no readable name gives ``["?"]``."""
+    if not text or not _TOOL_MARKUP_START_RE.search(text):
+        return []
+    names = [a or b for a, b in _TOOL_MARKUP_NAME_RE.findall(text)]
+    return list(dict.fromkeys(names)) or ["?"]
+
+
+def strip_tool_markup(text: Optional[str]) -> str:
+    """*text* without tool-call markup. Each block goes from its opening token to its closing one,
+    or to the end of the text when it is not closed. Never emptied here: an answer that was only
+    markup becomes a plain sentence naming what it tried to call."""
+    if not text:
+        return text or ""
+    names = tool_markup_names(text)
+    if not names:
+        return text
+    out = text
+    for _ in range(8):
+        m = _TOOL_MARKUP_START_RE.search(out)
+        if not m:
+            break
+        end = _TOOL_MARKUP_END_RE.search(out, m.end())
+        out = out[:m.start()] + (out[end.end():] if end else "")
+    out = out.strip()
+    if out:
+        return out
+    shown = ", ".join(n for n in names if n != "?") or "a tool"
+    return (f"I tried to use {shown}, which is not available in this turn, so nothing was run.")
+
+
 def sanitize_answer_links(
     text: Optional[str],
     *,
@@ -103,7 +150,7 @@ def sanitize_answer_links(
     """
     if not text:
         return text or ""
-    out = strip_sandbox_uris(strip_inline_reasoning(text))
+    out = strip_sandbox_uris(strip_tool_markup(strip_inline_reasoning(text)))
     ids = {str(i).lower() for i in (allowed_file_ids or []) if i}
     urls = {str(u) for u in (allowed_urls or []) if u}
     verifying = bool(ids or urls)
