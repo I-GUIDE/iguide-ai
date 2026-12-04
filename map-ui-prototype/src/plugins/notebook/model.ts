@@ -76,10 +76,12 @@ export function errorOf(cell: NbCell): string {
   return `The error it raised:\n\n\`\`\`\n${err.ename}: ${err.evalue}${tb ? `\n${tb}` : ''}\n\`\`\``;
 }
 
-/** The field values a cell fills: the notebook, the cell's index, its source as on screen (the
- *  draft, when there is one), and its error. */
+/** The field values a cell fills: the notebook, the cell's index (from 0, as the tools count) and
+ *  number (from 1, as a reader counts: what the page and a staged prompt say), its source as on
+ *  screen (the draft, when there is one), and its error. */
 export function cellValues(path: string, index: number, cell: NbCell, draft?: string): Record<string, string> {
-  return { path, index: String(index), source: draft ?? joined(cell.source), error: errorOf(cell) };
+  return { path, index: String(index), number: String(index + 1), source: draft ?? joined(cell.source),
+           error: errorOf(cell) };
 }
 
 /** A tool control's arguments. An argument that is one field whole takes the field's value
@@ -104,11 +106,11 @@ export function promptFor(template: string, values: Record<string, string>): str
   return fillTemplate(template, values);
 }
 
-/** One line about the last run, or null. */
+/** One line about the last run, or null. Cells are counted from 1 here, as a reader counts. */
 export function runLine(run: NbRun | null | undefined): string | null {
   if (!run) return null;
   if (run.timed_out) return 'The run timed out; the cell was interrupted and the kernel kept its other state.';
-  if (run.error_cell !== undefined && run.error_cell !== null) return `The run stopped at cell ${run.error_cell} with an error.`;
+  if (run.error_cell !== undefined && run.error_cell !== null) return `The run stopped at cell ${run.error_cell + 1} with an error.`;
   if (run.ok) return null;
   return run.error ? `The run did not start: ${run.error.slice(0, 300)}` : 'The run did not finish.';
 }

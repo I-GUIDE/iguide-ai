@@ -613,7 +613,8 @@ PANEL = {
             "Cells run in a live kernel in the sandbox, with no network. It keeps its variables "
             "between runs, as in Jupyter; Run all restarts it and runs every cell from the top.")},
         {"type": "input", "id": "path", "label": "Notebook"},
-        {"type": "input", "id": "index", "label": "Cell"},
+        {"type": "input", "id": "index", "label": "Cell index (from 0, as the tools count)"},
+        {"type": "input", "id": "number", "label": "Cell number (from 1, as a reader counts)"},
         {"type": "input", "id": "error", "label": "The cell's error"},
         {"type": "source", "id": "source", "label": "Cell source", "language": "python"},
         {"type": "button", "label": "Open", "action": "tool", "tool": "notebook_read",
@@ -629,13 +630,13 @@ PANEL = {
         {"type": "button", "label": "Save cell", "action": "tool", "tool": "notebook_edit",
          "args": {"path": "{path}", "action": "replace", "index": "{index}", "source": "{source}"}},
         {"type": "button", "label": "Explain", "action": "prompt",
-         "template": "Explain cell {index} of the notebook {path}." + _CELL},
+         "template": "Explain cell {number} (index {index}) of the notebook {path}." + _CELL},
         {"type": "button", "label": "Fix", "action": "prompt",
-         "template": ("Fix cell {index} of the notebook {path}, and run it in the kernel to check "
+         "template": ("Fix cell {number} (index {index}) of the notebook {path}, and run it in the kernel to check "
                       "the fix." + _CELL + "\n\n{error}")},
         {"type": "button", "label": "Extend", "action": "prompt",
          # The user finishes the sentence: the staged text ends where they type.
-         "template": ("Cell {index} of the notebook {path}:\n\n```\n{source}\n```\n\n"
+         "template": ("Cell {number} (index {index}) of the notebook {path}:\n\n```\n{source}\n```\n\n"
                       "Add a cell after it that ")},
     ],
 }

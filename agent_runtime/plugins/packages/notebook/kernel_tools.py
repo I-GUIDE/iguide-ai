@@ -125,9 +125,24 @@ def _settle(kernel: Any) -> str:
     return restart(kernel)
 
 
+def _unrun_hint(nb: Dict[str, Any], cell: int, ran: set) -> Optional[str]:
+    """A NameError in cell ``cell`` when code cells above it have not run in this kernel: the name
+    is most likely one of theirs. Cells counted from 1, as the pane shows them, with the index."""
+    from . import source_of
+
+    missing = [j for j in range(cell) if nb["cells"][j].get("cell_type") == "code"
+               and source_of(nb["cells"][j]).strip() and j not in ran]
+    if not missing:
+        return None
+    shown = ", ".join(f"{j + 1} (index {j})" for j in missing[:6]) + (" and more" if len(missing) > 6 else "")
+    return (f"cell {cell + 1} (index {cell}) uses a name that is not defined, and code cells above "
+            f"it have not run in this kernel: {shown}. Run them first, or run all.")
+
+
 def restart(kernel: Any) -> str:
     kernel.channel.op("restart")
     kernel.executed = 0
+    kernel.ran.clear()
     try:
         got = protocol.execute(kernel.channel, "", kernel.session, 90, silent=True)
     except protocol.ChannelClosed:
@@ -195,6 +210,7 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
                 state_note = "dead"
                 break
             kernel.executed += 1
+            kernel.ran.add(i)
             ran.append((i, {"source": source, **got}))
             if got["timed_out"]:
                 try:
@@ -209,6 +225,10 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
             if errors or got["status"] != "ok":
                 first = errors[0] if errors else {"ename": got["status"], "evalue": ""}
                 error = {"cell": i, "ename": first.get("ename", ""), "evalue": str(first.get("evalue", ""))[:1000]}
+                hint = _unrun_hint(nb, i, kernel.ran) if error["ename"] == "NameError" else None
+                if hint:
+                    error["hint"] = hint
+                    notes.insert(0, hint)
                 break
         files = _offered(ws, before, rel)
     finally:

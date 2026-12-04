@@ -82,7 +82,7 @@ function Cell({ cell, index, path, shell }: { cell: NbCell; index: number; path:
   const canRun = cell.cell_type === 'code' && !!toolControl(panel, 'Run this cell');
   const canSave = !!toolControl(panel, 'Save cell');
   const save = () => {
-    if (draft !== null && draft !== source) void press(shell, 'Save cell', values, `Edit cell ${index} of ${path}`, null);
+    if (draft !== null && draft !== source) void press(shell, 'Save cell', values, `Edit cell ${index + 1} of ${path}`, null);
     setDraft(null);
   };
   const asks = promptControls(panel).map((p) => (
@@ -96,13 +96,13 @@ function Cell({ cell, index, path, shell }: { cell: NbCell; index: number; path:
   const count = cell.cell_type === 'code' ? (running === index ? '*' : cell.execution_count ?? ' ') : '';
   return (
     <section className={`nb-cell nb-${cell.cell_type}${running === index ? ' nb-running' : ''}${failed ? ' nb-failed' : ''}`}
-             aria-label={`Cell ${index}`} data-cell={index}>
+             aria-label={`Cell ${index + 1}`} data-cell={index}>
       <div className="nb-gutter">
         {cell.cell_type === 'code' && <span className="nb-count">[{count}]</span>}
         {canRun && draft === null && (
-          <button type="button" className="nb-run" disabled={busy} title={`Run cell ${index} in the kernel`}
-                  aria-label={`Run cell ${index}`}
-                  onClick={() => void press(shell, 'Run this cell', values, `Run cell ${index} of ${path}`, index)}>▶</button>
+          <button type="button" className="nb-run" disabled={busy} title={`Run cell ${index + 1} in the kernel`}
+                  aria-label={`Run cell ${index + 1}`}
+                  onClick={() => void press(shell, 'Run this cell', values, `Run cell ${index + 1} of ${path}`, index)}>▶</button>
         )}
       </div>
       <div className="nb-body">
@@ -112,17 +112,19 @@ function Cell({ cell, index, path, shell }: { cell: NbCell; index: number; path:
             : <pre className="nb-src" onDoubleClick={() => canSave && setDraft(source)} title={canSave ? 'Double-click to edit' : undefined}>{source || ' '}</pre>
         ) : (
           <div className="nb-edit">
-            <textarea value={draft} spellCheck={false} aria-label={`Edit cell ${index}`}
+            <textarea value={draft} spellCheck={false} aria-label={`Edit cell ${index + 1}`}
                       rows={Math.min(24, Math.max(3, draft.split('\n').length + 1))}
                       onChange={(e) => setDraft(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && (e.shiftKey || e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); }
+                        // Ctrl/Cmd+Enter saves. Not Shift+Enter: a newline typed that way saved
+                        // half an edit and closed the editor (prototype, stage 210.3).
+                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); }
                         else if (e.key === 'Escape') setDraft(null);
                       }} />
             <div className="nb-edit-actions">
               <button type="button" disabled={busy} onClick={save}>Save</button>
               <button type="button" onClick={() => setDraft(null)}>Cancel</button>
-              <span className="nb-hint">Shift+Enter saves</span>
+              <span className="nb-hint">Ctrl+Enter or ⌘+Enter saves</span>
             </div>
           </div>
         )}

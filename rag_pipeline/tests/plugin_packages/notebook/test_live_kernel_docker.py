@@ -5,7 +5,12 @@ execution service (gateway G2) with the agent talking to it over HTTP.
 Integration tests: opt in with ``-m integration``. They skip without Docker or without the
 sandbox image (``AGENT_CODE_EXEC_IMAGE``, default ``iguide-codeexec``, built from ``sandbox/``,
 which installs ipykernel since stage 210). Nothing here touches a network: the containers run with
-``--network none``, and the service listens on 127.0.0.1."""
+``--network none``, and the service listens on 127.0.0.1.
+
+Docker mounts the work root by its path on the daemon's host. Where the daemon is not this
+machine's (Docker outside of Docker: a socket mounted into a container), a pytest ``tmp_path`` is
+not a path the daemon can see, and the tests skip, saying so. Run them there with ``--basetemp``
+under a directory both sides mount at the same path, as a deployment does with its work root."""
 from __future__ import annotations
 
 import json
@@ -37,8 +42,21 @@ def _image_ready() -> bool:
 needs_image = pytest.mark.skipif(not _image_ready(), reason=f"no docker, or image {IMAGE} is not built")
 
 
+def _daemon_sees(path) -> bool:
+    """Whether the Docker daemon mounts ``path`` as this process sees it (not, under Docker outside
+    of Docker, an empty directory of the same name on the daemon's host)."""
+    path.mkdir(parents=True, exist_ok=True)
+    (path / ".daemon-probe").write_text("x")
+    got = subprocess.run(["docker", "run", "--rm", "--network", "none", "-v", f"{path}:/probe:ro",
+                          IMAGE, "test", "-f", "/probe/.daemon-probe"], capture_output=True)
+    return got.returncode == 0
+
+
 @pytest.fixture(autouse=True)
 def store(tmp_path, monkeypatch):
+    if _image_ready() and not _daemon_sees(tmp_path):
+        pytest.skip(f"the Docker daemon cannot see {tmp_path} (Docker outside of Docker?): "
+                    "run with --basetemp under a path both sides mount at the same place")
     monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path / "store"))
     monkeypatch.setenv("AGENT_CODE_EXEC_WORK_ROOT", str(tmp_path / "work"))
     monkeypatch.setenv("AGENT_PUBLIC_BASE_URL", "")
