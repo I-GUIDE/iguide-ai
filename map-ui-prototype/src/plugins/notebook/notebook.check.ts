@@ -4,8 +4,8 @@ import './nb.check';
 import type { PanelDecl } from '../../panels';
 import { describeRun } from '../../panelRun';
 import type { NbCell, NotebookEvent } from './nb';
-import { EMPTY_STATE, applyEvent, argsFor, cellValues, cellsPhrase, chipText, keepSelection, notes, placeholderFor,
-         runLine, selectCells, selectionRequest, toolControl } from './model';
+import { EMPTY_STATE, type TabMarks, applyEvent, argsFor, cellValues, cellsPhrase, chipText, keepSelection, notes,
+         placeholderFor, runLine, selectCells, selectionRequest, tabMove, toolControl } from './model';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -98,6 +98,20 @@ eq('a run that failed in a cell says so in words, not [object Object], and ends 
    describeRun('Run all', { status: 'ran', tool: 'notebook_execute', ok: true, callId: 'c', events: [],
      content: JSON.stringify({ ok: false, error: { cell: 3, ename: 'NameError', evalue: "name 'totl' is not defined" } }) }, 0),
    "Ran `notebook_execute` from the panel button \"Run all\". It failed: cell 4: NameError: name 'totl' is not defined. The agent will see the result in your next message.");
+
+// Stage 212: what the agent's notebook event does to the notebook's tab.
+{
+  const marks: TabMarks = new Map();
+  const ev = (path: string, tool: string) => ({ ...book(path, []), tool });
+  eq('a read opens the tab behind', tabMove(ev('a.ipynb', 'notebook_read'), marks), 'behind');
+  eq('a second read in the turn leaves it alone', tabMove(ev('a.ipynb', 'notebook_read'), marks), null);
+  eq('an edit brings it to the front', tabMove(ev('a.ipynb', 'notebook_edit'), marks), 'front');
+  eq('the next run in the same turn does not take the front back', tabMove(ev('a.ipynb', 'notebook_run'), marks), null);
+  eq('another notebook executed comes to the front', tabMove(ev('b.ipynb', 'notebook_execute'), marks), 'front');
+  eq('a kernel action opens behind', tabMove(ev('c.ipynb', 'notebook_kernel'), marks), 'behind');
+  eq('a listing touches no tab', tabMove({ notebooks: [{ path: 'a.ipynb', where: 'working directory' }] }, marks), null);
+  eq('nothing to show touches no tab', tabMove({ ...book('', []), tool: 'notebook_edit' }, marks), null);
+}
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all notebook checks pass');

@@ -11,6 +11,8 @@ import { EMPTY_STATE, type NotebookState, type Selection, type StreamEvent, appl
          selectCells, toolControl } from './model';
 
 export const BACKEND = 'notebook';
+/** The key of the plugin's entry in the pane (`main`); a notebook's tab is `notebook#<path>`. */
+export const KEY = 'notebook';
 
 export interface Store extends NotebookState {
   /** The backend plugin's panel: its controls are what the pane's buttons may do. */

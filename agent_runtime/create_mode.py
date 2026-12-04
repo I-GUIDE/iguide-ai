@@ -463,7 +463,7 @@ def gallery_search(user: Any, query: str) -> List[Dict[str, Any]]:
 def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -> List[Any]:
     from langchain_core.tools import StructuredTool
 
-    from agent_runtime import identity, sandboxed_plugins, user_skills
+    from agent_runtime import identity, sandboxed_plugins, user_skills, view_check
     from agent_runtime.tool_args import accept_null_defaults
 
     def plugin_draft_write(path: str, content: str) -> str:
@@ -520,13 +520,26 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
             out = {"ok": False, "stage": "checks", "issues": checked["issues"]}
             return json.dumps({"ok": False, "stage": "checks", "next": next_step(out, session),
                                "issues": checked["issues"]}, default=str)
+        # A view is opened headless where the deployment has a browser for it (stage 208).
+        seen = view_check.check_package(files) if checked.get("view") else None
         if not checked.get("runs_code", True):
-            # Only a view (stage 139): a page the host cannot run, so there is nothing to test.
+            # Only a view (stage 139): no test and no grade.
+            if seen and seen.get("checked"):
+                fix = view_check.next_step(seen)
+                return json.dumps({
+                    "ok": bool(seen["ok"]), "stage": "view", "kind": "view",
+                    "next": fix or "Opened headless with one sample file, every control pressed: "
+                                   "no error, no refusal, nothing blocked. Submit it with "
+                                   "plugin_draft_submit.",
+                    "view_check": seen, "view": checked.get("view"),
+                    "warnings": [i["message"] for i in checked["issues"] if i["level"] == "warning"]},
+                    default=str)
             return json.dumps({
                 "ok": True, "stage": "checks", "kind": "view", "view": checked.get("view"),
                 "warnings": [i["message"] for i in checked["issues"] if i["level"] == "warning"],
                 "note": "A view is a page the host does not run, so there is no test and no "
                         "grade. These are the host's checks on the manifest and the page.",
+                **({"view_check": seen} if seen else {}),
                 "next": "The view passes the host's checks. Read view.html once more for a "
                         "request it makes without declaring the capability, then submit it with "
                         "plugin_draft_submit and tell the user it has not been opened yet."},
@@ -539,6 +552,12 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
         # `next` goes FIRST, after the verdict. A case's result can be thousands of characters (a
         # whole generated document), and a sentence after five of those is a sentence not read.
         head = {"ok": out["ok"], "grade": out["grade"], "stage": "tests", "next": next_step(out, session)}
+        if seen and seen.get("checked"):
+            out["view_check"] = seen
+            if not seen["ok"]:
+                head["ok"] = False
+                if out["ok"]:
+                    head["next"] = view_check.next_step(seen)
         return json.dumps({**head, **{k: v for k, v in out.items() if k not in head}},
                           ensure_ascii=True, default=str)
 

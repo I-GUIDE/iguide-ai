@@ -50,6 +50,30 @@ export function applyEvent(state: NotebookState, ev: StreamEvent): { state: Note
   return { state: { ...state, list, books: { ...state.books, [ev.path]: ev }, open: state.open ?? ev.path }, fresh };
 }
 
+/** The agent's tools that change a notebook: one of these brings its tab to the front. */
+export const CHANGES = ['notebook_edit', 'notebook_run', 'notebook_execute'];
+
+/** What a turn has done with each notebook's tab so far, by path. */
+export type TabMarks = Map<string, 'behind' | 'front'>;
+
+/** What the agent's `notebook` event does to the notebook's tab (stage 212). A notebook the agent
+ *  changes (edits or runs) comes to the front, once a turn: switch away and its next edit in the
+ *  same turn leaves you where you are. One it only reads, or whose kernel it starts or stops, gets
+ *  a tab behind the one you are looking at, once a turn: close it and it stays closed. A listing
+ *  touches no tab. Updates `marks`. */
+export function tabMove(ev: StreamEvent, marks: TabMarks): 'front' | 'behind' | null {
+  if (!ev || 'notebooks' in ev || typeof ev.path !== 'string' || !ev.path) return null;
+  const had = marks.get(ev.path);
+  if (CHANGES.includes(ev.tool || '')) {
+    if (had === 'front') return null;
+    marks.set(ev.path, 'front');
+    return 'front';
+  }
+  if (had) return null;
+  marks.set(ev.path, 'behind');
+  return 'behind';
+}
+
 /** The tool control with this label, if the plugin declares it. */
 export function toolControl(panel: PanelDecl | null | undefined, label: string): ToolButton | null {
   const el = (panel?.controls || []).find((c) => c.type === 'button' && c.action === 'tool' && c.label === label);

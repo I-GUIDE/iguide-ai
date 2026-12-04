@@ -16,11 +16,12 @@ import type { MouseEvent, ReactNode } from 'react';
 import { useShell } from '../../shell/ShellContext';
 import type { Shell } from '../../shell/plugin';
 import { useStore } from '../../shell/store';
+import { tabKey } from '../../shell/tabs';
 import { Icon } from './icons';
 import { argsFor, cellValues, cellsPhrase, notes, runLine, toolControl } from './model';
 import { htmlFrame, htmlHeight, ipynbText, joined, markdownBlocks, shown, spans,
          type NbCell, type Shown } from './nb';
-import { BACKEND, clearSelection, clickCell, loadPanel, nbStore, openBook, quietRead } from './store';
+import { BACKEND, KEY, clearSelection, clickCell, loadPanel, nbStore, openBook, quietRead } from './store';
 
 function Inline({ text }: { text: string }) {
   return <>{spans(text).map((s, i) => s.code ? <code key={i}>{s.t}</code>
@@ -177,11 +178,15 @@ function Cell({ cell, index, path, shell }: { cell: NbCell; index: number; path:
   );
 }
 
-export function NotebookPane() {
+/** One notebook's tab (`instance` is its path, stage 212), or the plugin's own tab, which shows
+ *  the notebook picked last and offers the others. */
+export function NotebookPane({ instance }: { instance?: string }) {
   const shell = useShell();
   const books = useStore(nbStore, (s) => s.books);
   const list = useStore(nbStore, (s) => s.list);
-  const open = useStore(nbStore, (s) => s.open);
+  const picked = useStore(nbStore, (s) => s.open);
+  const open = instance ?? picked;
+  const self = tabKey(KEY, instance);
   const running = useStore(nbStore, (s) => s.running);
   const panel = useStore(nbStore, (s) => s.panel);
   const working = useStore(nbStore, (s) => s.working);
@@ -193,7 +198,13 @@ export function NotebookPane() {
   }, [shell.live]); // eslint-disable-line react-hooks/exhaustive-deps
   const book = open ? books[open] : undefined;
   const paths = Array.from(new Set([...Object.keys(books), ...(list || []).map((n) => n.path)]));
-  const pick = (p: string) => (p in books ? openBook(p) : void quietRead(shell, p));
+  // Choosing another notebook opens its tab (or brings it forward); the plugin's own tab, which
+  // only offered the choice, gives way to it.
+  const pick = (p: string) => {
+    if (p in books) openBook(p); else void quietRead(shell, p);
+    shell.openMain(tabKey(KEY, p));
+    if (!instance) shell.closeMain(self);
+  };
   const picker = paths.length > 1 || (paths.length === 1 && !book) ? (
     <select className="nb-pick" value={open || ''} aria-label="Notebook" onChange={(e) => e.target.value && pick(e.target.value)}>
       {!book && <option value="">Choose a notebook</option>}
@@ -202,7 +213,7 @@ export function NotebookPane() {
   ) : book ? <strong title={book.path}>{book.path}</strong> : <strong>Notebook</strong>;
   const close = (
     <button type="button" className="nb-ibtn" title="Close the notebook" aria-label="Close the notebook"
-            onClick={() => shell.closeMain('notebook')}><Icon name="close" /></button>
+            onClick={() => shell.closeMain(self)}><Icon name="close" /></button>
   );
 
   if (!book) {

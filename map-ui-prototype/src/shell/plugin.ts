@@ -34,7 +34,8 @@ export interface Shell {
   /** Whether the pane beside the chat (the `main` slot) is on screen. */
   mainOpen: boolean;
   /** Which entry of the `main` slot is in the pane (the map, or a plugin's view): the tab in
-   *  front. */
+   *  front. A tab of one thing an entry shows is keyed `entry#thing` (stage 212): compare
+   *  `baseKey(mainKey)` with an entry's key. */
   mainKey: string | null;
   /** Every panel open in the pane, as tabs, in order (stage 209). One behind another stays
    *  mounted, hidden at full size. */
@@ -60,7 +61,8 @@ export interface Shell {
    *  text, or is over `maxBytes`. */
   readFile(id: string, maxBytes: number): Promise<{ name: string; text: string }>;
   /** Open the pane beside the chat on the entry with this key, as a tab in front, or on the one
-   *  it last showed. `background` adds the tab without taking the front from another (stage 209). */
+   *  it last showed. `background` adds the tab without taking the front from another (stage 209).
+   *  `entry#thing` opens the entry's tab for one thing it shows (`tabKey`, stage 212). */
   openMain(key?: string, opts?: { background?: boolean }): void;
   /** Close this entry's tab, or the one in front; the pane closes with its last tab. */
   closeMain(key?: string): void;
@@ -175,11 +177,13 @@ export interface ShellSlotTypes {
     starters?: boolean;
   };
   'main': {
-    Component: ComponentType;
+    /** `instance` is what this tab shows, when the entry opens one tab per thing (the notebook:
+     *  one per notebook, keyed `notebook#<path>`, stage 212); undefined in the entry's own tab. */
+    Component: ComponentType<{ instance?: string }>;
     /** The name on its tab (stage 209). A hook, read inside the tab, when the name follows the
      *  panel's state (a view's title); else `label`; else the key. */
     label?: string;
-    useLabel?(): string;
+    useLabel?(instance?: string): string;
     onResizeEnd?(): void;
     /** Called when its tab comes to the front, after layout: a panel laid out while hidden behind
      *  another tab (the map, when the seam moved) measures itself again. */

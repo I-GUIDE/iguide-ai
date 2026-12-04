@@ -540,6 +540,17 @@ is prose about `sandboxed_plugins.py`, so a rule changed there has to be changed
 test. Every failing draft result carries `next` (`create_mode.next_step`), derived from the failure,
 and a failure repeated in the same conversation says it is a repeat.
 
+**A draft's view is opened headless before the user sees it** (`agent_runtime/view_check.py`, stage
+208), where `AGENT_VIEW_CHECK_IMAGE` names a browser image (`sandbox/viewcheck.Dockerfile`; `local`
+uses this Python, local mode only). The browser opens the page in the frame and under the policy
+of `bridge.ts`, plays the host with one sample file, and presses each control. `plugin_draft_test`
+fails on a page error (one it catches itself included, seen through the debugger), a refused
+request or a blocked load. The frame's constants are copied from
+`bridge.ts`, and `test_view_check.py` reads that file to hold them equal: change one and change the
+other. The browser runs with `--network none`, a read-only root and no capabilities, because the
+page is model-written. It needs a Docker socket, so where code runs through the gateway's service
+there is no browser, and the test answers as before.
+
 **A user's guards and checks run in the sandbox too** (`agent_runtime/sandboxed_hooks.py`, stage 123).
 A plugin may declare a `before_tool` guard for the tools it names (no wildcard) and an `answer_check`.
 Only the turn's own user's installed hooks run, and each sees only its payload. A guard that times
@@ -1230,7 +1241,10 @@ upload are all registered in `src/plugins/map/index.tsx`.
   a bare `closeMain()` closes whichever is in front. A panel behind another stays mounted and is
   hidden by `visibility`, never `display:none` (MapLibre). An entry gives its tab a `label` or a
   `useLabel` hook, and `onShown` runs when it comes to the front. The rules are `shell/tabs.ts`
-  (`npm run check:tabs`).
+  (`npm run check:tabs`). One entry can hold several tabs, keyed `entry#thing` (`tabKey`, stage
+  212): the notebook has one per path, so compare `baseKey(shell.mainKey)` with an entry's key.
+  What the agent makes comes to the front once a turn: a notebook it edits or runs, and the map
+  on its first layer. A notebook it only reads opens behind.
 - **A section of the left panel is a plugin's too** (the `tabs` slot, stage 136; a section since
   stage 146). Tools (`src/plugins/tools/`, with the panels backend plugins declare), create mode
   (`src/plugins/create/`, stage 152: its toggle shows only where `GET /agent/plugins` lists the
