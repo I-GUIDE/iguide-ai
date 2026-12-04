@@ -19,7 +19,7 @@ export function DeclaredPanel({ panel, onPrompt, onRunTool, busy }: {
   useEffect(() => { setValues(initialValues(panel.elements || [])); }, [panel]);
   const set = (id: string, v: string) => setValues((prev) => ({ ...prev, [id]: v }));
   const labelOf = (id: string) => {
-    const el = elements.find((e) => (e.type === 'input' || e.type === 'choice') && e.id === id);
+    const el = elements.find((e) => (e.type === 'input' || e.type === 'choice' || e.type === 'source') && e.id === id);
     return el && 'label' in el ? el.label.toLowerCase() : id;
   };
   return (
@@ -32,6 +32,14 @@ export function DeclaredPanel({ panel, onPrompt, onRunTool, busy }: {
             <label key={el.id} className="declpanel-field">{el.label}
               <input type="text" value={values[el.id] || ''} placeholder={el.placeholder}
                      onChange={(e) => set(el.id, e.target.value)} />
+            </label>
+          );
+        }
+        if (el.type === 'source') {
+          return (
+            <label key={el.id} className="declpanel-field">{el.label}
+              <textarea value={values[el.id] || ''} rows={5} spellCheck={false} className="declpanel-source"
+                        onChange={(e) => set(el.id, e.target.value)} />
             </label>
           );
         }

@@ -853,7 +853,7 @@ export default function App() {
     newConversation: resetConversation, upload: onUpload,
     replay: REPLAY_KEY ? { meta: replayMeta, turnsEnded } : null,
     openMain, closeMain, toggleMain, isResizing,
-    push: pushMsg, setBusy, runTool,
+    push: pushMsg, setBusy, runTool, threadId: () => threadRef.current,
     agentConfig: asAgentConfig, resolveUrl,
     pref: <T,>(key: string, fallback: T): T => (key in prefs ? (prefs[key] as T) : fallback),
     setPref, reportDrawn,

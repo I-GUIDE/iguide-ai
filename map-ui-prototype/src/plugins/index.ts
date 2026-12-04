@@ -28,6 +28,7 @@ export const AVAILABLE: Available[] = [
   { id: 'workflows', load: () => import('./workflows') },
   { id: 'rs-embed', needs: ['map', 'tools'], backend: 'rs_embed', load: () => import('./rs-embed') },
   { id: 'views', needs: ['tools'], load: () => import('./views') },
+  { id: 'notebook', needs: ['tools'], backend: 'notebook', load: () => import('./notebook') },
   { id: 'create', needs: ['tools'], backend: 'create_mode', load: () => import('./create') },
   { id: 'admin', allowed: (cfg) => routeAllows(cfg, '/agent/admin/changes'),
     deniedWhy: 'only an admin starts admin mode\'s runs', load: () => import('./admin') },

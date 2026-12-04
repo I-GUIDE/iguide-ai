@@ -25,6 +25,17 @@ export async function runPanelTool(cfg: AgentConfig, pluginId: string,
   });
 }
 
+/** A tool's `error` in words. Most tools give a string; a notebook run gives the failing cell
+ *  as an object, which printed as "[object Object]" (stage NB1). */
+export function errorText(err: unknown): string {
+  if (!err) return 'see the trace';
+  if (typeof err !== 'object') return String(err);
+  const e = err as { ename?: string; evalue?: string; cell?: number; message?: string };
+  if (e.ename) return `${e.cell !== undefined ? `cell ${e.cell}: ` : ''}${e.ename}${e.evalue ? `: ${e.evalue}` : ''}`;
+  if (e.message) return String(e.message);
+  return JSON.stringify(err).slice(0, 300);
+}
+
 /** One line for the transcript about what a run did. The tool's own text is long JSON, so only
  *  its error, or the fact that it ran, is shown; the agent reads the whole result from the
  *  ledger on its next turn. */
@@ -35,7 +46,7 @@ export function describeRun(label: string, res: PanelRunResult, drawn: number): 
   try {
     const parsed = JSON.parse(res.content);
     if (parsed && typeof parsed === 'object' && (parsed.error || parsed.ok === false)) {
-      detail = ` It failed: ${String(parsed.error || parsed.message || 'see the trace')}`;
+      detail = ` It failed: ${errorText(parsed.error ?? parsed.message)}`;
     }
   } catch { /* plain text */ }
   if (!res.ok && !detail) detail = ` It failed: ${res.content.slice(0, 300)}`;
