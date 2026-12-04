@@ -18437,3 +18437,14 @@ schema is 95 tokens.
 - **Switching it off.** A user can switch the plugin off for their own turns in the Tools tab;
   only `user_plugins` and `create_mode` cannot be switched. A deployment can leave it out with
   `AGENT_PLUGINS_DISABLED=look_at_image` or a profile.
+- **The switch, tried.** On the prototype, the Tools tab shows a switch for `look_at_image`.
+  `AGENT_DEV_USER` is set there and nobody signs in, so the switch belongs to the shared dev profile
+  and applies to everyone using the key. It was turned off for about 50 s, and no other user's turn
+  started in that time. A new turn with the same image and question bound 89 tools instead of 90,
+  without `look_at_image`. The model inspected the file, then read the pixels with
+  `execute_code`, and answered correctly in 3 model calls and about 14 s. Switched back on, the
+  Tools tab and `GET /agent/plugins` showed it on. `/agent/plugins` reports the deployment's view,
+  not a profile's switches, so the proof that it was off is the turn's bound tools.
+- **What the image showed, and what it did not.** A two-colour test image is one code can read
+  exactly, so the code alone reached the same answer more cheaply. The value of a vision model is
+  for images code cannot describe, such as a photo, a map screenshot or a chart. None was measured.
