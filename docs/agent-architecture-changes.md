@@ -209,6 +209,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 201 | [A promise with no action is handed back once](#stage-201) | 2026-12-04 | The maintainer's item 3. With everything off, three of four questions on the prototype ended on a promise and 0 tool calls ("Let me geocode both places first.", 1.3 s). A core check in the single loop: a turn with no tool call whose reply ends on an announced step gets one more step with that observation (make the call, answer from what you know, or say the tool is not available). In the core because a plugin's check is gone when everything is off. Replayed over 443 recorded answers: 0 fire |
 | 202 | ["What can you do?" lists the user's own set](#stage-202) | 2026-12-04 | The maintainer's item 4. With everything off, the prototype's capability answer listed the whole catalogue: it came from every `make_*tools` factory in the code. It now comes from what `resolve_tools` binds for the caller on this deployment's turns; switched-off and not-installed tools are named apart; areas are plugins. One user, everything on: 76 tools before (2 never bound, 15 bound ones missing), 91 after; everything off: 76 before, 0 after |
 | 203 | [A tool call written as text](#stage-203) | 2026-12-04 | The prototype's all-off probe at `213589c`: with no tools in the request, deepseek-v4-flash wrote its tool calls as DSML markup and it reached the user as the answer (2 of 4 questions; one after 242.8 s). The final answer drops the markup (`strip_tool_markup`, beside the inline-reasoning strip), and the single loop hands such a reply back once, naming the tool and whether it is bound (`tool_call_as_text`). 0 recorded answers hold the markup |
+| 204 | [Tool flags instead of name sets](#stage-204) | 2026-12-04 | The maintainer's item 5: nine sets of tool names in `supervisor/graph.py`, `client_profile.py` and `capability_registry.py` decided map delivery, evidence, method rows, search ledger rows, the code peers' KB tools and the chat-only filter, so a plugin's own tool could take part in none of them. Six new `ToolFlags`, one table for tools two plugins bind (10 of them), the old names derived from the flags. All nine sets equal the old ones over the built-ins |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -20436,4 +20437,76 @@ tests could not import before):
 - the loop is told once that nothing ran and the tool is not there;
 - a bound tool written as text is told to call it;
 - markup after a promise is caught by this check first.
+
+## Stage 204 — Tool flags instead of name sets {#stage-204}
+
+**Why.** The maintainer's item 5 of six (2026-12-04): "Add ToolFlags (for example map_delivery,
+map_layer, retrieval, method_source, ledger_search) and read them with plugins.tools_flagged(), as
+the chat-only filter already does. Hold it with a test: the sets derived from flags equal the old
+hardcoded sets over the built-ins."
+
+Nine sets of names decided what the host did with a tool's result:
+
+| Set | Where | Read by |
+|---|---|---|
+| `_MAP_DELIVERY_TOOLS` | graph.py | the map plugin's claim check, the frozen peers' check, `map_delivery`'s binding |
+| `_MAP_LAYER_TOOLS` | graph.py | tests only |
+| `_RETRIEVAL_TOOLS` | graph.py | which results become evidence; the single loop's lookups |
+| `_METHOD_TOOLS` | graph.py | which results are rendered as library methods |
+| `_LEDGER_SEARCH_TOOLS` | graph.py | ledger rows that keep the search method and count |
+| `_CODE_PEER_KB_TOOLS` | graph.py, from `KB_CODE_PEER_TOOLS` | the KB tools the code-writing peers bind |
+| `_VECTOR_FILE_TOOLS` | graph.py (already from `vector_only`) | dropping tools when every upload is tabular |
+| `MAP_ONLY_TOOLS` | client_profile.py | the no-map filter, OR'd with the `map_only` flag |
+| `CHAT_ONLY_BLOCKED_TOOLS` | client_profile.py | the chat-only filter, OR'd with `chat_only_blocked` |
+
+A plugin's tool could join only the last two (stages 117 and 143 added the flag beside the
+literal). A Market plugin that drew on the map was not a map-delivery tool to the map check, and a
+plugin's search was not evidence.
+
+**What changed.**
+
+- `ToolFlags` gains `map_delivery`, `map_layer`, `retrieval`, `method_source`, `ledger_search`
+  and `kb_source` (`plugins/manifest.py`).
+- `builtin.TOOL_FLAGS` declares each built-in tool's flags once. `_flags(*names)` picks a
+  plugin's share, so a tool bound by two plugins carries the same flags from both. Ten are:
+  `add_map_layer` and `add_raster_layer` (map_delivery, geo_vector), `overpass_search` (osm,
+  unified_retrieval), `admin_boundary` (admin_boundary, unified_retrieval), `web_search` and
+  `web_fetch` (kb, unified_retrieval), and the four KB tools (kb, unified_retrieval).
+- `graph.py`, `client_profile.py` and `capability_registry.py` keep no literal. The old names
+  are read through a module `__getattr__` that calls `plugins.tools_flagged`, so the map plugin,
+  `code_loop`, `single_loop` and the tests read them unchanged. Inside `graph.py`, code calls
+  `_flagged(flag)` or `_ledger_search_tools()`. The no-map and chat-only filters in
+  `executor_factory` read the flags alone.
+- `_LEDGER_SEARCH_SOURCES` stays a literal: `baseline_sweep`, `web_fallback`,
+  `related_elements`, `element_lookup` and `popularity_ranking` are not tools. They are source
+  names of the frozen search peer, recorded in the same rows.
+
+**Two things that now follow the loaded plugins.**
+
+- The sets are read on each call from the plugins that are loaded. A profile that leaves a
+  plugin out takes its flags with it. That is harmless where the plugin is the only one binding
+  its tools. It matters for the frozen peers' search peer, which binds its search tools without
+  the registry. With `unified_retrieval` left out, its searches would lose the method-and-count
+  renames in their ledger rows. No profile under `deploy/profiles/` leaves it out.
+- `tools_flagged` answers an empty set when the registry cannot be read. The chat-only filter
+  then removes nothing extra, where the literal used to be a floor. A turn in that state has no
+  tools to filter: every tool is resolved from the same registry.
+
+**Measured.** All nine derived sets equal the ones at `725e917`, over the built-ins. For
+`MAP_ONLY_TOOLS` that means the set the filter actually applied, the literal plus
+`map_control`'s `map_action`. The test file holds each old set word for word.
+
+**Tests** (`test_tool_flags_replace_the_name_sets.py`, new, 16). Seven fail first on `725e917`:
+
+- no module keeps a literal under one of the old names;
+- every plugin that binds a flagged tool declares the same flags (resolved over both peers, with
+  and without a file, extraction on);
+- every name in a set is a tool some plugin binds, except the five source names;
+- a test plugin's flagged drawing tool makes the map plugin's claim check fire on "The flood
+  extent layer is on the map." with no layer delivered;
+- its flagged search becomes evidence and a ledger search;
+- both leave a chat-only turn;
+- `MAP_ONLY_TOOLS` includes `map_action` (the old name held only the literal).
+
+The other nine of the ten parity tests pass on both commits, as they should.
 

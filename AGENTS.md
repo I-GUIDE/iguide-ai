@@ -426,7 +426,10 @@ already one tool out ten days later.
 
 Two peers, `analyze` and `code`, share nearly all of it; each manifest's `peers` says which. A
 tool takes part in a host behaviour by declaring a flag on its manifest (`ToolFlags`: not
-idempotent, map-only, vector-only), not by being added to a set of names somewhere else.
+idempotent, map-only, vector-only, map delivery, retrieval, method source, search, KB source), not
+by being added to a set of names somewhere else. Since stage 204 the old names
+(`graph._RETRIEVAL_TOOLS`, `client_profile.CHAT_ONLY_BLOCKED_TOOLS` and the rest) are derived from
+the flags on each read; a tool two plugins bind takes its flags from `builtin.TOOL_FLAGS` in both.
 **A deployment's plugins are its profile** (`AGENT_PROFILE`, `agent_runtime/plugins/profile.py`,
 stage 153): a JSON file under `deploy/profiles/` (or a path) with `enabled` or `disabled` plugin
 ids, per-tool `timeout_s`/`retries`, and `extends`. Unset, every plugin loads, as before. A
@@ -638,7 +641,7 @@ because a restated box that disagrees with the pixels draws a plausible layer in
 place and nothing downstream can catch it (`rag_pipeline/tests/test_raster_routing.py`). A
 raster answer satisfies the map check because its result builds a layer, not because of the tool's
 name: `map_layers.delivers_map_layer` asks the delivery boundary per tool result, and the
-`_MAP_LAYER_TOOLS` tuple beside it is read only by tests (a name says nothing about whether the
+`_MAP_LAYER_TOOLS` set beside it (the `map_layer` flag, stage 204) is read only by tests (a name says nothing about whether the
 call succeeded, which is how a failed `admin_boundary` once reported a layer). Before
 that it took four tool calls to draw one GeoTIFF — `add_map_layer` and `add_raster_layer` each
 rejected it once for being the wrong kind of thing the other one handles — which is the

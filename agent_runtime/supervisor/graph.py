@@ -434,12 +434,21 @@ _LEDGER_FACTS = (
     # search, after the rename at capture
     "search_method", "results_returned",
 )
-_LEDGER_SEARCH_TOOLS = frozenset({
-    "keyword_search", "semantic_search", "neo4j_search", "neo4j_get_element_by_id",
-    "neo4j_explore_related_nodes", "spatial_search", "opengeodata_search", "agent_kb_search",
-    "get_kb_block", "overpass_search", "web_search", "web_fetch", "baseline_sweep",
-    "web_fallback", "related_elements", "element_lookup", "popularity_ranking",
+# The searches are the tools flagged ``ledger_search`` (stage 204). These are not tools: they
+# are the frozen search peer's own source names, recorded in the same rows.
+_LEDGER_SEARCH_SOURCES = frozenset({
+    "baseline_sweep", "web_fallback", "related_elements", "element_lookup", "popularity_ranking",
 })
+
+
+def _flagged(flag: str) -> frozenset:
+    from agent_runtime import plugins
+
+    return plugins.tools_flagged(flag)
+
+
+def _ledger_search_tools() -> frozenset:
+    return _flagged("ledger_search") | _LEDGER_SEARCH_SOURCES
 _LEDGER_SEARCH_RENAMES = {"source": "search_method", "count": "results_returned"}
 _LEDGER_VALUE_CHARS = 80
 _LEDGER_ROWS_SHOWN = 25
@@ -641,7 +650,7 @@ def _ledger_rows(*contexts: Any) -> List[Dict[str, Any]]:
             # hit count, while rs-embed's `source` is the IMAGERY ("sentinel-2"). Renamed at
             # capture, keyed on the tool, because the phrase book cannot tell them apart: the
             # sentence it actually produced was "imagery source: keyword".
-            if name in _LEDGER_SEARCH_TOOLS:
+            if name in _ledger_search_tools():
                 facts = {_LEDGER_SEARCH_RENAMES.get(k, k): v for k, v in facts.items()}
             if facts:
                 part["facts"] = facts
@@ -872,10 +881,8 @@ _LEDGER_HEADING = "What this conversation already did (tool records from EARLIER
 _TABULAR_ONLY_SUFFIXES = frozenset({".csv", ".tsv", ".txt", ".xlsx", ".xls"})
 # Needs a vector file to do anything. add_map_layer and render_map_image are deliberately absent:
 # they work from geometry the peer already holds.
-# Declared per tool in the plugin manifest (`vector_only`, agent_runtime/plugins/builtin.py).
-from agent_runtime.plugins.builtin import GEO_VECTOR_FLAGS  # noqa: E402 - pure module
-
-_VECTOR_FILE_TOOLS = frozenset(n for n, f in GEO_VECTOR_FLAGS.items() if f.vector_only)
+# Declared per tool in the plugin manifest (`vector_only`, agent_runtime/plugins/builtin.py);
+# read as `_VECTOR_FILE_TOOLS` (module __getattr__ at the end).
 
 
 def _uploads_are_tabular_only(input_file_ids: Optional[List[str]]) -> bool:
@@ -3740,10 +3747,8 @@ def _wants_external_data(query: str) -> bool:
 # `execute_code` — a peer that can run analysis but cannot discover an existing callable method
 # will re-implement it. Deliberately independent of the request's enabled_search_methods: this
 # is a capability of those peers, not a per-request search preference.
-from agent_runtime.capability_registry import KB_CODE_PEER_TOOLS  # noqa: E402 - pure module
+# Declared per tool (`kb_source`, stage 204); read as `_CODE_PEER_KB_TOOLS`.
 from agent_runtime.extraction_flag import extraction_enabled  # noqa: E402 - pure module
-
-_CODE_PEER_KB_TOOLS = set(KB_CODE_PEER_TOOLS)
 
 
 def kb_ablated() -> bool:
@@ -3769,7 +3774,7 @@ def kb_ablated() -> bool:
 
 def _peer_kb_tools() -> set:
     """The KB tools a code/analyze peer gets. Empty under ablation."""
-    return set() if kb_ablated() else set(_CODE_PEER_KB_TOOLS)
+    return set() if kb_ablated() else set(_flagged("kb_source"))
 
 
 def _method_units_as_documents(query: str, k: int) -> List[Dict[str, Any]]:
@@ -4395,11 +4400,8 @@ def _run_qgis_map_workflow(query: str, *, input_file_ids: Optional[List[str]],
 # The map-delivery tools handed to a peer that has NO uploads — the drawn-region case, which is
 # exactly when an embedding gets clustered or differenced in code and the result is pixels rather
 # than geometry. Filtering to add_map_layer alone left that work with nowhere to put its raster.
-_MAP_DELIVERY_TOOLS = ("add_map_layer", "add_raster_layer")
-
-_MAP_LAYER_TOOLS = ("add_map_layer", "add_raster_layer", "overpass_search", "spatial_search",
-                    "embed_region", "embed_zones",
-                    "fit_zone_model", "admin_boundary")
+# Both are declared per tool (`map_delivery`, `map_layer`, stage 204) and read as
+# `_MAP_DELIVERY_TOOLS` and `_MAP_LAYER_TOOLS` (module __getattr__ at the end).
 _WANTS_MAP_RE = re.compile(
     r"\b(?:on|in|onto|to)\s+(?:the\s+|a\s+|my\s+)?(?:interactive\s+)?map\b"
     r"|\binteractive\s+map\b|\bmap\s+view\b|\bheat\s?map\b|\bchoropleth\b"
@@ -4618,14 +4620,10 @@ UNIFIED_PEER_ENV = "AGENT_UNIFIED_PEER"
 # extract_documents_from_search_evidence is name-agnostic and harvests any tool result
 # carrying "results"/"items"/"hits", so in a merged agent geocode_places({"results": [...]})
 # and overpass_search would silently become retrieved "documents" the answer then cites.
-_RETRIEVAL_TOOLS = frozenset({
-    "keyword_search", "semantic_search", "spatial_search",
-    "opengeodata_search", "neo4j_search", "neo4j_explore_related_nodes",
-    "neo4j_get_element_by_id", "web_search", *KB_CODE_PEER_TOOLS,
-})
+# Declared per tool (`retrieval`, stage 204); read as `_RETRIEVAL_TOOLS`.
 # Method tools return rows (symbol / signature / import line), not documents. Harvested raw they
 # would reach the answerer as untitled, contentless "documents"; they are rendered instead.
-_METHOD_TOOLS = frozenset({"kb_method_search", "get_method_contract"})
+# Declared per tool (`method_source`); read as `_METHOD_TOOLS`.
 
 
 def _decision_sentence(nxt: str, why: str) -> Optional[str]:
@@ -4696,9 +4694,10 @@ def _evidence_from_artifacts(artifacts: Dict[str, Any]) -> List[Any]:
     from agent_runtime.supervisor.evidence_subgraph import extract_documents_from_search_evidence
 
     rows, methods = [], []
+    method_tools, retrieval_tools = _flagged("method_source"), _flagged("retrieval")
     for r in (artifacts.get("tool_results") or []):
         name = str(r.get("name") or "") if isinstance(r, dict) else ""
-        if name in _METHOD_TOOLS:
+        if name in method_tools:
             try:
                 payload = json.loads(r.get("content") or "{}")
             except (TypeError, ValueError):
@@ -4707,7 +4706,7 @@ def _evidence_from_artifacts(artifacts: Dict[str, Any]) -> List[Any]:
             methods.extend(_method_hit_as_document(h) for h in (hits or [])
                            if isinstance(h, dict) and (h.get("symbol") or h.get("library_symbol"))
                            and not h.get("error"))
-        elif name in _RETRIEVAL_TOOLS:
+        elif name in retrieval_tools:
             rows.append({"name": name, "content": r.get("content")})
     docs: List[Any] = []
     if rows:
@@ -6590,3 +6589,25 @@ __all__ = [
     "default_code_fn",
     "default_synthesize_fn",
 ]
+
+
+# The sets of tool names this module kept until stage 204, now derived from the flags the
+# loaded plugins declare (agent_runtime/plugins/builtin.py TOOL_FLAGS), so a plugin's tool takes
+# part by saying so. Read under the old names by the map plugin, code_loop, single_loop and the
+# tests. Derived on each read: a profile or a test changes which plugins are loaded.
+_FLAG_SETS = {
+    "_MAP_DELIVERY_TOOLS": ("map_delivery",),
+    "_MAP_LAYER_TOOLS": ("map_layer",),
+    "_RETRIEVAL_TOOLS": ("retrieval",),
+    "_METHOD_TOOLS": ("method_source",),
+    "_CODE_PEER_KB_TOOLS": ("kb_source",),
+    "_VECTOR_FILE_TOOLS": ("vector_only",),
+}
+
+
+def __getattr__(name: str):
+    if name == "_LEDGER_SEARCH_TOOLS":
+        return _ledger_search_tools()
+    if name in _FLAG_SETS:
+        return _flagged(*_FLAG_SETS[name])
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

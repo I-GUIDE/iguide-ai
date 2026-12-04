@@ -54,14 +54,12 @@ class Toolset:
     requires_flag: str = ""
 
 
-# The knowledge-base tools the code-WRITING peers hold, defined ONCE. The peer binding
-# (`supervisor/graph.py:_CODE_PEER_KB_TOOLS`) and the evidence allowlist (`_RETRIEVAL_TOOLS`) both
-# read this tuple. The 2026-10-01 integration found the same names hardcoded in three places that
-# had drifted apart: the code peer's binding dropped the method tools, and the evidence allowlist
-# never had them, so a method the peer found could not be cited.
-KB_CODE_PEER_TOOLS: Tuple[str, ...] = (
-    "agent_kb_search", "get_kb_block", "kb_method_search", "get_method_contract",
-)
+# The knowledge-base tools the code-WRITING peers hold are declared per tool since stage 204
+# (`kb_source` in agent_runtime/plugins/builtin.py TOOL_FLAGS), and read here as
+# KB_CODE_PEER_TOOLS (module __getattr__ at the end). The 2026-10-01 integration had found the
+# same names hardcoded in three places that had drifted apart: the code peer's binding dropped
+# the method tools, and the evidence allowlist never had them, so a method the peer found could
+# not be cited. A flag on the tool is the one place left.
 
 # What each EVIDENCE CONSUMER can do with an extracted method, declared rather than inferred from a
 # peer's name, so the evidence a consumer reads describes only what it can act on
@@ -221,3 +219,11 @@ def describe_code_peer(*, skill_roots: Optional[Sequence[str]] = None) -> str:
     agentic CLI (opencode, Claude Code) that bound none of the toolkit. The CLIs were experiments
     and are detached (``experiments/cli_peers/``)."""
     return describe("code", skill_roots=skill_roots)
+
+
+def __getattr__(name: str):
+    if name == "KB_CODE_PEER_TOOLS":
+        from agent_runtime import plugins
+
+        return tuple(sorted(plugins.tools_flagged("kb_source")))
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

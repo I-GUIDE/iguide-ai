@@ -79,6 +79,26 @@ class ToolFlags:
     #: itself, and the code-not-run check, which looked for the name ``execute_code``, fired on a
     #: turn whose notebook had just run.
     executes_code: bool = False
+    # The flags below replaced sets of names in ``supervisor/graph.py`` and ``client_profile.py``
+    # (stage 204). A tool two plugins bind is declared the same way by both
+    # (``test_tool_flags_replace_the_name_sets.py`` holds that).
+    #: Puts a result on the map from geometry already in hand (``add_map_layer``): bound with no
+    #: upload, and a map turn that held one may be asked to use it.
+    map_delivery: bool = False
+    #: A successful call is expected to deliver a map layer. Documentation and a test invariant,
+    #: not a delivery signal: whether a layer arrived is asked of the result
+    #: (``map_layers.delivers_map_layer``).
+    map_layer: bool = False
+    #: The result is evidence: its hits become the turn's retrieved documents.
+    retrieval: bool = False
+    #: The result is rows from the method library (symbol, signature, import line), rendered as
+    #: documents rather than harvested.
+    method_source: bool = False
+    #: A search: its ledger row keeps the method and the count, renamed for the reader.
+    ledger_search: bool = False
+    #: A knowledge-base tool the code-writing peers hold (``_peer_kb_tools``), so a peer that is
+    #: about to re-implement a step can find the method the platform already has.
+    kb_source: bool = False
 
 
 def _always(ctx: Any) -> bool:

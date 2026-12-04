@@ -43,8 +43,8 @@ from contextvars import ContextVar, Token
 from typing import Iterable, Mapping, Optional
 
 # Tools whose only output is a layer on the map. Everything else a map turn uses (overpass,
-# admin_boundary, analysis tools) also writes a downloadable file, so it stays.
-MAP_ONLY_TOOLS = frozenset({"add_map_layer", "add_raster_layer"})
+# admin_boundary, analysis tools) also writes a downloadable file, so it stays. Declared per tool
+# (`map_only`, stage 204) and read as MAP_ONLY_TOOLS (module __getattr__ at the end).
 
 # What a chat-only client (the platform) searches, and nothing else (user, 2026-10-16): the
 # platform's frontend renders the agent's evidence as its own knowledge elements, so only sources
@@ -59,11 +59,7 @@ CHAT_ONLY_SEARCH_METHODS = ("keyword_search", "semantic_search", "spatial_search
 # backends refuse during a chat-only turn too, because deterministic paths (the search sweep, the
 # KB join, popularity and by-id lookups) call them without any tool. The web fallback and the
 # sweep follow the search methods above.
-CHAT_ONLY_BLOCKED_TOOLS = frozenset({
-    "neo4j_search", "neo4j_get_element_by_id", "neo4j_explore_related_nodes",
-    "agent_kb_search", "get_kb_block", "kb_method_search", "get_method_contract",
-    "web_search", "web_fetch", "overpass_search",
-})
+# Declared per tool (`chat_only_blocked`, stage 204) and read as CHAT_ONLY_BLOCKED_TOOLS.
 
 # The platform's own element types (rag_pipeline/search/neo4j_graph_tools resource labels). A
 # chat-only response's evidence keeps only these, so every card the platform draws is one of its
@@ -262,3 +258,16 @@ __all__ = ["has_map", "MAP_ONLY_TOOLS", "CHAT_ONLY_BLOCKED_TOOLS", "CHAT_ONLY_SE
            "CHAT_ONLY_NOTE", "CHAT_ONLY_CORRECTION", "VALIDATION_ENV", "VALIDATION_TOOLS",
            "validation_enabled", "validation_default", "set_validation", "reset_validation",
            "requested_validation", "VALIDATION_OFF_FINDING"]
+
+
+_FLAG_SETS = {"MAP_ONLY_TOOLS": "map_only", "CHAT_ONLY_BLOCKED_TOOLS": "chat_only_blocked"}
+
+
+def __getattr__(name: str):
+    """The two sets of names this module kept until stage 204, derived from the flags the loaded
+    plugins declare, so a plugin's tool is held back from a chat-only turn by saying so."""
+    if name in _FLAG_SETS:
+        from agent_runtime import plugins
+
+        return plugins.tools_flagged(_FLAG_SETS[name])
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
