@@ -19402,6 +19402,8 @@ test first, by a person, then the run.
   `start`. Its stand-in for `start` (and one other test's) gained the `scope` argument the route
   now passes.
 
+The full suite: 5,752 passed, 29 skipped, 0 failed (`rag_pipeline/tests/` and `tests/`).
+
 **Checked in a browser** (local mode, Vite dev server): the Admin section shows the scope control,
 Core shows what it allows, the task's placeholder follows the scope, and starting a dry run posts
 `{"task", "dryRun": true, "scope": "core"}`. There were no console errors. On a clone of this
