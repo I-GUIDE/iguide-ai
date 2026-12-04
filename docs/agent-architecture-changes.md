@@ -20097,3 +20097,64 @@ kernel tests run a real ipykernel and skip without it):
 
 `test_map_plugin.py`: two assertions that the map's events were the only stream events now say
 the map owns its two, since the notebook declares one.
+
+## Stage 194.1 — The live kernel on Docker {#stage-194-1}
+
+**Why.** The maintainer, 2026-12-04: "keep the custom pane, test it on Docker next". Stage 194
+ran only on the local backend. The Docker argv and the service's routes were tested as data, and
+had never started a container.
+
+**How.** Docker 29.9 in the development container, and the sandbox image built from
+`sandbox/Dockerfile` (2.22 GB) with its own build checks: `verify_imports.py`,
+`check_hydrology.py`, and stage 194's `import ipykernel, jupyter_client, IPython`. The build used
+a scratch copy of the Dockerfile with three changes for this environment only, none of them in
+the repository:
+
+- the base image comes from `mirror.gcr.io`, because Docker Hub answered 429;
+- an early layer trusts the session proxy's CA;
+- apt uses https, because the proxy refuses plain HTTP with a 405.
+
+**Measured.** `test_live_kernel_docker.py` is integration-marked (`-m integration`). It skips
+without Docker or the image. One notebook runs through the kernel twice: once through
+`DockerCodeExecutor`, once through the code execution service run as its own process on
+127.0.0.1 (`ServiceCodeExecutor`, the `/v1/kernels` routes). Both checked:
+
+- state across calls (a pandas DataFrame);
+- `%time` and `!echo` ran in the container;
+- a file the cell wrote is in the workspace and offered;
+- an HTTPS request from a cell fails, because the container has no network;
+- a 300 s sleep is interrupted at the call's 15 s limit, and the kernel keeps its state;
+- restart clears the state;
+- shutdown removes the container (`--rm`).
+
+| | first call (container and kernel start) | next call | restart |
+|---|---|---|---|
+| Docker, direct | 3.7–3.8 s | 0.0 s | 0.4–1.1 s |
+| through the service | 1.2 s | 0.0 s | 0.4 s |
+
+The service's first call is faster because the service's process had already imported the
+executor. The difference is not the container.
+
+**As a non-root user.** The run was repeated with `--user 1000:1000` over a workspace that user
+owns, as on the VM. It passed, and `out.csv` was owned by uid 1000.
+
+**In the browser, on Docker.** The agent ran in local mode with `AGENT_CODE_EXEC_BACKEND=docker`
+and the built image, on Lumen deepseek-v4-flash. A turn of 44 s built the notebook. The pane showed
+4 cells, the table and the chart. After a page reload, a cell run from the pane ran in the same
+container (`agentkernel_e01024d6f860`, count `[4]`).
+
+**A race the Docker run found.** Through the service, a restart once came back "dead" in under a
+second. The bridge's watcher checks once a second whether the kernel process is alive. During
+`restart_kernel` there is a moment when it is not, and the watcher sent `{"bridge": "dead"}`. The
+host's probe after the restart read that as the kernel dying. The watcher now stays quiet while a
+restart (and its nudge) is in progress. After that, the Docker tests passed 3 of 3 runs, and the
+local kernel tests 3 of 3.
+
+**Seen, not changed.** The answer of the browser turn on Docker ended "One statement with a figure
+no tool here can produce was left out." The number scan cut one sentence. The earlier local turn's
+answer had called the chart "a ~22 KB PNG", while the tool's result said "about 21 KB". A number
+in no result is cut by design. The cut text is in the trace, not the log, so which sentence was cut
+was not confirmed.
+
+**Deploying it.** The sandbox image needs a rebuild for the RUN line stage 194 added to
+`sandbox/Dockerfile` (`pip install --no-cache-dir ipykernel jupyter_client`).

@@ -95,13 +95,17 @@ def main(cwd):  # pragma: no cover - runs in the sandbox; exercised by test_live
                       ("control", kc.get_control_msg)):
         threading.Thread(target=pump, args=(name, get), daemon=True).start()
 
+    restarting = threading.Event()
+
     def watch():
         while not stop.wait(1.0):
+            if restarting.is_set():
+                continue          # the old process has ended and the new one is starting
             try:
                 alive = km.is_alive()
             except Exception:  # noqa: BLE001
                 alive = False
-            if not alive and not stop.is_set():
+            if not alive and not stop.is_set() and not restarting.is_set():
                 emit({"bridge": "dead", "error": "the kernel process ended"})
                 stop.wait(5.0)
 
@@ -136,8 +140,13 @@ def main(cwd):  # pragma: no cover - runs in the sandbox; exercised by test_live
             if op == "interrupt":
                 km.interrupt_kernel()
             elif op == "restart":
-                km.restart_kernel(now=True)
-                emit({"bridge": "restarted"} if nudge() else
+                restarting.set()
+                try:
+                    km.restart_kernel(now=True)
+                    ok = nudge()
+                finally:
+                    restarting.clear()
+                emit({"bridge": "restarted"} if ok else
                      {"bridge": "error", "error": "the kernel did not answer after its restart"})
             elif op == "shutdown":
                 break
