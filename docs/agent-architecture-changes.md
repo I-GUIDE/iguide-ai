@@ -227,6 +227,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 209.1 | [A tab highlights as one shape](#stage-209-1) | 2026-12-04 | The prototype showed the tab's name and × highlighting as separate pills; the whole tab now hovers as one. |
 | 213 | [Protected paths in two tiers](#stage-213) | 2026-12-04 | 20 of the last 76 stages failed admin mode's scope only on paths a person reviews anyway; seven protected labels are now graded and held for their owner, the rest stay refused. |
 | 214 | [The admin gate grades the frontend](#stage-214) | 2026-12-04 | Every frontend path was refused for want of Node in the grading image. tsc and the base's check scripts now run on a change, with the base's settings and checks put back. Of the last 78 stage commits, 42 now pass by paths (36 after 213, 23 before it). |
+| 215 | [Replaying past stages as admin runs](#stage-215) | 2026-12-04 | A driver hands admin mode nine past stages' own "why" on their parent commits and grades the result by the gate and by the stage's own hidden tests. The control (8 of 9 stages' tests fail on the parent and pass on the stage) passed; the runs are for a scratch server. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -21999,4 +22000,70 @@ file did not import, so all failed. They cover:
 
 This container has no Docker daemon, so the image build and a container grade are for the
 prototype session to check on a scratch server.
+
+
+## Stage 215 — Replaying past stages as admin runs {#stage-215}
+
+**Asked for** on 2026-12-04, with stages 213 and 214: "the replay measurement". Stages 213 and 214
+count what the gate's path rules would let through: 42 of the last 78 stage commits. That says
+nothing about whether admin mode's engine could have written those changes. This stage builds
+the measurement of that.
+
+**The driver** (`gis_harness/admin_replay.py`). For each stage in `STAGES`:
+
+- **What it asks.** Admin mode gets the stage's architecture entry up to where it says what
+  changed: the title and the "why", which is the request and the observation that started the
+  work. It never sees the "what changed" half or the commit.
+- **Where it starts.** A core-scope dry run (`admin_run.start(..., base=<parent>, dry_run=True,
+  scope="core")`) on the stage's parent commit.
+- **The gate.** Its verdict and reasons, as a real run would get them.
+- **The stage's own tests, hidden.** The stage's added or changed `test_*.py` files, and for a
+  frontend stage its check files with the `check:*` scripts that run them, are put over the parent
+  commit plus the run's patch, then run.
+
+A stage is handed off when both the gate and the hidden tests pass. A hidden test can fail only
+because it names things differently from the engine's choice, so each row keeps the diff for a
+person to read. A stage with no test of its own is reported as "gate only".
+
+**The stages**, chosen from the 42 that pass by paths, to span size and kind:
+
+- frontend: 209.1 (CSS only) and 178 (the composer's files, the folded trace);
+- backend: 197, 201, 203, 199, 170.1, 162 and 211.
+
+None of them touches the admin gate, the area stage 213 keeps refused.
+
+**Control, measured here** (`--control`, local mode, this checkout's interpreter and
+`node_modules`). Every stage's hidden tests were run without its change and with it. 8 of 9
+discriminate:
+
+| Stage | On the parent | With the stage |
+|---|---|---|
+| 197 | 2 failed, 41 passed | 43 passed |
+| 201 | 6 failed, 6 passed | 12 passed |
+| 203 | 1 error (the import) | 5 passed |
+| 199 | 2 failed, 1 passed | 3 passed |
+| 170.1 | 2 failed, 17 passed | 19 passed |
+| 162 | 1 failed, 38 passed | 39 passed |
+| 211 | 16 failed, 18 passed | 34 passed |
+| 178 | check:fold fails | check:fold passes |
+| 209.1 | no test files | no test files |
+
+**The runs** need admin mode's own setup, so they are for a scratch server:
+
+- the deployment's model (Lumen deepseek-v4-flash);
+- `AGENT_ADMIN_TEST_IMAGE`, and `AGENT_ADMIN_FRONTEND_IMAGE` built from
+  `deploy/admin-frontend.Dockerfile`;
+- an `AGENT_ADMIN_SOURCE` that holds this branch's history.
+
+Dry runs open nothing, so no GitHub token is needed. Their results are recorded under this stage
+when they come back.
+
+**Tests.** `tests/test_admin_replay.py`, 5 cases:
+
+- every stage's task has its "why" and none of its "what changed";
+- the hidden files are the stage's own (197's test file, nothing for 209.1, and for 178 the
+  check file it rewrote and the `check:fold` script that runs it);
+- a replay starts a core dry run on the parent, and counts a handoff;
+- a gate failure is never a handoff;
+- a stage with no test is "gate only".
 
