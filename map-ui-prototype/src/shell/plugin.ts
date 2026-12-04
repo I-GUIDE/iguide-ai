@@ -67,6 +67,9 @@ export interface Shell {
    *  through the agent's path. Its stream events go to the plugins' turn handlers, as a turn's
    *  would, and a line in the transcript says what ran. */
   runTool(pluginId: string, tool: string, args: Record<string, unknown>, label: string): Promise<void>;
+  /** The conversation's thread id, for a plugin that calls a route of its own for this
+   *  conversation (the notebook panel's quiet reads, stage NB1). */
+  threadId(): string;
   setBusy(b: boolean): void;
   agentConfig(): AgentConfig;
   resolveUrl(u: string): string;

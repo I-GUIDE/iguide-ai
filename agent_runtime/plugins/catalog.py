@@ -56,9 +56,25 @@ def _contexts(peer: str) -> List[TurnContext]:
     from agent_runtime.langchain_mcp_tools import mcp_tools_enabled
 
     unified = _unified_by_default()
-    return [TurnContext(peer=peer, thread_id="plugin-catalog", input_file_ids=files,
-                        include_mcp_tools=mcp_tools_enabled(), unified=unified)
-            for files in ([], ["file_000000000000"])]
+    out = [TurnContext(peer=peer, thread_id="plugin-catalog", input_file_ids=files,
+                       include_mcp_tools=mcp_tools_enabled(), unified=unified)
+           for files in ([], ["file_000000000000"])]
+    # A turn of the single loop carries this handle (single_loop.py), and a plugin for the single
+    # loop only gates on it. Without it here such a plugin was listed "off" in the deployment
+    # whose default it is, and its panel could not be opened (stage NB1).
+    if _single_loop_by_default():
+        for ctx in out:
+            ctx.handles["single_loop"] = True
+    return out
+
+
+def _single_loop_by_default() -> bool:
+    try:
+        from agent_runtime import single_loop
+
+        return single_loop.selected()
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _kind(plugin: Plugin) -> str:

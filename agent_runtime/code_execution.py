@@ -2004,6 +2004,9 @@ class DockerCodeExecutor(CodeExecutor):
             "--env", "HOME=/tmp",
             "--env", "JUPYTER_RUNTIME_DIR=/tmp/jupyter-runtime",
             "--env", "IPYTHONDIR=/tmp/ipython",
+            # The image sets MPLBACKEND=Agg for runs, which would override the kernel's inline
+            # backend: plt.show() drew nothing in the live kernel (seen in the browser, 203.2).
+            "--env", "MPLBACKEND=module://matplotlib_inline.backend_inline",
             "-v", f"{workspace}:/work:rw",
         ]
         pythonpath = f"/work/{DEPS_DIRNAME}"

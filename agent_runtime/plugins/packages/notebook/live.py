@@ -1,4 +1,4 @@
-"""The notebook as the user sees it, beside the chat (architecture stage 203).
+"""The notebook as the user sees it, beside the chat (architecture stages 203 and NB1).
 
 After each notebook tool call, the notebook it acted on is sent to the page as a ``notebook``
 stream event: its cells and outputs as they now stand on disk, and its kernel's state. The page's
@@ -70,11 +70,16 @@ def after_tool(call: Mapping[str, Any], result: Mapping[str, Any], ctx: Any) -> 
         got = json.loads(str(result.get("content") or ""))
     except ValueError:
         return
+    from agent_runtime.code_execution import session_workspace_dir
+    from agent_runtime.streaming_trace import emit_trace_event
+
+    if isinstance(got, dict) and isinstance(got.get("notebooks"), list):
+        # notebook_read with no path: the conversation's notebooks, for the pane's picker (NB1).
+        emit_trace_event(EVENT, {"notebooks": got["notebooks"]})
+        return
     rel = got.get("path") if isinstance(got, dict) else None
     if not isinstance(rel, str) or not rel:
         return
-    from agent_runtime.code_execution import session_workspace_dir
-    from agent_runtime.streaming_trace import emit_trace_event
 
     from . import NotebookError
 
@@ -86,4 +91,14 @@ def after_tool(call: Mapping[str, Any], result: Mapping[str, Any], ctx: Any) -> 
     except NotebookError:
         return
     payload.update(tool=name, ok=bool(got.get("ok")))
+    if name in ("notebook_run", "notebook_execute"):
+        # The run's outcome, for the pane's status line: the file's outputs alone cannot say a
+        # run timed out, or which cell stopped it.
+        error = got.get("error") if isinstance(got.get("error"), dict) else None
+        payload["run"] = {"ok": bool(got.get("ok")), "tool": name,
+                          **({"error_cell": error.get("cell")} if error else {}),
+                          **({"timed_out": True} if got.get("timed_out") else {}),
+                          **({"notes": got["notes"][:3]} if got.get("notes") else {}),
+                          **({"error": str(got.get("error"))[:500]} if got.get("ok") is False
+                             and not error and got.get("error") else {})}
     emit_trace_event(EVENT, payload)

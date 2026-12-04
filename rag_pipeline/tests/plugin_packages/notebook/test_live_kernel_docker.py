@@ -69,7 +69,8 @@ def _exercise(executor) -> dict:
     for src in ["import pandas as pd\ndf = pd.DataFrame({'a': [1, 2, 3]})", "df['a'].sum()",
                 "%time s = df['a'].mean()\nprint('mean', s)", "!echo shell-in-container",
                 "df.to_csv('out.csv')", "import urllib.request\nurllib.request.urlopen('https://pypi.org', timeout=5)",
-                "import time\ntime.sleep(300)", "int(s)"]:
+                "import time\ntime.sleep(300)", "int(s)",
+                "import matplotlib.pyplot as plt\nplt.plot([1, 2, 3])\nplt.show()"]:
         assert call("notebook_edit", path="a.ipynb", action="insert", source=src)["ok"]
     timings = {}
     t0 = time.monotonic()
@@ -94,6 +95,9 @@ def _exercise(executor) -> dict:
     assert slow["timed_out"]["cell"] == 6 and any("interrupted" in n for n in slow["notes"]), slow
     assert call("notebook_execute", path="a.ipynb", cells="7")["ran"][0]["outputs"][0]["text"] == "2", \
         "the interrupted kernel kept s"
+    plot = call("notebook_execute", path="a.ipynb", cells="8")
+    assert any("image" in o for o in plot["ran"][0]["outputs"]), \
+        f"a figure reaches the notebook from the container's kernel: {plot['ran'][0]['outputs']}"
     t0 = time.monotonic()
     assert "restarted" in call("notebook_kernel", path="a.ipynb", action="restart")["note"]
     timings["restart_s"] = round(time.monotonic() - t0, 1)

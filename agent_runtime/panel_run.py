@@ -25,7 +25,10 @@ import logging
 import uuid
 from typing import Any, Dict, List, Mapping, Optional
 
+from agent_runtime.plugins.manifest import _PLACEHOLDER_RE
+
 logger = logging.getLogger(__name__)
+
 
 #: The peer name a panel run records under, in the turn log and the ledger.
 PEER = "panel"
@@ -39,19 +42,28 @@ class PanelRunError(Exception):
         self.status, self.reason = status, reason
 
 
-def declared_button(plugin: Any, tool: str) -> Optional[Mapping[str, Any]]:
-    """The ``tool`` button of *plugin*'s panel that names *tool*, or None. A widget's declared
-    ``actions`` count the same way (stage 203): the widget may run that tool with those
-    arguments, and nothing else."""
+def _tool_buttons(plugin: Any, tool: str) -> List[Mapping[str, Any]]:
+    """Every ``tool`` button of *plugin*'s panel that names *tool*: in its ``elements``, or in a
+    widget's ``controls`` (stage NB1), which declare what the widget's own buttons send."""
     panel = getattr(plugin, "panel", None) or {}
-    for act in panel.get("actions") or []:
-        if isinstance(act, Mapping) and act.get("tool") == tool:
-            return {"type": "button", "action": "tool", "label": f"{panel.get('title', '')}: {tool}",
-                    **act}
-    for el in panel.get("elements") or []:
-        if isinstance(el, Mapping) and el.get("type") == "button" and el.get("action") == "tool" \
-                and el.get("tool") == tool:
-            return el
+    return [el for el in [*(panel.get("elements") or []), *(panel.get("controls") or [])]
+            if isinstance(el, Mapping) and el.get("type") == "button" and el.get("action") == "tool"
+            and el.get("tool") == tool]
+
+
+def declared_button(plugin: Any, tool: str, args: Any = None) -> Optional[Mapping[str, Any]]:
+    """The ``tool`` button of *plugin*'s panel that names *tool*, or None. With *args*, the
+    first such button that sends exactly those (a panel may declare two buttons for one tool:
+    Run all, and Run up to a cell)."""
+    buttons = _tool_buttons(plugin, tool)
+    if args is None:
+        return buttons[0] if buttons else None
+    for button in buttons:
+        try:
+            _check_args(button, args)
+        except PanelRunError:
+            continue
+        return button
     return None
 
 
@@ -64,7 +76,16 @@ def _check_args(button: Mapping[str, Any], args: Any) -> Dict[str, Any]:
         raise PanelRunError(f"this button does not send {', '.join(extra)}; it sends "
                             f"{', '.join(sorted(declared)) or 'no arguments'}")
     # An argument the user left empty is not sent, so the tool's default applies.
-    return {k: v for k, v in args.items() if v not in (None, "")}
+    clean = {k: v for k, v in args.items() if v not in (None, "")}
+    # A value the button declares as it is, not filled from a field, is the value it sends
+    # (stage NB1): a Save button declared with action "replace" cannot be sent as "delete".
+    for key, value in clean.items():
+        fixed = declared[key]
+        if isinstance(fixed, str) and _PLACEHOLDER_RE.search(fixed):
+            continue
+        if value != fixed or type(value) is not type(fixed):
+            raise PanelRunError(f"this button sends {key}={fixed!r}, not {value!r}")
+    return clean
 
 
 def _ledger(name: str, args: Mapping[str, Any], call_id: str, text: str) -> List[Dict[str, Any]]:
@@ -110,10 +131,14 @@ def run(plugin_id: str, tool: str, args: Any, *, thread_id: Optional[str],
         plugin = registry.get(plugin_id)
     except Exception:  # noqa: BLE001
         raise PanelRunError(f"no plugin {plugin_id} is loaded here", status=404) from None
-    button = declared_button(plugin, tool)
-    if button is None:
+    buttons = _tool_buttons(plugin, tool)
+    if not buttons:
         raise PanelRunError(f"{plugin_id} declares no button that runs {tool}", status=404)
-    clean = _check_args(button, args)
+    button = declared_button(plugin, tool, args)
+    # No button sends these: the refusal of the one that sends these argument names says why (a
+    # pinned value, stage 203.2), else the first one's (a name no button sends).
+    named = [b for b in buttons if isinstance(args, Mapping) and set(args) <= set(b.get("args") or {})]
+    clean = _check_args(button or (named or buttons)[0], args)
     if plugin_id in off_for_turn():
         raise PanelRunError(f"{plugin_id} is switched off for you (Tools > Installed)",
                             status=409, reason="switched_off")

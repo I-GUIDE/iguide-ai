@@ -16,7 +16,6 @@
     "check:shell": "node scripts/check-shell-imports.mjs",
     "check:views": "esbuild src/plugins/views/bridge.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/viewscheck.mjs && node node_modules/.cache/viewscheck.mjs",
     "check:layerhost": "esbuild src/plugins/map/layerHost.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/layerscheck.mjs && node node_modules/.cache/layerscheck.mjs",
-    "check:notebook": "esbuild src/plugins/notebook/nb.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/notebookcheck.mjs && node node_modules/.cache/notebookcheck.mjs",
     "check:panels": "esbuild src/panels.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/panelscheck.mjs && node node_modules/.cache/panelscheck.mjs",
     "check:skills": "esbuild src/skills.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/skillscheck.mjs && node node_modules/.cache/skillscheck.mjs",
     "check:models": "esbuild src/modelChoice.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/modelcheck.mjs && node node_modules/.cache/modelcheck.mjs",
@@ -36,7 +35,8 @@
     "check:coderun": "esbuild src/codeRun.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/coderuncheck.mjs && node node_modules/.cache/coderuncheck.mjs",
     "check:rewind": "esbuild src/rewind.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/rewindcheck.mjs && node node_modules/.cache/rewindcheck.mjs",
     "check:toolcontrols": "esbuild src/toolControls.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/toolcontrolscheck.mjs --loader:.tsx=tsx --jsx=automatic && node node_modules/.cache/toolcontrolscheck.mjs",
-    "check:admin": "esbuild src/plugins/admin/timeline.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/admincheck.mjs && node node_modules/.cache/admincheck.mjs"
+    "check:admin": "esbuild src/plugins/admin/timeline.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/admincheck.mjs && node node_modules/.cache/admincheck.mjs",
+    "check:notebook": "esbuild src/plugins/notebook/notebook.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/notebookcheck.mjs && node node_modules/.cache/notebookcheck.mjs"
   },
   "dependencies": {
     "@deck.gl/aggregation-layers": "^9.4.0",

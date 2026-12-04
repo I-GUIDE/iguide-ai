@@ -5,12 +5,15 @@
 // Two forms: a `widget` the page ships, named by the plugin (rs-embed's operations), or a list
 // of `elements`. A button's prompt is built from the fields and put in the composer for the user
 // to read and send. A `tool` button (stage 187) runs one of the plugin's own tools with arguments
-// built from the fields, through the agent's own path (agent_runtime/panel_run.py).
+// built from the fields, through the agent's own path (agent_runtime/panel_run.py). A widget's
+// `controls` (stage NB1) are the same shapes, drawn by the widget.
 
 export type PanelElement =
   | { type: 'text'; text: string }
   | { type: 'input'; id: string; label: string; placeholder?: string; default?: string }
   | { type: 'choice'; id: string; label: string; options: { value: string; label: string }[]; default?: string }
+  /** A block of text the user edits, such as a notebook cell's source (stage NB1). */
+  | { type: 'source'; id: string; label: string; language?: 'python' | 'markdown' | 'text' }
   | { type: 'button'; label: string; action: 'prompt'; template: string }
   | { type: 'button'; label: string; action: 'tool'; tool: string; args: Record<string, string | number | boolean> };
 
@@ -21,12 +24,15 @@ export interface PanelDecl {
   slot: 'composer' | 'sidebar';
   widget?: string;
   elements?: PanelElement[];
+  /** A widget's declared controls (stage NB1): what its buttons may run or stage, in the shapes
+   *  of `elements`. The widget draws them its own way; the server runs only what they declare. */
+  controls?: PanelElement[];
 }
 
 /** The widgets this repository ships as frontend plugins. A panel naming any other is not
  *  drawn. The page passes what it actually loaded (the `panel.widgets` slot), so a widget whose
  *  plugin was left out of the page is not offered either. */
-export const KNOWN_WIDGETS = new Set(['rs-embed-operations']);
+export const KNOWN_WIDGETS = new Set(['rs-embed-operations', 'notebook']);
 
 export function drawable(panel: PanelDecl | undefined | null,
                          widgets: { has(name: string): boolean } = KNOWN_WIDGETS): boolean {
@@ -52,6 +58,7 @@ export function initialValues(elements: PanelElement[]): Record<string, string> 
   const out: Record<string, string> = {};
   for (const el of elements) {
     if (el.type === 'input') out[el.id] = el.default || '';
+    if (el.type === 'source') out[el.id] = '';
     if (el.type === 'choice') out[el.id] = el.default || el.options[0]?.value || '';
   }
   return out;

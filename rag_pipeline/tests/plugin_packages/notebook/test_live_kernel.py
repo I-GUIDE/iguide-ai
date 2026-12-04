@@ -140,6 +140,8 @@ def test_the_docker_kernel_keeps_the_run_posture_and_mounts_the_workspace(tmp_pa
         i = argv.index(flag[0])
         assert argv[i:i + len(flag)] == flag
     assert f"{ws}:/work:rw" in argv and f"{deps}:/work/.deps:ro" in argv
+    assert "MPLBACKEND=module://matplotlib_inline.backend_inline" in argv, \
+        "the image's Agg backend would hide every figure from the kernel"
     assert argv[-5:] == ["img", "python", "-c", "SRC", "/work/sub"]
 
 
@@ -212,22 +214,3 @@ def test_images_past_the_budget_stay_in_the_file(monkeypatch):
     out = live._bounded(nb)["cells"][0]["outputs"][0]["data"]
     assert "image/png" not in out and "left out of the live view" in out["text/plain"]
     assert nb["cells"][0]["outputs"][0]["data"]["image/png"], "the notebook itself is untouched"
-
-
-def test_the_pane_may_run_only_the_declared_calls():
-    from agent_runtime import panel_run
-    from agent_runtime.plugins.manifest import PluginError, validate_panel
-
-    p = plugins.registry().get("notebook")
-    button = panel_run.declared_button(p, "notebook_execute")
-    assert button and set(button["args"]) == {"path", "cells", "restart"}
-    assert panel_run._check_args(button, {"path": "a.ipynb", "cells": "2"}) == {"path": "a.ipynb", "cells": "2"}
-    with pytest.raises(panel_run.PanelRunError, match="does not send timeout_seconds"):
-        panel_run._check_args(button, {"path": "a.ipynb", "timeout_seconds": 1})
-    assert panel_run.declared_button(p, "execute_code") is None
-    with pytest.raises(PluginError, match="actions go with a widget"):
-        validate_panel("x", {"title": "T", "slot": "sidebar", "elements": [{"type": "text", "text": "t"}],
-                             "actions": [{"tool": "a", "args": {"p": "{p}"}}]})
-    with pytest.raises(PluginError, match="declared twice"):
-        validate_panel("x", {"title": "T", "slot": "sidebar", "widget": "nb-view",
-                             "actions": [{"tool": "a", "args": {"p": 1}}, {"tool": "a", "args": {"p": 1}}]})

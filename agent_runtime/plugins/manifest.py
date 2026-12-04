@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, FrozenSet, Mapping, Optional, Union
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Union
 
 from agent_runtime.plugins.hookspecs import hookimpl
 
@@ -91,21 +91,24 @@ def _always(ctx: Any) -> bool:
 # Two forms:
 #   {"title", "slot", "widget": "<name>"}    a panel the frontend ships, named by the plugin. For
 #                                            a built-in whose controls are bespoke (rs-embed).
-#   {"title", "slot", "widget": "<name>", "actions": [{"tool", "args"}, ...]}
-#                                            a widget that may also run some of the plugin's own
-#                                            tools, each with only the arguments declared here,
-#                                            through ``panel_run`` (stage 203: the notebook pane
-#                                            runs and edits cells).
 #   {"title", "slot", "elements": [...]}     drawn from elements: text, an input, a choice, and a
 #                                            button that puts a prompt built from them in the
 #                                            composer, or (stage 187) runs one of the plugin's own
 #                                            tools with arguments built from them
 #                                            (``agent_runtime/panel_run.py``).
 # A frontend that does not know a widget's name shows nothing for it.
+#
+# A widget may declare ``controls`` (stage NB1): elements of the same shapes, which the widget
+# draws its own way. They are what its buttons may do: a widget runs a tool or stages a prompt
+# only as a control declares, because panel_run reads the same declaration. A ``source`` element
+# is a field holding a block of text a user edits (a notebook cell's source), longer than an
+# input's one line.
 
 PANEL_SLOTS = frozenset({"composer", "sidebar"})
-PANEL_ELEMENTS = frozenset({"text", "input", "choice", "button"})
+PANEL_ELEMENTS = frozenset({"text", "input", "choice", "source", "button"})
 PANEL_ACTIONS = frozenset({"prompt", "tool"})
+#: What a ``source`` element holds, for how the page draws it.
+SOURCE_LANGUAGES = frozenset({"python", "markdown", "text"})
 _TOOL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _PLACEHOLDER_RE = re.compile(r"\{([a-z][a-z0-9_]{0,31})\}")
@@ -130,35 +133,27 @@ def validate_panel(plugin_id: str, panel: Any) -> None:
     widget, elements = panel.get("widget"), panel.get("elements")
     if (widget is None) == (elements is None):
         raise bad("needs exactly one of widget or elements")
+    controls = panel.get("controls")
     if widget is not None:
         if not isinstance(widget, str) or not _WIDGET_RE.match(widget):
             raise bad("widget must be a lowercase name with hyphens")
-        actions = panel.get("actions")
-        if actions is None:
+        if controls is None:
             return
-        if not isinstance(actions, list) or not 0 < len(actions) <= 12:
-            raise bad("actions must be a list of 1 to 12 entries")
-        seen = set()
-        for i, act in enumerate(actions):
-            where = f"actions[{i}]"
-            if not isinstance(act, Mapping) or not isinstance(act.get("tool"), str) \
-                    or not _TOOL_RE.match(act["tool"]):
-                raise bad(f"{where}: tool must name one of the plugin's tools")
-            if act["tool"] in seen:
-                raise bad(f"{where}: {act['tool']} is declared twice")
-            seen.add(act["tool"])
-            args = act.get("args")
-            if not isinstance(args, Mapping) or not args or len(args) > 12 or not all(
-                    isinstance(k, str) and _FIELD_RE.match(k) for k in args):
-                raise bad(f"{where}: args must map 1 to 12 of the tool's parameter names to values")
+        if not isinstance(controls, list) or not 0 < len(controls) <= 30:
+            raise bad("controls must be a list of 1 to 30 entries")
+        _validate_elements(bad, controls, "controls")
         return
-    if panel.get("actions") is not None:
-        raise bad("actions go with a widget; elements declare their own tool buttons")
+    if controls is not None:
+        raise bad("controls are a widget's; a panel of elements declares its buttons there")
     if not isinstance(elements, list) or not 0 < len(elements) <= 30:
         raise bad("elements must be a list of 1 to 30 entries")
+    _validate_elements(bad, elements, "elements")
+
+
+def _validate_elements(bad: Callable[[str], PluginError], elements: List[Any], name: str) -> None:
     fields: Dict[str, Any] = {}
     for i, el in enumerate(elements):
-        where = f"elements[{i}]"
+        where = f"{name}[{i}]"
         if not isinstance(el, Mapping) or el.get("type") not in PANEL_ELEMENTS:
             raise bad(f"{where}: type must be one of {sorted(PANEL_ELEMENTS)}")
         kind = el["type"]
@@ -166,7 +161,7 @@ def validate_panel(plugin_id: str, panel: Any) -> None:
             if not _text(el.get("text"), 500):
                 raise bad(f"{where}: text needs 1 to 500 characters")
             continue
-        if kind in ("input", "choice"):
+        if kind in ("input", "choice", "source"):
             fid = el.get("id")
             if not isinstance(fid, str) or not _FIELD_RE.match(fid) or fid in fields:
                 raise bad(f"{where}: id must be a unique lowercase identifier")
@@ -183,6 +178,8 @@ def validate_panel(plugin_id: str, panel: Any) -> None:
                     raise bad(f"{where}: option values repeat")
                 if el.get("default") is not None and el.get("default") not in values:
                     raise bad(f"{where}: default is not one of the options")
+            if kind == "source" and el.get("language") not in (None, *SOURCE_LANGUAGES):
+                raise bad(f"{where}: language must be one of {sorted(SOURCE_LANGUAGES)}")
             fields[fid] = el
             continue
         # a button

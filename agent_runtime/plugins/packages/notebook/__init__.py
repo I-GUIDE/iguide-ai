@@ -49,6 +49,7 @@ JOB = ".notebook/job.json"
 OUTPUT_CHARS = 1500           # of one output, shown by notebook_read and notebook_run
 READ_CHARS = 30000            # of one notebook_read result, before the remaining cells are left out
 ACTIONS = ("replace", "patch", "insert", "delete")
+LIST_LIMIT = 100
 _PIP_RE = re.compile(r"^\s*[!%]\s*pip\s+install\s+(.+)$")
 
 EMPTY = {
@@ -272,6 +273,38 @@ def run_report(nb: Dict[str, Any], run_id: str) -> Dict[str, Any]:
     return {"ran": ran, "error": error}
 
 
+# --- the conversation's notebooks (stage NB1) ----------------------------------------------------
+
+def _skip(rel: Path) -> bool:
+    return any(part.startswith(".") or part == "skills" for part in rel.parts[:-1])
+
+
+def list_notebooks(workspace: Optional[Path]) -> List[Dict[str, Any]]:
+    """The conversation's notebooks: those in its working directory, and those attached or
+    written to its files that are not copied in yet (the first read copies one)."""
+    from agent_runtime.file_store import current_owner, current_session, find_files, record_owner
+
+    found: Dict[str, Dict[str, Any]] = {}
+    if workspace is not None and workspace.is_dir():
+        for path in sorted(workspace.rglob("*.ipynb")):
+            rel = path.relative_to(workspace)
+            if path.is_file() and not _skip(rel):
+                found[rel.as_posix()] = {"path": rel.as_posix(), "where": "working directory"}
+            if len(found) >= LIST_LIMIT:
+                break
+    session = current_session()
+    if session:
+        owner = current_owner()
+        for record in find_files(suffix=".ipynb", session=session, include_unowned=False,
+                                 limit=LIST_LIMIT):
+            name = str(record.get("filename") or "")
+            if (name and name not in found and record.get("session") == session
+                    and record_owner(record) == owner):
+                found[name] = {"path": name, "where": "conversation files",
+                               "file_id": record.get("file_id")}
+    return list(found.values())[:LIST_LIMIT]
+
+
 # --- the tools --------------------------------------------------------------------------------
 
 def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List[str]] = None,
@@ -333,6 +366,10 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
         if not filename.lower().endswith(".ipynb"):
             raise NotebookError(f"{name!r} is {filename!r}, not a notebook")
         dest = _target(filename)
+        if dest.is_file():
+            # The working copy was made from this file before and may hold edits and outputs
+            # since. Copying again by file_id threw them away (measured, stage NB1).
+            return dest
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(resolve_file_id(record["file_id"]).read_bytes())
         return dest
@@ -340,7 +377,13 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
     def _rel(target: Path) -> str:
         return target.relative_to(_workspace().resolve()).as_posix()
 
-    def notebook_read(path: str, cells: str = "", outputs: bool = True) -> str:
+    def notebook_read(path: str = "", cells: str = "", outputs: bool = True) -> str:
+        if not str(path or "").strip():
+            try:
+                ws = _workspace()
+            except NotebookError:
+                ws = None
+            return json.dumps({"ok": True, "notebooks": list_notebooks(ws)}, ensure_ascii=False)
         try:
             target = _find(path)
             out = {"ok": True, "path": _rel(target), **read(load(target), cells, outputs)}
@@ -401,7 +444,14 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
         deps = [str(d) for d in (dependencies or []) if str(d).strip()]
         deps += [d for d in pip_lines(nb, upto) if d not in deps]
         deps += _infer_deps(code, deps)
-        tool = lex.make_code_execution_tools(executor=executor, default_input_file_ids=input_file_ids,
+        # The working copy IS the notebook. An attachment of the same name staged beside it
+        # replaced it in /work, so the original ran and came back as the working copy, undoing
+        # every edit since (measured in the browser, stage NB1).
+        from agent_runtime.file_store import get_file_record
+
+        attached = [fid for fid in input_file_ids or []
+                    if str((get_file_record(fid) or {}).get("filename") or "") != rel]
+        tool = lex.make_code_execution_tools(executor=executor, default_input_file_ids=attached or None,
                                              session_id=session_id)[0]
         args: Dict[str, Any] = {"entrypoint": RUNNER, "label": f"notebook_{Path(rel).stem}",
                                 "purpose": purpose or f"run the notebook {Path(rel).name}"}
@@ -497,7 +547,8 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
                 "cell's index, type and source, and its outputs in short (text clipped, images by "
                 "size). A notebook attached to the conversation can be named by filename or "
                 "file_id; it is copied into the working directory. `cells`: '' for all, '3' or "
-                "'2-5'. `outputs=false` leaves outputs out."),
+                "'2-5'. `outputs=false` leaves outputs out. With no `path`, lists the "
+                "conversation's notebooks."),
         ),
         StructuredTool.from_function(
             func=accept_null_defaults(notebook_edit), name="notebook_edit",
@@ -546,17 +597,46 @@ def prompt_sections(ctx: Any) -> Optional[List[str]]:
             "edit cells there too, so read a cell again before patching it.\n"]
 
 
-#: The page's notebook pane runs these, with these arguments, through ``panel_run`` (stage 187):
-#: the same path, guards and ledger as the agent's own calls. Nothing else can be run from it.
+_CELL = "\n\nThe cell's source:\n\n```\n{source}\n```"
+
+#: The notebook panel (stages NB1 and 203.2). The page's ``notebook`` widget draws it: a picker,
+#: the cells with their outputs, the kernel's state. These controls are everything its buttons
+#: may do. The tool buttons run through panel_run (guards, the turn log, a ledger row the agent's
+#: next turn reads), and a value written here as it is ("replace", "interrupt", ``True``) is the
+#: only value its button can send. The prompt buttons put a question in the composer for the user
+#: to read and send. ``error`` is the page's text for the cell's error, or a line saying it had
+#: none.
 PANEL = {
-    "title": "Notebooks", "slot": "sidebar", "widget": "notebook",
-    "actions": [
-        {"tool": "notebook_execute", "args": {"path": "{path}", "cells": "{cells}", "restart": "{restart}"}},
-        {"tool": "notebook_run", "args": {"path": "{path}"}},
-        {"tool": "notebook_edit", "args": {"path": "{path}", "action": "{action}", "index": "{index}",
-                                            "source": "{source}", "cell_type": "{cell_type}"}},
-        {"tool": "notebook_kernel", "args": {"path": "{path}", "action": "{action}"}},
-        {"tool": "notebook_read", "args": {"path": "{path}"}},
+    "title": "Notebook", "slot": "composer", "widget": "notebook",
+    "controls": [
+        {"type": "text", "text": (
+            "Cells run in a live kernel in the sandbox, with no network. It keeps its variables "
+            "between runs, as in Jupyter; Run all restarts it and runs every cell from the top.")},
+        {"type": "input", "id": "path", "label": "Notebook"},
+        {"type": "input", "id": "index", "label": "Cell"},
+        {"type": "input", "id": "error", "label": "The cell's error"},
+        {"type": "source", "id": "source", "label": "Cell source", "language": "python"},
+        {"type": "button", "label": "Open", "action": "tool", "tool": "notebook_read",
+         "args": {"path": "{path}"}},
+        {"type": "button", "label": "Run this cell", "action": "tool", "tool": "notebook_execute",
+         "args": {"path": "{path}", "cells": "{index}"}},
+        {"type": "button", "label": "Run all", "action": "tool", "tool": "notebook_execute",
+         "args": {"path": "{path}", "restart": True}},
+        {"type": "button", "label": "Interrupt", "action": "tool", "tool": "notebook_kernel",
+         "args": {"path": "{path}", "action": "interrupt"}},
+        {"type": "button", "label": "Restart", "action": "tool", "tool": "notebook_kernel",
+         "args": {"path": "{path}", "action": "restart"}},
+        {"type": "button", "label": "Save cell", "action": "tool", "tool": "notebook_edit",
+         "args": {"path": "{path}", "action": "replace", "index": "{index}", "source": "{source}"}},
+        {"type": "button", "label": "Explain", "action": "prompt",
+         "template": "Explain cell {index} of the notebook {path}." + _CELL},
+        {"type": "button", "label": "Fix", "action": "prompt",
+         "template": ("Fix cell {index} of the notebook {path}, and run it in the kernel to check "
+                      "the fix." + _CELL + "\n\n{error}")},
+        {"type": "button", "label": "Extend", "action": "prompt",
+         # The user finishes the sentence: the staged text ends where they type.
+         "template": ("Cell {index} of the notebook {path}:\n\n```\n{source}\n```\n\n"
+                      "Add a cell after it that ")},
     ],
 }
 
