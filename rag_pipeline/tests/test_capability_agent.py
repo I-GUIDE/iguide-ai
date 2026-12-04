@@ -201,30 +201,42 @@ def test_a_weak_topic_match_leaves_the_agent_somewhere_to_go(introspect):
     assert "hint" in out and "literal" in out["hint"]
 
 
-def test_area_ids_are_derived_from_the_factory_name():
-    """So a new registry names its own area — nothing to add to a table."""
-    from agent_runtime.capabilities import _area_id
-
-    assert _area_id("make_rs_embed_zonal_tools") == "rs_embed_zonal"
-    assert _area_id("make_langchain_granular_tools") == "granular"
-    assert _area_id("make_admin_boundary_tools") == "admin_boundary"
-
-
-def test_a_new_registry_becomes_a_new_area(monkeypatch):
-    """The property that matters when the tool set changes."""
+def test_areas_are_the_plugins_that_bind_tools():
+    """Stage 202: an area is a plugin, so a new plugin names its own area."""
     import json as _j
 
-    import agent_runtime.capabilities as cap
+    out = _j.loads(make_capability_tools(include_mcp_tools=False)[0].invoke({}))
+    ids = {a["area"] for a in out["areas"]}
+    assert {"rs_embed_zonal", "admin_boundary", "terrain"} <= ids
+
+
+@pytest.fixture()
+def a_new_plugin(monkeypatch):
     from langchain_core.tools import tool
+
+    from agent_runtime import plugins
+    from agent_runtime.plugins import builtin
+    from agent_runtime.plugins.manifest import BOTH, Plugin
 
     @tool
     def brand_new_thing(x: str) -> str:
         """Does something nobody anticipated."""
         return x
 
-    real = cap._discover_registry_factories
-    monkeypatch.setattr(cap, "_discover_registry_factories",
-                        lambda: [*real(), ("make_brand_new_tools", lambda: [brand_new_thing])])
+    real = builtin.builtin_plugins
+    monkeypatch.setattr(builtin, "builtin_plugins", lambda: [*real(), Plugin(
+        id="brand_new", peers=BOTH, order=990, tools=lambda ctx: [brand_new_thing],
+        about="a plugin added for this test")])
+    plugins.reset_registry()
+    yield
+    plugins.reset_registry()
+
+
+def test_a_new_plugin_becomes_a_new_area(a_new_plugin):
+    """The property that matters when the tool set changes: nothing to add here."""
+    import json as _j
+
+    import agent_runtime.capabilities as cap
 
     out = _j.loads(cap.make_capability_tools(include_mcp_tools=False)[0].invoke({}))
     assert "brand_new" in [a["area"] for a in out["areas"]]
@@ -243,15 +255,18 @@ def terrain_off(monkeypatch):
     return plugin_prefs
 
 
-def test_a_switched_off_tool_is_marked_in_the_capability_listing(introspect, terrain_off):
+def test_a_switched_off_tool_is_named_apart_from_the_users_own_set(introspect, terrain_off):
     """On the prototype server, with terrain switched off, "Which of your tools are switched off
-    right now?" was answered here: no "off" list, and terrain named as live."""
+    right now?" was answered here: no "off" list, and terrain named as live (stage 187.1). Since
+    stage 202 the off tools are not in the list or the total at all, only in their own entry."""
     out = json.loads(introspect.invoke({}))
-    assert "dem_for_region" in out["switched_off_for_you"]["plugins"]["terrain"]
-    assert out["available_to_you"] == out["total_tools"] - len(out["switched_off_for_you"]["plugins"]["terrain"])
+    off = out["switched_off_for_you"]["plugins"]["terrain"]
+    assert "dem_for_region" in off
+    every = {n for a in out["areas"] for n in a["tool_names"]}
+    assert not every & set(off) and "terrain" not in {a["area"] for a in out["areas"]}
+    assert out["total_tools"] == len(every)
     detail = json.loads(introspect.invoke({"topic": "elevation"}))
-    dem = next(t for t in detail["detail"] if t["name"] == "dem_for_region")
-    assert dem["switched_off_for_you"] == "terrain"
+    assert "dem_for_region" not in [t["name"] for t in detail["detail"]]
 
 
 def test_the_capability_agent_is_told_what_the_user_switched_off(monkeypatch, terrain_off):

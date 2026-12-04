@@ -122,6 +122,99 @@ def _factory_kwargs(factory: Any, **available: Any) -> Dict[str, Any]:
     return {k: v for k, v in available.items() if k in params}
 
 
+#: Seconds a caller's resolved surface is kept. Resolving builds every toolset (0.7 s warm, 3 s
+#: cold, measured locally at stage 202), and one capability answer reads it several times.
+SURFACE_TTL_S = 60.0
+_SURFACE: Dict[Any, Any] = {}
+
+
+def _surface_contexts() -> List[Any]:
+    """The turns this deployment runs when the request chooses nothing, with no file and with one:
+    the single loop's when it is the default, else every peer's (the plugin list's own)."""
+    from agent_runtime import plugins, single_loop
+    from agent_runtime.langchain_mcp_tools import mcp_tools_enabled
+    from agent_runtime.plugins import catalog
+    from agent_runtime.plugins.manifest import PEERS
+
+    if single_loop.selected():
+        out = []
+        for files in ([], ["file_000000000000"]):
+            ctx = plugins.TurnContext(peer="analyze", thread_id="capabilities",
+                                      input_file_ids=files, include_mcp_tools=mcp_tools_enabled(),
+                                      unified=True)
+            ctx.handles["single_loop"] = True
+            out.append(ctx)
+        return out
+    return [ctx for peer in sorted(PEERS) for ctx in catalog._contexts(peer)]
+
+
+def _user_surface() -> Dict[str, Dict[str, Any]]:
+    """``{tool name: {"tool", "plugin", "description"}}``: what ``resolve_tools`` binds for THIS
+    caller on the turns this deployment runs (stage 202), with or without a file attached.
+
+    The caller's switches and Market installs apply, because ``resolve_tools`` applies them; a
+    plugin the deployment's profile leaves out, or whose gate is closed here, adds nothing. Until
+    stage 202 the list came from every ``make_*tools`` factory in the code, so "what can you do?"
+    named the whole catalogue with everything switched off, named two tools no turn binds, and
+    missed fifteen that turns do bind. MCP's tools come from its server, as the plugin list does
+    it, so they are added separately. Never raises; an unreadable registry is an empty surface."""
+    import time
+
+    from agent_runtime import create_mode, identity, map_control, plugins
+    from agent_runtime.plugins import catalog
+    from agent_runtime.single_loop import selected as single_loop_selected
+
+    try:
+        from agent_runtime.plugin_prefs import off_for_turn
+
+        user = identity.personal_user()
+        key = (id(plugins.registry()), getattr(user, "id", None), off_for_turn(),
+               single_loop_selected())
+    except Exception:  # noqa: BLE001
+        key = None
+    hit = _SURFACE.get(key) if key is not None else None
+    if hit is not None and time.monotonic() - hit[0] < SURFACE_TTL_S:
+        return hit[1]
+    out: Dict[str, Dict[str, Any]] = {}
+    # As the plugin list resolves them: the map UI sends map state, and create mode is there to
+    # enter on the turns the user presses its toggle.
+    map_token, create_token = map_control.set_state([]), create_mode.set_on(True)
+    try:
+        reg = plugins.registry()
+        for ctx in _surface_contexts():
+            try:
+                tools = reg.resolve_tools(ctx, exclude=tuple(catalog._NOT_RESOLVED))
+            except Exception:  # noqa: BLE001
+                logger.warning("capabilities: could not resolve a turn's tools", exc_info=True)
+                continue
+            owners = ctx.handles.get("tool_owner") or {}
+            for tool in tools:
+                name = str(getattr(tool, "name", "") or "").strip()
+                if not name or name in out:
+                    continue
+                desc = " ".join(str(getattr(tool, "description", "") or "").split())
+                out[name] = {"tool": tool, "plugin": owners.get(name, ""), "description": desc[:400]}
+    except Exception:  # noqa: BLE001
+        logger.warning("capabilities: the plugin registry could not be read", exc_info=True)
+    finally:
+        create_mode.reset(create_token)
+        map_control.reset_state(map_token)
+    if key is not None:
+        _SURFACE[key] = (time.monotonic(), out)
+    return out
+
+
+def _not_installed_tools() -> Dict[str, str]:
+    """``{tool name: plugin id}`` for the Market built-ins the caller has not installed."""
+    try:
+        from agent_runtime.plugin_prefs import _tool_names_of, not_installed_for_turn
+
+        return {name: pid for pid in sorted(not_installed_for_turn())
+                for name in _tool_names_of(pid)}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def collect_capability_inventory(
     *,
     enabled_search_methods: Optional[List[str]] = None,
@@ -138,27 +231,12 @@ def collect_capability_inventory(
     is truthful for the running deployment. Every registry is probed independently and failures
     degrade to omission — this never raises.
     """
-    tools: List[Dict[str, str]] = []
-    # DISCOVERED, not listed. This function used to carry one hand-written try/except per
-    # registry — 20 of them — and a hand-written list is wrong the moment someone adds a module
-    # and forgets this file. It was wrong twice over: the satellite-embedding registries were
-    # absent for weeks (so "what can you do" never mentioned embeddings while every peer could
-    # run them), and an audit right after adding them found make_langchain_file_tools and
-    # make_quality_tools still missing.
-    #
-    # Convention: a `make_*tools` callable in an `agent_runtime/*_tools.py` module (plus the two
-    # known outliers) is a registry. Add one and it appears here with no edit.
-    for label, factory in _discover_registry_factories():
-        if label == "make_langchain_mcp_tools":
-            continue                       # gated below on the MCP flag
-        tools += _tool_entries(
-            factory,
-            **_factory_kwargs(factory,
-                              default_input_file_ids=None,
-                              enabled_search_methods=None,
-                              skill_roots=skill_roots,
-                              session_id=None),
-        )
+    # What this caller's turns bind (stage 202). This used to be every `make_*tools` factory the
+    # code has, discovered by convention, which replaced a hand-written list that had been wrong
+    # twice; the plugin registry is now the one place a toolset is declared, and it knows the
+    # caller's switches.
+    tools: List[Dict[str, str]] = [{"name": name, "description": entry["description"]}
+                                   for name, entry in _user_surface().items()]
 
     mcp_on = include_mcp_tools
     if mcp_on is None:
@@ -189,6 +267,8 @@ def collect_capability_inventory(
 
     skills: List[Dict[str, str]] = []
     try:
+        if "load_skill" not in _user_surface():
+            raise LookupError("no skill tools in this caller's turns")
         from agent_runtime.skills import SkillRegistry
 
         for entry in SkillRegistry.discover(skill_roots).catalog():
@@ -241,12 +321,13 @@ def _mechanical_summary(inventory: Dict[str, Any]) -> str:
     correct as tools change.
     """
     lines: List[str] = ["Available capabilities:"]
-    off = _off_tools()
     for entry in inventory.get("tools") or []:
         desc = entry.get("description") or ""
         first = desc.split(". ")[0].rstrip(".")
-        lines.append(f"- {entry['name']}" + (f" — {first}." if first else "")
-                     + (f" (switched off for you: {off[entry['name']]})" if entry["name"] in off else ""))
+        lines.append(f"- {entry['name']}" + (f" — {first}." if first else ""))
+    off = sorted(set(_off_tools().values()))
+    if off:
+        lines.append("Switched off by you (Tools > Installed > Built-in tools): " + ", ".join(off))
     code = inventory.get("code_execution") or {}
     if code.get("enabled") is not None:
         lines.append(f"- code execution: {'enabled' if code.get('enabled') else 'disabled'}"
@@ -279,27 +360,28 @@ def _safe_inventory_bits(**config: Any) -> Dict[str, Any]:
 
 
 def _registry_areas(**config: Any) -> List[Dict[str, Any]]:
-    """The capability tree: one AREA per discovered registry, its tools beneath it.
+    """The capability tree: one AREA per plugin that binds tools in this caller's turns, its
+    tools beneath it (stage 202; until then one area per factory module).
 
-    The hierarchy is free — it is the registry structure the code already has, so a new module
-    becomes a new area with no branch defined anywhere. Nothing here is authored per tool.
+    The hierarchy is the plugin registry's, so a new plugin becomes a new area with no branch
+    defined anywhere. Nothing here is authored per tool.
     """
-    skill_roots = config.get("skill_roots")
-    areas: List[Dict[str, Any]] = []
-    for factory_name, factory in _discover_registry_factories():
-        if factory_name == "make_langchain_mcp_tools":
-            entries = (_tool_entries(factory, include_modules=config.get("mcp_modules"))
-                       if config.get("include_mcp_tools") else [])
-        else:
-            entries = _tool_entries(
-                factory,
-                **_factory_kwargs(factory, default_input_file_ids=None,
-                                  enabled_search_methods=None, skill_roots=skill_roots,
-                                  session_id=None),
-            )
-        if entries:
-            areas.append({"area": _area_id(factory_name), "tools": entries})
-    return areas
+    areas: Dict[str, List[Dict[str, str]]] = {}
+    for name, entry in _user_surface().items():
+        areas.setdefault(entry["plugin"] or "other", []).append(
+            {"name": name, "description": entry["description"]})
+    out = [{"area": area, "tools": entries} for area, entries in areas.items()]
+    if config.get("include_mcp_tools"):
+        try:
+            from agent_runtime.langchain_mcp_tools import make_langchain_mcp_tools
+
+            entries = _tool_entries(make_langchain_mcp_tools,
+                                    include_modules=config.get("mcp_modules"))
+            if entries:
+                out.append({"area": "mcp", "tools": entries})
+        except Exception:  # noqa: BLE001
+            pass
+    return out
 
 
 def make_capability_tools(**config: Any) -> List[Any]:
@@ -326,13 +408,10 @@ def make_capability_tools(**config: Any) -> List[Any]:
         back every time so you can navigate instead of guessing.
         """
         areas = _registry_areas(**config)
+        # The user's own set (stage 202): a tool they switched off, or a Market tool they have
+        # not installed, is not in `areas` and not in the total. Both are named below instead.
         off = _off_tools()
-        if off:
-            # The user's own switches (stage 187.1): a tool they switched off is not part of their
-            # turns, whatever the deployment has.
-            areas = [{"area": a["area"], "tools": [
-                {**t, "switched_off_for_you": off[t["name"]]} if t["name"] in off else t
-                for t in a["tools"]]} for a in areas]
+        missing = _not_installed_tools()
         index = [{"area": a["area"], "tools": len(a["tools"]),
                   "tool_names": [t["name"] for t in a["tools"]]} for a in areas]
         # DISTINCT, not the sum of the per-area counts: a few tools are registered by more
@@ -343,16 +422,22 @@ def make_capability_tools(**config: Any) -> List[Any]:
         out: Dict[str, Any] = {"areas": index, "total_tools": len(distinct),
                                "listings": sum(a["tools"] for a in index)}
         if off:
-            # The total is the deployment's; this is what the user's own turns have (the prototype
-            # server's review: an answer named terrain's tools as off and "all 95 tools" as live).
-            out["available_to_you"] = len(distinct - set(off))
             by_plugin: Dict[str, List[str]] = {}
             for name, pid in sorted(off.items()):
                 by_plugin.setdefault(pid, []).append(name)
             out["switched_off_for_you"] = {
                 "plugins": by_plugin,
-                "note": ("The user switched these off for their own turns (Tools > Installed). "
-                         "They are not available to them until switched back on.")}
+                "note": ("The user switched these off for their own turns. They are not in the "
+                         "list above and not available until switched back on under Tools > "
+                         "Installed > Built-in tools.")}
+        if missing:
+            by_plugin = {}
+            for name, pid in sorted(missing.items()):
+                by_plugin.setdefault(pid, []).append(name)
+            out["not_installed_for_you"] = {
+                "plugins": by_plugin,
+                "note": ("Offered in Tools > Market; not in this user's turns until they install "
+                         "them.")}
 
         want = (area or "").strip().lower().replace("-", "_").replace(" ", "_")
         if want:
@@ -446,23 +531,12 @@ def describe_capabilities(*, llm: Optional[Any] = None, query: Optional[str] = N
     anticipated. Falls back to the mechanical listing when no model is reachable.
     """
     tools = make_capability_tools(**config)
-    # Every read-only LISTER the deployment has, found by the same discovery as the inventory —
-    # not two hardcoded names. A `list_*` tool enumerates options and takes no destructive
-    # action, so it is safe and cheap to hand the agent, and it is what lets "which models can
-    # you use?" be answered with the REAL names instead of a guess. Add a new list_* tool
-    # anywhere and this picks it up. Guarded per registry: if rs-embed is unreachable its tool
-    # returns an error and the agent can say so rather than inventing a list.
-    for name, factory in _discover_registry_factories():
-        if name == "make_langchain_mcp_tools":
-            continue                       # remote, and not a cheap local enumeration
-        try:
-            built = factory(**_factory_kwargs(factory, default_input_file_ids=None,
-                                              skill_roots=None, session_id=None))
-        except Exception:
-            continue
-        tools += [t for t in (built or [])
-                  if str(getattr(t, "name", "")).startswith("list_")
-                  and str(getattr(t, "name", "")) != "list_my_capabilities"]
+    # Every read-only LISTER this caller's turns have (stage 202: from their own surface, so a
+    # switched-off plugin's lister is not offered either). A `list_*` tool enumerates options and
+    # takes no destructive action, so it is safe and cheap to hand the agent, and it is what lets
+    # "which models can you use?" be answered with the REAL names instead of a guess.
+    tools += [entry["tool"] for name, entry in _user_surface().items()
+              if name.startswith("list_") and name != "list_my_capabilities"]
 
     try:
         from agent_runtime.executor_factory import (

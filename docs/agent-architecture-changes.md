@@ -207,6 +207,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 199 | [A follow-up's figures from the loop's own history](#stage-199) | 2026-12-04 | The prototype server's designed conversation at `63b2fdb` (stable arm, trial 2, turn 4): a correct follow-up with no tool call, reading 232.85 m and 205.33 m from turn 2's tool results, was replaced by the untraceable-figures notice. The ledger the scan read holds rounded facts (232.9). The number scan's facts now include the tool results the single loop's stored history holds (`single_loop.earlier_results`) |
 | 200 | [The note about switches stays on](#stage-200) | 2026-12-04 | The maintainer's item 2. With everything off, the prototype's prompt was the same 6,648 characters it had with no switch, because `tool_availability`, the plugin that says what is off, was switched off with the rest. `Plugin.always_on` (a reason) keeps a plugin out of the user's switches and lists it under Always on; `tool_availability` declares it. All off: 6,648 characters and no note before, 9,890 with the note after |
 | 201 | [A promise with no action is handed back once](#stage-201) | 2026-12-04 | The maintainer's item 3. With everything off, three of four questions on the prototype ended on a promise and 0 tool calls ("Let me geocode both places first.", 1.3 s). A core check in the single loop: a turn with no tool call whose reply ends on an announced step gets one more step with that observation (make the call, answer from what you know, or say the tool is not available). In the core because a plugin's check is gone when everything is off. Replayed over 443 recorded answers: 0 fire |
+| 202 | ["What can you do?" lists the user's own set](#stage-202) | 2026-12-04 | The maintainer's item 4. With everything off, the prototype's capability answer listed the whole catalogue: it came from every `make_*tools` factory in the code. It now comes from what `resolve_tools` binds for the caller on this deployment's turns; switched-off and not-installed tools are named apart; areas are plugins. One user, everything on: 76 tools before (2 never bound, 15 bound ones missing), 91 after; everything off: 76 before, 0 after |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -20193,4 +20194,60 @@ the case that produced this is everything off.
   explain:", "I'll be brief:", and a plain answer);
 - a turn that called a tool is not checked;
 - a peer's session is not checked.
+
+## Stage 202 — "What can you do?" lists the user's own set {#stage-202}
+
+**Why.** The maintainer's item 4 of six. In the prototype server session's all-off probe at
+`5558cae`, "What can you do?" (8.7 s, 0 tool calls) listed the whole catalogue, then added one
+line saying that many tools were off. `capabilities.py` built its listing from every
+`make_*tools` factory in the code (`_discover_registry_factories`). That scan replaced a
+hand-written list that had been wrong twice, but since stage 107 the registry is where a toolset
+is declared. Measured locally, the scan disagreed with the registry in both directions:
+
+- it listed 2 tools no turn binds (`audit_answer_grounding`, `rerank_evidence`);
+- it missed 15 that turns do bind: the plugin packages (create mode's eight, `look_at_image`),
+  the workspace file tools, `map_action`, `request_capability`.
+
+It also listed a plugin the deployment's profile leaves out. Stage 187.1 only marked a
+switched-off tool inside the full list.
+
+**What changed** (`agent_runtime/capabilities.py`; no other core file):
+
+- `_user_surface()` is what `resolve_tools` binds for this caller, with no file attached and with
+  one, on the turns this deployment runs: the single loop's when it is the default, else every
+  peer's, as the plugin list builds them. Map state and create mode are set as the list sets
+  them. The caller's switches and Market installs apply because `resolve_tools` applies them.
+  The result is kept 60 s per registry, caller, set of off plugins and loop, because resolving
+  builds every toolset (0.7 s warm, 3 s cold). MCP's tools come from its server and are added as
+  their own area, as before.
+- The inventory, the area map, the skills listed and the `list_*` tools handed to the capability
+  agent all read that surface. An area is now a plugin id, not a factory module's name.
+- `list_my_capabilities` keeps the switched-off tools out of `areas` and the total. It names them
+  in `switched_off_for_you`, and a Market tool not installed in `not_installed_for_you`.
+  `available_to_you` is gone, since the total is now that number. The mechanical fallback lists
+  the user's tools and then one line naming the plugins they switched off.
+
+`_discover_registry_factories` stays, because tests use it as a census of the factories. The
+capability answer no longer reads it.
+
+**Measured** (local, one user, the area map `list_my_capabilities` returns):
+
+| | everything on | everything off |
+|---|---|---|
+| before | 76 tools, 18 areas, 3,637 chars | 76 tools, 18 areas, 6,109 chars |
+| after | 91 tools, 23 areas, 4,229 chars | 0 tools, 0 areas, 2,909 chars (all of it the off list) |
+
+**Tests.**
+
+- `test_capabilities_are_the_users_own.py` (new, 5, all fail first):
+  - with everything off the list is empty and says what is off, and the inventory, skills and
+    fallback agree;
+  - a switched-off plugin's lister is not handed to the capability agent;
+  - a Market tool not installed is named apart;
+  - a plugin the deployment leaves out is not listed;
+  - the tools turns bind are listed and the two they never bind are not.
+- `test_capability_agent.py`: "areas are factory names" and "a new registry becomes an area"
+  are now "areas are plugins" and "a new plugin becomes an area". The switched-off test checks
+  the tool is absent from the list and named apart.
+- `test_capabilities.py`: a new tool reaches the answer through a new plugin.
 
