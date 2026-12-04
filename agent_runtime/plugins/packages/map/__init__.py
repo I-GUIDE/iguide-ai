@@ -51,6 +51,20 @@ def map_claim_check(turn: Mapping[str, Any], ctx: Any) -> Any:
     return g._MAP_NOT_DELIVERED_OBSERVATION
 
 
+def display_slot(name: str, ctx: Any) -> Any:
+    """The persona's display paragraph on a turn with a map: what a GeoJSON layer and a PNG each
+    are to the user (stage 205). With no map the slot keeps its default, the text-only paragraph.
+    The paragraph stays where it was in the persona: stage 149 moved it into this plugin's
+    section, at the prompt's end, and that cost 27% more model calls on map turns (219 to 278)."""
+    from agent_runtime.client_profile import has_map
+
+    if name not in ("display", "display_tail") or not has_map():
+        return None
+    from agent_runtime.supervisor.prompts import PERSONA_SLOTS
+
+    return PERSONA_SLOTS[name]
+
+
 def read_request(body: Mapping[str, Any]) -> Mapping[str, Any]:
     """The map's state from a request body, cleaned (ids, labels, kinds, visibility; never
     geometry), as the field to forward. Nothing when the client sent no map state."""
@@ -108,6 +122,7 @@ PLUGIN = Plugin(
     id="map", peers=BOTH, order=96,
     after_tool=deliver,
     turn_end_check=map_claim_check,
+    prompt_slot=display_slot,
     events=frozenset({MAP_LAYER, MAP_ACTION}),
     # The map UI sends the layers on screen; the server and the front name no field (stage 151).
     request_fields=frozenset({"mapState", "map_state"}),

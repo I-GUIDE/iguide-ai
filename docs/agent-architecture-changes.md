@@ -210,6 +210,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 202 | ["What can you do?" lists the user's own set](#stage-202) | 2026-12-04 | The maintainer's item 4. With everything off, the prototype's capability answer listed the whole catalogue: it came from every `make_*tools` factory in the code. It now comes from what `resolve_tools` binds for the caller on this deployment's turns; switched-off and not-installed tools are named apart; areas are plugins. One user, everything on: 76 tools before (2 never bound, 15 bound ones missing), 91 after; everything off: 76 before, 0 after |
 | 203 | [A tool call written as text](#stage-203) | 2026-12-04 | The prototype's all-off probe at `213589c`: with no tools in the request, deepseek-v4-flash wrote its tool calls as DSML markup and it reached the user as the answer (2 of 4 questions; one after 242.8 s). The final answer drops the markup (`strip_tool_markup`, beside the inline-reasoning strip), and the single loop hands such a reply back once, naming the tool and whether it is bound (`tool_call_as_text`). 0 recorded answers hold the markup |
 | 204 | [Tool flags instead of name sets](#stage-204) | 2026-12-04 | The maintainer's item 5: nine sets of tool names in `supervisor/graph.py`, `client_profile.py` and `capability_registry.py` decided map delivery, evidence, method rows, search ledger rows, the code peers' KB tools and the chat-only filter, so a plugin's own tool could take part in none of them. Six new `ToolFlags`, one table for tools two plugins bind (10 of them), the old names derived from the flags. All nine sets equal the old ones over the built-ins |
+| 205 | [The persona from plugin slots](#stage-205) | 2026-12-04 | The maintainer's item 6: the single loop's persona named fifteen plugin tools whether or not they were bound. It is now a template of core text and thirteen slots, each filled by the plugin that binds what it names (`prompt_slot`, a new attach point). With every plugin on it is the same bytes as at 725e917 (with a map, with a file, chat-only). With every switchable plugin off it names no plugin tool: 3,622 characters against 6,648. Kept only once the harness measures it |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -20509,4 +20510,126 @@ plugin's search was not evidence.
 - `MAP_ONLY_TOOLS` includes `map_action` (the old name held only the literal).
 
 The other nine of the ten parity tests pass on both commits, as they should.
+
+## Stage 205 — The persona from plugin slots {#stage-205}
+
+**Why.** The maintainer's item 6 of six (2026-12-04). `ANALYSIS_WORKFLOW_PROMPT` (about 3.7k of
+the persona's 6.6k characters) names fifteen plugin tools whether or not they are bound. The
+plan:
+
+- split it into a core persona that holds with no plugins;
+- add named slots a plugin fills only while it is on, through a new attach point,
+  `prompt_slot(name, ctx)`;
+- do not append: stage 149 appended the map paragraph and measured 27% more model calls on map
+  turns (219 to 278), with no gain;
+- with every plugin on, the prompt is the SAME BYTES as before, held by a test, so behaviour and
+  the prompt cache do not move;
+- measure all-off, a few partial sets and the full set against 5558cae on the harness before
+  keeping it.
+
+**What changed.**
+
+- `supervisor/prompts.py`: `PERSONA_TEMPLATE` is the persona as text and `("slot", name)`
+  parts, and `render_persona(slots, loop=)` joins it. `PERSONA_SLOTS` holds each built-in slot's
+  text. `PERSONA_SLOT_DEFAULTS` gives the display paragraph its text-only form when no plugin
+  fills it. `ANALYSIS_WORKFLOW_PROMPT`, the frozen peers' prompt, is `render_persona` with every
+  slot filled, the same bytes as before. `VISUALIZATION_ROUTES_RULE` and `CHAT_ONLY_DISPLAY_RULE`
+  are joined from pieces, also the same bytes.
+- The slots and their owners:
+
+  | Plugin | Slots |
+  |---|---|
+  | qgis | `qgis_intro`, `basemaps`, `metric_buffer` |
+  | geo_analysis | `heatmap_example` |
+  | geocode | `geocode`, `place_names` |
+  | code_exec | `code_exec`, `geometry_code`, `display_files` |
+  | geo_vector | `geo_vector`, `display_files` |
+  | conversation_files, and file_tools while a file is attached | `conversation_files` |
+  | map | `display`, `display_tail` |
+
+- A slot inside a sentence is written so the sentence reads with it empty. "computed in a
+  PROJECTED CRS (use `qgis_metric_buffer`, …). NEVER buffer degrees" becomes "computed in a
+  PROJECTED CRS. NEVER buffer degrees". "say where a result lies …, call `reverse_geocode` with
+  its coordinates, or use a name column" becomes "…, use a name column".
+- The attach point: `prompt_slot` in `hookspecs.py`, `Plugin.prompt_slot`, and
+  `PluginRegistry.prompt_slots(ctx, names, exclude=)`. The first plugin in binding order to fill
+  a slot wins it. A raising one fills nothing, so the slot keeps its default.
+  `plugins.persona_slots(ctx)` answers every built-in slot when the registry cannot be read, so a
+  broken registry costs the persona nothing.
+- `single_loop.persona(turn)` renders the template from the turn's slots. Until now it was
+  `ANALYSIS_WORKFLOW_PROMPT` with two sentences rewritten by string replacement. The loop's own
+  report sentence and the absent `request_capability` sentence are template parts.
+
+**A slot is asked whatever the plugin's gate says.** The persona is the start of every request.
+geo_vector's gate opens only with a file attached, and conversation_files' gate closes then.
+Asking slots under the gates would move the persona's bytes between a turn with a file and one
+without, and the provider's prompt cache keys on that prefix. So a slot is asked of every plugin
+that is loaded and that the caller has on (not switched off, installed). A slot whose text
+depends on the turn reads `ctx`:
+
+- code_exec fills its slots only while code execution is on (`_code_exec_on`), a deployment's
+  choice;
+- file_tools fills `conversation_files` only with a file attached;
+- the map fills `display` and `display_tail` only when the turn has a map;
+- `display_files` is worded for a map or for text-only, by `has_map()`.
+
+This differs from `prompt_sections`, which follow the gate. A section is appended after the
+shared prefix, and it describes what the turn has.
+
+A slot alone does not make a plugin switchable (`plugin_prefs._AID_HOOKS` is unchanged). The map
+fills slots and stays always on.
+
+**Measured.**
+
+Bytes: with every plugin on, the persona equals 725e917's in three cases, each a fixture:
+
+- with a map, 6,648 characters;
+- with a file attached, the same 6,648;
+- chat-only, 6,453.
+
+The peers' prompt equals its fixture, 5,786 characters.
+
+Characters with plugins switched off (with a map):
+
+| Off | Characters |
+|---|---|
+| none | 6,648 |
+| geo_analysis | 6,613 |
+| geocode | 6,428 |
+| conversation_files | 6,322 |
+| geo_vector | 6,169 |
+| qgis | 6,036 |
+| code_exec | 5,490 |
+| geo_vector and code_exec | 4,815 |
+| every switchable plugin | 3,622 (chat-only: 3,542) |
+
+With everything off, the persona names none of the thirteen tool words it named before:
+QGIS/PyQGIS, `qgis_map_image`, `qgis_metric_buffer`, `geocode_places`, `reverse_geocode`,
+`execute_code`, `inspect_vector`, `render_map_image`, `reproject_vector`, `vector_spatial_join`,
+`vector_to_geojson`, `list_conversation_files` and `heatmap_image`.
+
+Not yet measured: model behaviour. The harness runs on the prototype server (deepseek-v4-flash),
+asked for there:
+
+- the full set against 5558cae, which should not move, since the bytes are the same;
+- all-off;
+- partial sets.
+
+The stage is kept only on those numbers.
+
+**Tests** (`test_persona_slots.py`, new, 18). 16 fail first on d857759. The two that pass there
+are the peers' bytes and the system prompt starting with the persona, as they should:
+
+- the same bytes, with a map, with a file attached, and chat-only;
+- each slot has a built-in owner;
+- switching each owner off removes exactly its slots, with no new seam (blank line, stray space,
+  empty brackets);
+- all-off names no plugin tool and keeps the core rules;
+- the display paragraph reads with both file plugins off, with and without a map;
+- `code_exec=False` takes code_exec's slots, and geo_vector still fills `display_files`;
+- a raising slot keeps its default;
+- the first plugin in binding order wins a slot;
+- a registry that cannot be read gives every built-in slot.
+
+AGENTS.md: the attach points are ten, and the persona is a template.
 

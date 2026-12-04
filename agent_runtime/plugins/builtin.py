@@ -49,6 +49,27 @@ def _code_exec_on(ctx) -> bool:
     return ctx.code_exec if ctx.code_exec is not None else is_code_exec_enabled()
 
 
+# --- the persona's slots (stage 205) --------------------------------------------------------
+
+def _slots(*names, when=None):
+    """A ``prompt_slot`` filling *names* with their built-in text
+    (``supervisor.prompts.PERSONA_SLOTS``), while ``when(ctx)`` holds when given."""
+    def prompt_slot(name, ctx):
+        if name not in names or (when is not None and not when(ctx)):
+            return None
+        from agent_runtime.supervisor import prompts
+
+        if name == "display_files":
+            # How a file reaches the user: a layer on the map, or a link with no map.
+            from agent_runtime.client_profile import has_map
+
+            return prompts.display_files_slot(has_map())
+        return prompts.PERSONA_SLOTS[name]
+
+    prompt_slot.__name__ = f"prompt_slot_{'_'.join(names)}"
+    return prompt_slot
+
+
 # --- tools ----------------------------------------------------------------------------------
 
 def _skills(ctx):
@@ -492,7 +513,8 @@ def builtin_plugins() -> List[Plugin]:
                about="lets a peer ask the supervisor for another peer's help",
                enabled_by="the supervisor's peers only; the single loop has no supervisor to ask"),
         Plugin(id="qgis", peers=BOTH, order={"analyze": 10, "code": 75}, tools=_qgis,
-               factory="make_langchain_qgis_tools", summary="QGIS/PyQGIS processing algorithms",
+               factory="make_langchain_qgis_tools",
+               prompt_slot=_slots("qgis_intro", "basemaps", "metric_buffer"), summary="QGIS/PyQGIS processing algorithms",
                summary_order=100),
         Plugin(id="kb", peers=BOTH, order={"analyze": 20, "code": 30}, tools=_kb,
                factory="make_langchain_granular_tools",
@@ -509,10 +531,11 @@ def builtin_plugins() -> List[Plugin]:
                factory="make_langchain_mcp_tools",
                summary="external MCP tools, including a live QGIS instance", summary_order=200),
         Plugin(id="geo_analysis", peers=ANALYZE, order=40, tools=_geo_analysis,
-               factory="make_geo_analysis_tools", summary="general GIS and geospatial analysis",
+               factory="make_geo_analysis_tools", prompt_slot=_slots("heatmap_example"), summary="general GIS and geospatial analysis",
                summary_order=180),
         Plugin(id="geocode", peers=BOTH, order=50, tools=_geocode,
                factory="make_langchain_geocode_tools",
+               prompt_slot=_slots("geocode", "place_names"),
                summary="geocoding a place name or address to coordinates, and naming the place "
                        "at coordinates",
                summary_order=10),
@@ -549,12 +572,20 @@ def builtin_plugins() -> List[Plugin]:
                enabled_by="the map UI, which sends the map's layers with each request"),
         Plugin(id="conversation_files", peers=BOTH, order=100, tools=_conversation_files,
                when=_conversation_files_when, factory="make_conversation_file_tools",
+               prompt_slot=_slots("conversation_files"),
                summary="listing the files this conversation has produced", summary_order=140),
         Plugin(id="file_tools", peers=ANALYZE, order=110, tools=_file_tools, when=_files,
-               factory="make_langchain_file_tools", summary="reading and writing uploaded files",
+               factory="make_langchain_file_tools",
+               # Its toolset carries list_conversation_files while a file is attached, which is
+               # when conversation_files' own gate closes.
+               prompt_slot=_slots("conversation_files", when=_files),
+               summary="reading and writing uploaded files",
                summary_order=190),
         Plugin(id="geo_vector", peers=BOTH, order=120, tools=_geo_vector, when=_files,
                factory="make_langchain_geo_tools",
+               # The paragraph is for an uploaded file and says so: filled without one too, so the
+               # persona's bytes do not move when a file is attached.
+               prompt_slot=_slots("geo_vector", "display_files"),
                summary="vector inspection, plotting, reprojection and GeoJSON handling",
                summary_order=90,
                flags={**GEO_VECTOR_FLAGS, **_flags("add_map_layer", "add_raster_layer")}),
@@ -620,7 +651,9 @@ def builtin_plugins() -> List[Plugin]:
                summary_order=120),
         Plugin(id="code_exec", peers=BOTH, order=200, tools=_code_exec, when=_code_exec_on,
                enabled_by="AGENT_CODE_EXEC (on by default; 0 turns it off)",
-               factory="make_code_execution_tools", summary="running code in a sandbox",
+               factory="make_code_execution_tools",
+               prompt_slot=_slots("code_exec", "geometry_code", "display_files",
+                                  when=_code_exec_on), summary="running code in a sandbox",
                summary_order=150),
         Plugin(id="public_data", peers=BOTH, order=210, tools=_public_data,
                factory="make_public_data_tools",

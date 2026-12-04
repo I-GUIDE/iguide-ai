@@ -379,6 +379,31 @@ class PluginRegistry:
                 out.append((plugin.id, got))
         return out
 
+    def prompt_slots(self, ctx: TurnContext, names: Sequence[str], *,
+                     exclude: Sequence[str] = ()) -> Dict[str, Tuple[str, str]]:
+        """``{slot: (plugin id, text)}`` for the persona's slots the loaded plugins fill this
+        turn (stage 205). Asked of every plugin bound to the loop ``ctx.peer`` that the caller
+        has not switched off or left uninstalled, gate or no gate (``hookspecs.prompt_slot``).
+        The first in binding order wins a slot. One that raises fills nothing and is logged."""
+        from agent_runtime.plugin_prefs import off_for_turn
+
+        user_off = off_for_turn()
+        out: Dict[str, Tuple[str, str]] = {}
+        impls = [(plugin, impl) for plugin, impl in self._impls("prompt_slot", ctx.peer)
+                 if plugin.id not in exclude and plugin.id not in user_off]
+        for name in names:
+            for plugin, impl in impls:
+                try:
+                    got = self._call(impl, name=name, ctx=ctx)
+                except Exception:  # noqa: BLE001 - one plugin's text must not cost the prompt
+                    logger.exception("plugin %s: prompt_slot raised for %s; it fills nothing",
+                                     plugin.id, name)
+                    continue
+                if isinstance(got, str) and got:
+                    out[name] = (plugin.id, got)
+                    break
+        return out
+
     def has_request_error(self) -> bool:
         return bool(self._pm.hook.on_request_error.get_hookimpls())
 
