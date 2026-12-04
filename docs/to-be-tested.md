@@ -7,6 +7,11 @@ whether it worked. When an item is tried, record the result in
 [agent-architecture-changes.md](agent-architecture-changes.md) under the stage that made the
 change, and move the item to "Tried" below with a link to that stage.
 
+The maintainer's rule (2026-12-04): patch the agent's core as little as possible. An item is
+done in a plugin package wherever an attach point can carry it, and the core changes only for
+what none reaches. The plugin host is protected, so a new attach point is a person's change, not
+an admin run's.
+
 Started 2026-12-04, after stage 187.2. Admin mode has two scopes since stage 189: one plugin
 package, or the core (the agent's own code outside the protected paths, with tests of its own;
 an existing test may be rewritten and is then listed for a person's review, stage 190). Each item says which, if either, can take it.
@@ -57,13 +62,15 @@ an existing test may be rewritten and is then listed for a person's review, stag
 - **Origin.** Stages 125, 185 and 187.2. On "compute the slope map around Urbana" with terrain
   switched off, the runs since stage 185 took 2 steps; 12 steps and 12 minutes; 4 steps; and 3
   steps. Stage 125's run with no note took 105 s of workarounds.
-- **What to measure.** The same question with and without the note
-  (`plugin_prefs.note_for_turn`), three runs each, deepseek-v4-flash. Count steps, seconds, and
-  whether the answer says where to switch terrain back on.
+- **What to measure.** The same question with and without the note, three runs each,
+  deepseek-v4-flash. Count steps, seconds, and whether the answer says where to switch terrain
+  back on. Since stage 191 the note is the `tool_availability` plugin's prompt section, so
+  "without" is that plugin switched off for the test user (Tools > Installed), with no code change.
 - **A variant.** Have the note also say what goes with the plugin (no elevation source without
   terrain). Run 1 spent its steps on a QGIS slope route that needed a DEM it could not fetch.
-- **Scope.** `agent_runtime/plugin_prefs.py`, core.
-- **Through admin mode.** The variant is a core-scope change to `plugin_prefs.py`. The
+- **Scope.** One plugin package, `agent_runtime/plugins/packages/tool_availability/` (stage 191;
+  it was core, `plugin_prefs.py`, until then).
+- **Through admin mode.** The variant is a plugin-scope run on `tool_availability`. The
   measurement itself is a set of turns on the server, not a change.
 
 ### 4. The capability answer's total

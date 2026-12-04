@@ -20,6 +20,7 @@ The model is the process default, or ``AGENT_ADMIN_PROVIDER`` / ``AGENT_ADMIN_MO
 """
 from __future__ import annotations
 
+import difflib
 import fnmatch
 import hashlib
 import inspect
@@ -31,7 +32,7 @@ import shutil
 import tempfile
 import time
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from agent_runtime import admin_gate, fork_safe
 
@@ -152,6 +153,19 @@ What you may change, and what the gate refuses by path:
     **Change.** What changed, and where.
 
     **Tests.** What the new tests check, and what run_tests reported.
+
+Keep the core change as small as the task allows (the maintainer's rule). Behaviour goes in a
+plugin package, agent_runtime/plugins/packages/<id>/ with its tests under
+rag_pipeline/tests/plugin_packages/<id>/, wherever one of the plugin attach points can carry it
+(tools, restrict, before_tool, after_tool, result_note, prompt_sections, step_context,
+on_request_error, turn_end_check). Change other core code only for what no attach point reaches,
+and then by the fewest lines that do it. The plugin host is protected, so a task that needs a new
+attach point is one to stop on: say which attach point and why. check_change reports
+core_footprint, the lines of core code outside the plugin packages and the tests that the change
+adds and removes; your report says why each core file had to change.
+
+When write_file refuses a path the task needs, stop and say which path and why. Do not change
+another file in its place: the task asked for that file, and a substitute is a different change.
 
 Read AGENTS.md's parts that the task touches, and the code, before writing. Large files are
 cheaper to search than to read whole. run_tests with no paths runs your new tests and the base's
@@ -589,6 +603,7 @@ class RepoTools:
         if self.scope == "plugin":
             out["package"] = found["package"]
         else:
+            out["core_footprint"] = self.core_footprint(changed)
             out["own_tests"] = admin_gate.own_tests(changed)
             rewritten = admin_gate.rewritten_tests(changed)
             if rewritten["modified"] or rewritten["deleted"]:
@@ -602,6 +617,36 @@ class RepoTools:
         if reach:
             out["reach"] = reach[:20]
         return out
+
+    def core_footprint(self, changed: Sequence[Dict[str, str]]) -> Dict[str, Any]:
+        """How much of the agent's core the change touches (stage 191): the lines added and removed
+        in each ``.py`` file outside the plugin packages and the tests, and the packages touched.
+        The maintainer wants the core patched as little as possible; this says how little."""
+        files: Dict[str, Dict[str, int]] = {}
+        packages: set = set()
+        prefix = admin_gate.PACKAGES_DIR + "/"
+        for r in changed:
+            path = r["path"]
+            if path.startswith(prefix):
+                packages.add(path[len(prefix):].split("/", 1)[0])
+                continue
+            if not path.endswith(".py") or admin_gate.is_test_file(path) \
+                    or path.startswith(admin_gate.PACKAGE_TESTS_DIR + "/"):
+                continue
+            before = (self._head_bytes(path) if r["status"] != "A" else b"").decode(
+                "utf-8", "replace").splitlines()
+            target = self.work / path
+            after = (target.read_text(encoding="utf-8", errors="replace").splitlines()
+                     if r["status"] != "D" and target.is_file() else [])
+            plus = minus = 0
+            for line in difflib.unified_diff(before, after, lineterm="", n=0):
+                if line.startswith("+") and not line.startswith("+++"):
+                    plus += 1
+                elif line.startswith("-") and not line.startswith("---"):
+                    minus += 1
+            files[path] = {"added": plus, "removed": minus}
+        return {"lines": sum(v["added"] + v["removed"] for v in files.values()),
+                "files": files, "packages": sorted(packages)}
 
     def registry_tests(self) -> List[str]:
         """The base's test files that build the whole plugin registry (``REGISTRY_MARK``)."""

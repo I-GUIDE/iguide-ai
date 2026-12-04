@@ -829,3 +829,21 @@ def test_a_plugin_run_cannot_write_the_core_and_an_unknown_scope_is_refused(sour
 
     ar.start("x", "admin-1", engine=engine, dry_run=True, background=False)
     assert "write_package_file" in seen["names"] and "write_file" not in seen["names"]
+
+
+# --- stage 191: the core as small as the task allows -------------------------------------------
+
+def test_check_change_reports_the_core_footprint_apart_from_packages_and_tests(core_repo):
+    core_repo.write_file("agent_runtime/retries.py", "RETRIES = 0\nMORE = 1\n")
+    core_repo.write_file("agent_runtime/plugins/packages/notes/__init__.py", "X = 1\nY = 2\nZ = 3\n")
+    core_repo.write_file(*list(CORE_FILES.items())[1])
+    foot = core_repo.check_change()["core_footprint"]
+    assert foot == {"lines": 2, "files": {"agent_runtime/retries.py": {"added": 2, "removed": 0}},
+                    "packages": ["notes"]}, foot
+    core_repo.edit_file("agent_runtime/retries.py", "MORE = 1\n", "")
+    assert core_repo.check_change()["core_footprint"]["lines"] == 1
+
+
+def test_the_core_prompt_asks_for_a_plugin_first_and_no_substitute_file():
+    assert "plugin package" in ae.CORE_SYSTEM_PROMPT and "core_footprint" in ae.CORE_SYSTEM_PROMPT
+    assert "Do not change\nanother file in its place" in ae.CORE_SYSTEM_PROMPT

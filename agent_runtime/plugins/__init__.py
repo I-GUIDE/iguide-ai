@@ -16,17 +16,14 @@ from agent_runtime.plugins.host import PluginRegistry, registry, reset_registry
 
 def with_sections(prompt: str, ctx: TurnContext, *, exclude=()) -> str:
     """A loop's system prompt for this turn: *prompt*, then what each loaded plugin adds
-    (``prompt_sections``), then the host's own note about built-ins the caller switched off.
+    (``prompt_sections``). What the model is told about tools the caller switched off or has not
+    installed is the ``tool_availability`` plugin's section (stage 191), last by its order.
 
     The base prompt always comes first and unchanged, so the part every turn shares stays the
     same bytes (the provider's prompt cache keys on a prefix). Never raises: a registry that
     cannot be read returns the prompt as it was."""
     try:
-        from agent_runtime import plugin_prefs
-
         parts = [text for _, text in registry().prompt_sections(ctx, exclude=exclude)]
-        parts.append(plugin_prefs.note_for_turn())
-        parts.append(plugin_prefs.market_note(ctx))
     except Exception:  # noqa: BLE001
         import logging
 

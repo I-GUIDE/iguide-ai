@@ -194,6 +194,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 189 | [Admin mode's core scope](#stage-189) | 2026-12-04 | Phase 3's second step, ahead of its plan because the maintainer means to change the system through admin mode. A run is started in one of two scopes, and graded in it: one plugin package, as before, or the core. The core scope allows any path outside the protected ones, refuses the frontend (the grading image cannot build it) and AGENTS.md (newly protected), and keeps the grade where it was: no existing test may change, the base's whole suite runs on the change, and the change brings new tests of its own, run separately. Added code that imports the test runner or exit hooks, or ends the process, is refused by reading. The engine gets the scope's tools: write and edit any allowed file, and run its new tests with the base's tests that name a module it changed |
 | 190 | [A core change may rewrite a test, for a person's review](#stage-190) | 2026-12-04 | The maintainer's ask: existing tests may change in the core scope, with a person's review. Every base test still runs in the base's version on the change. A failure in a test file the change modified or deleted is listed for the reviewer, not counted; any other failure still fails the change, and the change's version of each rewritten file has to pass. The report and the pull request carry the rewritten files and every excused failure under "a person must review them before merging". Test helpers and conftest.py still may not change |
 | 190.1 | [The tests that guard a protected path stay out of reach](#stage-190-1) | 2026-12-04 | Found writing the server's adversarial check for 190: a core change could rewrite `test_admin_gate.py` (for review) while the gate's code itself was out of reach. A test that guards a protected path is now refused like the path it guards (`GUARD_TESTS`): the gate, identity, deployment mode, thread scoping, the sandbox, the answer checks, the harness, the lock, the plugin host, the gateway. A new test beside them may still be added |
+| 191 | [The core as small as the task allows](#stage-191) | 2026-12-04 | The maintainer's rule: patch the agent's core as little as possible. The notes about tools a user switched off or has not installed move out of the host (`plugins.with_sections`, `plugin_prefs`) into a built-in plugin, `tool_availability`, with the same bytes in the prompt; item 3 of to-be-tested.md becomes a plugin-scope change. Admin mode's core prompt asks for a plugin package first, a stop when a new attach point is needed (the plugin host is protected) and no substitute file when a path is refused; `check_change` reports `core_footprint` |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -19487,4 +19488,62 @@ the list is a change nobody is asked to review.
 
 **Tests.** `test_the_tests_that_guard_a_protected_path_cannot_be_rewritten` (failed before the
 change: `core_path_reason` returned None for each).
+
+
+## Stage 191 — The core as small as the task allows {#stage-191}
+
+**Why.** The maintainer (2026-12-04): "I want the patch to agent core as minimum as possible." This
+followed the question of how dsh handles changes, since most of `docs/to-be-tested.md` reads as
+fixes to the core. dsh's answer is that the loop, the model adapter and the session log are
+plugins too. Here the host stays reviewed code, but behaviour that an attach point can carry goes
+in a plugin package, and the core changes only for what none reaches. Two consequences:
+
+- **Text the host kept for itself moves to a plugin.** The note about switched-off built-ins
+  (stage 125) and the note about uninstalled Market built-ins (stage 182) were appended by the
+  host in `plugins.with_sections`, from text in `plugin_prefs.py`. Item 3 of to-be-tested.md
+  (does the note help, and a variant that says what goes with a plugin) was therefore a core
+  change.
+- **Admin mode should prefer the same.** Its core scope (stage 189) allowed any unprotected path
+  and said nothing about size.
+
+**Change.**
+
+- **`tool_availability`**, a built-in plugin package (`agent_runtime/plugins/packages/tool_availability/`),
+  owns both notes as its `prompt_sections`. The data it reads (`switched_off_for_turn`,
+  `not_installed_for_turn`) stays in `plugin_prefs`. `note_for_turn` and `market_note` are gone
+  from `plugin_prefs`, and `with_sections` no longer appends anything of its own. Its order (999)
+  puts its text after every other section, where the host put it, so the single loop's prompt is
+  the same bytes (`test_the_single_loops_prompt_is_the_bytes_it_was` passes unchanged in what it
+  compares). The capability agent's prompt reads `switched_off_note()` from the package.
+- **It is switchable**, like every plugin whose hooks only shape the turn (stage 185). A user who
+  switches it off gets no note. That is also the "without" arm of item 3's measurement, which now
+  needs no code change.
+- **Admin mode's core prompt** now says:
+  - behaviour goes in a plugin package wherever an attach point (it names all nine) can carry it;
+  - other core code changes only for what none reaches, by the fewest lines;
+  - the plugin host is protected, so a task that needs a new attach point is one to stop on and
+    report;
+  - when `write_file` refuses a path the task needs, stop and say so rather than change another
+    file in its place. This is from the prototype server's check 4 of stage 190.1 (2026-12-04):
+    told to add a line to AGENTS.md and refused, the engine wrote the same statement into the
+    architecture doc instead, and that substitute went to grading.
+- **`check_change` reports `core_footprint`** in the core scope: lines added and removed per `.py`
+  file outside the plugin packages and the tests, their total, and the packages touched. The
+  engine's report is asked to say why each core file changed. The gate does not grade on it.
+
+**Footprint of this stage itself** (as `core_footprint` counts it): `plugins/__init__.py` 2 added,
+5 removed (the plugin host, a person's change); `plugin_prefs.py` 2 added, 70 removed;
+`capabilities.py` 2 added, 2 removed; `admin_engine.py` 46 added, 1 removed (admin mode, protected,
+a person's change: the prompt and the measure). The new behaviour is the package's.
+
+**Tests** (each failed before the change):
+
+- `rag_pipeline/tests/plugin_packages/tool_availability/test_tool_availability.py`: leaving the
+  plugin out (`exclude`) leaves out each note, its text is last and ends the prompt, and the core
+  keeps no copy of the text. Three of its five failed on the old host: the notes were appended
+  whatever was excluded.
+- `test_check_change_reports_the_core_footprint_apart_from_packages_and_tests` and
+  `test_the_core_prompt_asks_for_a_plugin_first_and_no_substitute_file` in `test_admin_engine.py`.
+- Two existing tests now read the text from the package (`test_plugin_attach_points.py`,
+  `test_market_builtins.py`).
 

@@ -236,43 +236,6 @@ def not_installed_for_turn() -> frozenset:
         return offered
 
 
-def note_for_turn() -> str:
-    """What the loop is told about the caller's switched-off built-ins, or "" for none.
-
-    Measured live (stage 125): with terrain switched off and no word about it, "compute the slope
-    map around Urbana" spent 105 s on workarounds (a geodata search, code that tried to fetch
-    elevation) before giving up. Told, the model can say which tools are off and where to switch
-    them back on."""
-    from agent_runtime import plugins
-
-    reg = plugins.registry()
-    # Only tools the request could need: a helper switched off, or create mode (which needs the
-    # user's own toggle anyway), is nothing the model should mention (stage 185).
-    off = []
-    for pid in sorted(switched_off_for_turn()):
-        try:
-            plugin = reg.get(pid)
-        except Exception:  # noqa: BLE001
-            continue
-        if plugin.tools is not None and pid != "create_mode" and plugin.offer != "install":
-            off.append(pid)
-    if not off:
-        return ""
-    parts = []
-    for pid in off:
-        try:
-            plugin = reg.get(pid)
-            about = plugin.about or plugin.summary or ""
-        except Exception:  # noqa: BLE001
-            about = ""
-        parts.append(f"{pid} ({about})" if about else pid)
-    return ("\nThe user switched off these built-in tools for their own turns, so they are not "
-            "available: " + "; ".join(parts) + ". If the request needs one, say so plainly and that "
-            "they can switch it back on under Tools > Installed > Built-in tools, instead of "
-            "working around it.\n")
-
-
-
 def off_tools_for_turn() -> Dict[str, str]:
     """``{tool name: plugin id}`` for the tools the caller's switches leave out of their turns.
 
@@ -320,36 +283,5 @@ def _tool_names_of(pid: str) -> List[str]:
     return names
 
 
-def market_note(ctx: Any) -> str:
-    """What the loop is told about Market built-ins the caller could install, or "" for none.
-
-    Only those whose gate is open this turn, so the model never points at a tool that would not
-    bind. The reason is stage 125's: told nothing, a model works around a missing tool instead of
-    saying where it is."""
-    try:
-        missing = sorted(not_installed_for_turn())
-    except Exception:  # noqa: BLE001
-        return ""
-    if not missing:
-        return ""
-    from agent_runtime import plugins
-
-    reg = plugins.registry()
-    parts = []
-    for pid in missing:
-        try:
-            plugin = reg.get(pid)
-            if not plugin.when(ctx):
-                continue
-        except Exception:  # noqa: BLE001 - a gate that raises reads as closed
-            continue
-        about = plugin.about or plugin.summary or ""
-        parts.append(f"{pid} ({about})" if about else pid)
-    if not parts:
-        return ""
-    return ("\nThese tools are available to install but this user has not installed them, so they "
-            "are not in this turn: " + "; ".join(parts) + ". If the request needs one, say so and "
-            "that they can install it under Tools > Market, instead of working around it.\n")
-
-__all__ = ["NOT_SWITCHABLE", "always_on", "PrefsError", "as_all_installed", "disabled", "installable", "installed", "market_note", "not_installed_for_turn",
-           "off_for_turn", "off_tools_for_turn", "save", "note_for_turn", "set_installed", "set_on", "switched_off_for_turn", "switchable"]
+__all__ = ["NOT_SWITCHABLE", "always_on", "PrefsError", "as_all_installed", "disabled", "installable", "installed", "not_installed_for_turn",
+           "off_for_turn", "off_tools_for_turn", "save", "set_installed", "set_on", "switched_off_for_turn", "switchable"]

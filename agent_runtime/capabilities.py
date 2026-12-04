@@ -227,9 +227,9 @@ def _off_tools() -> Dict[str, str]:
 
 def _switch_note() -> str:
     try:
-        from agent_runtime.plugin_prefs import note_for_turn
+        from agent_runtime.plugins.packages.tool_availability import switched_off_note
 
-        return note_for_turn()
+        return switched_off_note()
     except Exception:  # noqa: BLE001
         return ""
 

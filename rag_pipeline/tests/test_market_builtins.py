@@ -115,7 +115,9 @@ def test_the_loop_is_told_it_can_be_installed_where_its_gate_is_open(monkeypatch
     pp.set_installed(ALICE, "look_at_image", False)
     monkeypatch.setattr(lai, "lumen_offered", lambda: False)
     with _as(ALICE):
-        assert "look_at_image" not in pp.market_note(ctx), "a closed gate is not pointed at"
+        from agent_runtime.plugins.packages.tool_availability import not_installed_note
+
+        assert "look_at_image" not in not_installed_note(ctx), "a closed gate is not pointed at"
 
 
 def test_the_routes():

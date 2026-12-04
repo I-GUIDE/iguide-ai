@@ -75,7 +75,9 @@ def _old_single_loop_prompt() -> str:
     text = single_loop.persona()
     if create_mode.on():
         text += create_mode.NOTE
-    return text + plugin_prefs.note_for_turn()
+    from agent_runtime.plugins.packages.tool_availability import switched_off_note
+
+    return text + switched_off_note()
 
 
 @pytest.fixture()
