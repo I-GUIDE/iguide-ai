@@ -18417,3 +18417,23 @@ merged. The live check on the prototype server follows the deploy.
 **Checked on merging.** The package's tests and the 25 files of registry tests: 415 passed. The
 registry loads `look_at_image` in local mode, as one of 38 plugins. Full suite (`rag_pipeline/tests`
 and `tests`): 5,650 passed, 28 skipped, 0 failed.
+
+**On the server.** The prototype server deployed `3c50370` at 00:15Z on 2026-12-04 (image
+`374805b26a9f`). It was healthy in 13 s, with no error in the boot log. `GET /agent/plugins` lists
+38 plugins, among them `look_at_image`, which is on ("Lumen is offered") and binds one tool whose
+schema is 95 tokens.
+- **An image turn.** A new conversation with `red_blue_halves.png` attached asked "Look at the
+  attached image. What does it show, and where is each colour?". The answering model was
+  deepseek-v4-flash, and its first tool call was `look_at_image`. Gemma-4-31b-it answered in about
+  2.2 s (304 input tokens, 50 output): "The entire left half of the image is solid red… The
+  entire right half of the image is solid blue." That is correct. The model then ran
+  `execute_code` to check the pixels (RGB(255,40,40) and RGB(40,90,255), 4,608 px each). That
+  check is a choice of tools, not a failure, and it cost one model step and one sandbox run. The
+  turn took 4 model calls (3 deepseek, 1 gemma) and about 22 s.
+- **A text turn.** In the same conversation, with no file, "What is the capital of Illinois?" was
+  answered with no tool call: one model call, about 4.5 s.
+- **No rollback.** None of the rollback conditions occurred. The rollback tag and image
+  (`rollback-pre-3c50370`) are kept on the VM.
+- **Switching it off.** A user can switch the plugin off for their own turns in the Tools tab;
+  only `user_plugins` and `create_mode` cannot be switched. A deployment can leave it out with
+  `AGENT_PLUGINS_DISABLED=look_at_image` or a profile.
