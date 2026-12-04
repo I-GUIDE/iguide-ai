@@ -4,7 +4,7 @@ import type { AgentConfig, PluginList, PluginRow } from '../agentClient';
 import { drawable } from '../panels';
 import { host } from '../shell/host';
 
-import { type ToolSwitches, fetchToolSwitches, setToolSwitch } from '../toolSwitches';
+import { type ToolSwitches, fetchToolSwitches, setToolInstall, setToolSwitch } from '../toolSwitches';
 import { DeclaredPanel } from './DeclaredPanel';
 import { ComputeEnvSection } from './ComputeEnvSection';
 import { RulesSection } from './RulesSection';
@@ -23,6 +23,10 @@ const LOADED_WIDGETS = { has: (name: string) => !!host.keyed('panel.widgets', na
 // environment, and the built-in tools. Which built-ins are LOADED is the server's setting and takes
 // a restart; what a signed-in user can do is switch one off for their own turns (stage 125), which
 // removes its tools from their turns from the next one.
+//
+// An admin-made built-in (row.offer === 'install', stage 182) is the other way round: it is listed
+// in the Market, off until the user installs it, and shown under Built-in tools only once
+// installed, with Uninstall as its off switch.
 
 type SubTab = 'installed' | 'market';
 
@@ -62,6 +66,11 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
     try { setSwitches(await setToolSwitch(cfg, id, on)); }
     catch (e: any) { setSwitchError(String(e?.message || e)); }
   };
+  const uninstall = async (id: string) => {
+    setSwitchError('');
+    try { setSwitches(await setToolInstall(cfg, id, false)); }
+    catch (e: any) { setSwitchError(String(e?.message || e)); }
+  };
   if (!list) {
     return (
       <p className="pluginempty">
@@ -70,7 +79,9 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
       </p>
     );
   }
-  const rows = [...list.plugins].sort((a, b) =>
+  // A Market built-in shows here only once this user installed it (stage 182).
+  const mine = new Set(switches?.installed ?? []);
+  const rows = [...list.plugins].filter((r) => r.offer !== 'install' || mine.has(r.id)).sort((a, b) =>
     STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state) || a.id.localeCompare(b.id));
   const c = list.counts || {};
   const tally = [`${c.on ?? 0} on`, c.off ? `${c.off} off` : '', c.disabled ? `${c.disabled} disabled` : '']
@@ -88,7 +99,8 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
       {switchError && <p className="skill-error" role="alert">{switchError}</p>}
       <ul className="plugin-rows">
         {rows.map((row) => {
-          const canSwitch = !!switches?.canEdit && switches.switchable.includes(row.id) && row.state === 'on';
+          const fromMarket = row.offer === 'install';
+          const canSwitch = !fromMarket && !!switches?.canEdit && switches.switchable.includes(row.id) && row.state === 'on';
           const offForMe = !!switches?.disabled.includes(row.id);
           return (
           <li key={row.id} className={`plugin-row is-${offForMe && row.state === 'on' ? 'off' : row.state}`}>
@@ -99,6 +111,7 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
               {!canSwitch && <span className={`plugin-state is-${row.state}`}>{row.state}</span>}
               {!canSwitch && offForMe && row.state === 'on' && <span className="plugin-state is-off">off for you</span>}
               {row.kind !== 'tools' && <span className="plugin-kind">{row.kind}</span>}
+              {fromMarket && <span className="plugin-kind" title="Installed from the Market">from Market</span>}
               {row.tools.length > 0 && (
                 <span className="plugin-count" title={row.tools.join(', ')}>
                   {row.tools.length} {row.tools.length === 1 ? 'tool' : 'tools'}
@@ -121,6 +134,10 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
             {openPanelId === row.id && row.panel?.slot === 'sidebar' && row.panel.elements && (
               <DeclaredPanel panel={row.panel} onPrompt={onPrompt} />
             )}
+            {fromMarket && switches?.canEdit && (
+              <button type="button" className="demoback" onClick={() => uninstall(row.id)}
+                      aria-label={`Uninstall ${row.id}`}>Uninstall</button>
+            )}
             {canSwitch && (
               <label className="tool-switch" title={offForMe ? 'Its tools are left out of your turns' : 'Its tools are offered in your turns'}>
                 <input type="checkbox" role="switch" checked={!offForMe} aria-label={`${row.id} on for me`}
@@ -133,6 +150,69 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
         })}
       </ul>
       {list.note && <p className="plugin-foot">{list.note}</p>}
+    </>
+  );
+}
+
+// The Market's admin-made built-ins (stage 182): offered by this deployment, run in the agent like
+// every built-in, and off until a user installs them. Their code is the deployment's, so there is
+// nothing to fork or export here, and no version to pin: the version is what the server runs.
+function MarketBuiltins({ list, cfg, live }: Pick<Props, 'list' | 'cfg' | 'live'>) {
+  const [switches, setSwitches] = useState<ToolSwitches | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (live) void fetchToolSwitches(cfg).then(setSwitches); else setSwitches(null);
+  }, [cfg, live]);
+  const offered = (list?.plugins ?? []).filter((r) => r.offer === 'install')
+    .sort((a, b) => a.id.localeCompare(b.id));
+  if (!offered.length) return <p className="pluginempty">This deployment offers no admin tools.</p>;
+  const mine = new Set(switches?.installed ?? []);
+  const set = async (id: string, on: boolean) => {
+    setError('');
+    try { setSwitches(await setToolInstall(cfg, id, on)); }
+    catch (e: any) { setError(String(e?.message || e)); }
+  };
+  return (
+    <>
+      <p className="plugin-when">
+        Made by this deployment's admins and reviewed before they were deployed. Install one to add
+        its tools to your own turns, from your next message.
+      </p>
+      {error && <p className="skill-error" role="alert">{error}</p>}
+      <ul className="plugin-rows">
+        {offered.map((row) => {
+          const installed = mine.has(row.id);
+          const usable = row.state === 'on';
+          return (
+            <li key={row.id} className={`plugin-row is-${usable ? (installed ? 'on' : 'off') : row.state}`}>
+              <div className="plugin-head">
+                <code className="plugin-id">{row.id}</code>
+                <span className="plugin-kind" title="A built-in plugin made by an admin">admin · built-in</span>
+                {installed && <span className="plugin-state is-on">installed</span>}
+                {row.tools.length > 0 && (
+                  <span className="plugin-count" title={row.tools.join(', ')}>
+                    {row.tools.length} {row.tools.length === 1 ? 'tool' : 'tools'}
+                  </span>
+                )}
+              </div>
+              {row.about && <div className="plugin-about">{row.about}</div>}
+              {/* Its own gate still decides where it can work; say so rather than offer a button
+                  that would install a tool that never binds. */}
+              {!usable && <div className="plugin-when">Not available here: {row.note || row.enabled_by}</div>}
+              {usable && row.enabled_by && <div className="plugin-when">Works where: {row.enabled_by}</div>}
+              {usable && switches?.canEdit && (
+                <button type="button" className="demoback" onClick={() => set(row.id, !installed)}
+                        aria-label={`${installed ? 'Uninstall' : 'Install'} ${row.id}`}>
+                  {installed ? 'Uninstall' : 'Install'}
+                </button>
+              )}
+              {usable && switches && !switches.canEdit && (
+                <div className="plugin-when">Sign in to install tools for yourself.</div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </>
   );
 }
@@ -177,6 +257,8 @@ export function PluginPanel(p: Props) {
           </>
         ) : (
           <>
+            <h3 className="plugin-section">Admin tools</h3>
+            <MarketBuiltins list={p.list} cfg={p.cfg} live={p.live} />
             <h3 className="plugin-section">Skills and tools</h3>
             <SkillsSection cfg={p.cfg} live={p.live} where="market" />
           </>

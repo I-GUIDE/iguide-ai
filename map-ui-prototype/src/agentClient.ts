@@ -260,6 +260,11 @@ export interface PluginRow {
   loops: string[];
   /** A panel the plugin declares for the map UI (panels.ts, stage 118). */
   panel?: import('./panels').PanelDecl;
+  /** What opens its gate, in words ("Lumen is offered (dev and local mode)"). */
+  enabled_by?: string;
+  /** `install`: an admin-made built-in offered in the Market, off until the user installs it
+   *  (stage 182). `always`, or absent from an older agent: on wherever its gate is open. */
+  offer?: 'always' | 'install';
 }
 
 export interface PluginList {

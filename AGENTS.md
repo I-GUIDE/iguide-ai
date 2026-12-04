@@ -545,6 +545,9 @@ level, and the panel and the tool say so (`enforced()`).
 **The UI says "Tools"; the code says "plugin"** (stage 125). A plugin is the installable package and
 binds zero or more tools. Keep "plugin" in code, the API and docs, and "tool" in what users read.
 A signed-in user can switch a built-in off for their own turns (`agent_runtime/plugin_prefs.py`).
+A built-in whose manifest says `offer="install"` (an admin-made one, stage 182) is the other way
+round: listed in the Tools tab's Market, off until a user installs it, and then no part of anyone
+else's turn, its guards and checks included. Admin mode's prompt asks for it on every new plugin.
 `resolve_tools` leaves its tools out, guards still run, and the deployment always wins. Anything
 cached for every caller must be built as nobody: `catalog.describe()` once leaked the first
 caller's switches and installs to everyone.

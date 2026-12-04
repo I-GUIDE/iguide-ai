@@ -25,6 +25,15 @@ _RANK = {ALLOW: 0, ASK: 1, DENY: 2}
 _DEFAULT_FLAGS = ToolFlags()
 
 
+def _not_installed() -> frozenset:
+    """Market built-ins the turn's caller has not installed (stage 182). Unlike a switch, which
+    only removes tools, an uninstalled plugin takes no part at all: no guard, no check, no view
+    of results. Empty when none is offered."""
+    from agent_runtime.plugin_prefs import not_installed_for_turn
+
+    return not_installed_for_turn()
+
+
 @dataclass(frozen=True)
 class Decision:
     """A ``before_tool`` answer. ``reason`` is shown to the model on a deny, and to the user on
@@ -226,7 +235,10 @@ class PluginRegistry:
         """Whether a tool call may run: the most restrictive answer any plugin gives. A guard is
         a policy, not a toolset, so every loaded guard is asked whichever loop made the call."""
         answer = Decision(ALLOW)
+        absent = _not_installed()
         for plugin, impl in self._impls("before_tool"):
+            if plugin.id in absent:
+                continue
             try:
                 got = self._call(impl, call=call, ctx=ctx)
             except Exception:  # noqa: BLE001 - a hook that guards permission fails closed
@@ -474,7 +486,10 @@ class PluginRegistry:
         """Show a tool call's result to every plugin that asked to see results. Like a guard,
         asked whichever loop made the call and whatever the plugin's gate: the call has already
         run. Nothing a plugin returns or raises changes the result."""
+        absent = _not_installed()
         for plugin, impl in self._impls("after_tool"):
+            if plugin.id in absent:
+                continue
             try:
                 self._call(impl, call=call, result=result, ctx=ctx)
             except Exception:  # noqa: BLE001 - seeing a result must never cost the result
@@ -486,9 +501,10 @@ class PluginRegistry:
         ``(check id, observation)``, or ``None``. A check named in ``fired`` already had its
         retry this run and is not asked again."""
         done = set(fired)
+        absent = _not_installed()
         for plugin, impl in self._impls("turn_end_check", ctx.peer):
             check_id = f"plugin:{plugin.id}"
-            if check_id in done:
+            if check_id in done or plugin.id in absent:
                 continue
             try:
                 observation = self._call(impl, turn=turn, ctx=ctx)

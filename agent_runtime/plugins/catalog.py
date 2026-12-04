@@ -125,8 +125,12 @@ def _build() -> Dict[str, Any]:
     # installed tools would otherwise leak into everyone's list for the cache's lifetime.
     from agent_runtime import identity
 
+    from agent_runtime.plugin_prefs import as_all_installed
+
     try:
-        with identity.as_nobody():
+        # A Market built-in (stage 182) is drawn as the deployment has it, as if installed; each
+        # caller's own installs come from GET /agent/tool-switches, like their switches.
+        with identity.as_nobody(), as_all_installed():
             return _build_rows(registry)
     finally:
         create_mode.reset(create_token)
@@ -161,6 +165,8 @@ def _build_rows(registry: Any) -> Dict[str, Any]:
             "loops": sorted(plugin.peers),
             "tools": tools.get(plugin_id, []),
             "enabled_by": plugin.enabled_by,
+            # "install": offered in the Tools tab's Market, off until a user installs it (stage 182).
+            "offer": plugin.offer,
         }
         if plugin.panel is not None:
             row["panel"] = dict(plugin.panel)

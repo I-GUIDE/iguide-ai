@@ -164,6 +164,10 @@ def validate_panel(plugin_id: str, panel: Any) -> None:
             raise bad(f"{where}: template names {unknown}, which no earlier input or choice declares")
 
 
+#: How a built-in reaches a user (``Plugin.offer``, stage 182).
+OFFERS = frozenset({"always", "install"})
+
+
 @dataclass(eq=False)
 class Plugin:
     """One toolset, as the host sees it.
@@ -241,6 +245,11 @@ class Plugin:
     upload_fields: Optional[Callable[..., Any]] = None
     #: A panel the map UI draws for this plugin (``validate_panel``); None for none.
     panel: Optional[Mapping[str, Any]] = None
+    # How a user comes to have it (stage 182). "always": on for every turn its gate allows, as every
+    # built-in was. "install": listed in the Tools tab's Market and off until the user installs it,
+    # like a shared plugin. For an admin-made plugin, so that each one does not lengthen every
+    # user's tool list.
+    offer: str = "always"
     api_version: int = API_VERSION
 
     def __post_init__(self) -> None:
@@ -265,6 +274,9 @@ class Plugin:
                 raise PluginError(f"plugin {self.id}: flags[{name!r}] is not a ToolFlags")
         if self.panel is not None:
             validate_panel(self.id, self.panel)
+        if self.offer not in OFFERS:
+            raise PluginError(f"plugin {self.id}: offer must be one of {sorted(OFFERS)}, "
+                              f"not {self.offer!r}")
         self.request_fields = frozenset(self.request_fields)
         for name in self.request_fields:
             if not isinstance(name, str) or not _REQUEST_FIELD_RE.match(name):

@@ -128,7 +128,7 @@ def _when(ctx: Any) -> bool:
 
 
 PLUGIN = Plugin(
-    id="look_at_image", peers=BOTH, order=100, tools=_tools, when=_when,
+    id="look_at_image", peers=BOTH, order=100, tools=_tools, when=_when, offer="install",
     about="reads an image the user attached with a vision model and answers a question about it",
     enabled_by="Lumen is offered (dev and local mode)",
 )

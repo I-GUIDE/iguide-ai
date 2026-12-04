@@ -182,6 +182,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 179 | [The engine's search takes a file](#stage-179) | 2026-12-03 | On the server the look_at_image run passed a file as search_repo's directory five times; each search came back empty because the file became a prefix ("builtin.py/"), the engine read the empty results as a broken tool, and the run spent its 30 calls before writing its tests or its entry (job 10714e1521f4, rejected). A file given as the directory is now the file searched, and a path that is neither file nor directory is an error naming it |
 | 180 | [Each change to a file says what the file is now](#stage-180) | 2026-12-03 | Round 2 of the look_at_image run made four successful edits of one file, each answered with the same bytes ({ok, path, package}); the progress rule read the last two as repeats and ended the run mid-refactor with the module importing neither function it called (job 10714e1521f4, 7 calls, rejected). An edit now answers with the line it landed on, the file's line count and a short digest of its content; a rewrite and an architecture entry carry the same, so a result differs whenever the file does |
 | 181 | [A look_at_image tool, written by admin mode](#stage-181) | 2026-12-04 | The agent's default model is text-only and nothing sent an image's pixels to any model. A plugin package binds look_at_image, which sends an attached image to Lumen's gemma-4-31b-it; it binds where Lumen is offered (dev and local mode). The package, its tests and the entry below were written by admin mode on the prototype server (job 10714e1521f4, three rounds, graded pass) and merged unchanged |
+| 182 | [Admin plugins in the Market, off until installed](#stage-182) | 2026-12-04 | Every built-in was on for everyone the moment it was deployed, and a user could only switch it off; look_at_image went into all 90-tool turns on the prototype the minute it landed. The user decided admin-made plugins stay admin-level (they select a model a user cannot) but reach users through the Market like shared plugins, off until installed. A manifest field, offer="install", does that; existing built-ins keep "always" |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -18448,3 +18449,74 @@ schema is 95 tokens.
 - **What the image showed, and what it did not.** A two-colour test image is one code can read
   exactly, so the code alone reached the same answer more cheaply. The value of a vision model is
   for images code cannot describe, such as a photo, a map screenshot or a chart. None was measured.
+
+## Stage 182 — Admin plugins in the Market, off until installed {#stage-182}
+
+**Why.** Stage 181 put `look_at_image` on the prototype server. It was on for every user the
+moment it was deployed: every turn then bound 90 tools instead of 89, and another user's turn called
+it within minutes. A user could only switch it off (stage 125). The user decided (2026-12-04):
+- An admin-made plugin stays admin-level. `look_at_image` builds a Lumen model, which a user cannot
+  choose, so it does not become a sandboxed user plugin, and no user-plugin route to a model was
+  built.
+- It reaches users the way shared plugins do, through the Tools tab's Market: listed is not
+  installed.
+- It starts off until each user installs it, and only plugins marked for it appear in the Market.
+  The built-ins as they were (the map, search, `context_overflow` and the rest) stay always on and
+  unlisted.
+
+**Change.**
+- `Plugin.offer` (`agent_runtime/plugins/manifest.py`) is `"always"` (the default, every existing
+  built-in) or `"install"`. Any other value stops the boot.
+- `plugin_prefs` keeps each user's installs in the file that holds their switches (`installed`
+  beside `disabled`). An install-offered plugin is not switchable, because uninstalling is its off
+  switch. An older file with switches alone reads as before.
+- **An uninstalled plugin takes no part in a turn.** A switch removes only tools and leaves guards
+  and checks running, as the deployment's policy. An uninstalled Market plugin is not the user's at
+  all, so the host leaves it out of every hook: tools, prompt sections, step context, request
+  errors, `restrict`, result notes, and also `before_tool`, `after_tool` and `turn_end_check`.
+  Nobody, and a store that cannot be read, count as having installed nothing.
+- **The shared catalog** (`GET /agent/plugins`, built as nobody and cached for everyone) draws an
+  install-offered plugin as the deployment has it (`as_all_installed`). Without that it read
+  "binds no tool here" for everyone. Each row gains `offer`.
+- **Routes, all additive.** `GET /agent/tool-switches` gains `installed` and `installable`.
+  `PUT /agent/tool-installs/<id>` with `{installed}` installs or uninstalls: 403 for nobody, and 400
+  naming what the Market offers. Nothing existing changed shape.
+- **The loop is told** (`plugin_prefs.market_note`, beside stage 125's note about switched-off
+  tools) which install-offered plugins the user could install. It names only those whose gate is
+  open this turn, so it never points at a tool that would not bind. Stage 125 measured why such a
+  note is worth having: told nothing, a model spent 105 s working around a missing tool.
+- **The page.** The Market tab has an "Admin tools" section above the shared skills and tools. Each
+  row shows an "admin · built-in" badge, what it does, where it works (its `enabled_by`), and
+  Install or Uninstall. There is no fork, export or version pin: the code is the deployment's. A
+  plugin whose gate is closed here says so instead of offering Install. Under Installed > Built-in
+  tools, an installed one shows "from Market" with Uninstall instead of a switch. One that is not
+  installed is not listed there.
+- `look_at_image` is marked `offer="install"`.
+- Admin mode's prompt example adds `offer="install"` and says what it does, so new admin plugins
+  reach users the same way.
+
+**Tests.** `test_market_builtins.py`, 8 tests:
+- `look_at_image` is offered and not switchable, and `terrain` is neither.
+- An unknown offer stops the boot.
+- The plugin joins Alice's turns only once she installs it, never Bob's or nobody's, and leaves on
+  uninstall.
+- An uninstalled plugin's `before_tool` guard does not answer, and the same guard does once
+  installed.
+- The catalog draws it "on" with its tool for nobody and for Alice alike.
+- The loop's note names it, disappears once it is installed, and does not name it when its gate is
+  closed.
+- The routes install, uninstall and refuse, and the switch fields are unchanged.
+- Switches and installs share one file, and an older file still reads.
+
+Fail-first: all 8 fail without the change. The full suite (`rag_pipeline/tests` and `tests`): 5,658
+passed, 28 skipped, 0 failed. Frontend: `tsc` is clean and all 26 check scripts pass.
+
+**Driven in Chromium** against the real agent in local mode (`AGENT_DEV_USER=team`, a scratch file
+store):
+- Before anything was installed, Installed listed no `look_at_image`, and the Market showed it with
+  Install.
+- Install: the server logged `PUT /agent/tool-installs/look_at_image` 200. The row read
+  "installed" with Uninstall, and Installed > Built-in tools then listed it "from Market" with
+  Uninstall.
+- Uninstall from there: it left Installed.
+- No page errors.

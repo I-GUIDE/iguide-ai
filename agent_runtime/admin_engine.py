@@ -82,9 +82,11 @@ What a change looks like:
         return [StructuredTool.from_function(func=count_things, name="count_things",
                                              description="What it does.")]
 
-    PLUGIN = Plugin(id="<id>", peers=BOTH, order=230, tools=_tools,
+    PLUGIN = Plugin(id="<id>", peers=BOTH, order=230, tools=_tools, offer="install",
                     about="one line on what it adds")
 
+  offer="install" lists the plugin in the Tools tab's Market, off until a user installs it; that is
+  how a plugin added this way reaches users, so each one does not lengthen every user's tool list.
   order is where the plugin's tools go in the list a loop binds, lowest first; the orders the
   other plugins use are in agent_runtime/plugins/builtin.py. A tool's name must not be one another
   plugin binds. Return JSON text from a tool when the result

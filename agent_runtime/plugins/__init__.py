@@ -26,6 +26,7 @@ def with_sections(prompt: str, ctx: TurnContext, *, exclude=()) -> str:
 
         parts = [text for _, text in registry().prompt_sections(ctx, exclude=exclude)]
         parts.append(plugin_prefs.note_for_turn())
+        parts.append(plugin_prefs.market_note(ctx))
     except Exception:  # noqa: BLE001
         import logging
 

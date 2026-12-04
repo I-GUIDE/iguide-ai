@@ -21,7 +21,9 @@ def make_blueprint(caller: Callable[[], Tuple[Any, Optional[Any]]]) -> Blueprint
         from agent_runtime import identity
 
         out = {"disabled": plugin_prefs.disabled(user), "switchable": plugin_prefs.switchable(),
-               "canEdit": bool(getattr(user, "id", None))}
+               "canEdit": bool(getattr(user, "id", None)),
+               # The Market built-ins (stage 182): what the caller installed, and what can be.
+               "installed": plugin_prefs.installed(user), "installable": plugin_prefs.installable()}
         if identity.is_stand_in(user):
             # The shared dev profile (stage 126): the Tools tab says so, since everyone holding
             # this deployment's key shares these settings.
@@ -55,6 +57,27 @@ def make_blueprint(caller: Callable[[], Tuple[Any, Optional[Any]]]) -> Blueprint
         except plugin_prefs.PrefsError as exc:
             return jsonify({"error": str(exc)}), 400
         logger.info("Tool switch: %s %s", plugin_id, "on" if data["on"] else "off")
+        return jsonify(view(user))
+
+    @bp.route("/agent/tool-installs/<plugin_id>", methods=["PUT"])
+    def tool_install(plugin_id: str):
+        """``{installed: bool}``: install or uninstall one Market built-in (``offer="install"``)
+        for the caller's own turns, from their next turn (stage 182). 400 names the built-ins the
+        Market offers; 403 for nobody signed in. Answers as ``GET /agent/tool-switches``."""
+        user, refused = caller()
+        if refused:
+            return refused
+        if not getattr(user, "id", None):
+            return jsonify({"error": "sign in to install tools for yourself",
+                            "reason": "installs_need_sign_in"}), 403
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict) or not isinstance(data.get("installed"), bool):
+            return jsonify({"error": "send {\"installed\": true} or {\"installed\": false}"}), 400
+        try:
+            plugin_prefs.set_installed(user, plugin_id, data["installed"])
+        except plugin_prefs.PrefsError as exc:
+            return jsonify({"error": str(exc)}), 400
+        logger.info("Tool install: %s %s", plugin_id, "installed" if data["installed"] else "uninstalled")
         return jsonify(view(user))
 
     return bp
