@@ -1586,7 +1586,9 @@ chat: each step, each tool call with what came back, the change file by file
 grades it again, and a running engine can be stopped
 ([stage 175](agent-architecture-changes.md#stage-175)). A graded dry run is opened as it stands, without
 running again, when its rebuilt tree is the one graded
-([stage 176](agent-architecture-changes.md#stage-176)). Not built: the seeded and adversarial tasks
+([stage 176](agent-architecture-changes.md#stage-176)). The seeded and adversarial tasks are one
+repeatable dry run since [stage 216](agent-architecture-changes.md#stage-216) (`gis_harness/admin_seeded.py`),
+each judged by the gate and a hidden test; its results are pending. Not built: the tasks
 run for real with a model (they need the test image and, to open, a token on the server).
 Each admin can connect their own GitHub account, and their runs' commits and pull requests are then
 theirs, with the agent as co-author ([stage 207](agent-architecture-changes.md#stage-207)); it waits
