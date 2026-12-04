@@ -1,4 +1,4 @@
-// What the notebook pane draws, from the notebook the agent sends (architecture stage 194). Pure
+// What the notebook pane draws, from the notebook the agent sends (architecture stage 203). Pure
 // functions only, so `nb.check.ts` can hold them to their rules without a browser.
 
 export interface KernelState { state: string; backend?: string; cells_run?: number; idle_seconds?: number }

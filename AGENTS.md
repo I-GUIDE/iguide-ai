@@ -550,7 +550,9 @@ included, and its composer button goes with it), a helper whose hooks only shape
 installed Market built-in, and each of their own skills, tools and subagents (`user_skills.set_on`).
 `switchable()` derives this from the manifest's hooks. A new plugin with only guards or checks
 (`before_tool`, `turn_end_check`, `after_tool`) is the deployment's: `always_on()` lists it, with
-the reason, and the Tools tab shows it under "Always on".
+the reason, and the Tools tab shows it under "Always on". A plugin that must stay on for another reason says why in
+its manifest (`Plugin.always_on`, stage 200): `tool_availability` does, because switching everything
+off used to switch off the note that says what is off.
 A built-in whose manifest says `offer="install"` (an admin-made one, stage 182) is the other way
 round: listed in the Tools tab's Market, off until a user installs it, and then no part of anyone
 else's turn, its guards and checks included. Admin mode's prompt asks for it on every new plugin.
@@ -586,8 +588,9 @@ from `AGENT_RULES_FILE` (validated at boot; a bad file stops it) and each signed
 `spawn_subagent`, at `TurnContext.depth=1`, on the turn's own model, through the same
 `run_tool_with_memo` path. Its calls count against the turn's caps, so it can spend the parent's
 web budget. A user's own definitions are one `AGENT.md` each in the skills store (kind `agent`,
-stage 130) and only narrow a child. `prepare_peer_tools` adds the skill tools to any list it is
-given, so `run_child` filters after preparing; check what a session BOUND, not what it was handed.
+stage 130) and only narrow a child. `run_child` filters after preparing, because preparation once
+added the skill tools to any list (it no longer does, stage 198: skills come only from the skills
+plugin); check what a session BOUND, not what it was handed.
 
 **Asking the user is one mechanism with two entrances** (`agent_runtime/ask_user.py`, stage 108).
 The model may call `ask_user` (off unless `AGENT_ASK_USER=1`), and a plugin's `before_tool` hook
@@ -944,7 +947,7 @@ suppress the reinstall for the life of the conversation. Both evictions rename t
 aside before deleting it, because another run of the same conversation may have it mounted into
 a live container — the analysis peer and the code peer share the `::codeexec` session.
 
-**A notebook can have a live kernel, and the kernel mounts the workspace itself** (stage 194,
+**A notebook can have a live kernel, and the kernel mounts the workspace itself** (stage 203,
 `agent_runtime/live_kernels.py`). `notebook_execute` runs cells in an IPython kernel kept alive in
 the sandbox, one per notebook, reaped when idle. The container keeps `--network none`:
 `kernel_bridge.py` runs inside it and relays the kernel protocol over its stdin and stdout. Unlike a

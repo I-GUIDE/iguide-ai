@@ -21,6 +21,7 @@ def run_supervisor_orchestration(query: str, chat_history: Optional[List[Any]], 
         default_code_fn,
         default_decide_fn,
         default_search_fn,
+        run_single_loop,
         run_supervisor,
     )
 
@@ -41,9 +42,10 @@ def run_supervisor_orchestration(query: str, chat_history: Optional[List[Any]], 
     from agent_runtime import single_loop
 
     if single_loop.selected():
-        # One loop in place of the decider and the three peers; the graph, and with it every
-        # check after the answer is written, is the same (agent_runtime/single_loop.py).
-        sup_state = run_supervisor(
+        # One loop in place of the decider and the three peers; every check after the answer
+        # is written is the same (agent_runtime/single_loop.py). Since stage 196 its turn is a
+        # plain walk over the graph's nodes, not a compiled LangGraph.
+        sup_state = run_single_loop(
             query,
             chat_history=chat_history,
             llm=cfg.llm,

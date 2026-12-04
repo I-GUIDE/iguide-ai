@@ -50,12 +50,17 @@ def test_inventory_is_read_from_the_live_registries():
 
 
 def test_new_tool_appears_without_touching_this_module(monkeypatch):
-    """Data-driven proof: a tool that exists only in the registry reaches the MODEL.
+    """A new plugin's tools reach the capability answer with no edit to this module.
 
-    It now arrives through the introspection tool rather than being pasted into a prompt —
-    which is what removed the 12,000-char truncation that used to drop 56% of the surface.
+    It arrives through the introspection tool rather than being pasted into a prompt, which is
+    what removed the 12,000-char truncation that used to drop 56% of the surface. Since stage
+    202 the seam is the plugin registry, the one place a toolset is declared, not a scan for
+    ``make_*tools`` factories.
     """
     import agent_runtime.capabilities as cap
+    from agent_runtime import plugins
+    from agent_runtime.plugins import builtin
+    from agent_runtime.plugins.manifest import BOTH, Plugin
 
     from langchain_core.tools import tool
 
@@ -64,14 +69,16 @@ def test_new_tool_appears_without_touching_this_module(monkeypatch):
         """Does a brand new thing."""
         return x
 
-    # Stub at the DISCOVERY seam, which is the real contract now: a registry appears and its
-    # tools come with it, without this module (or the tool) naming either.
-    monkeypatch.setattr(cap, "_discover_registry_factories",
-                        lambda: [("make_brand_new_tools", lambda: [brand_new_tool])])
-
-    introspect = cap.make_capability_tools(include_mcp_tools=False)[0]
-    assert "brand_new_tool" in introspect.invoke({})                      # in the area map
-    assert "Does a brand new thing." in introspect.invoke({"area": "brand_new"})
+    real = builtin.builtin_plugins
+    monkeypatch.setattr(builtin, "builtin_plugins", lambda: [*real(), Plugin(
+        id="brand_new", peers=BOTH, order=990, tools=lambda ctx: [brand_new_tool])])
+    plugins.reset_registry()
+    try:
+        introspect = cap.make_capability_tools(include_mcp_tools=False)[0]
+        assert "brand_new_tool" in introspect.invoke({})                      # in the area map
+        assert "Does a brand new thing." in introspect.invoke({"area": "brand_new"})
+    finally:
+        plugins.reset_registry()
 
 
 def test_answer_is_llm_composed_not_authored(monkeypatch):

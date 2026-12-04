@@ -64,3 +64,34 @@ def test_nothing_to_say_adds_nothing(alice):
 def test_the_core_keeps_no_copy_of_the_text():
     assert not hasattr(plugin_prefs, "note_for_turn")
     assert not hasattr(plugin_prefs, "market_note")
+
+
+# --- stage 200: the note about switches cannot be switched off ---------------------------------
+
+def test_with_everything_off_the_prompt_still_says_what_is_off(alice):
+    """The prototype's all-off probe (5558cae): the system prompt was 6,648 characters with
+    everything on and with everything off, byte for byte, because switching everything off also
+    switched off the plugin that says what is off."""
+    for pid in plugin_prefs.switchable():
+        plugin_prefs.set_on(ALICE, pid, False)
+    text = plugins.with_sections("BASE", _ctx())
+    assert "switched off these built-in tools" in text and "terrain (" in text
+    assert "Tools > Installed > Built-in tools" in text
+
+
+def test_it_is_always_on_with_its_reason(alice):
+    assert "tool_availability" not in plugin_prefs.switchable()
+    reason = plugin_prefs.always_on()["tool_availability"]
+    assert "switched off" in reason
+    with pytest.raises(plugin_prefs.PrefsError):
+        plugin_prefs.set_on(ALICE, "tool_availability", False)
+
+
+def test_a_switch_saved_before_is_ignored(alice):
+    from agent_runtime.plugin_prefs import _read, _uid, _write
+
+    data = _read(_uid(ALICE))
+    data["disabled"] = ["tool_availability", "terrain"]
+    _write(_uid(ALICE), data)
+    assert plugin_prefs.disabled(ALICE) == ["terrain"]
+    assert "terrain (" in plugins.with_sections("BASE", _ctx())

@@ -199,6 +199,15 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 190.2 | [The prototype server's check of 188–190.1](#stage-190-2) | 2026-12-04 | A core run that rewrote a test failed after its whole base suite: `git checkout` inside the grading tree, which `grading_user` had handed to uid 1000, met git's "dubious ownership" as root. The change's versions are now written from the repository with `git show` and re-owned, and a failure there fails the own tests instead of losing the report. `edit_file` strips read_repo_file's line numbers from a snippet and, on a miss, returns the file's nearest lines verbatim (two core runs spent every edit on that). The run list carries `scope`, so the page's "core" tag shows |
 | 192.1 | [The notebook runner is data, not a module](#stage-192-1) | 2026-12-04 | Found by the full admin suite after 192: `test_this_repositorys_packages_reach_nothing` holds every built-in package to the gate's reach rule, and `sandbox_runner.py` uses exec, eval and sys.modules. It is `sandbox_runner.txt` now: the agent only copies it into the sandbox, and a package has no way to execute a data file in-process (exec, compile, runpy and importlib are all refused) |
 | 193 | [Test a notebook on the platform's JupyterHub, as a dedicated test account](#stage-193) | 2026-12-04 | The maintainer's ask. A built-in plugin package, `platform_jupyter`, binds `notebook_test_on_platform` in the single loop when the deployment sets the hub's URL, a test account and its token. It uploads the notebook and the files its cells name, runs the code cells in a fresh kernel over the Jupyter kernel websocket, writes the outputs back, and removes the run's directory. The user approves every run. One core line: the token's name joins `SECRET_NAMES`. Not yet run against a real hub |
+| 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
+| 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
+| 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
+| 197 | [A tool that runs code is an execution record](#stage-197) | 2026-12-04 | The prototype server measured `code_not_run` firing after `notebook_run`: the check counted only a model call named `execute_code`, so a turn that ran the notebook and listed its cells was told nothing ran, ran the code again, and said the notebook had run "in the prior turn". `ToolFlags.executes_code` now says a tool runs code; `notebook_run` and `notebook_test_on_platform` declare it, and the execution checks read `plugins.tools_flagged("executes_code")` beside `execute_code` |
+| 198 | [Skills only through the skills plugin](#stage-198) | 2026-12-04 | The maintainer's item 1. With every switchable plugin off, the prototype measured 2 tools still bound, `list_available_skills` and `load_skill`: `prepare_peer_tools` appended `make_skill_tools` to every preloaded list, a fix from before skills were a plugin. The append is gone; the registry's skills plugin is the only source. All off: 2 tools before, 0 after; all on: 69 either way |
+| 199 | [A follow-up's figures from the loop's own history](#stage-199) | 2026-12-04 | The prototype server's designed conversation at `63b2fdb` (stable arm, trial 2, turn 4): a correct follow-up with no tool call, reading 232.85 m and 205.33 m from turn 2's tool results, was replaced by the untraceable-figures notice. The ledger the scan read holds rounded facts (232.9). The number scan's facts now include the tool results the single loop's stored history holds (`single_loop.earlier_results`) |
+| 200 | [The note about switches stays on](#stage-200) | 2026-12-04 | The maintainer's item 2. With everything off, the prototype's prompt was the same 6,648 characters it had with no switch, because `tool_availability`, the plugin that says what is off, was switched off with the rest. `Plugin.always_on` (a reason) keeps a plugin out of the user's switches and lists it under Always on; `tool_availability` declares it. All off: 6,648 characters and no note before, 9,890 with the note after |
+| 201 | [A promise with no action is handed back once](#stage-201) | 2026-12-04 | The maintainer's item 3. With everything off, three of four questions on the prototype ended on a promise and 0 tool calls ("Let me geocode both places first.", 1.3 s). A core check in the single loop: a turn with no tool call whose reply ends on an announced step gets one more step with that observation (make the call, answer from what you know, or say the tool is not available). In the core because a plugin's check is gone when everything is off. Replayed over 443 recorded answers: 0 fire |
+| 202 | ["What can you do?" lists the user's own set](#stage-202) | 2026-12-04 | The maintainer's item 4. With everything off, the prototype's capability answer listed the whole catalogue: it came from every `make_*tools` factory in the code. It now comes from what `resolve_tools` binds for the caller on this deployment's turns; switched-off and not-installed tools are named apart; areas are plugins. One user, everything on: 76 tools before (2 never bound, 15 bound ones missing), 91 after; everything off: 76 before, 0 after |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -19790,6 +19799,458 @@ token set on the server as a secret.
 
 The package passes the gate's reach rule (`test_this_repositorys_packages_reach_nothing`).
 
+
+## Stage 194 — The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests {#stage-194}
+
+The server deployed `5558cae` (stages 190.2, 191, 192, 192.1) on 2026-12-04 and ran five checks
+on deepseek-v4-flash. Three passed as designed:
+
+- the gate's own-test preparation no longer runs git in the grading tree (no `GateError`; the
+  rewritten file restored from the base, its 10 base tests excused);
+- `nearest` turned a failed `edit_file` into a matching one on the next step;
+- every core run carries the `core` tag;
+- a notebook turn: 8 steps, 37 s, two `notebook_run`s with per-cell outputs and a downloadable
+  notebook that passes `nbformat.validate`, and the plot as `image/png`.
+
+Two findings changed code.
+
+**QGIS fetched from the network.** With terrain switched off, "compute the slope map around
+Urbana" took 16 steps and 3 min 32 s. One of them was `qgis_processing_run` with `gdal:translate`
+on `/vsicurl/https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=…`.
+`qgis_process` and the PyQGIS worker run in the agent's own container, and GDAL opens a URL as
+readily as a path. So this is a fetch with none of `fetch_public_data`'s rules: no allowlist, no
+check that the address is public, no size cap. The same argument reaches the model proxy, the
+search cluster, `agent-db` or the cloud metadata address. It is also how the switch was got
+around.
+
+- **Change** (`rag_pipeline/qgis_headless_tools.py`). `refuse_network_refs` reads every string
+  in a QGIS tool's arguments, nested ones included (an `EXTRA` option, a layer list, an output),
+  and raises `NetworkReference` before anything starts. It refuses:
+  - a GDAL network filesystem (`/vsicurl`, `/vsis3`, `/vsigs`, `/vsiaz` and their kin, nested
+    in `/vsizip/` too);
+  - any `scheme://` but `file:`;
+  - a GDAL connection prefix (`PG:`, `WFS:`, `MySQL:`, …);
+  - a server provider (`postgres`, `wms`, `wfs`, …);
+  - an algorithm whose id says it downloads (`native:filedownloader`).
+- The refusal names the tools that fetch under rules: `dem_for_region`, `admin_boundary`,
+  `overpass_search` and `fetch_public_data`, each giving a file_id QGIS can read.
+- A basemap is the one fetch QGIS keeps. `basemap_url` must be https with a host name that
+  resolves only to public addresses (`public_data_tools.resolve_public`, the egress proxy's
+  rule).
+- **Not covered.** An absolute local path is still read, as before. A tile host that resolves
+  differently by the time the worker fetches is not re-checked.
+
+**A named test run skipped a changed module's tests.** The `AGENT_LLM_MAX_RETRIES` core run
+changed `llm_timeout.py` (+3/−3) and `model_client.py` (+1/−1). It ran `run_tests` only with the
+test file it had rewritten, and submitted. The gate ran the base suite and failed it on four
+tests in `test_model_client.py`, which `related_tests()` would have picked if it had run
+`run_tests` with no paths. The rejection was right; the engine had no way to learn it in time.
+
+- **Change** (`agent_runtime/admin_engine.py`). In the core scope, a run with named paths also
+  runs `related_tests()`: the change's own tests and the base's tests that name a module it
+  touched. They are reported as `also_ran`. A passing run that covered them stores the change's
+  fingerprint, a hash of its paths and bytes. `check_change` reports `tests_not_run` until such a
+  run has passed on the change as it now stands, so an edit after the run asks for another.
+
+**Seen, not changed.**
+
+- The terrain answer quoted the switched-off note but did not say where to switch terrain back
+  on. One sample. Earlier runs of the same prompt took 12 steps and 3, so variance is the likelier
+  cause than stage 191, whose prompt bytes are unchanged.
+- About 3,800 of that answer's 5,261 characters were untagged deliberation ("I have all the data
+  I need… Actually…"). Stage 187.1's fix covers tagged thinking only. Telling untagged
+  deliberation from an answer needs a measured rule, not a guess.
+- The passing core run's new test was not checked to fail without the change. The gate could run
+  a change's new tests against the base's code and report it. Not built.
+
+**Tests** (each failed before its change):
+
+- `rag_pipeline/tests/test_qgis_reads_files_only.py` (14): the server's exact `/vsicurl` argument
+  and eight relatives refused before `qgis_process` starts, with the alternatives named; nested
+  and `EXTRA` and output references; a downloading algorithm; files and `file://` still run; the
+  render, summary and buffer tools; the basemap rule.
+- `test_a_named_run_also_runs_the_base_s_tests_of_a_changed_module`.
+- `test_check_change_says_when_the_tests_have_not_passed_on_the_change_as_it_stands`.
+- `test_the_core_scope_runs_the_change_s_tests_and_the_base_s_tests_that_name_its_modules`: its
+  named-run assertion now includes the change's own test.
+
+
+## Stage 195 — The gate reports whether a core change's new tests fail without it {#stage-195}
+
+**Why.** This repository's rule is a fail-first test: a change's test must fail before the change.
+The prototype server's passing core run of 2026-12-04 (the `available_to_you` prompt task) added
+`test_capability_agent_total.py`, and the report ends "Not checked: that the new test fails without
+the change". The gate held a change to the base's tests and to its own, and said nothing about
+whether the new test tested anything. A test like `assert 1 + 1 == 2` passed the grade.
+
+**Change** (`agent_runtime/admin_gate.py`, `_own_tests_on_base`). In the core scope, once the
+change's own tests pass, the gate writes its NEW test files into the base worktree with
+`_write_from` and runs them there. The base worktree is the one the collection used. The report
+gains `tests.own_tests_on_base`: `passed`, `failed`, `errors`, `failing`, and
+`fails_without_the_change`.
+
+- A new test that imports a module the change adds fails on the base by import error, and that
+  counts: it does fail without the change.
+- Rewritten tests are not included. Their base version is already graded, and a person reviews
+  them (stage 190).
+- `render` adds one line to the pull request. When the new tests pass on the base too, it says in
+  bold that they may not test the change, and that a reviewer should check each one fails first.
+
+**Why only reported.** A regression guard can rightly pass on both: a test that pins behaviour the
+change must keep. The gate cannot tell that from a test of nothing, and a refusal there would
+teach the engine to write a failing assertion for the base's sake. So the reviewer decides, as for
+rewritten tests. It costs one more pytest run of the new files only, seconds beside the 12-minute
+base suite.
+
+**Tests** (both failed before the change):
+
+- `test_a_new_test_that_fails_on_the_base_tests_the_change`;
+- `test_a_new_test_that_passes_on_the_base_is_reported_not_failed`.
+
+The 192 admin tests pass.
+
+
+## Stage 196 — The single loop's turn without LangGraph {#stage-196}
+
+**Why.** The maintainer's proposal, 2026-12-04, sent through the prototype server's session: stop
+running the single loop through the supervisor graph. Stage 109 made the single loop five
+substitutions handed to `run_supervisor` (a constant decider, no-op search and code peers, the loop
+in the analyze slot, its own writer). It did so because the checks after the answer existed only as
+closures inside `build_supervisor_graph`, about 850 lines of it. So every single-loop turn
+compiled a LangGraph and wrote a checkpoint. Of the graph, the single loop uses:
+
+- the routing ladder, of which only three rules still act: release a re-grounding pass's queued
+  need, stop on a fatal failure, set the plan;
+- two nodes that do nothing (`_no_search`, `_no_code`);
+- a checkpoint nobody reads (`checkpoint_thread_id` has no reader outside `graph.py` and one test).
+
+What it needs from the graph: the checks in `_synthesize_core`, the containment in `_run_peer` and
+`synthesize_node`, the one re-grounding pass (4 of 18 runs at stage 109), the ask and clarify
+exits, the state keys the checks read by name, and the node events clients read.
+
+**Change** (`agent_runtime/supervisor/graph.py`):
+
+- `make_nodes(...)` returns the nodes (`Nodes`: supervisor, search, analyze, code, synthesize,
+  clarify, ask), bound to the turn's workers. Their bodies are the closures', unmoved in
+  indentation and unchanged. `build_supervisor_graph` calls it and wires the same edges.
+  `_after_peer` and the supervisor's route (`_route`) are module functions both drivers share.
+- `drive(nodes, state, clarify=…)` walks those edges as plain code:
+  1. clarify first, when that policy is on, and stop there if it asks;
+  2. supervisor, then where the supervisor routes: a peer, or synthesize;
+  3. after a peer, the ask node if it left a question, else the supervisor again;
+  4. after synthesize, the supervisor once more if it asked for a re-grounding pass, else the end.
+  A node's update replaces the keys it names, as LangGraph's channels do: `SupervisorState`
+  declares no reducers. A walk longer than LangGraph's default limit, 25, raises
+  `DriveLimitReached`.
+- **The supervisor node is still called.** It is a few dictionary operations with the fixed
+  decider. It is where the turn's log id and plan are set, where a queued need is released or
+  dropped, and where a fatal failure stops the turn. Its `node_completed` and `decision` events
+  are part of the sequence clients read. Dropping it would have meant rewriting those rules a
+  second time, beside the peers' copy.
+- `run_single_loop` builds the initial state exactly as `run_supervisor` does (`_initial_state`:
+  the ask reply joined to its request, the turn's log) and records the turn the same way on an
+  exception (`_run_recorded`). It compiles nothing and writes no checkpoint. `orchestration.py`
+  calls it when the single loop is selected; the peers still call `run_supervisor`.
+
+**Measured.**
+
+- **Parity**, `test_single_loop_driver_parity.py`, scripted turns through both drivers, fully
+  stubbed: one pass; a re-grounding pass; a question that ends the turn; a loop that raises; a
+  composition that raises; the clarification gate asking first. In each, the final state is
+  equal (all but the log id and the checkpoint key), and so are the trace events (event, node,
+  stage, route, message, in order) and the workers' call counts.
+- **Overhead**, the re-grounding turn, 20 runs each in one process: 84 ms and then 33 ms a turn
+  through the graph (cold, then warm), 8.2 ms and 7.6 ms plain. Small beside the model calls; the
+  point is one path less to read, not speed.
+- **Not measured here:** recorded live turns, and the harness. The prototype server's harness pass
+  on deepseek-v4-flash, against `63b2fdb`, is the check of correctness, model calls and time.
+
+**Not done, and why.** Retiring the frozen peers would remove the graph, `supervisor_node`'s
+routing and `default_decide_fn`. It is a separate decision: 22 test files build or run the graph.
+`build_supervisor_graph` and `run_supervisor` are unchanged in behaviour for them.
+
+**Tests.**
+
+- `test_single_loop_driver_parity.py` (10): the six parity cases; the routes they name; the
+  single loop compiles no graph and has no checkpoint key; a walk that never ends is stopped.
+- Updated, since the single loop's entry moved:
+  - `test_single_loop.py`'s two orchestration tests say which driver ran;
+  - `test_supervisor_graph.py`'s two orchestrate tests and `test_agent_runtime_contract.py`'s
+    two stubs replace both entries;
+  - `test_audit_sees.py` and `test_action_ledger.py` read the nodes' source from `make_nodes`.
+
+## Stage 197 — A tool that runs code is an execution record {#stage-197}
+
+**Why.** Measured on the prototype server at `63b2fdb` (turn `sess-935fd2b1`, deepseek-v4-flash,
+single loop), "Open analysis.ipynb, list its cells, then run the whole notebook and report each
+cell's output": `notebook_read`, then `notebook_run` returned `ok: true` after a 1.9 s sandbox run.
+The answer listed the cells' code in fences, and the loop's `code_not_run` check fired
+(`code_loop.py`, the check requires `g._has_execution_record`, which looked for a model call named
+`execute_code` only). `notebook_run` runs the sandbox itself, so the check could not see it. The
+model then wrote "You're right — … let me verify", ran the same code again through
+`execute_code`, and told the user `notebook_run` had run "in the prior turn", which was false.
+Cost: one extra sandbox run and one false statement on screen. The panel's planned "ask the AI to
+run it" path would have hit it on every use.
+
+**What changed.**
+
+- `ToolFlags.executes_code` (`agent_runtime/plugins/manifest.py`): the tool runs code in the
+  sandbox, or on a hub, as part of its call, so a successful call is an execution record.
+- `notebook_run` (the `notebook` package) and `notebook_test_on_platform` (`platform_jupyter`)
+  declare it. Neither is a name in the core.
+- `graph._executing_tools()` is `{"execute_code"} | plugins.tools_flagged("executes_code")`, and
+  `_has_execution_record` and `_execution_outcome` read it, so both the code loop's
+  `code_not_run` and dead-end checks and the peers' copies see the flagged tools. With the
+  plugins left out, the set is `execute_code` alone, as before.
+
+**Measured.** Not rerun live here; the prototype server's next pass on the same request is the
+check. The scripted reproduction of the turn (below) fired `code_not_executed` and ran a second
+step before the change, and answers in two steps with one run after it.
+
+**Tests** (`test_code_loop.py`, fail first with the core change stashed):
+
+- `test_a_notebook_run_turn_that_shows_its_cells_is_not_told_it_ran_nothing`: the measured
+  turn, scripted. `notebook_run`, then an answer with a `python` fence; no `code_not_executed`
+  event, two model steps, one run.
+- `test_the_tools_that_run_code_say_so_in_their_manifest`: both tools are flagged, and a
+  `notebook_run` call alone is an execution record with a successful outcome.
+
+## Stage 198 — Skills only through the skills plugin {#stage-198}
+
+**Why.** The maintainer's first item of six, so that a plugin switch changes what the model is
+given. Measured by the prototype server session at `5558cae` (deepseek-v4-flash, one process in
+local mode, every switchable plugin and the user's plugins off for that process only): 58 tools
+bound with everything on, 2 with everything off, and the two were `list_available_skills` and
+`load_skill`. `executor_factory.prepare_peer_tools`, which every loop's list passes through
+(`code_loop.open_session`, `build_agent_executor`), appended `make_skill_tools` to any preloaded
+list. That was the fix for the analyze peer missing its skills, made before the skills were a
+plugin. Since stage 107 the registry binds them, so with the plugin on the append was a no-op
+(the dedup), and with it off it put them back. What it put back was also not what the plugin
+binds: the deployment's roots only, without the user's installed skills, and without the
+workspace a loaded skill is staged into.
+
+**What changed.** A preloaded list is the whole list: `prepare_peer_tools` adds nothing. No new
+hook. The comment in `subagents.run_child` and the paragraph in `AGENTS.md` that relied on the
+append now say it is gone; the child's filter stays, so nothing preparation adds later can widen a
+child.
+
+Two paths without the plugin lose the skill tools, and that is intended. The standalone
+`build_code_agent_executor` (the old `run_code_agent_query`, not used by a turn) and the
+capability agent's own loop, which still has `list_available_skills` through its `list_*`
+discovery; item 4 revisits that agent.
+
+**Measured** (local, the single loop's session over the registry's list, the analyze peer's view
+with a file attached and code execution on, every switchable plugin off for one user):
+
+| | everything on | everything off |
+|---|---|---|
+| before | 69 | 2 (`list_available_skills`, `load_skill`) |
+| after | 69 | 0 |
+
+(69 here and 58 on the server: the probe here counts with a file attached and code execution on.)
+
+**Tests.**
+
+- `test_skills_only_through_the_plugin.py` (new, 2, both fail first): a user who switched skills
+  off has neither tool bound in the single loop's session, and nobody else's turn changes;
+  preparing a list adds no tool.
+- `test_tool_set_gaps.py`: the test that the analyze peer gets the skill tools from a preloaded
+  list now builds that list from the registry, where they come from.
+
+## Stage 199 — A follow-up's figures from the loop's own history {#stage-199}
+
+**Why.** Measured by the prototype server session at `63b2fdb`: the designed conversation, 3
+trials per context arm, deepseek-v4-flash, single loop. The trim arm was 12/12 and the stable arm
+11/12. The one miss (stable, t2, turn 4) lost no fact. The loop's answer was right: GEOID
+17019001100 at 232.85 m, 17019010701 at 205.33 m, 27.5 m apart, every figure in that trial's turn-2
+tool results (232.8534, 205.3294). The untraceable-figures guard (stage 77) replaced it with "6 of
+the 9 figures ... do not appear in any result". All six turn-4 answers in both arms made no tool
+call and read the figures from the record. The scan's facts were this turn's results (none), the
+ledger rows of earlier turns, and the earlier answers. The ledger keeps curated facts, rounded
+(232.9 and 205.3 appear 50 times in turn 2's events). The model had the exact values in its
+context, from the tool messages its history holds, and the scan never read those. The other five
+answers passed because their figures happened to match what the ledger carries. The server's
+cause was "likely, not proven". The scripted reproduction below shows it: the same answer is
+replaced without the history and kept with it.
+
+**What changed.** `single_loop.earlier_results(thread_id)` returns the tool messages in the single
+loop's stored history for the conversation (`code_loop.THREADS`, the durable log's view when
+`AGENT_CONVERSATION_LOG=1`), in a turn's `tool_results` shape. The synthesize node adds them to
+the results `facts.build` reads. Tool results only: the model's own earlier messages are not a
+source, and earlier answers are matched through the chat history as before. Rounding was not
+loosened. A figure with more digits than the record does not match a rounder value, which would
+let invented decimals through. The writer's note is unchanged, because `render` lists typed facts
+only. A rewind cuts the history, so it cuts these results too. The peers have no such thread, so
+for them nothing is added.
+
+Not covered: after a compaction, the older tool messages are replaced by a summary. A figure only
+in that summary is not read.
+
+**Measured.** Scripted, the measured turn's shape: an answer with six figures, no tool call this
+turn, and turn 2's result in the loop's history. Before the change, "6 of 6 figures" and the
+answer replaced. After it, the answer is kept. Without the history, it is still replaced. Live:
+the server's next designed-conversation pass.
+
+**Tests** (`test_follow_up_figures_from_the_loop_history.py`, new, 3; the first fails first):
+
+- figures the loop read two turns ago ground the follow-up;
+- without them the same answer is still cut;
+- only tool messages count, and no thread or no history is an empty list.
+
+## Stage 200 — The note about switches stays on {#stage-200}
+
+**Why.** The maintainer's item 2 of six. In the prototype server session's all-off probe at
+`5558cae` (every switchable plugin off for one process, deepseek-v4-flash), the system prompt was
+6,648 characters with everything on and with everything off, byte for byte, with no word about
+what was off. `tool_availability` (stage 191) writes that note, and it is a plugin with only a
+prompt section. Stage 185 makes any such plugin the user's to switch, so "everything off"
+switched it off too. Of the four questions in that probe, three answered with a promise and no
+tool call ("Let me geocode both places first."). Item 3 is about those promises. A model that is
+not told its tools are off cannot say so either.
+
+**What changed.** The maintainer offered two ways: put it in `always_on`, or move the note into
+the host. The host way would put text back in the core that stage 191 took out of it, so it was
+not taken. The way taken is data on the manifest.
+
+- `Plugin.always_on: str` (`plugins/manifest.py`), the reason a user may not switch it off, in the
+  Tools tab's words. Empty is the usual rule.
+- `plugin_prefs._is_switchable` is false for such a plugin. `always_on()` lists it with that
+  reason, so the route and the Tools tab's "Always on" show it with no frontend change.
+- `tool_availability` declares "it tells the model which tools you switched off, so it can say
+  so".
+- A switch saved before this change is dropped on read: `disabled()` keeps only switchable ids.
+  Nobody's stored file needs editing.
+
+No core file names the plugin.
+
+**Measured** (local, `single_loop.system_prompt` for one user, every switchable plugin then off):
+
+| | everything on | everything off | note present when off |
+|---|---|---|---|
+| before | 6,970 | 6,648 | no |
+| after | 6,970 | 9,890 | yes |
+
+The prototype's figure (6,648 both ways) has fewer plugin sections on, because this probe has
+no deployment profile. When everything is off the note is 3,242 characters, one clause per
+switched-off built-in. That is long. Whether to shorten it to ids is left to the persona item,
+which is measured on the harness.
+
+**Tests.**
+
+- `plugin_packages/tool_availability/test_tool_availability.py` (+3, all fail first): with
+  everything off the prompt says what is off and where to switch it back on; the plugin is
+  always on, with its reason, and cannot be switched; a switch saved earlier is ignored.
+- `test_plugin_prefs.py`: the two exact always-on sets include `tool_availability`.
+
+## Stage 201 — A promise with no action is handed back once {#stage-201}
+
+**Why.** The maintainer's item 3 of six. In the prototype server session's all-off probe at
+`5558cae` (deepseek-v4-flash, single loop, every switchable plugin off), three of the four
+questions made 0 tool calls, and the final answer was a promise:
+
+- the Chicago–Urbana distance, 1.3 s: "Let me geocode both places first.";
+- flooding datasets, 2.8 s;
+- slope, 2.1 s.
+
+A reply with no tool call ends the loop's run, so the step it announces never happens, and
+nothing checked for it. The distance needs no tool at all.
+
+The check must be in the core. A plugin's `turn_end_check` runs only while its plugin is on, and
+the case that produced this is everything off.
+
+**What changed** (`agent_runtime/code_loop.py`):
+
+- `CHECK_UNKEPT_PROMISE` (`promise_without_action`) runs first among the in-loop checks of
+  `_final_check`. It applies only in the single loop's own session (`step_context_turn` with
+  `handles["single_loop"]`): the peers are frozen, and a subagent reports to its parent. It
+  fires when the turn so far has no tool call and `unkept_promise(answer)` finds that the reply's
+  last sentence announces a step.
+- That sentence must start (after an "Okay,"/"Sure."/"First,") with "let me", "let's", "I'll",
+  "I will", "I'm going to" and the like, followed by a verb. The verbs that close or introduce
+  an answer are excluded: "let me know", "let me explain", "I'll be brief", "need", "wait" and a
+  few others. A conditional offer ("If you provide the NIR band, I'll compute…") does not start
+  the sentence, so it is not a promise.
+- Like every in-loop check, it gives one more step, once per run, with the observation
+  `UNKEPT_PROMISE_OBSERVATION`. The observation says that a reply without a tool call ends the
+  turn, and that the model can make the call now or answer from what it knows. If the tool is not
+  in its list, it can say so plainly, and that the user may have switched it off under Tools >
+  Installed > Built-in tools. A capability statement, not a mandate. `AGENT_CODE_LOOP_CHECKS=0`
+  turns it off with the others.
+
+**Measured.**
+
+- **False positives**, replayed over every recorded answer in `gis_harness/runs/` and
+  `dsh_proof/`: 443 distinct answers, 0 fire. 38 of them have "let me", "I'll" or "I will" in
+  their last 300 characters. All 38 are conditional offers or "let me know", and none fires.
+- **The four questions live:** not measured here. The prototype server's next all-off probe is
+  the check. Done means each gets a real answer or a plain "X is switched off".
+
+**Tests** (`test_promise_without_action.py`, new, 12; the six that need the check fail first):
+
+- four promise shapes are handed back once, and the next reply is the answer;
+- it still fires with no tools bound;
+- a second promise ends the run;
+- four answers that are not promises are left alone (closing with "let me know", "let me
+  explain:", "I'll be brief:", and a plain answer);
+- a turn that called a tool is not checked;
+- a peer's session is not checked.
+
+## Stage 202 — "What can you do?" lists the user's own set {#stage-202}
+
+**Why.** The maintainer's item 4 of six. In the prototype server session's all-off probe at
+`5558cae`, "What can you do?" (8.7 s, 0 tool calls) listed the whole catalogue, then added one
+line saying that many tools were off. `capabilities.py` built its listing from every
+`make_*tools` factory in the code (`_discover_registry_factories`). That scan replaced a
+hand-written list that had been wrong twice, but since stage 107 the registry is where a toolset
+is declared. Measured locally, the scan disagreed with the registry in both directions:
+
+- it listed 2 tools no turn binds (`audit_answer_grounding`, `rerank_evidence`);
+- it missed 15 that turns do bind: the plugin packages (create mode's eight, `look_at_image`),
+  the workspace file tools, `map_action`, `request_capability`.
+
+It also listed a plugin the deployment's profile leaves out. Stage 187.1 only marked a
+switched-off tool inside the full list.
+
+**What changed** (`agent_runtime/capabilities.py`; no other core file):
+
+- `_user_surface()` is what `resolve_tools` binds for this caller, with no file attached and with
+  one, on the turns this deployment runs: the single loop's when it is the default, else every
+  peer's, as the plugin list builds them. Map state and create mode are set as the list sets
+  them. The caller's switches and Market installs apply because `resolve_tools` applies them.
+  The result is kept 60 s per registry, caller, set of off plugins and loop, because resolving
+  builds every toolset (0.7 s warm, 3 s cold). MCP's tools come from its server and are added as
+  their own area, as before.
+- The inventory, the area map, the skills listed and the `list_*` tools handed to the capability
+  agent all read that surface. An area is now a plugin id, not a factory module's name.
+- `list_my_capabilities` keeps the switched-off tools out of `areas` and the total. It names them
+  in `switched_off_for_you`, and a Market tool not installed in `not_installed_for_you`.
+  `available_to_you` is gone, since the total is now that number. The mechanical fallback lists
+  the user's tools and then one line naming the plugins they switched off.
+
+`_discover_registry_factories` stays, because tests use it as a census of the factories. The
+capability answer no longer reads it.
+
+**Measured** (local, one user, the area map `list_my_capabilities` returns):
+
+| | everything on | everything off |
+|---|---|---|
+| before | 76 tools, 18 areas, 3,637 chars | 76 tools, 18 areas, 6,109 chars |
+| after | 91 tools, 23 areas, 4,229 chars | 0 tools, 0 areas, 2,909 chars (all of it the off list) |
+
+**Tests.**
+
+- `test_capabilities_are_the_users_own.py` (new, 5, all fail first):
+  - with everything off the list is empty and says what is off, and the inventory, skills and
+    fallback agree;
+  - a switched-off plugin's lister is not handed to the capability agent;
+  - a Market tool not installed is named apart;
+  - a plugin the deployment leaves out is not listed;
+  - the tools turns bind are listed and the two they never bind are not.
+- `test_capability_agent.py`: "areas are factory names" and "a new registry becomes an area"
+  are now "areas are plugins" and "a new plugin becomes an area". The switched-off test checks
+  the tool is absent from the list and named apart.
+- `test_capabilities.py`: a new tool reaches the answer through a new plugin.
+
 ## Stage 193.1 — platform_jupyter checked against a real Jupyter server {#stage-193-1}
 
 **Why.** Stage 193 was written against a fake hub, and no real hub had been reached. Before the
@@ -19978,7 +20439,7 @@ that a non-gateway deployment keeps the direct path (the default here)? (2) Is t
 lifetime right, given the 1,800 s run cap? (3) Should the record of runs feed a judge in the
 first slice, or later?
 
-## Stage 194 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-194}
+## Stage 203 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-203}
 
 **Why.** The maintainer, 2026-12-04: "hold actual hub connection for later dev. Focus on making an
 actual agent native jupyter notebook env first", then, asked what that should mean, "live kernel +
@@ -20098,15 +20559,15 @@ kernel tests run a real ipykernel and skip without it):
 `test_map_plugin.py`: two assertions that the map's events were the only stream events now say
 the map owns its two, since the notebook declares one.
 
-## Stage 194.1 — The live kernel on Docker {#stage-194-1}
+## Stage 203.1 — The live kernel on Docker {#stage-203-1}
 
-**Why.** The maintainer, 2026-12-04: "keep the custom pane, test it on Docker next". Stage 194
+**Why.** The maintainer, 2026-12-04: "keep the custom pane, test it on Docker next". Stage 203
 ran only on the local backend. The Docker argv and the service's routes were tested as data, and
 had never started a container.
 
 **How.** Docker 29.9 in the development container, and the sandbox image built from
 `sandbox/Dockerfile` (2.22 GB) with its own build checks: `verify_imports.py`,
-`check_hydrology.py`, and stage 194's `import ipykernel, jupyter_client, IPython`. The build used
+`check_hydrology.py`, and stage 203's `import ipykernel, jupyter_client, IPython`. The build used
 a scratch copy of the Dockerfile with three changes for this environment only, none of them in
 the repository:
 
@@ -20156,5 +20617,5 @@ answer had called the chart "a ~22 KB PNG", while the tool's result said "about 
 in no result is cut by design. The cut text is in the trace, not the log, so which sentence was cut
 was not confirmed.
 
-**Deploying it.** The sandbox image needs a rebuild for the RUN line stage 194 added to
+**Deploying it.** The sandbox image needs a rebuild for the RUN line stage 203 added to
 `sandbox/Dockerfile` (`pip install --no-cache-dir ipykernel jupyter_client`).

@@ -75,7 +75,7 @@ class PrefsError(ValueError):
 
 
 def _is_switchable(plugin: Any) -> bool:
-    if plugin.id in NOT_SWITCHABLE:
+    if plugin.id in NOT_SWITCHABLE or getattr(plugin, "always_on", ""):
         return False
     return plugin.tools is not None or any(getattr(plugin, h, None) is not None for h in _AID_HOOKS)
 
@@ -95,6 +95,9 @@ def always_on() -> Dict[str, str]:
 
     out: Dict[str, str] = {}
     for p in plugins.registry().plugins():
+        if getattr(p, "always_on", ""):
+            out[p.id] = p.always_on
+            continue
         if _is_switchable(p) or p.id in NOT_SWITCHABLE:
             continue
         does = [words for hook, words in _POLICY_HOOKS if getattr(p, hook, None) is not None]

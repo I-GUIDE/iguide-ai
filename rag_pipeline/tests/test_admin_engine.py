@@ -776,7 +776,9 @@ def test_the_core_scope_runs_the_change_s_tests_and_the_base_s_tests_that_name_i
     result = core_repo.run_tests()
     assert result["ok"] and result["ran"] == ["rag_pipeline/tests/test_retries.py"], result
     named = core_repo.run_tests("rag_pipeline/tests/test_core.py")
-    assert named["ok"] and named["ran"] == ["rag_pipeline/tests/test_core.py"]
+    # Stage 194: a named run also runs the tests that name a module the change touched.
+    assert named["ok"] and named["ran"] == ["rag_pipeline/tests/test_core.py",
+                                            "rag_pipeline/tests/test_retries.py"]
     assert not core_repo.run_tests("agent_runtime/retries.py")["ok"], "only test paths"
     core_repo.write_file("agent_runtime/retries.py", "RETRIES = 1\n")
     failed = core_repo.run_tests()
@@ -877,3 +879,34 @@ def test_a_snippet_that_is_not_in_the_file_gets_the_file_s_own_nearest_text(core
     assert got["nearest"]["text"] == '    "You answer questions about the agent\'s tools — what it can do.\\n"'
     assert got["nearest"]["non_ascii"] == ["— U+2014"]
     assert core_repo.edit_file("agent_runtime/prompts_x.py", got["nearest"]["text"], "    \"x\"")["ok"]
+
+
+# --- stage 194: a named run cannot skip the tests of a module the change touched ----------------
+
+def test_a_named_run_also_runs_the_base_s_tests_of_a_changed_module(core_repo):
+    # As on the prototype server: the run changed model_client.py, named only the test it had
+    # rewritten, and submitted; four tests of test_model_client.py then failed the grade.
+    write(core_repo.work, {"agent_runtime/client_limits.py": "LIMIT = 240\n",
+                           "rag_pipeline/tests/test_client_limits.py":
+                               "from agent_runtime import client_limits\n\n\n"
+                               "def test_the_limit():\n    assert client_limits.LIMIT == 240\n"})
+    subprocess.run(["git", "-C", str(core_repo.work), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(core_repo.work), "-c", "user.email=t@example.org", "-c", "user.name=T",
+                    "commit", "-q", "-m", "base module"], check=True)
+    for path, text in CORE_FILES.items():
+        core_repo.write_file(path, text)
+    core_repo.edit_file("agent_runtime/client_limits.py", "LIMIT = 240", "LIMIT = 0")
+    got = core_repo.run_tests("rag_pipeline/tests/test_retries.py")
+    assert not got["ok"], "the base's test of the changed module ran and failed"
+    assert got["also_ran"] == ["rag_pipeline/tests/test_client_limits.py"]
+
+
+def test_check_change_says_when_the_tests_have_not_passed_on_the_change_as_it_stands(core_repo):
+    for path, text in CORE_FILES.items():
+        core_repo.write_file(path, text)
+    core_repo.add_architecture_entry(CORE_ENTRY)
+    assert "tests_not_run" in core_repo.check_change()
+    assert core_repo.run_tests()["ok"]
+    assert "tests_not_run" not in core_repo.check_change()
+    core_repo.edit_file("agent_runtime/retries.py", "RETRIES = 0", "RETRIES = 0  # one attempt")
+    assert "tests_not_run" in core_repo.check_change(), "an edit after the run needs another run"

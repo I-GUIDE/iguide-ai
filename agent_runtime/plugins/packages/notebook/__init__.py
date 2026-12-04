@@ -20,7 +20,7 @@ Why the whole notebook from the top on every run, and not one cell: each sandbox
 container, so there is no kernel whose state a single cell could build on. Running from the top is
 what "Restart and run all" does, and it is the result a reader of the notebook will get.
 
-Stage 194 adds the other way of working, a live kernel (``kernel_tools.py``):
+Stage 203 adds the other way of working, a live kernel (``kernel_tools.py``):
 
 - ``notebook_execute`` runs one cell or a range in the notebook's own IPython kernel, kept alive
   in the sandbox (``agent_runtime/live_kernels.py``), so a cell builds on the state the earlier
@@ -565,9 +565,13 @@ from . import live as _live  # noqa: E402
 PLUGIN = Plugin(
     id="notebook", peers=ANALYZE, order=205, tools=_tools, when=_when,
     # None answered from the turn's log: a read must see the last edit, and a run has effects.
-    flags={name: ToolFlags(idempotent=False)
-           for name in ("notebook_read", "notebook_edit", "notebook_run", "notebook_execute",
-                        "notebook_kernel")},
+    flags={"notebook_read": ToolFlags(idempotent=False),
+           "notebook_edit": ToolFlags(idempotent=False),
+           "notebook_kernel": ToolFlags(idempotent=False),
+           # A run is an execution record (stage 197): notebook_run runs execute_code itself, and
+           # notebook_execute runs cells in the sandbox's live kernel (stage 203).
+           "notebook_run": ToolFlags(idempotent=False, executes_code=True),
+           "notebook_execute": ToolFlags(idempotent=False, executes_code=True)},
     after_tool=_live.after_tool, events=frozenset({_live.EVENT}), panel=PANEL,
     prompt_sections=prompt_sections,
     about="reading, editing and running Jupyter notebooks, in a live kernel or from the top; cells "

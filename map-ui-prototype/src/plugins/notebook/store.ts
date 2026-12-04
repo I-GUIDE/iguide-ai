@@ -1,5 +1,5 @@
 // The notebook pane's state: the conversation's notebooks as the agent last sent them, and which
-// one is open (architecture stage 194). Outside React, because the stream handler that fills it
+// one is open (architecture stage 203). Outside React, because the stream handler that fills it
 // runs outside any component.
 import { createStore } from '../../shell/store';
 import type { NotebookEvent } from './nb';

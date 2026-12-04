@@ -1,4 +1,4 @@
-// The notebook beside the chat (architecture stage 194): the notebook the agent is working on, as
+// The notebook beside the chat (architecture stage 203): the notebook the agent is working on, as
 // it stands after its last tool call, with a live kernel's state. The user can run a cell, run
 // everything from a fresh kernel, interrupt, restart, edit a cell and save the notebook.
 //

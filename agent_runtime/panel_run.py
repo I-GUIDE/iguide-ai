@@ -41,7 +41,7 @@ class PanelRunError(Exception):
 
 def declared_button(plugin: Any, tool: str) -> Optional[Mapping[str, Any]]:
     """The ``tool`` button of *plugin*'s panel that names *tool*, or None. A widget's declared
-    ``actions`` count the same way (stage 194): the widget may run that tool with those
+    ``actions`` count the same way (stage 203): the widget may run that tool with those
     arguments, and nothing else."""
     panel = getattr(plugin, "panel", None) or {}
     for act in panel.get("actions") or []:

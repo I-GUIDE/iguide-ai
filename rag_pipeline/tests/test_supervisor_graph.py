@@ -436,10 +436,11 @@ def test_orchestrate_uses_supervisor_by_default(monkeypatch):
     import agent_runtime.supervisor_graph as sg
     import agent_runtime.graph_runtime as gr
 
-    monkeypatch.setattr(
-        sg, "run_supervisor",
-        lambda query, **kwargs: {"final_answer": "supervisor answer", "evidence": [], "actions": ["analyze", "done"]},
-    )
+    fake = lambda query, **kwargs: {"final_answer": "supervisor answer", "evidence": [],  # noqa: E731
+                                    "actions": ["analyze", "done"]}
+    # Either loop's entry: the single loop's turn is run_single_loop since stage 196.
+    monkeypatch.setattr(sg, "run_supervisor", fake)
+    monkeypatch.setattr(sg, "run_single_loop", fake)
 
     result = gr.run_agent_query("find flood datasets for texas and summarize")
     assert result["final_answer"] == "supervisor answer"
@@ -487,13 +488,12 @@ def test_audit_surfaced_in_orchestrate_return(monkeypatch):
     import agent_runtime.supervisor_graph as sg
     import agent_runtime.graph_runtime as gr
 
-    monkeypatch.setattr(
-        sg, "run_supervisor",
-        lambda query, **kwargs: {
-            "final_answer": "ans", "evidence": [], "actions": ["code", "done"],
-            "audit": {"hallucination_detected": True, "severity": "high", "summary": "bad"},
-        },
-    )
+    fake = lambda query, **kwargs: {  # noqa: E731
+        "final_answer": "ans", "evidence": [], "actions": ["code", "done"],
+        "audit": {"hallucination_detected": True, "severity": "high", "summary": "bad"},
+    }
+    monkeypatch.setattr(sg, "run_supervisor", fake)
+    monkeypatch.setattr(sg, "run_single_loop", fake)   # stage 196
     result = gr.run_agent_query("plot something")
     assert result["grounding_audit"]["severity"] == "high"
 

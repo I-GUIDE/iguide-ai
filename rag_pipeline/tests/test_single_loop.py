@@ -85,7 +85,9 @@ def _orchestrate(monkeypatch):
         seen.update(kwargs, query=query)
         return {"final_answer": "ok", "audit": {}}
 
-    monkeypatch.setattr(graph, "run_supervisor", fake_run)
+    monkeypatch.setattr(graph, "run_supervisor", lambda query, **kw: fake_run(query, via="graph", **kw))
+    # The single loop's turn is a plain walk over the graph's nodes since stage 196.
+    monkeypatch.setattr(graph, "run_single_loop", lambda query, **kw: fake_run(query, via="plain", **kw))
     out = run_supervisor_orchestration("q", [("human", "earlier")], _cfg())
     assert out["final_answer"] == "ok"
     return seen
@@ -94,6 +96,7 @@ def _orchestrate(monkeypatch):
 def test_under_the_flag_one_loop_replaces_the_decider_and_the_peers(monkeypatch):
     monkeypatch.setenv("AGENT_LOOP", "single")
     seen = _orchestrate(monkeypatch)
+    assert seen["via"] == "plain", "no compiled graph for the single loop (stage 196)"
     assert seen["decide_fn"] is single_loop.decide
     assert seen["unified_peer"] is True
     assert seen["search_fn"]("q", {}) == []
@@ -107,6 +110,7 @@ def test_with_the_peers_chosen_nothing_changes(monkeypatch):
     167), run as they always did."""
     monkeypatch.setenv("AGENT_LOOP", "peers")
     seen = _orchestrate(monkeypatch)
+    assert seen["via"] == "graph", "the frozen peers stay on the graph"
     assert seen["decide_fn"] is not single_loop.decide
     assert seen.get("unified_peer") is None
     assert "synthesize_fn" not in seen

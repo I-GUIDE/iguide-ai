@@ -73,6 +73,12 @@ class ToolFlags:
     #: that knows the service's health may leave the tool out of a turn while it is down (stage
     #: 143, ``unreachable_services``).
     service: str = ""
+    #: The tool runs code in the sandbox, or on another kernel, and its JSON result says whether
+    #: the run succeeded as ``ok`` (stage 197). Such a call is an execution record for the checks
+    #: that ask whether code shown in an answer was run: ``notebook_run`` runs ``execute_code``
+    #: itself, and the code-not-run check, which looked for the name ``execute_code``, fired on a
+    #: turn whose notebook had just run.
+    executes_code: bool = False
 
 
 def _always(ctx: Any) -> bool:
@@ -88,7 +94,7 @@ def _always(ctx: Any) -> bool:
 #   {"title", "slot", "widget": "<name>", "actions": [{"tool", "args"}, ...]}
 #                                            a widget that may also run some of the plugin's own
 #                                            tools, each with only the arguments declared here,
-#                                            through ``panel_run`` (stage 194: the notebook pane
+#                                            through ``panel_run`` (stage 203: the notebook pane
 #                                            runs and edits cells).
 #   {"title", "slot", "elements": [...]}     drawn from elements: text, an input, a choice, and a
 #                                            button that puts a prompt built from them in the
@@ -299,6 +305,10 @@ class Plugin:
     # like a shared plugin. For an admin-made plugin, so that each one does not lengthen every
     # user's tool list.
     offer: str = "always"
+    #: Why a user may not switch it off, in the words the Tools tab shows; "" for the usual rule
+    #: (stage 200). For a plugin whose job is to say what the user switched off: switching
+    #: everything off switched it off too, and the model was told nothing.
+    always_on: str = ""
     api_version: int = API_VERSION
 
     def __post_init__(self) -> None:

@@ -1,4 +1,4 @@
-"""Running cells in a live kernel (architecture stage 194): ``notebook_execute`` and ``notebook_kernel``.
+"""Running cells in a live kernel (architecture stage 203): ``notebook_execute`` and ``notebook_kernel``.
 
 ``notebook_run`` (stage 192) runs the whole notebook from the top in a fresh interpreter. These two
 keep a real IPython kernel per notebook in the sandbox (``agent_runtime/live_kernels.py``), so the

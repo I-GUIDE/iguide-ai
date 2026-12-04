@@ -1985,7 +1985,7 @@ class DockerCodeExecutor(CodeExecutor):
     def build_kernel_argv(self, workspace: Path, name: str, source: str, cwd: str = "",
                           deps_cache: Optional[Path] = None, turn: Optional[str] = None,
                           egress_profile: Optional[Dict[str, Any]] = None) -> List[str]:
-        """A live notebook kernel (stage 194): the run posture, held open with ``-i``.
+        """A live notebook kernel (stage 203): the run posture, held open with ``-i``.
 
         The same limits, read-only root, dropped capabilities and network as a run. Two
         differences, both because the kernel outlives a call: the conversation's workspace is
