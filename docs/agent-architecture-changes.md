@@ -215,9 +215,11 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 205 | [The persona from plugin slots](#stage-205) | 2026-12-04 | The maintainer's item 6: the single loop's persona named fifteen plugin tools whether or not they were bound. It is now a template of core text and thirteen slots, each filled by the plugin that binds what it names (`prompt_slot`, a new attach point). With every plugin on it is the same bytes as at 725e917 (with a map, with a file, chat-only). With every switchable plugin off it names no plugin tool: 3,622 characters against 6,648. Kept only once the harness measures it |
 | 206 | [A third markup shape, and a promise after the retry](#stage-206) | 2026-12-04 | The prototype's all-off probe at ed25115: Q1 ended in `<analysis_agent:geocode_places> {…}</analysis_agent:geocode_places>`, a third markup shape stage 203 did not read; on Q3 the promise check fired and the retry promised again, which shipped. The shape is read (JSON after the tag only), and an answer that still ends on a promise in a turn with no tool call gets a marked correction. 0 of 443 recorded answers trigger either |
 | 207 | [Each admin's own GitHub account](#stage-207) | 2026-12-04 | Asked: "Can each admin use their own github credential … and author their pull requests?" Every admin run had opened with one shared token. A GitHub App's user token now pushes and opens a connected admin's pull request, and the commit names them as author with the agent as co-author. The return from GitHub is finished by the page with its own sign-in, so an admin cannot keep another's account. Off unless the App is configured. Also fixed: the admin page's request loop, ~7,800 requests in a few seconds |
+| 209 | [Tabs in the pane beside the chat](#stage-209) | 2026-12-04 | Asked: "Can we add tabs for the panels and allow multiple panels to be opened at the same time." The pane held one panel, and opening the notebook unmounted the map (camera and instance gone). It now holds tabs. Each open panel stays mounted behind the front one, hidden by `visibility`. In the browser the map stayed the same live instance across switches, and re-measured to its container (508×805) after a seam drag made behind the notebook. Frontend only |
 | 210 | [A live Jupyter kernel per notebook, and the notebook beside the chat](#stage-210) | 2026-12-04 | The maintainer's "live kernel + UI view". `notebook_execute` runs cells in an IPython kernel kept alive in the sandbox, one per notebook; the container keeps `--network none` because `kernel_bridge.py` relays the kernel protocol over its stdio. Local, Docker and the code execution service. A `notebook` event sends the notebook to a pane beside the chat. A restart lost iopub in 4 of 8 runs until the bridge nudged (0 of 6 after) |
 | 210.1 | [The live kernel on Docker](#stage-210-1) | 2026-12-04 | The sandbox image built and the kernel run in real containers, directly and through the service, also as uid 1000: first call 3.7 s direct, 1.2 s via the service. Found and fixed: the bridge's watcher reported a restarting kernel as dead |
 | 210.2 | [The live kernel and NB1's notebook panel, merged](#stage-210-2) | 2026-12-04 | "Merge them: live kernel plus the AI buttons". NB1's `controls` are the one panel mechanism; the controls drive the live kernel, with Explain/Fix/Extend per cell. Fixed while merging: Fix carries the error, the Docker kernel's figures (the image's Agg backend), a refusal names the matching button. On Docker in the browser: Fix turn 18-24 s, screen = file on 4/4 checks |
+| 211 | [A single-loop turn's trace says what runs](#stage-211) | 2026-12-04 | Asked through the prototype session: "revise the SSE messages to make them more consistent with what the agent is actually doing." A single-loop turn showed "Supervisor started / Next: analyze / Running analysis workflow / … / Supervisor finished", which a user read as the multi-agent version. The text of those events now comes from a table in `single_loop.py` in a single-loop turn ("Agent started / The agent takes the request / Working with its tools / …"). Event names, stages, nodes and routes are unchanged, and the peers keep their labels. Five scripted turns show no peer wording |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -21306,3 +21308,133 @@ in the browser):
 **For the prototype.** Rebuild `iguide-codeexec` for the RUN line stage 210 added to
 `sandbox/Dockerfile` (`pip install --no-cache-dir ipykernel jupyter_client`, with its import
 check).
+## Stage 209 — Tabs in the pane beside the chat {#stage-209}
+
+Asked on 2026-12-04: "Can we add tabs for the panels and allow multiple panels to be opened at the
+same time."
+
+**Before.** The pane beside the chat showed one entry of the `main` slot (`mainKey`). The map, a
+user's view, the notebook (stage NB1) and an admin run (stage 174) took turns. Opening the notebook
+while the map was up unmounted the map, which destroyed the MapLibre instance. The camera came
+back from the store, but anything held only by the instance did not. The map's auto-reveal skipped
+a layer that arrived while another panel was in front (stage 139), so the user had to know to press
+Map.
+
+**Now.** The shell keeps a list of open panels (`openKeys`), the one in front (`mainKey`), and
+whether the pane is shown (`mainShown`).
+
+- `shell/MainPanes.tsx` renders every open panel, absolutely stacked. The ones behind are hidden
+  by `visibility: hidden`, at full size, never `display:none`, which freezes a MapLibre canvas
+  (AGENTS.md, "Verifying UI and delivery changes").
+- A tab strip (`role=tablist`, arrow keys switch tabs, × closes one, ⟩ hides the pane) shows
+  whenever the page has more than one kind of panel. A build with only the map draws none.
+- The rules are pure functions in `shell/tabs.ts`, which App.tsx calls:
+  - opening adds a tab, or fronts an open one;
+  - opening `{ background: true }` adds a tab behind, unless the pane showed nothing;
+  - closing the front tab fronts the one before it;
+  - the pane closes with its last tab;
+  - hiding keeps the tabs.
+- The `main` slot type gains `label`, `useLabel` (a view's tab shows its title) and `onShown`. The
+  map uses `onShown` to resize, because a seam moved while it was behind changed its box without a
+  `resize` event reaching it.
+- `closeMain(key)` now names the tab. Every plugin's Close button passes its own key, because a
+  bare `closeMain()` closes whichever tab is in front, which could be another plugin's.
+- The map's auto-reveal opens the map behind the front panel instead of skipping it. Not driven in
+  the browser, since that needs a turn that delivers a layer. The background case of `check:tabs`
+  covers the rule.
+- The map's `window.__map` handle is dropped only when its tab closes, not when another tab comes
+  to the front.
+- A new conversation closes every tab.
+
+**One fix found in the browser.** With the map behind the notebook, MapLibre's attribution
+("© OpenStreetMap contributors | MapLibre") showed through the notebook. A child that sets
+`visibility` itself overrides a hidden parent. `.mainpane:not(.on) *` now forces it, and the front
+pane is stacked on top.
+
+**Measured** (local mode, Chromium 1500×900, Playwright):
+
+- Map opened, then the notebook from Tools: tabs `Map`, `Notebook`, Notebook in front, two panes
+  mounted, the map handle still alive.
+- Seam dragged 200 px while the notebook was in front, then back to Map: canvas 508×805, container
+  508×805.
+- ArrowRight on the Map tab fronted Notebook.
+- × on Notebook: one tab left, map still `loaded()`.
+- Map button: pane closed, handle dropped.
+- ⟩ hid the pane with both tabs kept. Map brought it back, with Map in front and both tabs, and the
+  camera restored (−88.20, 40.10, z11). Hiding unmounts the panels, as closing the map always did.
+- No page errors.
+
+**Checks.**
+
+- `npm run check:tabs`: 12 cases. The module is new. The shell before it had a single key, so
+  "a second panel is a second tab" had nothing to fail against.
+- `tsc --noEmit` passes, and so do `check:shell` (the shell still loads no plugin code), `check:slots`, `check:hooks`,
+  `check:admin`, `check:panels` and `check:auth`.
+- No backend file changed.
+
+## Stage 211 — A single-loop turn's trace says what runs {#stage-211}
+
+Asked on 2026-12-04, relayed by the prototype server session in the user's words: "ask dsh to revise
+the SSE messages to make them more consistent with what the agent is actually doing."
+
+**What the user saw.** A notebook turn on the prototype (55943f0, `AGENT_LOOP=single`) showed:
+
+> Routing the request / Routed to the full agent / Supervisor started / Next: analyze / Running
+> analysis workflow / Asking deepseek-v4-flash / … tool rows … / Analysis workflow complete / Next:
+> done / Composing answer / Answer composed / Supervisor finished
+
+They read it as the multi-agent version running. It was not. The single loop walks the
+supervisor graph's nodes (stage 196) behind a fixed route (`single_loop.decide`), and no model
+routes anything. The wrapper (`orchestration.py`), the triage (`orchestrator_graph.py`) and the
+graph's nodes are shared with the peers, and so were their labels.
+
+**Change.** `single_loop.say(text)` returns the text unchanged for the peers. In a single-loop turn
+it returns that turn's own wording, from two tables:
+
+- `TRACE`, for whole texts:
+
+  | Peers | Single loop |
+  |---|---|
+  | Routing the request | Reading the request |
+  | Routed to the full agent | Handing it to the agent |
+  | Routed to a direct answer | Answering directly |
+  | Routed to the capability summary | Answering from the list of tools |
+  | Supervisor started | Agent started |
+  | Next: analyze | The agent takes the request |
+  | Running analysis workflow | Working with its tools |
+  | Analysis workflow complete | Done with its tools |
+  | Next: done | The agent is done |
+  | Running analyze, asked for by synthesize | Running the agent again, asked for by the answer check |
+  | Supervisor finished | Turn finished |
+
+- `TRACE_OPENINGS`, for texts whose detail follows a fixed opening:
+  - "analyze peer failed: …" becomes "The agent's run failed: …";
+  - "answer not grounded — re-running analyze to establish: …" becomes "answer not grounded — the
+    agent runs again to establish: …".
+
+Eight emission sites pass their text through it: two in the wrapper, two in the triage, and the
+supervisor's route line, the loop node's pair, the peer-failure line, the re-grounding line and the
+decision sentence in `supervisor/graph.py`. A text the tables do not name is the same in both
+loops ("Composing answer", "Asking deepseek-v4-flash", the audit summary).
+
+**What stays.** Event names, `stage`, `node` and `route` are unchanged, because clients fold the
+trace and read the lifecycle by them. `ChatPanel`'s routing fold, for one, matches on node and
+event, not on text. The peers are frozen (2026-12-01) and keep every label. The source checks in
+`test_trace_messages.py` now look for the peers' strings inside `single_loop.say(...)`.
+
+**Measured.**
+
+- `test_single_loop_trace_labels.py`, 18 tests. Before the change, 13 failed and the 3 peers cases
+  passed. The 2 added afterwards (the openings, and the capability route) fail without the
+  tables too.
+- Five scripted single-loop turns from the stage 196 parity set (one pass, a re-grounding pass, a
+  question that ends the turn, the loop raising, the composition raising) emit no line containing "supervisor", "routed", "routing", "next:", "analysis workflow", "peer",
+  "analyze" or "synthesize".
+- One pass now reads: The agent takes the request / Working with its tools / Done with its tools /
+  The agent is done / Composing answer / grounded.
+- The parity set still passes, which means both drivers emit the same text.
+- A live stream from the local server (local mode, "What tools do you have?") showed: Reading the
+  request / Answering from the list of tools / Describing available tools.
+- A full agent turn needs a model key, which this container does not have. It is asked of the
+  prototype after deploy.
+

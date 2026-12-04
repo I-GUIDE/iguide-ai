@@ -84,7 +84,7 @@ function NotebookWidget({ composer }: { composer: ComposerApi }) {
 export const plugin: FrontendPlugin = {
   id: 'notebook',
   setup(h) {
-    h.add('main', { Component: NotebookPane, stoppedNote: 'The kernel keeps what already ran.' },
+    h.add('main', { Component: NotebookPane, label: 'Notebook', stoppedNote: 'The kernel keeps what already ran.' },
           { key: KEY, order: 30 });
     h.add('composer.buttons', { Component: NotebookButton }, { order: 20 });
     h.add('panel.widgets', {

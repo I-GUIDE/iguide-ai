@@ -6,19 +6,25 @@
 // CSV editor someone asks create mode for is a `view.html` in their plugin, and this plugin is
 // the frame around it and the door out of it (`bridge.ts`).
 //
-// It fills two slots: the pane beside the chat (as the map does, one at a time), and a button on
+// It fills two slots: a tab of the pane beside the chat (stage 209), and a button on
 // the row of an installed plugin that has a view, which the tools plugin offers.
 import type { FrontendPlugin } from '../../shell/plugin';
 import { getViewPage } from '../../skills';
 import '../tools';        // for the type of `tools.item.actions`, the slot it declares
+import { useStore } from '../../shell/store';
 import { ViewPane, viewStore } from './ViewPane';
 
-export const KEY = 'view';
+// The tab names the view it shows (stage 209).
+const useViewLabel = () => useStore(viewStore, (s) => s.page?.title || 'View');
+
+import { KEY } from './key';
+
+export { KEY };
 
 export const plugin: FrontendPlugin = {
   id: 'views',
   setup(h) {
-    h.add('main', { Component: ViewPane }, { key: KEY, order: 50 });
+    h.add('main', { Component: ViewPane, useLabel: useViewLabel }, { key: KEY, order: 50 });
     h.add('tools.item.actions', {
       label: (item) => (item.kind !== 'plugin' || !item.view ? null
         : item.installed ? 'Open its view' : item.mine ? 'Preview its view' : null),

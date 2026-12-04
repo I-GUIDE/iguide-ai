@@ -157,7 +157,7 @@ export function NotebookPane() {
       {paths.map((p) => <option key={p} value={p}>{p}{p in books ? '' : ' (attached)'}</option>)}
     </select>
   ) : book ? <strong title={book.path}>{book.path}</strong> : <strong>Notebook</strong>;
-  const close = <button type="button" className="demoback" onClick={() => shell.closeMain()}>Close</button>;
+  const close = <button type="button" className="demoback" onClick={() => shell.closeMain('notebook')}>Close</button>;
 
   if (!book) {
     return (

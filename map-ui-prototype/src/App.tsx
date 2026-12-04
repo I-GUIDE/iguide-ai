@@ -12,6 +12,8 @@ import {
   type AgentConfig, type FileRecord, type ModelCatalogue,
   type TraceLine } from './agentClient';
 import { host } from './shell/host';
+import { MainPanes } from './shell/MainPanes';
+import { closeTab, openTab, type Tabs } from './shell/tabs';
 import { ShellProvider, SlotList } from './shell/ShellContext';
 import type { Shell, ShellFile, TurnCtx, TurnHooks, TurnRequest, UploadHooks } from './shell/plugin';
 import { AuthError, authMessage } from './auth';
@@ -112,10 +114,15 @@ export default function App() {
   const [prefs, setPrefs] = useState<Record<string, unknown>>(init.prefs);
   // Whether the pane beside the chat is open. What is in it is a plugin's (the map); that it is
   // open, how wide it is and the seam between the two are the shell's.
-  const [mainOpen, setMainOpen] = useState(false);
+  const [mainShown, setMainShown] = useState(false);
   // Which entry of the `main` slot the pane shows: the first one (the map) until a plugin opens
   // another (a view).
   const [mainKey, setMainKey] = useState<string | null>(() => firstMain()?.key ?? null);
+  // The panels open in the pane, as tabs, in the order they were opened (stage 209). Each stays
+  // mounted while its tab is open, so switching tabs keeps a panel's state: the map's camera, a
+  // notebook, a run being followed.
+  const [openKeys, setOpenKeys] = useState<string[]>([]);
+  const mainOpen = mainShown && openKeys.length > 0;
   const mainPane = host.keyed('main', mainKey);
   // The left panel (stage 146): Chats, then a section per entry of the `tabs` slot, switched by
   // one control, and hidden or shown from the top bar's toggle. Which section is open and whether
@@ -437,7 +444,8 @@ export default function App() {
     sessionFileIds.current = [];
     pendingFileIds.current = [];
     for (const part of host.list('session')) part.reset(host.shell());
-    setMainOpen(false);
+    setMainShown(false);
+    setOpenKeys([]);
     setMessages([{ role: 'agent', text: "New conversation. Ask me anything." }]);
   }, []);
 
@@ -762,20 +770,37 @@ export default function App() {
 
   // The shell as plugins see it. The actions are stable; the object is rebuilt when something a
   // plugin can read changes, and handed to the host so a stream handler reads the same one.
-  const mainRef = useRef({ open: mainOpen, key: mainKey }); mainRef.current = { open: mainOpen, key: mainKey };
-  const openMain = useCallback((key?: string) => {
+  const mainRef = useRef({ open: mainOpen, key: mainKey, keys: openKeys, shown: mainShown });
+  mainRef.current = { open: mainOpen, key: mainKey, keys: openKeys, shown: mainShown };
+  // Read through the ref: the actions below are memoized once and must see the current tabs.
+  const tabsNow = (): Tabs => ({ keys: mainRef.current.keys, front: mainRef.current.key, shown: mainRef.current.shown });
+  const apply = (t: Tabs) => { setOpenKeys(t.keys); setMainKey(t.front); setMainShown(t.shown); };
+  const openMain = useCallback((key?: string, opts?: { background?: boolean }) => {
+    const now = mainRef.current;
     // A key that names no entry opens nothing: "open the map" on a page without one is a no-op.
-    if (key) { if (!host.keyed('main', key)) return; setMainKey(key); }
-    setMainOpen(true);
+    const want = key ?? (now.keys.includes(now.key ?? '') ? now.key : now.keys[0] ?? now.key);
+    if (!want || !host.keyed('main', want)) return;
+    apply(openTab(tabsNow(), want, opts?.background));
   }, []);
-  const closeMain = useCallback(() => setMainOpen(false), []);
+  // Close one tab (the one in front unless named); the pane closes with its last one.
+  const closeMain = useCallback((key?: string) => {
+    const gone = key ?? mainRef.current.key;
+    if (gone) apply(closeTab(tabsNow(), gone));
+  }, []);
+  // Hide the pane, keeping its tabs, for the chat to take the width.
+  const hideMain = useCallback(() => setMainShown(false), []);
   const toggleMain = useCallback((key?: string) => {
     const now = mainRef.current;
     const want = key && host.keyed('main', key) ? key : now.key;
-    if (now.open && now.key === want) { setMainOpen(false); return; }
-    setMainKey(want);
-    setMainOpen(true);
-  }, []);
+    if (now.open && now.key === want) { closeMain(want ?? undefined); return; }
+    openMain(want ?? undefined);
+  }, [closeMain, openMain]);
+  // A panel brought to the front is told, so one that was laid out while hidden (the map, when the
+  // seam moved behind another tab) can measure itself again.
+  const shownPane = mainOpen ? mainKey : null;
+  useEffect(() => {
+    if (shownPane) requestAnimationFrame(() => host.keyed('main', shownPane)?.onShown?.());
+  }, [shownPane]);
   // This conversation's files: what was attached, and what its turns produced. Not every file
   // this browser has seen: a plugin's view is told about the conversation it is opened in.
   const files = useCallback((): ShellFile[] => {
@@ -847,19 +872,19 @@ export default function App() {
   const ask = useCallback((text: string, send: boolean) =>
     setDemoSeed((s) => ({ text, n: (s?.n ?? 0) + 1, send })), []);
   const shell: Shell = useMemo(() => ({
-    busy, mode, live: mode === 'live', demoMode, tokenMode, tab, mainOpen, mainKey,
+    busy, mode, live: mode === 'live', demoMode, tokenMode, tab, mainOpen, mainKey, openMains: openKeys,
     signIn: exampleIdentity, cfg, files, readFile,
     setTab, hideSidebar, foldSidebarIfNarrow: foldIfNarrow, ask,
     newConversation: resetConversation, upload: onUpload,
     replay: REPLAY_KEY ? { meta: replayMeta, turnsEnded } : null,
-    openMain, closeMain, toggleMain, isResizing,
+    openMain, closeMain, hideMain, toggleMain, isResizing,
     push: pushMsg, setBusy, runTool, threadId: () => threadRef.current,
     agentConfig: asAgentConfig, resolveUrl,
     pref: <T,>(key: string, fallback: T): T => (key in prefs ? (prefs[key] as T) : fallback),
     setPref, reportDrawn,
-  }), [busy, mode, demoMode, tokenMode, tab, mainOpen, mainKey, files, readFile, replayMeta, turnsEnded, prefs,
+  }), [busy, mode, demoMode, tokenMode, tab, mainOpen, mainKey, openKeys, files, readFile, replayMeta, turnsEnded, prefs,
        exampleIdentity, cfg, setTab, hideSidebar, foldIfNarrow, ask, resetConversation, onUpload,
-       openMain, closeMain, toggleMain, isResizing, pushMsg, runTool, asAgentConfig, resolveUrl, setPref, reportDrawn]);
+       openMain, closeMain, hideMain, toggleMain, isResizing, pushMsg, runTool, asAgentConfig, resolveUrl, setPref, reportDrawn]);
   host.publish(shell);
   const sidebar = host.keyed('tabs', tab);
   // Only a pane that exists can be open: without a plugin in `main` the page stays a chat page.
@@ -942,8 +967,12 @@ export default function App() {
         </aside>
       <div className="workspace" style={{ '--chat-w': `${chatW}px` } as CSSProperties}>
         {/* MOUNT the main pane only while it is shown. Hiding a map with display:none left it
-            mounted at ~40x30 and MapLibre never fired `load`. */}
-        {mapVisible && mainPane && <mainPane.Component />}
+            mounted at ~40x30 and MapLibre never fired `load`. A tab behind another is hidden by
+            visibility, at full size, never by display:none (stage 209). */}
+        {mapVisible && mainPane && (
+          <MainPanes keys={openKeys} active={mainKey} onPick={(k) => openMain(k)}
+                     onClose={(k) => closeMain(k)} onHide={hideMain} />
+        )}
         {/* Only while there are two panes to divide. In chat-only the chat is a centred reading
             column, and a handle beside it is dead chrome that would also shift the `margin:0 auto`
             centring by half its width. */}
@@ -957,7 +986,9 @@ export default function App() {
               setChatW(px);
               // Once the browser has laid the new width out, the pane settles (the map resizes
               // and re-frames once; the per-frame refit was suppressed during the drag).
-              requestAnimationFrame(() => mainPane?.onResizeEnd?.());
+              requestAnimationFrame(() => {
+                for (const k of openKeys) host.keyed('main', k)?.onResizeEnd?.();
+              });
             }}
           />
         )}

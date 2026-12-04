@@ -75,7 +75,7 @@ export const plugin: FrontendPlugin = {
   id: 'map',
   setup(host) {
     host.add('main', {
-      Component: MapPane, onResizeEnd: onSeamReleased,
+      Component: MapPane, label: 'Map', onResizeEnd: onSeamReleased, onShown: onSeamReleased,
       greeting: 'Explore spatial data and analysis with I-GUIDE AI by asking questions and interacting directly with maps. The map opens automatically when you share location-related information, or select Map to open it yourself. Then, right-click or right-drag to select an area.',
       stoppedNote: 'Anything already on the map stays; ask me something else.',
     }, { key: 'map', order: 10 });

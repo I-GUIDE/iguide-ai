@@ -33,13 +33,15 @@ def run_supervisor_orchestration(query: str, chat_history: Optional[List[Any]], 
     # Renamed rather than deleted, because every node_started has a node_completed and other
     # clients read that lifecycle.
     # The arm that made it true was removed in 2026-09; see docs/agent-architecture-changes.md.
+    from agent_runtime import single_loop
+
+    # In a single-loop turn the text names the agent, not a supervisor (stage 211).
     emit_trace_event(
         "node_started",
-        {"stage": "orchestrate", "message": "Supervisor started"},
+        {"stage": "orchestrate", "message": single_loop.say("Supervisor started")},
         agent_role="supervisor",
         node="orchestrate",
     )
-    from agent_runtime import single_loop
 
     if single_loop.selected():
         # One loop in place of the decider and the three peers; every check after the answer
@@ -58,7 +60,7 @@ def run_supervisor_orchestration(query: str, chat_history: Optional[List[Any]], 
                                default_analyze_fn, default_code_fn, query, chat_history, cfg)
     emit_trace_event(
         "node_completed",
-        {"stage": "orchestrate", "message": "Supervisor finished"},
+        {"stage": "orchestrate", "message": single_loop.say("Supervisor finished")},
         agent_role="supervisor",
         node="orchestrate",
     )

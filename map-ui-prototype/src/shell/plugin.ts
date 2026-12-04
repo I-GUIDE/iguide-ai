@@ -32,8 +32,12 @@ export interface Shell {
   cfg: AgentCfg;
   /** Whether the pane beside the chat (the `main` slot) is on screen. */
   mainOpen: boolean;
-  /** Which entry of the `main` slot is in the pane (the map, or a plugin's view). */
+  /** Which entry of the `main` slot is in the pane (the map, or a plugin's view): the tab in
+   *  front. */
   mainKey: string | null;
+  /** Every panel open in the pane, as tabs, in order (stage 209). One behind another stays
+   *  mounted, hidden at full size. */
+  openMains: string[];
   /** The replayed recording, in a replay build; null otherwise. `turnsEnded` counts finished turns. */
   replay: { meta: ReplayMeta | null; turnsEnded: number } | null;
 
@@ -54,10 +58,14 @@ export interface Shell {
   /** One of those files as text. Rejects for a file that is not this conversation's, is not
    *  text, or is over `maxBytes`. */
   readFile(id: string, maxBytes: number): Promise<{ name: string; text: string }>;
-  /** Open the pane beside the chat, on the entry with this key, or on the one it last showed. */
-  openMain(key?: string): void;
-  closeMain(): void;
-  /** Close the pane if it shows this entry; otherwise open it there. */
+  /** Open the pane beside the chat on the entry with this key, as a tab in front, or on the one
+   *  it last showed. `background` adds the tab without taking the front from another (stage 209). */
+  openMain(key?: string, opts?: { background?: boolean }): void;
+  /** Close this entry's tab, or the one in front; the pane closes with its last tab. */
+  closeMain(key?: string): void;
+  /** Hide the pane, keeping its tabs. */
+  hideMain(): void;
+  /** Close this entry's tab if it is in front; otherwise open it in front. */
   toggleMain(key?: string): void;
   /** True while the seam between the main pane and the chat is being dragged. */
   isResizing(): boolean;
@@ -166,7 +174,14 @@ export interface ShellSlotTypes {
   };
   'main': {
     Component: ComponentType;
+    /** The name on its tab (stage 209). A hook, read inside the tab, when the name follows the
+     *  panel's state (a view's title); else `label`; else the key. */
+    label?: string;
+    useLabel?(): string;
     onResizeEnd?(): void;
+    /** Called when its tab comes to the front, after layout: a panel laid out while hidden behind
+     *  another tab (the map, when the seam moved) measures itself again. */
+    onShown?(): void;
     /** The page's first message when this is the pane the page opens with. */
     greeting?: string;
     /** What "Stopped" adds about this pane (the map: what is already on it stays). */
@@ -193,7 +208,7 @@ export interface SlotTypes extends ShellSlotTypes {}
 
 export const SHELL_SLOTS: Record<keyof ShellSlotTypes, SlotDecl> = {
   'tabs': { kind: 'keyed', about: 'A section of the left panel, after the shell\'s own Chats, with what it shows. The key is the section\'s id.' },
-  'main': { kind: 'keyed', about: 'What the pane beside the chat can show, one at a time (the map, a plugin\'s view). The shell owns whether it is open, which entry it shows, its width and the seam.' },
+  'main': { kind: 'keyed', about: 'What the pane beside the chat can show (the map, a plugin\'s view), as tabs, several open at once (stage 209). The shell owns whether it is open, which tabs, which is in front, its width and the seam.' },
   'app.effects': { kind: 'list', about: 'Components that are always mounted and draw nothing: a plugin\'s effects.' },
   'composer.buttons': { kind: 'list', about: 'Round buttons in the composer, left of Attach.' },
   'composer.top': { kind: 'list', about: 'Notices inside the composer, above the box.' },

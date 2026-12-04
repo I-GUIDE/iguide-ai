@@ -241,6 +241,49 @@ def stand_in_check(turn: Mapping[str, Any]) -> Optional[str]:
     return STAND_IN_OBSERVATION.format(figures=", ".join(figures)) if figures else None
 
 
+# --- what the trace says (stage 211) -----------------------------------------------------------
+
+#: The visible text of the trace in a single-loop turn, by the peers' text it replaces. The
+#: wrapper, the triage and the supervisor graph are shared with the peers, and their labels
+#: described a supervisor routing between peers: "Supervisor started", "Next: analyze", "Running
+#: analysis workflow". On the prototype a user read that as the multi-agent version running.
+#: Only the text changes; event names, stages, nodes and routes stay, because clients read the
+#: lifecycle by them. The frozen peers keep their labels.
+TRACE: Dict[str, str] = {
+    "Routing the request": "Reading the request",
+    "Routed to the full agent": "Handing it to the agent",
+    "Routed to a direct answer": "Answering directly",
+    "Routed to the capability summary": "Answering from the list of tools",
+    "Supervisor started": "Agent started",
+    "Next: analyze": "The agent takes the request",
+    "Running analysis workflow": "Working with its tools",
+    "Analysis workflow complete": "Done with its tools",
+    "Next: done": "The agent is done",
+    "Supervisor finished": "Turn finished",
+    "Running analyze, asked for by synthesize": "Running the agent again, asked for by the answer check",
+}
+
+#: Texts that carry a detail after a fixed opening; the opening is reworded and the detail kept.
+TRACE_OPENINGS: Dict[str, str] = {
+    "analyze peer failed: ": "The agent's run failed: ",
+    "answer not grounded — re-running analyze to establish: ":
+        "answer not grounded — the agent runs again to establish: ",
+}
+
+
+def say(text: str) -> str:
+    """The trace text for this turn: ``text`` itself for the peers, its single-loop wording
+    otherwise. A text the table does not name is the same in both."""
+    if not selected():
+        return text
+    if text in TRACE:
+        return TRACE[text]
+    for opening, instead in TRACE_OPENINGS.items():
+        if text.startswith(opening):
+            return instead + text[len(opening):]
+    return text
+
+
 # --- the fixed route --------------------------------------------------------------------------
 
 def decide(state: Mapping[str, Any], _distilled: Any = None) -> str:

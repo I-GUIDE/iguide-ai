@@ -23,8 +23,9 @@ def test_the_supervisor_arm_claims_no_orchestrator():
     # string to say why it was wrong, and that is worth keeping.
     assert '"message": "Orchestrator agent' not in src, (
         "there is no orchestrator agent on this arm: no LLM, no decision, nothing an agent does")
-    assert '"message": "Supervisor started"' in src
-    assert '"message": "Supervisor finished"' in src
+    # The peers' wording, passed through the single loop's table since stage 211.
+    assert '"message": single_loop.say("Supervisor started")' in src
+    assert '"message": single_loop.say("Supervisor finished")' in src
 
 
 def test_the_pair_opens_and_closes_with_the_same_name():
