@@ -44,6 +44,10 @@ DEFAULT_STEPS = 60
 #: What a run may change (stage 189): one plugin package, or the agent's own code outside the
 #: protected paths. The gate grades a job in the scope it was started with.
 SCOPES = ("plugin", "core")
+REWRITTEN_TEST_NOTE = (
+    "an existing test: the change is held for a person's review. The gate still runs the base's "
+    "version of this file; its failures are listed for the reviewer, not counted, and your version "
+    "has to pass. Say in your report why the test had to change.")
 MAX_RELATED = 30
 TEST_TIMEOUT_S = 900
 
@@ -128,11 +132,14 @@ What you may change, and what the gate refuses by path:
   deployment mode, thread scoping, the sandbox, the answer checks (supervisor/graph.py among them),
   the harness, CI, deploy/, the dependency lock and Dockerfiles, the plugin host
   (agent_runtime/plugins/*.py), the gateway, and AGENTS.md. write_file refuses them and says why.
-- No existing test may change. The base commit's tests grade the change, so a change that makes
-  one of them fail is refused. If the task means to change what an existing test pins, say so in
-  your report and name the test: a person changes it.
-- New tests are the change's own: a new test_*.py under rag_pipeline/tests/ (or tests/). A change
-  to code needs at least one. Write it so it fails without the change.
+- The base commit's tests grade the change: every one of them runs, in the base's version, on
+  your code. A change that makes one fail is refused, unless the test's file is one you rewrote.
+- You may rewrite an existing test_*.py when the task changes what it pins (edit_file it; never
+  weaken a test to get past it). A rewritten test is held for a person's review: its base version's
+  failures are listed for them, your version has to pass, and your report must say why each test
+  changed. Test helpers and conftest.py may not change.
+- New tests go in a new test_*.py under rag_pipeline/tests/ (or tests/). A change to code needs at
+  least one new or rewritten test. Write it so it fails without the change.
 - The frontend (map-ui-prototype/) cannot be graded yet, so it is refused.
 - Code the change adds may not import the test runner (pytest, unittest), exit hooks (atexit), or
   end the process (sys.exit, os._exit).
@@ -285,18 +292,24 @@ class RepoTools:
         # identical bytes, and the progress rule ended the run as if it were repeating (stage 180).
         return {"ok": True, "path": rel, "line": line, **_file_now(after)}
 
+    def _review_note(self, rel: str, out: Dict[str, Any]) -> Dict[str, Any]:
+        if out.get("ok") and admin_gate.is_test_file(rel) and self._in_head(rel):
+            out["review"] = REWRITTEN_TEST_NOTE
+        return out
+
     def write_file(self, path: str, content: str) -> Dict[str, Any]:
-        """Create or replace a file of the repository: not a protected path, not an existing test
-        (a new test_*.py under rag_pipeline/tests/ or tests/ is the change's own), not the frontend."""
+        """Create or replace a file of the repository: not a protected path and not the frontend.
+        A test_*.py under rag_pipeline/tests/ or tests/ may be new or rewritten; a rewritten one is
+        held for a person's review."""
         rel = self._rel(path)
         self._writable_core(rel)
-        return self._write(rel, content)
+        return self._review_note(rel, self._write(rel, content))
 
     def edit_file(self, path: str, old: str, new: str) -> Dict[str, Any]:
         """Replace one exact snippet of a repository file with another."""
         rel = self._rel(path)
         self._writable_core(rel)
-        return self._edit(rel, old, new, "write_file")
+        return self._review_note(rel, self._edit(rel, old, new, "write_file"))
 
     def related_tests(self) -> List[str]:
         """The change's own new tests, then the base's test files that name a module the change
@@ -577,6 +590,10 @@ class RepoTools:
             out["package"] = found["package"]
         else:
             out["own_tests"] = admin_gate.own_tests(changed)
+            rewritten = admin_gate.rewritten_tests(changed)
+            if rewritten["modified"] or rewritten["deleted"]:
+                out["tests_rewritten"] = rewritten
+                out["review"] = "a person reviews these tests before the change is merged"
         if reasons:
             out["reasons"] = reasons
             out["finding"] = "the change as it stands would fail the gate"

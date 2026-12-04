@@ -1351,9 +1351,11 @@ change says about itself:
 
 - **Scope is decided from paths, in the scope the run was started with** (stage 189). `plugin`:
   one plugin package (`agent_runtime/plugins/packages/<id>/`, its tests, and lines added to the
-  architecture doc). `core`: any path outside `PROTECTED`, never an existing test (new `test_*.py`
-  files are the change's own and must exist for a code change), never the frontend (`UNGRADED`:
-  the grading image cannot build it). Code a core change adds is read for the test runner, exit
+  architecture doc). `core`: any path outside `PROTECTED`, never the frontend (`UNGRADED`: the grading image
+  cannot build it). A code change brings a new or rewritten `test_*.py`. A rewritten (or deleted)
+  test is held for a person's review (stage 190): the base's version still runs, a failure inside
+  that file is listed (`excused`) rather than counted, any other failure still fails, and the
+  change's version has to pass. Helpers and `conftest.py` stay refused. Code a core change adds is read for the test runner, exit
   hooks and ending the process (`core_reach`).
 - **The tests that grade a change are the BASE commit's.** Every test directory, the harness, and
   every `conftest.py` and pytest configuration file is restored from the base before the run, so a

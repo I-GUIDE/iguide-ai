@@ -192,6 +192,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 187.2 | [The prototype server's check of 187.1, and its review](#stage-187-2) | 2026-12-04 | Deployed at a467001. All three fixes held: the capability answer named terrain's tools as switched off, no answer or log line carried `</think>`, and a failing test run reached the admin engine with no repeated-failure note. The review found that the `</think>` cut took everything before the LAST tag, so an answer quoting the tag lost its first part. It now takes only a leading block. The tool names of a switched-off plugin are kept for ten minutes, because `mcp` fetches its tools remotely, and the capability listing says how many tools the user's own turns have. The switched-off note was followed inconsistently: one slope turn worked around it for 12 steps and 12 minutes |
 | 188 | [Admin mode: a streamed engine and the gate's rules before it ends](#stage-188) | 2026-12-04 | The maintainer means to change the system through admin mode, so two of its known failures are fixed. The engine's model calls stream: the 240 s limit is on silence, and a non-streamed step writing 8,548 tokens was silent until done, so stage 184.1's run was cut twice. And the engine can read its change with the gate's rules that need no test run (`check_change`); the host runs the same check when the engine ends, and hands a failure back once in the same run. Stage 184.1's 4a run ended without its architecture entry and was refused a whole run later |
 | 189 | [Admin mode's core scope](#stage-189) | 2026-12-04 | Phase 3's second step, ahead of its plan because the maintainer means to change the system through admin mode. A run is started in one of two scopes, and graded in it: one plugin package, as before, or the core. The core scope allows any path outside the protected ones, refuses the frontend (the grading image cannot build it) and AGENTS.md (newly protected), and keeps the grade where it was: no existing test may change, the base's whole suite runs on the change, and the change brings new tests of its own, run separately. Added code that imports the test runner or exit hooks, or ends the process, is refused by reading. The engine gets the scope's tools: write and edit any allowed file, and run its new tests with the base's tests that name a module it changed |
+| 190 | [A core change may rewrite a test, for a person's review](#stage-190) | 2026-12-04 | The maintainer's ask: existing tests may change in the core scope, with a person's review. Every base test still runs in the base's version on the change. A failure in a test file the change modified or deleted is listed for the reviewer, not counted; any other failure still fails the change, and the change's version of each rewritten file has to pass. The report and the pull request carry the rewritten files and every excused failure under "a person must review them before merging". Test helpers and conftest.py still may not change |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -19409,4 +19410,52 @@ Core shows what it allows, the task's placeholder follows the scope, and startin
 `{"task", "dryRun": true, "scope": "core"}`. There were no console errors. On a clone of this
 repository, `related_tests` for a change to `llm_timeout.py` picked four test files in 0.1 s,
 `test_llm_request_timeout.py` (the one that pins the retry default) among them.
+
+
+## Stage 190 — A core change may rewrite a test, for a person's review {#stage-190}
+
+**Why.** Stage 189 refused any change to an existing test. A change that means to alter what a
+test pins could not pass: to-be-tested item 1, the retry default, which
+`test_llm_request_timeout.py` pins at 1, was the first example. The maintainer: "Let existing
+tests change in core with person review" (2026-12-04).
+
+**The rule.** A rewritten test is the one place a change speaks for its own grade, so the gate
+narrows the excuse to exactly that and hands it to a person:
+
+- **Every base test still runs in the base's version**, on the change's code: the base run is
+  stage 189's, unchanged. A modified or deleted test file is restored from the base for it.
+- **A failure is excused only inside a file the change rewrote.** `parse_pytest(excused=)` moves
+  a failing junit row whose module is one of those files into `excused`. The match is the exact
+  module or a class inside it, so `test_core` does not excuse `test_core_more`. Any other failure
+  still fails the change.
+- **The change's version has to pass.** After the base run, the modified files are checked out
+  at the change's commit, and the own run runs them beside the new test files.
+- **A person reviews it.** The report adds `tests_rewritten` and `review`, the latter listing each
+  modified or deleted file and each excused base test. `render` gives them their own section ("a
+  person must review them before merging"). The pull request body repeats the list, and "the
+  tests" stays among the protected labels under "Needs review from". It is still a draft
+  pull request that a person merges.
+- **What may change** is a `test_*.py` under `rag_pipeline/tests/` or `tests/`, added, modified or
+  deleted. A test helper or fixture module there still may not change, because it shapes every
+  test that imports it. A `conftest.py` and the other steering files may not change anywhere.
+- **A run that only excused** is not "nothing passed": with every base failure excused and
+  nothing else run, the run is graded on what it says.
+
+**The engine.**
+
+- `write_file` and `edit_file` accept an existing test and add a `review` note: the base
+  version still runs, its failures go to the reviewer, the engine's version has to pass, and the
+  report must say why the test changed.
+- `check_change` reports `tests_rewritten`.
+- The core prompt says when a test may be rewritten ("when the task changes what it pins… never
+  weaken a test to get past it").
+
+**Tests** (each failed before the change; stage 189's two cases that asserted a refusal of an
+existing test now assert the review instead):
+
+- `test_a_core_change_may_rewrite_the_test_that_pins_what_it_changes_and_is_listed_for_review`
+- `test_a_failure_outside_the_rewritten_files_still_fails`
+- `test_the_rewritten_version_has_to_pass_and_a_deleted_test_still_runs`
+- `test_a_rewritten_test_does_not_excuse_a_test_file_with_a_longer_name`
+- the `review` note in `test_the_core_scope_writes_the_agents_code_and_new_tests_only`
 

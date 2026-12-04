@@ -316,8 +316,9 @@ def engine_prompt(task: str, scope: str = "plugin") -> str:
             "How the change is graded, by a program outside your reach, from the paths you touch:\n"
             "- Any file outside the protected paths may change (write_file refuses a protected one "
             "and names it). The frontend cannot be graded yet and is refused.\n"
-            "- No existing test may change: the base commit's tests are the grade, run on your code. "
-            "Add NEW test files (test_*.py under rag_pipeline/tests/) for what you change.\n"
+            "- The base commit's tests are the grade, run on your code. Add test files (test_*.py "
+            "under rag_pipeline/tests/) for what you change. An existing test may be rewritten when "
+            "the task changes what it pins; a person reviews every rewritten test, so say why.\n"
             f"- A change under agent_runtime/ needs an entry ADDED to {admin_gate.ARCH_DOC} saying "
             "what changed and why, with any measurement.\n"
         )
@@ -401,6 +402,9 @@ def pr_body(job: Job) -> str:
              "\n**The host's gate**\n\n" + admin_gate.render(job.report)]
     if labels:
         parts.append("\n**Needs review from:** " + ", ".join(labels))
+    if job.report.get("review"):
+        parts.append("\n**Rewritten tests to review before merging (stage 190):**\n\n"
+                     + "\n".join(f"- {n}" for n in job.report["review"][:40]))
     if job.diff:
         diff = job.diff
         if len(diff) > PR_DIFF_CHARS:

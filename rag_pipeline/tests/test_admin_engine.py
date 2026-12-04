@@ -750,7 +750,7 @@ def core_repo(source, tmp_path):  # noqa: F811
 def test_the_core_scope_writes_the_agents_code_and_new_tests_only(core_repo):
     for path, text in CORE_FILES.items():
         assert core_repo.write_file(path, text)["ok"]
-    for bad, why in (("rag_pipeline/tests/test_core.py", "an existing test"),
+    for bad, why in (("rag_pipeline/tests/helpers.py", "a test helper"),
                      ("agent_runtime/identity.py", "protected (identity)"),
                      ("map-ui-prototype/src/App.tsx", "the frontend"),
                      ("AGENTS.md", "the agents' instructions"),
@@ -759,6 +759,10 @@ def test_the_core_scope_writes_the_agents_code_and_new_tests_only(core_repo):
         with pytest.raises(ValueError, match=re.escape(why)):
             core_repo.write_file(bad, "x\n")
     assert core_repo.edit_file("agent_runtime/retries.py", "RETRIES = 0", "RETRIES = 0  # one attempt")["ok"]
+    assert "review" not in core_repo.write_file("rag_pipeline/tests/test_new_one.py", "def test_a():\n    pass\n")
+    rewritten = core_repo.edit_file("rag_pipeline/tests/test_core.py", "6 * 7 == 42", "7 * 6 == 42")
+    assert rewritten["ok"] and "person's review" in rewritten["review"], "stage 190"
+    assert core_repo.check_change()["tests_rewritten"]["modified"] == ["rag_pipeline/tests/test_core.py"]
     assert {t.name for t in core_repo.tools()} == {
         "list_repo_files", "read_repo_file", "search_repo", "write_file", "edit_file",
         "add_architecture_entry", "run_tests", "check_change"}
@@ -802,7 +806,7 @@ def _core_script():
 
 def test_a_core_dry_run_is_graded_in_the_core_scope(source):  # noqa: F811
     def engine(work, prompt):
-        assert "No existing test may change" in prompt
+        assert "a person reviews every rewritten test" in prompt
         return ae.agent_engine(work, prompt, llm=_core_script(), runner=admin_gate.local_runner)
 
     job = ar.start("Use one model request attempt", "admin-1", engine=engine, dry_run=True,

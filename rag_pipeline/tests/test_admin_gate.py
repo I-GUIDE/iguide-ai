@@ -511,7 +511,7 @@ def test_the_core_scope_still_grades_with_the_base_s_tests(repo):
 
 @pytest.mark.parametrize("extra, why", [
     ({"agent_runtime/identity.py": "SECRET_CHECK = False\n"}, "protected (identity)"),
-    ({"rag_pipeline/tests/test_core.py": "def test_the_answer():\n    assert True\n"}, "an existing test"),
+    ({"rag_pipeline/tests/helpers.py": "X = 1\n"}, "a test helper"),
     ({"rag_pipeline/tests/conftest.py": "collect_ignore_glob = ['*']\n"}, "steers pytest"),
     ({"map-ui-prototype/src/App.tsx": "export {}\n"}, "the frontend"),
     ({"AGENTS.md": "Anything goes.\n"}, "the agents' instructions"),
@@ -550,5 +550,68 @@ def test_this_repositorys_frontend_and_agents_md_are_outside_the_core_scope():
     assert ag.core_path_reason("map-ui-prototype/src/App.tsx", "M")
     assert ag.core_path_reason("AGENTS.md", "M") and ag.core_path_reason("CLAUDE.md", "M")
     assert ag.core_path_reason("agent_runtime/llm_timeout.py", "M") is None
-    assert ag.core_path_reason("rag_pipeline/tests/test_llm_request_timeout.py", "M")
+    assert ag.core_path_reason("rag_pipeline/tests/test_llm_request_timeout.py", "M") is None, "reviewed (stage 190)"
+    assert ag.core_path_reason("rag_pipeline/tests/conftest.py", "M")
     assert ag.core_path_reason("rag_pipeline/tests/test_llm_retries_default.py", "A") is None
+
+
+
+# --- stage 190: a rewritten test, held for a person's review ------------------------------------
+
+def test_a_core_change_may_rewrite_the_test_that_pins_what_it_changes_and_is_listed_for_review(repo):
+    """The maintainer's ask (2026-12-04): existing tests may change in the core scope, with a
+    person's review. The base's version still runs; its failure is listed, not counted."""
+    base, head = change(repo, {
+        "agent_runtime/core.py": "ANSWER = 43\n",
+        "rag_pipeline/tests/test_core.py": "from agent_runtime import core\n\n\ndef test_the_answer():\n    assert core.ANSWER == 43\n",
+    })
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS)
+    assert report["verdict"] == "pass", report["reasons"]
+    assert report["tests_rewritten"] == {"modified": ["rag_pipeline/tests/test_core.py"], "deleted": []}
+    suite = report["tests"]["base_suite"]
+    assert suite["excused"] == ["rag_pipeline/tests/test_core.py::test_the_answer"] and suite["failed"] == 0
+    assert report["tests"]["own_tests"]["passed"] == 1, "the change's version of the test ran and passed"
+    assert any("fails on this change; the change rewrote its file" in n for n in report["review"])
+    text = ag.render(report)
+    assert "a person must review them before merging" in text and "test_core.py::test_the_answer" in text
+    assert "the tests" in report["protected"], "the reviewer's label is on the report"
+
+
+def test_a_failure_outside_the_rewritten_files_still_fails(repo):
+    write(repo, {"rag_pipeline/tests/test_other.py":
+                 "from agent_runtime import core\n\n\ndef test_pinned_too():\n    assert core.ANSWER == 42\n"})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a second test pins it")
+    base, head = change(repo, {
+        "agent_runtime/core.py": "ANSWER = 43\n",
+        "rag_pipeline/tests/test_core.py": "from agent_runtime import core\n\n\ndef test_the_answer():\n    assert core.ANSWER == 43\n",
+    })
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS)
+    assert report["verdict"] == "fail"
+    assert report["tests"]["base_suite"]["failing"] == ["rag_pipeline/tests/test_other.py::test_pinned_too"]
+
+
+def test_the_rewritten_version_has_to_pass_and_a_deleted_test_still_runs(repo):
+    base, head = change(repo, {
+        "agent_runtime/core.py": "ANSWER = 43\n",
+        "rag_pipeline/tests/test_core.py": "from agent_runtime import core\n\n\ndef test_the_answer():\n    assert core.ANSWER == 44\n",
+    })
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS)
+    assert report["verdict"] == "fail" and any("own tests" in r for r in report["reasons"])
+    base, head = change(repo, {"agent_runtime/core.py": "ANSWER = 43\n",
+                               "rag_pipeline/tests/test_new.py": "def test_ok():\n    assert True\n"},
+                        delete=("rag_pipeline/tests/test_core.py",))
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS)
+    assert report["tests_rewritten"]["deleted"] == ["rag_pipeline/tests/test_core.py"]
+    assert report["tests"]["base_suite"]["excused"], "the deleted test's base version ran and failed"
+    assert report["verdict"] == "pass" and any("deleted test file" in n for n in report["review"])
+
+
+def test_a_rewritten_test_does_not_excuse_a_test_file_with_a_longer_name(repo):
+    report = ag.parse_pytest("", 1, junit=(
+        '<testsuite><testcase classname="rag_pipeline.tests.test_core" name="a"><failure/></testcase>'
+        '<testcase classname="rag_pipeline.tests.test_core_more" name="b"><failure/></testcase>'
+        '<testcase classname="rag_pipeline.tests.test_x" name="c"/></testsuite>'),
+        excused=["rag_pipeline/tests/test_core.py"])
+    assert report["excused"] == ["rag_pipeline/tests/test_core.py::a"]
+    assert report["failing"] == ["rag_pipeline/tests/test_core_more.py::b"] and not report["ok"]

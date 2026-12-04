@@ -8,8 +8,8 @@ whether it worked. When an item is tried, record the result in
 change, and move the item to "Tried" below with a link to that stage.
 
 Started 2026-12-04, after stage 187.2. Admin mode has two scopes since stage 189: one plugin
-package, or the core (the agent's own code outside the protected paths, with new tests and no
-change to an existing one). Each item says which, if either, can take it.
+package, or the core (the agent's own code outside the protected paths, with tests of its own;
+an existing test may be rewritten and is then listed for a person's review, stage 190). Each item says which, if either, can take it.
 
 ## Open
 
@@ -27,9 +27,9 @@ change to an existing one). Each item says which, if either, can take it.
   once and succeeded on the retry (the retry's value), against the turns that waited out two
   timeouts. Keep 1 if retries rescue real calls.
 - **Scope.** A core file. A setting needs no code change: an operator can set the variable today.
-- **Through admin mode** (stage 189). A core-scope run can change the default, but the gate will
-  refuse it: `rag_pipeline/tests/test_llm_request_timeout.py` pins `max_retries() == 1`, and the
-  base's tests are the grade. The run's report should name that test for a person to change.
+- **Through admin mode** (stages 189 and 190). A core-scope run. It has to rewrite
+  `rag_pipeline/tests/test_llm_request_timeout.py`, which pins `max_retries() == 1`: the gate
+  then lists that test's base failure for a person's review instead of refusing the change.
 
 ### 2. Show the model's reasoning beside the answer
 

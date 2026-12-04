@@ -44,8 +44,9 @@ const SCOPE_TEXT: Record<AdminScope, string> = {
   plugin: 'The change may add or change one plugin package and its tests.',
   core: "The change may touch the agent's own code, except the protected paths (the gate, identity, "
     + 'the sandbox, the answer checks, CI, the deployment, the lock, the plugin host, the gateway, '
-    + 'AGENTS.md) and the frontend, which cannot be graded yet. No existing test may change: '
-    + 'the base commit\'s tests are the grade, and the change brings new tests of its own.',
+    + 'AGENTS.md) and the frontend, which cannot be graded yet. The base commit\'s tests are the '
+    + 'grade. The change brings tests of its own, and may rewrite an existing test when the task '
+    + 'changes what it pins: a rewritten test is listed for a person to review before merging.',
 };
 
 function AdminSidebar() {

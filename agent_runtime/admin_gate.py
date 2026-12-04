@@ -458,7 +458,8 @@ def read_junit(text: str) -> List[Dict[str, str]]:
 
 
 def parse_pytest(output: str, returncode: int, *, junit: Optional[str] = None,
-                 expected: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+                 expected: Optional[Sequence[str]] = None,
+                 excused: Sequence[str] = ()) -> Dict[str, Any]:
     """A pytest run's result.
 
     Without ``junit``, from the summary line and the return code: what the engine's own test call
@@ -467,7 +468,9 @@ def parse_pytest(output: str, returncode: int, *, junit: Optional[str] = None,
     an exit hook it registers can print a passing summary and exit 0 after pytest has finished.
     ``expected`` is the base commit's collected test ids: each one has to be in the report, so a
     run that ended early, or a package that made tests vanish, does not pass on what did run.
-    ``junit=""`` means the run left no report."""
+    ``junit=""`` means the run left no report. ``excused`` names test FILES the change rewrote
+    (stage 190): a failure in one of them is listed as ``excused``, for a person, and is not
+    counted against the grade."""
     counts = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0}
     tail = [ln for ln in output.strip().splitlines() if ln.strip()][-1:] or [""]
     summary = tail[0].strip("= ")[:200]
@@ -490,10 +493,20 @@ def parse_pytest(output: str, returncode: int, *, junit: Optional[str] = None,
             rows = read_junit(junit)
         except Exception as exc:  # noqa: BLE001 - an unreadable report is a failed run
             reason = f"the run's report does not parse ({type(exc).__name__})"
+    modules = tuple(_module_of(p) for p in excused)
+
+    def is_excused(row: Dict[str, str]) -> bool:
+        cls = row["classname"]
+        return any(cls == m or cls.startswith(m + ".") for m in modules)
+
+    excused_ids: List[str] = []
     for row in rows:
+        if row["outcome"] in ("failed", "errors") and is_excused(row):
+            excused_ids.append(_junit_nodeid(row["classname"], row["name"]))
+            continue
         counts[row["outcome"]] += 1
     failing = [_junit_nodeid(r["classname"], r["name"]) for r in rows
-               if r["outcome"] in ("failed", "errors")][:40]
+               if r["outcome"] in ("failed", "errors") and not is_excused(r)][:40]
     missing: List[str] = []
     if rows and expected is not None:
         seen = {(r["classname"], r["name"]) for r in rows}
@@ -503,20 +516,25 @@ def parse_pytest(output: str, returncode: int, *, junit: Optional[str] = None,
             reason = f"{counts['failed']} failed and {counts['errors']} errors in pytest's report"
         elif missing:
             reason = f"{len(missing)} of the base commit's tests did not run"
-        elif not counts["passed"]:
+        elif not counts["passed"] and not excused_ids:
             reason = "nothing passed"
-        elif returncode != 0:
+        elif returncode != 0 and not (excused_ids and returncode == 1):
             reason = f"pytest exited {returncode}"
     if rows:
         out["summary"] = (f"{counts['passed']} passed, {counts['failed']} failed, {counts['errors']} errors, "
                           f"{counts['skipped']} skipped (pytest's report)"
-                          + (f"; {len(missing)} of the base's tests missing" if missing else ""))
+                          + (f"; {len(missing)} of the base's tests missing" if missing else "")
+                          + (f"; {len(excused_ids)} failing in test files this change rewrote, for review"
+                             if excused_ids else ""))
         if summary and summary != out["summary"]:
             out["output_said"] = summary
     elif reason:
         out["summary"] = reason + (f"; the output's last line: {summary}" if summary else "")
-    return {**counts, **out, "ok": not reason, "verdict_reason": reason, "failing": failing,
-            "missing": missing[:40], "missing_count": len(missing)}
+    result = {**counts, **out, "ok": not reason, "verdict_reason": reason, "failing": failing,
+              "missing": missing[:40], "missing_count": len(missing)}
+    if excused_ids:
+        result.update(excused=excused_ids[:100], excused_count=len(excused_ids))
+    return result
 
 
 #: A way to run ``python <argv>`` in a prepared tree: ``(returncode, output)``.
@@ -657,7 +675,8 @@ def default_runner() -> Tuple[Runner, str]:
 def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
               targets: Sequence[str] = DEFAULT_TARGETS, runner: Optional[Runner] = None,
               timeout: int = 3600, work_root: Optional[Path] = None,
-              harness: bool = True, own: Sequence[str] = ()) -> Dict[str, Any]:
+              harness: bool = True, own: Sequence[str] = (),
+              rewritten: Optional[Dict[str, List[str]]] = None) -> Dict[str, Any]:
     """The base commit's suite on the branch's code, the package's own tests beside it, and the
     base commit's offline harness checks. ``work_root`` is where the tree is made: for a container
     runner it must be a path the Docker host sees by the same name (the shared work root)."""
@@ -672,7 +691,13 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
     out: Dict[str, Any] = {"isolation": isolation}
     nonce = os.urandom(8).hex()
     try:
-        out["prepared"] = prepare_tree(repo, base, head, package, tree, keep=own)
+        rewritten = rewritten or {"modified": [], "deleted": []}
+        modified = list(rewritten.get("modified") or [])
+        excused = modified + list(rewritten.get("deleted") or [])
+        added_own = [p for p in own if p not in modified]
+        # The base run grades the base's version of every test, rewritten ones included; the
+        # change's version of a rewritten test runs in the own run, after (stage 190).
+        out["prepared"] = prepare_tree(repo, base, head, package, tree, keep=added_own)
         own_dir = f"{PACKAGE_TESTS_DIR}/{package}" if package else None
         base_targets = [t for t in targets if (tree / t).exists()]
         # What the base commit's own code collects (stage 184): every one of these has to be in the
@@ -693,14 +718,16 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
         # the package's own base tests are graded in its own run, not the base run (stage 184.1).
         out["base_collected"].update(base_run=len(expected_base), own_run=len(expected_own))
         args = (list(base_targets) + ([f"--ignore={own_dir}"] if own_dir else [])
-                + [f"--ignore={p}" for p in own])
+                + [f"--ignore={p}" for p in added_own])
         started = time.monotonic()
         code, text, junit = _run_reported(runner, tree, args, timeout, f"{nonce}-base")
-        out["base_suite"] = {**parse_pytest(text, code, junit=junit, expected=expected_base),
+        out["base_suite"] = {**parse_pytest(text, code, junit=junit, expected=expected_base, excused=excused),
                              "seconds": round(time.monotonic() - started, 1), "targets": base_targets}
         if collected is None:
             out["base_suite"].update(ok=False, verdict_reason="the base commit's tests could not be collected")
         if own:
+            if modified:
+                _git(tree, "checkout", head, "--", *modified)
             started = time.monotonic()
             code, text, junit = _run_reported(runner, tree, list(own), timeout, f"{nonce}-own")
             out["own_tests"] = {**parse_pytest(text, code, junit=junit),
@@ -783,19 +810,38 @@ def core_path_reason(path: str, status: str) -> Optional[str]:
             return f"{path}: {why}"
     label = protected_label(path)
     if label == "the tests":
-        if status == "A" and is_own_test(path):
-            return None
-        return (f"{path}: an existing test, and the base's tests are the grade. A new test file is "
-                "the change's own; a test that has to change is for a person to change")
+        if is_test_file(path) or (status == "A" and is_own_test(path)):
+            return None          # a new test is the change's own; a changed one is reviewed (stage 190)
+        return (f"{path}: a test helper or fixture, which shapes every test that uses it. Only "
+                "test_*.py files may change; a helper is for a person to change")
     if label:
         return f"{path}: protected ({label}), it needs its owner's review"
     return None
 
 
+def is_test_file(path: str) -> bool:
+    """A ``test_*.py`` under one of the core scope's test directories."""
+    name = path.rsplit("/", 1)[-1]
+    return (any(path.startswith(d + "/") for d in CORE_TEST_DIRS)
+            and name.startswith("test_") and name.endswith(".py"))
+
+
 def own_tests(changed: Sequence[Dict[str, str]]) -> List[str]:
-    """The change's own new test files, in the core scope."""
-    return sorted(r["path"] for r in changed if r["status"] == "A" and is_own_test(r["path"])
-                  and r["path"].rsplit("/", 1)[-1] != "__init__.py")
+    """The test files the change brings, run in the change's version: the ones it added and the
+    existing ones it rewrote (stage 190)."""
+    return sorted(r["path"] for r in changed if r["status"] in ("A", "M") and is_test_file(r["path"]))
+
+
+def rewritten_tests(changed: Sequence[Dict[str, str]]) -> Dict[str, List[str]]:
+    """The base's test files the change modified or deleted (stage 190). Each needs a person's
+    review: the base's version still runs, and a failure in one of these files is excused only
+    because the change says the test was wrong, which only a person can judge."""
+    return {"modified": sorted(r["path"] for r in changed if r["status"] == "M" and is_test_file(r["path"])),
+            "deleted": sorted(r["path"] for r in changed if r["status"] == "D" and is_test_file(r["path"]))}
+
+
+def _module_of(path: str) -> str:
+    return re.sub(r"\.py$", "", path).replace("/", ".")
 
 
 def _core_reach_counts(path: str, source: bytes) -> Dict[str, int]:
@@ -904,6 +950,7 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
     reasons.extend(scope_reasons(found, scope, changed))
     if scope == "core" and not reasons:
         report["own_tests"] = own_tests(changed)
+        report["tests_rewritten"] = rewritten_tests(changed)
         report["reach"] = [dict(r, line=0) for r in core_reach(
             {r["path"]: (_show(repo, base, r["path"]) if r["status"] != "A" else b"", _show(repo, head, r["path"]))
              for r in changed if r["status"] != "D" and r["path"].endswith(".py")})]
@@ -925,7 +972,8 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
     if run and not reasons:
         report["tests"] = run_tests(repo, base, head, None if scope == "core" else found["package"],
                                     targets=targets, runner=runner, timeout=timeout, work_root=work_root,
-                                    harness=harness, own=report.get("own_tests") or ())
+                                    harness=harness, own=report.get("own_tests") or (),
+                                    rewritten=report.get("tests_rewritten"))
         suite, own = report["tests"]["base_suite"], report["tests"]["own_tests"]
         if not suite["ok"]:
             reasons.append("the base commit's suite does not pass on this change: " + suite["summary"])
@@ -938,7 +986,21 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
     elif run:
         report["tests"] = {"skipped": "the change failed the gate before the tests"}
     report["verdict"] = "pass" if not reasons else "fail"
+    rewritten = report.get("tests_rewritten") or {}
+    if rewritten.get("modified") or rewritten.get("deleted"):
+        report["review"] = review_notes(report)
     return report
+
+
+def review_notes(report: Dict[str, Any]) -> List[str]:
+    """What a person has to judge before merging a change that rewrote tests (stage 190)."""
+    rewritten = report.get("tests_rewritten") or {}
+    notes = [f"modified test file {p}" for p in rewritten.get("modified") or []]
+    notes += [f"deleted test file {p}" for p in rewritten.get("deleted") or []]
+    suite = ((report.get("tests") or {}).get("base_suite") or {})
+    for test_id in suite.get("excused") or []:
+        notes.append(f"the base's test {test_id} fails on this change; the change rewrote its file")
+    return notes
 
 
 def render(report: Dict[str, Any]) -> str:
@@ -990,12 +1052,26 @@ def render(report: Dict[str, Any]) -> str:
                       f"{'passed' if check['ok'] else 'FAILED'} ({check['summary']}, {check.get('seconds', 0)} s)."]
         if tests.get("isolation"):
             lines += ["", f"**Where it ran:** {tests['isolation']}."]
+    rewritten = report.get("tests_rewritten") or {}
+    if rewritten.get("modified") or rewritten.get("deleted"):
+        excused = ((tests.get("base_suite") or {}).get("excused") or []) if tests else []
+        lines += ["", "**Tests this change rewrote: a person must review them before merging.** The "
+                  "base's version of each still ran. A failure in one of these files was not counted "
+                  "against the grade, because the change says the test was wrong; that is the "
+                  "reviewer's call."]
+        lines += [f"- modified: `{p}`" for p in rewritten.get("modified") or []]
+        lines += [f"- deleted: `{p}`" for p in rewritten.get("deleted") or []]
+        if excused:
+            lines += ["", "The base's tests that fail on this change, all in those files:"]
+            lines += [f"- {t}" for t in excused[:30]]
+        elif tests and not tests.get("skipped"):
+            lines += ["", "None of the base's tests in those files fails on this change."]
     lines += ["", "The branch's own code runs when the tests import it, so a package could behave "
               "differently under test. Read the package."]
     return "\n".join(lines)
 
 
 __all__ = ["ARCH_DOC", "GateError", "reach", "package_reach", "junit_key", "read_junit", "PACKAGES_DIR", "PACKAGE_TESTS_DIR", "PROTECTED", "changes",
-           "classify", "container_argv", "core_path_reason", "core_reach", "core_reasons", "doc_verdict", "is_own_test", "own_tests", "scope_reasons", "UNGRADED", "container_runner", "default_runner", "doc_rule", "gate", "grading_user",
+           "classify", "container_argv", "core_path_reason", "core_reach", "core_reasons", "doc_verdict", "is_own_test", "is_test_file", "own_tests", "review_notes", "rewritten_tests", "scope_reasons", "UNGRADED", "container_runner", "default_runner", "doc_rule", "gate", "grading_user",
            "local_runner", "parse_pytest", "prepare_tree",
            "protected_label", "render", "run_tests", "scrubbed_env"]
