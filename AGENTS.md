@@ -575,6 +575,9 @@ and arguments the button declares, the plugin on for the caller and open for the
 `run_tool_with_memo` inside a turn log of its own (so the guards run, and a guard's *ask* is
 answered on the page for exactly that call), and a ledger row `via: panel` the next turn reads. Do
 not add a second route that runs a tool for the page.
+A widget's own buttons are declared too (`controls`, stage NB1): panel_run reads them as it reads
+`elements`, and a value a button declares as it is (`action: "replace"`) is the only value it can
+send. A page plugin that draws a widget offers only the buttons its controls declare.
 
 **Rules are data the `rules` plugin applies** (`agent_runtime/rules.py`, stage 119): ask before or
 refuse a tool call whose arguments match, or check that the answer mentions something. They come

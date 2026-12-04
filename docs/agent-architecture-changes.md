@@ -20010,3 +20010,138 @@ step before the change, and answers in two steps with one run after it.
 - `test_the_tools_that_run_code_say_so_in_their_manifest`: both tools are flagged, and a
   `notebook_run` call alone is an execution record with a successful outcome.
 
+
+## Stage NB1 — The notebook panel: view, edit and run a notebook beside the chat {#stage-nb1}
+
+Built on its own branch (`dsh-notebook-panel`) beside the main line, so it is numbered like the
+gateway's slices rather than taking the next stage number.
+
+**Why.** Stage 192 gave the agent three notebook tools, but the user could only see a notebook
+through the agent's prose. The maintainer's ask (2026-12-04): a panel in the map UI where the user
+views, edits and runs a notebook's cells, with the AI working beside them, on the tools that
+exist, with no new security surface.
+
+**What changed.**
+
+- **A widget declares its controls** (`agent_runtime/plugins/manifest.py`). A panel with a
+  `widget` may carry `controls`: elements of the shapes a panel of elements uses, which the widget
+  draws its own way. They are everything its buttons may do: `panel_run` reads tool buttons from
+  `controls` as from `elements`, so the page's notebook widget can run a tool only as the backend
+  declares. `controls` on a panel of elements is refused at boot.
+- **A `source` element** is a field holding a block of text the user edits (a cell's source),
+  with an optional `language` (python, markdown, text). It is an input in every other respect:
+  an id, a label, and a placeholder a button's arguments may name. `DeclaredPanel` draws it as a
+  textarea.
+- **A value a button writes as it is, is the value it sends** (`panel_run._check_args`). Before,
+  only the argument NAMES were checked against the button, so a Save button declared with
+  `action: "replace"` could have been sent `action: "delete"`. A literal (a number, true/false,
+  or text with no `{field}`) must now arrive unchanged, type included. A tool may have several
+  buttons (Run all, and Run up to a cell): the call is matched to the first button whose
+  declaration accepts it.
+- **The plugin list reads a single-loop plugin as the single loop sees it**
+  (`plugins/catalog.py`). Its sample turn carried no `handles["single_loop"]`, so every plugin
+  gated on the single loop (the notebook) was listed "off" in the deployment whose default the
+  single loop is, and the Tools tab offered no panel for it.
+- **The notebook plugin** (`agent_runtime/plugins/packages/notebook/`, plugin-only):
+  - declares the panel: widget `notebook`, and controls for the path, the cell, where to run to,
+    the cell's source; buttons Open (`notebook_read`), Run all and Run up to here
+    (`notebook_run`), Save cell (`notebook_edit`, `action` fixed to `replace`); prompt buttons
+    Explain, Fix and Extend, whose templates carry the cell's index and source; and the text
+    "Each run restarts from the top in a fresh sandbox with no network, like 'Restart and run
+    all': no state is kept between runs, and the first error stops it."
+  - `notebook_read` with no `path` lists the conversation's notebooks: those in its working
+    directory (run files under dot-directories and `skills/` left out) and this conversation's
+    own `.ipynb` files not copied in yet (owner compared exactly, never another conversation's).
+  - sends a declared stream event, `notebook`, from its `after_tool`, after any notebook tool ran,
+    whether the agent called it in a turn or the panel's button did: every cell whole, each output
+    whole (text clipped at 20,000 characters, an error with its traceback, a PNG as base64 while
+    4 MB of images last, a larger one named with its size). The model's own tool results are
+    unchanged and still short; the notebook travels on the side channel, as a map layer's geometry
+    does. Not sent to a chat-only client.
+- **The page's notebook plugin** (`map-ui-prototype/src/plugins/notebook/`, needs `tools`,
+  fronts the backend `notebook`): above the composer while its panel is open under Tools, a
+  picker and the run's note; beside the chat (the `main` slot, key `notebook`), the cells, with
+  markdown rendered, code in an editor, outputs as text, errors and images, and on each cell the
+  buttons the controls declare. It refreshes from the `notebook` event, and after a turn that ran
+  tools and sent none it re-reads the notebook on screen. A run button is disabled while a cell
+  has unsaved changes ("a run reads the saved notebook"). Opening, listing and refreshing call
+  `panel_run` directly and put no line in the transcript; they still write a ledger row. Run and
+  Save go through `shell.runTool`, which does. `Shell.threadId()` is new, for that direct call.
+- **A transcript line names a structured error** (`panelRun.describeRun`). A failed notebook run's
+  `error` is the failing cell as an object, and the line read "It failed: [object Object]"; it
+  now reads "It failed: cell 3: NameError: name 'totl' is not defined".
+
+**Two defects of stage 192, found by driving the panel in Chromium.** Both lost the user's work
+without an error, and both are fixed in the plugin, with tests that fail without the fix:
+
+1. Naming an attached notebook by its `file_id` copied the attachment over the working copy every
+   time (`_find`). The agent did exactly that in the fix turn, and the user's saved cell and every
+   output were gone. A working copy now stands; the attachment is copied in only once.
+2. In an agent turn, `notebook_run` staged the conversation's attachments into `/work`, so an
+   attached `growth.ipynb` replaced the working copy for the run. The original ran, its outputs
+   were written into it, and it came back as the working copy: the user's saved edit was reverted
+   and the agent's fix was never what ran. The agent reported, correctly, that the run "used cell
+   1 with a different rates list … and cell 3 still contained the old typo". A panel run did not
+   show it, because a panel run has no attachment list. The attachment of the notebook's own name
+   is no longer staged.
+
+**Measured** (this container, local mode, deepseek-v4-flash on Lumen, `AGENT_CODE_EXEC_IMAGE` a
+`python:3.11-slim` with matplotlib, Docker sandbox; Chromium driven by Playwright through the real
+gestures; the notebook: a markdown cell, a print loop, a matplotlib plot, and a cell with a
+`NameError`):
+
+| step | gesture | result |
+|---|---|---|
+| open | Tools > notebook > Open its panel; picker lists `growth.ipynb (attached)` | 4 cells drawn, 0.8 s |
+| edit | add `0.07` to cell 1, Save cell | saved in 0.9 s; transcript line names `notebook_edit` |
+| run | Run up to here on cell 1 | 1.9 s; outputs on cell 1 only; "Ran from the top up to cell 1." |
+| run | Run all | 1.8 s; 1 image on screen; "The run stopped at cell 3 with an error."; the error's traceback in cell 3 |
+| ask | Fix on cell 3, send | prompt staged with index and source; turn 30 s, 22 trace steps; the agent patched `totl`, ran up to 3; the panel updated during the turn |
+
+After the Run all and after the fix turn, each cell's source and outputs on screen were compared
+with the saved `.ipynb` in the working directory: 4 of 4 cells equal both times (text outputs
+exactly; an image counted as an image). Before the two fixes above, the same flow ended with the
+working copy reverted to the attachment (measured in two runs, one per defect). Before stage 197 was merged,
+the fix turn took 27 to 28 steps and the agent re-verified through `execute_code`; after it, 22
+steps and no second run.
+
+Suite (Python 3.11, Linux, offline): 5806 passed and 29 skipped at the base commit; 5842 passed and
+29 skipped with this change merged on stage 197, 0 failed. Two map tests asserted that
+the map's events were the registry's only stream events; they now check the map's own two, since
+the notebook declares one of its own. `npm run build`, `npm run check:shell` and every `check:*`
+script pass, `check:notebook` new.
+
+**Not done, and why.** Opening or refreshing writes a `notebook_read` row to the ledger, which the
+agent's next turn reads; a read the user made is a fact about the conversation, and a route
+around panel_run would be a second door into the tools. Markdown is edited as text, not WYSIWYG.
+There is no kernel: each run starts from the top, and the panel says so.
+
+**Proposed next stages (each needs the maintainer's go-ahead before work starts):**
+
+- **NB2, a live kernel per conversation in our sandbox.** A long-lived container per
+  conversation with `--network none`, a read-only root, a memory cap, reaped when idle;
+  `notebook_run` gains a cell mode that runs one cell against it, and falls back to run-from-top
+  when the kernel is gone (the panel says which happened). First measure, on the prototype VM, an
+  idle kernel's memory with the image's scientific stack imported, and how many conversations a
+  VM can hold before reaping matters.
+- **NB3, opening a notebook in the platform's JupyterHub.** Needs per-user hub accounts and the
+  platform team's decision (stage 193 uses a dedicated test account). No JupyterLab in an iframe
+  of this page.
+
+**Tests.**
+
+- `rag_pipeline/tests/test_panel_widget_controls.py` (core): controls and the `source` element
+  validate, and bad ones stop the boot; a control's button runs through panel_run with a ledger
+  row; a literal cannot be changed; two buttons for one tool are told apart by what they send;
+  the plugin list shows a single-loop plugin "on" under the single loop and "off" under the peers.
+- `rag_pipeline/tests/plugin_packages/notebook/test_notebook_panel.py`: the declaration; the
+  listing (and not another conversation's notebook); the event carries whole cells, the model's
+  result does not carry the image; the image budget; Save cell replaces and cannot delete or
+  insert; Run up to here and Run all write outputs that the event shows as the file holds them; no
+  event for a chat-only client; the two defects above.
+- `map-ui-prototype/src/plugins/notebook/notebook.check.ts`: buttons come only from the
+  declaration, the arguments they send, the events' effect on the view and on drafts, the status
+  line, and the transcript line for a structured error.
+
+24 of the 25 new Python tests fail on the base commit; the one that passes is the positive case
+"a widget declares its controls", which the base accepted by ignoring `controls`.
