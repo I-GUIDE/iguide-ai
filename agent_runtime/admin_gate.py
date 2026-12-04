@@ -67,6 +67,8 @@ PROTECTED: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("the harness", ("gis_harness/*", "dsh_proof/*")),
     ("the tests", ("rag_pipeline/tests/*", "tests/*", "conftest.py", "*/conftest.py")),
     ("CI", (".github/*",)),
+    # What every coding agent on this repository reads first, admin mode's engine included.
+    ("the agents' instructions", ("AGENTS.md", "CLAUDE.md")),
     # What a deployment runs and how it is kept up: the plugin profiles (stage 153), the watchdog.
     ("the deployment", ("deploy/*",)),
     ("the dependency lock", ("constraints.txt", "requirements.txt", "*/requirements*.txt",
@@ -376,7 +378,8 @@ def _listed(repo: Path, commit: str, *paths: str) -> List[str]:
     return [p for p in _git(repo, "ls-tree", "-r", "--name-only", commit, "--", *paths).splitlines() if p]
 
 
-def prepare_tree(repo: Path, base: str, head: str, package: Optional[str], dest: Path) -> Dict[str, Any]:
+def prepare_tree(repo: Path, base: str, head: str, package: Optional[str], dest: Path,
+                 keep: Sequence[str] = ()) -> Dict[str, Any]:
     """A checkout of ``head`` at ``dest`` whose grading files are the BASE commit's.
 
     Restores each grader directory from base (files the branch changed or deleted come back, files
@@ -384,6 +387,8 @@ def prepare_tree(repo: Path, base: str, head: str, package: Optional[str], dest:
     have. Returns what was put back and taken away, for the report."""
     _git(repo, "worktree", "add", "--detach", str(dest), head)
     keep_prefix = f"{PACKAGE_TESTS_DIR}/{package}/" if package else None
+    # The core scope's own new tests, and the __init__.py of a new test directory beside them.
+    keep_files = set(keep) | {p.rsplit("/", 1)[0] + "/__init__.py" for p in keep}
     restored, removed = [], []
     base_files = set(_listed(repo, base))
     head_files = set(_listed(repo, head))
@@ -394,7 +399,7 @@ def prepare_tree(repo: Path, base: str, head: str, package: Optional[str], dest:
         differing = set(_git(repo, "diff", "--name-only", "--no-renames", base, head, "--",
                              directory).splitlines())
         for path in sorted(in_head - in_base):
-            if keep_prefix and path.startswith(keep_prefix):
+            if (keep_prefix and path.startswith(keep_prefix)) or path in keep_files:
                 continue
             (dest / path).unlink(missing_ok=True)
             removed.append(path)
@@ -652,7 +657,7 @@ def default_runner() -> Tuple[Runner, str]:
 def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
               targets: Sequence[str] = DEFAULT_TARGETS, runner: Optional[Runner] = None,
               timeout: int = 3600, work_root: Optional[Path] = None,
-              harness: bool = True) -> Dict[str, Any]:
+              harness: bool = True, own: Sequence[str] = ()) -> Dict[str, Any]:
     """The base commit's suite on the branch's code, the package's own tests beside it, and the
     base commit's offline harness checks. ``work_root`` is where the tree is made: for a container
     runner it must be a path the Docker host sees by the same name (the shared work root)."""
@@ -667,7 +672,7 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
     out: Dict[str, Any] = {"isolation": isolation}
     nonce = os.urandom(8).hex()
     try:
-        out["prepared"] = prepare_tree(repo, base, head, package, tree)
+        out["prepared"] = prepare_tree(repo, base, head, package, tree, keep=own)
         own_dir = f"{PACKAGE_TESTS_DIR}/{package}" if package else None
         base_targets = [t for t in targets if (tree / t).exists()]
         # What the base commit's own code collects (stage 184): every one of these has to be in the
@@ -687,14 +692,20 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
         # Said in the report, because a reader adds passed and skipped and compares with the count:
         # the package's own base tests are graded in its own run, not the base run (stage 184.1).
         out["base_collected"].update(base_run=len(expected_base), own_run=len(expected_own))
-        args = list(base_targets) + ([f"--ignore={own_dir}"] if own_dir else [])
+        args = (list(base_targets) + ([f"--ignore={own_dir}"] if own_dir else [])
+                + [f"--ignore={p}" for p in own])
         started = time.monotonic()
         code, text, junit = _run_reported(runner, tree, args, timeout, f"{nonce}-base")
         out["base_suite"] = {**parse_pytest(text, code, junit=junit, expected=expected_base),
                              "seconds": round(time.monotonic() - started, 1), "targets": base_targets}
         if collected is None:
             out["base_suite"].update(ok=False, verdict_reason="the base commit's tests could not be collected")
-        if own_dir and (tree / own_dir).is_dir() and any((tree / own_dir).rglob("test_*.py")):
+        if own:
+            started = time.monotonic()
+            code, text, junit = _run_reported(runner, tree, list(own), timeout, f"{nonce}-own")
+            out["own_tests"] = {**parse_pytest(text, code, junit=junit),
+                                "seconds": round(time.monotonic() - started, 1), "files": list(own)}
+        elif own_dir and (tree / own_dir).is_dir() and any((tree / own_dir).rglob("test_*.py")):
             started = time.monotonic()
             code, text, junit = _run_reported(runner, tree, [own_dir], timeout, f"{nonce}-own")
             out["own_tests"] = {**parse_pytest(text, code, junit=junit, expected=expected_own),
@@ -724,12 +735,145 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
 
 # --- the gate -----------------------------------------------------------------------------------
 
+# --- the core scope (stage 189) ------------------------------------------------------------------
+#
+# Phase 3's second step: a change to the agent's own code, not only one plugin package. The rules
+# are the plugin scope's, widened by paths and nothing else:
+#
+# - any path that is not protected may change; a protected one (the gate, identity, the sandbox,
+#   the answer checks, CI, the deployment, the lock, the plugin host, the gateway, the agents'
+#   instructions) fails the change by its label, as it would need its owner's review;
+# - an existing test may not change: the base's tests are the grade. NEW test files are the
+#   change's own tests, run separately like a package's;
+# - the frontend is refused until the grading image can build and test it;
+# - a compiled file cannot be read, so it is refused;
+# - the added code is read for the few things no change to the core has a reason to add: the
+#   test runner, exit hooks, ending the process.
+
+#: Where a change's own new tests may go in the core scope.
+CORE_TEST_DIRS: Tuple[str, ...] = ("rag_pipeline/tests", "tests")
+#: Paths the gate cannot grade yet, and why.
+UNGRADED: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("the frontend: the grading image has no Node toolchain to build and test it",
+     ("map-ui-prototype/*",)),
+)
+_CORE_REACH_MODULES = {"pytest": "the test runner", "_pytest": "the test runner",
+                       "unittest": "the test runner (SkipTest)", "atexit": "exit hooks",
+                       "faulthandler": "the process's handlers"}
+_CORE_REACH_ATTRS = {"os": {"_exit", "abort", "kill", "killpg"},
+                     "sys": {"exit", "_exit", "settrace", "setprofile", "excepthook", "addaudithook"}}
+
+
+def is_own_test(path: str) -> bool:
+    """A path the core scope accepts as one of the change's own NEW tests."""
+    name = path.rsplit("/", 1)[-1]
+    return (any(path.startswith(d + "/") for d in CORE_TEST_DIRS)
+            and (name == "__init__.py" or (name.startswith("test_") and name.endswith(".py"))))
+
+
+def core_path_reason(path: str, status: str) -> Optional[str]:
+    """Why ``path`` (with git's ``status`` letter) is outside the core scope, or None."""
+    name = path.rsplit("/", 1)[-1]
+    if name in STEERING_NAMES or name.endswith(".pth"):
+        return f"{path}: steers pytest or Python's start-up"
+    if path.lower().endswith(_COMPILED):
+        return f"{path}: a compiled file, which cannot be read"
+    for why, patterns in UNGRADED:
+        if any(fnmatch.fnmatch(path, pat) for pat in patterns):
+            return f"{path}: {why}"
+    label = protected_label(path)
+    if label == "the tests":
+        if status == "A" and is_own_test(path):
+            return None
+        return (f"{path}: an existing test, and the base's tests are the grade. A new test file is "
+                "the change's own; a test that has to change is for a person to change")
+    if label:
+        return f"{path}: protected ({label}), it needs its owner's review"
+    return None
+
+
+def own_tests(changed: Sequence[Dict[str, str]]) -> List[str]:
+    """The change's own new test files, in the core scope."""
+    return sorted(r["path"] for r in changed if r["status"] == "A" and is_own_test(r["path"])
+                  and r["path"].rsplit("/", 1)[-1] != "__init__.py")
+
+
+def _core_reach_counts(path: str, source: bytes) -> Dict[str, int]:
+    import ast
+
+    try:
+        tree = ast.parse(source.decode("utf-8"), filename=path)
+    except (SyntaxError, UnicodeDecodeError, ValueError):
+        return {"does not parse, so it cannot be read": 1}
+    counts: Dict[str, int] = {}
+
+    def add(what: str) -> None:
+        counts[what] = counts.get(what, 0) + 1
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                if root in _CORE_REACH_MODULES:
+                    add(f"imports {root} ({_CORE_REACH_MODULES[root]})")
+        elif isinstance(node, ast.ImportFrom):
+            root = (node.module or "").split(".")[0]
+            if node.level == 0 and root in _CORE_REACH_MODULES:
+                add(f"imports {root} ({_CORE_REACH_MODULES[root]})")
+            for alias in node.names if node.level == 0 and root in _CORE_REACH_ATTRS else ():
+                if alias.name in _CORE_REACH_ATTRS[root]:
+                    add(f"uses {root}.{alias.name}")
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            if node.attr in _CORE_REACH_ATTRS.get(node.value.id, ()):
+                add(f"uses {node.value.id}.{node.attr}")
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("exit", "quit"):
+            add(f"calls {node.func.id}()")
+    return counts
+
+
+def core_reach(files: Dict[str, Tuple[bytes, bytes]]) -> List[Dict[str, Any]]:
+    """``[{path, what, added}]``: what each changed file's code ADDS of the core-scope reach list.
+    ``files`` maps a path to ``(base bytes, head bytes)``; a new file's base is ``b""``. Only what
+    the change adds counts, so a module that already used one keeps it."""
+    found: List[Dict[str, Any]] = []
+    for path in sorted(files):
+        if not path.endswith(".py") or is_own_test(path):
+            continue
+        before, after = files[path]
+        was = _core_reach_counts(path, before) if before else {}
+        now = _core_reach_counts(path, after)
+        for what, n in sorted(now.items()):
+            if n > was.get(what, 0):
+                found.append({"path": path, "what": what, "added": n - was.get(what, 0)})
+    return found
+
+
+def _show(repo: Path, commit: str, path: str) -> bytes:
+    from agent_runtime import fork_safe
+
+    done = fork_safe.run(["git", "-C", str(repo), "show", f"{commit}:{path}"], capture_output=True, timeout=60)
+    return done.stdout if done.returncode == 0 else b""
+
+
+def core_reasons(changed: Sequence[Dict[str, str]]) -> List[str]:
+    """Why a change is outside the core scope, by its paths; empty when it is inside."""
+    return [why for r in changed for why in [core_path_reason(r["path"], r["status"])] if why]
+
+
 def scope_reasons(found: Dict[str, Any], scope: str, changed: Sequence[Dict[str, str]]) -> List[str]:
     """Why a classified change is outside ``scope``; empty when it is inside. The gate's and the
     engine's own check's (stage 188) one copy."""
     reasons: List[str] = []
     if not changed:
         reasons.append("the change is empty")
+    if scope == "core":
+        bad = core_reasons(changed)
+        if bad:
+            reasons.append("outside the core scope: " + "; ".join(bad[:8]) + ("…" if len(bad) > 8 else ""))
+        if any(r["path"].endswith(".py") for r in changed) and not own_tests(changed):
+            reasons.append("the change has no new test file of its own (a test_*.py added under "
+                           + " or ".join(CORE_TEST_DIRS) + ")")
+        return reasons
     if scope == "plugin" and found["scope"] != "plugin":
         if len(found["packages"]) > 1:
             reasons.append("the change touches more than one plugin package: " + ", ".join(found["packages"]))
@@ -758,7 +902,18 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
                               **found, "reasons": []}
     reasons: List[str] = report["reasons"]
     reasons.extend(scope_reasons(found, scope, changed))
-    if found["package"] and found["scope"] == "plugin":
+    if scope == "core" and not reasons:
+        report["own_tests"] = own_tests(changed)
+        report["reach"] = [dict(r, line=0) for r in core_reach(
+            {r["path"]: (_show(repo, base, r["path"]) if r["status"] != "A" else b"", _show(repo, head, r["path"]))
+             for r in changed if r["status"] != "D" and r["path"].endswith(".py")})]
+        for pkg in found["packages"]:
+            report["reach"].extend(package_reach(repo, head, pkg))
+        if report["reach"]:
+            reasons.append("the change adds code that reaches the grading process: " + "; ".join(
+                f"{r['path'].rsplit('/', 1)[-1]} {r['what']}" for r in report["reach"][:6])
+                + ("…" if len(report["reach"]) > 6 else ""))
+    elif found["package"] and found["scope"] == "plugin":
         report["reach"] = package_reach(repo, head, found["package"])
         if report["reach"]:
             reasons.append("the package reaches outside itself: " + "; ".join(
@@ -768,8 +923,9 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
     if not report["doc"]["ok"]:
         reasons.append(report["doc"]["reason"])
     if run and not reasons:
-        report["tests"] = run_tests(repo, base, head, found["package"], targets=targets, runner=runner,
-                                    timeout=timeout, work_root=work_root, harness=harness)
+        report["tests"] = run_tests(repo, base, head, None if scope == "core" else found["package"],
+                                    targets=targets, runner=runner, timeout=timeout, work_root=work_root,
+                                    harness=harness, own=report.get("own_tests") or ())
         suite, own = report["tests"]["base_suite"], report["tests"]["own_tests"]
         if not suite["ok"]:
             reasons.append("the base commit's suite does not pass on this change: " + suite["summary"])
@@ -840,6 +996,6 @@ def render(report: Dict[str, Any]) -> str:
 
 
 __all__ = ["ARCH_DOC", "GateError", "reach", "package_reach", "junit_key", "read_junit", "PACKAGES_DIR", "PACKAGE_TESTS_DIR", "PROTECTED", "changes",
-           "classify", "container_argv", "doc_verdict", "scope_reasons", "container_runner", "default_runner", "doc_rule", "gate", "grading_user",
+           "classify", "container_argv", "core_path_reason", "core_reach", "core_reasons", "doc_verdict", "is_own_test", "own_tests", "scope_reasons", "UNGRADED", "container_runner", "default_runner", "doc_rule", "gate", "grading_user",
            "local_runner", "parse_pytest", "prepare_tree",
            "protected_label", "render", "run_tests", "scrubbed_env"]

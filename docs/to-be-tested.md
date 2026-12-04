@@ -7,7 +7,9 @@ whether it worked. When an item is tried, record the result in
 [agent-architecture-changes.md](agent-architecture-changes.md) under the stage that made the
 change, and move the item to "Tried" below with a link to that stage.
 
-Started 2026-12-04, after stage 187.2.
+Started 2026-12-04, after stage 187.2. Admin mode has two scopes since stage 189: one plugin
+package, or the core (the agent's own code outside the protected paths, with new tests and no
+change to an existing one). Each item says which, if either, can take it.
 
 ## Open
 
@@ -25,6 +27,9 @@ Started 2026-12-04, after stage 187.2.
   once and succeeded on the retry (the retry's value), against the turns that waited out two
   timeouts. Keep 1 if retries rescue real calls.
 - **Scope.** A core file. A setting needs no code change: an operator can set the variable today.
+- **Through admin mode** (stage 189). A core-scope run can change the default, but the gate will
+  refuse it: `rag_pipeline/tests/test_llm_request_timeout.py` pins `max_retries() == 1`, and the
+  base's tests are the grade. The run's report should name that test for a person to change.
 
 ### 2. Show the model's reasoning beside the answer
 
@@ -44,6 +49,8 @@ Started 2026-12-04, after stage 187.2.
   answer changes.
 - **Scope.** Core (`code_loop.py` or `streaming_trace.py`, `runtime_utils.py`) and the frontend
   (`map-ui-prototype/src/agentClient.ts` and the trace view).
+- **Through admin mode** (stage 189). The backend half (the `reasoning` event) is in the core
+  scope. The frontend half is refused until the grading image can build and test the page.
 
 ### 3. Does the switched-off note help?
 
@@ -56,6 +63,8 @@ Started 2026-12-04, after stage 187.2.
 - **A variant.** Have the note also say what goes with the plugin (no elevation source without
   terrain). Run 1 spent its steps on a QGIS slope route that needed a DEM it could not fetch.
 - **Scope.** `agent_runtime/plugin_prefs.py`, core.
+- **Through admin mode.** The variant is a core-scope change to `plugin_prefs.py`. The
+  measurement itself is a set of turns on the server, not a change.
 
 ### 4. The capability answer's total
 
@@ -65,6 +74,7 @@ Started 2026-12-04, after stage 187.2.
 - **What would change.** The capability prompt says which number to quote, or the listing gives
   only the user's number when something is switched off.
 - **Scope.** `agent_runtime/capabilities.py` and `agent_runtime/prompts.py`, core.
+- **Through admin mode.** A core-scope change; neither file is protected.
 
 ### 5. Narrated deliberation in the answer
 
@@ -89,11 +99,13 @@ Started 2026-12-04, after stage 187.2.
   `npm install` and versions float within `package.json`'s ranges.
 - **What would change.** Commit a lock taken from the deployed build, and build with `npm ci`.
 - **Scope.** The dependency lock is a protected path.
+- **Through admin mode.** Not possible: the lock is protected, and the frontend is ungraded.
 
 ### 8. A panel button that acts on map layers
 
 - **Origin.** Stage 187. The plan's third kind of button (level 1). It needs a way for a panel
   to name a layer or a group of layers, which is level 2's open item.
+- **Through admin mode.** Not yet: it needs layer groups in the frontend, which is ungraded.
 
 ## Tried
 

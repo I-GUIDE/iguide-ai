@@ -1349,8 +1349,12 @@ repository as a draft pull request. **The grader is outside what the change can 
 `agent_runtime/admin_gate.py` (stage 133) is that grader. It reads two commits and takes nothing the
 change says about itself:
 
-- **Scope is decided from paths.** The first scope allowed is one plugin package
-  (`agent_runtime/plugins/packages/<id>/`, its tests, and lines added to the architecture doc).
+- **Scope is decided from paths, in the scope the run was started with** (stage 189). `plugin`:
+  one plugin package (`agent_runtime/plugins/packages/<id>/`, its tests, and lines added to the
+  architecture doc). `core`: any path outside `PROTECTED`, never an existing test (new `test_*.py`
+  files are the change's own and must exist for a code change), never the frontend (`UNGRADED`:
+  the grading image cannot build it). Code a core change adds is read for the test runner, exit
+  hooks and ending the process (`core_reach`).
 - **The tests that grade a change are the BASE commit's.** Every test directory, the harness, and
   every `conftest.py` and pytest configuration file is restored from the base before the run, so a
   change cannot edit, delete or skip its way to a pass.

@@ -1,6 +1,6 @@
 """Admin mode's entry point (architecture stage 168; docs/plugin-system-plan.md, Phase 3).
 
-``POST /agent/admin/changes`` ``{task, base?, dryRun?}`` starts a run that ends in a draft pull request
+``POST /agent/admin/changes`` ``{task, base?, dryRun?, scope?}`` starts a run that ends in a draft pull request
 when the host's gate passes (a dry run ends graded, with the pull request it would open, stage 173) (``agent_runtime/admin_run.py``), and answers 202 with the job. ``GET
 /agent/admin/changes`` lists the caller's jobs and ``GET /agent/admin/changes/<id>`` reads one.
 ``GET /agent/admin/changes/<id>/events?after=n`` is the run's live timeline (stage 174).
@@ -37,7 +37,8 @@ def make_blueprint(caller: Caller) -> Blueprint:
         data = request.get_json(silent=True) or {}
         try:
             job = admin_run.start(str(data.get("task") or ""), owner, base=str(data.get("base") or ""),
-                                  dry_run=data.get("dryRun") is True)
+                                  dry_run=data.get("dryRun") is True,
+                                  scope=str(data.get("scope") or "plugin"))
         except admin_run.AdminRunError as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(job), 202

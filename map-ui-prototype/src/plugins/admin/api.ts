@@ -7,8 +7,11 @@ export interface AdminJob {
   branch?: string; base?: string; head?: string; created?: number; updated?: number;
   report?: { reasons?: string[]; protected?: Record<string, string[]>; scope?: string; package?: string | null };
   transcript?: string; dry_run?: boolean; pr_preview?: string; diff?: string;
-  messages?: string[]; rounds?: number; tree?: string; promoted?: boolean;
+  messages?: string[]; rounds?: number; tree?: string; promoted?: boolean; scope?: AdminScope;
 }
+
+/** What a run may change (stage 189): one plugin package, or the agent's own code. */
+export type AdminScope = 'plugin' | 'core';
 
 /** A run's states that will not change any more. */
 export const FINAL = new Set(['opened', 'graded', 'rejected', 'failed', 'stopped']);
@@ -31,9 +34,11 @@ async function call(cfg: AgentConfig, path: string, init: RequestInit = {}): Pro
 export const listJobs = (cfg: AgentConfig): Promise<{ jobs: AdminJob[] }> => call(cfg, '/agent/admin/changes');
 export const getJob = (cfg: AgentConfig, id: string): Promise<AdminJob> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}`);
-export const startJob = (cfg: AgentConfig, task: string, base: string, dryRun = false): Promise<AdminJob> =>
+export const startJob = (cfg: AgentConfig, task: string, base: string, dryRun = false,
+  scope: AdminScope = 'plugin'): Promise<AdminJob> =>
   call(cfg, '/agent/admin/changes', { method: 'POST',
-    body: JSON.stringify({ task, ...(base ? { base } : {}), ...(dryRun ? { dryRun: true } : {}) }) });
+    body: JSON.stringify({ task, ...(base ? { base } : {}), ...(dryRun ? { dryRun: true } : {}),
+      ...(scope !== 'plugin' ? { scope } : {}) }) });
 import type { AdminEvent } from './timeline';
 
 /** The run's timeline after event `after` (stage 174), with its state; `done` once it will not move. */

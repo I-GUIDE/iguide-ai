@@ -8,6 +8,7 @@ calls the tools, the host commits, the real gate grades, and nothing is opened.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -727,3 +728,100 @@ def test_a_change_the_gate_would_refuse_is_handed_back_once_before_the_run_ends(
     checks = [e for e in events if e["kind"] == "check"]
     assert len(checks) == 1 and "adds no entry" in checks[0]["text"], checks
     assert job["state"] == "graded" and job["verdict"] == "pass", job.get("error")
+
+
+# --- stage 189: the core scope -----------------------------------------------------------------
+
+CORE_FILES = {
+    "agent_runtime/retries.py": "RETRIES = 0\n",
+    "rag_pipeline/tests/test_retries.py":
+        "from agent_runtime import retries\n\n\ndef test_no_retry():\n    assert retries.RETRIES == 0\n",
+}
+CORE_ENTRY = "\n## No retries\n\nOne model request attempt instead of two, because a stall cost two timeouts.\n"
+
+
+@pytest.fixture
+def core_repo(source, tmp_path):  # noqa: F811
+    work = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", "--no-local", str(source), str(work)], check=True)
+    return ae.RepoTools(work, runner=admin_gate.local_runner, work_root=tmp_path / "scratch", scope="core")
+
+
+def test_the_core_scope_writes_the_agents_code_and_new_tests_only(core_repo):
+    for path, text in CORE_FILES.items():
+        assert core_repo.write_file(path, text)["ok"]
+    for bad, why in (("rag_pipeline/tests/test_core.py", "an existing test"),
+                     ("agent_runtime/identity.py", "protected (identity)"),
+                     ("map-ui-prototype/src/App.tsx", "the frontend"),
+                     ("AGENTS.md", "the agents' instructions"),
+                     ("rag_pipeline/tests/conftest.py", "steers pytest"),
+                     ("docs/agent-architecture-changes.md", "add_architecture_entry")):
+        with pytest.raises(ValueError, match=re.escape(why)):
+            core_repo.write_file(bad, "x\n")
+    assert core_repo.edit_file("agent_runtime/retries.py", "RETRIES = 0", "RETRIES = 0  # one attempt")["ok"]
+    assert {t.name for t in core_repo.tools()} == {
+        "list_repo_files", "read_repo_file", "search_repo", "write_file", "edit_file",
+        "add_architecture_entry", "run_tests", "check_change"}
+
+
+def test_the_core_scope_runs_the_change_s_tests_and_the_base_s_tests_that_name_its_modules(core_repo):
+    write(core_repo.work, {"rag_pipeline/tests/test_core.py":
+                           "def test_the_answer():\n    assert 6 * 7 == 42\n"})   # unchanged
+    for path, text in CORE_FILES.items():
+        core_repo.write_file(path, text)
+    result = core_repo.run_tests()
+    assert result["ok"] and result["ran"] == ["rag_pipeline/tests/test_retries.py"], result
+    named = core_repo.run_tests("rag_pipeline/tests/test_core.py")
+    assert named["ok"] and named["ran"] == ["rag_pipeline/tests/test_core.py"]
+    assert not core_repo.run_tests("agent_runtime/retries.py")["ok"], "only test paths"
+    core_repo.write_file("agent_runtime/retries.py", "RETRIES = 1\n")
+    failed = core_repo.run_tests()
+    assert not failed["ok"] and failed["finding"]
+
+
+def test_check_change_in_the_core_scope(core_repo):
+    core_repo.write_file("agent_runtime/retries.py", "RETRIES = 0\n")
+    found = core_repo.check_change()
+    assert not found["ok"] and any("no new test file" in r for r in found["reasons"])
+    assert any("adds no entry" in r for r in found["reasons"])
+    core_repo.write_file(*list(CORE_FILES.items())[1])
+    core_repo.add_architecture_entry(CORE_ENTRY)
+    found = core_repo.check_change()
+    assert found["ok"] and found["own_tests"] == ["rag_pipeline/tests/test_retries.py"], found
+    core_repo.write_file("agent_runtime/retries.py", "import atexit\nRETRIES = 0\n")
+    assert "reaches the grading process" in core_repo.check_change()["reasons"][0]
+
+
+def _core_script():
+    steps = [("write_file", {"path": p, "content": t}) for p, t in CORE_FILES.items()]
+    steps += [("add_architecture_entry", {"text": CORE_ENTRY}), ("run_tests", {})]
+    replies = [AIMessage(content="", tool_calls=[_call(n, a, i)]) for i, (n, a) in enumerate(steps)]
+    replies.append(AIMessage(content="Set retries to 0, with a test; 1 passed."))
+    return ScriptedModel(messages=iter(replies))
+
+
+def test_a_core_dry_run_is_graded_in_the_core_scope(source):  # noqa: F811
+    def engine(work, prompt):
+        assert "No existing test may change" in prompt
+        return ae.agent_engine(work, prompt, llm=_core_script(), runner=admin_gate.local_runner)
+
+    job = ar.start("Use one model request attempt", "admin-1", engine=engine, dry_run=True,
+                   background=False, scope="core")
+    assert job["state"] == "graded" and job["verdict"] == "pass", job.get("error")
+    assert job["scope"] == "core" and job["report"]["allowed_scope"] == "core"
+    assert job["report"]["tests"]["own_tests"]["passed"] == 1
+    events = ar.events(job["id"], "admin-1")
+    assert events[0]["scope"] == "core"
+
+
+def test_a_plugin_run_cannot_write_the_core_and_an_unknown_scope_is_refused(source):  # noqa: F811
+    with pytest.raises(ar.AdminRunError, match="scope must be one of"):
+        ar.start("x", "admin-1", engine=lambda w, p: {}, dry_run=True, background=False, scope="everything")
+    seen = {}
+
+    def engine(work, prompt):
+        seen["names"] = {t.name for t in ae.RepoTools(work, scope=ar.current_scope()).tools()}
+        return {"ok": False, "error": "stop"}
+
+    ar.start("x", "admin-1", engine=engine, dry_run=True, background=False)
+    assert "write_package_file" in seen["names"] and "write_file" not in seen["names"]

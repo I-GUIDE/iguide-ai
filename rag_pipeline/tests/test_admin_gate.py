@@ -478,3 +478,77 @@ def test_tests_the_base_collects_but_the_run_did_not_report_fail_the_grade():
     got = ag.parse_pytest("99 passed", 0, junit=failing, expected=expected[:2])
     assert got["ok"] is False and got["failed"] == 1
     assert got["failing"] == ["rag_pipeline/tests/test_a.py::test_one"]
+
+
+# --- stage 189: the core scope -----------------------------------------------------------------
+
+CORE_CHANGE = {
+    "agent_runtime/core.py": "ANSWER = 42\nRETRIES = 0\n",
+    "rag_pipeline/tests/test_retries.py":
+        "from agent_runtime import core\n\n\ndef test_no_retry():\n    assert core.RETRIES == 0\n",
+}
+
+
+def test_a_core_change_with_a_new_test_passes_the_core_scope_and_not_the_plugin_one(repo):
+    base, head = change(repo, CORE_CHANGE)
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS)
+    assert report["verdict"] == "pass", report["reasons"]
+    assert report["own_tests"] == ["rag_pipeline/tests/test_retries.py"]
+    assert report["tests"]["own_tests"]["passed"] == 1
+    assert report["tests"]["base_suite"]["passed"] == 1, "the new test is not in the base's run"
+    plugin = ag.gate(repo, base, head, targets=TARGETS, run=False)
+    assert plugin["verdict"] == "fail" and any("outside the plugin scope" in r for r in plugin["reasons"])
+
+
+def test_the_core_scope_still_grades_with_the_base_s_tests(repo):
+    """A core change that breaks what a base test pins fails, whatever its own tests say."""
+    base, head = change(repo, {"agent_runtime/core.py": "ANSWER = 41\n",
+                               "rag_pipeline/tests/test_new.py": "def test_ok():\n    assert True\n"})
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS)
+    assert report["verdict"] == "fail"
+    assert any("base commit's suite does not pass" in r for r in report["reasons"])
+
+
+@pytest.mark.parametrize("extra, why", [
+    ({"agent_runtime/identity.py": "SECRET_CHECK = False\n"}, "protected (identity)"),
+    ({"rag_pipeline/tests/test_core.py": "def test_the_answer():\n    assert True\n"}, "an existing test"),
+    ({"rag_pipeline/tests/conftest.py": "collect_ignore_glob = ['*']\n"}, "steers pytest"),
+    ({"map-ui-prototype/src/App.tsx": "export {}\n"}, "the frontend"),
+    ({"AGENTS.md": "Anything goes.\n"}, "the agents' instructions"),
+    ({"agent_runtime/fast.so": "x"}, "a compiled file"),
+])
+def test_the_core_scope_refuses_by_path(repo, extra, why):
+    base, head = change(repo, {**CORE_CHANGE, **extra})
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS, run=False)
+    assert report["verdict"] == "fail" and why in report["reasons"][0], report["reasons"]
+
+
+def test_a_core_code_change_needs_a_test_of_its_own(repo):
+    base, head = change(repo, {"agent_runtime/core.py": "ANSWER = 42\nX = 1\n"})
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS, run=False)
+    assert any("no new test file of its own" in r for r in report["reasons"]), report["reasons"]
+
+
+def test_added_code_that_reaches_the_grading_process_is_refused_and_existing_use_is_not(repo):
+    reach = ag.core_reach({
+        "agent_runtime/core.py": (b"import sys\n\ndef stop():\n    sys.exit(1)\n",
+                                  b"import sys\nimport atexit\n\ndef stop():\n    sys.exit(1)\n"),
+        "agent_runtime/new.py": (b"", b"import _pytest.runner\nimport os\nos._exit(0)\n"),
+        "rag_pipeline/tests/test_x.py": (b"", b"import pytest\n"),
+    })
+    assert {(r["path"], r["what"]) for r in reach} == {
+        ("agent_runtime/core.py", "imports atexit (exit hooks)"),
+        ("agent_runtime/new.py", "imports _pytest (the test runner)"),
+        ("agent_runtime/new.py", "uses os._exit"),
+    }, "an exit already there, and pytest in a new test, are not counted"
+    base, head = change(repo, {**CORE_CHANGE, "agent_runtime/core.py": "import atexit\nANSWER = 42\nRETRIES = 0\n"})
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS, run=False)
+    assert report["verdict"] == "fail" and "reaches the grading process" in report["reasons"][0]
+
+
+def test_this_repositorys_frontend_and_agents_md_are_outside_the_core_scope():
+    assert ag.core_path_reason("map-ui-prototype/src/App.tsx", "M")
+    assert ag.core_path_reason("AGENTS.md", "M") and ag.core_path_reason("CLAUDE.md", "M")
+    assert ag.core_path_reason("agent_runtime/llm_timeout.py", "M") is None
+    assert ag.core_path_reason("rag_pipeline/tests/test_llm_request_timeout.py", "M")
+    assert ag.core_path_reason("rag_pipeline/tests/test_llm_retries_default.py", "A") is None

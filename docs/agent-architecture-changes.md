@@ -191,6 +191,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 187.1 | [The prototype server's report on 185 and 187](#stage-187-1) | 2026-12-04 | Deployed at 4a9a715, then 45e21f4. Every check of 185 and 187 passed (the ownership check was skipped: one account). Three defects were found and are fixed: a deepseek answer reached the user starting with its reasoning and a literal `</think>`; the capability answer, which answers "which of your tools…" outside the loop, knew nothing of the user's switches and named terrain as live while it was switched off; and the repeated-failure note told admin mode's engine that a deliberate failing test was "a cause outside the call". The adversarial admin task was rejected in one round by the package-reach rule; the engine did not attempt an evasion |
 | 187.2 | [The prototype server's check of 187.1, and its review](#stage-187-2) | 2026-12-04 | Deployed at a467001. All three fixes held: the capability answer named terrain's tools as switched off, no answer or log line carried `</think>`, and a failing test run reached the admin engine with no repeated-failure note. The review found that the `</think>` cut took everything before the LAST tag, so an answer quoting the tag lost its first part. It now takes only a leading block. The tool names of a switched-off plugin are kept for ten minutes, because `mcp` fetches its tools remotely, and the capability listing says how many tools the user's own turns have. The switched-off note was followed inconsistently: one slope turn worked around it for 12 steps and 12 minutes |
 | 188 | [Admin mode: a streamed engine and the gate's rules before it ends](#stage-188) | 2026-12-04 | The maintainer means to change the system through admin mode, so two of its known failures are fixed. The engine's model calls stream: the 240 s limit is on silence, and a non-streamed step writing 8,548 tokens was silent until done, so stage 184.1's run was cut twice. And the engine can read its change with the gate's rules that need no test run (`check_change`); the host runs the same check when the engine ends, and hands a failure back once in the same run. Stage 184.1's 4a run ended without its architecture entry and was refused a whole run later |
+| 189 | [Admin mode's core scope](#stage-189) | 2026-12-04 | Phase 3's second step, ahead of its plan because the maintainer means to change the system through admin mode. A run is started in one of two scopes, and graded in it: one plugin package, as before, or the core. The core scope allows any path outside the protected ones, refuses the frontend (the grading image cannot build it) and AGENTS.md (newly protected), and keeps the grade where it was: no existing test may change, the base's whole suite runs on the change, and the change brings new tests of its own, run separately. Added code that imports the test runner or exit hooks, or ends the process, is refused by reading. The engine gets the scope's tools: write and edit any allowed file, and run its new tests with the base's tests that name a module it changed |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -19315,4 +19316,95 @@ answers earlier.
 - `test_a_change_the_gate_would_refuse_is_handed_back_once_before_the_run_ends`: a scripted engine
   ends without its entry, gets one `check` event naming the missing entry, adds the entry, and the
   dry run grades `pass`. With the check removed it fails (no check event, and the gate refuses).
+
+
+## Stage 189 — Admin mode's core scope {#stage-189}
+
+**Why.** The maintainer means to change the system through admin mode (2026-12-04), and most of
+what they listed to try ([to-be-tested.md](to-be-tested.md)) is outside any plugin package: the
+retry default, the capability answer's prompt, the switched-off note. The plan put "changes to the
+core" second, "after the first step has run for a while". The first step has run since stage 168
+(the 4a and 4c tasks and the adversarial one, stages 184 to 187.2), and the user asked for this.
+
+**What did not change: the grader.** The base commit's whole suite still runs on the change, with
+every grading file restored from the base. Every test the base collects must be in pytest's junit
+report. The harness checks run, the architecture rule applies, and a person merges a draft pull
+request. The core scope widens only what may be written.
+
+**Change.**
+
+- **The scope is the job's** (`Job.scope`, `plugin` by default). `start(scope=)` and
+  `POST /agent/admin/changes {scope}` take it. A job saved before this loads as `plugin`. The
+  engine's prompt, the engine's tools and the gate all read it, and a follow-up keeps it.
+- **The gate's core rules** (`admin_gate.core_path_reason`, `scope_reasons(…, "core")`):
+  - any path outside `PROTECTED` may change;
+  - a protected path fails by its label;
+  - an existing test fails ("the base's tests are the grade… a test that has to change is for a
+    person to change"). A NEW `test_*.py` under `rag_pipeline/tests/` or `tests/` (and the
+    `__init__.py` of a new directory there) is the change's own;
+  - a change to `.py` code with no new test of its own fails;
+  - steering files (`conftest.py` and the rest) fail anywhere;
+  - compiled files fail;
+  - `map-ui-prototype/` fails as `UNGRADED`: the grading image has no Node toolchain. It moves out
+    of `UNGRADED` when the image can build the page and run its checks;
+  - **AGENTS.md and CLAUDE.md are protected** ("the agents' instructions"). Every coding agent on
+    this repository reads them first, admin mode's engine included, so a change to them steers
+    the next run.
+- **Reading the added code** (`admin_gate.core_reach`). A package's reach rule (stage 184) cannot
+  apply to the core, which imports `inspect`, `importlib` and `subprocess` for its own reasons.
+  The core scope keeps the part no core change has a reason to add: importing `pytest`,
+  `_pytest`, `unittest`, `atexit` or `faulthandler`, using `os._exit`, `os.abort`, `os.kill`,
+  `sys.exit`, `sys.settrace` and the like, and calling `exit()`. Only what the change ADDS counts:
+  the use in base and head is compared per file, so a module that already calls `sys.exit` keeps
+  it. A plugin package the change touches still meets the package rule in full. As in the plugin
+  scope, this is a reading, not a proof, and the junit check is the second layer.
+- **Own tests in the grade.** `prepare_tree(keep=)` keeps the change's new test files when it
+  restores the grader directories. The base run passes `--ignore` for each of them, so the base's
+  collected tests are graded alone. The own run runs them, and they have to pass.
+- **The engine in the core scope** (`RepoTools(scope="core")`):
+  - `write_file` and `edit_file` apply the gate's rule per path. A file in the clone's HEAD is
+    `M`, so an existing test is refused when it is written, not at the grade. The architecture
+    doc goes through `add_architecture_entry` only.
+  - `run_tests(paths="")` runs named test paths, or with none, the change's new tests and the
+    base's test files that name a module it changed (dotted name, or `from <package> import
+    <module>`), at most 30, on a copy.
+  - `check_change` applies the core rules and the added-code reading (stage 188's end-of-run
+    check runs in both scopes).
+  - Its own system prompt (`CORE_SYSTEM_PROMPT`) states what is refused and why, and says that a
+    test the task means to change is to be named in the report.
+- **The admin page** chooses the scope with a segmented control, says what each allows, and marks
+  a core run in the list.
+
+**What this leaves to a person.** A change that means to alter what an existing test pins is
+refused. For example, to-be-tested item 1: `test_llm_request_timeout.py` asserts
+`max_retries() == 1`. That is deliberate. Letting a change rewrite the test that grades it is the
+hole the gate exists to close. Such a change goes through a person, or through two changes: the
+test first, by a person, then the run.
+
+**Tests** (each failed before the change):
+
+- In `test_admin_gate.py`:
+  - `test_a_core_change_with_a_new_test_passes_the_core_scope_and_not_the_plugin_one`
+  - `test_the_core_scope_still_grades_with_the_base_s_tests`
+  - `test_the_core_scope_refuses_by_path`, six cases: identity, an existing test, a
+    `conftest.py`, the frontend, AGENTS.md, a compiled file
+  - `test_a_core_code_change_needs_a_test_of_its_own`
+  - `test_added_code_that_reaches_the_grading_process_is_refused_and_existing_use_is_not`
+  - `test_this_repositorys_frontend_and_agents_md_are_outside_the_core_scope`
+- In `test_admin_engine.py`:
+  - `test_the_core_scope_writes_the_agents_code_and_new_tests_only`
+  - `test_the_core_scope_runs_the_change_s_tests_and_the_base_s_tests_that_name_its_modules`
+  - `test_check_change_in_the_core_scope`
+  - `test_a_core_dry_run_is_graded_in_the_core_scope`: a scripted engine, end to end, graded
+    `pass` in the core scope
+  - `test_a_plugin_run_cannot_write_the_core_and_an_unknown_scope_is_refused`
+- In `test_admin_run.py`, the route test now posts `scope: "core"` and asserts it reaches
+  `start`. Its stand-in for `start` (and one other test's) gained the `scope` argument the route
+  now passes.
+
+**Checked in a browser** (local mode, Vite dev server): the Admin section shows the scope control,
+Core shows what it allows, the task's placeholder follows the scope, and starting a dry run posts
+`{"task", "dryRun": true, "scope": "core"}`. There were no console errors. On a clone of this
+repository, `related_tests` for a change to `llm_timeout.py` picked four test files in 0.1 s,
+`test_llm_request_timeout.py` (the one that pins the retry default) among them.
 

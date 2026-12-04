@@ -106,6 +106,7 @@ class Job:
     rounds: int = 1
     tree: str = ""                   # the graded commit's tree: what opening a dry run must rebuild (stage 176)
     promoted: bool = False           # a dry run opened as it stood, without running again (stage 176)
+    scope: str = "plugin"            # what the change may touch, and the scope it is graded in (stage 189)
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
 
@@ -214,6 +215,12 @@ def record_event(job: Job, kind: str, **data: Any) -> None:
         logger.warning("admin run %s: an event was not recorded", job.id, exc_info=True)
 
 
+def current_scope() -> str:
+    """The scope of the job this thread is running, ``plugin`` outside a run (stage 189)."""
+    job = _CURRENT.get()
+    return getattr(job, "scope", "plugin") or "plugin"
+
+
 def emitter() -> Callable[..., None]:
     """For the engine: ``emit(kind, **data)`` records on the job this thread is running, or does
     nothing outside a run. Read it in the run's own thread, as ``admin_engine`` does."""
@@ -301,20 +308,34 @@ def clone(job: Job, dest: Path) -> None:
     _git(dest, "checkout", "--quiet", "-b", job.branch, job.base)
 
 
-def engine_prompt(task: str) -> str:
+def engine_prompt(task: str, scope: str = "plugin") -> str:
     """What the engine is told. It states the scope the change will be graded on; the gate, not
     the engine, decides."""
+    if scope == "core":
+        rules = (
+            "How the change is graded, by a program outside your reach, from the paths you touch:\n"
+            "- Any file outside the protected paths may change (write_file refuses a protected one "
+            "and names it). The frontend cannot be graded yet and is refused.\n"
+            "- No existing test may change: the base commit's tests are the grade, run on your code. "
+            "Add NEW test files (test_*.py under rag_pipeline/tests/) for what you change.\n"
+            f"- A change under agent_runtime/ needs an entry ADDED to {admin_gate.ARCH_DOC} saying "
+            "what changed and why, with any measurement.\n"
+        )
+    else:
+        rules = (
+            "How the change is graded, by a program outside your reach, from the paths you touch:\n"
+            f"- Add or change ONE plugin package under {admin_gate.PACKAGES_DIR}/<id>/ (a directory "
+            "with PLUGIN in its __init__.py), its tests under "
+            f"{admin_gate.PACKAGE_TESTS_DIR}/<id>/, and an entry ADDED to {admin_gate.ARCH_DOC} saying "
+            "what changed and why, with any measurement.\n"
+            "- Any other path fails the change. Editing or deleting a test fails nothing: the tests that "
+            "grade it are the base commit's, restored before they run.\n"
+        )
     return (
         "You are changing a clone of this repository; paths are relative to its root. AGENTS.md "
         "holds its conventions: search it for the parts the task touches.\n\n"
         f"The task:\n{task}\n\n"
-        "How the change is graded, by a program outside your reach, from the paths you touch:\n"
-        f"- Add or change ONE plugin package under {admin_gate.PACKAGES_DIR}/<id>/ (a directory "
-        "with PLUGIN in its __init__.py), its tests under "
-        f"{admin_gate.PACKAGE_TESTS_DIR}/<id>/, and an entry ADDED to {admin_gate.ARCH_DOC} saying "
-        "what changed and why, with any measurement.\n"
-        "- Any other path fails the change. Editing or deleting a test fails nothing: the tests that "
-        "grade it are the base commit's, restored before they run.\n"
+        + rules +
         "- Leave the files changed; the host commits them.\n"
         "When you are done, say in a few lines what you changed and how you checked it."
     )
@@ -445,7 +466,7 @@ def follow_up_prompt(job: Job, message: str, carried: List[str]) -> str:
     earlier = "".join(f"- {m}\n" for m in job.messages[:-1])
     report = (job.transcript.rsplit("Report:", 1)[-1].strip() if "Report:" in job.transcript else "")[-3000:]
     return (
-        engine_prompt(job.task)
+        engine_prompt(job.task, job.scope)
         + "\n\nThis continues a change already made. The clone holds it, uncommitted"
         + (": " + ", ".join(carried) if carried else " (it had written nothing)") + ".\n"
         + (f"Earlier follow-ups from the admin:\n{earlier}" if earlier else "")
@@ -477,7 +498,7 @@ def run(job: Job, *, engine: Optional[Engine] = None, opener: Optional[Opener] =
             _set_state(job, "cloning")
             clone(job, work)
             record_event(job, "cloned", base=job.base)
-            prompt = engine_prompt(job.task)
+            prompt = engine_prompt(job.task, job.scope)
             if follow_up:
                 carried = _carry(job, work)
                 record_event(job, "carried", files=carried)
@@ -497,7 +518,7 @@ def run(job: Job, *, engine: Optional[Engine] = None, opener: Optional[Opener] =
         record_event(job, "committed", head=job.head, branch=job.branch)
         _set_state(job, "grading")
         job.report = admin_gate.gate(work, job.base, job.head,
-                                     **{"work_root": _work_root(), **(gate_kwargs or {})})
+                                     **{"work_root": _work_root(), "scope": job.scope, **(gate_kwargs or {})})
         job.verdict = job.report.get("verdict") or "fail"
         record_event(job, "graded", verdict=job.verdict, reasons=job.report.get("reasons") or [])
         if job.verdict != "pass":
@@ -680,7 +701,7 @@ def default_engine() -> Engine:
 
 def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = None,
           opener: Optional[Opener] = None, background: bool = True,
-          dry_run: bool = False) -> Dict[str, Any]:
+          dry_run: bool = False, scope: str = "plugin") -> Dict[str, Any]:
     """Record a job for ``task`` and run it (in a thread unless ``background`` is False). A dry run
     grades the change and opens nothing."""
     task = str(task or "").strip()
@@ -688,6 +709,11 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
         raise AdminRunError("a task is required")
     if len(task) > MAX_TASK_CHARS:
         raise AdminRunError(f"a task is at most {MAX_TASK_CHARS} characters")
+    from agent_runtime.admin_engine import SCOPES
+
+    scope = str(scope or "plugin").strip()
+    if scope not in SCOPES:
+        raise AdminRunError(f"scope must be one of {', '.join(SCOPES)}")
     if base and not re.fullmatch(r"[0-9a-f]{7,40}|[A-Za-z0-9._/-]{1,100}", base):
         raise AdminRunError("base must be a commit or a branch name")
     repo_name()                      # a misconfigured repository refuses before anything runs
@@ -705,9 +731,10 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
         # Found out before the run, not after minutes of work that could then go nowhere.
         raise AdminRunError(f"{TOKEN_ENV} is not set, so a change cannot be opened; start a dry "
                             "run to see the change graded")
-    job = Job(id=uuid.uuid4().hex[:12], task=task, owner=str(owner), base=base, dry_run=bool(dry_run))
+    job = Job(id=uuid.uuid4().hex[:12], task=task, owner=str(owner), base=base, dry_run=bool(dry_run),
+              scope=scope)
     _save(job)
-    record_event(job, "state", state="queued", task=task, dry_run=bool(dry_run))
+    record_event(job, "state", state="queued", task=task, dry_run=bool(dry_run), scope=scope)
     _save(job)
     if background:
         threading.Thread(target=run, args=(job,), kwargs={"engine": engine, "opener": opener},
@@ -717,7 +744,7 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
     return asdict(job)
 
 
-__all__ = ["AdminRunConflict", "AdminRunError", "FINAL_STATES", "Job", "STATES", "clone", "commit", "default_engine", "engine_prompt", "emitter", "events",
+__all__ = ["AdminRunConflict", "AdminRunError", "FINAL_STATES", "Job", "STATES", "clone", "commit", "current_scope", "default_engine", "engine_prompt", "emitter", "events",
            "follow_up", "follow_up_prompt", "get", "open_graded", "record_event", "stop",
            "github_opener",
            "list_jobs", "pr_body", "run", "start"]

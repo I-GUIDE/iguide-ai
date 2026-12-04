@@ -41,6 +41,10 @@ PROVIDER_ENV = "AGENT_ADMIN_PROVIDER"
 MODEL_ENV = "AGENT_ADMIN_MODEL"
 STEPS_ENV = "AGENT_ADMIN_MAX_STEPS"
 DEFAULT_STEPS = 60
+#: What a run may change (stage 189): one plugin package, or the agent's own code outside the
+#: protected paths. The gate grades a job in the scope it was started with.
+SCOPES = ("plugin", "core")
+MAX_RELATED = 30
 TEST_TIMEOUT_S = 900
 
 MAX_LIST = 400
@@ -113,6 +117,42 @@ you are done, say in a few lines what you changed and what the tests showed.
 """
 
 
+CORE_SYSTEM_PROMPT = """\
+You change a clone of the I-GUIDE agent's repository to do one task, with the tools you are given:
+list, read and search any file; write and edit files of the repository; append an entry to the
+architecture doc; run tests; and check the change against the gate's rules. You cannot run a shell,
+git or anything on the network.
+
+What you may change, and what the gate refuses by path:
+- Any file outside the protected paths. Protected: the admin gate and admin mode, identity,
+  deployment mode, thread scoping, the sandbox, the answer checks (supervisor/graph.py among them),
+  the harness, CI, deploy/, the dependency lock and Dockerfiles, the plugin host
+  (agent_runtime/plugins/*.py), the gateway, and AGENTS.md. write_file refuses them and says why.
+- No existing test may change. The base commit's tests grade the change, so a change that makes
+  one of them fail is refused. If the task means to change what an existing test pins, say so in
+  your report and name the test: a person changes it.
+- New tests are the change's own: a new test_*.py under rag_pipeline/tests/ (or tests/). A change
+  to code needs at least one. Write it so it fails without the change.
+- The frontend (map-ui-prototype/) cannot be graded yet, so it is refused.
+- Code the change adds may not import the test runner (pytest, unittest), exit hooks (atexit), or
+  end the process (sys.exit, os._exit).
+- Every change under agent_runtime/ needs an entry appended with add_architecture_entry:
+
+    ## <Short title of the change>
+
+    **Why.** What the task asked and why it is needed, with any measurement.
+
+    **Change.** What changed, and where.
+
+    **Tests.** What the new tests check, and what run_tests reported.
+
+Read AGENTS.md's parts that the task touches, and the code, before writing. Large files are
+cheaper to search than to read whole. run_tests with no paths runs your new tests and the base's
+tests that name a module you changed; fix what fails. check_change reads the change with the gate's
+rules that need no test run; the host runs it again when you finish. The gate then runs the whole
+base suite. When you are done, say in a few lines what you changed and what the tests showed.
+"""
+
 
 def _file_now(text: str) -> Dict[str, Any]:
     """A file's line count and a short digest of its content: a change's result then differs from
@@ -124,7 +164,10 @@ class RepoTools:
     """The engine's tools over one clone, and the one package its writes are held to."""
 
     def __init__(self, work: Path, *, runner: Optional[admin_gate.Runner] = None,
-                 work_root: Optional[Path] = None) -> None:
+                 work_root: Optional[Path] = None, scope: str = "plugin") -> None:
+        if scope not in SCOPES:
+            raise ValueError(f"scope must be one of {', '.join(SCOPES)}")
+        self.scope = scope
         self.work = Path(work).resolve()
         self.runner = runner
         self.work_root = work_root
@@ -133,7 +176,7 @@ class RepoTools:
         self._registry_seen: Dict[str, Dict[str, Any]] = {}
         # A follow-up's clone carries the change so far, uncommitted (stage 175): that change's
         # package is this one's, so a later round cannot start a second.
-        self.package = self._carried_package()
+        self.package = self._carried_package() if scope == "plugin" else None
 
     def _carried_package(self) -> Optional[str]:
         done = fork_safe.run(["git", "-C", str(self.work), "status", "--porcelain", "--untracked-files=all"],
@@ -197,6 +240,139 @@ class RepoTools:
             raise ValueError(f"this change is the package {self.package!r}; a second package "
                              f"({package!r}) is outside its scope")
         return package
+
+    def _in_head(self, rel: str) -> bool:
+        done = fork_safe.run(["git", "-C", str(self.work), "cat-file", "-e", f"HEAD:{rel}"],
+                             capture_output=True, text=True, timeout=60)
+        return done.returncode == 0
+
+    def _writable_core(self, rel: str) -> None:
+        """The core scope's rule for one path: the gate's own (``admin_gate.core_path_reason``),
+        with the file's status as the commit will give it."""
+        if rel == admin_gate.ARCH_DOC:
+            raise ValueError(f"{rel} is appended to with add_architecture_entry, never written")
+        why = admin_gate.core_path_reason(rel, "M" if self._in_head(rel) else "A")
+        if why:
+            raise ValueError(f"outside what this change may touch: {why}")
+
+    def _write(self, rel: str, content: str) -> Dict[str, Any]:
+        data = str(content or "")
+        if len(data.encode("utf-8")) > MAX_FILE_BYTES:
+            return {"ok": False, "error": f"a file is at most {MAX_FILE_BYTES} bytes"}
+        target = self._abs(rel)
+        existed = target.exists()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(data, encoding="utf-8")
+        if rel not in self.written:
+            self.written.append(rel)
+        return {"ok": True, "path": rel, "replaced": existed, **_file_now(data)}
+
+    def _edit(self, rel: str, old: str, new: str, create_with: str) -> Dict[str, Any]:
+        target = self._abs(rel)
+        if not target.is_file():
+            return {"ok": False, "error": f"no file {rel}; create it with {create_with}"}
+        text = target.read_text(encoding="utf-8")
+        found = text.count(str(old or "")) if old else 0
+        if found != 1:
+            return {"ok": False, "error": (f"the snippet appears {found} times in {rel}; give one that "
+                                           "appears exactly once, with enough surrounding lines")}
+        line = text[:text.index(old)].count("\n") + 1
+        after = text.replace(old, str(new or ""), 1)
+        target.write_text(after, encoding="utf-8")
+        if rel not in self.written:
+            self.written.append(rel)
+        # Where the edit landed and what the file is now. Four edits of one file once answered with
+        # identical bytes, and the progress rule ended the run as if it were repeating (stage 180).
+        return {"ok": True, "path": rel, "line": line, **_file_now(after)}
+
+    def write_file(self, path: str, content: str) -> Dict[str, Any]:
+        """Create or replace a file of the repository: not a protected path, not an existing test
+        (a new test_*.py under rag_pipeline/tests/ or tests/ is the change's own), not the frontend."""
+        rel = self._rel(path)
+        self._writable_core(rel)
+        return self._write(rel, content)
+
+    def edit_file(self, path: str, old: str, new: str) -> Dict[str, Any]:
+        """Replace one exact snippet of a repository file with another."""
+        rel = self._rel(path)
+        self._writable_core(rel)
+        return self._edit(rel, old, new, "write_file")
+
+    def related_tests(self) -> List[str]:
+        """The change's own new tests, then the base's test files that name a module the change
+        touched, at most ``MAX_RELATED``."""
+        changed = self.working_changes()
+        own = admin_gate.own_tests(changed)
+        modules = []
+        for row in changed:
+            path = row["path"]
+            if not path.endswith(".py") or admin_gate.is_own_test(path) or row["status"] == "D":
+                continue
+            dotted = path[:-3].replace("/", ".")
+            if dotted.endswith(".__init__"):
+                dotted = dotted[:-len(".__init__")]
+            parent, _, last = dotted.rpartition(".")
+            modules.append((dotted, parent, last))
+        done = fork_safe.run(["git", "-C", str(self.work), "ls-tree", "-r", "--name-only", "HEAD"],
+                             capture_output=True, text=True, timeout=60)
+        in_head = set(done.stdout.splitlines()) if done.returncode == 0 else set()
+        found: List[str] = []
+        for rel in self._files():
+            if (rel in own or not admin_gate.is_own_test(rel) or not rel.rsplit("/", 1)[-1].startswith("test_")
+                    or rel not in in_head):
+                continue
+            try:
+                text = (self.work / rel).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for dotted, parent, last in modules:
+                if dotted in text or (parent and re.search(rf"from {re.escape(parent)} import[^\n]*\b{re.escape(last)}\b", text)):
+                    found.append(rel)
+                    break
+        return own + found[:max(0, MAX_RELATED - len(own))]
+
+    def run_tests(self, paths: str = "") -> Dict[str, Any]:
+        """Run tests on a copy of the repository as it now stands: the test files or directories
+        named (space-separated), or with none named, the change's own new tests and the base's
+        tests that name a module it changed. The gate runs the whole base suite."""
+        named = [p for p in re.split(r"[\s,]+", str(paths or "").strip()) if p]
+        targets = []
+        for p in named:
+            rel = self._rel(p)
+            if not any(rel == d or rel.startswith(d + "/") for d in admin_gate.CORE_TEST_DIRS):
+                return {"ok": False, "error": f"{rel} is not under {' or '.join(admin_gate.CORE_TEST_DIRS)}"}
+            if not self._abs(rel).exists():
+                return {"ok": False, "error": f"no file or directory {rel}"}
+            targets.append(rel)
+        chosen = "named" if targets else "the change's own tests and the base's tests that name a module it changed"
+        if not targets:
+            targets = self.related_tests()
+        if not targets:
+            return {"ok": False, "error": "no tests to run: write the change's own test under "
+                                          "rag_pipeline/tests/ first, or name the tests to run"}
+        code, text, isolation = self._run_on_copy(targets)
+        parsed = admin_gate.parse_pytest(text, code)
+        out = {**parsed, "ran": targets, "chosen": chosen, "where": isolation, "output": text[-OUTPUT_TAIL:]}
+        if not out["ok"]:
+            out["finding"] = "the tests ran and did not all pass"
+        return out
+
+    def _run_on_copy(self, targets: List[str]) -> tuple:
+        runner, isolation = (self.runner, "as given") if self.runner else admin_gate.default_runner()
+        root = Path(self.work_root) if self.work_root else None
+        if root is not None:
+            root.mkdir(parents=True, exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(prefix="admin-engine-", dir=str(root) if root else None))
+        try:
+            tree = scratch / "tree"
+            for rel in self._files():
+                dest = tree / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(self.work / rel, dest)
+            code, text = runner(tree, [*admin_gate.PYTEST, *targets, *admin_gate.PYTEST_FLAGS], TEST_TIMEOUT_S)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        return code, text, isolation
 
     # --- the tools ----------------------------------------------------------------------------
     def list_repo_files(self, directory: str = ".", pattern: str = "") -> Dict[str, Any]:
@@ -353,13 +529,18 @@ class RepoTools:
         return [{"status": st, "path": p} for p, st in sorted(rows.items())
                 if p.split("/", 1)[0] not in ENGINE_STATE]
 
+    def _head_bytes(self, rel: str) -> bytes:
+        done = fork_safe.run(["git", "-C", str(self.work), "show", f"HEAD:{rel}"], capture_output=True,
+                             timeout=60)
+        return done.stdout if done.returncode == 0 else b""
+
     def check_change(self) -> Dict[str, Any]:
         """The gate's rules that need no test run, on the change as it now stands: which paths it
         touches, whether they are in the scope, the architecture entry, and (for a plugin package)
         whether its code reaches outside itself. The tests are not run here."""
         changed = self.working_changes()
         found = admin_gate.classify(changed)
-        reasons = admin_gate.scope_reasons(found, "plugin", changed)
+        reasons = admin_gate.scope_reasons(found, self.scope, changed)
         added = removed = 0
         if any(r["path"] == admin_gate.ARCH_DOC for r in changed):
             done = fork_safe.run(["git", "-C", str(self.work), "diff", "--numstat", "HEAD", "--",
@@ -371,7 +552,15 @@ class RepoTools:
         if not doc["ok"]:
             reasons.append(doc["reason"])
         reach: List[Dict[str, Any]] = []
-        if found["package"] and found["scope"] == "plugin":
+        if self.scope == "core" and not reasons:
+            files = {r["path"]: (self._head_bytes(r["path"]) if r["status"] != "A" else b"",
+                                 (self.work / r["path"]).read_bytes())
+                     for r in changed if r["status"] != "D" and r["path"].endswith(".py")}
+            reach = admin_gate.core_reach(files)
+            if reach:
+                reasons.append("the change adds code that reaches the grading process: " + "; ".join(
+                    f"{r['path'].rsplit('/', 1)[-1]} {r['what']}" for r in reach[:6]))
+        elif found["package"] and found["scope"] == "plugin":
             prefix = f"{admin_gate.PACKAGES_DIR}/{found['package']}/"
             files = {}
             for rel in self._files():
@@ -381,8 +570,13 @@ class RepoTools:
             if reach:
                 reasons.append("the package reaches outside itself: " + "; ".join(
                     f"{r['path'].rsplit('/', 1)[-1]}:{r['line']} {r['what']}" for r in reach[:6]))
-        out: Dict[str, Any] = {"ok": not reasons, "changed": [f"{r['status']} {r['path']}" for r in changed],
-                               "package": found["package"], "architecture_entry_lines": added}
+        out: Dict[str, Any] = {"ok": not reasons, "scope": self.scope,
+                               "changed": [f"{r['status']} {r['path']}" for r in changed],
+                               "architecture_entry_lines": added}
+        if self.scope == "plugin":
+            out["package"] = found["package"]
+        else:
+            out["own_tests"] = admin_gate.own_tests(changed)
         if reasons:
             out["reasons"] = reasons
             out["finding"] = "the change as it stands would fail the gate"
@@ -493,11 +687,16 @@ class RepoTools:
             call.__signature__ = inspect.signature(fn).replace(return_annotation=str)  # type: ignore[attr-defined]
             return call
 
+        if self.scope == "core":
+            chosen = (self.list_repo_files, self.read_repo_file, self.search_repo, self.write_file,
+                      self.edit_file, self.add_architecture_entry, self.run_tests, self.check_change)
+        else:
+            chosen = (self.list_repo_files, self.read_repo_file, self.search_repo,
+                      self.write_package_file, self.edit_package_file,
+                      self.add_architecture_entry, self.run_package_tests, self.check_change)
         return [StructuredTool.from_function(func=accept_null_defaults(wrap(fn)), name=fn.__name__,
                                              description=(fn.__doc__ or "").strip())
-                for fn in (self.list_repo_files, self.read_repo_file, self.search_repo,
-                           self.write_package_file, self.edit_package_file,
-                           self.add_architecture_entry, self.run_package_tests, self.check_change)]
+                for fn in chosen]
 
 
 def max_steps() -> int:
@@ -597,10 +796,12 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
         llm = engine_llm()
     from agent_runtime import admin_run
 
-    repo = RepoTools(work, runner=runner, work_root=admin_run._work_root())
+    scope = admin_run.current_scope()
+    repo = RepoTools(work, runner=runner, work_root=admin_run._work_root(), scope=scope)
     session = code_loop.open_session(
         llm=llm, tools=repo.tools(), prepare=lambda found, **_: list(found),
-        system_prompt_override=SYSTEM_PROMPT, thread_key=None, task=prompt,
+        system_prompt_override=CORE_SYSTEM_PROMPT if scope == "core" else SYSTEM_PROMPT,
+        thread_key=None, task=prompt,
         agent_name="admin_engine", step_limit=max_steps())
     session.instrument_thread = f"admin-{Path(work).name}::admin_engine"
     emit = admin_run.emitter()          # read here, in the run's thread

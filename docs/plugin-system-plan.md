@@ -1622,6 +1622,11 @@ merges, and a human fast-forwards `snapshot`.
 makes most new capability additive, so this covers the common case at the lowest risk. Changes to
 the core come second, after the first step has run for a while.
 
+The second step is built (stage 189, 2026-12-04, at the maintainer's request): a run is started in
+the plugin scope or the core scope. The core scope allows any path outside the protected ones,
+refuses the frontend until the grading image can build it, and refuses any change to an existing
+test. The base's suite is still the grade, and the change brings new tests of its own.
+
 **Done when:**
 - three seeded tasks (add a tool plugin, fix a known bug, revise a prompt) each produce a pull
   request that passes the host's gate;
