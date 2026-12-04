@@ -20357,6 +20357,16 @@ the map's events were the registry's only stream events; they now check the map'
 the notebook declares one of its own. `npm run build`, `npm run check:shell` and every `check:*`
 script pass, `check:notebook` new.
 
+**Measured on the prototype server** (557bf3a deployed, Chrome, deepseek-v4-flash, by the server's
+session, 2026-12-04): every step above passed. The `notebook` row read "On for me"; the deployed
+sandbox image has matplotlib (one 572×432 image); the fix turn took 14 s, 3 loop steps, ledger
+`notebook_edit`, `notebook_run`, no `code_not_run`; screen against the working copy, by SHA-256 of
+each cell's source, outputs and PNG: 4/4 after Run all and 4/4 after the fix turn. One nit, fixed
+after: the transcript line ran the error into the next sentence with no full stop
+(`panelRun.describeRun`; `check:notebook` held it). The Fix prompt carries the cell's source but not
+its error; the agent reads the error from the notebook. Not yet tested there: whether the picker
+lists a notebook the agent creates.
+
 **Not done, and why.** Opening or refreshing writes a `notebook_read` row to the ledger, which the
 agent's next turn reads; a read the user made is a fact about the conversation, and a route
 around panel_run would be a second door into the tools. Markdown is edited as text, not WYSIWYG.

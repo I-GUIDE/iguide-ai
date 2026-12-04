@@ -88,7 +88,7 @@ eq('an attached notebook once read is listed as in the working directory', s.lis
 eq('a run that failed in a cell says so in words, not [object Object]',
    describeRun('Run all', { status: 'ran', tool: 'notebook_run', ok: true, callId: 'c', events: [],
      content: JSON.stringify({ ok: false, error: { cell: 3, ename: 'NameError', evalue: "name 'totl' is not defined" } }) }, 0),
-   "Ran `notebook_run` from the panel button \"Run all\". It failed: cell 3: NameError: name 'totl' is not defined The agent will see the result in your next message.");
+   "Ran `notebook_run` from the panel button \"Run all\". It failed: cell 3: NameError: name 'totl' is not defined. The agent will see the result in your next message.");
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all notebook checks pass');
