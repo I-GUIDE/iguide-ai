@@ -50,6 +50,8 @@ interface Props {
   onTogglePanel: (row: PluginRow) => void;
   /** A declared panel's button: put its question in the composer. */
   onPrompt: (text: string) => void;
+  /** A declared panel's tool button (stage 187): run the plugin's tool for this conversation. */
+  onRunTool?: (pluginId: string, tool: string, args: Record<string, unknown>, label: string) => void;
   onRefresh: () => void;
   cfg: AgentConfig;
   /** Whether a live agent is connected (skills live on the agent). */
@@ -59,8 +61,8 @@ interface Props {
   onSkillTokenUsed?: () => void;
 }
 
-function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefresh, cfg, live }:
-  Pick<Props, 'list' | 'loading' | 'openPanelId' | 'onTogglePanel' | 'onPrompt' | 'onRefresh' | 'cfg' | 'live'>) {
+function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRunTool, onRefresh, cfg, live }:
+  Pick<Props, 'list' | 'loading' | 'openPanelId' | 'onTogglePanel' | 'onPrompt' | 'onRunTool' | 'onRefresh' | 'cfg' | 'live'>) {
   const [switches, setSwitches] = useState<ToolSwitches | null>(null);
   const [switchError, setSwitchError] = useState('');
   const refreshSwitches = useCallback(() => {
@@ -141,7 +143,8 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRefr
           </button>
         )}
         {openPanelId === row.id && row.panel?.slot === 'sidebar' && row.panel.elements && (
-          <DeclaredPanel panel={row.panel} onPrompt={onPrompt} />
+          <DeclaredPanel panel={row.panel} onPrompt={onPrompt}
+                         onRunTool={onRunTool && ((tool, args, label) => onRunTool(row.id, tool, args, label))} />
         )}
         {canSwitch && (
           <label className="tool-switch" title={offForMe ? 'Left out of your turns' : 'Part of your turns'}>
@@ -280,7 +283,7 @@ export function PluginPanel(p: Props) {
             <ComputeEnvSection cfg={p.cfg} live={p.live} />
             <h3 className="plugin-section">Built-in tools</h3>
             <Installed list={p.list} loading={p.loading} openPanelId={p.openPanelId} cfg={p.cfg} live={p.live}
-                       onTogglePanel={p.onTogglePanel} onPrompt={p.onPrompt} onRefresh={p.onRefresh} />
+                       onTogglePanel={p.onTogglePanel} onPrompt={p.onPrompt} onRunTool={p.onRunTool} onRefresh={p.onRefresh} />
           </>
         ) : (
           <>

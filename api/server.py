@@ -1551,6 +1551,46 @@ app.register_blueprint(_compute_env_blueprint(_personal_caller))
 from api.plugin_prefs_routes import make_blueprint as _plugin_prefs_blueprint  # noqa: E402
 
 app.register_blueprint(_plugin_prefs_blueprint(_personal_caller))
+
+
+@app.route("/agent/plugins/<plugin_id>/run", methods=["POST"])
+def run_panel_tool(plugin_id: str):
+    """A panel button that runs one of its plugin's own tools (stage 187,
+    ``agent_runtime/panel_run.py``). ``{tool, args, threadId, approve?}``: only a call a button
+    declares runs, for the caller's own conversation, through the agent's own path (guards, the
+    turn log, the ledger). Answers ``{status: ran|refused|ask, ...}``."""
+    from agent_runtime import panel_run, thread_scope
+
+    user, refused = _examples_caller()
+    if refused:
+        return refused
+    data = request.get_json(silent=True) or {}
+    thread_id = data.get("threadId") if isinstance(data, dict) else None
+    if not isinstance(thread_id, str) or not thread_id.strip():
+        return jsonify({"error": "a panel run belongs to a conversation: send threadId"}), 400
+    try:
+        # A conversation that is not the caller's is a 404, as for a turn (S9.14).
+        _assert_chat_memory_owner({"thread_id": thread_id,
+                                   "use_persistent_memory": _persistent_memory_allowed()})
+    except MemoryAccessDenied:
+        return jsonify({"error": "Conversation not found"}), 404
+    user_token = identity.set_user(user)
+    session_token = set_file_store_session(thread_id)
+    try:
+        out = panel_run.run(plugin_id, str(data.get("tool") or ""), data.get("args") or {},
+                            thread_id=thread_scope.scoped(thread_id),
+                            approve=data.get("approve") is True)
+    except panel_run.PanelRunError as exc:
+        return jsonify({"error": str(exc), **({"reason": exc.reason} if exc.reason else {})}), exc.status
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Panel run failed: %s", exc, exc_info=True)
+        return jsonify({"error": f"Internal server error: {exc}"}), 500
+    finally:
+        reset_file_store_session(session_token)
+        identity.reset_user(user_token)
+    return jsonify(out)
+
+
 # Gateway G3a: the internal turn route, present only with AGENT_GATEWAY_TOKEN set.
 app.register_blueprint(_internal_routes.make_blueprint(lambda: agent_chat_stream()))
 

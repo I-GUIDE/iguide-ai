@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react';
 
-import { type PanelDecl, fillTemplate, initialValues, missingFields } from '../panels';
+import { type PanelDecl, fillTemplate, initialValues, missingArgFields, missingFields, toolArgs } from '../panels';
 
 // A panel a plugin declared as elements (stage 118), drawn with the page's own controls. A
-// button puts its question in the composer; the user reads it and sends it, so nothing runs
-// that the user did not see.
+// prompt button puts its question in the composer; the user reads it and sends it, so nothing
+// runs that the user did not see. A tool button (stage 187) runs the plugin's tool when pressed:
+// the press is the user's own, and the call takes the agent's path, guards included.
 
-export function DeclaredPanel({ panel, onPrompt, busy }: {
+export function DeclaredPanel({ panel, onPrompt, onRunTool, busy }: {
   panel: PanelDecl;
   onPrompt: (text: string) => void;
+  /** Runs a tool button's call; a page without it draws tool buttons disabled. */
+  onRunTool?: (tool: string, args: Record<string, unknown>, label: string) => void;
   busy?: boolean;
 }) {
   const elements = panel.elements || [];
@@ -51,6 +54,15 @@ export function DeclaredPanel({ panel, onPrompt, busy }: {
       <div className="declpanel-actions">
         {elements.map((el, i) => {
           if (el.type !== 'button') return null;
+          if (el.action === 'tool') {
+            const need = missingArgFields(el, values);
+            return (
+              <button key={i} type="button" className="rsbtn" disabled={busy || !onRunTool || need.length > 0}
+                      title={need.length ? `Fill in ${need.map(labelOf).join(' and ')} first`
+                                         : `Runs ${el.tool} now, without asking the agent`}
+                      onClick={() => onRunTool?.(el.tool, toolArgs(el, values), el.label)}>{el.label}</button>
+            );
+          }
           const missing = missingFields(el.template, values);
           return (
             <button key={i} type="button" className="rsbtn" disabled={busy || missing.length > 0}

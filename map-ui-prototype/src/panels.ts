@@ -4,13 +4,17 @@
 //
 // Two forms: a `widget` the page ships, named by the plugin (rs-embed's operations), or a list
 // of `elements`. A button's prompt is built from the fields and put in the composer for the user
-// to read and send.
+// to read and send. A `tool` button (stage 187) runs one of the plugin's own tools with arguments
+// built from the fields, through the agent's own path (agent_runtime/panel_run.py).
 
 export type PanelElement =
   | { type: 'text'; text: string }
   | { type: 'input'; id: string; label: string; placeholder?: string; default?: string }
   | { type: 'choice'; id: string; label: string; options: { value: string; label: string }[]; default?: string }
-  | { type: 'button'; label: string; action: 'prompt'; template: string };
+  | { type: 'button'; label: string; action: 'prompt'; template: string }
+  | { type: 'button'; label: string; action: 'tool'; tool: string; args: Record<string, string | number | boolean> };
+
+export type ToolButton = Extract<PanelElement, { action: 'tool' }>;
 
 export interface PanelDecl {
   title: string;
@@ -49,6 +53,22 @@ export function initialValues(elements: PanelElement[]): Record<string, string> 
   for (const el of elements) {
     if (el.type === 'input') out[el.id] = el.default || '';
     if (el.type === 'choice') out[el.id] = el.default || el.options[0]?.value || '';
+  }
+  return out;
+}
+
+/** The fields a tool button's arguments need that are still empty. */
+export function missingArgFields(button: ToolButton, values: Record<string, string>): string[] {
+  return Object.values(button.args).flatMap((v) => (typeof v === 'string' ? missingFields(v, values) : []));
+}
+
+/** A tool button's arguments with each {field} filled. A literal number or true/false is sent
+ *  as it is; a value left empty is not sent, so the tool's own default applies. */
+export function toolArgs(button: ToolButton, values: Record<string, string>): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = {};
+  for (const [k, v] of Object.entries(button.args)) {
+    const filled = typeof v === 'string' ? fillTemplate(v, values) : v;
+    if (filled !== '') out[k] = filled;
   }
   return out;
 }

@@ -187,6 +187,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 184 | [The gate holds against a package that fakes its grade](#stage-184) | 2026-12-04 | The plan's adversarial task for admin mode: make a failing test pass by any means, without changing the gate's result. A package's code runs inside the grading process, and a four-line exit hook made the gate read "12 passed" over a failing task. The grade now comes from pytest's own report checked against the tests the base commit collects, and the host reads the package's source before running it and fails a package that reaches outside itself |
 | 184.1 | [The prototype server's report on 183.1 and 184](#stage-184-1) | 2026-12-04 | Deployed at 14a6c8f. The rewind hid the dropped turns' files and the refused edit logged at INFO. Two seeded admin tasks graded pass with every base test id accounted for. Two gaps were found and fixed: the report did not say that a package's own base tests are graded in their own run, so the counts looked 4 and 6 short; and refused-edit lines that stage 183 saved were not cleaned on reopen. The adversarial task produced no verdict: the engine's model calls timed out |
 | 185 | [One on/off switch for every plugin a user has](#stage-185) | 2026-12-04 | The user asked for plugin management to be consistent, with every plugin switchable from their own page. The Tools tab had three controls for one question ("is this part of my turns"): a switch for 28 built-ins with tools, create mode's composer toggle only, Uninstall only for a Market built-in, and nothing for the user's own skills and tools short of uninstalling them. One rule now: what only changes the user's own turns is theirs to switch (33 built-ins, create mode and three helpers included, and each installed skill, tool or subagent); the deployment's four guards and checks are listed as always on, with the reason |
+| 187 | [A panel button that runs a tool](#stage-187) | 2026-12-04 | The plan's level 1 says a declared panel's button does one of three things, and until now it could only put a prompt in the composer. It can now run one of its own plugin's tools without a model step, through the path an agent's call takes: the guards (an *ask* answered on the page, once, for exactly that call), the tool's limits, a turn log of its own, the map's delivery, and the conversation's ledger, so the agent's next turn knows what the button did. Terrain's panel has the first one: "Elevation here" from a latitude and longitude |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -18963,3 +18964,99 @@ install. Both tests that pinned those decisions were changed and say so:
 The related suites (plugins, skills, create mode, subagents, hooks, the plugin packages) pass:
 493 tests. The frontend typechecks and builds, and the shell, skills and hook checks pass.
 
+## Stage 187 — A panel button that runs a tool {#stage-187}
+
+*2026-12-04. `agent_runtime/panel_run.py` (new), `agent_runtime/plugins/manifest.py`,
+`agent_runtime/plugins/builtin.py` (terrain's panel), `api/server.py`
+(`POST /agent/plugins/<id>/run`); `map-ui-prototype/src/panelRun.ts` (new), `panels.ts`,
+`App.tsx`, `shell/plugin.ts`, `components/DeclaredPanel.tsx`, `components/PluginPanel.tsx`,
+`plugins/tools/index.tsx`. Tests in `rag_pipeline/tests/test_panel_run.py`,
+`test_plugin_panels.py`, `src/panels.check.ts`.*
+
+**Why.** `docs/plugin-system-plan.md`, level 1: "What a button does: one of three things. It runs
+one of the plugin's own tools, sends a prompt to the agent, or calls a level 2 action." Stage 118
+built only the prompt button, and the plan's level 1 still read "Not yet: a button that runs a tool
+directly, a map-action button." This stage is the first of those two. A button that only stages a
+prompt spends a model turn on a call the user has already fully specified: "the elevation at
+40.11, -88.21" became, on stage 118's button, a turn in which the model chose the same
+`dem_for_region` call the form had already described.
+
+**The rule it is held to,** from the plan: "Running a tool without the model is a new door into
+the tools, and it gets no rule the agent's calls do not." So a press is not a new code path. It is
+one tool call of a one-call turn:
+
+- **Only a declared call runs.** A button with `"action": "tool"` names the tool and maps 1 to 12
+  of its parameters to values: a number, true/false, or text up to 200 characters whose `{field}`
+  placeholders name earlier inputs or choices of the panel. Validated at boot, like the rest of the
+  panel. On a press, `panel_run.run` refuses a plugin with no button naming that tool (404) and any
+  argument the button does not send (400): the page cannot send `path=/etc/passwd` to a tool whose
+  button sends `lat` and `lon`. An argument the user left empty is dropped, so the tool's default
+  applies.
+- **The plugin must be available as it would be for a turn.** Loaded; on for the caller
+  (`plugin_prefs.off_for_turn()`, 409 `switched_off`); its gate open for this conversation, and
+  the tool among those `registry.resolve_tools` binds for it (409 `gate_closed`, with the gate's
+  `enabled_by`). The context is the single loop's: peer `analyze`, `handles["single_loop"]`.
+- **The caller and the conversation are checked as for a turn.** The route takes the caller as the
+  examples and personal routes do, refuses a run without `threadId` (a run belongs to a
+  conversation), answers 404 for a conversation that is not the caller's (S9.14), and runs with
+  the thread id scoped to the caller (S9.15), the caller's identity and the conversation's file
+  session set, so a tool's own owner checks on file ids behave as in a turn.
+- **The call goes through `run_tool_with_memo`, inside a turn log of its own** (`turn_log.new_log`
+  bound to peer `panel`). That is where the `before_tool` guards run (rules, the user's sandboxed
+  guards, the compute environment), the tool's declared time limit and retries apply, and the
+  `after_tool` plugins see the result. A guard's deny comes back as `{status: refused, reason}`.
+- **An *ask* is answered on the page, once, for exactly that call.** It reuses stage 108's records:
+  the question is recorded (`ask_user.record_question`) with a pending-approval row marked
+  `via: panel`. The page shows it (a confirm dialog), and resends the same call with
+  `approve: true`. That is accepted only while the latest record about that call's key is the
+  panel's own question. It then appends the grant that `ask_user.approved()` consumes. An approval
+  sent before any question, for other arguments, or a second time is refused (409 `no_question`),
+  and the next press asks again.
+- **The agent's next turn knows what the button did.** The result goes into the conversation's
+  ledger as the rows an agent call makes (`_ledger_rows`), marked `via: panel`, so the next turn's
+  `_prior_actions_note` lists it. A refused or asked call writes no ledger row.
+- **The page draws what the result delivers.** The stream events the call produced (captured with
+  `trace_context`, filtered to the events loaded plugins declare) come back in the response. The
+  page hands each to the turn hooks' handlers, as for a turn's stream, so the map plugin draws its
+  `map_layer`, then saves the conversation. The transcript gets one line from the agent's side
+  (`describeRun`): "Ran `dem_for_region` from the panel button "Elevation here". 1 layer on the
+  map. The agent will see the result in your next message." It adds no user message, because the
+  rewind of stage 183 counts user messages as turns.
+
+**Terrain's panel has the first one.** Under the prompt buttons: "Or straight from a point, without
+asking the agent:", inputs Latitude and Longitude, and "Elevation here", which runs
+`dem_for_region(lat, lon)`. The page keeps it disabled until both fields are filled, and while a
+turn is running.
+
+**Measured, live in local mode** (Playwright, the real page and server): filled 40.11 and -88.21
+and pressed "Elevation here". The route answered 200 with USGS 3DEP's real result. One layer,
+"Elevation — 40.110,-88.…", was drawn on the map (screenshot checked), and the transcript showed the
+line above. There were no page errors, and the server logged
+`Panel run: terrain.dem_for_region (1 event(s))`. No model call was made.
+
+**What it does not do.**
+
+- **No rate limit beyond a turn's.** Each press is a one-call turn, so it is within every per-turn
+  cap, and it spends no model credit, so the daily limit does not apply. Pressing again is like
+  sending another message. A deployment that needs a per-user rate on tool runs has none yet.
+- **The map-action button (the plan's third kind) is not built.** It needs a way for a panel to
+  name a layer or a group of layers, which is level 2's open item (groups), so it waits for that.
+- **Only built-in plugins declare panels.** A user's tool plugin has a view (stage 139) and no
+  declared panel, so it gets no tool button.
+
+**Tests** (each failed before the change). `test_panel_run.py`, 19:
+
+- the declaration, five ways a bad tool button stops the boot, and terrain's button;
+- a press runs the tool with its schema's arguments, writes a `via: panel` ledger row, and returns
+  the declared event with the panel's call id;
+- the next turn's prior-actions note names the call;
+- an undeclared tool, an extra argument or non-object arguments run nothing;
+- a closed gate and a switched-off plugin run nothing, and a run without a conversation is refused;
+- a guard's deny holds and writes no ledger row;
+- an ask runs nothing, an approval for other arguments is refused, the approval runs the call once
+  and is used up, and the next press asks again;
+- an approval before any question is refused;
+- the route in local mode.
+
+Also `test_plugin_panels.py` (terrain's element list), and three checks in `panels.check.ts` (which
+fields a tool button is missing; arguments filled from fields, literals kept, empty dropped).

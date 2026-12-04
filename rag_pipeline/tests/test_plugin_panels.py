@@ -62,5 +62,7 @@ def test_the_plugin_list_carries_the_declared_panels():
                                          "widget": "rs-embed-operations"}
     terrain = rows["terrain"]["panel"]
     validate_panel("terrain", terrain)
-    assert [e["type"] for e in terrain["elements"]] == ["text", "input", "choice", "button", "button"]
+    assert [e["type"] for e in terrain["elements"]] == ["text", "input", "choice", "button", "button",
+                                                        "text", "input", "input", "button"]
+    assert [e.get("action") for e in terrain["elements"] if e["type"] == "button"] == ["prompt", "prompt", "tool"]
     assert "panel" not in rows["kb"]

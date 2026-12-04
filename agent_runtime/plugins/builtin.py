@@ -559,6 +559,13 @@ def builtin_plugins() -> List[Plugin]:
                    {"type": "button", "label": "Flood at 3 m", "action": "prompt",
                     "template": "Show which ground around {place} would be under water if the "
                                 "water rose 3 m above its lowest point, on the map."},
+                   # The first button that runs a tool directly, with no model step (stage 187):
+                   # the call takes the agent's path (guards, turn log, ledger, the map's layer).
+                   {"type": "text", "text": "Or straight from a point, without asking the agent:"},
+                   {"type": "input", "id": "lat", "label": "Latitude", "placeholder": "40.11"},
+                   {"type": "input", "id": "lon", "label": "Longitude", "placeholder": "-88.21"},
+                   {"type": "button", "label": "Elevation here", "action": "tool",
+                    "tool": "dem_for_region", "args": {"lat": "{lat}", "lon": "{lon}"}},
                ]}),
         Plugin(id="rs_embed_zonal", peers=BOTH, order=190, tools=_rs_embed_zonal,
                factory="make_rs_embed_zonal_tools",

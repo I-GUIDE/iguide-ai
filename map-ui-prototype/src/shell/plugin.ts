@@ -63,6 +63,10 @@ export interface Shell {
   isResizing(): boolean;
   /** Add a message to the conversation. */
   push(m: ChatMessage): void;
+  /** Run one of a plugin's own tools from its panel's button (stage 187), for this conversation,
+   *  through the agent's path. Its stream events go to the plugins' turn handlers, as a turn's
+   *  would, and a line in the transcript says what ran. */
+  runTool(pluginId: string, tool: string, args: Record<string, unknown>, label: string): Promise<void>;
   setBusy(b: boolean): void;
   agentConfig(): AgentConfig;
   resolveUrl(u: string): string;

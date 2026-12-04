@@ -569,6 +569,12 @@ None.
 ships, named, or elements the UI draws (text, input, choice, a button that stages a prompt). It is
 validated at boot and served in `GET /agent/plugins`. Do not add a plugin id to frontend code to give
 it a panel; declare the panel.
+A button may also run one of its plugin's own tools with no model step (`"action": "tool"`,
+`agent_runtime/panel_run.py`, stage 187). It gets no rule an agent's call does not: only the call
+and arguments the button declares, the plugin on for the caller and open for the conversation,
+`run_tool_with_memo` inside a turn log of its own (so the guards run, and a guard's *ask* is
+answered on the page for exactly that call), and a ledger row `via: panel` the next turn reads. Do
+not add a second route that runs a tool for the page.
 
 **Rules are data the `rules` plugin applies** (`agent_runtime/rules.py`, stage 119): ask before or
 refuse a tool call whose arguments match, or check that the answer mentions something. They come

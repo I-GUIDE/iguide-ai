@@ -18,6 +18,7 @@ import { AuthError, authMessage } from './auth';
 import { fetchWhoAmI, listConversations, putConversation, getConversation, deleteConversation,
   type WhoAmI } from './agentClient';
 import { renderMarkdown } from './markdown';
+import { describeRun, runPanelTool } from './panelRun';
 import { describeToolCall } from './toolPhrases';
 import { unavailableChoice } from './modelChoice';
 import { REPLAY_KEY, ReplayStrip, type ReplayVerdict } from './components/ReplayStrip';
@@ -801,6 +802,44 @@ export default function App() {
     if (text.includes('\u0000')) throw new Error('that file is not text');
     return { name: known.name, text };
   }, [files, resolveUrl, asAgentConfig]);
+  // A panel button that runs a tool (stage 187). Not a turn: no user message (an edit counts user
+  // messages to line up with the server's turns), no model. Its stream events go to the plugins'
+  // turn handlers, as a turn's would, so the map draws the layer it delivers and the line that
+  // reports it carries the map's own record of what was added.
+  const runTool = useCallback(async (pluginId: string, tool: string, args: Record<string, unknown>, label: string) => {
+    let idx = -1;
+    setMessages((prev) => { idx = prev.length; return [...prev, { role: 'agent', streaming: true, trace: [] }]; });
+    const patch = (up: Partial<ChatMessage>) => setMessages((prev) => {
+      if (idx < 0 || idx >= prev.length) return prev;
+      const n = prev.slice(); n[idx] = { ...n[idx], ...up }; return n;
+    });
+    const trace: TraceLine[] = [];
+    const ctl = new AbortController();
+    const turn: TurnCtx = { text: label, signal: ctl.signal, patch, shell: host.shell(),
+                            addTrace: (t) => { trace.push(t); patch({ trace: [...trace] }); } };
+    const parts: TurnHooks[] = [];
+    for (const make of host.list('turn')) { const h = make(turn); if (h) parts.push(h); }
+    setBusy(true);
+    try {
+      let res = await runPanelTool(asAgentConfig(), pluginId, { tool, args, threadId: threadRef.current });
+      if (res.status === 'ask' && window.confirm(res.question)) {
+        res = await runPanelTool(asAgentConfig(), pluginId, { tool, args, threadId: threadRef.current, approve: true });
+      }
+      let drawn = 0;
+      if (res.status === 'ran') {
+        for (const ev of res.events) {
+          const h = parts.find((p) => p.events?.[ev.event]);
+          if (h) { h.events![ev.event](ev.data); if (ev.event === 'map_layer') drawn += 1; }
+        }
+        for (const h of parts) await h.settle?.();
+      }
+      patch({ text: describeRun(label, res, drawn), streaming: false });
+    } catch (e: any) {
+      patch({ text: `⚠ ${label}: ${e?.message || e}`, streaming: false });
+    } finally {
+      setBusy(false); setTurnsEnded((n) => n + 1);
+    }
+  }, [asAgentConfig]);
   const isResizing = useCallback(() => resizingRef.current, []);
   const setPref = useCallback((key: string, value: unknown) => setPrefs((p) => ({ ...p, [key]: value })), []);
   const reportDrawn = useCallback((ids: string[]) => setDrawnIds(ids), []);
@@ -814,13 +853,13 @@ export default function App() {
     newConversation: resetConversation, upload: onUpload,
     replay: REPLAY_KEY ? { meta: replayMeta, turnsEnded } : null,
     openMain, closeMain, toggleMain, isResizing,
-    push: pushMsg, setBusy,
+    push: pushMsg, setBusy, runTool,
     agentConfig: asAgentConfig, resolveUrl,
     pref: <T,>(key: string, fallback: T): T => (key in prefs ? (prefs[key] as T) : fallback),
     setPref, reportDrawn,
   }), [busy, mode, demoMode, tokenMode, tab, mainOpen, mainKey, files, readFile, replayMeta, turnsEnded, prefs,
        exampleIdentity, cfg, setTab, hideSidebar, foldIfNarrow, ask, resetConversation, onUpload,
-       openMain, closeMain, toggleMain, isResizing, pushMsg, asAgentConfig, resolveUrl, setPref, reportDrawn]);
+       openMain, closeMain, toggleMain, isResizing, pushMsg, runTool, asAgentConfig, resolveUrl, setPref, reportDrawn]);
   host.publish(shell);
   const sidebar = host.keyed('tabs', tab);
   // Only a pane that exists can be open: without a plugin in `main` the page stays a chat page.

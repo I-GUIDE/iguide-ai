@@ -1,0 +1,165 @@
+"""A panel button that runs one of its plugin's own tools (architecture stage 187).
+
+plugin-system-plan.md, "Frontend contributions", level 1: a declared panel's button can do one of
+three things, and until this stage it could only put a prompt in the composer. This is the second:
+run a tool directly, without a model step. The plan's rule for it: "Running a tool without the
+model is a new door into the tools, and it gets no rule the agent's calls do not." So the call
+goes through the path every tool call of a turn takes, ``run_tool_with_memo``, inside a turn log of
+its own:
+
+- the ``before_tool`` guards (rules, user hooks, compute environment), with an *ask* answered by
+  the user on the page, bound to exactly this call (``ask_user``'s approval record);
+- the tool's declared time limit and retries;
+- the turn log, whose result the ``after_tool`` plugins see, so the map draws the layers it
+  delivers;
+- and the conversation's ledger, so the agent's next turn knows what the button did.
+
+Only a call a button declares can be run: the plugin must declare a ``tool`` button naming the
+tool, and the arguments sent must be the ones that button declares. The plugin must be loaded, on
+for the caller, and its gate open for this conversation, as it would be for a turn.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from typing import Any, Dict, List, Mapping, Optional
+
+logger = logging.getLogger(__name__)
+
+#: The peer name a panel run records under, in the turn log and the ledger.
+PEER = "panel"
+
+
+class PanelRunError(Exception):
+    status = 400
+
+    def __init__(self, message: str, *, status: int = 400, reason: str = "") -> None:
+        super().__init__(message)
+        self.status, self.reason = status, reason
+
+
+def declared_button(plugin: Any, tool: str) -> Optional[Mapping[str, Any]]:
+    """The ``tool`` button of *plugin*'s panel that names *tool*, or None."""
+    panel = getattr(plugin, "panel", None) or {}
+    for el in panel.get("elements") or []:
+        if isinstance(el, Mapping) and el.get("type") == "button" and el.get("action") == "tool" \
+                and el.get("tool") == tool:
+            return el
+    return None
+
+
+def _check_args(button: Mapping[str, Any], args: Any) -> Dict[str, Any]:
+    declared = button.get("args") or {}
+    if not isinstance(args, Mapping):
+        raise PanelRunError("send args as an object")
+    extra = sorted(set(args) - set(declared))
+    if extra:
+        raise PanelRunError(f"this button does not send {', '.join(extra)}; it sends "
+                            f"{', '.join(sorted(declared)) or 'no arguments'}")
+    # An argument the user left empty is not sent, so the tool's default applies.
+    return {k: v for k, v in args.items() if v not in (None, "")}
+
+
+def _ledger(name: str, args: Mapping[str, Any], call_id: str, text: str) -> List[Dict[str, Any]]:
+    from agent_runtime.supervisor.graph import _ledger_rows
+
+    rows = _ledger_rows({"name": name, "args": dict(args), "tool_call_id": call_id, "content": text})
+    for row in rows:
+        row["via"] = PEER     # the user pressed a button; no model chose this call
+    return rows
+
+
+def _approval_pending(thread_id: Optional[str], key: str) -> bool:
+    """Whether the latest record about this call is the question a panel run asked."""
+    from agent_runtime import ask_user
+    from agent_runtime.session_memory import get_session_actions
+
+    last = None
+    for row in get_session_actions(thread_id):
+        if row.get("call_key") == key:
+            last = row
+    return bool(last) and last.get("tool") == ask_user.APPROVAL and last.get("via") == PEER
+
+
+def run(plugin_id: str, tool: str, args: Any, *, thread_id: Optional[str],
+        approve: bool = False, code_exec: Optional[bool] = None) -> Dict[str, Any]:
+    """Run *tool* of *plugin_id* for the conversation *thread_id* (already scoped to the caller).
+
+    Returns ``{status, ...}``: ``ran`` with the tool's ``content`` and the stream ``events`` its
+    result produced (the map's layers); ``refused`` with the reason; or ``ask`` with the question a
+    guard asks, which the page shows and answers by sending the same call with ``approve``.
+    Raises ``PanelRunError`` for a call no button declares, or a plugin that is not available.
+    """
+    from agent_runtime import ask_user, plugins, turn_log
+    from agent_runtime.executor_factory import NOT_RUN_ASKED, NOT_RUN_WAITING, run_tool_with_memo
+    from agent_runtime.plugin_prefs import off_for_turn
+    from agent_runtime.session_memory import append_session_actions
+    from agent_runtime.streaming_trace import trace_context
+
+    if not thread_id:
+        raise PanelRunError("a panel run belongs to a conversation: send threadId")
+    registry = plugins.registry()
+    try:
+        plugin = registry.get(plugin_id)
+    except Exception:  # noqa: BLE001
+        raise PanelRunError(f"no plugin {plugin_id} is loaded here", status=404) from None
+    button = declared_button(plugin, tool)
+    if button is None:
+        raise PanelRunError(f"{plugin_id} declares no button that runs {tool}", status=404)
+    clean = _check_args(button, args)
+    if plugin_id in off_for_turn():
+        raise PanelRunError(f"{plugin_id} is switched off for you (Tools > Installed)",
+                            status=409, reason="switched_off")
+    ctx = plugins.TurnContext(peer="analyze", thread_id=thread_id, code_exec=code_exec, unified=True)
+    ctx.handles["single_loop"] = True
+    try:
+        open_ = plugin.when(ctx)
+    except Exception:  # noqa: BLE001 - a gate that raises reads as closed
+        open_ = False
+    found = [t for t in (registry.resolve_tools(ctx) if open_ else [])
+             if getattr(t, "name", None) == tool]
+    if not found:
+        raise PanelRunError(f"{tool} is not available in this conversation"
+                            + (f" ({plugin.enabled_by})" if getattr(plugin, "enabled_by", "") else ""),
+                            status=409, reason="gate_closed")
+    target = found[0]
+    key = turn_log.call_key(tool, clean)
+    if approve:
+        if not _approval_pending(thread_id, key):
+            raise PanelRunError("nothing is waiting for approval for this call", status=409,
+                                reason="no_question")
+        append_session_actions(thread_id, [{"tool": "approval_reply", "call_key": key,
+                                            "granted": True, "via": PEER}])
+
+    log = turn_log.new_log()
+    log.thread_id = thread_id
+    call_id = f"panel_{uuid.uuid4().hex[:12]}"
+    events: List[Dict[str, Any]] = []
+    with trace_context(lambda _item: None, recorder=events.append, agent_role="panel"):
+        with turn_log.bind(log, PEER):
+            result = run_tool_with_memo(tool, clean, call_id, lambda: target.invoke(clean))
+    content = getattr(result, "content", result)
+    text = content if isinstance(content, str) else json.dumps(content, default=str)
+    question = getattr(log, "question", None)
+    if question or text in (NOT_RUN_ASKED, NOT_RUN_WAITING):
+        question = dict(question or {})
+        question.setdefault("call_key", key)
+        record = dict(question)
+        ask_user.record_question(thread_id, record, f"(the {plugin_id} panel's {button.get('label')} button)")
+        append_session_actions(thread_id, [{"tool": ask_user.APPROVAL, "call_key": key, "via": PEER}])
+        logger.info("Panel run asks first: %s.%s", plugin_id, tool)
+        return {"status": "ask", "question": question.get("question") or f"Run {tool}?",
+                "tool": tool, "args": clean}
+    if getattr(result, "status", None) == "error" and text.startswith("NOT RUN:"):
+        logger.info("Panel run refused: %s.%s", plugin_id, tool)
+        return {"status": "refused", "reason": text, "tool": tool}
+    append_session_actions(thread_id, _ledger(tool, clean, call_id, text))
+    logger.info("Panel run: %s.%s (%d event(s))", plugin_id, tool, len(events))
+    return {"status": "ran", "tool": tool, "args": clean, "callId": call_id,
+            "ok": getattr(result, "status", None) != "error", "content": text,
+            "events": [{"event": e.get("event"), "data": e.get("data")} for e in events
+                       if e.get("event") in registry.stream_events()]}
+
+
+__all__ = ["PEER", "PanelRunError", "declared_button", "run"]

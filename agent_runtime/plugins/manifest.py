@@ -87,12 +87,15 @@ def _always(ctx: Any) -> bool:
 #                                            a built-in whose controls are bespoke (rs-embed).
 #   {"title", "slot", "elements": [...]}     drawn from elements: text, an input, a choice, and a
 #                                            button that puts a prompt built from them in the
-#                                            composer (or sends it).
+#                                            composer, or (stage 187) runs one of the plugin's own
+#                                            tools with arguments built from them
+#                                            (``agent_runtime/panel_run.py``).
 # A frontend that does not know a widget's name shows nothing for it.
 
 PANEL_SLOTS = frozenset({"composer", "sidebar"})
 PANEL_ELEMENTS = frozenset({"text", "input", "choice", "button"})
-PANEL_ACTIONS = frozenset({"prompt"})
+PANEL_ACTIONS = frozenset({"prompt", "tool"})
+_TOOL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _PLACEHOLDER_RE = re.compile(r"\{([a-z][a-z0-9_]{0,31})\}")
 _WIDGET_RE = re.compile(r"^[a-z][a-z0-9-]{1,47}$")
@@ -156,6 +159,27 @@ def validate_panel(plugin_id: str, panel: Any) -> None:
             raise bad(f"{where}: label needs 1 to 40 characters")
         if el.get("action") not in PANEL_ACTIONS:
             raise bad(f"{where}: action must be one of {sorted(PANEL_ACTIONS)}")
+        if el["action"] == "tool":
+            # Runs one of the plugin's own tools (stage 187). Which tools the plugin binds is known
+            # only for a turn, so that is checked when the button is pressed (panel_run).
+            if not isinstance(el.get("tool"), str) or not _TOOL_RE.match(el["tool"]):
+                raise bad(f"{where}: tool must name one of the plugin's tools")
+            args = el.get("args")
+            if not isinstance(args, Mapping) or not args or len(args) > 12:
+                raise bad(f"{where}: args must map 1 to 12 of the tool's parameters to values")
+            for param, value in args.items():
+                if not isinstance(param, str) or not _FIELD_RE.match(param):
+                    raise bad(f"{where}: args: {param!r} is not a parameter name")
+                if isinstance(value, bool) or isinstance(value, (int, float)):
+                    continue
+                if not _text(value, 200):
+                    raise bad(f"{where}: args.{param} must be a number, true/false, or text of "
+                              "1 to 200 characters")
+                unknown = [n for n in _PLACEHOLDER_RE.findall(value) if n not in fields]
+                if unknown:
+                    raise bad(f"{where}: args.{param} names {unknown}, which no earlier input or "
+                              "choice declares")
+            continue
         template = el.get("template")
         if not _text(template, 1000):
             raise bad(f"{where}: template needs 1 to 1000 characters")
