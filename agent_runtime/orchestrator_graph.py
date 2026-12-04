@@ -135,9 +135,11 @@ def build_orchestrator_graph(
             route = "capabilities"
         else:
             route = "fast" if is_trivial_query(query) else "orchestrate"
+        from agent_runtime.single_loop import say  # its own wording in a single-loop turn (stage 211)
+
         emit_trace_event(
             "node_started",
-            {"stage": "triage", "message": "Routing the request"},
+            {"stage": "triage", "message": say("Routing the request")},
             node="triage",
         )
         # `fast` / `capabilities` / `orchestrate` are node names in THIS graph. "Routed to
@@ -151,7 +153,7 @@ def build_orchestrator_graph(
         emit_trace_event(
             "node_completed",
             {"stage": "triage", "route": route,
-             "message": _ROUTE_NAMES.get(route, f"Routed to {route}")},
+             "message": say(_ROUTE_NAMES.get(route, f"Routed to {route}"))},
             node="triage",
         )
         return {"route": route}

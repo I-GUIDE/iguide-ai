@@ -1971,7 +1971,7 @@ def _run_peer(name: str, call, state: SupervisorState):
         emit_trace_event(
             "node_completed",
             {"stage": name, "status": "error",
-             "message": f"{name} peer failed: {failure['error'][:160]}"},
+             "message": _say(f"{name} peer failed: {failure['error'][:160]}")},
             node=name,
         )
         return None, failure
@@ -4661,6 +4661,13 @@ UNIFIED_PEER_ENV = "AGENT_UNIFIED_PEER"
 # Declared per tool (`method_source`); read as `_METHOD_TOOLS`.
 
 
+def _say(text: str) -> str:
+    """The trace text in this turn's wording: the single loop's own (stage 211), else as given."""
+    from agent_runtime.single_loop import say
+
+    return say(text)
+
+
 def _decision_sentence(nxt: str, why: str) -> Optional[str]:
     """A sentence for a supervisor decision a reader would otherwise misread, or None.
 
@@ -5643,14 +5650,17 @@ def make_nodes(
         # whose map was already drawn went looking for documents. Shown whole: a 200-character
         # cut stopped it mid-word ("…plus citywide and highest-").
         _said = (getattr(decided, "reason", "") or "").strip() if why == "decision" else ""
+        from agent_runtime.single_loop import say  # its own wording in a single-loop turn (stage 211)
+
         emit_trace_event(
             "node_completed",
             {"stage": "supervisor", "route": nxt,
-             "message": f"Next: {nxt}" + (f" — {_said}" if _said else "")},
+             "message": say(f"Next: {nxt}") + (f" — {_said}" if _said else "")},
             node="supervisor",
         )
         _reason = _decision_sentence(nxt, why)
         if _reason:
+            _reason = say(_reason)
             emit_trace_event(
                 "decision",
                 {"kind": "supervisor_decision", "route": nxt, "why": why,
@@ -5790,7 +5800,9 @@ def make_nodes(
 
     def analysis_node(state: SupervisorState) -> Dict[str, Any]:
         q = state.get("query", "")
-        emit_trace_event("node_started", {"stage": "analyze", "message": "Running analysis workflow"}, node="analyze")
+        from agent_runtime.single_loop import say  # its own wording in a single-loop turn (stage 211)
+
+        emit_trace_event("node_started", {"stage": "analyze", "message": say("Running analysis workflow")}, node="analyze")
         log = turn_log.log_for_state(state)
         with turn_log.bind(log, "analyze", _turn_brief(state)) as bound_run:
             raw, failure = _run_peer(
@@ -5811,7 +5823,7 @@ def make_nodes(
         log.record_needs("analyze", bound_run.run, needs)
         bound = clean.pop("bound_tools", None) if isinstance(clean, dict) else None
         docs_ = clean.pop("bound_tool_docs", None) if isinstance(clean, dict) else None
-        emit_trace_event("node_completed", {"stage": "analyze", "message": "Analysis workflow complete"}, node="analyze")
+        emit_trace_event("node_completed", {"stage": "analyze", "message": say("Analysis workflow complete")}, node="analyze")
         # A second run of this peer in the same turn (a re-grounding pass, a queued need) ADDS to
         # the turn's record; see _merge_peer_result.
         update: Dict[str, Any] = {**logged,
@@ -6188,8 +6200,8 @@ def make_nodes(
                 emit_trace_event(
                     "node_completed",
                     {"stage": "synthesize",
-                     "message": f"answer not grounded — re-running {_reground_to} to "
-                                f"establish: {'; '.join(g[:80] for g in gaps[:2])}"},
+                     "message": _say(f"answer not grounded — re-running {_reground_to} to "
+                                     f"establish: {'; '.join(g[:80] for g in gaps[:2])}")},
                     node="synthesize",
                 )
                 _LEDGER_LOG.info("re-grounding pass: %d unsupported claim(s): %s",

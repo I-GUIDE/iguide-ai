@@ -214,6 +214,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 206 | [A third markup shape, and a promise after the retry](#stage-206) | 2026-12-04 | The prototype's all-off probe at ed25115: Q1 ended in `<analysis_agent:geocode_places> {…}</analysis_agent:geocode_places>`, a third markup shape stage 203 did not read; on Q3 the promise check fired and the retry promised again, which shipped. The shape is read (JSON after the tag only), and an answer that still ends on a promise in a turn with no tool call gets a marked correction. 0 of 443 recorded answers trigger either |
 | 207 | [Each admin's own GitHub account](#stage-207) | 2026-12-04 | Asked: "Can each admin use their own github credential … and author their pull requests?" Every admin run had opened with one shared token. A GitHub App's user token now pushes and opens a connected admin's pull request, and the commit names them as author with the agent as co-author. The return from GitHub is finished by the page with its own sign-in, so an admin cannot keep another's account. Off unless the App is configured. Also fixed: the admin page's request loop, ~7,800 requests in a few seconds |
 | 209 | [Tabs in the pane beside the chat](#stage-209) | 2026-12-04 | Asked: "Can we add tabs for the panels and allow multiple panels to be opened at the same time." The pane held one panel, and opening the notebook unmounted the map (camera and instance gone). It now holds tabs. Each open panel stays mounted behind the front one, hidden by `visibility`. In the browser the map stayed the same live instance across switches, and re-measured to its container (508×805) after a seam drag made behind the notebook. Frontend only |
+| 211 | [A single-loop turn's trace says what runs](#stage-211) | 2026-12-04 | Asked through the prototype session: "revise the SSE messages to make them more consistent with what the agent is actually doing." A single-loop turn showed "Supervisor started / Next: analyze / Running analysis workflow / … / Supervisor finished", which a user read as the multi-agent version. The text of those events now comes from a table in `single_loop.py` in a single-loop turn ("Agent started / The agent takes the request / Working with its tools / …"). Event names, stages, nodes and routes are unchanged, and the peers keep their labels. Five scripted turns show no peer wording |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -20898,4 +20899,70 @@ pane is stacked on top.
 - `tsc --noEmit` passes, and so do `check:shell` (the shell still loads no plugin code), `check:slots`, `check:hooks`,
   `check:admin`, `check:panels` and `check:auth`.
 - No backend file changed.
+
+## Stage 211 — A single-loop turn's trace says what runs {#stage-211}
+
+Asked on 2026-12-04, relayed by the prototype server session in the user's words: "ask dsh to revise
+the SSE messages to make them more consistent with what the agent is actually doing."
+
+**What the user saw.** A notebook turn on the prototype (55943f0, `AGENT_LOOP=single`) showed:
+
+> Routing the request / Routed to the full agent / Supervisor started / Next: analyze / Running
+> analysis workflow / Asking deepseek-v4-flash / … tool rows … / Analysis workflow complete / Next:
+> done / Composing answer / Answer composed / Supervisor finished
+
+They read it as the multi-agent version running. It was not. The single loop walks the
+supervisor graph's nodes (stage 196) behind a fixed route (`single_loop.decide`), and no model
+routes anything. The wrapper (`orchestration.py`), the triage (`orchestrator_graph.py`) and the
+graph's nodes are shared with the peers, and so were their labels.
+
+**Change.** `single_loop.say(text)` returns the text unchanged for the peers. In a single-loop turn
+it returns that turn's own wording, from two tables:
+
+- `TRACE`, for whole texts:
+
+  | Peers | Single loop |
+  |---|---|
+  | Routing the request | Reading the request |
+  | Routed to the full agent | Handing it to the agent |
+  | Routed to a direct answer | Answering directly |
+  | Routed to the capability summary | Answering from the list of tools |
+  | Supervisor started | Agent started |
+  | Next: analyze | The agent takes the request |
+  | Running analysis workflow | Working with its tools |
+  | Analysis workflow complete | Done with its tools |
+  | Next: done | The agent is done |
+  | Running analyze, asked for by synthesize | Running the agent again, asked for by the answer check |
+  | Supervisor finished | Turn finished |
+
+- `TRACE_OPENINGS`, for texts whose detail follows a fixed opening:
+  - "analyze peer failed: …" becomes "The agent's run failed: …";
+  - "answer not grounded — re-running analyze to establish: …" becomes "answer not grounded — the
+    agent runs again to establish: …".
+
+Eight emission sites pass their text through it: two in the wrapper, two in the triage, and the
+supervisor's route line, the loop node's pair, the peer-failure line, the re-grounding line and the
+decision sentence in `supervisor/graph.py`. A text the tables do not name is the same in both
+loops ("Composing answer", "Asking deepseek-v4-flash", the audit summary).
+
+**What stays.** Event names, `stage`, `node` and `route` are unchanged, because clients fold the
+trace and read the lifecycle by them. `ChatPanel`'s routing fold, for one, matches on node and
+event, not on text. The peers are frozen (2026-12-01) and keep every label. The source checks in
+`test_trace_messages.py` now look for the peers' strings inside `single_loop.say(...)`.
+
+**Measured.**
+
+- `test_single_loop_trace_labels.py`, 18 tests. Before the change, 13 failed and the 3 peers cases
+  passed. The 2 added afterwards (the openings, and the capability route) fail without the
+  tables too.
+- Five scripted single-loop turns from the stage 196 parity set (one pass, a re-grounding pass, a
+  question that ends the turn, the loop raising, the composition raising) emit no line containing "supervisor", "routed", "routing", "next:", "analysis workflow", "peer",
+  "analyze" or "synthesize".
+- One pass now reads: The agent takes the request / Working with its tools / Done with its tools /
+  The agent is done / Composing answer / grounded.
+- The parity set still passes, which means both drivers emit the same text.
+- A live stream from the local server (local mode, "What tools do you have?") showed: Reading the
+  request / Answering from the list of tools / Describing available tools.
+- A full agent turn needs a model key, which this container does not have. It is asked of the
+  prototype after deploy.
 
