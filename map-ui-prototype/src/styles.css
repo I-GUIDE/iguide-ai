@@ -627,7 +627,9 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
    this has to stay last in the file to win. The map instance goes with the pane, which is only
    safe because AgentMap now clears window.__map on unmount. */
 @media (max-width: 760px) {
-  .app.map-on .mapwrap, .app.map-on .viewpane, .app.map-on .splitter { display: none; }
+  /* .mainpanes too since stage 209 wrapped the panes in it: left out, a phone showed an empty tab
+     strip and pushed the chat off the screen (found in stage 210.4). */
+  .app.map-on .mapwrap, .app.map-on .viewpane, .app.map-on .splitter, .app.map-on .mainpanes { display: none; }
   .app.map-on .chat { flex: 1; width: auto; max-width: 900px; margin: 0 auto; }
 }
 
@@ -1105,7 +1107,31 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .nb-md code { background: #f1f3f5; padding: 0 3px; border-radius: 3px; font-size: 12.5px; }
 .nb-md pre { background: #f6f8fa; padding: 6px 10px; border-radius: 6px; }
 .nb-failed .nb-src { border-color: #e0a59b; }
-.nb-asks { display: flex; gap: 6px; margin-top: 5px; opacity: .55; }
-.nb-cell:hover .nb-asks, .nb-asks:focus-within { opacity: 1; }
-.nb-ask { font-size: 11.5px; padding: 1px 8px; border: 1px solid var(--line, #d9dee5); border-radius: 999px; background: #fff; color: #374151; cursor: pointer; }
-.nb-ask:disabled { opacity: .5; cursor: default; }
+/* Stage 210.4: icon buttons, selecting cells, the chip in the composer. */
+.nb-ibtn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0 !important;
+  border: 0; border-radius: 7px; background: transparent; color: var(--ink); cursor: pointer; flex: none; }
+.nb-ibtn:hover:not(:disabled) { background: var(--soft2); }
+.nb-ibtn:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.nb-ibtn:disabled { opacity: .35; cursor: default; }
+.nb-divider { width: 1px; height: 18px; background: var(--line); margin: 0 2px; flex: none; }
+.nb-kernel { display: inline-flex; align-items: center; gap: 5px; }
+.nb-dot { width: 7px; height: 7px; border-radius: 50%; background: #9ca3af; }
+.nb-k-running .nb-dot { background: #22a05a; }
+.nb-k-busy { background: #fff4e0; color: #8a5300; }
+.nb-k-busy .nb-dot { background: #e69500; }
+.nb-gutter .nb-run { width: 26px; height: 26px; color: var(--muted); visibility: hidden; }
+.nb-cell:hover .nb-run, .nb-cell:focus-within .nb-run, .nb-selected .nb-run, .nb-running .nb-run { visibility: visible; }
+.nb-selected .nb-run { color: var(--brand); }
+@media (hover: none) { .nb-gutter .nb-run { visibility: visible; } }
+.nb-cell { border: 1px solid transparent; border-radius: 8px; padding: 2px 4px 2px 0; cursor: default; }
+.nb-cell:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.nb-selected { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 7%, transparent); }
+.nb-err strong { display: inline-flex; align-items: center; gap: 4px; }
+.nb-link { border: 0; background: none; padding: 0; color: var(--link); text-decoration: underline; cursor: pointer; font: inherit; }
+.nb-chip-row { padding: 6px 10px 0; }
+.nb-chip { display: inline-flex; align-items: center; max-width: 100%; border: 1px solid var(--brand); border-radius: 999px;
+  background: color-mix(in srgb, var(--brand) 8%, var(--panel)); font-size: 12.5px; }
+.nb-chip-open { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; color: var(--ink); padding: 2px 4px 2px 9px;
+  cursor: pointer; font: inherit; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb-chip-x { display: inline-flex; border: 0; background: none; color: var(--muted); padding: 3px 7px 3px 3px; cursor: pointer; border-radius: 999px; }
+.nb-chip-x:hover { color: var(--ink); }

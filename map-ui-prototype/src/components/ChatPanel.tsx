@@ -525,6 +525,8 @@ export function ChatPanel(p: Props) {
   // The chat's own starter questions, unless a plugin has others for what is open now (a
   // panel's), and not on a tab that brings its own (the Workflows steps).
   const starters = host.list('chat.starters').map((pick) => pick(shell)).find((x) => x) ?? SUGGESTIONS;
+  // A hook per entry; the list is fixed once the plugins have loaded, so the calls keep their order.
+  const pluginPlaceholder = host.list('composer.placeholder').map((e) => e.usePlaceholder()).find((x) => x) ?? null;
   const showStarters = host.keyed('tabs', shell.tab)?.starters !== false;
   const composer: ComposerApi = {
     busy: p.busy, sent,
@@ -885,7 +887,7 @@ export function ChatPanel(p: Props) {
             <input type="file" multiple style={{ display: 'none' }} onChange={(e) => { addFiles(Array.from(e.target.files || [])); (e.target as HTMLInputElement).value = ''; }} />
           </label>
           <textarea ref={taRef} value={text} rows={1}
-            placeholder={pending.length ? 'Ask about the attached files…' : p.mode === 'live' ? 'Ask me anything…' : 'Offline demo — try “show hospitals here”'}
+            placeholder={pluginPlaceholder || (pending.length ? 'Ask about the attached files…' : p.mode === 'live' ? 'Ask me anything…' : 'Offline demo — try “show hospitals here”')}
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => {
               // A pasted screenshot or copied file is attached like a picked one; pasted text is

@@ -859,8 +859,10 @@ export default function App() {
         for (const h of parts) await h.settle?.();
       }
       patch({ text: describeRun(label, res, drawn), streaming: false });
+      return res;
     } catch (e: any) {
       patch({ text: `⚠ ${label}: ${e?.message || e}`, streaming: false });
+      return null;
     } finally {
       setBusy(false); setTurnsEnded((n) => n + 1);
     }

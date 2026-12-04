@@ -6,6 +6,7 @@
 //
 // A plugin is trusted code this repository ships and reviews. A user's own plugin never runs in
 // the page: its interface is a declared panel the page draws (src/panels.ts).
+import type { PanelRunResult } from '../panelRun';
 import type { ComponentType } from 'react';
 import type { AgentConfig, FileRecord, StreamOpts, StreamResult, TraceLine } from '../agentClient';
 import type { AgentCfg, Attachment, ChatMessage, Mode } from '../components/ChatPanel';
@@ -73,8 +74,9 @@ export interface Shell {
   push(m: ChatMessage): void;
   /** Run one of a plugin's own tools from its panel's button (stage 187), for this conversation,
    *  through the agent's path. Its stream events go to the plugins' turn handlers, as a turn's
-   *  would, and a line in the transcript says what ran. */
-  runTool(pluginId: string, tool: string, args: Record<string, unknown>, label: string): Promise<void>;
+   *  would, and a line in the transcript says what ran. Resolves to the run's result (null when
+   *  the request failed), so a pane can say a change did not take (stage 210.3). */
+  runTool(pluginId: string, tool: string, args: Record<string, unknown>, label: string): Promise<PanelRunResult | null>;
   /** The conversation's thread id, for a plugin that calls a route of its own for this
    *  conversation (the notebook panel's quiet reads, stage NB1). */
   threadId(): string;
@@ -191,6 +193,8 @@ export interface ShellSlotTypes {
   'composer.buttons': { Component: ComponentType };
   'composer.top': { Component: ComponentType };
   'composer.above': { Component: ComponentType<{ composer: ComposerApi }> };
+  /** The message box's placeholder, from a hook: the first plugin with one wins (stage 210.4). */
+  'composer.placeholder': { usePlaceholder(): string | null };
   /** Starter questions in place of the chat's own, or null to leave them. First answer wins. */
   'chat.starters': (shell: Shell) => string[] | null;
   'chat.toolbar': { Component: ComponentType };
@@ -213,6 +217,7 @@ export const SHELL_SLOTS: Record<keyof ShellSlotTypes, SlotDecl> = {
   'composer.buttons': { kind: 'list', about: 'Round buttons in the composer, left of Attach.' },
   'composer.top': { kind: 'list', about: 'Notices inside the composer, above the box.' },
   'composer.above': { kind: 'list', about: 'Panels directly above the composer, which can put a question in it.' },
+  'composer.placeholder': { kind: 'list', about: 'The message box\'s placeholder while a plugin has context for the next message (selected notebook cells). A hook; the first non-null wins.' },
   'chat.starters': { kind: 'list', about: 'Starter questions in place of the chat\'s own.' },
   'chat.toolbar': { kind: 'list', about: 'Controls above the transcript.' },
   'settings.rows': { kind: 'list', about: 'Rows at the end of the connection settings.' },

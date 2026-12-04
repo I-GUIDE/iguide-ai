@@ -7,7 +7,8 @@ import type { PanelDecl } from '../../panels';
 import { runPanelTool } from '../../panelRun';
 import type { Shell } from '../../shell/plugin';
 import { createStore } from '../../shell/store';
-import { EMPTY_STATE, type NotebookState, type StreamEvent, applyEvent, argsFor, toolControl } from './model';
+import { EMPTY_STATE, type NotebookState, type Selection, type StreamEvent, applyEvent, argsFor, keepSelection,
+         selectCells, toolControl } from './model';
 
 export const BACKEND = 'notebook';
 
@@ -17,9 +18,13 @@ export interface Store extends NotebookState {
   /** A line about what the pane is doing (opening, listing), or null. */
   working: string | null;
   error: string | null;
+  /** Cells the user selected, sent with their next messages until cleared (stage 210.4). */
+  selected: Selection | null;
+  /** Where a shift-click range starts. */
+  anchor: number | null;
 }
 
-export const EMPTY: Store = { ...EMPTY_STATE, panel: null, working: null, error: null };
+export const EMPTY: Store = { ...EMPTY_STATE, panel: null, working: null, error: null, selected: null, anchor: null };
 export const nbStore = createStore<Store>(EMPTY);
 
 /** A `notebook` event. Returns true when it is a notebook this conversation had not shown yet. */
@@ -28,9 +33,21 @@ export function receive(ev: StreamEvent): boolean {
   nbStore.set((s) => {
     const next = applyEvent(s, ev);
     fresh = next.fresh;
-    return { ...s, ...next.state, error: next.fresh || 'notebooks' in ev ? null : s.error };
+    const selected = keepSelection(s.selected, next.state.books);
+    return { ...s, ...next.state, selected, anchor: selected ? s.anchor : null,
+             error: next.fresh || 'notebooks' in ev ? null : s.error };
   });
   return fresh;
+}
+
+/** A click on a cell (shift for a range). */
+export function clickCell(path: string, index: number, shift: boolean): void {
+  nbStore.set((s) => ({ ...s, ...(({ sel, anchor }) => ({ selected: sel, anchor }))(
+    selectCells(s.selected, s.anchor, path, index, shift)) }));
+}
+
+export function clearSelection(): void {
+  nbStore.set((s) => (s.selected ? { ...s, selected: null, anchor: null } : s));
 }
 
 export function openBook(path: string): void {

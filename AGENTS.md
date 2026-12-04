@@ -968,7 +968,11 @@ the sandbox, one per notebook, reaped when idle. The container keeps `--network 
 run, it mounts the conversation's workspace read-write rather than a copy, because it outlives a
 call, so what a cell writes is there at once; the dependency cache is still read-only. Every
 notebook tool call sends the notebook to the page as a `notebook` event, and the pane runs cells
-only through the panel actions the plugin declares.
+only through the panel actions the plugin declares. To ask about cells, the user selects them and
+writes in the chat (stage 210.4). The request names only the notebook and the cell indexes
+(`notebookSelection`), and the plugin's `step_context` reads the cells from the saved file; never
+take a cell's text from the page. A number a person reads counts cells from 1, and a tool argument
+counts from 0 (stage 210.3).
 
 **A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
 `skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at

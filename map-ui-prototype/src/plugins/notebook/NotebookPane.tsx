@@ -1,22 +1,26 @@
 // The notebook beside the chat (architecture stages 210 and NB1, merged in 210.2): the notebook
 // the agent is working on, as it stands after its last tool call, with its live kernel's state.
 // The user runs a cell, runs everything from a fresh kernel, interrupts, restarts, edits a cell,
-// downloads the notebook, or stages a question about a cell (Explain, Fix, Extend).
+// or downloads the notebook. To ask the agent about cells, they select them (click, shift-click
+// for a range; Esc or the chip's × clears) and write in the chat: the selection goes with the message, and the
+// agent reads those cells from the saved file (stage 210.4; it replaced NB1's Explain, Fix and
+// Extend buttons).
 //
 // Every button is a control the notebook plugin's panel declares (its manifest's `controls`). A
 // tool button goes through `shell.runTool`, the panel-run path (agent_runtime/panel_run.py): the
 // same guards and ledger as the agent's own calls, a value the control writes as it is pinned,
 // and the agent's next turn sees what the user ran. Its `notebook` event comes back through the
-// same handler a turn's does. A prompt button puts its text in the composer for the user to send.
+// same handler a turn's does.
 import { useEffect, useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { useShell } from '../../shell/ShellContext';
 import type { Shell } from '../../shell/plugin';
 import { useStore } from '../../shell/store';
-import { argsFor, cellValues, notes, promptControls, promptFor, runLine, toolControl } from './model';
+import { Icon } from './icons';
+import { argsFor, cellValues, cellsPhrase, notes, runLine, toolControl } from './model';
 import { htmlFrame, htmlHeight, ipynbText, joined, markdownBlocks, shown, spans,
          type NbCell, type Shown } from './nb';
-import { BACKEND, loadPanel, nbStore, openBook, quietRead } from './store';
+import { BACKEND, clearSelection, clickCell, loadPanel, nbStore, openBook, quietRead } from './store';
 
 function Inline({ text }: { text: string }) {
   return <>{spans(text).map((s, i) => s.code ? <code key={i}>{s.t}</code>
@@ -57,7 +61,11 @@ function Output({ s }: { s: Shown }) {
                    style={{ height: htmlHeight(s.html) }} />;
   }
   if (s.kind === 'error') {
-    return <pre className="nb-out nb-err" role="alert"><strong>{s.title}</strong>{s.text ? `\n${s.text}` : ''}</pre>;
+    return (
+      <pre className="nb-out nb-err" role="alert">
+        <strong><Icon name="alert" size={14} /> {s.title}</strong>{s.text ? `\n${s.text}` : ''}
+      </pre>
+    );
   }
   return <pre className={`nb-out${s.stream === 'stderr' ? ' nb-stderr' : ''}`}>{s.text}</pre>;
 }
@@ -72,64 +80,98 @@ async function press(shell: Shell, label: string, values: Record<string, string>
   finally { if (mark !== null) nbStore.set((s) => ({ ...s, running: null })); }
 }
 
+/** Whether a click landed on something of its own (a button, the editor, an output's frame or
+ *  a link), or ended a drag that selected text to copy: neither selects the cell. A drag is the
+ *  mouse moving between press and release. Reading the page's text selection instead was wrong
+ *  both ways: a shift-click leaves one behind, and the next click inside it read as copying
+ *  (stage 210.4). */
+let pressedAt: { x: number; y: number } | null = null;
+function ownClick(e: MouseEvent): boolean {
+  const t = e.target as HTMLElement;
+  if (t.closest('button, textarea, input, select, a, iframe')) return true;
+  return !!pressedAt && Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) > 4;
+}
+
 function Cell({ cell, index, path, shell }: { cell: NbCell; index: number; path: string; shell: Shell }) {
   const panel = useStore(nbStore, (s) => s.panel);
   const running = useStore(nbStore, (s) => s.running);
+  const selected = useStore(nbStore, (s) => !!s.selected && s.selected.path === path && s.selected.cells.includes(index));
   const source = joined(cell.source);
   const [draft, setDraft] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const busy = running !== null;
   const values = cellValues(path, index, cell, draft ?? undefined);
   const canRun = cell.cell_type === 'code' && !!toolControl(panel, 'Run this cell');
   const canSave = !!toolControl(panel, 'Save cell');
-  const save = () => {
-    if (draft !== null && draft !== source) void press(shell, 'Save cell', values, `Edit cell ${index + 1} of ${path}`, null);
-    setDraft(null);
+  const n = index + 1;
+  // A failed save keeps the editor open with the text, and says why (prototype, stage 210.3).
+  const save = async () => {
+    if (draft === null || draft === source) { setDraft(null); return; }
+    const control = toolControl(nbStore.get().panel, 'Save cell');
+    if (!control) { setSaveError('The agent declares no Save here.'); return; }
+    try {
+      const res = await shell.runTool(BACKEND, control.tool, argsFor(control, values), `Edit cell ${n} of ${path}`);
+      const parsed = res && res.status === 'ran' ? (() => { try { return JSON.parse(res.content); } catch { return null; } })() : null;
+      if (!res || res.status !== 'ran' || (parsed && parsed.ok === false)) {
+        setSaveError(!res ? 'Not saved.' : res.status === 'refused' ? `Not saved: ${res.reason}`
+          : res.status === 'ran' ? `Not saved: ${parsed?.error || 'the notebook refused the edit'}` : `Not saved: ${res.question}`);
+        return;
+      }
+      setSaveError(null);
+      setDraft(null);
+    } catch (e: any) {
+      setSaveError(`Not saved: ${e?.message || e}`);
+    }
   };
-  const asks = promptControls(panel).map((p) => (
-    <button key={p.label} type="button" className="nb-ask" disabled={shell.busy}
-            title="Put a question about this cell in the message box"
-            onClick={() => { shell.ask(promptFor(p.template, values), false); shell.foldSidebarIfNarrow(); }}>
-      {p.label}
-    </button>
-  ));
   const failed = (cell.outputs || []).some((o) => o.output_type === 'error');
   const count = cell.cell_type === 'code' ? (running === index ? '*' : cell.execution_count ?? ' ') : '';
   return (
-    <section className={`nb-cell nb-${cell.cell_type}${running === index ? ' nb-running' : ''}${failed ? ' nb-failed' : ''}`}
-             aria-label={`Cell ${index + 1}`} data-cell={index}>
+    <section className={`nb-cell nb-${cell.cell_type}${running === index ? ' nb-running' : ''}${failed ? ' nb-failed' : ''}${selected ? ' nb-selected' : ''}`}
+             aria-label={`Cell ${n}${selected ? ', selected' : ''}`} data-cell={index} tabIndex={0}
+             onMouseDown={(e) => {
+               pressedAt = { x: e.clientX, y: e.clientY };
+               // Shift-click selects cells, not the text between two clicks.
+               if (e.shiftKey && !(e.target as HTMLElement).closest('textarea, input')) e.preventDefault();
+             }}
+             onClick={(e) => { if (e.detail <= 1 && !ownClick(e)) clickCell(path, index, e.shiftKey); }}
+             onKeyDown={(e) => {
+               if (e.target === e.currentTarget && e.key === 'Enter') { e.preventDefault(); clickCell(path, index, e.shiftKey); }
+             }}>
       <div className="nb-gutter">
         {cell.cell_type === 'code' && <span className="nb-count">[{count}]</span>}
         {canRun && draft === null && (
-          <button type="button" className="nb-run" disabled={busy} title={`Run cell ${index + 1} in the kernel`}
-                  aria-label={`Run cell ${index + 1}`}
-                  onClick={() => void press(shell, 'Run this cell', values, `Run cell ${index + 1} of ${path}`, index)}>▶</button>
+          <button type="button" className="nb-run nb-ibtn" disabled={busy} title={`Run cell ${n} in the kernel`}
+                  aria-label={`Run cell ${n}`}
+                  onClick={() => void press(shell, 'Run this cell', values, `Run cell ${n} of ${path}`, index)}>
+            <Icon name="play" size={15} />
+          </button>
         )}
       </div>
       <div className="nb-body">
         {draft === null ? (
           cell.cell_type === 'markdown'
-            ? <div onDoubleClick={() => canSave && setDraft(source)} title={canSave ? 'Double-click to edit' : undefined}><Markdown src={source} /></div>
-            : <pre className="nb-src" onDoubleClick={() => canSave && setDraft(source)} title={canSave ? 'Double-click to edit' : undefined}>{source || ' '}</pre>
+            ? <div onDoubleClick={() => canSave && setDraft(source)} title={canSave ? 'Click to select, double-click to edit' : undefined}><Markdown src={source} /></div>
+            : <pre className="nb-src" onDoubleClick={() => canSave && setDraft(source)} title={canSave ? 'Click to select, double-click to edit' : undefined}>{source || ' '}</pre>
         ) : (
           <div className="nb-edit">
-            <textarea value={draft} spellCheck={false} aria-label={`Edit cell ${index + 1}`}
+            <textarea value={draft} spellCheck={false} aria-label={`Edit cell ${n}`} autoFocus
                       rows={Math.min(24, Math.max(3, draft.split('\n').length + 1))}
                       onChange={(e) => setDraft(e.target.value)}
                       onKeyDown={(e) => {
                         // Ctrl/Cmd+Enter saves. Not Shift+Enter: a newline typed that way saved
                         // half an edit and closed the editor (prototype, stage 210.3).
-                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); }
-                        else if (e.key === 'Escape') setDraft(null);
+                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void save(); }
+                        else if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); setSaveError(null); }
                       }} />
             <div className="nb-edit-actions">
-              <button type="button" disabled={busy} onClick={save}>Save</button>
-              <button type="button" onClick={() => setDraft(null)}>Cancel</button>
+              <button type="button" disabled={busy} onClick={() => void save()}>Save</button>
+              <button type="button" onClick={() => { setDraft(null); setSaveError(null); }}>Cancel</button>
               <span className="nb-hint">Ctrl+Enter or ⌘+Enter saves</span>
             </div>
+            {saveError && <p className="nb-status bad" role="alert">{saveError}</p>}
           </div>
         )}
         {(cell.outputs ?? []).flatMap((o) => shown(o)).map((s, i) => <Output key={i} s={s} />)}
-        {asks.length > 0 && <div className="nb-asks">{asks}</div>}
       </div>
     </section>
   );
@@ -144,6 +186,7 @@ export function NotebookPane() {
   const panel = useStore(nbStore, (s) => s.panel);
   const working = useStore(nbStore, (s) => s.working);
   const error = useStore(nbStore, (s) => s.error);
+  const selection = useStore(nbStore, (s) => s.selected);
   // The declaration says what the buttons may do; ask for it, and for the list, once shown.
   useEffect(() => {
     void loadPanel(shell).then(() => { if (nbStore.get().list === null) void quietRead(shell, null); });
@@ -157,7 +200,10 @@ export function NotebookPane() {
       {paths.map((p) => <option key={p} value={p}>{p}{p in books ? '' : ' (attached)'}</option>)}
     </select>
   ) : book ? <strong title={book.path}>{book.path}</strong> : <strong>Notebook</strong>;
-  const close = <button type="button" className="demoback" onClick={() => shell.closeMain('notebook')}>Close</button>;
+  const close = (
+    <button type="button" className="nb-ibtn" title="Close the notebook" aria-label="Close the notebook"
+            onClick={() => shell.closeMain('notebook')}><Icon name="close" /></button>
+  );
 
   if (!book) {
     return (
@@ -183,32 +229,43 @@ export function NotebookPane() {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   return (
-    <div className="viewpane nbpane">
+    <div className="viewpane nbpane" onKeyDown={(e) => { if (e.key === 'Escape') clearSelection(); }}>
       <div className="viewpane-head">
         {picker}
-        <span className={`nb-kernel nb-k-${kernel}`}
+        <span className={`nb-kernel nb-k-${running !== null ? 'busy' : kernel}`}
               title={kernel === 'running' ? `A live kernel (${book.kernel.backend}) keeps this notebook's variables. ${book.kernel.cells_run ?? 0} cell(s) run in it.`
                 : 'No kernel yet: running a cell starts one.'}>
-          {running !== null ? 'busy' : kernel === 'running' ? 'kernel idle' : 'no kernel'}
+          <span className="nb-dot" aria-hidden="true" />{running !== null ? 'busy' : kernel === 'running' ? 'idle' : 'no kernel'}
         </span>
         <span className="viewpane-from">{working || ''}</span>
         {has('Run all') && (
-          <button type="button" disabled={running !== null} title="Restart the kernel and run every cell from the top"
-                  onClick={() => void press(shell, 'Run all', { path }, `Restart and run all of ${path}`, 'all')}>Run all</button>
+          <button type="button" className="nb-ibtn" disabled={running !== null}
+                  title="Run all: restart the kernel and run every cell" aria-label="Run all: restart the kernel and run every cell"
+                  onClick={() => void press(shell, 'Run all', { path }, `Restart and run all of ${path}`, 'all')}><Icon name="runAll" /></button>
         )}
         {has('Interrupt') && (
-          <button type="button" disabled={kernel !== 'running'} title="Interrupt the running cell"
-                  onClick={() => void press(shell, 'Interrupt', { path }, `Interrupt the kernel of ${path}`, null)}>Interrupt</button>
+          <button type="button" className="nb-ibtn" disabled={kernel !== 'running'}
+                  title="Interrupt the running cell" aria-label="Interrupt the running cell"
+                  onClick={() => void press(shell, 'Interrupt', { path }, `Interrupt the kernel of ${path}`, null)}><Icon name="stop" /></button>
         )}
         {has('Restart') && (
-          <button type="button" disabled={kernel !== 'running' || running !== null} title="Restart the kernel: every variable is lost"
-                  onClick={() => void press(shell, 'Restart', { path }, `Restart the kernel of ${path}`, null)}>Restart</button>
+          <button type="button" className="nb-ibtn" disabled={kernel !== 'running' || running !== null}
+                  title="Restart the kernel: every variable is lost" aria-label="Restart the kernel: every variable is lost"
+                  onClick={() => void press(shell, 'Restart', { path }, `Restart the kernel of ${path}`, null)}><Icon name="restart" /></button>
         )}
-        <button type="button" title="Save the notebook with its outputs" onClick={download}>Download</button>
+        <span className="nb-divider" aria-hidden="true" />
+        <button type="button" className="nb-ibtn" title="Download the notebook with its outputs"
+                aria-label="Download the notebook with its outputs" onClick={download}><Icon name="download" /></button>
         {close}
       </div>
       <div className="nb-cells">
         {notes(panel).map((t) => <p key={t} className="nb-honest">{t}</p>)}
+        {selection && selection.path === path ? (
+          <p className="nb-honest" role="status">
+            Selected: {cellsPhrase(selection.cells)}. Your messages are about {selection.cells.length === 1 ? 'it' : 'them'} until you clear it.
+            {' '}<button type="button" className="nb-link" onClick={clearSelection}>Clear</button>
+          </p>
+        ) : <p className="nb-honest">Select a cell to ask the agent about it (shift-click for several).</p>}
         {status && <p className="nb-status bad" role="status">{status}</p>}
         {(book.run?.notes || []).map((n) => <p key={n} className="nb-status" role="status">{n}</p>)}
         {error && <p className="nb-status bad" role="alert">{error}</p>}

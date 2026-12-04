@@ -1,12 +1,12 @@
-// The notebook panel's state and the rules for its buttons, apart from React so a check can run
-// them (notebook.check.ts; architecture stages NB1 and 210.2).
+// The notebook panel's state, the rules for its buttons and for selecting cells, apart from React
+// so a check can run them (notebook.check.ts; architecture stages NB1, 210.2 and 210.4).
 //
 // Nothing here decides what a button may do. The backend plugin declares its controls
 // (agent_runtime/plugins/packages/notebook PANEL); a button here is drawn only when a control
 // declares it, and its arguments are that control's, filled from the cell. The server runs only
 // what a control declares (panel_run), so a control this page has no button for is simply unused.
-import { type PanelDecl, type PanelElement, type ToolButton, fillTemplate, toolArgs } from '../../panels';
-import { joined, stripAnsi, type NbCell, type NotebookEvent } from './nb';
+import { type PanelDecl, type ToolButton, toolArgs } from '../../panels';
+import { joined, type NbCell, type NotebookEvent } from './nb';
 
 export interface NbListed { path: string; where: string; file_id?: string }
 
@@ -56,32 +56,76 @@ export function toolControl(panel: PanelDecl | null | undefined, label: string):
   return (el as ToolButton) || null;
 }
 
-/** The prompt controls, in the order declared (Explain, Fix, Extend). */
-export function promptControls(panel: PanelDecl | null | undefined) {
-  return (panel?.controls || []).filter((c): c is Extract<PanelElement, { action: 'prompt' }> =>
-    c.type === 'button' && c.action === 'prompt');
-}
-
 /** The declared text the panel shows as it is (what a run does). */
 export function notes(panel: PanelDecl | null | undefined): string[] {
   return (panel?.controls || []).flatMap((c) => (c.type === 'text' ? [c.text] : []));
 }
 
-/** A cell's error as the Fix prompt quotes it: name, value and the traceback's last lines, or a
- *  line saying it raised none here. */
-export function errorOf(cell: NbCell): string {
-  const err = (cell.outputs || []).find((o) => o.output_type === 'error');
-  if (!err) return 'It raised no error in its last run here.';
-  const tb = stripAnsi((err.traceback || []).join('\n')).trim().split('\n').slice(-12).join('\n');
-  return `The error it raised:\n\n\`\`\`\n${err.ename}: ${err.evalue}${tb ? `\n${tb}` : ''}\n\`\`\``;
+/** The field values a cell fills: the notebook, the cell's index (from 0, as the tools count),
+ *  and its source as on screen (the draft, when there is one). */
+export function cellValues(path: string, index: number, cell: NbCell, draft?: string): Record<string, string> {
+  return { path, index: String(index), source: draft ?? joined(cell.source) };
 }
 
-/** The field values a cell fills: the notebook, the cell's index (from 0, as the tools count) and
- *  number (from 1, as a reader counts: what the page and a staged prompt say), its source as on
- *  screen (the draft, when there is one), and its error. */
-export function cellValues(path: string, index: number, cell: NbCell, draft?: string): Record<string, string> {
-  return { path, index: String(index), number: String(index + 1), source: draft ?? joined(cell.source),
-           error: errorOf(cell) };
+export const hasError = (cell: NbCell | undefined): boolean =>
+  !!cell && (cell.outputs || []).some((o) => o.output_type === 'error');
+
+/** Cells selected in the pane, as context for the user's next message (stage 210.4). Indexes
+ *  from 0, sorted; the page and the chip say them from 1. */
+export interface Selection { path: string; cells: number[] }
+
+/** The selection after a click on a cell. A plain click selects that cell alone; shift-click
+ *  selects from the anchor to it, in one notebook. A click never clears: double-clicking to edit
+ *  starts with a click, so "click again to clear" unselected a cell the user had just edited and
+ *  then clicked to ask about (measured in the browser, stage 210.4). Esc, the chip's × and Clear
+ *  clear it. */
+export function selectCells(sel: Selection | null, anchor: number | null, path: string, index: number,
+                            shift: boolean): { sel: Selection | null; anchor: number | null } {
+  if (shift && sel && sel.path === path && anchor !== null) {
+    const lo = Math.min(anchor, index);
+    const hi = Math.max(anchor, index);
+    return { sel: { path, cells: Array.from({ length: hi - lo + 1 }, (_, k) => lo + k) }, anchor };
+  }
+  return { sel: { path, cells: [index] }, anchor: index };
+}
+
+/** "cell 2", "cells 2–4", "cells 2, 5": numbered from 1, as the pane shows them. */
+export function cellsPhrase(cells: number[]): string {
+  const n = cells.map((i) => i + 1);
+  if (n.length === 1) return `cell ${n[0]}`;
+  const run = n.every((v, k) => k === 0 || v === n[k - 1] + 1);
+  return `cells ${run ? `${n[0]}–${n[n.length - 1]}` : n.join(', ')}`;
+}
+
+/** The chip above the message box: the notebook's name, the cells, and "error" when one of them
+ *  holds one. */
+export function chipText(sel: Selection, cells: NbCell[] | undefined): string {
+  const name = sel.path.split('/').pop() || sel.path;
+  const failed = sel.cells.some((i) => hasError(cells?.[i]));
+  return `${name} · ${cellsPhrase(sel.cells)}${failed ? ' · error' : ''}`;
+}
+
+/** The message box's placeholder while cells are selected. */
+export function placeholderFor(sel: Selection, cells: NbCell[] | undefined): string {
+  const failed = sel.cells.length === 1 && hasError(cells?.[sel.cells[0]]);
+  return failed ? `Ask why ${cellsPhrase(sel.cells)} failed…` : `Ask about ${cellsPhrase(sel.cells)}…`;
+}
+
+/** What goes with the message: the request field (where; the server reads the cells from the
+ *  file), and a sentence for the question's record naming them. */
+export function selectionRequest(sel: Selection): { field: Selection; hint: string } {
+  return { field: { path: sel.path, cells: [...sel.cells] },
+           hint: `About ${cellsPhrase(sel.cells)} of the notebook ${sel.path}, selected in the notebook pane.` };
+}
+
+/** A selection still pointing at cells the notebook has: cells past its end are dropped (the
+ *  agent deleted some), and nothing is left when none remain. */
+export function keepSelection(sel: Selection | null, books: Record<string, NotebookEvent>): Selection | null {
+  if (!sel) return null;
+  const n = books[sel.path]?.notebook.cells.length;
+  if (n === undefined) return sel;
+  const cells = sel.cells.filter((i) => i < n);
+  return cells.length ? { path: sel.path, cells } : null;
 }
 
 /** A tool control's arguments. An argument that is one field whole takes the field's value
@@ -98,12 +142,6 @@ export function argsFor(button: ToolButton, values: Record<string, string>): Rec
     out[k] = k === 'index' && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : raw;
   }
   return out;
-}
-
-/** A prompt control's text for a cell (fillTemplate trims each value: only the blank lines
- *  around the source go). */
-export function promptFor(template: string, values: Record<string, string>): string {
-  return fillTemplate(template, values);
 }
 
 /** One line about the last run, or null. Cells are counted from 1 here, as a reader counts. */
