@@ -19241,3 +19241,5 @@ before the tests, so the grade never got that far. Two rules stood in the way, n
 - `test_an_answer_that_quotes_the_tags_is_left_whole`;
 - `test_a_plugins_tool_names_are_built_once_for_a_while`;
 - the `available_to_you` assertion in `test_a_switched_off_tool_is_marked_in_the_capability_listing`.
+
+The full suite: 5,732 passed, 29 skipped, 0 failed (`rag_pipeline/tests/` and `tests/`).
