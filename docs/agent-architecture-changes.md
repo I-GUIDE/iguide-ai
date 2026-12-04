@@ -232,6 +232,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
 | G2.1 | [Each user's compute environment, applied to their runs](#stage-g2-1) | 2026-12-01 | Behind `AGENT_CODE_EXEC_EGRESS_PROFILES` (off by default). Each run carries its user's level and added hosts (stage 124's record) in a profile the proxy reads and the run cannot reach; Squid asks a helper for each run's allowlist, on the CONNECT host and again on the TLS SNI. A user at `off` gets no network, the deployment's blocklist wins, and every address must still be public |
+| G2.2 | [The `all` egress level allowed no host](#stage-g2-2) | 2026-12-04 | `all` wrote `dstdomain -n .` and `ssl::server_name .`, which Squid 5.7 matched against no host, so the level refused everything. Now `dstdom_regex -n .` and `ssl::server_name_regex .`; the address rule and caps are unchanged |
 | G3b | [Storage answered at the gateway, and history pushed into the turn](#stage-g3b) | 2026-12-01 | Behind `AGENT_GATEWAY_STORAGE` on the front (off by default). The front answers conversations, traces, files, examples and the admin usage routes with the agent's own view functions, loads each turn's history after the agent's ownership check and sends it with the turn, and writes the turn's record that the agent hands back as the stream's last event. With history pushed, the agent makes no read or write of the conversation store for the turn |
 | G3c | [The gateway's final judges over an answer](#stage-g3c) | 2026-12-01 | Behind `AGENT_GATEWAY_CHECKS` on the front (off by default). The relayed answer is judged against records the gateway holds itself: its chat-only decision, the `map_layer` events it relayed, and the code runs its service started. A claim with no record behind it gets a correction in the agent's one banner, and the stored answer gets the same one. No retry, no edit to `supervisor/graph.py`. The embedding-model judge is not built: the gateway has no record of which model ran |
 | G3d | [The agent's secrets out](#stage-g3d) | 2026-12-01 | The agent can run with no platform signing secret, no OpenSearch credential and no model key. The front signs callers in on every forwarded route (`AGENT_GATEWAY_SIGNIN`) and the agent believes it; a new read-only search proxy (`gateway/search_proxy`) holds the search cluster's credentials and serves only knowledge-base reads; the model keys were already in the model proxy (G1). `AGENT_GATEWAY_NO_SECRETS=1` makes the agent refuse to start while it still holds one. All off by default |
@@ -14868,6 +14869,45 @@ one signed-in user, the real executor):
 the proxy, gVisor). The direct-mode agent needs the profiles directory shared with the proxy;
 compose wires it for the service only.
 
+
+## Stage G2.2 — The `all` egress level allowed no host {#stage-g2-2}
+
+2026-12-04. Found on the prototype server by the server-management session while it set the
+sandbox's level to `all`. The fix is in this repository; nothing changed on a server.
+
+**Why.** At `AGENT_CODE_EXEC_EGRESS=all`, a run reached nothing. G2 measured `packages` and
+`geodata`, and per-user profiles (G2.1), but never `all`. `squid_conf` wrote this for `all`:
+
+- `acl allowed_hosts dstdomain -n .`
+- `acl allowed_sni ssl::server_name .`
+
+These were meant to match every name. On Squid 5.7 they match no host.
+
+**What was measured** (the server session, probing from a throwaway sandbox container on
+`iguide-codeexec` with a valid per-run login):
+
+- With the generated rules, https://example.com and https://pypi.org/simple/ both failed with
+  `CERTIFICATE_VERIFY_FAILED`. That is how a refused host looks to the client (G2's note). The log
+  showed `TCP_DENIED/200 … CONNECT example.com:443` for both, with the run's name in it, so the
+  login had passed.
+- With the two lines changed to `dstdom_regex -n .` and `ssl::server_name_regex .` and Squid
+  reloaded, both answered 200. The log showed `TCP_TUNNEL/200 21346 CONNECT pypi.org:443 …
+  151.101.192.223`.
+- The address rule still held: the helper refused a non-public destination
+  (`ERR message=nonpublic`), and `http_access deny nonpublic` and `deny ip_literal` are unchanged.
+
+**Change.** `squid_conf` writes the regex forms at `all`. The listed levels and the per-user
+helper are unchanged.
+
+**Test.** `test_all_level_has_no_allowlist_but_keeps_the_address_rule` asserted the broken string,
+so it passed while the level refused every host. It now asserts the regex lines and the absence of
+the old ones. It fails on the old code (1 failed) and passes on the new (37 passed in the file).
+This container has no Squid, so the test checks the configuration text. The behaviour is the
+server's measurement above.
+
+**Not done.** A deployment already running `all` keeps its old `squid.conf` until the egress image
+is rebuilt from this commit. The `dns_v4_first` warning (obsolete in Squid 5) is harmless and left
+alone.
 
 ## Stage G3b — Storage answered at the gateway, and history pushed into the turn {#stage-g3b}
 

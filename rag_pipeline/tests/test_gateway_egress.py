@@ -153,7 +153,11 @@ def test_squid_conf_order_and_no_decryption():
 
 def test_all_level_has_no_allowlist_but_keeps_the_address_rule():
     conf = _conf("all")
-    assert "dstdomain -n .\n" in conf and "http_access deny nonpublic" in conf
+    # "dstdomain ." matched no host on Squid 5.7 (Stage G2.2): the level denied everything.
+    assert "acl allowed_hosts dstdom_regex -n .\n" in conf
+    assert "acl allowed_sni ssl::server_name_regex .\n" in conf
+    assert "dstdomain -n .\n" not in conf and "ssl::server_name .\n" not in conf
+    assert "http_access deny nonpublic" in conf
     assert "http_access deny !within_caps" in conf
 
 

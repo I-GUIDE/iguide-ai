@@ -369,7 +369,9 @@ def squid_conf(*, lvl: str, hosts_file: str, nonpublic_file: str, cert: str, log
         allow_hosts = ("acl allowed_hosts dstdomain -n \"%s\"\nacl allowed_sni ssl::server_name \"%s\"\n"
                        % (hosts_file, hosts_file))
     else:
-        allow_hosts = "acl allowed_hosts dstdomain -n .\nacl allowed_sni ssl::server_name .\n"
+        # Every name, as a regex: "dstdomain ." matches no host at all (measured on Squid 5.7,
+        # Stage G2.2: example.com and pypi.org TCP_DENIED at this level, tunnelled with the regex).
+        allow_hosts = "acl allowed_hosts dstdom_regex -n .\nacl allowed_sni ssl::server_name_regex .\n"
     return f"""# Written by gateway/egress (policy.squid_conf). Do not edit by hand.
 http_port {port} ssl-bump tls-cert={cert} generate-host-certificates=off
 visible_hostname egress-proxy
