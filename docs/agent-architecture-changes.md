@@ -198,6 +198,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 192 | [Jupyter notebooks: read, edit cells, run in the sandbox](#stage-192) | 2026-12-04 | The maintainer's ask. A built-in plugin package, `notebook`, binds `notebook_read`, `notebook_edit` (replace, patch an exact snippet, insert, delete one cell) and `notebook_run` in the single loop. A run executes the code cells from the top in the sandbox, through `execute_code` with a stdlib runner as its entrypoint (the image has no Jupyter kernel), writes outputs back into the notebook after each cell, and offers it as a download. No core file changed |
 | 190.2 | [The prototype server's check of 188–190.1](#stage-190-2) | 2026-12-04 | A core run that rewrote a test failed after its whole base suite: `git checkout` inside the grading tree, which `grading_user` had handed to uid 1000, met git's "dubious ownership" as root. The change's versions are now written from the repository with `git show` and re-owned, and a failure there fails the own tests instead of losing the report. `edit_file` strips read_repo_file's line numbers from a snippet and, on a miss, returns the file's nearest lines verbatim (two core runs spent every edit on that). The run list carries `scope`, so the page's "core" tag shows |
 | 192.1 | [The notebook runner is data, not a module](#stage-192-1) | 2026-12-04 | Found by the full admin suite after 192: `test_this_repositorys_packages_reach_nothing` holds every built-in package to the gate's reach rule, and `sandbox_runner.py` uses exec, eval and sys.modules. It is `sandbox_runner.txt` now: the agent only copies it into the sandbox, and a package has no way to execute a data file in-process (exec, compile, runpy and importlib are all refused) |
+| 193 | [Test a notebook on the platform's JupyterHub, as a dedicated test account](#stage-193) | 2026-12-04 | The maintainer's ask. A built-in plugin package, `platform_jupyter`, binds `notebook_test_on_platform` in the single loop when the deployment sets the hub's URL, a test account and its token. It uploads the notebook and the files its cells name, runs the code cells in a fresh kernel over the Jupyter kernel websocket, writes the outputs back, and removes the run's directory. The user approves every run. One core line: the token's name joins `SECRET_NAMES`. Not yet run against a real hub |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -19710,3 +19711,81 @@ passes unchanged, and an admin-made package could take the same shape under the 
 **Tests.** `test_this_repositorys_packages_reach_nothing` (failed after 192, passes now); the nine
 notebook tests, unchanged.
 
+
+## Stage 193 — Test a notebook on the platform's JupyterHub, as a dedicated test account {#stage-193}
+
+**Why.** The maintainer, 2026-12-04: reuse the platform's JupyterHub rather than integrate
+JupyterLab, and "build it with a dedicated test account". Stage 192 runs a notebook in the
+sandbox: no network, the agent image's packages, and a stdlib runner instead of a kernel (no
+IPython, so `%` and `!` lines are skipped). A notebook published on the platform runs on the hub,
+with the hub's image, its packages, its network and a real IPython kernel. A notebook that passes
+in the sandbox can fail there, and the reverse (a `!pip install`, a magic, a download). This is
+the check where readers will run it.
+
+**Change.** A package, `agent_runtime/plugins/packages/platform_jupyter/`, with one tool,
+`notebook_test_on_platform(path, upto, timeout_seconds)`, on a notebook in the conversation's
+working directory (the one `notebook_*` and `execute_code` use):
+
+1. the test account's server is started if it is not running (`POST /hub/api/users/<u>/server`)
+   and waited for, at most 300 s;
+2. a fresh directory `iguide-agent-tests/<run>/` receives the notebook, without earlier outputs,
+   and the files its code names (working-directory files by relative path, conversation files by
+   filename, a spelled `file_…` id under that id, as the sandbox stages them), at most 50 MB in
+   all; what was left out is listed;
+3. `POST api/sessions` starts a kernel there (the notebook's kernelspec, else `python3`), and the
+   code cells run one `execute_request` at a time over `api/kernels/<id>/channels` (kernel
+   protocol 5.3, the `websockets` client already in `constraints.txt`). Only messages whose
+   parent is that request count. The first error stops the run; a cell past its time (600 s, or
+   the run's remainder, 1,800 s at most) is interrupted and reported;
+4. the outputs, in nbformat's shape, are written into the local notebook, which is offered as a
+   download (a new file_id, never `overwrite`: `test_no_producer_hard_codes_overwrite`); the
+   result describes each cell with `notebook`'s own `cell_view`;
+5. the session is deleted, then every file in the run's directory, including what the cells
+   wrote, then the directory. Anything that could not be removed is listed in `cleanup`. The
+   server is left to the hub's idle culler.
+
+`before_tool` answers *ask* for every call (stage 108): the cells run on the platform's
+infrastructure, with its network, in an account other conversations share. The card names the
+notebook, the cells, the hub's host and the account.
+
+**Configuration.** Off unless all three are set: `AGENT_PLATFORM_JUPYTER_URL`,
+`AGENT_PLATFORM_JUPYTER_USER`, `AGENT_PLATFORM_JUPYTER_TOKEN`. The URL must be `https` (or
+loopback), because the token travels with every request. The token is a deployment secret,
+never in the repository. A token scoped to the account's own server is enough: JupyterHub's
+`servers!user=<u>`, `access:servers!user=<u>` and `read:users!user=<u>`.
+
+**The token.** It goes only to the configured host, in an `Authorization` header, with redirects
+off, never in a URL. Every hub error is scrubbed of it before it reaches a result. Its name joins
+`SECRET_NAMES` in `api/internal_routes.py`, the one core line of this stage, so an agent started
+with `AGENT_GATEWAY_NO_SECRETS=1` refuses to hold it. In that arrangement the tool needs a
+gateway-side home, which does not exist yet; until then a no-secrets deployment does not offer it.
+
+**Why one shared test account, and not the user's own.** The agent never holds a user's
+platform credentials, and a per-user token would need the platform to mint one per turn. A
+dedicated account keeps everything the agent does on the hub in one place the platform team
+can watch, cap and wipe. The cost: runs by different users share the account's server and home
+directory. Each run has its own directory and kernel, and removes them.
+
+**What is not measured.** No real hub has been reached. The tests stub the hub where the plugin
+uses it: the REST calls land in a dict, and a fake kernel channel runs each cell in one
+namespace and answers with the protocol's messages, plus one message for another client that
+must be ignored. The first live run needs the platform team's hub URL, a test account and its
+token set on the server as a secret.
+
+**Tests** (`rag_pipeline/tests/plugin_packages/platform_jupyter/`, 11):
+
+- off unless all three are set, off outside the single loop, and an `http` hub refused;
+- a run uploads only the named file, brings back stdout and the last expression's value with its
+  execution count, ignores another client's message, removes everything and offers the download;
+- the uploaded notebook carries no earlier outputs;
+- the first error stops the run and names its cell; later cells have no outputs;
+- a cell past its time is interrupted and reported, and the run still cleans up;
+- a stopped server is started first;
+- the token reaches no result, even when the hub echoes it in an error, and a failed run still
+  removes what it uploaded;
+- the token goes in a header, with redirects off;
+- every call asks, and the card names the notebook, the cells and the host;
+- `SECRET_NAMES` lists the token (failed before the core line);
+- a missing notebook names `notebook_read` and `notebook_edit` as the way to get one.
+
+The package passes the gate's reach rule (`test_this_repositorys_packages_reach_nothing`).
