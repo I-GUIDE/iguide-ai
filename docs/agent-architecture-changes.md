@@ -211,6 +211,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 203 | [A tool call written as text](#stage-203) | 2026-12-04 | The prototype's all-off probe at `213589c`: with no tools in the request, deepseek-v4-flash wrote its tool calls as DSML markup and it reached the user as the answer (2 of 4 questions; one after 242.8 s). The final answer drops the markup (`strip_tool_markup`, beside the inline-reasoning strip), and the single loop hands such a reply back once, naming the tool and whether it is bound (`tool_call_as_text`). 0 recorded answers hold the markup |
 | 204 | [Tool flags instead of name sets](#stage-204) | 2026-12-04 | The maintainer's item 5: nine sets of tool names in `supervisor/graph.py`, `client_profile.py` and `capability_registry.py` decided map delivery, evidence, method rows, search ledger rows, the code peers' KB tools and the chat-only filter, so a plugin's own tool could take part in none of them. Six new `ToolFlags`, one table for tools two plugins bind (10 of them), the old names derived from the flags. All nine sets equal the old ones over the built-ins |
 | 205 | [The persona from plugin slots](#stage-205) | 2026-12-04 | The maintainer's item 6: the single loop's persona named fifteen plugin tools whether or not they were bound. It is now a template of core text and thirteen slots, each filled by the plugin that binds what it names (`prompt_slot`, a new attach point). With every plugin on it is the same bytes as at 725e917 (with a map, with a file, chat-only). With every switchable plugin off it names no plugin tool: 3,622 characters against 6,648. Kept only once the harness measures it |
+| 206 | [A third markup shape, and a promise after the retry](#stage-206) | 2026-12-04 | The prototype's all-off probe at ed25115: Q1 ended in `<analysis_agent:geocode_places> {…}</analysis_agent:geocode_places>`, a third markup shape stage 203 did not read; on Q3 the promise check fired and the retry promised again, which shipped. The shape is read (JSON after the tag only), and an answer that still ends on a promise in a turn with no tool call gets a marked correction. 0 of 443 recorded answers trigger either |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -20632,4 +20633,72 @@ are the peers' bytes and the system prompt starting with the persona, as they sh
 - a registry that cannot be read gives every built-in slot.
 
 AGENTS.md: the attach points are ten, and the persona is a template.
+
+## Stage 206 — A third markup shape, and a promise after the retry {#stage-206}
+
+**Why.** The prototype server session's all-off probe at ed25115 (scratch server, local mode,
+deepseek-v4-flash, 36 switchable plugins off):
+
+- **Q1, distance.** The answer was "I'll compute the distance… Let me geocode both cities first,
+  then calculate the distance." followed by `<analysis_agent:geocode_places> {"places": [...]}
+  </analysis_agent:geocode_places>`. This is a third shape from one model, after DSML and V3.
+  Stage 203 read neither this nor anything like it, and stage 201's promise check read the last
+  "sentence", which was the markup. Neither fired.
+- **Q3, slope.** Stage 201's check fired once. The retry ignored the observation and promised
+  again: "You're right — I need to actually call the tools. Let me start by geocoding Urbana… I'll
+  geocode Urbana, Illinois to get its coordinates for the slope analysis." The check hands back
+  once, so that shipped. The user got no plain "geocoding is switched off".
+
+Also in the report, and not changed here:
+
+- **Q0, "What can you do?"** It bound seven tools with every plugin off, among them
+  `list_conversation_files`, whose plugin was off. That build predates stage 202. Since 202 the
+  capability agent's listers come from the caller's own surface (`capabilities._user_surface`).
+- **Q2, flooding.** Two 240 s LLM timeouts on the no-tools request, as at 213589c (243 s). The
+  other three questions answered in 1 to 11 s in the same minute. Asked of the server: one direct
+  Lumen call with that system prompt and no tools, to see whether the completion is very long.
+
+**What changed.**
+
+- `runtime_utils._NS_TOOL_TAG_RE`: `<prefix:name>` followed by JSON (`{` or `[`), closed by the
+  same tag or by the end of the text. `tool_markup_names` reads its name, and `strip_tool_markup`
+  removes the block, so the answer filter and the loop's `tool_call_as_text` check both see it.
+  JSON is required after the tag, so `<xs:element …/>` or `<gml:Point>` in prose stays.
+- `supervisor/graph.py`: `_correct_artifact_claims`, the deterministic corrections every answer
+  passes through, appends `UNKEPT_PROMISE_CORRECTION` ("Nothing was run for this answer: no tool
+  was called in this turn, so the step announced above did not happen.") when:
+  - the answer ends on an announcing sentence (`code_loop.unkept_promise`, the loop's own rule);
+  - and the turn's records hold no tool call.
+
+  When the caller has switched something off, it adds where: Tools > Installed > Built-in tools.
+  Appended and marked, as the other corrections are: the model's text stays its own. The single
+  verdict carries it too (`_artifact_corrections`).
+
+A second retry was the alternative. The model had just been told, in the observation's words,
+that a reply without a call ends the turn, and it answered with the same promise. A correction
+the user reads costs no model call and cannot be ignored.
+
+**Measured.** Replayed over the 443 distinct final answers recorded in `gis_harness/runs/` and
+`dsh_proof/`: 0 end on an announcing sentence, and 0 hold the namespaced shape. The probe's own
+two answers, scripted:
+
+- Q1's markup is caught in the loop and stripped from the answer;
+- Q3's second promise reaches the user with the correction under it.
+
+Live: the server's next all-off probe.
+
+**Tests** (`test_promise_after_the_retry.py`, new, 14). Six fail first on cf4f1c1:
+
+- the shape read;
+- the shape stripped, alone and unclosed;
+- the loop catching it;
+- the correction, and its switched-off clause;
+- the correction in the verdict.
+
+The eight that pass there are the cases that must not change:
+
+- three namespaced tags in prose;
+- a second promise still ends the run;
+- a turn that called a tool;
+- three answers that are not promises.
 

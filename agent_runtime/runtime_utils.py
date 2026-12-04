@@ -95,15 +95,23 @@ _TOOL_MARKUP_END_RE = re.compile(
     r"</\s*｜\s*DSML\s*｜\s*(?:tool_calls|function_calls)\s*>|<\s*｜\s*tool▁calls▁end\s*｜\s*>"
     r"|</(?:tool_calls|function_calls)>", re.I)
 _TOOL_MARKUP_NAME_RE = re.compile(r"invoke\s+name\s*=\s*\"([\w.-]+)\"|tool▁sep\s*｜\s*>\s*([\w.-]+)", re.I)
+# A third shape from the same model (the prototype's all-off probe at ed25115, stage 206): a
+# namespaced tag around JSON arguments, `<analysis_agent:geocode_places> {"places": [...]}
+# </analysis_agent:geocode_places>`. Matched only with JSON after the tag, so a `<a:b>` in prose is
+# left alone; closed by the same tag, or by the end of the text.
+_NS_TOOL_TAG_RE = re.compile(r"<([A-Za-z_][\w-]*):([A-Za-z_][\w.-]*)>\s*(?=[\[{])")
 
 
 def tool_markup_names(text: Optional[str]) -> List[str]:
     """The tool names in tool-call markup written into *text*, in order; [] when there is none.
     A block with no readable name gives ``["?"]``."""
-    if not text or not _TOOL_MARKUP_START_RE.search(text):
+    if not text:
         return []
-    names = [a or b for a, b in _TOOL_MARKUP_NAME_RE.findall(text)]
-    return list(dict.fromkeys(names)) or ["?"]
+    names: List[str] = []
+    if _TOOL_MARKUP_START_RE.search(text):
+        names = [a or b for a, b in _TOOL_MARKUP_NAME_RE.findall(text)] or ["?"]
+    names += [m.group(2) for m in _NS_TOOL_TAG_RE.finditer(text)]
+    return list(dict.fromkeys(names))
 
 
 def strip_tool_markup(text: Optional[str]) -> str:
@@ -122,6 +130,13 @@ def strip_tool_markup(text: Optional[str]) -> str:
             break
         end = _TOOL_MARKUP_END_RE.search(out, m.end())
         out = out[:m.start()] + (out[end.end():] if end else "")
+    for _ in range(8):
+        m = _NS_TOOL_TAG_RE.search(out)
+        if not m:
+            break
+        close = out.find(f"</{m.group(1)}:{m.group(2)}>", m.end())
+        out = out[:m.start()] + (out[close + len(m.group(1)) + len(m.group(2)) + 4:]
+                                 if close >= 0 else "")
     out = out.strip()
     if out:
         return out

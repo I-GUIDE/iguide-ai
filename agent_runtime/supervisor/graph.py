@@ -25,7 +25,7 @@ import json
 import logging
 import os
 import re
-from typing import Any, Callable, Dict, List, Optional, TypedDict, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, TypedDict, Tuple
 
 from langgraph.graph import END, START, StateGraph
 
@@ -2458,10 +2458,45 @@ def _correct_artifact_claims(answer: str, *contexts: Any,
             "not on your machine. Ask me to run it."
         )
 
+    # An answer that ends by announcing a step in a turn that called no tool (stage 206). The
+    # single loop hands such a reply back once (code_loop, stage 201); on the prototype's all-off
+    # probe at ed25115 the retry promised again ("I'll geocode Urbana, Illinois to get its
+    # coordinates for the slope analysis.") and that shipped. Said once, here, where the user reads
+    # it, rather than a second retry the model has already shown it will not take.
+    note = _unkept_promise_note(text, contexts)
+    if note:
+        notes.append(note)
+
     if not notes:
         return answer
     return turn_verdict.render(text, [turn_verdict.Finding("correction", turn_verdict.PROBLEM,
                                                            f"Correction: {n}") for n in notes])
+
+
+UNKEPT_PROMISE_CORRECTION = (
+    "Nothing was run for this answer: no tool was called in this turn, so the step announced "
+    "above did not happen.")
+UNKEPT_PROMISE_SWITCHED_OFF = (
+    " Some of your tools are switched off under Tools > Installed > Built-in tools, which may be "
+    "why.")
+
+
+def _unkept_promise_note(text: str, contexts: Sequence[Any]) -> Optional[str]:
+    from agent_runtime.code_loop import unkept_promise
+
+    if any(isinstance(c, dict) and c.get("tool_calls") for c in contexts):
+        return None
+    if not unkept_promise(text):
+        return None
+    note = UNKEPT_PROMISE_CORRECTION
+    try:
+        from agent_runtime.plugin_prefs import switched_off_for_turn
+
+        if switched_off_for_turn():
+            note += UNKEPT_PROMISE_SWITCHED_OFF
+    except Exception:  # noqa: BLE001 - the switches are a detail of the note, never its cost
+        pass
+    return note
 
 
 def _artifact_corrections(answer: str, *contexts: Any,
