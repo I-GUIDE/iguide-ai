@@ -756,6 +756,9 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
                 code, text, junit = _run_reported(runner, tree, list(own), timeout, f"{nonce}-own")
                 out["own_tests"] = {**parse_pytest(text, code, junit=junit),
                                     "seconds": round(time.monotonic() - started, 1), "files": list(own)}
+                if out["own_tests"].get("ok") and added_own:
+                    out["own_tests_on_base"] = _own_tests_on_base(repo, head, base_tree, added_own,
+                                                                  runner, timeout, nonce)
             except GateError as exc:
                 # The base suite's result is already in hand; a failure here fails the own tests,
                 # not the report (the prototype server lost a 12-minute base run this way).
@@ -788,6 +791,26 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
             shutil.rmtree(work, ignore_errors=True)
             _git(repo, "worktree", "prune", check=False)
     return out
+
+
+def _own_tests_on_base(repo: Path, head: str, base_tree: Path, files: Sequence[str],
+                       runner: Runner, timeout: int, nonce: str) -> Dict[str, Any]:
+    """The change's NEW test files run on the base commit's code (stage 195). A test that passes
+    there too does not test the change. Reported, never the grade: a regression guard may rightly
+    pass on both, and the reviewer decides. Run in the base worktree after its collection."""
+    started = time.monotonic()
+    try:
+        _write_from(repo, head, base_tree, list(files))
+        code, text, junit = _run_reported(runner, base_tree, list(files), timeout, f"{nonce}-onbase")
+    except GateError as exc:
+        return {"ran": False, "summary": f"could not be run: {exc}", "files": list(files)}
+    got = parse_pytest(text, code, junit=junit)
+    fails = int(got.get("failed") or 0) + int(got.get("errors") or 0)
+    return {"ran": True, "passed": int(got.get("passed") or 0), "failed": int(got.get("failed") or 0),
+            "errors": int(got.get("errors") or 0), "summary": got.get("summary", ""),
+            "failing": list(got.get("failing") or [])[:30], "files": list(files),
+            "fails_without_the_change": fails > 0,
+            "seconds": round(time.monotonic() - started, 1)}
 
 
 # --- the gate -----------------------------------------------------------------------------------
@@ -1100,6 +1123,14 @@ def render(report: Dict[str, Any]) -> str:
             lines += ["", "Grading files this change had altered, put back to the base commit's "
                       "before the run: " + (", ".join((prep.get("restored_from_base") or []) + (prep.get("removed") or [])) or "none")]
         lines += ["", f"**The change's own tests:** {own['summary']}. They have to pass and are not the grade."]
+        on_base = tests.get("own_tests_on_base") or {}
+        if on_base.get("ran"):
+            lines += [f"**The change's new tests on the base commit's code:** {on_base['summary']}."
+                      + ("" if on_base["fails_without_the_change"] else
+                         " **They pass without the change too, so they may not test it.** A reviewer "
+                         "should check that each new test fails before the change.")]
+        elif on_base:
+            lines += [f"**The change's new tests on the base commit's code:** {on_base['summary']}."]
         for check in tests.get("harness") or []:
             lines += [f"**The base commit's harness check `{check['name']}`:** "
                       f"{'passed' if check['ok'] else 'FAILED'} ({check['summary']}, {check.get('seconds', 0)} s)."]

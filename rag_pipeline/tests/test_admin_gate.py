@@ -675,3 +675,34 @@ def test_a_failure_preparing_the_own_run_keeps_the_base_suites_result(repo, monk
     assert report["verdict"] == "fail"
     assert report["tests"]["base_suite"]["excused"], "the base run's result is kept"
     assert "could not be run" in report["tests"]["own_tests"]["summary"]
+
+
+# --- stage 195: does a core change's new test fail without the change? --------------------------
+
+def test_a_new_test_that_fails_on_the_base_tests_the_change(repo):
+    base, head = change(repo, {
+        "agent_runtime/core.py": "ANSWER = 42\nLIMIT = 1\n",
+        "rag_pipeline/tests/test_limit.py":
+            "from agent_runtime import core\n\n\ndef test_the_limit():\n    assert core.LIMIT == 1\n",
+    })
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS)
+    assert report["verdict"] == "pass", report["reasons"]
+    on_base = report["tests"]["own_tests_on_base"]
+    assert on_base["ran"] and on_base["fails_without_the_change"] and on_base["failed"] == 1, on_base
+    text = ag.render(report)
+    assert "new tests on the base commit's code" in text and "may not test it" not in text
+    assert not list(Path(repo).glob("**/admin-gate-*")), "the base worktree is removed as before"
+
+
+def test_a_new_test_that_passes_on_the_base_is_reported_not_failed(repo):
+    # The prototype server's passing core run (2026-12-04): nobody checked that its new test
+    # failed without the change. The gate now runs it on the base's code and says so.
+    base, head = change(repo, {
+        "agent_runtime/core.py": "ANSWER = 42\nLIMIT = 1\n",
+        "rag_pipeline/tests/test_limit.py": "def test_nothing_about_the_change():\n    assert 1 + 1 == 2\n",
+    })
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS)
+    assert report["verdict"] == "pass", "reported, never the grade"
+    on_base = report["tests"]["own_tests_on_base"]
+    assert on_base["passed"] == 1 and not on_base["fails_without_the_change"]
+    assert "They pass without the change too, so they may not test it" in ag.render(report)
