@@ -136,7 +136,7 @@ def run(plugin_id: str, tool: str, args: Any, *, thread_id: Optional[str],
         raise PanelRunError(f"{plugin_id} declares no button that runs {tool}", status=404)
     button = declared_button(plugin, tool, args)
     # No button sends these: the refusal of the one that sends these argument names says why (a
-    # pinned value, stage 204.2), else the first one's (a name no button sends).
+    # pinned value, stage 207.2), else the first one's (a name no button sends).
     named = [b for b in buttons if isinstance(args, Mapping) and set(args) <= set(b.get("args") or {})]
     clean = _check_args(button or (named or buttons)[0], args)
     if plugin_id in off_for_turn():

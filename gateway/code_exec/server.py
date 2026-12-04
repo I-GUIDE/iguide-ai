@@ -24,7 +24,7 @@ Routes::
     DELETE /v1/runs/<id>
     POST /v1/probe             what the image ships, {name: version} or null
     POST /v1/kernels           {workspace, cwd?, deps_cache?, turn?} -> {id}   a live notebook
-                               kernel (stage 204), its protocol relayed over the container's stdio
+                               kernel (stage 207), its protocol relayed over the container's stdio
     POST /v1/kernels/<id>/send {lines: [...]}   kernel messages, one JSON object per line
     GET  /v1/kernels/<id>/recv?wait=   lines since the last recv, waiting up to 25 s for one
     DELETE /v1/kernels/<id>
@@ -300,7 +300,7 @@ def probe(request: Request, spec: Dict[str, Any]) -> JSONResponse:
     return JSONResponse({"versions": executor()._probe_versions()})
 
 
-# --- live notebook kernels (stage 204) ---------------------------------------------------------
+# --- live notebook kernels (stage 207) ---------------------------------------------------------
 #
 # The service holds the container, as it holds a run's; the agent sends and receives the kernel's
 # lines over HTTP (agent_runtime/live_kernels.ServiceChannel). The container is built here from

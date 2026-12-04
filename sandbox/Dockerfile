@@ -72,7 +72,7 @@ RUN pip install --no-cache-dir \
     spreg \
     pygeoda
 
-# A live Jupyter kernel for notebooks (architecture stage 204): ipykernel and jupyter_client.
+# A live Jupyter kernel for notebooks (architecture stage 207): ipykernel and jupyter_client.
 # agent_runtime/kernel_bridge.py starts the kernel inside the container and relays its protocol
 # over stdin/stdout, so the container keeps --network none. Without these, notebook_execute
 # reports that the sandbox has no kernel and notebook_run (no kernel needed) still works.

@@ -38,6 +38,16 @@ class HookSpecs:
         not a plugin's to change. A raising implementation adds nothing."""
 
     @hookspec
+    def prompt_slot(self, name, ctx):
+        """The text of the slot ``name`` in the single loop's persona, or ``None`` (stage 205;
+        the slots are ``supervisor.prompts.PERSONA_SLOT_NAMES``). The persona is the start of
+        every request, so it is asked of every plugin that is loaded and on for the caller,
+        whatever its gate says this turn: a gate that follows the turn (a file attached) would
+        move those bytes from one turn to the next. A plugin whose text depends on the turn reads
+        ``ctx``. The first plugin in binding order to fill a slot fills it. A raising
+        implementation fills nothing."""
+
+    @hookspec
     def step_context(self, ctx):
         """Text this plugin adds before a model step of the single loop: a string or ``None``.
         ``ctx.handles["step"]`` is the step's number in the run and ``ctx.handles["calls"]`` the

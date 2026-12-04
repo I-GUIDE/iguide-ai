@@ -872,7 +872,7 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .declpanel-source { width: 100%; box-sizing: border-box; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 6px 8px; resize: vertical; }
 
 /* The notebook panel's notices (src/plugins/notebook/, stage NB1); the pane's own rules are with
-   the live kernel's, at the end of this file (stage 204). */
+   the live kernel's, at the end of this file (stage 207). */
 .nb-honest { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
 .nb-status { margin: 0 0 8px; font-size: 13px; padding: 6px 10px; border-radius: 8px; background: #eef7f1; color: #1f5b3a; }
 .nb-status.bad { background: #fdf1ef; color: #7a271a; }

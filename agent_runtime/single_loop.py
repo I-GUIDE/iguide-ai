@@ -132,38 +132,28 @@ EARLIER_WORK_RULE = (
 )
 
 
-def persona() -> str:
-    """The analyze peer's own system prompt, made true for a single loop.
+def persona(turn: Any = None) -> str:
+    """The single loop's persona for the turn *turn* describes (stage 205).
 
-    Two sentences of ``ANALYSIS_WORKFLOW_PROMPT`` describe the supervisor around the peer and
-    are false here: there is no ``request_capability`` to call, and no later step writes the
-    user's answer. Those two are rewritten and the rest is used verbatim, so the measured
-    comparison (stages 100 to 105) was of loops and not of prompts. Two paragraphs are added,
-    each for a habit the peers had that the loop has to carry itself, and on a chat-only turn
-    the note that there is no map.
+    Built from ``supervisor.prompts.PERSONA_TEMPLATE``: core text that holds with no plugin, and
+    named slots each filled by the plugin that binds the tools it names, while the caller has it
+    on (``plugins.persona_slots``, the ``prompt_slot`` attach point). Until stage 205 this was the
+    analyze peer's prompt with two sentences rewritten, and it named fifteen plugin tools whether
+    or not the turn had them. With every plugin on it is the same bytes as then
+    (``test_persona_slots.py``), so the measured comparison of loops (stages 100 to 105) and the
+    provider's prompt cache are unchanged.
+
+    The loop's own sentences: its final message is the answer (no later step writes it), and
+    there is no supervisor to ask for a capability. Two paragraphs follow, each for a habit the
+    peers had that the loop carries itself, and on a turn with no map the note that there is none.
+    The display slot's default is the text-only paragraph, so with no map the prompt never
+    describes one (before stage 149 it said both).
     """
-    from agent_runtime.supervisor.prompts import ANALYSIS_WORKFLOW_PROMPT
+    from agent_runtime import client_profile, plugins
+    from agent_runtime.supervisor.prompts import render_persona
 
-    text = ANALYSIS_WORKFLOW_PROMPT
-    text = text.replace(
-        "Report the concrete results/artifacts you produced; a separate step composes the final "
-        "user-facing answer.",
-        "Your final message is the answer the user reads: report the concrete results and "
-        "artifacts you produced.")
-    marker = " If you need evidence from the knowledge base, prior results, or another capability"
-    if marker in text:
-        head, tail = text.split(marker, 1)
-        text = head + (tail.split("re-run you.", 1)[1] if "re-run you." in tail else "")
-    # On a turn with no map the live-map paragraph is replaced by the text-only one, as the peers'
-    # prompts are (peer_system_prompt). Before stage 149 it stayed, and the no-map note below was
-    # appended after it, so one prompt said both. On a turn with a map the prompt is unchanged:
-    # stage 149 first moved the map paragraph into the map plugin's section, at the prompt's end,
-    # and that cost 27% more model calls on the map turns it measured (the record has it).
-    from agent_runtime import client_profile
-    from agent_runtime.supervisor.prompts import CHAT_ONLY_DISPLAY_RULE, VISUALIZATION_ROUTES_RULE
-
-    if not client_profile.has_map():
-        text = text.replace(VISUALIZATION_ROUTES_RULE, CHAT_ONLY_DISPLAY_RULE)
+    ctx = turn if turn is not None else plugins.TurnContext(peer="analyze", unified=True)
+    text = render_persona(plugins.persona_slots(ctx, exclude=EXCLUDED_PLUGINS), loop=True)
     text = text + CANNOT_ANSWER_RULE + EARLIER_WORK_RULE
     # The peers' answer writer is told a chat-only client has no map (stage 63). The loop
     # writes the answer here, so it is told too. Found on the prototype server (stage 112):
@@ -179,7 +169,7 @@ def system_prompt(turn: Any) -> str:
     off (``plugins.with_sections``, stage 137). Those two were appended here by name."""
     from agent_runtime import plugins
 
-    return plugins.with_sections(persona(), turn, exclude=EXCLUDED_PLUGINS)
+    return plugins.with_sections(persona(turn), turn, exclude=EXCLUDED_PLUGINS)
 
 
 # --- a refusal that still hands over a figure -------------------------------------------------

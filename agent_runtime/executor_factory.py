@@ -2241,7 +2241,7 @@ def prepare_peer_tools(preloaded_tools: Optional[List[Any]], *,
             tools = filtered
     # A chat-only client has no map, so the tools whose only output is a map layer are not
     # offered at all (client_profile). Every peer is built here, so this is the one place to do it.
-    from agent_runtime.client_profile import CHAT_ONLY_BLOCKED_TOOLS, MAP_ONLY_TOOLS, chat_only, has_map
+    from agent_runtime.client_profile import chat_only, has_map
 
     from agent_runtime import plugins
 
@@ -2249,10 +2249,10 @@ def prepare_peer_tools(preloaded_tools: Optional[List[Any]], *,
     blocked: frozenset = frozenset()
     if not has_map():
         # Chat-only, or a deployment with the map plugin left out (stage 138): nothing draws.
-        blocked |= MAP_ONLY_TOOLS | plugins.tools_flagged("map_only")
+        blocked |= plugins.tools_flagged("map_only")
     if chat_only():
         # Nor graph or agent-KB search: their hits do not fit the platform frontend's elements.
-        blocked |= CHAT_ONLY_BLOCKED_TOOLS | plugins.tools_flagged("chat_only_blocked")
+        blocked |= plugins.tools_flagged("chat_only_blocked")
     if blocked:
         tools = [tool for tool in tools if getattr(tool, "name", "") not in blocked]
     # With answer validation off, a peer is not offered the audit tool either.

@@ -15,7 +15,7 @@ so those carry one number per peer.
 from __future__ import annotations
 
 import logging
-from typing import Any, List
+from typing import Any, Dict, List
 
 from agent_runtime.plugins.manifest import ANALYZE, BOTH, CODE, Plugin, ToolFlags
 
@@ -47,6 +47,27 @@ def _code_exec_on(ctx) -> bool:
     from agent_runtime.code_execution import is_code_exec_enabled
 
     return ctx.code_exec if ctx.code_exec is not None else is_code_exec_enabled()
+
+
+# --- the persona's slots (stage 205) --------------------------------------------------------
+
+def _slots(*names, when=None):
+    """A ``prompt_slot`` filling *names* with their built-in text
+    (``supervisor.prompts.PERSONA_SLOTS``), while ``when(ctx)`` holds when given."""
+    def prompt_slot(name, ctx):
+        if name not in names or (when is not None and not when(ctx)):
+            return None
+        from agent_runtime.supervisor import prompts
+
+        if name == "display_files":
+            # How a file reaches the user: a layer on the map, or a link with no map.
+            from agent_runtime.client_profile import has_map
+
+            return prompts.display_files_slot(has_map())
+        return prompts.PERSONA_SLOTS[name]
+
+    prompt_slot.__name__ = f"prompt_slot_{'_'.join(names)}"
+    return prompt_slot
 
 
 # --- tools ----------------------------------------------------------------------------------
@@ -159,7 +180,7 @@ def _map_delivery(ctx):
     from agent_runtime.langchain_geo_tools import make_langchain_geo_tools
 
     return _named(make_langchain_geo_tools(default_input_file_ids=None),
-                  _graph()._MAP_DELIVERY_TOOLS)
+                  {n for n, f in TOOL_FLAGS.items() if f.map_delivery})
 
 
 def _conversation_files(ctx):
@@ -431,6 +452,50 @@ GEO_VECTOR_FLAGS = {name: ToolFlags(vector_only=True) for name in
                      ("inspect_vector", "reproject_vector", "vector_spatial_join",
                       "vector_to_geojson")}
 
+# What the host does with a tool's result, declared once per tool (stage 204). These replaced
+# seven sets of names in supervisor/graph.py and client_profile.py. A tool two plugins bind takes
+# its flags from here in both (``_flags``), so the two cannot disagree; the parity test holds
+# the sets these give to the ones they replaced.
+_MAP_TOOL = ToolFlags(map_only=True, map_delivery=True, map_layer=True)
+_SEARCH = ToolFlags(retrieval=True, ledger_search=True)
+# Not for a chat-only client: graph, knowledge-base and web hits do not fit its cards (stage 71).
+_OFF_PLATFORM_SEARCH = ToolFlags(retrieval=True, ledger_search=True, chat_only_blocked=True)
+_KB_SEARCH = ToolFlags(retrieval=True, ledger_search=True, kb_source=True, chat_only_blocked=True)
+_KB_METHOD = ToolFlags(retrieval=True, method_source=True, kb_source=True, chat_only_blocked=True)
+TOOL_FLAGS = {
+    "add_map_layer": _MAP_TOOL,
+    "add_raster_layer": _MAP_TOOL,
+    "admin_boundary": ToolFlags(map_layer=True),
+    "overpass_search": ToolFlags(ledger_search=True, map_layer=True, chat_only_blocked=True),
+    "keyword_search": _SEARCH,
+    "semantic_search": _SEARCH,
+    "opengeodata_search": _SEARCH,
+    "spatial_search": ToolFlags(retrieval=True, ledger_search=True, map_layer=True),
+    "neo4j_search": _OFF_PLATFORM_SEARCH,
+    "neo4j_get_element_by_id": _OFF_PLATFORM_SEARCH,
+    "neo4j_explore_related_nodes": _OFF_PLATFORM_SEARCH,
+    "web_search": _OFF_PLATFORM_SEARCH,
+    "web_fetch": ToolFlags(ledger_search=True, chat_only_blocked=True),
+    "agent_kb_search": _KB_SEARCH,
+    "get_kb_block": _KB_SEARCH,
+    "kb_method_search": _KB_METHOD,
+    "get_method_contract": _KB_METHOD,
+    **RS_EMBED_SERVICE_FLAGS,
+    "embed_region": ToolFlags(service="rs_embed", map_layer=True),
+    "embed_zones": ToolFlags(service="rs_embed", map_layer=True),
+    "fit_zone_model": ToolFlags(map_layer=True),
+}
+
+
+def _flags(*names: str) -> Dict[str, ToolFlags]:
+    return {name: TOOL_FLAGS[name] for name in names}
+
+
+_KB_TOOLS = ("agent_kb_search", "get_kb_block", "kb_method_search", "get_method_contract")
+_RETRIEVAL_SET = ("keyword_search", "semantic_search", "opengeodata_search", "spatial_search",
+                  "neo4j_search", "neo4j_get_element_by_id", "neo4j_explore_related_nodes",
+                  "web_search", "web_fetch", "overpass_search", "admin_boundary") + _KB_TOOLS
+
 
 def builtin_plugins() -> List[Plugin]:
     """A fresh list of manifests. Each call returns new objects, so two registries never share
@@ -448,10 +513,12 @@ def builtin_plugins() -> List[Plugin]:
                about="lets a peer ask the supervisor for another peer's help",
                enabled_by="the supervisor's peers only; the single loop has no supervisor to ask"),
         Plugin(id="qgis", peers=BOTH, order={"analyze": 10, "code": 75}, tools=_qgis,
-               factory="make_langchain_qgis_tools", summary="QGIS/PyQGIS processing algorithms",
+               factory="make_langchain_qgis_tools",
+               prompt_slot=_slots("qgis_intro", "basemaps", "metric_buffer"), summary="QGIS/PyQGIS processing algorithms",
                summary_order=100),
         Plugin(id="kb", peers=BOTH, order={"analyze": 20, "code": 30}, tools=_kb,
                factory="make_langchain_granular_tools",
+               flags=_flags(*_KB_TOOLS, "web_search", "web_fetch"),
                summary="retrieving datasets, publications and notebooks",
                extraction_summary=("the extracted method library — callable functions from "
                                    "platform elements with their contracts and pinned import "
@@ -464,14 +531,16 @@ def builtin_plugins() -> List[Plugin]:
                factory="make_langchain_mcp_tools",
                summary="external MCP tools, including a live QGIS instance", summary_order=200),
         Plugin(id="geo_analysis", peers=ANALYZE, order=40, tools=_geo_analysis,
-               factory="make_geo_analysis_tools", summary="general GIS and geospatial analysis",
+               factory="make_geo_analysis_tools", prompt_slot=_slots("heatmap_example"), summary="general GIS and geospatial analysis",
                summary_order=180),
         Plugin(id="geocode", peers=BOTH, order=50, tools=_geocode,
                factory="make_langchain_geocode_tools",
+               prompt_slot=_slots("geocode", "place_names"),
                summary="geocoding a place name or address to coordinates, and naming the place "
                        "at coordinates",
                summary_order=10),
         Plugin(id="osm", peers=BOTH, order=60, tools=_osm, factory="make_langchain_osm_tools",
+               flags=_flags("overpass_search"),
                summary="finding real-world features of a kind inside an area from live "
                        "OpenStreetMap (schools, hospitals, parks, rivers, roads) as a file to "
                        "measure against",
@@ -483,6 +552,7 @@ def builtin_plugins() -> List[Plugin]:
                summary_order=180, requires_extraction=True),
         Plugin(id="admin_boundary", peers=BOTH, order=80, tools=_admin_boundary,
                factory="make_admin_boundary_tools",
+               flags=_flags("admin_boundary"),
                summary="fetching an administrative boundary (city, county, state, census tract) "
                        "as real geometry",
                summary_order=30),
@@ -490,8 +560,7 @@ def builtin_plugins() -> List[Plugin]:
                factory="make_langchain_geo_tools",
                about="putting a vector or raster result on the map when no file is attached "
                      "(with a file, the vector toolset carries these two tools)",
-               flags={"add_map_layer": ToolFlags(map_only=True),
-                      "add_raster_layer": ToolFlags(map_only=True)}),
+               flags=_flags("add_map_layer", "add_raster_layer")),
         # Not idempotent: 'list' after a 'hide' must read the map as it is now, so an identical
         # call is never answered from the turn's log. Map-only: a chat-only turn has no map.
         # No factory, like ask_user: it is not a capability to route work by, and the decider is
@@ -503,15 +572,23 @@ def builtin_plugins() -> List[Plugin]:
                enabled_by="the map UI, which sends the map's layers with each request"),
         Plugin(id="conversation_files", peers=BOTH, order=100, tools=_conversation_files,
                when=_conversation_files_when, factory="make_conversation_file_tools",
+               prompt_slot=_slots("conversation_files"),
                summary="listing the files this conversation has produced", summary_order=140),
         Plugin(id="file_tools", peers=ANALYZE, order=110, tools=_file_tools, when=_files,
-               factory="make_langchain_file_tools", summary="reading and writing uploaded files",
+               factory="make_langchain_file_tools",
+               # Its toolset carries list_conversation_files while a file is attached, which is
+               # when conversation_files' own gate closes.
+               prompt_slot=_slots("conversation_files", when=_files),
+               summary="reading and writing uploaded files",
                summary_order=190),
         Plugin(id="geo_vector", peers=BOTH, order=120, tools=_geo_vector, when=_files,
                factory="make_langchain_geo_tools",
+               # The paragraph is for an uploaded file and says so: filled without one too, so the
+               # persona's bytes do not move when a file is attached.
+               prompt_slot=_slots("geo_vector", "display_files"),
                summary="vector inspection, plotting, reprojection and GeoJSON handling",
                summary_order=90,
-               flags=dict(GEO_VECTOR_FLAGS)),
+               flags={**GEO_VECTOR_FLAGS, **_flags("add_map_layer", "add_raster_layer")}),
         Plugin(id="overlay", peers=BOTH, order=130, tools=_overlay, when=_files,
                factory="make_overlay_tools",
                summary="overlay, buffer, clip, dissolve and intersection", summary_order=50),
@@ -532,7 +609,7 @@ def builtin_plugins() -> List[Plugin]:
         # too particular to say as elements. The manifest declares it, so the UI keeps no list of
         # plugin ids (stage 118).
         Plugin(id="rs_embed", peers=BOTH, order=170, tools=_rs_embed, loud=True,
-               factory="make_rs_embed_tools", flags=RS_EMBED_SERVICE_FLAGS,
+               factory="make_rs_embed_tools", flags=_flags(*RS_EMBED_SERVICE_FLAGS),
                summary="remote-sensing foundation-model embeddings for a map region",
                summary_order=110,
                panel={"title": "Satellite embeddings", "slot": "composer",
@@ -569,12 +646,14 @@ def builtin_plugins() -> List[Plugin]:
                ]}),
         Plugin(id="rs_embed_zonal", peers=BOTH, order=190, tools=_rs_embed_zonal,
                factory="make_rs_embed_zonal_tools",
-               flags={"embed_zones": ToolFlags(service="rs_embed")},
+               flags=_flags("embed_zones", "fit_zone_model"),
                summary="segmenting a region into look-alike zones from those embeddings",
                summary_order=120),
         Plugin(id="code_exec", peers=BOTH, order=200, tools=_code_exec, when=_code_exec_on,
                enabled_by="AGENT_CODE_EXEC (on by default; 0 turns it off)",
-               factory="make_code_execution_tools", summary="running code in a sandbox",
+               factory="make_code_execution_tools",
+               prompt_slot=_slots("code_exec", "geometry_code", "display_files",
+                                  when=_code_exec_on), summary="running code in a sandbox",
                summary_order=150),
         Plugin(id="public_data", peers=BOTH, order=210, tools=_public_data,
                factory="make_public_data_tools",
@@ -584,6 +663,7 @@ def builtin_plugins() -> List[Plugin]:
         Plugin(id="unified_retrieval", peers=ANALYZE, order=220, tools=_unified_retrieval,
                when=lambda ctx: bool(ctx.unified), yields=True,
                factory="make_langchain_granular_tools",
+               flags=_flags(*_RETRIEVAL_SET),
                about="the search peer's retrieval tools, folded into the one agent that also "
                      "analyses",
                enabled_by="turns run as a unified agent or as the single loop; under the "

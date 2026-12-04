@@ -1,4 +1,4 @@
-"""Live Jupyter kernels in the sandbox, one per notebook of a conversation (architecture stage 204).
+"""Live Jupyter kernels in the sandbox, one per notebook of a conversation (architecture stage 207).
 
 Stage 192's ``notebook_run`` runs a notebook from the top in a fresh container each time, with a
 stdlib runner: no kernel, no state between calls, and no ``%`` or ``!`` lines. This module keeps a

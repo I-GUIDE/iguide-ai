@@ -426,7 +426,10 @@ already one tool out ten days later.
 
 Two peers, `analyze` and `code`, share nearly all of it; each manifest's `peers` says which. A
 tool takes part in a host behaviour by declaring a flag on its manifest (`ToolFlags`: not
-idempotent, map-only, vector-only), not by being added to a set of names somewhere else.
+idempotent, map-only, vector-only, map delivery, retrieval, method source, search, KB source), not
+by being added to a set of names somewhere else. Since stage 204 the old names
+(`graph._RETRIEVAL_TOOLS`, `client_profile.CHAT_ONLY_BLOCKED_TOOLS` and the rest) are derived from
+the flags on each read; a tool two plugins bind takes its flags from `builtin.TOOL_FLAGS` in both.
 **A deployment's plugins are its profile** (`AGENT_PROFILE`, `agent_runtime/plugins/profile.py`,
 stage 153): a JSON file under `deploy/profiles/` (or a path) with `enabled` or `disabled` plugin
 ids, per-tool `timeout_s`/`retries`, and `extends`. Unset, every plugin loads, as before. A
@@ -437,9 +440,10 @@ boot. `GET /agent/plugins`
 (and the map UI's Tools tab, under Installed > Built-in tools) lists every plugin with its state, the reason when it is off, and
 its tools; it is read-only (`agent_runtime/plugins/catalog.py`, stage 110).
 
-**A plugin attaches to the loop at nine points** (`agent_runtime/plugins/hookspecs.py`): it binds
+**A plugin attaches to the loop at ten points** (`agent_runtime/plugins/hookspecs.py`): it binds
 `tools`, leaves some of a turn's tools out (`restrict`, stage 143), guards a call (`before_tool`),
 sees a result (`after_tool`, stage 137), adds a note after a result (`result_note`, stage 144),
+fills a named slot of the single loop's persona (`prompt_slot`, stage 205),
 adds text to the system prompt (`prompt_sections`, stage 137), adds text before a model step of
 the single loop (`step_context`, stage 140), answers a failed model request of the single loop
 (`on_request_error`, stage 142) and checks the answer (`turn_end_check`). It may also declare stream
@@ -449,6 +453,13 @@ events it sends (`Plugin.events`, stage 138). New attach points are for the sing
   builder.** `plugins.with_sections(prompt, ctx)` is what the single loop and both peers call. A
   section is asked for only while its plugin's gate is open, so it cannot describe tools the turn
   does not have. The base prompt comes first and unchanged.
+- **The single loop's persona is a template of core text and slots** (`prompts.PERSONA_TEMPLATE`,
+  stage 205). A paragraph that names a plugin's tools is that plugin's slot (`prompt_slot`), not
+  core text. A slot is asked whatever the plugin's gate says, because the persona is the prefix
+  every request shares; switched off or left out, the slot is empty and the sentence around it
+  still reads. With every plugin on, the persona is the bytes it was at 725e917
+  (`test_persona_slots.py`, fixtures in `rag_pipeline/tests/data/persona_725e917/`): change the
+  persona's text on purpose, and the fixtures with it, in a stage that measures the change.
 - **`step_context` text is stored, not only sent.** It is appended to the history as a marked
   message (`code_loop.STEP_CONTEXT_KEY`), so the record and the conversation log hold what the
   model saw, and it is added only when it differs from that plugin's last, so the request's prefix
@@ -638,7 +649,7 @@ because a restated box that disagrees with the pixels draws a plausible layer in
 place and nothing downstream can catch it (`rag_pipeline/tests/test_raster_routing.py`). A
 raster answer satisfies the map check because its result builds a layer, not because of the tool's
 name: `map_layers.delivers_map_layer` asks the delivery boundary per tool result, and the
-`_MAP_LAYER_TOOLS` tuple beside it is read only by tests (a name says nothing about whether the
+`_MAP_LAYER_TOOLS` set beside it (the `map_layer` flag, stage 204) is read only by tests (a name says nothing about whether the
 call succeeded, which is how a failed `admin_boundary` once reported a layer). Before
 that it took four tool calls to draw one GeoTIFF — `add_map_layer` and `add_raster_layer` each
 rejected it once for being the wrong kind of thing the other one handles — which is the
@@ -950,7 +961,7 @@ suppress the reinstall for the life of the conversation. Both evictions rename t
 aside before deleting it, because another run of the same conversation may have it mounted into
 a live container — the analysis peer and the code peer share the `::codeexec` session.
 
-**A notebook can have a live kernel, and the kernel mounts the workspace itself** (stage 204,
+**A notebook can have a live kernel, and the kernel mounts the workspace itself** (stage 207,
 `agent_runtime/live_kernels.py`). `notebook_execute` runs cells in an IPython kernel kept alive in
 the sandbox, one per notebook, reaped when idle. The container keeps `--network none`:
 `kernel_bridge.py` runs inside it and relays the kernel protocol over its stdin and stdout. Unlike a

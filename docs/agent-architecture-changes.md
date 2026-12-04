@@ -209,6 +209,9 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 201 | [A promise with no action is handed back once](#stage-201) | 2026-12-04 | The maintainer's item 3. With everything off, three of four questions on the prototype ended on a promise and 0 tool calls ("Let me geocode both places first.", 1.3 s). A core check in the single loop: a turn with no tool call whose reply ends on an announced step gets one more step with that observation (make the call, answer from what you know, or say the tool is not available). In the core because a plugin's check is gone when everything is off. Replayed over 443 recorded answers: 0 fire |
 | 202 | ["What can you do?" lists the user's own set](#stage-202) | 2026-12-04 | The maintainer's item 4. With everything off, the prototype's capability answer listed the whole catalogue: it came from every `make_*tools` factory in the code. It now comes from what `resolve_tools` binds for the caller on this deployment's turns; switched-off and not-installed tools are named apart; areas are plugins. One user, everything on: 76 tools before (2 never bound, 15 bound ones missing), 91 after; everything off: 76 before, 0 after |
 | 203 | [A tool call written as text](#stage-203) | 2026-12-04 | The prototype's all-off probe at `213589c`: with no tools in the request, deepseek-v4-flash wrote its tool calls as DSML markup and it reached the user as the answer (2 of 4 questions; one after 242.8 s). The final answer drops the markup (`strip_tool_markup`, beside the inline-reasoning strip), and the single loop hands such a reply back once, naming the tool and whether it is bound (`tool_call_as_text`). 0 recorded answers hold the markup |
+| 204 | [Tool flags instead of name sets](#stage-204) | 2026-12-04 | The maintainer's item 5: nine sets of tool names in `supervisor/graph.py`, `client_profile.py` and `capability_registry.py` decided map delivery, evidence, method rows, search ledger rows, the code peers' KB tools and the chat-only filter, so a plugin's own tool could take part in none of them. Six new `ToolFlags`, one table for tools two plugins bind (10 of them), the old names derived from the flags. All nine sets equal the old ones over the built-ins |
+| 205 | [The persona from plugin slots](#stage-205) | 2026-12-04 | The maintainer's item 6: the single loop's persona named fifteen plugin tools whether or not they were bound. It is now a template of core text and thirteen slots, each filled by the plugin that binds what it names (`prompt_slot`, a new attach point). With every plugin on it is the same bytes as at 725e917 (with a map, with a file, chat-only). With every switchable plugin off it names no plugin tool: 3,622 characters against 6,648. Kept only once the harness measures it |
+| 206 | [A third markup shape, and a promise after the retry](#stage-206) | 2026-12-04 | The prototype's all-off probe at ed25115: Q1 ended in `<analysis_agent:geocode_places> {…}</analysis_agent:geocode_places>`, a third markup shape stage 203 did not read; on Q3 the promise check fired and the retry promised again, which shipped. The shape is read (JSON after the tag only), and an answer that still ends on a promise in a turn with no tool call gets a marked correction. 0 of 443 recorded answers trigger either |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -20354,6 +20357,16 @@ the map's events were the registry's only stream events; they now check the map'
 the notebook declares one of its own. `npm run build`, `npm run check:shell` and every `check:*`
 script pass, `check:notebook` new.
 
+**Measured on the prototype server** (557bf3a deployed, Chrome, deepseek-v4-flash, by the server's
+session, 2026-12-04): every step above passed. The `notebook` row read "On for me"; the deployed
+sandbox image has matplotlib (one 572×432 image); the fix turn took 14 s, 3 loop steps, ledger
+`notebook_edit`, `notebook_run`, no `code_not_run`; screen against the working copy, by SHA-256 of
+each cell's source, outputs and PNG: 4/4 after Run all and 4/4 after the fix turn. One nit, fixed
+after: the transcript line ran the error into the next sentence with no full stop
+(`panelRun.describeRun`; `check:notebook` held it). The Fix prompt carries the cell's source but not
+its error; the agent reads the error from the notebook. Not yet tested there: whether the picker
+lists a notebook the agent creates.
+
 **Not done, and why.** Opening or refreshing writes a `notebook_read` row to the ledger, which the
 agent's next turn reads; a read the user made is a fact about the conversation, and a route
 around panel_run would be a second door into the tools. Markdown is edited as text, not WYSIWYG.
@@ -20436,6 +20449,268 @@ tests could not import before):
 - the loop is told once that nothing ran and the tool is not there;
 - a bound tool written as text is told to call it;
 - markup after a promise is caught by this check first.
+
+## Stage 204 — Tool flags instead of name sets {#stage-204}
+
+**Why.** The maintainer's item 5 of six (2026-12-04): "Add ToolFlags (for example map_delivery,
+map_layer, retrieval, method_source, ledger_search) and read them with plugins.tools_flagged(), as
+the chat-only filter already does. Hold it with a test: the sets derived from flags equal the old
+hardcoded sets over the built-ins."
+
+Nine sets of names decided what the host did with a tool's result:
+
+| Set | Where | Read by |
+|---|---|---|
+| `_MAP_DELIVERY_TOOLS` | graph.py | the map plugin's claim check, the frozen peers' check, `map_delivery`'s binding |
+| `_MAP_LAYER_TOOLS` | graph.py | tests only |
+| `_RETRIEVAL_TOOLS` | graph.py | which results become evidence; the single loop's lookups |
+| `_METHOD_TOOLS` | graph.py | which results are rendered as library methods |
+| `_LEDGER_SEARCH_TOOLS` | graph.py | ledger rows that keep the search method and count |
+| `_CODE_PEER_KB_TOOLS` | graph.py, from `KB_CODE_PEER_TOOLS` | the KB tools the code-writing peers bind |
+| `_VECTOR_FILE_TOOLS` | graph.py (already from `vector_only`) | dropping tools when every upload is tabular |
+| `MAP_ONLY_TOOLS` | client_profile.py | the no-map filter, OR'd with the `map_only` flag |
+| `CHAT_ONLY_BLOCKED_TOOLS` | client_profile.py | the chat-only filter, OR'd with `chat_only_blocked` |
+
+A plugin's tool could join only the last two (stages 117 and 143 added the flag beside the
+literal). A Market plugin that drew on the map was not a map-delivery tool to the map check, and a
+plugin's search was not evidence.
+
+**What changed.**
+
+- `ToolFlags` gains `map_delivery`, `map_layer`, `retrieval`, `method_source`, `ledger_search`
+  and `kb_source` (`plugins/manifest.py`).
+- `builtin.TOOL_FLAGS` declares each built-in tool's flags once. `_flags(*names)` picks a
+  plugin's share, so a tool bound by two plugins carries the same flags from both. Ten are:
+  `add_map_layer` and `add_raster_layer` (map_delivery, geo_vector), `overpass_search` (osm,
+  unified_retrieval), `admin_boundary` (admin_boundary, unified_retrieval), `web_search` and
+  `web_fetch` (kb, unified_retrieval), and the four KB tools (kb, unified_retrieval).
+- `graph.py`, `client_profile.py` and `capability_registry.py` keep no literal. The old names
+  are read through a module `__getattr__` that calls `plugins.tools_flagged`, so the map plugin,
+  `code_loop`, `single_loop` and the tests read them unchanged. Inside `graph.py`, code calls
+  `_flagged(flag)` or `_ledger_search_tools()`. The no-map and chat-only filters in
+  `executor_factory` read the flags alone.
+- `_LEDGER_SEARCH_SOURCES` stays a literal: `baseline_sweep`, `web_fallback`,
+  `related_elements`, `element_lookup` and `popularity_ranking` are not tools. They are source
+  names of the frozen search peer, recorded in the same rows.
+
+**Two things that now follow the loaded plugins.**
+
+- The sets are read on each call from the plugins that are loaded. A profile that leaves a
+  plugin out takes its flags with it. That is harmless where the plugin is the only one binding
+  its tools. It matters for the frozen peers' search peer, which binds its search tools without
+  the registry. With `unified_retrieval` left out, its searches would lose the method-and-count
+  renames in their ledger rows. No profile under `deploy/profiles/` leaves it out.
+- `tools_flagged` answers an empty set when the registry cannot be read. The chat-only filter
+  then removes nothing extra, where the literal used to be a floor. A turn in that state has no
+  tools to filter: every tool is resolved from the same registry.
+
+**Measured.** All nine derived sets equal the ones at `725e917`, over the built-ins. For
+`MAP_ONLY_TOOLS` that means the set the filter actually applied, the literal plus
+`map_control`'s `map_action`. The test file holds each old set word for word.
+
+**Tests** (`test_tool_flags_replace_the_name_sets.py`, new, 16). Seven fail first on `725e917`:
+
+- no module keeps a literal under one of the old names;
+- every plugin that binds a flagged tool declares the same flags (resolved over both peers, with
+  and without a file, extraction on);
+- every name in a set is a tool some plugin binds, except the five source names;
+- a test plugin's flagged drawing tool makes the map plugin's claim check fire on "The flood
+  extent layer is on the map." with no layer delivered;
+- its flagged search becomes evidence and a ledger search;
+- both leave a chat-only turn;
+- `MAP_ONLY_TOOLS` includes `map_action` (the old name held only the literal).
+
+The other nine of the ten parity tests pass on both commits, as they should.
+
+## Stage 205 — The persona from plugin slots {#stage-205}
+
+**Why.** The maintainer's item 6 of six (2026-12-04). `ANALYSIS_WORKFLOW_PROMPT` (about 3.7k of
+the persona's 6.6k characters) names fifteen plugin tools whether or not they are bound. The
+plan:
+
+- split it into a core persona that holds with no plugins;
+- add named slots a plugin fills only while it is on, through a new attach point,
+  `prompt_slot(name, ctx)`;
+- do not append: stage 149 appended the map paragraph and measured 27% more model calls on map
+  turns (219 to 278), with no gain;
+- with every plugin on, the prompt is the SAME BYTES as before, held by a test, so behaviour and
+  the prompt cache do not move;
+- measure all-off, a few partial sets and the full set against 5558cae on the harness before
+  keeping it.
+
+**What changed.**
+
+- `supervisor/prompts.py`: `PERSONA_TEMPLATE` is the persona as text and `("slot", name)`
+  parts, and `render_persona(slots, loop=)` joins it. `PERSONA_SLOTS` holds each built-in slot's
+  text. `PERSONA_SLOT_DEFAULTS` gives the display paragraph its text-only form when no plugin
+  fills it. `ANALYSIS_WORKFLOW_PROMPT`, the frozen peers' prompt, is `render_persona` with every
+  slot filled, the same bytes as before. `VISUALIZATION_ROUTES_RULE` and `CHAT_ONLY_DISPLAY_RULE`
+  are joined from pieces, also the same bytes.
+- The slots and their owners:
+
+  | Plugin | Slots |
+  |---|---|
+  | qgis | `qgis_intro`, `basemaps`, `metric_buffer` |
+  | geo_analysis | `heatmap_example` |
+  | geocode | `geocode`, `place_names` |
+  | code_exec | `code_exec`, `geometry_code`, `display_files` |
+  | geo_vector | `geo_vector`, `display_files` |
+  | conversation_files, and file_tools while a file is attached | `conversation_files` |
+  | map | `display`, `display_tail` |
+
+- A slot inside a sentence is written so the sentence reads with it empty. "computed in a
+  PROJECTED CRS (use `qgis_metric_buffer`, …). NEVER buffer degrees" becomes "computed in a
+  PROJECTED CRS. NEVER buffer degrees". "say where a result lies …, call `reverse_geocode` with
+  its coordinates, or use a name column" becomes "…, use a name column".
+- The attach point: `prompt_slot` in `hookspecs.py`, `Plugin.prompt_slot`, and
+  `PluginRegistry.prompt_slots(ctx, names, exclude=)`. The first plugin in binding order to fill
+  a slot wins it. A raising one fills nothing, so the slot keeps its default.
+  `plugins.persona_slots(ctx)` answers every built-in slot when the registry cannot be read, so a
+  broken registry costs the persona nothing.
+- `single_loop.persona(turn)` renders the template from the turn's slots. Until now it was
+  `ANALYSIS_WORKFLOW_PROMPT` with two sentences rewritten by string replacement. The loop's own
+  report sentence and the absent `request_capability` sentence are template parts.
+
+**A slot is asked whatever the plugin's gate says.** The persona is the start of every request.
+geo_vector's gate opens only with a file attached, and conversation_files' gate closes then.
+Asking slots under the gates would move the persona's bytes between a turn with a file and one
+without, and the provider's prompt cache keys on that prefix. So a slot is asked of every plugin
+that is loaded and that the caller has on (not switched off, installed). A slot whose text
+depends on the turn reads `ctx`:
+
+- code_exec fills its slots only while code execution is on (`_code_exec_on`), a deployment's
+  choice;
+- file_tools fills `conversation_files` only with a file attached;
+- the map fills `display` and `display_tail` only when the turn has a map;
+- `display_files` is worded for a map or for text-only, by `has_map()`.
+
+This differs from `prompt_sections`, which follow the gate. A section is appended after the
+shared prefix, and it describes what the turn has.
+
+A slot alone does not make a plugin switchable (`plugin_prefs._AID_HOOKS` is unchanged). The map
+fills slots and stays always on.
+
+**Measured.**
+
+Bytes: with every plugin on, the persona equals 725e917's in three cases, each a fixture:
+
+- with a map, 6,648 characters;
+- with a file attached, the same 6,648;
+- chat-only, 6,453.
+
+The peers' prompt equals its fixture, 5,786 characters.
+
+Characters with plugins switched off (with a map):
+
+| Off | Characters |
+|---|---|
+| none | 6,648 |
+| geo_analysis | 6,613 |
+| geocode | 6,428 |
+| conversation_files | 6,322 |
+| geo_vector | 6,169 |
+| qgis | 6,036 |
+| code_exec | 5,490 |
+| geo_vector and code_exec | 4,815 |
+| every switchable plugin | 3,622 (chat-only: 3,542) |
+
+With everything off, the persona names none of the thirteen tool words it named before:
+QGIS/PyQGIS, `qgis_map_image`, `qgis_metric_buffer`, `geocode_places`, `reverse_geocode`,
+`execute_code`, `inspect_vector`, `render_map_image`, `reproject_vector`, `vector_spatial_join`,
+`vector_to_geojson`, `list_conversation_files` and `heatmap_image`.
+
+Not yet measured: model behaviour. The harness runs on the prototype server (deepseek-v4-flash),
+asked for there:
+
+- the full set against 5558cae, which should not move, since the bytes are the same;
+- all-off;
+- partial sets.
+
+The stage is kept only on those numbers.
+
+**Tests** (`test_persona_slots.py`, new, 18). 16 fail first on d857759. The two that pass there
+are the peers' bytes and the system prompt starting with the persona, as they should:
+
+- the same bytes, with a map, with a file attached, and chat-only;
+- each slot has a built-in owner;
+- switching each owner off removes exactly its slots, with no new seam (blank line, stray space,
+  empty brackets);
+- all-off names no plugin tool and keeps the core rules;
+- the display paragraph reads with both file plugins off, with and without a map;
+- `code_exec=False` takes code_exec's slots, and geo_vector still fills `display_files`;
+- a raising slot keeps its default;
+- the first plugin in binding order wins a slot;
+- a registry that cannot be read gives every built-in slot.
+
+AGENTS.md: the attach points are ten, and the persona is a template.
+
+## Stage 206 — A third markup shape, and a promise after the retry {#stage-206}
+
+**Why.** The prototype server session's all-off probe at ed25115 (scratch server, local mode,
+deepseek-v4-flash, 36 switchable plugins off):
+
+- **Q1, distance.** The answer was "I'll compute the distance… Let me geocode both cities first,
+  then calculate the distance." followed by `<analysis_agent:geocode_places> {"places": [...]}
+  </analysis_agent:geocode_places>`. This is a third shape from one model, after DSML and V3.
+  Stage 203 read neither this nor anything like it, and stage 201's promise check read the last
+  "sentence", which was the markup. Neither fired.
+- **Q3, slope.** Stage 201's check fired once. The retry ignored the observation and promised
+  again: "You're right — I need to actually call the tools. Let me start by geocoding Urbana… I'll
+  geocode Urbana, Illinois to get its coordinates for the slope analysis." The check hands back
+  once, so that shipped. The user got no plain "geocoding is switched off".
+
+Also in the report, and not changed here:
+
+- **Q0, "What can you do?"** It bound seven tools with every plugin off, among them
+  `list_conversation_files`, whose plugin was off. That build predates stage 202. Since 202 the
+  capability agent's listers come from the caller's own surface (`capabilities._user_surface`).
+- **Q2, flooding.** Two 240 s LLM timeouts on the no-tools request, as at 213589c (243 s). The
+  other three questions answered in 1 to 11 s in the same minute. Asked of the server: one direct
+  Lumen call with that system prompt and no tools, to see whether the completion is very long.
+
+**What changed.**
+
+- `runtime_utils._NS_TOOL_TAG_RE`: `<prefix:name>` followed by JSON (`{` or `[`), closed by the
+  same tag or by the end of the text. `tool_markup_names` reads its name, and `strip_tool_markup`
+  removes the block, so the answer filter and the loop's `tool_call_as_text` check both see it.
+  JSON is required after the tag, so `<xs:element …/>` or `<gml:Point>` in prose stays.
+- `supervisor/graph.py`: `_correct_artifact_claims`, the deterministic corrections every answer
+  passes through, appends `UNKEPT_PROMISE_CORRECTION` ("Nothing was run for this answer: no tool
+  was called in this turn, so the step announced above did not happen.") when:
+  - the answer ends on an announcing sentence (`code_loop.unkept_promise`, the loop's own rule);
+  - and the turn's records hold no tool call.
+
+  When the caller has switched something off, it adds where: Tools > Installed > Built-in tools.
+  Appended and marked, as the other corrections are: the model's text stays its own. The single
+  verdict carries it too (`_artifact_corrections`).
+
+A second retry was the alternative. The model had just been told, in the observation's words,
+that a reply without a call ends the turn, and it answered with the same promise. A correction
+the user reads costs no model call and cannot be ignored.
+
+**Measured.** Replayed over the 443 distinct final answers recorded in `gis_harness/runs/` and
+`dsh_proof/`: 0 end on an announcing sentence, and 0 hold the namespaced shape. The probe's own
+two answers, scripted:
+
+- Q1's markup is caught in the loop and stripped from the answer;
+- Q3's second promise reaches the user with the correction under it.
+
+Live: the server's next all-off probe.
+
+**Tests** (`test_promise_after_the_retry.py`, new, 14). Six fail first on cf4f1c1:
+
+- the shape read;
+- the shape stripped, alone and unclosed;
+- the loop catching it;
+- the correction, and its switched-off clause;
+- the correction in the verdict.
+
+The eight that pass there are the cases that must not change:
+
+- three namespaced tags in prose;
+- a second promise still ends the run;
+- a turn that called a tool;
+- three answers that are not promises.
 
 ## Stage 193.1 — platform_jupyter checked against a real Jupyter server {#stage-193-1}
 
@@ -20625,7 +20900,7 @@ that a non-gateway deployment keeps the direct path (the default here)? (2) Is t
 lifetime right, given the 1,800 s run cap? (3) Should the record of runs feed a judge in the
 first slice, or later?
 
-## Stage 204 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-204}
+## Stage 207 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-207}
 
 **Why.** The maintainer, 2026-12-04: "hold actual hub connection for later dev. Focus on making an
 actual agent native jupyter notebook env first", then, asked what that should mean, "live kernel +
@@ -20745,15 +21020,15 @@ kernel tests run a real ipykernel and skip without it):
 `test_map_plugin.py`: two assertions that the map's events were the only stream events now say
 the map owns its two, since the notebook declares one.
 
-## Stage 204.1 — The live kernel on Docker {#stage-204-1}
+## Stage 207.1 — The live kernel on Docker {#stage-207-1}
 
-**Why.** The maintainer, 2026-12-04: "keep the custom pane, test it on Docker next". Stage 204
+**Why.** The maintainer, 2026-12-04: "keep the custom pane, test it on Docker next". Stage 207
 ran only on the local backend. The Docker argv and the service's routes were tested as data, and
 had never started a container.
 
 **How.** Docker 29.9 in the development container, and the sandbox image built from
 `sandbox/Dockerfile` (2.22 GB) with its own build checks: `verify_imports.py`,
-`check_hydrology.py`, and stage 204's `import ipykernel, jupyter_client, IPython`. The build used
+`check_hydrology.py`, and stage 207's `import ipykernel, jupyter_client, IPython`. The build used
 a scratch copy of the Dockerfile with three changes for this environment only, none of them in
 the repository:
 
@@ -20803,20 +21078,20 @@ answer had called the chart "a ~22 KB PNG", while the tool's result said "about 
 in no result is cut by design. The cut text is in the trace, not the log, so which sentence was cut
 was not confirmed.
 
-**Deploying it.** The sandbox image needs a rebuild for the RUN line stage 204 added to
+**Deploying it.** The sandbox image needs a rebuild for the RUN line stage 207 added to
 `sandbox/Dockerfile` (`pip install --no-cache-dir ipykernel jupyter_client`).
 
-## Stage 204.2 — The live kernel and NB1's notebook panel, merged {#stage-204-2}
+## Stage 207.2 — The live kernel and NB1's notebook panel, merged {#stage-207-2}
 
 **Why.** The maintainer, after comparing the two notebook designs (relayed by the prototype
 server's session, then confirmed in this session): "Merge them: live kernel plus the AI buttons",
-on one branch on current `dsh`. Stage 204 had the live kernel and a pane. NB1 (`dsh-notebook-panel`,
+on one branch on current `dsh`. Stage 207 had the live kernel and a pane. NB1 (`dsh-notebook-panel`,
 `557bf3a`) had a panel over `notebook_run` with per-cell Explain/Fix/Extend, and four fixes the
 live kernel needs too.
 
 **What the merged branch keeps.**
 
-- **From stage 204:**
+- **From stage 207:**
   - the live kernel, its three transports, `notebook_execute` and `notebook_kernel`;
   - one `notebook` stream event, which carries the whole nbformat notebook with the kernel's state
     (`live.py`), so the pane's Download is the file. NB1's own builder (`panel_view`,
@@ -20828,7 +21103,7 @@ live kernel needs too.
     conversation.
 - **From NB1:**
   - `controls` as **the one panel mechanism**: a widget declares button elements, and `panel_run`
-    pins every literal value. Stage 204's `actions` are removed from `validate_panel` and
+    pins every literal value. Stage 207's `actions` are removed from `validate_panel` and
     `panel_run`, and `test_panel_widget_controls.py` is its one test file;
   - the `source` element;
   - per-cell Explain, Fix and Extend prompt buttons;
@@ -20848,8 +21123,8 @@ live kernel needs too.
   - Save cell: `notebook_edit`, `action` pinned to `replace`;
   - Explain, Fix and Extend.
   The page draws a button only for a declared control, and the server runs only what one declares.
-- **From the merges with current `dsh`:** the live kernel was "194" on its branch, then 203, and
-  `dsh`'s own Stages 194 and 203 took those numbers, so it is 204 here. `dsh` merged NB1 itself
+- **From the merges with current `dsh`:** the live kernel was "194" on its branch, then 203, then 204,
+  and `dsh`'s own Stages 194, 203 and 204 took those numbers, so it is 207 here. `dsh` merged NB1 itself
   (`f3057b8`) while this was built; merging `dsh` again brought nothing of NB1's that was not
   already here, and this entry's panel replaces NB1's on `dsh` when this branch is merged. `notebook_execute` is flagged `executes_code`, as stage 197 flags
   `notebook_run`. Without the flag, the loop's `code_not_run` check would fire after a
@@ -20871,7 +21146,7 @@ live kernel needs too.
   `MPLBACKEND=module://matplotlib_inline.backend_inline`. The argv test and both Docker integration
   tests fail without it.
 
-**Measured** (Docker backend, the image built in 204.1, local agent, Lumen deepseek-v4-flash,
+**Measured** (Docker backend, the image built in 207.1, local agent, Lumen deepseek-v4-flash,
 in the browser):
 
 - A build turn ("create growth.ipynb ... build it a cell at a time and run each cell in the live
@@ -20897,10 +21172,10 @@ in the browser):
   - a chat-only turn gets nothing;
   - the two stage-192 fixes.
 - `test_panel_widget_controls.py` (NB1's, unchanged).
-- `test_live_kernel.py`: stage 204's `actions` test removed; the argv test checks the backend.
+- `test_live_kernel.py`: stage 207's `actions` test removed; the argv test checks the backend.
 - `test_live_kernel_docker.py`: a figure reaches the notebook from the container's kernel.
 - `notebook.check.ts`: model rules (it runs `nb.check.ts` too); `npm run check:notebook`.
 
-**For the prototype.** Rebuild `iguide-codeexec` for the RUN line stage 204 added to
+**For the prototype.** Rebuild `iguide-codeexec` for the RUN line stage 207 added to
 `sandbox/Dockerfile` (`pip install --no-cache-dir ipykernel jupyter_client`, with its import
 check).

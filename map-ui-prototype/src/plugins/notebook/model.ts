@@ -1,5 +1,5 @@
 // The notebook panel's state and the rules for its buttons, apart from React so a check can run
-// them (notebook.check.ts; architecture stages NB1 and 204.2).
+// them (notebook.check.ts; architecture stages NB1 and 207.2).
 //
 // Nothing here decides what a button may do. The backend plugin declares its controls
 // (agent_runtime/plugins/packages/notebook PANEL); a button here is drawn only when a control

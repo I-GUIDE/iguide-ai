@@ -1,4 +1,4 @@
-// The notebook beside the chat (architecture stages 204 and NB1, merged in 204.2): the notebook
+// The notebook beside the chat (architecture stages 207 and NB1, merged in 207.2): the notebook
 // the agent is working on, as it stands after its last tool call, with its live kernel's state.
 // The user runs a cell, runs everything from a fresh kernel, interrupts, restarts, edits a cell,
 // downloads the notebook, or stages a question about a cell (Explain, Fix, Extend).

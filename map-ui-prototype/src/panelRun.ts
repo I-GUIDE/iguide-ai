@@ -50,8 +50,7 @@ export function describeRun(label: string, res: PanelRunResult, drawn: number): 
     }
   } catch { /* plain text */ }
   if (!res.ok && !detail) detail = ` It failed: ${res.content.slice(0, 300)}`;
-  // A sentence ends before the next one starts: an error ending in a word ran into "The agent
-  // will see…" (seen live, stage 204.2).
+  // The error is the tool's own words; end it as a sentence before the next one.
   if (detail && !/[.!?]$/.test(detail.trim())) detail = `${detail.trimEnd()}.`;
   const layers = drawn ? ` ${drawn} layer${drawn === 1 ? '' : 's'} on the map.` : '';
   return `Ran \`${res.tool}\` from the panel button "${label}".${detail || layers} The agent will see the result in your next message.`;

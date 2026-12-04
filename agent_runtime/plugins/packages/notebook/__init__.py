@@ -20,7 +20,7 @@ Why the whole notebook from the top on every run, and not one cell: each sandbox
 container, so there is no kernel whose state a single cell could build on. Running from the top is
 what "Restart and run all" does, and it is the result a reader of the notebook will get.
 
-Stage 204 adds the other way of working, a live kernel (``kernel_tools.py``):
+Stage 207 adds the other way of working, a live kernel (``kernel_tools.py``):
 
 - ``notebook_execute`` runs one cell or a range in the notebook's own IPython kernel, kept alive
   in the sandbox (``agent_runtime/live_kernels.py``), so a cell builds on the state the earlier
@@ -599,7 +599,7 @@ def prompt_sections(ctx: Any) -> Optional[List[str]]:
 
 _CELL = "\n\nThe cell's source:\n\n```\n{source}\n```"
 
-#: The notebook panel (stages NB1 and 204.2). The page's ``notebook`` widget draws it: a picker,
+#: The notebook panel (stages NB1 and 207.2). The page's ``notebook`` widget draws it: a picker,
 #: the cells with their outputs, the kernel's state. These controls are everything its buttons
 #: may do. The tool buttons run through panel_run (guards, the turn log, a ledger row the agent's
 #: next turn reads), and a value written here as it is ("replace", "interrupt", ``True``) is the
@@ -649,7 +649,7 @@ PLUGIN = Plugin(
            "notebook_edit": ToolFlags(idempotent=False),
            "notebook_kernel": ToolFlags(idempotent=False),
            # A run is an execution record (stage 197): notebook_run runs execute_code itself, and
-           # notebook_execute runs cells in the sandbox's live kernel (stage 204).
+           # notebook_execute runs cells in the sandbox's live kernel (stage 207).
            "notebook_run": ToolFlags(idempotent=False, executes_code=True),
            "notebook_execute": ToolFlags(idempotent=False, executes_code=True)},
     after_tool=_live.after_tool, events=frozenset({_live.EVENT}), panel=PANEL,

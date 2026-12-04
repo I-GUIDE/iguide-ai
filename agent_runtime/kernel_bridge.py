@@ -1,4 +1,4 @@
-"""The bridge between a live Jupyter kernel in the sandbox and the agent (architecture stage 204).
+"""The bridge between a live Jupyter kernel in the sandbox and the agent (architecture stage 207).
 
 This file runs INSIDE the sandbox, as ``python -c <this source> <cwd>``, never in the agent's
 process: ``live_kernels`` reads its text and passes it to the container. It needs the standard

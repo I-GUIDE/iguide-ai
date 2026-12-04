@@ -33,6 +33,23 @@ def with_sections(prompt: str, ctx: TurnContext, *, exclude=()) -> str:
     return prompt + "".join(p if p.startswith("\n") else "\n" + p for p in parts if p)
 
 
+def persona_slots(ctx: TurnContext, *, exclude=()) -> dict:
+    """``{slot: text}`` for the single loop's persona this turn (stage 205): what the loaded
+    plugins fill (``prompt_slot``). When the registry cannot be read, every built-in slot as it
+    was before the slots, so a broken registry costs the persona nothing. Never raises."""
+    from agent_runtime.supervisor.prompts import PERSONA_SLOT_NAMES, PERSONA_SLOTS
+
+    try:
+        got = registry().prompt_slots(ctx, PERSONA_SLOT_NAMES, exclude=exclude)
+    except Exception:  # noqa: BLE001
+        import logging
+
+        logging.getLogger(__name__).exception("persona slots could not be read; the persona "
+                                              "goes with every built-in slot")
+        return dict(PERSONA_SLOTS)
+    return {name: text for name, (_, text) in got.items()}
+
+
 def stream_events() -> frozenset:
     """The stream events the loaded plugins declare (the map's ``map_layer`` and ``map_action``).
     The server forwards these to the client as they are. Empty when the registry cannot be read."""
@@ -52,4 +69,4 @@ def tools_flagged(flag: str) -> frozenset:
 
 
 __all__ = ["Plugin", "PluginError", "PluginRegistry", "ToolFlags", "TurnContext", "hookimpl",
-           "registry", "reset_registry", "stream_events", "tools_flagged", "with_sections"]
+           "persona_slots", "registry", "reset_registry", "stream_events", "tools_flagged", "with_sections"]
