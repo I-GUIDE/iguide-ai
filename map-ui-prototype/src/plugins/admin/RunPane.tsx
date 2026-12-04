@@ -245,7 +245,7 @@ export function RunPane() {
           <button type="button" className="demoback admin-stop" onClick={() => void stopIt()}
                   title="Stop the engine at its next step. What it wrote is kept, and a message continues from it.">Stop</button>
         )}
-        <button type="button" className="demoback" onClick={() => shellRef.current.closeMain()}>Close</button>
+        <button type="button" className="demoback" onClick={() => shellRef.current.closeMain(KEY)}>Close</button>
       </div>
       <div className="admin-run-bar">
         <SegmentedControl items={segments} value={view} onChange={setView} label="What the run shows" />

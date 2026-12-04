@@ -1211,8 +1211,13 @@ upload are all registered in `src/plugins/map/index.tsx`.
   in the frame reports the view's uncaught errors (type `error`, no capability needed, lines
   counted from the author's first line), and the pane shows them as text with a button that puts
   a fix request in the composer (stage 154).
-- **The pane beside the chat is keyed** (`main`): the map and a view take turns. Open one with
-  `shell.openMain(key)`.
+- **The pane beside the chat holds tabs** (`main`, stage 209): the map, a view, the notebook and an
+  admin run can be open at once, one in front. `shell.openMain(key)` opens or fronts one
+  (`{ background: true }` adds it behind), `shell.closeMain(key)` closes that tab; name the key, since
+  a bare `closeMain()` closes whichever is in front. A panel behind another stays mounted and is
+  hidden by `visibility`, never `display:none` (MapLibre). An entry gives its tab a `label` or a
+  `useLabel` hook, and `onShown` runs when it comes to the front. The rules are `shell/tabs.ts`
+  (`npm run check:tabs`).
 - **A section of the left panel is a plugin's too** (the `tabs` slot, stage 136; a section since
   stage 146). Tools (`src/plugins/tools/`, with the panels backend plugins declare), create mode
   (`src/plugins/create/`, stage 152: its toggle shows only where `GET /agent/plugins` lists the

@@ -12,6 +12,7 @@
     "check:files": "esbuild src/files.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/filescheck.mjs && node node_modules/.cache/filescheck.mjs",
     "check:upload": "esbuild src/upload.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/uploadcheck.mjs && node node_modules/.cache/uploadcheck.mjs",
     "check:hooks": "node scripts/check-hook-deps.mjs",
+    "check:tabs": "esbuild src/shell/tabs.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/tabscheck.mjs && node node_modules/.cache/tabscheck.mjs",
     "check:slots": "esbuild src/shell/slots.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/slotscheck.mjs && node node_modules/.cache/slotscheck.mjs",
     "check:shell": "node scripts/check-shell-imports.mjs",
     "check:views": "esbuild src/plugins/views/bridge.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/viewscheck.mjs && node node_modules/.cache/viewscheck.mjs",

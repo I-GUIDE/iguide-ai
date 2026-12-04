@@ -143,7 +143,7 @@ export const plugin: FrontendPlugin = {
   id: 'admin',
   setup(h) {
     // A run, live, in the pane beside the chat (stage 174).
-    h.add('main', { Component: RunPane }, { key: KEY, order: 60 });
+    h.add('main', { Component: RunPane, label: 'Admin run' }, { key: KEY, order: 60 });
     h.add('tabs', {
       label: 'Admin',
       title: 'Propose a change to this agent as a draft pull request',

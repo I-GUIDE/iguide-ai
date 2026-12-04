@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useShell } from '../../shell/ShellContext';
 import { createStore, useStore } from '../../shell/store';
 import type { ViewPage } from '../../skills';
+import { KEY } from './key';
 import { MAX_FILE_BYTES, SANDBOX, answer, decide, frameDocument, refusal } from './bridge';
 
 /** The view that is open, if any. Kept outside the component: the pane is taken off the page
@@ -76,7 +77,7 @@ export function ViewPane() {
         <span className="viewpane-from" title={`From your plugin ${page.name}, version ${page.version}. Its page runs in a frame with no network and no access to this app; it may ${page.capabilities.join(', ') || 'only show what is written in it'}.`}>
           {page.name} · may {page.capabilities.join(', ') || 'nothing outside itself'}
         </span>
-        <button type="button" className="demoback" onClick={() => shell.closeMain()}>Close</button>
+        <button type="button" className="demoback" onClick={() => shell.closeMain(KEY)}>Close</button>
       </div>
       {errors.count > 0 && (
         // The view's own report of its errors (stage 154), shown as text. Fixing it is the

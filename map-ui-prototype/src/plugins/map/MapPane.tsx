@@ -101,16 +101,16 @@ export function MapEffects() {
   // manual show/hide toggle (don't fight the user). Re-arm after layers are cleared.
   // Never over something else in the pane (stage 155): a view that saved a GeoJSON
   // (files.save) had the map draw the upload and take the pane from it, though the user had not
-  // switched. The layer is still added; the Map button shows it.
+  // switched. The layer is still added, and since stage 209 the map opens as a tab behind it.
   useEffect(() => {
     const otherInPane = shell.mainOpen && !!shell.mainKey && shell.mainKey !== 'map';
-    if (layerCount && !refs.autoRevealed && !otherInPane) { refs.autoRevealed = true; shell.openMain('map'); }
+    if (layerCount && !refs.autoRevealed) { refs.autoRevealed = true; shell.openMain('map', { background: otherInPane }); }
     if (!layerCount) refs.autoRevealed = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layerCount]);
-  // The instance is destroyed when the pane is closed or shows something else, so drop the
-  // stale handle.
-  const shown = shell.mainOpen && shell.mainKey === 'map';
+  // The instance is destroyed when the map's tab is closed or the pane hidden, so drop the stale
+  // handle. Behind another tab it lives on (stage 209).
+  const shown = shell.mainOpen && shell.openMains.includes('map');
   useEffect(() => { if (!shown) (window as any).__map = undefined; }, [shown]);
   // Nothing can turn the spatial tools back on with the settings hidden, and a returning visitor
   // who once switched them off would otherwise be stuck with a crippled demo and no way out of

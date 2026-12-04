@@ -213,6 +213,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 205 | [The persona from plugin slots](#stage-205) | 2026-12-04 | The maintainer's item 6: the single loop's persona named fifteen plugin tools whether or not they were bound. It is now a template of core text and thirteen slots, each filled by the plugin that binds what it names (`prompt_slot`, a new attach point). With every plugin on it is the same bytes as at 725e917 (with a map, with a file, chat-only). With every switchable plugin off it names no plugin tool: 3,622 characters against 6,648. Kept only once the harness measures it |
 | 206 | [A third markup shape, and a promise after the retry](#stage-206) | 2026-12-04 | The prototype's all-off probe at ed25115: Q1 ended in `<analysis_agent:geocode_places> {…}</analysis_agent:geocode_places>`, a third markup shape stage 203 did not read; on Q3 the promise check fired and the retry promised again, which shipped. The shape is read (JSON after the tag only), and an answer that still ends on a promise in a turn with no tool call gets a marked correction. 0 of 443 recorded answers trigger either |
 | 207 | [Each admin's own GitHub account](#stage-207) | 2026-12-04 | Asked: "Can each admin use their own github credential … and author their pull requests?" Every admin run had opened with one shared token. A GitHub App's user token now pushes and opens a connected admin's pull request, and the commit names them as author with the agent as co-author. The return from GitHub is finished by the page with its own sign-in, so an admin cannot keep another's account. Off unless the App is configured. Also fixed: the admin page's request loop, ~7,800 requests in a few seconds |
+| 209 | [Tabs in the pane beside the chat](#stage-209) | 2026-12-04 | Asked: "Can we add tabs for the panels and allow multiple panels to be opened at the same time." The pane held one panel, and opening the notebook unmounted the map (camera and instance gone). It now holds tabs. Each open panel stays mounted behind the front one, hidden by `visibility`. In the browser the map stayed the same live instance across switches, and re-measured to its container (508×805) after a seam drag made behind the notebook. Frontend only |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -20833,3 +20834,68 @@ With the module but without the changes to `admin_run`, the routes and `SECRET_N
 The page check (`npm run check:admin`) gains six cases for the return: a code this browser did not
 ask for is ignored, one it asked for is taken once and stripped, and the return address is the page
 without its query.
+
+## Stage 209 — Tabs in the pane beside the chat {#stage-209}
+
+Asked on 2026-12-04: "Can we add tabs for the panels and allow multiple panels to be opened at the
+same time."
+
+**Before.** The pane beside the chat showed one entry of the `main` slot (`mainKey`). The map, a
+user's view, the notebook (stage NB1) and an admin run (stage 174) took turns. Opening the notebook
+while the map was up unmounted the map, which destroyed the MapLibre instance. The camera came
+back from the store, but anything held only by the instance did not. The map's auto-reveal skipped
+a layer that arrived while another panel was in front (stage 139), so the user had to know to press
+Map.
+
+**Now.** The shell keeps a list of open panels (`openKeys`), the one in front (`mainKey`), and
+whether the pane is shown (`mainShown`).
+
+- `shell/MainPanes.tsx` renders every open panel, absolutely stacked. The ones behind are hidden
+  by `visibility: hidden`, at full size, never `display:none`, which freezes a MapLibre canvas
+  (AGENTS.md, "Verifying UI and delivery changes").
+- A tab strip (`role=tablist`, arrow keys switch tabs, × closes one, ⟩ hides the pane) shows
+  whenever the page has more than one kind of panel. A build with only the map draws none.
+- The rules are pure functions in `shell/tabs.ts`, which App.tsx calls:
+  - opening adds a tab, or fronts an open one;
+  - opening `{ background: true }` adds a tab behind, unless the pane showed nothing;
+  - closing the front tab fronts the one before it;
+  - the pane closes with its last tab;
+  - hiding keeps the tabs.
+- The `main` slot type gains `label`, `useLabel` (a view's tab shows its title) and `onShown`. The
+  map uses `onShown` to resize, because a seam moved while it was behind changed its box without a
+  `resize` event reaching it.
+- `closeMain(key)` now names the tab. Every plugin's Close button passes its own key, because a
+  bare `closeMain()` closes whichever tab is in front, which could be another plugin's.
+- The map's auto-reveal opens the map behind the front panel instead of skipping it. Not driven in
+  the browser, since that needs a turn that delivers a layer. The background case of `check:tabs`
+  covers the rule.
+- The map's `window.__map` handle is dropped only when its tab closes, not when another tab comes
+  to the front.
+- A new conversation closes every tab.
+
+**One fix found in the browser.** With the map behind the notebook, MapLibre's attribution
+("© OpenStreetMap contributors | MapLibre") showed through the notebook. A child that sets
+`visibility` itself overrides a hidden parent. `.mainpane:not(.on) *` now forces it, and the front
+pane is stacked on top.
+
+**Measured** (local mode, Chromium 1500×900, Playwright):
+
+- Map opened, then the notebook from Tools: tabs `Map`, `Notebook`, Notebook in front, two panes
+  mounted, the map handle still alive.
+- Seam dragged 200 px while the notebook was in front, then back to Map: canvas 508×805, container
+  508×805.
+- ArrowRight on the Map tab fronted Notebook.
+- × on Notebook: one tab left, map still `loaded()`.
+- Map button: pane closed, handle dropped.
+- ⟩ hid the pane with both tabs kept. Map brought it back, with Map in front and both tabs, and the
+  camera restored (−88.20, 40.10, z11). Hiding unmounts the panels, as closing the map always did.
+- No page errors.
+
+**Checks.**
+
+- `npm run check:tabs`: 12 cases. The module is new. The shell before it had a single key, so
+  "a second panel is a second tab" had nothing to fail against.
+- `tsc --noEmit` passes, and so do `check:shell` (the shell still loads no plugin code), `check:slots`, `check:hooks`,
+  `check:admin`, `check:panels` and `check:auth`.
+- No backend file changed.
+

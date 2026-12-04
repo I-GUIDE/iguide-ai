@@ -35,6 +35,31 @@ a { color: var(--link); }
 .shellbody { flex: 1; display: flex; min-height: 0; position: relative; }
 .mapwrap { flex: 1; position: relative; min-width: var(--map-min); }
 .app.chat-only .mapwrap { display: none; }
+/* The pane as tabs (stage 209). The wrapper takes the floor the map used to hold itself; each
+   panel fills the body, and one behind the front tab is hidden by visibility at full size, never
+   display:none, so a map behind a tab keeps its size and MapLibre still fires `load`. */
+.mainpanes { flex: 1; display: flex; flex-direction: column; min-width: var(--map-min); min-height: 0; background: var(--bg); }
+.mainpanes-body { flex: 1; position: relative; min-height: 0; }
+.mainpane { position: absolute; inset: 0; display: flex; min-width: 0; min-height: 0; }
+.mainpane:not(.on) { visibility: hidden; pointer-events: none; }
+/* A child that sets visibility itself (MapLibre's attribution does) would show through a hidden
+   parent, so everything inside goes too, and the front pane sits on top. */
+.mainpane:not(.on) * { visibility: hidden !important; }
+.mainpane.on { z-index: 1; }
+.mainpane > .mapwrap, .mainpane > .viewpane { min-width: 0; }
+.maintabs { display: flex; align-items: stretch; gap: 4px; padding: 4px 6px 0; border-bottom: 1px solid var(--line); background: var(--panel); flex: none; }
+.maintabs-list { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.maintab { display: flex; align-items: center; max-width: 220px; border: 1px solid transparent; border-bottom: none;
+  border-radius: 8px 8px 0 0; color: var(--muted); margin-bottom: -1px; }
+.maintab.on { background: var(--bg); border-color: var(--line); color: var(--ink); }
+.maintab-name { border: 0; background: none; font: inherit; font-size: 13px; color: inherit; padding: 6px 4px 6px 10px;
+  cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.maintab.on .maintab-name { font-weight: 600; }
+.maintab-close { border: 0; background: none; color: inherit; cursor: pointer; font-size: 15px; line-height: 1;
+  padding: 2px 8px 2px 4px; border-radius: 6px; opacity: .7; }
+.maintab-close:hover, .maintab-close:focus-visible { opacity: 1; background: var(--soft); }
+.maintabs-hide { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; padding: 0 8px; }
+.maintabs-hide:hover { color: var(--ink); }
 .chat { height: 100%; width: 460px; flex: none; background: var(--bg); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 .app.chat-only .chat { flex: 1; width: auto; max-width: 900px; margin: 0 auto; border-left: none; }
 /* clamp() is the safety net the drag arithmetic cannot be: 100% resolves against .workspace, so

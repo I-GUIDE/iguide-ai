@@ -105,8 +105,8 @@ function NotebookWidget({ composer }: { composer: ComposerApi }) {
       <div className="declpanel-actions">
         <Picker shell={shell} />
         <button type="button" className="rsbtn" disabled={composer.busy}
-                onClick={() => { showing ? shell.closeMain() : shell.openMain(KEY); if (!showing) void openNotebook(shell, path); }}>
-          {showing ? 'Hide the notebook' : 'Show beside the chat'}
+                onClick={() => { showing ? shell.closeMain(KEY) : shell.openMain(KEY); if (!showing) void openNotebook(shell, path); }}>
+          {showing ? 'Close the notebook' : 'Show beside the chat'}
         </button>
       </div>
     </div>
@@ -224,7 +224,7 @@ function NotebookPane() {
                       .finally(() => store.set((s) => ({ ...s, working: null })));
                   }}>Run all</button>
         )}
-        <button type="button" className="rsbtn" aria-label="Close the notebook" onClick={() => shell.closeMain()}>×</button>
+        <button type="button" className="rsbtn" aria-label="Close the notebook" onClick={() => shell.closeMain(KEY)}>×</button>
       </div>
       <div className="nb-body">
         {notes(st.panel).map((t) => <p key={t} className="nb-honest">{t}</p>)}
@@ -250,7 +250,7 @@ export const plugin: FrontendPlugin = {
       suggestions: ['Make a notebook that plots y = x² for x from 0 to 10, and run it'],
       onOpen(shell) { shell.openMain(KEY); void openNotebook(shell, store.get().path); },
     }, { key: 'notebook' });
-    h.add('main', { Component: NotebookPane }, { key: KEY, order: 60 });
+    h.add('main', { Component: NotebookPane, label: 'Notebook' }, { key: KEY, order: 60 });
     // Every turn and every panel run: the notebook event updates the view. A turn that ran tools
     // and sent no notebook (a chat-only page, or a file changed by other means) is followed by a
     // quiet re-read of the notebook on screen.
