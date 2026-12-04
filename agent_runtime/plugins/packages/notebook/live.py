@@ -1,4 +1,4 @@
-"""The notebook as the user sees it, beside the chat (architecture stages 203 and NB1).
+"""The notebook as the user sees it, beside the chat (architecture stages 204 and NB1).
 
 After each notebook tool call, the notebook it acted on is sent to the page as a ``notebook``
 stream event: its cells and outputs as they now stand on disk, and its kernel's state. The page's

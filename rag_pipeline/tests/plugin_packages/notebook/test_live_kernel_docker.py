@@ -1,10 +1,10 @@
-"""Live notebook kernels in the real Docker sandbox (stage 203.1): the container
+"""Live notebook kernels in the real Docker sandbox (stage 204.1): the container
 ``DockerCodeExecutor.build_kernel_argv`` starts, and the same container started by the code
 execution service (gateway G2) with the agent talking to it over HTTP.
 
 Integration tests: opt in with ``-m integration``. They skip without Docker or without the
 sandbox image (``AGENT_CODE_EXEC_IMAGE``, default ``iguide-codeexec``, built from ``sandbox/``,
-which installs ipykernel since stage 203). Nothing here touches a network: the containers run with
+which installs ipykernel since stage 204). Nothing here touches a network: the containers run with
 ``--network none``, and the service listens on 127.0.0.1."""
 from __future__ import annotations
 

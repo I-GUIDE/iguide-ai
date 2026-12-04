@@ -133,6 +133,15 @@ CHECK_DEAD_END = "tool_dead_end"
 CHECK_MAP_CLAIM = "map_not_delivered"
 CHECK_MODEL_MISMATCH = "model_mismatch"
 CHECK_UNKEPT_PROMISE = "promise_without_action"
+CHECK_TOOL_MARKUP = "tool_call_as_text"
+TOOL_MARKUP_OBSERVATION = (
+    "Your reply contains a tool call written as text ({names}). Text is not a call: nothing ran, "
+    "and the user would see the markup. {about}")
+TOOL_MARKUP_UNBOUND = (
+    "No tool named {missing} is in your tool list this turn; the user may have switched it off "
+    "under Tools > Installed > Built-in tools. Answer from what you already know, or say plainly "
+    "that the tool is not available.")
+TOOL_MARKUP_BOUND = "Make the call through the tool interface, or answer without it."
 
 # A reply that ends by announcing a step ("Let me geocode both places first.") in a turn that has
 # made no tool call (stage 201). A reply with no tool call ends the turn, so the step never
@@ -916,6 +925,21 @@ class OwnPeerSession:
             # and that is the turn that produced it (stage 201). The single loop only.
             single = self.step_context_turn is not None and bool(
                 (getattr(self.step_context_turn, "handles", None) or {}).get("single_loop"))
+            # A call written as text (stage 203): with no tools bound the server parses nothing,
+            # and the model's template arrives as the answer. Whatever the turn did before.
+            if CHECK_TOOL_MARKUP not in fired and single:
+                from agent_runtime.runtime_utils import tool_markup_names
+
+                written = tool_markup_names(answer)
+                if written:
+                    missing = [n for n in written if n not in names]
+                    shown = ", ".join(n for n in missing if n != "?") or "by that name"
+                    about = TOOL_MARKUP_UNBOUND.format(missing=shown) if missing else TOOL_MARKUP_BOUND
+                    return failed(
+                        CHECK_TOOL_MARKUP, "tool_call_as_text",
+                        TOOL_MARKUP_OBSERVATION.format(names=", ".join(written), about=about),
+                        tools=written, bound=not missing,
+                        message="the answer holds a tool call written as text; continuing the run")
             if CHECK_UNKEPT_PROMISE not in fired and single and not turn["tool_calls"]:
                 promise = unkept_promise(answer)
                 if promise:
@@ -1250,7 +1274,8 @@ def open_session(*, llm: Optional[Any], tools: Sequence[Any], system_prompt_over
 
 
 __all__ = ["CHECKS_ENV", "CHECK_CODE_NOT_RUN", "CHECK_DEAD_END", "CHECK_MAP_CLAIM",
-           "CHECK_UNKEPT_PROMISE", "UNKEPT_PROMISE_OBSERVATION", "unkept_promise",
+           "CHECK_TOOL_MARKUP", "CHECK_UNKEPT_PROMISE", "TOOL_MARKUP_OBSERVATION",
+           "UNKEPT_PROMISE_OBSERVATION", "unkept_promise",
            "CHECK_MODEL_MISMATCH", "DEFAULT_MAX_STEPS", "LOOP_ENV", "MAX_STEPS_ENV",
            "OwnPeerSession", "THREADS", "ThreadStore", "checks_enabled", "loop_choice",
            "max_steps", "open_session", "selected", "step_limit_text"]

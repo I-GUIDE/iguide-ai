@@ -1,4 +1,4 @@
-"""The notebook panel (stage NB1, merged with the live kernel in stage 203.2): the page's notebook
+"""The notebook panel (stage NB1, merged with the live kernel in stage 204.2): the page's notebook
 widget, driven by the plugin's declared controls through panel_run, and refreshed by the
 ``notebook`` stream event the plugin sends after any notebook tool ran, whoever called it
 (``notebook/live.py``).

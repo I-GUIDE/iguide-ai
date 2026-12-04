@@ -1,4 +1,4 @@
-"""Live notebook kernels (stage 203): ``notebook_execute`` and ``notebook_kernel`` on a real IPython
+"""Live notebook kernels (stage 204): ``notebook_execute`` and ``notebook_kernel`` on a real IPython
 kernel in the sandbox, the ``notebook`` stream event the page's pane draws, the panel actions it
 runs, and the container and service a deployed kernel lives in.
 

@@ -950,7 +950,7 @@ suppress the reinstall for the life of the conversation. Both evictions rename t
 aside before deleting it, because another run of the same conversation may have it mounted into
 a live container — the analysis peer and the code peer share the `::codeexec` session.
 
-**A notebook can have a live kernel, and the kernel mounts the workspace itself** (stage 203,
+**A notebook can have a live kernel, and the kernel mounts the workspace itself** (stage 204,
 `agent_runtime/live_kernels.py`). `notebook_execute` runs cells in an IPython kernel kept alive in
 the sandbox, one per notebook, reaped when idle. The container keeps `--network none`:
 `kernel_bridge.py` runs inside it and relays the kernel protocol over its stdin and stdout. Unlike a

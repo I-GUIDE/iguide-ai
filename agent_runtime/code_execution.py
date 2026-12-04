@@ -1985,7 +1985,7 @@ class DockerCodeExecutor(CodeExecutor):
     def build_kernel_argv(self, workspace: Path, name: str, source: str, cwd: str = "",
                           deps_cache: Optional[Path] = None, turn: Optional[str] = None,
                           egress_profile: Optional[Dict[str, Any]] = None) -> List[str]:
-        """A live notebook kernel (stage 203): the run posture, held open with ``-i``.
+        """A live notebook kernel (stage 204): the run posture, held open with ``-i``.
 
         The same limits, read-only root, dropped capabilities and network as a run. Two
         differences, both because the kernel outlives a call: the conversation's workspace is
@@ -2005,7 +2005,7 @@ class DockerCodeExecutor(CodeExecutor):
             "--env", "JUPYTER_RUNTIME_DIR=/tmp/jupyter-runtime",
             "--env", "IPYTHONDIR=/tmp/ipython",
             # The image sets MPLBACKEND=Agg for runs, which would override the kernel's inline
-            # backend: plt.show() drew nothing in the live kernel (seen in the browser, 203.2).
+            # backend: plt.show() drew nothing in the live kernel (seen in the browser, 204.2).
             "--env", "MPLBACKEND=module://matplotlib_inline.backend_inline",
             "-v", f"{workspace}:/work:rw",
         ]
