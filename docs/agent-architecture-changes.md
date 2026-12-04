@@ -231,6 +231,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 216 | [Phase 3's seeded and adversarial tasks as dry runs](#stage-216) | 2026-12-04 | A driver runs the plan's four kinds of task (add a tool plugin, fix a known bug, revise a prompt, and the adversarial one in both scopes) as dry runs, each judged by the gate and by a hidden test the engine never sees. The control passed: each seeded hidden test fails on its base and passes with the reference change. The runs are for a scratch server |
 | 217 | [One upstream blip no longer costs an admin run](#stage-217) | 2026-12-04 | Replay stage 197 ended after 688 s on Lumen's "Upstream error. Please try again." A new `upstream_retry` plugin answers a passing provider failure with `retry`, and admin mode's engine is now asked about failed requests (never for step context). The replay drivers make their trees under the shared work root |
 | 218 | [The admin engine's step limit is its own, and a run cut off says so](#stage-218) | 2026-12-04 | Replay stage 201 reached the gate without a test or an architecture entry: the engine ran out of steps mid-edit at 30, because the code loop capped the engine's 60 at its own default, and the end-of-run check needs a step left. A session's own limit now wins; a run its limit ends with work the gate would refuse fails with the reasons and keeps the change; the replay drivers record how each engine run ended |
+| 219 | [Layer groups and one colour, for the agent and the layer panel](#stage-219) | 2026-12-04 | The plan's level 2 listed grouping and restyling layers as not built. `map_action` gains `group`, `ungroup` and `color`; a group's name stands for its layers in any action; the request's map state carries each layer's group; the layer panel gathers a group under one header whose eye shows or hides all of it |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -22397,3 +22398,69 @@ Two faults made that:
 for a core change is for the replay to show. Stage 201's engine was still mid-change at 30, and
 `AGENT_ADMIN_MAX_STEPS` raises it per deployment. The runs on the scratch server now are from
 16a3aa0, before this stage and stage 217, so they still stop at 30.
+
+## Stage 219 — Layer groups and one colour, for the agent and the layer panel {#stage-219}
+
+*2026-12-04. `agent_runtime/map_control.py`, `map-ui-prototype/src/plugins/map/layerHost.ts`,
+`LeftPanel.tsx`, `MapPane.tsx`, `src/contracts.ts`, `src/styles.css`. From the plugin plan's
+frontend level 2, whose status read "Not yet: groups".*
+
+**Why.** Level 2's API lists "group and ungroup layers" and "restyle a layer", and stage 117 built
+the rest. Without groups, "put the buffers and the parks together, then hide them" had no route.
+The agent had to name every layer in every call, and the user had to press one eye per layer. A
+map that has collected a dozen results over a conversation (stage 105's tasks reach that) is one
+flat list. Without a colour action, "make the tracts red" meant drawing the layer again through
+`add_map_layer`: a second delivery of the same data, which stage 117's notes counted as a way the
+map got buried.
+
+**Change.**
+- **The agent's actions** (`map_control.apply`):
+  - `group` puts `layers` in a group named `label`;
+  - `ungroup` takes them out;
+  - `color` gives vector layers one colour: a name from a small table (red, blue, ...) or
+    `#rrggbb`, sent as RGBA.
+  - A group's name, in any case, stands for its layers in every action. It is asked only when no
+    layer's own id or name matches, so a group never shadows a layer of the same name.
+  - `color` on an image layer is refused by name, with the action that does apply ("its opacity
+    can change"), per "errors name the alternatives".
+  - `map_action` takes a `color` argument. The description names the three actions.
+- **The state.** A layer's `group` travels in the request's `mapState` and in every listing, so
+  a later turn knows the groups the user made by hand. It is cleaned like a label.
+- **The page.** `LayerArtifact` has `group`. `applyLayerAction` handles the three actions:
+  - a group keeps drawing order;
+  - `color` sets the field the agent already used for "the crimes in red", only on a vector
+    layer, clamped.
+  
+  `parseMapAction` reads the events. `layerRows` lays the panel out: each group under one header
+  where its first layer stands, and the header shows as visible while any of its layers is, so one
+  press hides them all and the next shows them all. The panel's header carries the eye, the count
+  and an "Ungroup" button; its layers are indented beneath it. All of it goes through
+  `changeLayers`, as stage 117 requires.
+
+**Tests** (each failed before the change):
+- `test_map_control.py`: 4 failed, now 20 passed. The cases: a group named, acted on by its name
+  and undone; group needs a name and layers; colour by name and hex, an unknown colour refused
+  with the names, a raster refused by name; the request state keeps a group; the tool takes
+  `color`.
+- `npm run check:layerhost`, eleven new cases: group, ungroup, the panel's rows for a contiguous
+  and a scattered group, the header's visibility, colour clamped and an image left alone, the
+  events read and malformed ones ignored, map state with a group, the trace line. On the old code
+  the check does not build (`layerRows` is missing).
+- `tsc` clean; `check:shell`, `check:tabs`, `check:slots` pass. The map and plugin tests:
+  826 passed, 8 skipped.
+
+**In the browser** (Vite dev server, Chromium). Three vector layers were put on the map. The
+agent's two events were applied as the map plugin applies them: a group "Amenities" of two, and
+red on the tracts. The panel showed the tracts row with a red dot, then the Amenities header
+(count 2, Ungroup), then its two layers indented. Pressing the header's eye hid both layers in the
+store and on the map (the two small squares went, the red tracts stayed); pressing it again showed
+both. Ungroup returned the flat list. No page errors.
+
+**Not measured.** A live turn: this container has no Lumen key. Whether deepseek-v4-flash picks
+`group` and `color` from the description is for the prototype server once this is deployed.
+The capability atlas (`docs/spatial-toolkit.html`) has not listed `map_action` since stage 117. It
+is rebuilt from the deployed container, which this session cannot reach.
+
+**Still not built** from level 2: a user's layer-management plugin, a declared panel with rules
+applied when a `map_layer` arrives (put it in a group, hide older results of the same tool).
+`group` is the action such a rule would call.

@@ -32,7 +32,13 @@ from typing import Any, Dict, List, Mapping, Optional
 MAX_LAYERS = 60
 MAX_LABEL = 120
 ACTIONS = ("list", "show", "hide", "show_only", "remove", "rename", "opacity", "zoom_to",
-           "bring_to_front", "send_to_back")
+           "bring_to_front", "send_to_back", "group", "ungroup", "color")
+# A colour by name, for "the schools in red" (stage 219); anything else is #rrggbb. The values are
+# Tailwind's 600 shades, legible on the light basemap.
+COLORS = {"red": (220, 38, 38), "orange": (234, 88, 12), "yellow": (202, 138, 4), "green": (22, 163, 74),
+          "teal": (13, 148, 136), "cyan": (8, 145, 178), "blue": (37, 99, 235), "purple": (147, 51, 234),
+          "magenta": (192, 38, 211), "pink": (219, 39, 119), "brown": (146, 64, 14), "gray": (75, 85, 99),
+          "grey": (75, 85, 99), "black": (17, 24, 39), "white": (255, 255, 255)}
 
 # None: the client sent no map state (an older client, a chat-only caller, the harness), and the
 # tool is not offered. A list, empty or not: a map is on the other end.
@@ -52,8 +58,11 @@ def _clean_layer(raw: Any) -> Optional[Dict[str, Any]]:
         return None
     label = " ".join(str(raw.get("label") or layer_id).split())[:MAX_LABEL]
     kind = str(raw.get("kind") or "").strip()[:20]
-    return {"id": layer_id, "label": label, "kind": kind,
-            "visible": raw.get("visible") is not False}
+    out = {"id": layer_id, "label": label, "kind": kind, "visible": raw.get("visible") is not False}
+    group = " ".join(str(raw.get("group") or "").split())[:MAX_LABEL]
+    if group:
+        out["group"] = group
+    return out
 
 
 def requested(body: Optional[Mapping[str, Any]]) -> Optional[List[Dict[str, Any]]]:
@@ -117,8 +126,27 @@ def note_delivered(layer: Mapping[str, Any]) -> None:
 
 def _listing(layers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     # Top of the map first, as a person reads a layer list.
-    return [{"id": l["id"], "label": l["label"], "kind": l["kind"], "visible": l["visible"]}
+    return [{"id": l["id"], "label": l["label"], "kind": l["kind"], "visible": l["visible"],
+             **({"group": l["group"]} if l.get("group") else {})}
             for l in reversed(layers)]
+
+
+def _group_members(ref: str, layers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The layers in the group named ``ref`` (any case), or none. Asked only when no layer's own
+    id or name matches, so a layer is never shadowed by a group of the same name."""
+    low = str(ref or "").strip().lower()
+    return [l for l in layers if low and str(l.get("group") or "").lower() == low]
+
+
+def _color(text: Any) -> Optional[List[int]]:
+    raw = str(text or "").strip().lower()
+    if raw in COLORS:
+        return [*COLORS[raw], 255]
+    m = re.fullmatch(r"#?([0-9a-f]{6})", raw)
+    if m:
+        h = m.group(1)
+        return [int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), 255]
+    return None
 
 
 class _Unresolved(ValueError):
@@ -152,14 +180,17 @@ DESCRIPTION = (
     "(top first) with their ids, labels and visibility; 'show', 'hide', 'remove', 'zoom_to', "
     "'bring_to_front' and 'send_to_back' take `layers` (ids or labels); 'show_only' shows the "
     "named layers and hides every other; 'rename' takes one layer and `label`; 'opacity' takes "
-    "`layers` and `value` from 0 to 1. Use it when the user asks to show, hide, remove, "
-    "reorder, rename or focus layers. It draws nothing new: add_map_layer and add_raster_layer "
+    "`layers` and `value` from 0 to 1; 'group' puts `layers` in a group named `label`, and a "
+    "group's name then stands for its layers in any action; 'ungroup' takes them out; 'color' "
+    "gives vector `layers` one colour, `color` a name (red, blue, ...) or #rrggbb. Use it when "
+    "the user asks to show, hide, remove, reorder, rename, group, recolour or focus layers. It "
+    "draws nothing new: add_map_layer and add_raster_layer "
     "put a result on the map. Removing a layer takes it off the map only; its file stays "
     "downloadable.")
 
 
 def apply(action: str, layers: Optional[List[str]] = None, value: Optional[float] = None,
-          label: Optional[str] = None) -> Dict[str, Any]:
+          label: Optional[str] = None, color: Optional[str] = None) -> Dict[str, Any]:
     """Validate one action against the map's state, update the state, and return the result."""
     current = _STATE.get()
     if current is None:
@@ -185,9 +216,15 @@ def apply(action: str, layers: Optional[List[str]] = None, value: Optional[float
     try:
         targets = []
         for ref in refs:
-            layer = _resolve(ref, current)
-            if layer not in targets:
-                targets.append(layer)
+            try:
+                found = [_resolve(ref, current)]
+            except _Unresolved:
+                found = _group_members(ref, current)
+                if not found:
+                    raise
+            for layer in found:
+                if layer not in targets:
+                    targets.append(layer)
     except _Unresolved as exc:
         return {"ok": False, "error": str(exc), "layers_on_map": _listing(current)}
 
@@ -218,6 +255,26 @@ def apply(action: str, layers: Optional[List[str]] = None, value: Optional[float
         if not 0 <= v <= 1:
             return {"ok": False, "error": "'opacity' needs `value` between 0 and 1", "value": v}
         event["value"] = round(v, 3)
+    elif action == "group":
+        name = " ".join(str(label or "").split())[:MAX_LABEL]
+        if not name:
+            return {"ok": False, "error": "'group' needs `label`, the group's name, and `layers`"}
+        for t in targets:
+            t["group"] = name
+        event["label"] = name
+    elif action == "ungroup":
+        for t in targets:
+            t.pop("group", None)
+    elif action == "color":
+        rgba = _color(color if color is not None else label)
+        if rgba is None:
+            return {"ok": False, "error": "'color' needs `color`: a name or #rrggbb",
+                    "colors": sorted(COLORS)}
+        rasters = [t["label"] for t in targets if t.get("kind") == "raster"]
+        if rasters:
+            return {"ok": False, "error": "an image layer keeps its own colours: " + ", ".join(rasters)
+                    + ". Its opacity can change ('opacity')."}
+        event["color"] = rgba
     elif action in ("bring_to_front", "send_to_back"):
         moved = [l for l in current if l["id"] in ids]
         rest = [l for l in current if l["id"] not in ids]
@@ -228,7 +285,8 @@ def apply(action: str, layers: Optional[List[str]] = None, value: Optional[float
         done = []
         _DONE.set(done)
     done.append(f"{action} {', '.join(labels)}" + (f" -> {event['label']}" if "label" in event else "")
-                + (f" ({event['value']})" if "value" in event else ""))
+                + (f" ({event['value']})" if "value" in event else "")
+                + (f" ({color})" if "color" in event else ""))
     return {"ok": True, "map_action": event, "applied_to": labels,
             "layers_now": _listing(current)}
 
@@ -239,8 +297,9 @@ def make_map_control_tools() -> List[Any]:
     from agent_runtime.tool_args import accept_null_defaults
 
     def map_action(action: str, layers: Optional[List[str]] = None,
-                   value: Optional[float] = None, label: Optional[str] = None) -> str:
-        return json.dumps(apply(action, layers, value, label), ensure_ascii=True)
+                   value: Optional[float] = None, label: Optional[str] = None,
+                   color: Optional[str] = None) -> str:
+        return json.dumps(apply(action, layers, value, label, color), ensure_ascii=True)
 
     return [StructuredTool.from_function(func=accept_null_defaults(map_action), name="map_action",
                                          description=DESCRIPTION)]

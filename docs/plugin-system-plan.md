@@ -764,7 +764,9 @@ button, which needs level 2's groups to name what it acts on.
 
 **Built so far** ([stage 117](agent-architecture-changes.md#stage-117)): layer changes in one
 function (`layerHost.ts`), the map's state in each request, and the agent's `map_action` with its
-event. Not yet: groups, and a user's layer-management plugin, which need level 1.
+event. Groups and one colour per layer, for the agent and the layer panel
+([stage 219](agent-architecture-changes.md#stage-219)). Not yet: a user's layer-management plugin,
+which needs level 1.
 
 - **The API:**
   - list layers;

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { resolveLegend } from './palette';
 import { fillOpacityOf, hasFill } from './toDeckLayer';
 import type { LayerArtifact } from '../../contracts';
+import { layerRows } from './layerHost';
 
 export interface SelectedFeature {
   name: string;
@@ -16,6 +17,10 @@ interface Props {
   onRemoveLayer: (id: string) => void;
   onFitLayer: (id: string) => void;
   onSetOpacity?: (id: string, opacity: number) => void;
+  // A group's header (stage 219): one press shows or hides its layers, and Ungroup takes the name
+  // away. Without these the panel lists the layers flat, as before.
+  onSetVisible?: (ids: string[], visible: boolean) => void;
+  onUngroup?: (ids: string[]) => void;
   onClearSelection: () => void;
 }
 
@@ -42,13 +47,29 @@ export function LeftPanel(p: Props) {
         <h3>Map layers <span className="cnt">{p.layers.length}</span></h3>
         {p.layers.length === 0 && <p className="lp-hint">No layers yet. Ask the agent for features, or upload data.</p>}
         <ul>
-          {p.layers.map((l) => {
+          {(p.onSetVisible ? layerRows(p.layers) : p.layers.map((layer) => ({ row: 'layer' as const, layer, grouped: false }))).map((r) => {
+            if (r.row === 'group') {
+              return (
+                <li key={`group:${r.name}`} className={`lp-group${r.visible ? '' : ' off'}`}>
+                  <button className="eye" title={r.visible ? 'Hide the group' : 'Show the group'}
+                    aria-label={`${r.visible ? 'Hide' : 'Show'} group ${r.name}`}
+                    onClick={() => p.onSetVisible!(r.ids, !r.visible)}>{r.visible ? '👁' : '⦰'}</button>
+                  <span className="lname gname" title={r.name}>{r.name}</span>
+                  <span className="cnt">{r.ids.length}</span>
+                  {p.onUngroup && (
+                    <button className="ungroup" title="Take these layers out of the group" aria-label={`Ungroup ${r.name}`}
+                      onClick={() => p.onUngroup!(r.ids)}>Ungroup</button>
+                  )}
+                </li>
+              );
+            }
+            const l = r.layer;
             const visible = l.visible !== false;
             // A raster is one image: it has no feature count and cannot be a sample.
             const n = l.kind === 'geojson' ? (l.data?.features?.length ?? 0) : null;
             const partial = l.kind === 'geojson' ? l.partial : undefined;
             return (
-              <li key={l.id} className={visible ? '' : 'off'}>
+              <li key={l.id} className={`${visible ? '' : 'off'}${r.grouped ? ' grouped' : ''}`.trim()}>
                 <button className="eye" title={visible ? 'Hide' : 'Show'} onClick={() => p.onToggleLayer(l.id)}>{visible ? '👁' : '⦰'}</button>
                 <span className="dot" style={{ background: l.kind === 'geojson' && l.color
                   ? `rgb(${l.color[0]},${l.color[1]},${l.color[2]})` : SOURCE_COLORS[l.source] ?? '#888' }} />

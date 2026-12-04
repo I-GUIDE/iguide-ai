@@ -15,6 +15,8 @@ import {
 const toggleLayer = (id: string) => changeLayers({ action: 'toggle', ids: [id] });
 const removeLayerById = (id: string) => changeLayers({ action: 'remove', ids: [id] });
 const setLayerOpacity = (id: string, opacity: number) => changeLayers({ action: 'opacity', ids: [id], value: opacity });
+const setLayersVisible = (ids: string[], visible: boolean) => changeLayers({ action: visible ? 'show' : 'hide', ids });
+const ungroupLayers = (ids: string[]) => changeLayers({ action: 'ungroup', ids });
 const clearSelection = () => mapStore.set((s) => ({ ...s, selected: null }));
 const onMapClick = (_lng: number, _lat: number) => { /* left-click inspects features */ };
 const onHover = () => {};
@@ -75,6 +77,7 @@ export function MapPane() {
         layers={layers} selected={selected}
         onToggleLayer={toggleLayer} onRemoveLayer={removeLayerById}
         onFitLayer={fitLayer} onSetOpacity={setLayerOpacity} onClearSelection={clearSelection}
+        onSetVisible={setLayersVisible} onUngroup={ungroupLayers}
       />
       {boxReady && (
         <AgentMap

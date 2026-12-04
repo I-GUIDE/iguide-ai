@@ -201,6 +201,14 @@ code.acctval { font-size: 11px; background: var(--soft); border-radius: 6px; pad
 .lp-layers .lname { flex: 1; border: 0; background: none; box-shadow: none; text-align: left; padding: 0; font-size: 13px; color: #2f3437; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .lp-layers .lname:hover { text-decoration: underline; }
 .lp-layers .cnt { font-size: 11px; color: #9aa0a6; background: var(--soft); border-radius: 8px; padding: 0 6px; }
+/* A group's header and its layers (stage 219): the header names the group, its layers sit under it. */
+.lp-layers li.lp-group { padding-top: 7px; }
+.lp-layers li.lp-group .gname { cursor: default; font-weight: 600; font-size: 12px; color: #5f6368; text-transform: none; }
+.lp-layers li.lp-group .gname:hover { text-decoration: none; }
+.lp-layers li.lp-group.off .gname { opacity: .4; }
+.lp-layers li.grouped { padding-left: 14px; border-left: 2px solid var(--soft); margin-left: 6px; }
+.lp-layers .ungroup { border: 0; background: none; box-shadow: none; padding: 0 2px; font-size: 11px; color: #5f6368; cursor: pointer; }
+.lp-layers .ungroup:hover { text-decoration: underline; color: #2f3437; }
 .leftpanel .x { border: 0; background: none; box-shadow: none; color: #b7bcc2; font-size: 15px; line-height: 1; padding: 0 3px; cursor: pointer; }
 .leftpanel .x:hover { color: #d1495b; }
 .fdetail .ftitle { font-size: 14px; font-weight: 700; color: #2f3437; }

@@ -149,3 +149,53 @@ def test_list_says_what_this_turn_already_changed(on_map):
     out = map_control.apply("list")
     assert out["changed_by_you_this_turn"] == ["hide Champaign County tracts", "zoom_to Elevation (DEM)"]
     assert "not in this state when the turn began" in out["note"]
+
+
+# --- stage 219: groups and colour ---------------------------------------------------------------
+
+def test_a_group_is_named_acted_on_by_its_name_and_undone(on_map):
+    """Plan level 2's "group and ungroup layers": "put the two rasters in a group called Terrain,
+    then hide Terrain" had no route; each layer had to be named every time."""
+    out = map_control.apply("group", ["lyr_dem", "Flood depth"], label="Terrain")
+    assert out["ok"] and out["map_action"] == {"action": "group", "ids": ["lyr_dem", "lyr_depth"], "label": "Terrain"}
+    listed = {l["id"]: l.get("group") for l in map_control.apply("list")["layers"]}
+    assert listed == {"lyr_tracts": None, "lyr_dem": "Terrain", "lyr_depth": "Terrain"}
+    hidden = map_control.apply("hide", ["terrain"])
+    assert hidden["ok"] and hidden["map_action"]["ids"] == ["lyr_dem", "lyr_depth"], "a group's name is its members"
+    assert map_control.apply("ungroup", ["Terrain"])["map_action"] == {"action": "ungroup", "ids": ["lyr_dem", "lyr_depth"]}
+    assert all("group" not in l for l in map_control.apply("list")["layers"])
+
+
+def test_a_layer_s_own_name_wins_over_a_group_s(on_map):
+    map_control.apply("group", ["lyr_tracts"], label="Elevation (DEM)")
+    assert map_control.apply("hide", ["Elevation (DEM)"])["map_action"]["ids"] == ["lyr_dem"]
+
+
+def test_group_needs_a_name_and_layers(on_map):
+    assert not map_control.apply("group", ["lyr_dem"])["ok"]
+    assert not map_control.apply("group", [], label="X")["ok"]
+
+
+def test_color_restyles_a_vector_layer_and_refuses_a_raster_by_name(on_map):
+    out = map_control.apply("color", ["lyr_tracts"], color="red")
+    assert out["ok"] and out["map_action"] == {"action": "color", "ids": ["lyr_tracts"], "color": [220, 38, 38, 255]}
+    assert map_control.apply("color", ["lyr_tracts"], color="#00ff80")["map_action"]["color"] == [0, 255, 128, 255]
+    bad = map_control.apply("color", ["lyr_tracts"], color="sparkly")
+    assert not bad["ok"] and "#rrggbb" in bad["error"] and "red" in bad["colors"]
+    raster = map_control.apply("color", ["lyr_dem"], color="red")
+    assert not raster["ok"] and "Elevation (DEM)" in raster["error"] and "opacity" in raster["error"]
+
+
+def test_the_request_state_keeps_a_layer_s_group():
+    state = map_control.requested({"mapState": [{"id": "a", "label": "A", "group": "  Base\nmaps "},
+                                                {"id": "b", "label": "B", "group": ""}]})
+    assert state[0]["group"] == "Base maps" and "group" not in state[1]
+
+
+def test_the_tool_takes_a_colour_and_the_description_names_the_new_actions(on_map):
+    [tool] = map_control.make_map_control_tools()
+    assert "color" in tool.args
+    out = json.loads(tool.invoke({"action": "color", "layers": ["lyr_tracts"], "color": "blue"}))
+    assert out["ok"]
+    for word in ("'group'", "'ungroup'", "'color'"):
+        assert word in map_control.DESCRIPTION
