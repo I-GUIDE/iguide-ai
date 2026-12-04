@@ -206,6 +206,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 198 | [Skills only through the skills plugin](#stage-198) | 2026-12-04 | The maintainer's item 1. With every switchable plugin off, the prototype measured 2 tools still bound, `list_available_skills` and `load_skill`: `prepare_peer_tools` appended `make_skill_tools` to every preloaded list, a fix from before skills were a plugin. The append is gone; the registry's skills plugin is the only source. All off: 2 tools before, 0 after; all on: 69 either way |
 | 199 | [A follow-up's figures from the loop's own history](#stage-199) | 2026-12-04 | The prototype server's designed conversation at `63b2fdb` (stable arm, trial 2, turn 4): a correct follow-up with no tool call, reading 232.85 m and 205.33 m from turn 2's tool results, was replaced by the untraceable-figures notice. The ledger the scan read holds rounded facts (232.9). The number scan's facts now include the tool results the single loop's stored history holds (`single_loop.earlier_results`) |
 | 200 | [The note about switches stays on](#stage-200) | 2026-12-04 | The maintainer's item 2. With everything off, the prototype's prompt was the same 6,648 characters it had with no switch, because `tool_availability`, the plugin that says what is off, was switched off with the rest. `Plugin.always_on` (a reason) keeps a plugin out of the user's switches and lists it under Always on; `tool_availability` declares it. All off: 6,648 characters and no note before, 9,890 with the note after |
+| 201 | [A promise with no action is handed back once](#stage-201) | 2026-12-04 | The maintainer's item 3. With everything off, three of four questions on the prototype ended on a promise and 0 tool calls ("Let me geocode both places first.", 1.3 s). A core check in the single loop: a turn with no tool call whose reply ends on an announced step gets one more step with that observation (make the call, answer from what you know, or say the tool is not available). In the core because a plugin's check is gone when everything is off. Replayed over 443 recorded answers: 0 fire |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -20139,4 +20140,57 @@ which is measured on the harness.
   everything off the prompt says what is off and where to switch it back on; the plugin is
   always on, with its reason, and cannot be switched; a switch saved earlier is ignored.
 - `test_plugin_prefs.py`: the two exact always-on sets include `tool_availability`.
+
+## Stage 201 — A promise with no action is handed back once {#stage-201}
+
+**Why.** The maintainer's item 3 of six. In the prototype server session's all-off probe at
+`5558cae` (deepseek-v4-flash, single loop, every switchable plugin off), three of the four
+questions made 0 tool calls, and the final answer was a promise:
+
+- the Chicago–Urbana distance, 1.3 s: "Let me geocode both places first.";
+- flooding datasets, 2.8 s;
+- slope, 2.1 s.
+
+A reply with no tool call ends the loop's run, so the step it announces never happens, and
+nothing checked for it. The distance needs no tool at all.
+
+The check must be in the core. A plugin's `turn_end_check` runs only while its plugin is on, and
+the case that produced this is everything off.
+
+**What changed** (`agent_runtime/code_loop.py`):
+
+- `CHECK_UNKEPT_PROMISE` (`promise_without_action`) runs first among the in-loop checks of
+  `_final_check`. It applies only in the single loop's own session (`step_context_turn` with
+  `handles["single_loop"]`): the peers are frozen, and a subagent reports to its parent. It
+  fires when the turn so far has no tool call and `unkept_promise(answer)` finds that the reply's
+  last sentence announces a step.
+- That sentence must start (after an "Okay,"/"Sure."/"First,") with "let me", "let's", "I'll",
+  "I will", "I'm going to" and the like, followed by a verb. The verbs that close or introduce
+  an answer are excluded: "let me know", "let me explain", "I'll be brief", "need", "wait" and a
+  few others. A conditional offer ("If you provide the NIR band, I'll compute…") does not start
+  the sentence, so it is not a promise.
+- Like every in-loop check, it gives one more step, once per run, with the observation
+  `UNKEPT_PROMISE_OBSERVATION`. The observation says that a reply without a tool call ends the
+  turn, and that the model can make the call now or answer from what it knows. If the tool is not
+  in its list, it can say so plainly, and that the user may have switched it off under Tools >
+  Installed > Built-in tools. A capability statement, not a mandate. `AGENT_CODE_LOOP_CHECKS=0`
+  turns it off with the others.
+
+**Measured.**
+
+- **False positives**, replayed over every recorded answer in `gis_harness/runs/` and
+  `dsh_proof/`: 443 distinct answers, 0 fire. 38 of them have "let me", "I'll" or "I will" in
+  their last 300 characters. All 38 are conditional offers or "let me know", and none fires.
+- **The four questions live:** not measured here. The prototype server's next all-off probe is
+  the check. Done means each gets a real answer or a plain "X is switched off".
+
+**Tests** (`test_promise_without_action.py`, new, 12; the six that need the check fail first):
+
+- four promise shapes are handed back once, and the next reply is the answer;
+- it still fires with no tools bound;
+- a second promise ends the run;
+- four answers that are not promises are left alone (closing with "let me know", "let me
+  explain:", "I'll be brief:", and a plain answer);
+- a turn that called a tool is not checked;
+- a peer's session is not checked.
 
