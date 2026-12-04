@@ -17,6 +17,7 @@
     "check:shell": "node scripts/check-shell-imports.mjs",
     "check:views": "esbuild src/plugins/views/bridge.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/viewscheck.mjs && node node_modules/.cache/viewscheck.mjs",
     "check:layerhost": "esbuild src/plugins/map/layerHost.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/layerscheck.mjs && node node_modules/.cache/layerscheck.mjs",
+    "check:layerrules": "esbuild src/plugins/map/layerRules.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/layerrulescheck.mjs && node node_modules/.cache/layerrulescheck.mjs",
     "check:panels": "esbuild src/panels.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/panelscheck.mjs && node node_modules/.cache/panelscheck.mjs",
     "check:skills": "esbuild src/skills.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/skillscheck.mjs && node node_modules/.cache/skillscheck.mjs",
     "check:models": "esbuild src/modelChoice.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/modelcheck.mjs && node node_modules/.cache/modelcheck.mjs",

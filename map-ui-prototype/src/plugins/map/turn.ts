@@ -4,6 +4,8 @@
 import type { FeatureCollection } from 'geojson';
 import { fetchAgentFile, type FileRecord } from '../../agentClient';
 import { describeMapAction, mapStateOf, parseMapAction } from './layerHost';
+import { ruleActions } from './layerRules';
+import { refreshRules, rulesNow } from './ruleStore';
 import { loadLayerData, undrawnLine } from './layerLoad';
 import { bboxToFC } from './mapFit';
 import type { Shell, TurnCtx, TurnHooks } from '../../shell/plugin';
@@ -122,6 +124,15 @@ export function mapTurn(turn: TurnCtx): TurnHooks {
   // (stage 183).
   const before = new Set(layersNow().map((l) => l.id));
 
+  // The user's layer rules (stage 220) on a layer just put on the map: each change they make is
+  // an ordinary layer change, and is said in the trace.
+  const applyRules = (id: string) => {
+    for (const a of ruleActions(layersNow(), id, rulesNow())) {
+      turn.addTrace({ text: `your layer rules: ${describeMapAction(a, layersNow())}`, kind: 'tool' });
+      changeLayers(a);
+    }
+  };
+
   const drawLayer = async (layer: MapLayerEvent) => {
     refs.mapLayerDelivered = true;
     if (layer.url) refs.layerSourceFiles.add(fileKey(layer.url));
@@ -137,7 +148,9 @@ export function mapTurn(turn: TurnCtx): TurnHooks {
         // Kept, not dropped: this branch names every field it copies, so a descriptor
         // field left out here never reaches the layer list or the session store.
         ...(layer.embedding ? { embedding: layer.embedding } : {}),
+        ...(layer.tool ? { tool: layer.tool } : {}),
       });
+      applyRules(layer.id);
       fitView(bboxToFC(bounds));
       turn.addTrace({ text: `map: raster — ${layer.label}`, kind: 'tool' });
       return;
@@ -187,7 +200,9 @@ export function mapTurn(turn: TurnCtx): TurnHooks {
         : green
           ? { fill: [16, 185, 129, 120], line: [16, 185, 129, 255], lineWidth: 3, pointRadius: 5 }
           : { fill: [124, 58, 237, 120], line: [124, 58, 237, 255], lineWidth: 2, pointRadius: 6 },
+      ...(layer.tool ? { tool: layer.tool } : {}),
     });
+    applyRules(layer.id);
     fitView(fc);
     turn.addTrace({ text: `map: ${layer.render || 'layer'} — ${layer.label} `
       + (layer.sampled && layer.total
@@ -210,6 +225,8 @@ export function mapTurn(turn: TurnCtx): TurnHooks {
       delete req.extra.chatOnly;
       // What is on the map now, so the agent can show, hide or reorder it (stage 117).
       req.extra.mapState = mapStateOf(layersNow());
+      // The rules of the plugins installed now, ready before this turn's first layer arrives.
+      void refreshRules(shell.agentConfig());
     },
     events: {
       map_layer: (p) => {

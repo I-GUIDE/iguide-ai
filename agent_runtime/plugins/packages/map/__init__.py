@@ -108,7 +108,11 @@ def deliver(call: Mapping[str, Any], result: Mapping[str, Any], ctx: Any) -> Non
     if chat_only():
         return
     content = result.get("content")
-    for layer in build_map_layers(str(call.get("name") or ""), content):
+    tool = str(call.get("name") or "")
+    for layer in build_map_layers(tool, content):
+        # Which tool made it, for a user's layer rules to match on (stage 220). Additive.
+        if tool and not layer.get("tool"):
+            layer = {**layer, "tool": tool}
         # The layer joins what the agent is told is on the map, so a `map_action` later in this
         # turn can name it.
         map_control.note_delivered(layer)

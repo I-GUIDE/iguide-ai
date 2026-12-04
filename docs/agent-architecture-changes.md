@@ -232,6 +232,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 217 | [One upstream blip no longer costs an admin run](#stage-217) | 2026-12-04 | Replay stage 197 ended after 688 s on Lumen's "Upstream error. Please try again." A new `upstream_retry` plugin answers a passing provider failure with `retry`, and admin mode's engine is now asked about failed requests (never for step context). The replay drivers make their trees under the shared work root |
 | 218 | [The admin engine's step limit is its own, and a run cut off says so](#stage-218) | 2026-12-04 | Replay stage 201 reached the gate without a test or an architecture entry: the engine ran out of steps mid-edit at 30, because the code loop capped the engine's 60 at its own default, and the end-of-run check needs a step left. A session's own limit now wins; a run its limit ends with work the gate would refuse fails with the reasons and keeps the change; the replay drivers record how each engine run ended |
 | 219 | [Layer groups and one colour, for the agent and the layer panel](#stage-219) | 2026-12-04 | The plan's level 2 listed grouping and restyling layers as not built. `map_action` gains `group`, `ungroup` and `color`; a group's name stands for its layers in any action; the request's map state carries each layer's group; the layer panel gathers a group under one header whose eye shows or hides all of it |
+| 220 | [A user's layer management as a plugin](#stage-220) | 2026-12-04 | Level 2's last item. A plugin may declare `layer_rules` in `plugin.json`: data the host checks and normalises, never code. The map applies an installed plugin's rules to each layer as it arrives (group it, colour it, set its opacity, hide older matching layers), matching on the tool that made the layer, its source or a part of its label. A rules-only package runs nothing, so it is graded and listable |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -22464,3 +22465,101 @@ is rebuilt from the deployed container, which this session cannot reach.
 **Still not built** from level 2: a user's layer-management plugin, a declared panel with rules
 applied when a `map_layer` arrives (put it in a group, hide older results of the same tool).
 `group` is the action such a rule would call.
+
+## Stage 220 — A user's layer management as a plugin {#stage-220}
+
+*2026-12-04. `agent_runtime/sandboxed_plugins.py`, `agent_runtime/user_skills.py`,
+`agent_runtime/create_mode.py`, `agent_runtime/plugins/packages/map/__init__.py`,
+`skills/writing-tool-plugins/` (`SKILL.md`, `references/manifest.md`),
+`map-ui-prototype/src/plugins/map/layerRules.ts`, `ruleStore.ts`, `turn.ts`, `events.ts`,
+`src/contracts.ts`, `src/skills.ts`. From the plugin plan's frontend level 2, whose status read
+"Not yet: a user's layer-management plugin".*
+
+**Why.** Level 2 ends with "a user's layer management is a plugin ... with rules it applies when
+a `map_layer` arrives (put it in a group, hide older results of the same tool)". Its done list
+asks that such a plugin "groups new layers as they arrive and survives a reload". Stage 219 built
+the actions a rule would call. What was missing was a way for a user to say, once, "every
+OpenStreetMap result goes in one group and only the newest stays visible", instead of asking the
+agent each turn, or pressing eyes by hand. The agent cannot do it reliably either: each layer
+arrives from a different tool call, and a standing preference in the prompt is a mandate the model
+may or may not follow.
+
+**The choice: rules are data, not code.** A rule could have been a hook in the sandbox (stage
+123) or script in a view (stage 139). Both run model-written code, and a layer arrives many times
+a turn, so a sandbox round trip for each would cost seconds per layer. Data the host reads cannot
+do anything the host does not already do: each effect is a stage 117 or 219 layer change, and each
+goes through `changeLayers`. That also keeps the agent core untouched: the only server change on
+the turn's path is one field the map plugin adds to the event it already sends.
+
+**Change.**
+- **The declaration** (`plugin.json`, `layer_rules`, checked in `sandboxed_plugins.check`):
+  - a list of 1 to 20 rules;
+  - each rule has `when` (any of `tool`, `source`, `label`; none means every layer) and at least
+    one effect: `group` (a name), `color` (a name from stage 219's table or `#rrggbb`), `opacity`
+    (0 to 1), `hide_older` (true or false);
+  - an unknown key, an unknown condition, a colour not in the table, a rule that changes nothing:
+    each is an error that names what is wrong, and for a colour the names that are accepted;
+  - the host returns the rules normalised (colour as RGBA), and only the normalised copy is kept
+    and served, so the page applies what the host read.
+- **A package may be only rules.** It has no `tool.py`, no view and no tests. It runs nothing, so
+  `_verify` grades it 2 with `data_only` rather than 3 ("only runs"), and it can be listed in the
+  gallery. Create mode's `plugin_draft_test` reports `kind: layer_rules` with the normalised rules,
+  and does not call the draft a view.
+- **The rules a user gets are the version they installed.** An edit does not move another user's
+  install (stage 115), so the card (`user_skills.view`, `layerRules`) re-reads the installed
+  version's `plugin.json` (`_installed_rules`), re-checked. The author's own card shows their
+  latest.
+- **The tool's name on the layer.** The map plugin's `deliver` adds `tool` to each `map_layer` it
+  sends, when the layer does not name one. "Results of the same tool" needs it, and nothing else on
+  the event said which tool drew the layer.
+- **The page** (`layerRules.ts`, pure, and `ruleStore.ts`):
+  - `ruleSetsOf` takes the listing's plugins that are installed, switched on (stage 185) and carry
+    rules;
+  - `ruleActions(layers, id, sets)` gives the layer changes for one new layer: a group, a colour
+    (vector layers only, as stage 219), an opacity, and a hide of each older visible layer the
+    same rule matches;
+  - the listing is fetched as each turn's request is built, so a plugin installed or switched off
+    in the Tools tab counts from the next turn; no answer (signed out, a replay) keeps the last
+    sets;
+  - `turn.ts` applies the actions right after each layer is put, through `changeLayers`, with a
+    trace line for each ("your layer rules: Grouped Parks as OpenStreetMap"). A layer restored with
+    a saved conversation is not a new layer, and the rules do not run on it again.
+- **The guide.** `references/manifest.md` has a "Layer rules" section with an example and the
+  field table; `SKILL.md`'s table lists it.
+
+**Tests** (each failed before the change):
+- `rag_pipeline/tests/test_layer_rules.py`, 18 tests; on the old code 17 failed. The one that
+  passed, "a plugin without rules has none", cannot fail on either. The cases: rules normalised;
+  eleven bad rules, each named; no condition matches all; graded 2 `data_only` and listable; the
+  listing carries the installed version's rules while the author's edit moves their own; the map
+  plugin names the tool; create mode reports `layer_rules`. The sandbox is replaced with one that
+  fails the test if asked: rules are never run.
+- `npm run check:layerrules`, 12 cases: a condition on the tool; a part of the label in any case;
+  no condition; every condition given must hold; a new OSM layer grouped and the older one hidden;
+  a vector buffer coloured and made see-through, an image keeping its colours and taking the
+  opacity; a layer no rule matches, and an id not on the map, left alone; applied through
+  `applyLayerAction`, only the newest OSM layer shows, in its group; a layer already hidden is not
+  hidden again; `ruleSetsOf` counts only installed, switched-on plugins with rules. Without
+  `layerRules.ts` the check does not build.
+- `tsc` clean; `check:layerhost`, `check:shell`, `check:tabs`, `check:slots`, `check:layers` pass.
+  Map, plugin, sandboxed, skills, create mode, persona, single loop and view tests: 1086 passed,
+  13 skipped.
+
+**In the browser** (Vite dev server, Chromium; `/agent/skills` and the chat stream answered by the
+script). The listing held one installed plugin, `tidy-map`, with two rules: OSM results
+(`tool: overpass_search`) to a group "OpenStreetMap", newest only; a layer whose label contains
+"buffer" orange at 30%. A turn sent three `map_layer` events: Schools and Parks from
+`overpass_search`, then "School buffer 1 km" from `buffer_layer`. The panel showed the
+OpenStreetMap header (count 2) with Schools hidden and Parks shown beneath it, then the buffer
+with an orange dot, drawn orange at 30% fill. The trace had five lines: two groupings, the hide,
+the colour and the opacity. After a reload and reopening the conversation, the same state: the
+groups, the hidden layer and the colour are saved with the layers. No page errors.
+
+**Not measured.** A live turn on the deployed server, and a rules plugin made by create mode from a
+user's request: this container has no Lumen key. Whether deepseek-v4-flash writes a valid
+`layer_rules` from "group my OSM results" is for the prototype server once this is deployed.
+
+**Open.** The listing is fetched without waiting as the request goes out, so on a turn whose first
+layer arrives before the listing answers, that layer misses the rules. The first `map_layer` comes
+after at least one model step and a tool call, seconds after the request, so this was not seen. A
+rule cannot yet react to anything but a new layer (a turn's end, a layer the user adds by upload).

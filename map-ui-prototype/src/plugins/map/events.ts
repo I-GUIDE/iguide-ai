@@ -27,6 +27,7 @@ export interface MapLayerEvent {
   // "compare it with that one") needs the real package. Carried on the layer so it survives
   // into the session store and outlives the turn that produced it.
   embedding?: EmbeddingRef;
+  tool?: string;                // the tool that made it, which a user's layer rule matches on (stage 220)
 }
 
 export interface EmbeddingRef {
@@ -59,6 +60,7 @@ export function parseMapLayer(p: any): MapLayerEvent | null {
       // other is the server's build_map_layer). A field missing from EITHER is gone, so
       // the pointer to the layer's vectors has to be named in both.
       embedding: layer.embedding && layer.embedding.file_id ? layer.embedding : undefined,
+      tool: typeof layer.tool === 'string' && layer.tool ? layer.tool : undefined,
     };
   }
   if (layer.geojson && Array.isArray(layer.geojson.features)) {
@@ -72,6 +74,7 @@ export function parseMapLayer(p: any): MapLayerEvent | null {
       legend: _legend(layer), color: _rgba(layer.color), outline: layer.outline === true,
       fillOpacity: _share(layer.fill_opacity), beneath: layer.beneath === true,
       sampled: !!layer.sampled, total: layer.total,
+      tool: typeof layer.tool === 'string' && layer.tool ? layer.tool : undefined,
     };
   }
   return null;

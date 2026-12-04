@@ -114,10 +114,13 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
     tool = m.get("tool")
     hooks = m.get("hooks")
     view = m.get("view")
-    if tool is None and not hooks and view is None:
+    rules = m.get("layer_rules")
+    if tool is None and not hooks and view is None and rules is None:
         error(f"{MANIFEST} needs a tool object (name, description, parameters), hooks, a view, "
-              "or a combination")
+              "layer_rules, or a combination")
         return out
+    # Layer rules (stage 220) are data the map applies; nothing of them runs on the host.
+    out["layer_rules"] = _check_layer_rules(rules, error) if rules is not None else None
     # A view (stage 139) is a page, not code the host runs: a package that is only a view has no
     # entry file and no tests.
     runs_code = tool is not None or bool(hooks)
@@ -206,6 +209,81 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
     out["entry"] = entry
     out["runs_code"] = runs_code
     out["ok"] = not any(i["level"] == "error" for i in issues)
+    return out
+
+
+# --- layer rules (stage 220) ---------------------------------------------------------------------
+#
+# A user's layer management (plugin-system-plan.md, frontend level 2): rules the map applies to a
+# layer as it arrives. Declared data, so a plugin made only of rules runs nothing anywhere: the
+# host reads every value here and the page applies only what it was handed, normalised (a colour
+# by name becomes RGBA). A rule matches on the tool that made the layer, its source or a part of
+# its name, and puts it in a group, colours it, sets its opacity, or hides the earlier layers the
+# same rule matched.
+
+MAX_RULES = 20
+RULE_CONDITIONS = ("tool", "source", "label")
+RULE_EFFECTS = ("group", "color", "opacity", "hide_older")
+
+
+def _check_layer_rules(rules: Any, error: Any) -> List[Dict[str, Any]]:
+    from agent_runtime.map_control import COLORS, MAX_LABEL, _color
+
+    if not isinstance(rules, list):
+        error("layer_rules must be a list of rules: {when, group, color, opacity, hide_older}")
+        return []
+    if not 1 <= len(rules) <= MAX_RULES:
+        error(f"layer_rules needs 1 to {MAX_RULES} rules")
+        return []
+    out: List[Dict[str, Any]] = []
+    for n, rule in enumerate(rules, 1):
+        if not isinstance(rule, dict):
+            error(f"rule {n} must be an object")
+            continue
+        unknown = sorted(set(rule) - {"when", *RULE_EFFECTS})
+        if unknown:
+            error(f"rule {n}: unknown key {', '.join(unknown)}; a rule has when and any of "
+                  + ", ".join(RULE_EFFECTS))
+            continue
+        when = rule.get("when", {})
+        if not isinstance(when, dict):
+            error(f"rule {n}: when must be an object of {', '.join(RULE_CONDITIONS)}")
+            continue
+        bad = sorted(set(when) - set(RULE_CONDITIONS))
+        if bad:
+            error(f"rule {n}: unknown condition {', '.join(bad)}; conditions are {', '.join(RULE_CONDITIONS)}")
+            continue
+        clean: Dict[str, Any] = {"when": {k: " ".join(str(v).split())[:MAX_LABEL]
+                                          for k, v in when.items() if str(v or "").strip()}}
+        ok = True
+        if "group" in rule:
+            name = " ".join(str(rule["group"] or "").split())[:MAX_LABEL]
+            if not name:
+                error(f"rule {n}: group needs 1 to {MAX_LABEL} characters")
+                ok = False
+            clean["group"] = name
+        if "color" in rule:
+            rgba = _color(rule["color"])
+            if rgba is None:
+                error(f"rule {n}: color {rule['color']!r} is not a name ({', '.join(sorted(COLORS))}) or #rrggbb")
+                ok = False
+            clean["color"] = rgba
+        if "opacity" in rule:
+            v = rule["opacity"]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1:
+                error(f"rule {n}: opacity must be a number from 0 to 1")
+                ok = False
+            clean["opacity"] = v
+        if "hide_older" in rule:
+            if not isinstance(rule["hide_older"], bool):
+                error(f"rule {n}: hide_older must be true or false")
+                ok = False
+            clean["hide_older"] = rule["hide_older"]
+        if ok and not any(k in clean for k in RULE_EFFECTS):
+            error(f"rule {n} changes nothing: give it group, color, opacity or hide_older")
+            ok = False
+        if ok:
+            out.append(clean)
     return out
 
 

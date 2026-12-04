@@ -643,6 +643,30 @@ def set_on(user: Any, skill_id: str, on: bool) -> Dict[str, Any]:
 
 # --- the client's view ------------------------------------------------------------------------
 
+def _installed_rules(record: Mapping[str, Any], install: Mapping[str, Any]) -> Optional[List[Dict[str, Any]]]:
+    """The layer rules of the version *install* pinned (stage 220), checked again from its own
+    manifest: an edit does not move another user's install, so the page must not apply the
+    record's latest. None when that version has none or cannot be read."""
+    if record.get("kind") != "plugin":
+        return None
+    try:
+        base = _version_dir(record["id"], str(install.get("version") or "")) / str(record.get("name") or "")
+        files = {"plugin.json": (base / "plugin.json").read_bytes()}
+    except (OSError, NotFound):
+        return None
+    from agent_runtime import sandboxed_plugins
+
+    try:
+        rules = sandboxed_plugins.manifest_of(files).get("layer_rules")
+    except sandboxed_plugins.PluginPackageError:
+        return None
+    if rules is None:
+        return None
+    problems: List[str] = []
+    clean = sandboxed_plugins._check_layer_rules(rules, problems.append)
+    return clean if clean and not problems else None
+
+
 def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[str, Any]:
     """What a client is sent. The owner's id never leaves the server (a platform id is a CILogon
     URL, which names a person), and only the owner sees the share token."""
@@ -676,6 +700,9 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
         out["draft"] = bool(record.get("draft"))
         out["hooks"] = record.get("hooks") or {}
         out["provenance"] = record.get("provenance") or {}
+        rules = _installed_rules(record, install) if install else record.get("layer_rules")
+        if rules:
+            out["layerRules"] = rules
         if record.get("view"):
             from agent_runtime.sandboxed_plugins import VIEW_CAPABILITIES
 
@@ -762,6 +789,9 @@ def _apply(record: Dict[str, Any], checked: Mapping[str, Any], files: Mapping[st
         # A view (stage 139): its title and what it may ask the page to do. The page itself is
         # served only to someone who installed the plugin (`view_page`).
         record["view"] = dict(checked["view"]) if checked.get("view") else None
+        # Layer rules (stage 220): data the map applies, read again from the installed version's
+        # manifest for the page (`_installed_rules`); kept here for the card.
+        record["layer_rules"] = list(checked["layer_rules"]) if checked.get("layer_rules") else None
     if record["kind"] == "agent":
         spec = checked.get("agent") or {}
         record["agent"] = {"tools": spec.get("tools"), "max_steps": spec.get("max_steps")}
@@ -785,10 +815,14 @@ def _verify(checked: Mapping[str, Any], files: Mapping[str, bytes]) -> Optional[
     case refuses it with the results. None for a skill, which runs no code."""
     if checked.get("kind") != "plugin":
         return None
-    if not checked.get("runs_code", True):
-        # Only a view: a page the host does not run, so there is no test to pass. Grade 3, the
+    if not checked.get("runs_code", True) and checked.get("view"):
+        # A view: a page the host does not run, so there is no test to pass. Grade 3, the
         # grade of something nobody checked a value of. It cannot be listed either way.
         return {"grade": 3, "ran_at": _now(), "cases": [], "view_only": True}
+    if not checked.get("runs_code", True):
+        # Only layer rules (stage 220): data, every value of which the host read in the checks.
+        # Nothing runs, so it is graded as checked values are, and can be listed.
+        return {"grade": 2, "ran_at": _now(), "cases": [], "data_only": True}
     from agent_runtime import sandboxed_plugins
 
     report = sandboxed_plugins.run_tests(files)

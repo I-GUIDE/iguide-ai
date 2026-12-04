@@ -522,6 +522,17 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                                "issues": checked["issues"]}, default=str)
         # A view is opened headless where the deployment has a browser for it (stage 208).
         seen = view_check.check_package(files) if checked.get("view") else None
+        if not checked.get("runs_code", True) and not checked.get("view"):
+            # Only layer rules (stage 220): data the host has just read whole.
+            return json.dumps({
+                "ok": True, "stage": "checks", "kind": "layer_rules",
+                "layer_rules": checked.get("layer_rules"),
+                "warnings": [i["message"] for i in checked["issues"] if i["level"] == "warning"],
+                "note": "Layer rules are data the map applies to each new layer; nothing runs, and "
+                        "the host has read every value (layer_rules above is what the map will get).",
+                "next": "Check each rule's `when` matches the layers the user means (the tool that "
+                        "makes them, their source, or a part of their name), then submit it with "
+                        "plugin_draft_submit."}, default=str)
         if not checked.get("runs_code", True):
             # Only a view (stage 139): no test and no grade.
             if seen and seen.get("checked"):

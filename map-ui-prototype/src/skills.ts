@@ -44,6 +44,8 @@ export interface SkillView {
   /** A view the plugin carries (stage 139): a page of its author's, shown in a sandboxed frame,
    *  and what it may ask the app to do. Only its author can open it. */
   view?: { title: string; entry: string; capabilities: { id: string; allows: string }[] };
+  /** A plugin's layer rules (stage 220): the installed version's, checked by the host. */
+  layerRules?: import('./plugins/map/layerRules').LayerRule[];
   /** The view's page, on a single plugin's card: what will run in the frame. */
   viewSource?: string;
   name: string;

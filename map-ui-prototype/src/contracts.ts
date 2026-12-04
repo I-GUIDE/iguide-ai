@@ -42,6 +42,7 @@ export type LayerArtifact =
       fitBounds?: boolean;
       visible?: boolean;
       group?: string;    // a group's name, shared by the layers in it (layerHost, stage 219)
+      tool?: string;     // the tool that made it, for a user's layer rules (layerRules, stage 220)
       // Pointer to the saved vectors behind the picture, when there are any. Persisted with the
       // layer, so a session restored tomorrow still knows which package each raster came from.
       embedding?: {
@@ -86,6 +87,7 @@ export type LayerArtifact =
       fitBounds?: boolean;
       visible?: boolean;
       group?: string;    // a group's name, shared by the layers in it (layerHost, stage 219)
+      tool?: string;     // the tool that made it, for a user's layer rules (layerRules, stage 220)
       // Where `data` was fetched from. Not used to render — it exists so a saved session can
       // restore the layer without storing megabytes of geometry in the browser.
       sourceUrl?: string;
