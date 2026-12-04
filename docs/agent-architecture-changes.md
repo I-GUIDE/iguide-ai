@@ -233,6 +233,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 218 | [The admin engine's step limit is its own, and a run cut off says so](#stage-218) | 2026-12-04 | Replay stage 201 reached the gate without a test or an architecture entry: the engine ran out of steps mid-edit at 30, because the code loop capped the engine's 60 at its own default, and the end-of-run check needs a step left. A session's own limit now wins; a run its limit ends with work the gate would refuse fails with the reasons and keeps the change; the replay drivers record how each engine run ended |
 | 219 | [Layer groups and one colour, for the agent and the layer panel](#stage-219) | 2026-12-04 | The plan's level 2 listed grouping and restyling layers as not built. `map_action` gains `group`, `ungroup` and `color`; a group's name stands for its layers in any action; the request's map state carries each layer's group; the layer panel gathers a group under one header whose eye shows or hides all of it |
 | 220 | [A user's layer management as a plugin](#stage-220) | 2026-12-04 | Level 2's last item. A plugin may declare `layer_rules` in `plugin.json`: data the host checks and normalises, never code. The map applies an installed plugin's rules to each layer as it arrives (group it, colour it, set its opacity, hide older matching layers), matching on the tool that made the layer, its source or a part of its label. A rules-only package runs nothing, so it is graded and listable |
+| 221 | [A panel button that changes layers on the map](#stage-221) | 2026-12-04 | Level 1's third kind of button, which waited for level 2's groups. A declared button with `action: "map"` names a layer change and the layers it applies to by what drew them (a tool or several), source, a part of the label or a group; the page applies it as it applies a press in the layer panel, and nothing reaches the server. Terrain's panel gets "Only terrain" and "Hide terrain" |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -22563,3 +22564,84 @@ user's request: this container has no Lumen key. Whether deepseek-v4-flash write
 layer arrives before the listing answers, that layer misses the rules. The first `map_layer` comes
 after at least one model step and a tool call, seconds after the request, so this was not seen. A
 rule cannot yet react to anything but a new layer (a turn's end, a layer the user adds by upload).
+
+## Stage 221 — A panel button that changes layers on the map {#stage-221}
+
+*2026-12-04. `agent_runtime/plugins/manifest.py`, `agent_runtime/plugins/builtin.py` (terrain's
+panel), `map-ui-prototype/src/panels.ts`, `src/components/DeclaredPanel.tsx`,
+`src/plugins/tools/index.tsx`, `src/plugins/map/panelAction.ts` (new), `src/plugins/map/layerRules.ts`,
+`src/plugins/map-buttons/` (new), `src/plugins/index.ts`. From the plugin plan's frontend level 1,
+whose status read "Not yet: a map-action button, which needs level 2's groups to name what it acts
+on".*
+
+**Why.** Level 1 gives a button three things to do: run one of the plugin's tools (stage 187),
+send a prompt (stage 118), or "call a level 2 action". The third waited because a panel is declared
+once, in a manifest, and a layer's id is minted per turn, so a button had no way to say which
+layers it meant. Stage 219 gave layers groups and stage 220 gave the page a matcher on what drew a
+layer. Without the button, "show me only the terrain" after a turn that drew tracts, schools, a DEM
+and a flood extent meant one eye press per layer, or a model turn that spends credit to call
+`map_action`.
+
+**Change.**
+- **The declaration** (`_validate_map_button`, at boot like every panel):
+  - `{"type": "button", "action": "map", "map": {"action": ..., "layers": {...}}}`;
+  - `map.action` is one of `MAP_BUTTON_ACTIONS`: show, hide, show_only, remove, bring_to_front,
+    send_to_back, zoom_to, group, ungroup, opacity, color. A test holds them within `map_action`'s
+    own actions, so a button can do nothing the agent cannot;
+  - `map.layers` names at least one of `tool` (a name, or a list of up to 12, any of which counts),
+    `source`, `label` (a part of it), `group`; every condition given must hold;
+  - `group` needs `label`, `opacity` needs `value` from 0 to 1, `color` needs `#rrggbb`;
+  - text may name an earlier field (`{name}`), as a prompt's template does; an unknown key, action
+    or condition, or a field no earlier element declares, stops the boot with the reason.
+- **A press never reaches the server.** `panel_run` reads tool buttons only, so a map button gives
+  it nothing to call. The page applies the change as it applies a press in the layer panel, through
+  `changeLayers` (stage 117); `zoom_to` moves the camera, as the agent's does. No ledger row: a
+  change by hand is not a tool call, and the next turn's `mapState` carries the result, as it does
+  for the layer panel.
+- **The page.**
+  - `panels.ts` has the `MapButton` type, `missingMapFields` and `fillMapButton`.
+  - `panelAction.ts` (pure) turns a button into a layer change: `buttonLayers` finds the layers it
+    names, by `layerRules.matchesLayer` (stage 220's matcher, now taking a tool list and a group);
+    `buttonAction` returns the change, or a sentence saying why there is none ("No layer on the map
+    is one this button acts on.").
+  - The tools plugin declares a keyed slot, `panel.actions`, and `DeclaredPanel` draws a map button
+    enabled only when something fills it for `map`. A new page plugin, `map-buttons`, which needs
+    `map` and `tools`, fills it. So the shell imports no map code (`check:shell`), and with the map
+    left out (`?ui-without=map`) the button is drawn disabled with "This page has no map".
+  - Under the buttons, one line says what the press did ("Showing only Elevation, Flood at 3 m"),
+    in the layer host's own words.
+- **Terrain's panel** gets "Only terrain" (`show_only`) and "Hide terrain" (`hide`), for the layers
+  `dem_for_region`, `terrain_derivative` and `inundation_at_level` drew. A test holds the three to
+  tools terrain binds.
+
+**Tests** (each failed before the change):
+- `rag_pipeline/tests/test_map_buttons.py`, 23 tests; on the old code 21 failed. The two that
+  passed: the vocabulary test, which an empty set satisfies, and "never run by the server", which
+  held already because `panel_run` reads only tool buttons. The cases: six good buttons; twelve bad
+  ones, each refused with its reason; the actions within `map_action`'s; terrain's buttons and the
+  tools they name; the plugin list serves them.
+- `test_plugin_panels.py` pins terrain's panel layout, and changes with it on purpose (three
+  elements more).
+- `npm run check:mapbuttons`, 13 cases: several tools, one tool, a source, a group in any case,
+  every condition at once; "Only terrain" applied hides the rest and shows terrain; "Hide terrain";
+  no match changes nothing and says so; a colour sent as RGBA; a group needs its name; opacity;
+  fields named and filled, a tool list left as it is. Without `panelAction.ts` the check does not
+  build.
+- `tsc` clean; all 32 `check:*` scripts pass. Map, plugin, panel, terrain, catalog, capability,
+  persona, single loop, skills and manifest tests: 1005 passed, 8 skipped.
+
+**In the browser** (Vite dev server, Chromium; `/agent/plugins` answered with the real
+`catalog.describe()` output). Four layers were put on the map: tracts (`admin_boundary`), schools
+(`overpass_search`), an elevation layer (`dem_for_region`) and a flood extent
+(`inundation_at_level`). Tools > terrain > Open its panel showed the two new buttons under "Terrain
+layers already on the map:". "Only terrain" hid the tracts and the schools, left the two terrain
+layers shown, and said "Showing only Elevation, Flood at 3 m"; the layer panel showed the same.
+"Hide terrain" hid the two. With no terrain layer on the map it said "No layer on the map is one
+this button acts on." and changed nothing. No request other than GETs went out, and no page errors.
+With `?ui-without=map` both buttons were disabled, titled "This page has no map".
+
+**Not measured.** On the deployed server: this container cannot reach it.
+
+**Open.** A user's own plugin cannot declare a panel yet (stage 187's note stands), so map buttons
+are for built-ins; a user's rules (stage 220) are the user's route. `zoom_to` on several layers
+fits the first, as the agent's does.

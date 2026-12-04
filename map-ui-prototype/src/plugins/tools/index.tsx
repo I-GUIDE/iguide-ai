@@ -6,14 +6,16 @@
 // this plugin left out the page has no Tools tab. Create mode was here too until stage 152; it is
 // its own plugin now (`../create`), which needs this one.
 //
-// It declares one slot of its own, `panel.widgets`: a panel a backend plugin names as its
-// `widget` is drawn by whichever frontend plugin registered that name (rs-embed's operations).
+// It declares slots of its own. `panel.widgets`: a panel a backend plugin names as its `widget` is
+// drawn by whichever frontend plugin registered that name (rs-embed's operations).
+// `panel.actions`: what a declared button does for an action the page applies itself, such as a
+// map button (stage 221, filled by `../map-buttons`).
 import { useCallback, useEffect } from 'react';
 import type { ComponentType } from 'react';
 import { fetchPlugins, type PluginList, type PluginRow } from '../../agentClient';
 import { DeclaredPanel } from '../../components/DeclaredPanel';
 import { PluginPanel } from '../../components/PluginPanel';
-import type { PanelDecl } from '../../panels';
+import type { PanelDecl, PanelElement } from '../../panels';
 import { host } from '../../shell/host';
 import { useShell } from '../../shell/ShellContext';
 import type { ComposerApi, FrontendPlugin, Shell } from '../../shell/plugin';
@@ -27,6 +29,12 @@ declare module '../../shell/plugin' {
       /** Starter questions shown while this widget's panel is open. */
       suggestions?: string[];
       onOpen?(shell: Shell): void;
+    };
+    /** What a declared panel's button does for an action the page applies itself, keyed by
+     *  the action (`map`, stage 221). `run` makes the change and returns one line saying what it
+     *  did, or why it did nothing. With no entry for its action the button is drawn disabled. */
+    'panel.actions': {
+      run(button: PanelElement, values: Record<string, string>, shell: Shell): string;
     };
     /** A button on a row of the user's own skills and tools (Tools > Installed). `label` is
      *  null for a row the action does not apply to. */
@@ -116,6 +124,7 @@ export const plugin: FrontendPlugin = {
   id: 'tools',
   setup(h) {
     h.declare('panel.widgets', { kind: 'keyed', about: 'A panel a backend plugin names as its `widget`, drawn above the composer.' });
+    h.declare('panel.actions', { kind: 'keyed', about: 'What a declared panel\'s button does for an action the page applies itself (`map`).' });
     h.declare('tools.item.actions', { kind: 'list', about: 'A button on a row of the user\'s own skills and tools.' });
     h.add('tabs', {
       label: 'Tools',

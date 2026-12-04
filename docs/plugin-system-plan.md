@@ -735,8 +735,9 @@ hide, remove, restyle) live inside `App.tsx`.
 **Built so far** ([stage 118](agent-architecture-changes.md#stage-118)): the declaration in the
 manifest (a shipped widget or elements: text, input, choice, prompt button), both slots, rs-embed's
 panel declared as a widget, and terrain's as elements. A button that runs one of the plugin's own
-tools directly ([stage 187](agent-architecture-changes.md#stage-187)). Not yet: a map-action
-button, which needs level 2's groups to name what it acts on.
+tools directly ([stage 187](agent-architecture-changes.md#stage-187)). A button that changes
+layers already on the map, naming them by what drew them, their source, label or group, applied by
+the page with nothing sent to the server ([stage 221](agent-architecture-changes.md#stage-221)).
 
 - **Where a panel goes:**
   - a section in the Plugins sidebar;

@@ -246,6 +246,10 @@ def _rs_embed(ctx):
     return make_rs_embed_tools(default_input_file_ids=ctx.file_ids_or_none())
 
 
+#: The terrain tools whose results are drawn on the map, which its panel's map buttons act on.
+_TERRAIN_LAYER_TOOLS = ["dem_for_region", "terrain_derivative", "inundation_at_level"]
+
+
 def _terrain(ctx):
     # Same footing as the embeddings: the region can be a box, a point, or a boundary this turn
     # just fetched.
@@ -643,6 +647,13 @@ def builtin_plugins() -> List[Plugin]:
                    {"type": "input", "id": "lon", "label": "Longitude", "placeholder": "-88.21"},
                    {"type": "button", "label": "Elevation here", "action": "tool",
                     "tool": "dem_for_region", "args": {"lat": "{lat}", "lon": "{lon}"}},
+                   # Buttons that change layers already on the map (stage 221). The page applies
+                   # them as it applies a press in the layer panel; nothing reaches the server.
+                   {"type": "text", "text": "Terrain layers already on the map:"},
+                   {"type": "button", "label": "Only terrain", "action": "map",
+                    "map": {"action": "show_only", "layers": {"tool": _TERRAIN_LAYER_TOOLS}}},
+                   {"type": "button", "label": "Hide terrain", "action": "map",
+                    "map": {"action": "hide", "layers": {"tool": _TERRAIN_LAYER_TOOLS}}},
                ]}),
         Plugin(id="rs_embed_zonal", peers=BOTH, order=190, tools=_rs_embed_zonal,
                factory="make_rs_embed_zonal_tools",

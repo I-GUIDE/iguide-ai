@@ -126,7 +126,15 @@ def _always(ctx: Any) -> bool:
 
 PANEL_SLOTS = frozenset({"composer", "sidebar"})
 PANEL_ELEMENTS = frozenset({"text", "input", "choice", "source", "button"})
-PANEL_ACTIONS = frozenset({"prompt", "tool"})
+PANEL_ACTIONS = frozenset({"prompt", "tool", "map"})
+#: What a ``map`` button may do to layers already on the map (stage 221): the page's own layer
+#: changes, which the agent's ``map_action`` also has (a test holds the two together). A press
+#: never reaches the server; the page applies it as it applies a press in the layer panel.
+MAP_BUTTON_ACTIONS = frozenset({"show", "hide", "show_only", "remove", "bring_to_front",
+                                "send_to_back", "zoom_to", "group", "ungroup", "opacity", "color"})
+#: What a ``map`` button's ``layers`` may match on, as a user's layer rules do (stage 220).
+MAP_BUTTON_CONDITIONS = ("tool", "source", "label", "group")
+_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 #: What a ``source`` element holds, for how the page draws it.
 SOURCE_LANGUAGES = frozenset({"python", "markdown", "text"})
 _TOOL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
@@ -207,6 +215,9 @@ def _validate_elements(bad: Callable[[str], PluginError], elements: List[Any], n
             raise bad(f"{where}: label needs 1 to 40 characters")
         if el.get("action") not in PANEL_ACTIONS:
             raise bad(f"{where}: action must be one of {sorted(PANEL_ACTIONS)}")
+        if el["action"] == "map":
+            _validate_map_button(bad, el, where, fields)
+            continue
         if el["action"] == "tool":
             # Runs one of the plugin's own tools (stage 187). Which tools the plugin binds is known
             # only for a turn, so that is checked when the button is pressed (panel_run).
@@ -234,6 +245,54 @@ def _validate_elements(bad: Callable[[str], PluginError], elements: List[Any], n
         unknown = [n for n in _PLACEHOLDER_RE.findall(template) if n not in fields]
         if unknown:
             raise bad(f"{where}: template names {unknown}, which no earlier input or choice declares")
+
+
+def _validate_map_button(bad: Callable[[str], PluginError], el: Mapping[str, Any], where: str,
+                         fields: Mapping[str, Any]) -> None:
+    """A button that changes layers already on the map (stage 221): ``map`` names the change and
+    the layers it applies to, by what drew them (``tool``, one name or a list), their ``source``,
+    a part of their ``label`` or their ``group``. Text may name an earlier field ({name})."""
+    m = el.get("map")
+    if not isinstance(m, Mapping):
+        raise bad(f"{where}: map must be an object naming an action and the layers it acts on")
+    unknown = sorted(set(m) - {"action", "layers", "label", "value", "color"})
+    if unknown:
+        raise bad(f"{where}: map: unknown key {unknown[0]}")
+    if m.get("action") not in MAP_BUTTON_ACTIONS:
+        raise bad(f"{where}: map.action must be one of {sorted(MAP_BUTTON_ACTIONS)}")
+
+    def placeholders(value: str, name: str) -> None:
+        missing = [n for n in _PLACEHOLDER_RE.findall(value) if n not in fields]
+        if missing:
+            raise bad(f"{where}: {name} names {missing}, which no earlier input or choice declares")
+
+    layers = m.get("layers")
+    if not isinstance(layers, Mapping) or not layers:
+        raise bad(f"{where}: map.layers must name at least one of {list(MAP_BUTTON_CONDITIONS)}")
+    for key, value in layers.items():
+        if key not in MAP_BUTTON_CONDITIONS:
+            raise bad(f"{where}: map.layers: unknown condition {key} "
+                      f"(one of {list(MAP_BUTTON_CONDITIONS)})")
+        if key == "tool":
+            names = value if isinstance(value, list) else [value]
+            if not 0 < len(names) <= 12 or not all(isinstance(n, str) and _TOOL_RE.match(n)
+                                                   for n in names):
+                raise bad(f"{where}: map.layers.tool must be a tool name or a list of 1 to 12")
+            continue
+        if not _text(value, 80):
+            raise bad(f"{where}: map.layers.{key} needs 1 to 80 characters")
+        placeholders(value, f"map.layers.{key}")
+    action = m["action"]
+    if action == "group":
+        if not _text(m.get("label"), 60):
+            raise bad(f"{where}: map.label needs the group's name, 1 to 60 characters")
+        placeholders(m["label"], "map.label")
+    if action == "opacity":
+        v = m.get("value")
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1:
+            raise bad(f"{where}: map.value must be an opacity from 0 to 1")
+    if action == "color" and not (isinstance(m.get("color"), str) and _HEX_RE.match(m["color"])):
+        raise bad(f"{where}: map.color must be #rrggbb")
 
 
 #: How a built-in reaches a user (``Plugin.offer``, stage 182).

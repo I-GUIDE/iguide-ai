@@ -10,8 +10,12 @@
 import type { LayerArtifact, RGBA } from '../../contracts';
 import type { LayerAction } from './layerHost';
 
+/** Which layers a rule, or a panel's map button (stage 221), applies to. Every condition given
+ *  must hold. A button may name several tools, any of which counts, and a group. */
+export interface LayerMatch { tool?: string | string[]; source?: string; label?: string; group?: string }
+
 export interface LayerRule {
-  when: { tool?: string; source?: string; label?: string };
+  when: LayerMatch;
   group?: string;
   color?: RGBA;
   opacity?: number;
@@ -22,10 +26,14 @@ export interface LayerRule {
 export interface RuleSet { plugin: string; rules: LayerRule[] }
 
 export function matches(rule: LayerRule, l: LayerArtifact): boolean {
-  const w = rule.when || {};
-  if (w.tool && l.tool !== w.tool) return false;
+  return matchesLayer(rule.when || {}, l);
+}
+
+export function matchesLayer(w: LayerMatch, l: LayerArtifact): boolean {
+  if (w.tool && !(Array.isArray(w.tool) ? w.tool : [w.tool]).includes(l.tool || '')) return false;
   if (w.source && l.source !== w.source) return false;
   if (w.label && !l.label.toLowerCase().includes(w.label.toLowerCase())) return false;
+  if (w.group && (l.group || '').toLowerCase() !== w.group.toLowerCase()) return false;
   return true;
 }
 

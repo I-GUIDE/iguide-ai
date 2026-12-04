@@ -15,9 +15,39 @@ export type PanelElement =
   /** A block of text the user edits, such as a notebook cell's source (stage NB1). */
   | { type: 'source'; id: string; label: string; language?: 'python' | 'markdown' | 'text' }
   | { type: 'button'; label: string; action: 'prompt'; template: string }
-  | { type: 'button'; label: string; action: 'tool'; tool: string; args: Record<string, string | number | boolean> };
+  | { type: 'button'; label: string; action: 'tool'; tool: string; args: Record<string, string | number | boolean> }
+  | MapButton;
 
 export type ToolButton = Extract<PanelElement, { action: 'tool' }>;
+
+/** A button that changes layers already on the map (stage 221). The page applies it as it
+ *  applies a press in the layer panel; nothing reaches the server. Its `layers` match as a
+ *  user's layer rules do: what drew a layer (`tool`, one name or several), its `source`, a part
+ *  of its `label`, its `group`. Text may name a field ({name}). */
+export interface MapButton {
+  type: 'button'; label: string; action: 'map';
+  map: {
+    action: 'show' | 'hide' | 'show_only' | 'remove' | 'bring_to_front' | 'send_to_back' | 'zoom_to'
+      | 'group' | 'ungroup' | 'opacity' | 'color';
+    layers: { tool?: string | string[]; source?: string; label?: string; group?: string };
+    label?: string; value?: number; color?: string;
+  };
+}
+
+/** The fields a map button's text still needs. */
+export function missingMapFields(button: MapButton, values: Record<string, string>): string[] {
+  const texts = [button.map.label, ...Object.entries(button.map.layers)
+    .filter(([k]) => k !== 'tool').map(([, v]) => v as string)];
+  return [...new Set(texts.flatMap((t) => (typeof t === 'string' ? missingFields(t, values) : [])))];
+}
+
+/** A map button's change with each {field} filled. */
+export function fillMapButton(button: MapButton, values: Record<string, string>): MapButton['map'] {
+  const m = button.map;
+  const layers = Object.fromEntries(Object.entries(m.layers).map(([k, v]) =>
+    [k, typeof v === 'string' ? fillTemplate(v, values) : v]));
+  return { ...m, layers, ...(m.label !== undefined ? { label: fillTemplate(m.label, values) } : {}) };
+}
 
 export interface PanelDecl {
   title: string;

@@ -27,6 +27,7 @@ export const AVAILABLE: Available[] = [
   { id: 'tools', load: () => import('./tools') },
   { id: 'workflows', load: () => import('./workflows') },
   { id: 'rs-embed', needs: ['map', 'tools'], backend: 'rs_embed', load: () => import('./rs-embed') },
+  { id: 'map-buttons', needs: ['map', 'tools'], load: () => import('./map-buttons') },
   { id: 'views', needs: ['tools'], load: () => import('./views') },
   { id: 'notebook', needs: ['tools'], backend: 'notebook', load: () => import('./notebook') },
   { id: 'create', needs: ['tools'], backend: 'create_mode', load: () => import('./create') },

@@ -599,6 +599,10 @@ and arguments the button declares, the plugin on for the caller and open for the
 `run_tool_with_memo` inside a turn log of its own (so the guards run, and a guard's *ask* is
 answered on the page for exactly that call), and a ledger row `via: panel` the next turn reads. Do
 not add a second route that runs a tool for the page.
+A map button (`"action": "map"`, stage 221) changes layers already on the map, named by what drew
+them, their source, label or group, never by id. The page applies it through `changeLayers`
+(the `panel.actions` slot, filled by the `map-buttons` page plugin), and it never reaches the
+server, so it needs no route.
 A widget's own buttons are declared too (`controls`, stage NB1): panel_run reads them as it reads
 `elements`, and a value a button declares as it is (`action: "replace"`) is the only value it can
 send. A page plugin that draws a widget offers only the buttons its controls declare.
