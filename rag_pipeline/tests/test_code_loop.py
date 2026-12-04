@@ -957,3 +957,14 @@ def test_the_tools_that_run_code_say_so_in_their_manifest():
     assert sg._has_execution_record({"tool_calls": [{"name": "notebook_run"}]})
     assert sg._execution_outcome({"tool_results": [
         {"name": "notebook_run", "content": json.dumps({"ok": True})}]})[0] is True
+
+
+def test_a_session_s_own_step_limit_is_its_limit_even_above_the_process_default(monkeypatch):
+    """Admin mode's engine asks for 60 steps; the process default of 30 capped it, and stage 201's
+    replay ran out mid-edit at 30 with its end-of-run check never asked (stage 218)."""
+    monkeypatch.setenv(code_loop.MAX_STEPS_ENV, "3")
+    replies = [AIMessage(content="", tool_calls=[_call("geocode", {"places": [f"P{i}"]}, i)])
+               for i in range(1, 10)]
+    session = OwnPeerSession(ToolAwareFake(messages=iter(replies)), TOOLS, "test", "t1", step_limit=5)
+    run, _, _ = _in_turn(lambda: session.run("q"))
+    assert run.answer == code_loop.step_limit_text(5) and CALLS["geocode"] == 5

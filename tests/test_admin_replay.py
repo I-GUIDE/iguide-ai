@@ -79,3 +79,35 @@ def test_a_stage_with_no_test_of_its_own_is_gate_only():
            "hidden": {"summary": "the stage brought no test files"}, "handed_off": "gate only", "seconds": 60}
     text = ar.summary([row])
     assert "**0 of 1 handed off**" in text and "1 passed the gate with no test" in text and "gate only" in text
+
+
+def test_a_row_records_how_the_engine_s_run_ended(tmp_path, monkeypatch):
+    """Stage 201's run reached the gate without the test and the doc entry the engine's end-of-run
+    check names, and its row said nothing about why: whether the check fired, how many steps ran,
+    whether the engine ended at its step limit (stage 218)."""
+    from agent_runtime import admin_run
+
+    events = [
+        {"n": 1, "kind": "state", "state": "engine"},
+        {"n": 2, "kind": "step", "step": 1},
+        {"n": 3, "kind": "check", "text": "Before the run ends, the host read the change as it stands " + "x" * 900},
+        {"n": 4, "kind": "engine", "ok": True, "steps": 60, "written": ["a.py"], "package": None},
+    ]
+    monkeypatch.setattr(admin_run, "events", lambda job_id, owner=None, after=0: events if job_id == "j1" else None)
+    monkeypatch.setenv("AGENT_ADMIN_MAX_STEPS", "60")
+    rec = ar.engine_record("j1", "o")
+    assert rec["steps"] == 60 and rec["step_limit"] == 60 and rec["at_step_limit"] is True
+    assert len(rec["checks"]) == 1 and rec["checks"][0].startswith("Before the run ends") and len(rec["checks"][0]) <= 400
+    assert rec["gate_rules_check"] is True
+    assert ar.engine_record("missing", "o") == {}
+
+
+@needs_history
+def test_the_replay_row_carries_the_engine_record(tmp_path, monkeypatch):
+    monkeypatch.setattr(ar, "run_hidden", lambda repo, sha, patch, work: {"ok": False, "summary": "s"})
+    monkeypatch.setattr(ar, "engine_record", lambda job_id, owner: {"steps": 7, "checks": []})
+    start = lambda *a, **k: {"id": "j1", "state": "graded", "verdict": "fail", "report": {}}  # noqa: E731
+    stage = next(s for s in ar.STAGES if s.id == "197")
+    row = ar.replay(REPO, stage, "o", tmp_path, start=start)
+    assert row["engine"] == {"steps": 7, "checks": []}
+    assert "7 steps" in ar.summary([row])

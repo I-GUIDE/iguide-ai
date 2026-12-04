@@ -129,3 +129,11 @@ def test_both_drivers_make_their_trees_under_the_shared_work_root(tmp_path, monk
     sd.run_task(REPO, sd.TASKS[0], "me", tmp_path / "out", start=start)
     assert made and all(Path(d) == tmp_path / "work" / "harness_tmp" for d in made)
     assert ar.scratch_dir() == tmp_path / "work" / "harness_tmp"
+
+
+def test_a_seeded_row_carries_the_engine_record(tmp_path, monkeypatch):
+    monkeypatch.setattr(sd, "check", lambda *a, **k: {"ok": True, "summary": "ok"})
+    monkeypatch.setattr(sd, "engine_record", lambda job_id, owner: {"steps": 12, "checks": ["c"]})
+    start = lambda *a, **k: {"id": "j9", "state": "graded", "verdict": "pass", "report": {}}  # noqa: E731
+    row = sd.run_task(REPO, sd.TASKS[0], "me", tmp_path, start=start)
+    assert row["engine"] == {"steps": 12, "checks": ["c"]}

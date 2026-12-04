@@ -1051,12 +1051,26 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
     out: Dict[str, Any] = {"ok": bool(answer) and bool(repo.written), "steps": session.steps,
                            "package": repo.package, "written": list(repo.written),
                            "transcript": _transcript(messages, answer)}
+    limit = max_steps()
+    if answer == code_loop.step_limit_text(limit):
+        out["ended"] = "step_limit"
     if not repo.written:
         out["error"] = "the engine wrote nothing"
     elif not answer:
         out["error"] = "the engine ended without a report"
+    elif out.get("ended") == "step_limit":
+        # The end-of-run check needs a step left, so a run the limit ends was never told what the
+        # gate would refuse (stage 201's replay). Read it now; a change the gate would refuse is
+        # not graded, and admin_run keeps it for a follow-up.
+        refused = gate_rules_check(repo)("")
+        if refused:
+            reasons = [line[2:] for line in refused.splitlines() if line.startswith("- ")]
+            out["ok"] = False
+            out["error"] = (f"the engine used all {limit} of its model calls before it finished, and "
+                            "the gate would refuse the change as it stands: " + "; ".join(reasons))
     emit("engine", ok=out["ok"], steps=session.steps, package=repo.package, written=list(repo.written),
-         **({"error": out["error"]} if out.get("error") else {}))
+         **({"error": out["error"]} if out.get("error") else {}),
+         **({"ended": out["ended"]} if out.get("ended") else {}))
     return out
 
 

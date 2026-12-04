@@ -965,3 +965,40 @@ def test_the_engine_is_never_given_step_context(source, monkeypatch):  # noqa: F
     assert seen.get("step_context") is None
     turn = seen["request_errors"]
     assert turn.peer == "code" and turn.handles.get("admin_engine") is True
+
+
+# --- stage 218: a run the step limit ends -------------------------------------------------------
+
+def test_a_run_the_step_limit_ends_mid_change_fails_and_keeps_what_it_wrote(source, monkeypatch):  # noqa: F811
+    """Stage 201's replay: the engine ran out of steps mid-edit, reported ok, and the gate refused
+    the change a run later for the two things the end-of-run check names. Now the run says it ran
+    out, names what the gate would refuse, and keeps the change for a follow-up."""
+    monkeypatch.setenv(ae.STEPS_ENV, "5")
+    path, text = next(iter(PLUGIN.items()))
+    replies = [AIMessage(content="", tool_calls=[_call("write_package_file", {"path": path, "content": text}, 0)])]
+    scratch = path.rsplit("/", 1)[0] + "/notes.py"
+    replies += [AIMessage(content="", tool_calls=[_call("write_package_file",
+                                                        {"path": scratch, "content": f"STEP = {i}\n"}, i)])
+                for i in range(1, 10)]
+
+    def engine(work, prompt):
+        return ae.agent_engine(work, prompt, llm=ScriptedModel(messages=iter(replies)),
+                               runner=admin_gate.local_runner)
+
+    job = ar.start("Add a doubler plugin", "admin-1", engine=engine, dry_run=True, background=False)
+    assert job["state"] == "failed" and not job["verdict"], "a change cut off is not graded"
+    assert "all 5 of its model calls" in job["error"] and "adds no entry" in job["error"], job["error"]
+    assert "+    return x * 2" in job["diff"], "what it wrote is kept"
+    [engine_event] = [e for e in ar.events(job["id"], "admin-1") if e["kind"] == "engine"]
+    assert engine_event["ended"] == "step_limit" and engine_event["ok"] is False
+
+
+def test_the_engine_gets_its_own_step_limit_above_the_loop_s_default(source, monkeypatch):  # noqa: F811
+    from agent_runtime import code_loop
+
+    monkeypatch.setenv(code_loop.MAX_STEPS_ENV, "3")
+    monkeypatch.setenv(ae.STEPS_ENV, "8")
+    job = ar.start("Add a doubler plugin", "admin-1", dry_run=True, background=False,
+                   engine=lambda work, prompt: ae.agent_engine(work, prompt, llm=_script(),
+                                                               runner=admin_gate.local_runner))
+    assert job["state"] == "graded" and job["verdict"] == "pass", job.get("error")

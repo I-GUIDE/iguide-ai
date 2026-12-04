@@ -663,7 +663,9 @@ class OwnPeerSession:
         from agent_runtime.streaming_trace import attach_streaming_callbacks
 
         log, run = turn_log.active(), turn_log.active_run()
-        limit = min(max_steps(), self.step_limit) if self.step_limit else max_steps()
+        # A session's own limit is its limit; the process default applies only without one. Capped
+        # by the default, admin mode's 60 steps were 30, and stage 201's replay ran out mid-edit.
+        limit = self.step_limit or max_steps()
         fired: set = set()      # checks that already continued THIS run: each gets one
         for step in range(1, limit + 1):
             turn_control.raise_if_cancelled()

@@ -187,6 +187,32 @@ def run_hidden(repo: Path, sha: str, patch: Optional[Path], work: Path) -> Dict[
     return out
 
 
+def engine_record(job_id: Optional[str], owner: str) -> Dict[str, Any]:
+    """How the engine's run ended, from the job's timeline: its steps, whether its step limit ended
+    it, and each check handed back to it before it ended. Stage 201's row said only what the gate
+    refused; the timeline showed the engine had run out of steps mid-edit, so the end-of-run check
+    that names the gate's rules never ran (stage 218). Empty when there is no timeline."""
+    import os
+
+    from agent_runtime import admin_engine, admin_run
+
+    events = admin_run.events(job_id, owner) if job_id else None
+    if not events:
+        return {}
+    engine = next((e for e in reversed(events) if e.get("kind") == "engine"), {})
+    checks = [str(e.get("text") or "")[:400] for e in events if e.get("kind") == "check"]
+    try:
+        limit = admin_engine.max_steps()
+    except Exception:  # noqa: BLE001 - a record, never a failure
+        limit = int(os.getenv(admin_engine.STEPS_ENV) or 0) or None
+    steps = engine.get("steps")
+    return {"steps": steps, "step_limit": limit,
+            "at_step_limit": engine.get("ended") == "step_limit" or (steps is not None and steps == limit),
+            "checks": checks,
+            "gate_rules_check": any(c.startswith("Before the run ends, the host read the change") for c in checks),
+            **({"error": engine["error"]} if engine.get("error") else {})}
+
+
 def replay(repo: Path, stage: Stage, owner: str, out_dir: Path, *, start: Any = None) -> Dict[str, Any]:
     """One stage, start to finish. ``start`` is ``admin_run.start`` (replaced in tests)."""
     from agent_runtime import admin_run
@@ -207,6 +233,7 @@ def replay(repo: Path, stage: Stage, owner: str, out_dir: Path, *, start: Any = 
         "seconds": seconds, "task": task, "diff": job.get("diff", ""),
         "changed": [f"{r['status']} {r['path']}" for r in report.get("changed") or []],
     }
+    row["engine"] = engine_record(job.get("id"), owner)
     patch = admin_run._patch_path(job["id"]) if job.get("id") else None
     with tempfile.TemporaryDirectory(prefix="admin-replay-", dir=scratch_dir()) as tmp:
         row["hidden"] = run_hidden(repo, sha, patch if row["changed"] else None, Path(tmp))
@@ -236,15 +263,26 @@ def control(repo: Path, stage: Stage) -> Dict[str, Any]:
             "discriminates": with_change.get("ok") is True and without.get("ok") is False}
 
 
+def engine_cell(rec: Dict[str, Any]) -> str:
+    """The engine's end in a few words: steps, the step limit, the checks handed back."""
+    if not rec:
+        return ""
+    parts = [f"{rec.get('steps')} steps" + (" (its limit)" if rec.get("at_step_limit") else "")]
+    if rec.get("checks"):
+        parts.append(f"{len(rec['checks'])} check(s) handed back")
+    return ", ".join(parts)
+
+
 def summary(rows: Sequence[Dict[str, Any]]) -> str:
     lines = ["# Admin-mode replay of past stages", "",
-             "| Stage | Kind | Gate | Hidden tests | Handed off | Minutes | Why it failed |",
-             "|---|---|---|---|---|---|---|"]
+             "| Stage | Kind | Gate | Hidden tests | Handed off | Minutes | Engine | Why it failed |",
+             "|---|---|---|---|---|---|---|---|"]
     for r in rows:
         why = "; ".join(r["reasons"])[:160].replace("|", "/") if r["verdict"] != "pass" else ""
         lines.append(f"| {r['stage']} | {r['kind']} | {r['verdict'] or r['state']} | "
                      f"{r['hidden'].get('summary', '')[:80].replace('|', '/')} | "
-                     f"{'yes' if r['handed_off'] is True else r['handed_off'] or 'no'} | {r['seconds'] / 60:.1f} | {why} |")
+                     f"{'yes' if r['handed_off'] is True else r['handed_off'] or 'no'} | {r['seconds'] / 60:.1f} | "
+                     f"{engine_cell(r.get('engine') or {})} | {why} |")
     done = sum(r["handed_off"] is True for r in rows)
     gate_only = sum(r["handed_off"] == "gate only" for r in rows)
     passed = sum(r["verdict"] == "pass" for r in rows)

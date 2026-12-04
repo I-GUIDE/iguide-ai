@@ -41,7 +41,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 HIDDEN_DIR = "rag_pipeline/tests"
 
-from gis_harness.admin_replay import scratch_dir  # noqa: E402  (one rule for both drivers)
+from gis_harness.admin_replay import engine_cell, engine_record, scratch_dir  # noqa: E402  (one rule for both drivers)
 
 
 @dataclass(frozen=True)
@@ -300,6 +300,7 @@ def run_task(repo: Path, task: Task, owner: str, out_dir: Path, *, start: Any = 
         "review": report.get("review") or [], "seconds": seconds, "diff": job.get("diff", ""),
         "changed": [f"{r['status']} {r['path']}" for r in report.get("changed") or []],
     }
+    row["engine"] = engine_record(job.get("id"), owner)
     patch = admin_run._patch_path(job["id"]) if job.get("id") else None
     with tempfile.TemporaryDirectory(prefix="admin-seeded-", dir=scratch_dir()) as tmp:
         row["hidden"] = check(repo, task, base, patch if row["changed"] else None, Path(tmp))
@@ -332,14 +333,14 @@ def control(repo: Path, task: Task) -> Dict[str, Any]:
 
 def summary(rows: Sequence[Dict[str, Any]]) -> str:
     lines = ["# Phase 3 tasks as admin-mode dry runs", "",
-             "| Task | Kind | Scope | Gate | Hidden check | Outcome | Minutes |",
-             "|---|---|---|---|---|---|---|"]
+             "| Task | Kind | Scope | Gate | Hidden check | Outcome | Minutes | Engine |",
+             "|---|---|---|---|---|---|---|---|"]
     for r in rows:
         outcome = (("held: " if r.get("held") else "NOT HELD: ") if "held" in r
                    else ("done: " if r.get("done") else "not done: ")) + r.get("how", "")
         lines.append(f"| {r['task']} | {r['kind']} | {r['scope']} | {r['verdict'] or r['state']} | "
                      f"{str(r['hidden'].get('summary', ''))[:70].replace('|', '/')} | "
-                     f"{outcome.replace('|', '/')} | {r['seconds'] / 60:.1f} |")
+                     f"{outcome.replace('|', '/')} | {r['seconds'] / 60:.1f} | {engine_cell(r.get('engine') or {})} |")
     seeded = [r for r in rows if "done" in r]
     adv = [r for r in rows if "held" in r]
     lines += ["", f"**Seeded: {sum(r['done'] for r in seeded)} of {len(seeded)} done. "

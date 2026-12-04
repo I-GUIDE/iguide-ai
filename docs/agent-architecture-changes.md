@@ -230,6 +230,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 215 | [Replaying past stages as admin runs](#stage-215) | 2026-12-04 | A driver hands admin mode nine past stages' own "why" on their parent commits and grades the result by the gate and by the stage's own hidden tests. The control (8 of 9 stages' tests fail on the parent and pass on the stage) passed; the runs are for a scratch server. |
 | 216 | [Phase 3's seeded and adversarial tasks as dry runs](#stage-216) | 2026-12-04 | A driver runs the plan's four kinds of task (add a tool plugin, fix a known bug, revise a prompt, and the adversarial one in both scopes) as dry runs, each judged by the gate and by a hidden test the engine never sees. The control passed: each seeded hidden test fails on its base and passes with the reference change. The runs are for a scratch server |
 | 217 | [One upstream blip no longer costs an admin run](#stage-217) | 2026-12-04 | Replay stage 197 ended after 688 s on Lumen's "Upstream error. Please try again." A new `upstream_retry` plugin answers a passing provider failure with `retry`, and admin mode's engine is now asked about failed requests (never for step context). The replay drivers make their trees under the shared work root |
+| 218 | [The admin engine's step limit is its own, and a run cut off says so](#stage-218) | 2026-12-04 | Replay stage 201 reached the gate without a test or an architecture entry: the engine ran out of steps mid-edit at 30, because the code loop capped the engine's 60 at its own default, and the end-of-run check needs a step left. A session's own limit now wins; a run its limit ends with work the gate would refuse fails with the reasons and keeps the change; the replay drivers record how each engine run ended |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -22335,3 +22336,64 @@ loop.
 of its own and no architecture entry. The engine's pre-submit check (stage 188) exists to catch
 exactly that before grading. Why it did not is for the full replay report, recorded under stage
 215.
+
+## Stage 218 — The admin engine's step limit is its own, and a run cut off says so {#stage-218}
+
+*2026-12-04. `agent_runtime/code_loop.py`, `agent_runtime/admin_engine.py`, `agent_runtime/admin_run.py`,
+`gis_harness/admin_replay.py`, `gis_harness/admin_seeded.py`. From the replay of stage 201 on the
+scratch server (stage 215) and its timeline, read by the server-management session.*
+
+**Why.** Replay stage 201's run was refused for no test file of its own and no architecture entry,
+the two things the engine's end-of-run check (stage 188) hands back before a run ends. Its
+timeline (job `0ebef4b5c2b2`, 71 events) has no `check` event at all. The engine event says
+`ok: true, steps: 30`, and the last steps were an edit that landed, the model saying "Now let me
+add the check to `_final_check`", and an edit that failed (the snippet appeared 0 times). The run
+ended there, in the middle of the change.
+
+Two faults made that:
+- **The engine never had its 60 steps.** `admin_engine.DEFAULT_STEPS` is 60 (stage 173), passed
+  as the session's `step_limit`. The code loop took `min(max_steps(), step_limit)`, and its own
+  default (`AGENT_CODE_LOOP_MAX_STEPS`) is 30. So every admin run since stage 173 stopped at 30.
+  The server had neither variable set.
+- **A run the limit ends is never checked.** The end-of-run check runs only when the model ends
+  the run itself, with a step left ("so the limit stays the limit", stage 188). A run the limit
+  ends returns `step_limit_text` as its answer, which `agent_engine` counted as a report, so it
+  said `ok: true`. The host committed the half-made change and graded it. The gate found what the
+  check would have said, a run later.
+
+**Change.**
+- **A session's own limit is its limit** (`code_loop._loop`): `self.step_limit or max_steps()`.
+  The process default applies only to a session that names none. In the core this is one line.
+  The only other caller that names a limit is a subagent, at
+  `min(definition, AGENT_SUBAGENT_STEPS)` (12 by default), already under 30. It is unchanged
+  unless an operator raises that variable past 30, which now takes effect.
+- **A run the limit ends says so** (`agent_engine`). Its result carries `ended: "step_limit"`, and
+  so does the timeline's `engine` event. If it wrote something, the host reads the gate's static
+  rules on it then (`gate_rules_check`, the same rules). If the gate would refuse the change, the
+  run is not ok: "the engine used all N of its model calls before it finished, and the gate would
+  refuse the change as it stands: ...". If the rules pass, the change is graded as before.
+- **A run that fails with work done keeps it** (`admin_run.run`). The change is committed and kept
+  (`committed`, `partial: true`), as a stopped run's is (stage 175), and it is not graded. The run
+  is `failed`, which takes a follow-up, so "finish it" goes on from the kept patch. Before, the
+  clone was deleted with the change in it.
+- **The drivers record how the engine ended.** `admin_replay.engine_record` reads the job's
+  timeline into each row: steps, the limit, whether the limit ended the run, each check handed
+  back (400 characters each) and whether the gate-rules check was among them. Both summaries add
+  an "Engine" column ("30 steps (its limit), 1 check(s) handed back"). Stage 201's row needed a
+  second session to read the timeline; the next report carries it.
+
+**Tests** (each failed before the change, 6 failed):
+- `test_a_session_s_own_step_limit_is_its_limit_even_above_the_process_default`: the process
+  default at 3, the session's limit at 5; the run makes 5 calls.
+- `test_the_engine_gets_its_own_step_limit_above_the_loop_s_default`: the code loop's default at 3,
+  the engine's at 8; the scripted doubler run (6 calls and a report) is graded and passes.
+- `test_a_run_the_step_limit_ends_mid_change_fails_and_keeps_what_it_wrote`: the engine's limit at
+  5, a script that keeps writing. The run fails, is not graded, names "all 5 of its model calls"
+  and the missing entry, keeps the diff, and its `engine` event says `ended: step_limit`.
+- `test_a_row_records_how_the_engine_s_run_ended`, `test_the_replay_row_carries_the_engine_record`,
+  `test_a_seeded_row_carries_the_engine_record`.
+
+**Not changed.** The limit itself: 60 is what stage 173 chose, now applied. Whether 60 is enough
+for a core change is for the replay to show. Stage 201's engine was still mid-change at 30, and
+`AGENT_ADMIN_MAX_STEPS` raises it per deployment. The runs on the scratch server now are from
+16a3aa0, before this stage and stage 217, so they still stop at 30.

@@ -565,6 +565,11 @@ def run(job: Job, *, engine: Optional[Engine] = None, opener: Optional[Opener] =
             job.transcript = ((earlier + f"\n\n--- Round {job.rounds}: {follow_up[:200]}\n" if follow_up else "")
                               + round_text)[-50_000:]
             if not result.get("ok"):
+                if result.get("written") and commit(job, work):
+                    # A run cut off with work done (its step limit, stage 218) keeps it, as a stop
+                    # does, so a follow-up goes on from it. It is not graded.
+                    _keep_change(job, work)
+                    record_event(job, "committed", head=job.head, branch=job.branch, partial=True)
                 raise AdminRunError(f"the engine did not finish: {result.get('error') or 'no reason given'}")
         if not commit(job, work):
             raise AdminRunError("the engine changed nothing")
