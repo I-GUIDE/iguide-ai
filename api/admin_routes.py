@@ -8,6 +8,12 @@ when the host's gate passes (a dry run ends graded, with the pull request it wou
 /agent/admin/changes/<id>/stop`` stops one (stage 175). ``POST /agent/admin/changes/<id>/open`` opens
 a graded dry run as it stands (stage 176).
 
+``GET /agent/admin/github`` says whether the caller has connected their own GitHub account, ``POST
+/agent/admin/github/start`` ``{redirect}`` answers the GitHub address that connects it, ``POST
+/agent/admin/github/finish`` ``{code, state}`` is posted by the page when GitHub sends the browser
+back, and ``DELETE /agent/admin/github`` forgets it (stage 207). A connected admin's pull requests are
+opened as them (``agent_runtime/github_link.py``).
+
 Who may: a signed-in admin (role 2 or lower) in token mode; in dev mode an I-GUIDE account with the
 admin role, or the configured API key (stage 172); the developer in local mode. Never demo mode. The caller is decided in
 ``api/server.py`` (``_admin_mode_caller``), which this blueprint is handed, as the other blueprints
@@ -15,6 +21,7 @@ are handed theirs.
 """
 from __future__ import annotations
 
+import os
 from typing import Any, Callable, Optional, Tuple
 
 from flask import Blueprint, jsonify, request
@@ -116,5 +123,45 @@ def make_blueprint(caller: Caller) -> Blueprint:
             return jsonify({"error": "the engine is not running: only a run that is cloning or "
                                      "working can be stopped"}), 409
         return jsonify({"state": "stopping"}), 202
+
+    @bp.route("/agent/admin/github", methods=["GET", "DELETE"])
+    def github_account():
+        from agent_runtime import github_link
+
+        owner, refused = caller()
+        if refused is not None:
+            return refused
+        if request.method == "DELETE":
+            return jsonify(github_link.unlink(owner))
+        # Whether a pull request still opens for an admin who connects nothing (the shared token).
+        shared = bool((os.getenv(admin_run.TOKEN_ENV) or "").strip())
+        return jsonify({**github_link.status(owner), "sharedToken": shared})
+
+    @bp.route("/agent/admin/github/start", methods=["POST"])
+    def github_start():
+        from agent_runtime import github_link
+
+        owner, refused = caller()
+        if refused is not None:
+            return refused
+        data = request.get_json(silent=True) or {}
+        try:
+            return jsonify({"url": github_link.start(owner, str(data.get("redirect") or ""))})
+        except github_link.GitHubLinkError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @bp.route("/agent/admin/github/finish", methods=["POST"])
+    def github_finish():
+        from agent_runtime import github_link
+
+        owner, refused = caller()
+        if refused is not None:
+            return refused
+        data = request.get_json(silent=True) or {}
+        try:
+            return jsonify(github_link.finish(owner, str(data.get("code") or ""),
+                                              str(data.get("state") or "")))
+        except github_link.GitHubLinkError as exc:
+            return jsonify({"error": str(exc)}), 400
 
     return bp

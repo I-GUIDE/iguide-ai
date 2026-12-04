@@ -354,15 +354,56 @@ def _clear_engine_state(work: Path) -> None:
             target.unlink()
 
 
+def _admin_github(owner: str) -> Optional[Dict[str, str]]:
+    """The admin's own connected GitHub account (stage 207), or None."""
+    try:
+        from agent_runtime import github_link
+
+        return github_link.identity(owner)
+    except Exception:  # noqa: BLE001 - a broken link store falls back to the shared account
+        logger.warning("admin run: the GitHub link of %s could not be read", owner, exc_info=True)
+        return None
+
+
+def can_open(owner: str) -> bool:
+    """Whether a pull request can be opened for ``owner``: their own connected account, or the
+    deployment's shared token (stage 207). Reads no network."""
+    return bool(_admin_github(owner)) or bool((os.getenv(TOKEN_ENV) or "").strip())
+
+
+def _opening_token(owner: str) -> str:
+    """The token a pull request for ``owner`` is pushed and opened with: their own, when they have
+    connected an account, else the shared one. Never logged, never kept on the job."""
+    if _admin_github(owner):
+        from agent_runtime import github_link
+
+        token = github_link.token_for(owner)
+        if not token:
+            raise AdminRunError("your GitHub account could not be used (its sign-in ran out); "
+                                "connect it again on the admin page")
+        return token
+    token = (os.getenv(TOKEN_ENV) or "").strip()
+    if not token:
+        raise AdminRunError(f"{TOKEN_ENV} is not set and no GitHub account is connected, so the "
+                            "change cannot be opened")
+    return token
+
+
 def commit(job: Job, work: Path) -> bool:
-    """Commit what the engine changed, as the admin agent. False when nothing changed."""
+    """Commit what the engine changed. False when nothing changed. The admin who asked is the author
+    when they have connected a GitHub account, with the admin agent as co-author (stage 207); else
+    the admin agent."""
     _clear_engine_state(work)
     _git(work, "add", "-A")
     if not _git(work, "status", "--porcelain").strip():
         return False
     first = job.task.strip().splitlines()[0][:60] if job.task.strip() else "change"
-    _git(work, "-c", f"user.name={AUTHOR[0]}", "-c", f"user.email={AUTHOR[1]}",
-         "commit", "--quiet", "--no-verify", "-m", f"Admin mode: {first}\n\nTask:\n{job.task}\n\nJob {job.id}")
+    person = _admin_github(job.owner)
+    name, email = (person["name"], person["email"]) if person else AUTHOR
+    trailer = f"\n\nCo-authored-by: {AUTHOR[0]} <{AUTHOR[1]}>" if person else ""
+    _git(work, "-c", f"user.name={name}", "-c", f"user.email={email}",
+         "commit", "--quiet", "--no-verify", "-m",
+         f"Admin mode: {first}\n\nTask:\n{job.task}\n\nJob {job.id}{trailer}")
     job.head = _git(work, "rev-parse", "HEAD").strip()
     return True
 
@@ -421,9 +462,7 @@ def github_opener(job: Job, work: Path) -> str:
     """Push the branch and open a draft pull request against the base branch; its URL."""
     import requests
 
-    token = (os.getenv(TOKEN_ENV) or "").strip()
-    if not token:
-        raise AdminRunError(f"{TOKEN_ENV} is not set, so the change cannot be opened")
+    token = _opening_token(job.owner)
     name = repo_name()
     _git(work, "push", "--quiet", f"https://github.com/{name}.git", f"{job.branch}:{job.branch}",
          env=_auth_env(token))
@@ -609,8 +648,9 @@ def follow_up(job_id: str, owner: str, message: str, *, engine: Optional[Engine]
                             + (": its pull request is open for review" if job.state == "opened" else ""))
     if job.rounds >= MAX_ROUNDS:
         raise AdminRunError(f"a run takes at most {MAX_ROUNDS} rounds; start a new one")
-    if not job.dry_run and opener is None and not (os.getenv(TOKEN_ENV) or "").strip():
-        raise AdminRunError(f"{TOKEN_ENV} is not set, so this change cannot be opened")
+    if not job.dry_run and opener is None and not can_open(job.owner):
+        raise AdminRunError(f"{TOKEN_ENV} is not set and no GitHub account is connected, so this "
+                            "change cannot be opened")
     job.messages.append(message)
     job.rounds += 1
     job.error = ""                   # the verdict is cleared once the engine has been told it
@@ -682,8 +722,9 @@ def open_graded(job_id: str, owner: str, *, opener: Optional[Opener] = None,
         if not job.tree or not _patch_path(job.id).is_file():
             raise AdminRunError("this run kept no copy of its change (it ran before stage 176); "
                                 "run it again without a dry run")
-        if opener is None and not (os.getenv(TOKEN_ENV) or "").strip():
-            raise AdminRunError(f"{TOKEN_ENV} is not set on the server, so nothing can be opened")
+        if opener is None and not can_open(owner):
+            raise AdminRunError(f"{TOKEN_ENV} is not set on the server and no GitHub account is "
+                                "connected, so nothing can be opened")
         _RUNNING[job_id] = (None, job)        # held, so a follow-up cannot start under it
     job.error = ""
     _set_state(job, "opening")
@@ -731,10 +772,10 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
     if not shutil.which("git"):
         raise AdminRunError("git is not installed where the agent runs, so a run cannot clone "
                             "or commit (the agent's image installs it since stage 168)")
-    if not dry_run and opener is None and not (os.getenv(TOKEN_ENV) or "").strip():
+    if not dry_run and opener is None and not can_open(owner):
         # Found out before the run, not after minutes of work that could then go nowhere.
-        raise AdminRunError(f"{TOKEN_ENV} is not set, so a change cannot be opened; start a dry "
-                            "run to see the change graded")
+        raise AdminRunError(f"{TOKEN_ENV} is not set and no GitHub account is connected, so a change "
+                            "cannot be opened; start a dry run to see the change graded")
     job = Job(id=uuid.uuid4().hex[:12], task=task, owner=str(owner), base=base, dry_run=bool(dry_run),
               scope=scope)
     _save(job)
@@ -751,4 +792,4 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
 __all__ = ["AdminRunConflict", "AdminRunError", "FINAL_STATES", "Job", "STATES", "clone", "commit", "current_scope", "default_engine", "engine_prompt", "emitter", "events",
            "follow_up", "follow_up_prompt", "get", "open_graded", "record_event", "stop",
            "github_opener",
-           "list_jobs", "pr_body", "run", "start"]
+           "list_jobs", "pr_body", "run", "start", "can_open"]

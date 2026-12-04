@@ -39,7 +39,7 @@ def _call(name="add_map_layer", result=RESULT, call_id="call_1"):
 def test_the_package_is_a_loaded_plugin_that_declares_its_two_events():
     reg = plugins.registry()
     assert reg.get("map") is map_plugin.PLUGIN
-    # The map's own events; another plugin may declare its own (the notebook's, stage 207).
+    # The map's own events; another plugin may declare its own (the notebook's, stage 210).
     assert {k: v for k, v in reg.event_owner.items() if v == "map"} == {"map_layer": "map", "map_action": "map"}
     assert {"map_layer", "map_action"} <= plugins.stream_events()
     # It binds no tool, so there is nothing for a user to switch off.

@@ -102,6 +102,8 @@ SECRET_NAMES = (
     "OPENSEARCH_PASSWORD", "OPENSEARCH_PASSWORD_DEV", "OPENSEARCH_PASSWORD_PROD",
     "OPENAI_KEY", "OPENAI_API_KEY", "LUMEN_API_KEY", "ANVILGPT_KEY", "VLLM_API_KEY",
     "AGENT_PLATFORM_JUPYTER_TOKEN",
+    # Admins' own GitHub accounts (stage 207): the App's secret and the key their tokens are sealed with.
+    "AGENT_GITHUB_APP_CLIENT_SECRET", "AGENT_GITHUB_LINK_KEY",
 )
 
 

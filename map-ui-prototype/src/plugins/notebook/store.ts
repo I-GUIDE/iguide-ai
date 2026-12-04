@@ -1,4 +1,4 @@
-// The notebook pane's state (architecture stages 207 and NB1, merged in 207.2): the rules are
+// The notebook pane's state (architecture stages 210 and NB1, merged in 210.2): the rules are
 // model.ts's; this holds them outside React, because the stream handler that fills it runs
 // outside any component. Also here: the backend's panel declaration, and the quiet read through
 // its Open control.

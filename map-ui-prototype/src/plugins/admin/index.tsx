@@ -5,12 +5,13 @@
 // Loaded only for a caller the agent accepts at /agent/admin/changes (`allowed` in
 // src/plugins/index.ts), so nobody else downloads it or sees the section. The server checks
 // every request again; this only keeps the section off pages it would refuse.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { type Segment, SegmentedControl } from '../../components/SegmentedControl';
 import { useShell } from '../../shell/ShellContext';
 import type { FrontendPlugin } from '../../shell/plugin';
 import { useStore } from '../../shell/store';
 import { type AdminJob, type AdminScope, FINAL, listJobs, startJob } from './api';
+import { GitHubAccountRow, takeReturn } from './github';
 import { STATE_TEXT } from './preview';
 import { KEY, RunPane, runStore } from './RunPane';
 
@@ -51,7 +52,10 @@ const SCOPE_TEXT: Record<AdminScope, string> = {
 
 function AdminSidebar() {
   const shell = useShell();
-  const cfg = shell.agentConfig();
+  // One object while the saved settings stay the same: agentConfig() builds a new one per call, and
+  // as a dependency of `refresh` it re-ran the effect after every answer, a request loop (stage 207).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const cfg = useMemo(() => shell.agentConfig(), [shell.cfg]);
   const [task, setTask] = useState('');
   const [base, setBase] = useState('');
   const [dryRun, setDryRun] = useState(true);
@@ -123,6 +127,7 @@ function AdminSidebar() {
         </div>
       </div>
       {note && <div className="plugin-when" role="status">{note}</div>}
+      <GitHubAccountRow cfg={cfg} />
       <h4 className="plugin-group">Your runs</h4>
       {jobs.length ? (
         <ul className="plugin-rows">{jobs.map((j) => (
@@ -145,5 +150,14 @@ export const plugin: FrontendPlugin = {
       Sidebar: AdminSidebar,
       starters: false,
     }, { key: 'admin', order: 40 });
+    // Back from connecting a GitHub account (stage 207): open this section, where the row finishes it.
+    if (takeReturn()) {
+      // The plugins are set up before the shell first renders; try until it has.
+      let tries = 0;
+      const open = () => {
+        try { h.shell().setTab('admin'); } catch { if ((tries += 1) < 50) setTimeout(open, 100); }
+      };
+      setTimeout(open, 0);
+    }
   },
 };

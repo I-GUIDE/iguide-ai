@@ -122,7 +122,11 @@ pydantic
 # working because something else dropped its dependency on it.
 PyJWT>=2.8
 
+# Seals admins' GitHub tokens at rest (agent_runtime/github_link.py, stage 207). Named for the
+# same reason as PyJWT: it already arrives transitively, and the lock pins the deployed version.
+cryptography
+
 # A live notebook kernel on the LOCAL code backend (AGENT_CODE_EXEC_BACKEND=local, development
-# only), and the bridge's tests (agent_runtime/live_kernels.py, stage 207). The Docker sandbox
+# only), and the bridge's tests (agent_runtime/live_kernels.py, stage 210). The Docker sandbox
 # image installs its own copy (sandbox/Dockerfile); the agent never runs a cell in its process.
 ipykernel

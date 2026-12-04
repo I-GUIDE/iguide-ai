@@ -1,5 +1,5 @@
-// Jupyter notebooks beside the chat, as a frontend plugin (architecture stages 207 and NB1,
-// merged in 207.2).
+// Jupyter notebooks beside the chat, as a frontend plugin (architecture stages 210 and NB1,
+// merged in 210.2).
 //
 // It fronts the agent's `notebook` plugin. The agent sends a `notebook` stream event after every
 // notebook tool call, the agent's in a turn or the pane's own (live.py); this plugin keeps the

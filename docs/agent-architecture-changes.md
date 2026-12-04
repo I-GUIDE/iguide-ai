@@ -199,6 +199,8 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 190.2 | [The prototype server's check of 188–190.1](#stage-190-2) | 2026-12-04 | A core run that rewrote a test failed after its whole base suite: `git checkout` inside the grading tree, which `grading_user` had handed to uid 1000, met git's "dubious ownership" as root. The change's versions are now written from the repository with `git show` and re-owned, and a failure there fails the own tests instead of losing the report. `edit_file` strips read_repo_file's line numbers from a snippet and, on a miss, returns the file's nearest lines verbatim (two core runs spent every edit on that). The run list carries `scope`, so the page's "core" tag shows |
 | 192.1 | [The notebook runner is data, not a module](#stage-192-1) | 2026-12-04 | Found by the full admin suite after 192: `test_this_repositorys_packages_reach_nothing` holds every built-in package to the gate's reach rule, and `sandbox_runner.py` uses exec, eval and sys.modules. It is `sandbox_runner.txt` now: the agent only copies it into the sandbox, and a package has no way to execute a data file in-process (exec, compile, runpy and importlib are all refused) |
 | 193 | [Test a notebook on the platform's JupyterHub, as a dedicated test account](#stage-193) | 2026-12-04 | The maintainer's ask. A built-in plugin package, `platform_jupyter`, binds `notebook_test_on_platform` in the single loop when the deployment sets the hub's URL, a test account and its token. It uploads the notebook and the files its cells name, runs the code cells in a fresh kernel over the Jupyter kernel websocket, writes the outputs back, and removes the run's directory. The user approves every run. One core line: the token's name joins `SECRET_NAMES`. Not yet run against a real hub |
+| 193.1 | [platform_jupyter checked against a real Jupyter server](#stage-193-1) | 2026-12-04 | `hub.py` checked against JupyterHub 6.2 and jupyter_server 2.21 and run against a real jupyter_server: cleanup runs inside the kernel (the contents API's DELETE sends files to the trash and cannot remove hidden files), the base path is no longer doubled, a failed spawn is reported at once, display updates and binary frames are read. Found only on the real server: a 404 has a body, and the request after an interrupt is answered "aborted". 5 tests against a real server |
+| 193.2 | [Design: a gateway home for the hub token (not built)](#stage-193-2) | 2026-12-04 | For `AGENT_GATEWAY_NO_SECRETS=1` deployments: a hub proxy beside the search proxy holds the hub's URL, account and token, allows only the test account's run root and the kernels it started, and keeps a record of runs a judge could read. Design only |
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
@@ -212,6 +214,10 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 204 | [Tool flags instead of name sets](#stage-204) | 2026-12-04 | The maintainer's item 5: nine sets of tool names in `supervisor/graph.py`, `client_profile.py` and `capability_registry.py` decided map delivery, evidence, method rows, search ledger rows, the code peers' KB tools and the chat-only filter, so a plugin's own tool could take part in none of them. Six new `ToolFlags`, one table for tools two plugins bind (10 of them), the old names derived from the flags. All nine sets equal the old ones over the built-ins |
 | 205 | [The persona from plugin slots](#stage-205) | 2026-12-04 | The maintainer's item 6: the single loop's persona named fifteen plugin tools whether or not they were bound. It is now a template of core text and thirteen slots, each filled by the plugin that binds what it names (`prompt_slot`, a new attach point). With every plugin on it is the same bytes as at 725e917 (with a map, with a file, chat-only). With every switchable plugin off it names no plugin tool: 3,622 characters against 6,648. Kept only once the harness measures it |
 | 206 | [A third markup shape, and a promise after the retry](#stage-206) | 2026-12-04 | The prototype's all-off probe at ed25115: Q1 ended in `<analysis_agent:geocode_places> {…}</analysis_agent:geocode_places>`, a third markup shape stage 203 did not read; on Q3 the promise check fired and the retry promised again, which shipped. The shape is read (JSON after the tag only), and an answer that still ends on a promise in a turn with no tool call gets a marked correction. 0 of 443 recorded answers trigger either |
+| 207 | [Each admin's own GitHub account](#stage-207) | 2026-12-04 | Asked: "Can each admin use their own github credential … and author their pull requests?" Every admin run had opened with one shared token. A GitHub App's user token now pushes and opens a connected admin's pull request, and the commit names them as author with the agent as co-author. The return from GitHub is finished by the page with its own sign-in, so an admin cannot keep another's account. Off unless the App is configured. Also fixed: the admin page's request loop, ~7,800 requests in a few seconds |
+| 210 | [A live Jupyter kernel per notebook, and the notebook beside the chat](#stage-210) | 2026-12-04 | The maintainer's "live kernel + UI view". `notebook_execute` runs cells in an IPython kernel kept alive in the sandbox, one per notebook; the container keeps `--network none` because `kernel_bridge.py` relays the kernel protocol over its stdio. Local, Docker and the code execution service. A `notebook` event sends the notebook to a pane beside the chat. A restart lost iopub in 4 of 8 runs until the bridge nudged (0 of 6 after) |
+| 210.1 | [The live kernel on Docker](#stage-210-1) | 2026-12-04 | The sandbox image built and the kernel run in real containers, directly and through the service, also as uid 1000: first call 3.7 s direct, 1.2 s via the service. Found and fixed: the bridge's watcher reported a restarting kernel as dead |
+| 210.2 | [The live kernel and NB1's notebook panel, merged](#stage-210-2) | 2026-12-04 | "Merge them: live kernel plus the AI buttons". NB1's `controls` are the one panel mechanism; the controls drive the live kernel, with Explain/Fix/Extend per cell. Fixed while merging: Fix carries the error, the Docker kernel's figures (the image's Agg backend), a refusal names the matching button. On Docker in the browser: Fix turn 18-24 s, screen = file on 4/4 checks |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -20712,6 +20718,127 @@ The eight that pass there are the cases that must not change:
 - a turn that called a tool;
 - three answers that are not promises.
 
+## Stage 207 — Each admin's own GitHub account {#stage-207}
+
+**Why.** The user asked (2026-12-04): "Can each admin use their own github credential to manage the
+assets and author their pull requests?" Since stage 168 every admin run was pushed and opened with
+one shared token, `AGENT_ADMIN_GITHUB_TOKEN`. GitHub showed one account as the author of every
+change, whoever asked for it, and the token could do anything its owner could.
+
+**What.** `agent_runtime/github_link.py`, new:
+
+- An admin connects their account once, through a GitHub App's user authorization.
+- The App's user token acts as that person, only where the App is installed and the person may act.
+  The pull request is theirs on GitHub, with the App named beside it. An admin without push rights
+  cannot open one through it.
+- The token lasts eight hours. It is refreshed with a refresh token that lasts six months and is
+  rotated on every refresh. Both are sealed with Fernet (`AGENT_GITHUB_LINK_KEY`) in the file store
+  (`github_links/`, mode 0600).
+- Nothing changes unless `AGENT_GITHUB_APP_CLIENT_ID`, `AGENT_GITHUB_APP_CLIENT_SECRET` and the key
+  are all set.
+- Someone who owns the I-GUIDE GitHub organization has to register the App:
+  - permissions: contents and pull requests, read and write;
+  - "Expire user authorization tokens" on;
+  - the page's address as a callback URL;
+  - installed on the repository.
+
+  Nothing in this repository can do that.
+
+`admin_run`:
+
+- `can_open(owner)` and `_opening_token(owner)` choose the admin's own token when they have
+  connected an account, and the shared one otherwise.
+- `commit` makes a connected admin the author. Their GitHub no-reply address is the email, and a
+  `Co-authored-by:` trailer keeps the admin agent on the commit.
+- The three pre-checks that refused a run without the shared token now accept a connected
+  account.
+- The token goes to git through `_auth_env` as before: never an argv, a log or the job record.
+
+Routes, on admin mode's blueprint and behind its caller:
+
+- `GET` and `DELETE /agent/admin/github`;
+- `POST /agent/admin/github/start` with `{redirect}`;
+- `POST /agent/admin/github/finish` with `{code, state}`.
+
+The admin page has a GitHub account row with Connect and Disconnect. It says what happens without
+an account: the shared account opens the pull requests, or a run can only be a dry run.
+
+**Two choices that are about safety.**
+
+- **The return from GitHub is finished by the page, not by a redirect to the API.**
+  - GitHub sends the browser back to the page with `code` and `state`. The page posts both with its
+    own sign-in, and the server keeps the account only if the caller is the admin who started.
+  - A bare redirect handler would let one admin send another their sign-in address, and keep the
+    second person's token under the first one's name.
+  - It also works in every mode. A dev-mode admin signed in with the API key sends it as a header,
+    which a redirect from GitHub does not carry.
+  - The page posts only a code it asked for (a marker in `sessionStorage`), and removes the code
+    from the address before a reload can post it twice.
+- **The state is signed, not stored.**
+  - It holds the owner, the return address and an expiry of ten minutes, under an HMAC keyed from
+    the link key.
+  - It survives a restart and a second worker.
+  - The exchange uses the return address from the state, so a caller cannot swap it.
+
+One refresh at a time per admin: GitHub rotates the refresh token, so two concurrent refreshes would
+leave one holding a dead token. A file lock on the record serialises them across workers. The App's
+secret and the link key are added to `internal_routes.SECRET_NAMES`, so `AGENT_GATEWAY_NO_SECRETS=1`
+refuses an agent that holds them. In that arrangement the link belongs in the gateway, as the hub
+token's home does (stage 193.2). It is not built there.
+
+"Manage the assets" is not done. Read as: an admin's account doing more than open a pull request
+(labels, releases, files elsewhere in the organization). Each would be another call with the same
+token, and none was asked for concretely.
+
+**Found on the way: the admin page sent requests in a loop.**
+
+- `AdminSidebar` used `shell.agentConfig()` as the dependency of its fetch callback. That call
+  returns a new object on every render.
+- Each answer re-rendered the section, which made a new callback, which ran the effect again.
+- Measured on the local server with the section open for a few seconds: 7,797
+  `GET /agent/admin/changes` (and 7,793 of the new status route, which had copied the pattern).
+- The config is now memoised on the shell's `cfg`, which keeps its identity while the settings stay
+  the same. Measured again: 6 and 3.
+- This was live wherever the Admin section was open.
+
+**Measured.** Not against GitHub: this session's GitHub proxy answers the token endpoint itself
+(HTTP 415, then 403 "sessions are bound to their configured repositories"), so the real exchange
+waits for a registered App. In the page (local mode, placeholder App):
+
+- Connect went to `github.com/login/oauth/authorize` with the page as `redirect_uri`.
+- A faked GitHub redirect back with that state opened the Admin section by itself, posted the code,
+  and removed it from the address.
+- The verified state reached the exchange, and the error reached the row ("GitHub did not issue a
+  token: HTTP 415", from the proxy).
+
+**Tests** (`test_github_link.py`, new, 23). All fail on a92619c, where the module does not exist.
+With the module but without the changes to `admin_run`, the routes and `SECRET_NAMES`, 8 fail. The 23:
+
+- off without an App, naming what is missing;
+- a bad key is named;
+- the shared token is still the fallback;
+- linking seals both tokens at rest (0600), and no status shows a token;
+- a sign-in another admin started is refused before any code is exchanged;
+- a tampered or stale state is refused;
+- the return address must be https, or http on localhost;
+- a refused code keeps nothing;
+- a run-out token is refreshed once, keeping the rotated refresh token;
+- a refused refresh, or an expired refresh token, gives none, and the run says to connect again;
+- unlinking revokes the token at GitHub and forgets it;
+- a record copied under another owner is not read;
+- a connected admin's run is committed as them, with the co-author trailer, and opened with their
+  token, not the shared one;
+- an admin who connected nothing commits as the agent;
+- a connected admin may start without the shared token;
+- the opener's push header and API call carry the admin's token;
+- the routes work for the caller and refuse another's state;
+- demo mode reaches none of it;
+- `SECRET_NAMES` holds both names.
+
+The page check (`npm run check:admin`) gains six cases for the return: a code this browser did not
+ask for is ignored, one it asked for is taken once and stripped, and the return address is the page
+without its query.
+
 ## Stage 193.1 — platform_jupyter checked against a real Jupyter server {#stage-193-1}
 
 **Why.** Stage 193 was written against a fake hub, and no real hub had been reached. Before the
@@ -20900,7 +21027,7 @@ that a non-gateway deployment keeps the direct path (the default here)? (2) Is t
 lifetime right, given the 1,800 s run cap? (3) Should the record of runs feed a judge in the
 first slice, or later?
 
-## Stage 207 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-207}
+## Stage 210 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-210}
 
 **Why.** The maintainer, 2026-12-04: "hold actual hub connection for later dev. Focus on making an
 actual agent native jupyter notebook env first", then, asked what that should mean, "live kernel +
@@ -21020,15 +21147,15 @@ kernel tests run a real ipykernel and skip without it):
 `test_map_plugin.py`: two assertions that the map's events were the only stream events now say
 the map owns its two, since the notebook declares one.
 
-## Stage 207.1 — The live kernel on Docker {#stage-207-1}
+## Stage 210.1 — The live kernel on Docker {#stage-210-1}
 
-**Why.** The maintainer, 2026-12-04: "keep the custom pane, test it on Docker next". Stage 207
+**Why.** The maintainer, 2026-12-04: "keep the custom pane, test it on Docker next". Stage 210
 ran only on the local backend. The Docker argv and the service's routes were tested as data, and
 had never started a container.
 
 **How.** Docker 29.9 in the development container, and the sandbox image built from
 `sandbox/Dockerfile` (2.22 GB) with its own build checks: `verify_imports.py`,
-`check_hydrology.py`, and stage 207's `import ipykernel, jupyter_client, IPython`. The build used
+`check_hydrology.py`, and stage 210's `import ipykernel, jupyter_client, IPython`. The build used
 a scratch copy of the Dockerfile with three changes for this environment only, none of them in
 the repository:
 
@@ -21078,20 +21205,20 @@ answer had called the chart "a ~22 KB PNG", while the tool's result said "about 
 in no result is cut by design. The cut text is in the trace, not the log, so which sentence was cut
 was not confirmed.
 
-**Deploying it.** The sandbox image needs a rebuild for the RUN line stage 207 added to
+**Deploying it.** The sandbox image needs a rebuild for the RUN line stage 210 added to
 `sandbox/Dockerfile` (`pip install --no-cache-dir ipykernel jupyter_client`).
 
-## Stage 207.2 — The live kernel and NB1's notebook panel, merged {#stage-207-2}
+## Stage 210.2 — The live kernel and NB1's notebook panel, merged {#stage-210-2}
 
 **Why.** The maintainer, after comparing the two notebook designs (relayed by the prototype
 server's session, then confirmed in this session): "Merge them: live kernel plus the AI buttons",
-on one branch on current `dsh`. Stage 207 had the live kernel and a pane. NB1 (`dsh-notebook-panel`,
+on one branch on current `dsh`. Stage 210 had the live kernel and a pane. NB1 (`dsh-notebook-panel`,
 `557bf3a`) had a panel over `notebook_run` with per-cell Explain/Fix/Extend, and four fixes the
 live kernel needs too.
 
 **What the merged branch keeps.**
 
-- **From stage 207:**
+- **From stage 210:**
   - the live kernel, its three transports, `notebook_execute` and `notebook_kernel`;
   - one `notebook` stream event, which carries the whole nbformat notebook with the kernel's state
     (`live.py`), so the pane's Download is the file. NB1's own builder (`panel_view`,
@@ -21103,7 +21230,7 @@ live kernel needs too.
     conversation.
 - **From NB1:**
   - `controls` as **the one panel mechanism**: a widget declares button elements, and `panel_run`
-    pins every literal value. Stage 207's `actions` are removed from `validate_panel` and
+    pins every literal value. Stage 210's `actions` are removed from `validate_panel` and
     `panel_run`, and `test_panel_widget_controls.py` is its one test file;
   - the `source` element;
   - per-cell Explain, Fix and Extend prompt buttons;
@@ -21123,8 +21250,8 @@ live kernel needs too.
   - Save cell: `notebook_edit`, `action` pinned to `replace`;
   - Explain, Fix and Extend.
   The page draws a button only for a declared control, and the server runs only what one declares.
-- **From the merges with current `dsh`:** the live kernel was "194" on its branch, then 203, then 204,
-  and `dsh`'s own Stages 194, 203 and 204 took those numbers, so it is 207 here. `dsh` merged NB1 itself
+- **From the merges with current `dsh`:** the live kernel was "194" on its branch, then 203, 204 and 207,
+  and `dsh`'s own stages took those numbers; the `dsh` session assigned 210. `dsh` merged NB1 itself
   (`f3057b8`) while this was built; merging `dsh` again brought nothing of NB1's that was not
   already here, and this entry's panel replaces NB1's on `dsh` when this branch is merged. `notebook_execute` is flagged `executes_code`, as stage 197 flags
   `notebook_run`. Without the flag, the loop's `code_not_run` check would fire after a
@@ -21146,7 +21273,7 @@ live kernel needs too.
   `MPLBACKEND=module://matplotlib_inline.backend_inline`. The argv test and both Docker integration
   tests fail without it.
 
-**Measured** (Docker backend, the image built in 207.1, local agent, Lumen deepseek-v4-flash,
+**Measured** (Docker backend, the image built in 210.1, local agent, Lumen deepseek-v4-flash,
 in the browser):
 
 - A build turn ("create growth.ipynb ... build it a cell at a time and run each cell in the live
@@ -21172,10 +21299,10 @@ in the browser):
   - a chat-only turn gets nothing;
   - the two stage-192 fixes.
 - `test_panel_widget_controls.py` (NB1's, unchanged).
-- `test_live_kernel.py`: stage 207's `actions` test removed; the argv test checks the backend.
+- `test_live_kernel.py`: stage 210's `actions` test removed; the argv test checks the backend.
 - `test_live_kernel_docker.py`: a figure reaches the notebook from the container's kernel.
 - `notebook.check.ts`: model rules (it runs `nb.check.ts` too); `npm run check:notebook`.
 
-**For the prototype.** Rebuild `iguide-codeexec` for the RUN line stage 207 added to
+**For the prototype.** Rebuild `iguide-codeexec` for the RUN line stage 210 added to
 `sandbox/Dockerfile` (`pip install --no-cache-dir ipykernel jupyter_client`, with its import
 check).
