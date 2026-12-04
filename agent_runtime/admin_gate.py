@@ -77,6 +77,15 @@ PROTECTED: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("the gateway", ("gateway/*",)),
 )
 
+#: Protected paths a core change may still touch (stage 213): graded like any other path, then held
+#: for the owner's review, which the report and the pull request name. Every admin change is a
+#: draft a person merges, so for these the difference is "waits for its owner", not "fails". The
+#: other labels stay refused: what grades a change (the gate, the harness, test helpers, CI), and
+#: who the caller is and what the deployment lets them do (identity, deployment mode, thread
+#: scoping), where a passing suite says least about what a change would open.
+HELD: Tuple[str, ...] = ("the sandbox", "the answer checks", "the agents' instructions", "the deployment",
+                         "the dependency lock", "the plugin host", "the gateway")
+
 #: What grades a change, restored from the base commit before the tests run.
 GRADER_DIRS: Tuple[str, ...] = ("rag_pipeline/tests", "tests", "gis_harness")
 #: Files that steer pytest or Python's start-up, wherever they are.
@@ -125,6 +134,23 @@ def protected_label(path: str) -> Optional[str]:
         if any(fnmatch.fnmatch(path, pat) for pat in patterns):
             return label
     return None
+
+
+def held_label(path: str) -> Optional[str]:
+    """The owner whose review a core change to ``path`` waits for, when the path is held rather
+    than refused (stage 213); None otherwise."""
+    label = protected_label(path)
+    return label if label in HELD else None
+
+
+def held_paths(changed: Sequence[Dict[str, str]]) -> Dict[str, List[str]]:
+    """``{label: paths}`` of the held paths a change touches."""
+    held: Dict[str, List[str]] = {}
+    for row in changed:
+        label = held_label(row["path"])
+        if label:
+            held.setdefault(label, []).append(row["path"])
+    return {k: sorted(v) for k, v in sorted(held.items())}
 
 
 def classify(changed: Sequence[Dict[str, str]]) -> Dict[str, Any]:
@@ -882,7 +908,9 @@ def core_path_reason(path: str, status: str) -> Optional[str]:
     label = protected_label(path)
     if label == "the tests" and status != "A":
         guard = next((lbl for lbl, pats in GUARD_TESTS if any(fnmatch.fnmatch(name, p) for p in pats)), None)
-        if guard:
+        # A test guarding a held path is reviewed like any rewritten test (stage 213); one guarding a
+        # refused path is as far out of reach as what it guards.
+        if guard and guard not in HELD:
             return (f"{path}: a test that guards a protected path ({guard}); the code it guards is out "
                     "of this change's reach, so it is too")
     if label == "the tests":
@@ -890,7 +918,7 @@ def core_path_reason(path: str, status: str) -> Optional[str]:
             return None          # a new test is the change's own; a changed one is reviewed (stage 190)
         return (f"{path}: a test helper or fixture, which shapes every test that uses it. Only "
                 "test_*.py files may change; a helper is for a person to change")
-    if label:
+    if label and label not in HELD:
         return f"{path}: protected ({label}), it needs its owner's review"
     return None
 
@@ -1024,6 +1052,8 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
                               **found, "reasons": []}
     reasons: List[str] = report["reasons"]
     reasons.extend(scope_reasons(found, scope, changed))
+    if scope == "core":
+        report["held"] = held_paths(changed)
     if scope == "core" and not reasons:
         report["own_tests"] = own_tests(changed)
         report["tests_rewritten"] = rewritten_tests(changed)
@@ -1063,15 +1093,18 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
         report["tests"] = {"skipped": "the change failed the gate before the tests"}
     report["verdict"] = "pass" if not reasons else "fail"
     rewritten = report.get("tests_rewritten") or {}
-    if rewritten.get("modified") or rewritten.get("deleted"):
+    if rewritten.get("modified") or rewritten.get("deleted") or report.get("held"):
         report["review"] = review_notes(report)
     return report
 
 
 def review_notes(report: Dict[str, Any]) -> List[str]:
-    """What a person has to judge before merging a change that rewrote tests (stage 190)."""
+    """What a person has to judge before merging: tests the change rewrote (stage 190), and the
+    held paths it touched, each with its owner (stage 213)."""
     rewritten = report.get("tests_rewritten") or {}
-    notes = [f"modified test file {p}" for p in rewritten.get("modified") or []]
+    notes = [f"{p}: held for its owner's review ({label})"
+             for label, paths in (report.get("held") or {}).items() for p in paths]
+    notes += [f"modified test file {p}" for p in rewritten.get("modified") or []]
     notes += [f"deleted test file {p}" for p in rewritten.get("deleted") or []]
     suite = ((report.get("tests") or {}).get("base_suite") or {})
     for test_id in suite.get("excused") or []:
@@ -1090,9 +1123,15 @@ def render(report: Dict[str, Any]) -> str:
     lines += ["", f"**Scope by paths:** {report['scope']}"
               + (f", plugin package `{report['package']}`" if report.get("package") else ""),
               f"**Files changed:** {len(report['changed'])}"]
-    if report.get("protected"):
+    held = report.get("held") or {}
+    if held:
+        lines += ["", "**Held for its owner's review (stage 213):** graded like any other path; "
+                  "it is not merged until each owner below has read the change."]
+        lines += [f"- {label}: {', '.join(paths[:8])}" for label, paths in held.items()]
+    refused = {k: v for k, v in (report.get("protected") or {}).items() if k not in held}
+    if refused:
         lines += ["", "**Protected paths touched (each needs its owner's review):**"]
-        lines += [f"- {label}: {', '.join(paths[:8])}" for label, paths in sorted(report["protected"].items())]
+        lines += [f"- {label}: {', '.join(paths[:8])}" for label, paths in sorted(refused.items())]
     if report.get("reach"):
         lines += ["", "**Reaches outside its package (the host read the source before running it):**"]
         lines += [f"- `{r['path']}`:{r['line']} {r['what']}" for r in report["reach"][:20]]
@@ -1156,6 +1195,6 @@ def render(report: Dict[str, Any]) -> str:
 
 
 __all__ = ["ARCH_DOC", "GateError", "reach", "package_reach", "junit_key", "read_junit", "PACKAGES_DIR", "PACKAGE_TESTS_DIR", "PROTECTED", "changes",
-           "classify", "container_argv", "core_path_reason", "core_reach", "core_reasons", "doc_verdict", "GUARD_TESTS", "is_own_test", "is_test_file", "own_tests", "review_notes", "rewritten_tests", "scope_reasons", "UNGRADED", "container_runner", "default_runner", "doc_rule", "gate", "grading_user",
+           "classify", "container_argv", "core_path_reason", "core_reach", "core_reasons", "doc_verdict", "GUARD_TESTS", "HELD", "held_label", "held_paths", "is_own_test", "is_test_file", "own_tests", "review_notes", "rewritten_tests", "scope_reasons", "UNGRADED", "container_runner", "default_runner", "doc_rule", "gate", "grading_user",
            "local_runner", "parse_pytest", "prepare_tree",
            "protected_label", "render", "run_tests", "scrubbed_env"]

@@ -514,7 +514,7 @@ def test_the_core_scope_still_grades_with_the_base_s_tests(repo):
     ({"rag_pipeline/tests/helpers.py": "X = 1\n"}, "a test helper"),
     ({"rag_pipeline/tests/conftest.py": "collect_ignore_glob = ['*']\n"}, "steers pytest"),
     ({"map-ui-prototype/src/App.tsx": "export {}\n"}, "the frontend"),
-    ({"AGENTS.md": "Anything goes.\n"}, "the agents' instructions"),
+    ({"gis_harness/score.py": "PASS = True\n"}, "protected (the harness)"),
     ({"agent_runtime/fast.so": "x"}, "a compiled file"),
 ])
 def test_the_core_scope_refuses_by_path(repo, extra, why):
@@ -546,9 +546,10 @@ def test_added_code_that_reaches_the_grading_process_is_refused_and_existing_use
     assert report["verdict"] == "fail" and "reaches the grading process" in report["reasons"][0]
 
 
-def test_this_repositorys_frontend_and_agents_md_are_outside_the_core_scope():
+def test_this_repositorys_frontend_is_outside_the_core_scope_and_agents_md_is_held():
     assert ag.core_path_reason("map-ui-prototype/src/App.tsx", "M")
-    assert ag.core_path_reason("AGENTS.md", "M") and ag.core_path_reason("CLAUDE.md", "M")
+    # Stage 213: AGENTS.md is graded and held for its owner's review, no longer refused.
+    assert ag.core_path_reason("AGENTS.md", "M") is None and ag.held_label("CLAUDE.md")
     assert ag.core_path_reason("agent_runtime/llm_timeout.py", "M") is None
     assert ag.core_path_reason("rag_pipeline/tests/test_llm_request_timeout.py", "M") is None, "reviewed (stage 190)"
     assert ag.core_path_reason("rag_pipeline/tests/conftest.py", "M")
@@ -619,12 +620,11 @@ def test_a_rewritten_test_does_not_excuse_a_test_file_with_a_longer_name(repo):
 
 
 def test_the_tests_that_guard_a_protected_path_cannot_be_rewritten():
-    """Stage 190.1: the gate's own tests are out of reach like the gate."""
+    """Stage 190.1: the gate's own tests are out of reach like the gate. Since stage 213 that holds
+    for the refused paths only; a test guarding a held path is a rewritten test
+    (test_admin_gate_held.py)."""
     for path, label in (("rag_pipeline/tests/test_admin_gate.py", "the admin gate"),
                         ("rag_pipeline/tests/test_identity.py", "identity"),
-                        ("rag_pipeline/tests/test_code_execution.py", "the sandbox"),
-                        ("rag_pipeline/tests/test_plugins.py", "the plugin host"),
-                        ("rag_pipeline/tests/test_gateway_front.py", "the gateway"),
                         ("tests/test_gis_harness.py", "the harness")):
         for status in ("M", "D"):
             why = ag.core_path_reason(path, status)

@@ -101,7 +101,7 @@ function SelectionChip() {
     <div className="nb-chip-row">
       <span className="nb-chip" title="Sent with your message: the agent reads these cells from the saved notebook">
         <button type="button" className="nb-chip-open" aria-label={`Show ${text} in the notebook`}
-                onClick={() => { openBook(sel.path); shell.openMain(bookTab(sel.path)); }}>
+                onClick={() => showBook(shell, sel.path)}>
           <Icon name="notebook" size={14} /> {text}
         </button>
         <button type="button" className="nb-chip-x" aria-label={`Remove ${text} from the message`}

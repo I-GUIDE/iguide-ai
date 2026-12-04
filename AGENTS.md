@@ -1413,6 +1413,14 @@ change says about itself:
   change cannot edit, delete or skip its way to a pass.
 - **If you add a path that grades, guards or deploys, add it to `PROTECTED`** in that file. A path
   missing from the list is a change nobody is asked to review.
+- **Protected paths come in two tiers** (stage 213). `HELD` labels (the sandbox, the answer checks,
+  the agents' instructions, the deployment, the dependency lock, the plugin host, the gateway) are
+  graded like any core path and then held: the report's `held`, the pull request's "Needs review
+  from" line, and the engine's write result name the owner. Everything else stays refused: what
+  grades a change (the gate and admin mode, the harness, test helpers, CI) and who the caller is
+  and what they may do (identity, deployment mode, thread scoping). A test guarding a held path is
+  a rewritten test; one guarding a refused path is refused. A new protected label is refused
+  unless you put it in `HELD` on purpose.
 
 The run around it is `agent_runtime/admin_run.py` (stage 168): a fresh clone, an engine edits it (the agent's own loop with a repository toolset, `agent_runtime/admin_engine.py`, stage 173; never a CLI, stage 171), the host commits, the gate grades, and only a pass is opened as a draft pull request against `dev` (a dry run stops at the grade, state `graded`, with the pull request it would open as `pr_preview`; every run records a timeline the admin page shows live beside the chat, `GET /agent/admin/changes/<id>/events`, stage 174; the engine's own test call also runs the base's tests that load every plugin together, found by `registry()` in the file, once its package's tests pass, stage 177; an ended run takes a follow-up that continues the same change from its kept patch and is graded again, and a working engine can be stopped, stage 175; a graded dry run opens as it stands, only when the rebuilt tree is the graded one, stage 176) (`POST /agent/admin/changes`: an admin in token mode; in dev mode an I-GUIDE account with the admin role, or the configured API key, stage 172; local mode). The GitHub token reaches git only through the environment; keep it out of every argv. An admin who connects their own GitHub account (a GitHub App's user token, `agent_runtime/github_link.py`, stage 207; off unless `AGENT_GITHUB_APP_CLIENT_ID`, `_CLIENT_SECRET` and `AGENT_GITHUB_LINK_KEY` are set) authors their runs' commits and pull requests; the shared `AGENT_ADMIN_GITHUB_TOKEN` is the fallback. The return from GitHub is finished by the page with its own sign-in, never by a redirect to the API, because the account is kept only for the admin who started. A deployment grades in a fresh container of the agent's image with no network (`AGENT_ADMIN_TEST_IMAGE`, stage 170), and refuses runs without it; the grade includes the base commit's `validators_bench --fixtures --check`.
 

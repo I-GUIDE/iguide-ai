@@ -223,6 +223,9 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 210.3 | [The prototype's findings on the notebook pane](#stage-210-3) | 2026-12-04 | The prototype's test of 30d0480. The page counts cells from 1, the tools from 0. Only Ctrl/Cmd+Enter saves an edit, and a failed save says so. A NameError names the code cells above it that have not run in this kernel. The Docker test skips when the daemon cannot see its temp directory |
 | 210.4 | [Select cells and ask the agent; icon buttons](#stage-210-4) | 2026-12-04 | Asked through the prototype session: "select a cell and then ask the agent … instead of showing the buttons", and "replacing them with svg icons". The request names the notebook and the cells; the server reads them from the saved file. Explain, Fix and Extend are gone |
 | 211 | [A single-loop turn's trace says what runs](#stage-211) | 2026-12-04 | Asked through the prototype session: "revise the SSE messages to make them more consistent with what the agent is actually doing." A single-loop turn showed "Supervisor started / Next: analyze / Running analysis workflow / … / Supervisor finished", which a user read as the multi-agent version. The text of those events now comes from a table in `single_loop.py` in a single-loop turn ("Agent started / The agent takes the request / Working with its tools / …"). Event names, stages, nodes and routes are unchanged, and the peers keep their labels. Five scripted turns show no peer wording |
+| 212 | [The agent brings what it made to the front](#stage-212) | 2026-12-04 | A notebook the agent edits or runs comes to the front once a turn, one tab per path (`entry#thing` keys); the map comes forward on its first layer. |
+| 209.1 | [A tab highlights as one shape](#stage-209-1) | 2026-12-04 | The prototype showed the tab's name and × highlighting as separate pills; the whole tab now hovers as one. |
+| 213 | [Protected paths in two tiers](#stage-213) | 2026-12-04 | 20 of the last 76 stages failed admin mode's scope only on paths a person reviews anyway; seven protected labels are now graded and held for their owner, the rest stay refused. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -21595,7 +21598,6 @@ in the browser):
 **For the prototype.** Rebuild `iguide-codeexec` for the RUN line stage 210 added to
 `sandbox/Dockerfile` (`pip install --no-cache-dir ipykernel jupyter_client`, with its import
 check).
-
 ## Stage 210.3 — The prototype's findings on the notebook pane {#stage-210-3}
 
 **Why.** The prototype server's session tested `30d0480` on its scratch server. It reported four
@@ -21761,18 +21763,21 @@ carries. The chip uses the existing `composer.top` slot.
   - trimming a selection when cells disappear;
   - the 1-based run line and `describeRun`.
 
-**Merged with dsh's stage 212** (one tab per notebook, `notebook#<path>`, at `8e5d276`).
+
+**Through dsh's stage 212 tabs** (merged into dsh at `877707a`, where notebooks have one tab each,
+`notebook#<path>`).
 
 - The selection is one per page, with its path, so it works across notebook tabs. Each tab's pane
   draws the selection only for its own notebook.
-- The chip opens that notebook's own tab (`bookTab(path)`), not the generic notebook key.
-- Measured in Chromium (same setup as above):
+- The chip opens that notebook's own tab (`showBook`, which also reads a notebook not yet loaded).
+- The pane's Close icon closes its own tab (`closeMain(self)`).
+- Measured in Chromium on this side's equivalent merge (`b774f85`), with the same setup as above:
   - the agent's notebook opened as the tab `growth.ipynb`;
   - selecting cell 3 showed the chip and the placeholder;
   - with Map brought to the front, the chip stayed, and a click on it brought `growth.ipynb` back
     in front;
-  - the message went with `{"path": "growth.ipynb", "cells": [2]}`;
-  - the conversation log holds the notebook plugin's note on cell 3;
+  - the message went with `{"path": "growth.ipynb", "cells": [2]}`, and the conversation log holds
+    the notebook plugin's note on cell 3;
   - the agent fixed the cell, and its output read `110.00000000000001`.
 
 ## Stage 212 — The agent brings what it made to the front {#stage-212}
@@ -21883,3 +21888,47 @@ buttons, and are unchanged.
 - the tab: `rgb(244, 245, 246)` on `8px 8px 0 0`;
 - the name inside it: transparent, radius 0, no shadow;
 - the hide button: the same as the name.
+
+
+## Stage 213 — Protected paths in two tiers {#stage-213}
+
+**Asked for** on 2026-12-04 ("Go ahead with fixes 2 and 3 and the replay measurement"), after
+counting how much of this branch's own history admin mode could have produced.
+
+**The measurement that prompted it.** The last 76 stage commits on `dsh` (`git log --first-parent
+-n 80`, merges left out) were run through `core_path_reason` as they stood. 22 passed the core
+scope. Of the 54 that failed, 20 failed only on paths a person reviews before any merge anyway:
+the answer checks (`supervisor/graph.py`, `answer_checks.py`), the plugin host
+(`agent_runtime/plugins/*.py`), `AGENTS.md`, the dependency lock and Dockerfiles, `deploy/`, the
+gateway and the sandbox. Every admin change is a draft pull request a person merges, so for those
+paths the useful difference is "waits for its owner", not "fails". The other 34 stay refused after
+this stage, as designed. 30 of them touched the admin gate itself, which a change graded by the
+gate must not edit. Others touched a test guarding a refused path (29, overlapping), a helper or
+`conftest.py` (2), or the harness (1). The frontend is counted as it will be after stage 214.
+
+**What changed.** `admin_gate.HELD` names seven of the protected labels. `core_path_reason`
+returns no reason for a held path. The guard-test rule of stage 190.1 now applies only to a
+test guarding a refused label, so a test guarding a held path is an ordinary rewritten test
+(stage 190): the base's version still runs, its failures are excused and listed, and the change's
+version has to pass. `gate()` adds `held` (`{label: paths}`) to a core report. `review_notes`
+lists each held path with its owner ahead of the rewritten tests, and `render` prints the held
+paths under their own heading, apart from the refused ones. The pull request's "Needs review
+from" line already read `report["protected"]`, so it names held owners with no change. Its review
+heading now covers both. The engine's `write_file` and `edit_file` accept a held path and return
+`review` naming its owner (`HELD_NOTE`). The core system prompt and `engine_prompt` list the held
+paths before the refused ones and ask the engine to say why each changed.
+
+**What stays refused, and why.** The admin gate and admin mode, the harness, test helpers and
+pytest configuration, and CI decide whether a change passes. A change that can edit its own grader
+can pass anything, and a reviewer cannot be expected to spot that in a diff. Identity, deployment
+mode and thread scoping decide who the caller is and what they may reach. There a green suite says
+least about what a change would open, and a mistake is a breach rather than a bug. A label added
+to `PROTECTED` later is refused unless someone adds it to `HELD` deliberately
+(`test_the_tiers_cover_every_protected_label_exactly_once` pins the refused set).
+
+**Tests.** `rag_pipeline/tests/test_admin_gate_held.py`, 39 cases: 32 failed before the change and
+7 pinned what stays refused. Three existing cases that asserted `AGENTS.md`, the sandbox's, the
+plugin host's and the gateway's tests were refused were narrowed to the refused labels, here and
+in `test_admin_engine.py`. They are tests of the gate, changed by a person, which is the case
+stage 190.1 reserves for people.
+
