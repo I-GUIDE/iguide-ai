@@ -1,4 +1,5 @@
 // Admin mode's run pane, read from what the server recorded (stage 174). Run: npm run check:admin
+import { returnAddress, takeReturn } from './github';
 import { buildRows, callSummary, parseDiff, resultSummary, type AdminEvent } from './timeline';
 
 let failed = 0;
@@ -79,6 +80,26 @@ eq('a follow-up is the admin\'s row, then the change carried',
     ['note', 'Committed abc on admin/x (what was written before the stop, not graded)']]);
 
 eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]).map((r: any) => r.type), ['note']);
+
+// Back from connecting a GitHub account (stage 207).
+{
+  const store = new Map<string, string>();
+  let href = 'https://agent.example.org/app/?x=1&code=abc&state=s.sig';
+  (globalThis as any).window = {
+    get location() { return new URL(href); },
+    sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k) },
+    history: { replaceState: (_s: unknown, _t: string, u: string) => { href = u; } },
+  };
+  eq('a code this browser did not ask for is ignored', takeReturn(), false);
+  eq('and left where it was', href.includes('code=abc'), true);
+  store.set('iguide.admin.github', '1');
+  eq('a code it asked for is taken', takeReturn(), true);
+  eq('and removed from the address, the rest kept', href, 'https://agent.example.org/app/?x=1');
+  eq('once', takeReturn(), false);
+  eq('the return address is the page without its query',
+    returnAddress(new URL('https://agent.example.org/app/?x=1#h') as unknown as Location), 'https://agent.example.org/app/');
+}
 
 if (failed) { console.error(`${failed} failed`); process.exit(1); }
 console.log('all passed');

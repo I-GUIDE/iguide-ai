@@ -54,3 +54,18 @@ export const stopRun = (cfg: AgentConfig, id: string): Promise<{ state: string }
 /** Open a graded dry run as a draft pull request, exactly as graded (stage 176). */
 export const openGraded = (cfg: AgentConfig, id: string): Promise<AdminJob> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/open`, { method: 'POST', body: '{}' });
+
+/** The caller's own GitHub account (stage 207): pull requests open as them once it is connected. */
+export interface GitHubAccount {
+  available: boolean; linked: boolean; reason?: string; login?: string; linkedAt?: number;
+  refreshExpires?: number; sharedToken?: boolean;
+}
+export const getGitHub = (cfg: AgentConfig): Promise<GitHubAccount> => call(cfg, '/agent/admin/github');
+/** The GitHub address that connects the account and comes back to `redirect`. */
+export const startGitHub = (cfg: AgentConfig, redirect: string): Promise<{ url: string }> =>
+  call(cfg, '/agent/admin/github/start', { method: 'POST', body: JSON.stringify({ redirect }) });
+/** Posted when GitHub sends the browser back, with the page's own sign-in. */
+export const finishGitHub = (cfg: AgentConfig, code: string, state: string): Promise<GitHubAccount> =>
+  call(cfg, '/agent/admin/github/finish', { method: 'POST', body: JSON.stringify({ code, state }) });
+export const unlinkGitHub = (cfg: AgentConfig): Promise<GitHubAccount> =>
+  call(cfg, '/agent/admin/github', { method: 'DELETE' });

@@ -121,3 +121,7 @@ pydantic
 # Pinned explicitly although it already arrives transitively: identity must not stop
 # working because something else dropped its dependency on it.
 PyJWT>=2.8
+
+# Seals admins' GitHub tokens at rest (agent_runtime/github_link.py, stage 207). Named for the
+# same reason as PyJWT: it already arrives transitively, and the lock pins the deployed version.
+cryptography
