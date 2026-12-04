@@ -19168,3 +19168,5 @@ said there is no "off" list and named terrain as live.
   `test_with_nothing_switched_off_the_listing_says_nothing_about_it`;
 - `test_a_failure_the_result_calls_a_finding_is_not_noted`, and the `finding` assertion in
   `test_the_package_tests_run_on_a_copy`.
+
+The full suite: 5,730 passed, 29 skipped, 0 failed (`rag_pipeline/tests/` and `tests/`).
