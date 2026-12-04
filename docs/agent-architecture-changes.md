@@ -19243,3 +19243,24 @@ before the tests, so the grade never got that far. Two rules stood in the way, n
 - the `available_to_you` assertion in `test_a_switched_off_tool_is_marked_in_the_capability_listing`.
 
 The full suite: 5,732 passed, 29 skipped, 0 failed (`rag_pipeline/tests/` and `tests/`).
+
+**Deployed and checked** (ad6483c, 09:14:10Z, rollback tag `rollback-pre-ad6483c`,
+deepseek-v4-flash):
+
+- **The cut.** In the container, the three cases gave what the tests say: an answer quoting the
+  tags came back unchanged; `plan</think>Answer.` gave `Answer.`; and a leaked block followed by
+  a mention of the tag kept the mention.
+- **The gate correction, confirmed.** On a scratch copy at ad6483c, the map package's
+  `test_a_turn_has_a_map_by_default_and_not_when_it_is_chat_only` passes without the narrowed
+  `has_map` patch and fails with it (AssertionError at line 174).
+- **The capability answer.** With terrain off, it named its four tools as off and pointed to
+  Tools > Installed > Built-in tools. It also called "the full 91-tool surface" on, a figure not
+  net of the switch.
+- **The slope question, terrain off.** 3 steps in 34 s: a geocode, one `opengeodata_search` for an
+  elevation source, then the answer. That answer said terrain is off, where to switch it on, and
+  offered to compute the slope once it is. Its middle narrates its deliberation in plain prose
+  ("The instruction is explicit: … Let me verify there's no other path"). That carries no tag, so
+  the cut does not apply. One sample, recorded.
+
+So, on the slope question with terrain off, the runs since stage 185 took 2 steps, 12 steps and
+12 minutes, 4 steps, and 3 steps.
