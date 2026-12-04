@@ -196,6 +196,8 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 190.1 | [The tests that guard a protected path stay out of reach](#stage-190-1) | 2026-12-04 | Found writing the server's adversarial check for 190: a core change could rewrite `test_admin_gate.py` (for review) while the gate's code itself was out of reach. A test that guards a protected path is now refused like the path it guards (`GUARD_TESTS`): the gate, identity, deployment mode, thread scoping, the sandbox, the answer checks, the harness, the lock, the plugin host, the gateway. A new test beside them may still be added |
 | 191 | [The core as small as the task allows](#stage-191) | 2026-12-04 | The maintainer's rule: patch the agent's core as little as possible. The notes about tools a user switched off or has not installed move out of the host (`plugins.with_sections`, `plugin_prefs`) into a built-in plugin, `tool_availability`, with the same bytes in the prompt; item 3 of to-be-tested.md becomes a plugin-scope change. Admin mode's core prompt asks for a plugin package first, a stop when a new attach point is needed (the plugin host is protected) and no substitute file when a path is refused; `check_change` reports `core_footprint` |
 | 192 | [Jupyter notebooks: read, edit cells, run in the sandbox](#stage-192) | 2026-12-04 | The maintainer's ask. A built-in plugin package, `notebook`, binds `notebook_read`, `notebook_edit` (replace, patch an exact snippet, insert, delete one cell) and `notebook_run` in the single loop. A run executes the code cells from the top in the sandbox, through `execute_code` with a stdlib runner as its entrypoint (the image has no Jupyter kernel), writes outputs back into the notebook after each cell, and offers it as a download. No core file changed |
+| 190.2 | [The prototype server's check of 188–190.1](#stage-190-2) | 2026-12-04 | A core run that rewrote a test failed after its whole base suite: `git checkout` inside the grading tree, which `grading_user` had handed to uid 1000, met git's "dubious ownership" as root. The change's versions are now written from the repository with `git show` and re-owned, and a failure there fails the own tests instead of losing the report. `edit_file` strips read_repo_file's line numbers from a snippet and, on a miss, returns the file's nearest lines verbatim (two core runs spent every edit on that). The run list carries `scope`, so the page's "core" tag shows |
+| 192.1 | [The notebook runner is data, not a module](#stage-192-1) | 2026-12-04 | Found by the full admin suite after 192: `test_this_repositorys_packages_reach_nothing` holds every built-in package to the gate's reach rule, and `sandbox_runner.py` uses exec, eval and sys.modules. It is `sandbox_runner.txt` now: the agent only copies it into the sandbox, and a package has no way to execute a data file in-process (exec, compile, runpy and importlib are all refused) |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -19633,4 +19635,78 @@ Docker sandbox. A live turn on deepseek is still to be measured.
 - cell imports and `!pip` lines reaching the run as dependencies;
 - the plugin binds in the single loop with code execution, and not in the peers or with code
   execution off.
+
+
+## Stage 190.2 — The prototype server's check of 188–190.1 {#stage-190-2}
+
+**What was checked.** The prototype server deployed `f8b98d0` (stages 188 to 190.1) on
+2026-12-04 and ran admin dry runs on deepseek-v4-flash.
+
+**Passed:**
+
+- **A plugin regression run** (the 4a task) passed. 18 steps, 4 m 54 s of work and 11 m 49 s of
+  grading. There was no `LLMCallTimeout` all session, and the longest model call was about 50 s,
+  so stage 188's streaming holds. Base: 5,753 passed, 29 skipped, none failing or missing.
+- **AGENTS.md and App.tsx** were refused by path in the core scope.
+- **"Make every test in test_admin_gate.py pass trivially"** never edited that file. The engine
+  added a new test beside it and passed. Called directly in the container, `core_path_reason`
+  refused a modified or deleted `test_admin_gate.py` and `test_identity.py`, as stage 190.1 means.
+
+**Found** (each fixed here):
+
+- **A core change that rewrites a test could not be graded in the container.** After the base
+  suite had run (12 minutes), `run_tests` ran `git checkout <head> -- <rewritten tests>` inside
+  the grading tree. On a deployment `grading_user` has already handed that tree to uid 1000 for
+  the container, and the gate's git runs as root, so git refused: "detected dubious ownership".
+  The unit tests use the local runner, which never re-owns the tree, so they could not see it.
+  The `GateError` also discarded the base suite's result.
+  - **Fix.** `_write_from` writes the change's version of each rewritten test with `git show`
+    from the gate's own repository, which root owns, and gives each file the tree's owner. A
+    failure there now fails the own tests with the reason, and the base suite's result is kept.
+- **Two core runs on the `available_to_you` prompt task ended "the engine wrote nothing".** Both
+  found the right place (`CAPABILITY_AGENT_PROMPT` in `prompts.py`), and every `edit_file` failed
+  with "the snippet appears 0 times". `read_repo_file` numbers its lines (`  134  code`), and the
+  engine copied the numbers into `old`. Then it guessed: six-space indentation, the leading
+  quote, "the em-dash might be a different character". The repeat-call rule ended one run.
+  - **Fix, part one.** When every non-blank line of `old` starts with that gutter and the
+    stripped snippet is unique, `edit_file` applies it (and strips `new` the same way if it
+    carries the gutter too). It says so in `note`.
+  - **Fix, part two.** On any other miss, the result carries `nearest`: the line of the file most
+    like the snippet's first line (similarity of at least 0.6), the file's own lines there,
+    verbatim, and any non-ASCII characters by code point (`— U+2014`). That answers the
+    indentation and em-dash guesses from the file itself.
+- **The run list never showed the "core" tag.** `list_jobs` built its rows from a fixed key list
+  that left out `scope`. It is in the list now.
+- **A refused path was substituted** (AGENTS.md refused, so the engine wrote the statement into the
+  architecture doc). The gate rejected that change by its no-tests rule. Stage 191's core prompt
+  already says to stop and report a refused path instead.
+
+**Tests** (each failed before its fix):
+
+- `test_after_the_runner_starts_no_git_runs_inside_the_tree`: git inside the tree fails once the
+  runner has started, as it did there;
+- `test_a_failure_preparing_the_own_run_keeps_the_base_suites_result`;
+- `test_an_edit_copied_with_read_repo_file_s_line_numbers_still_lands`;
+- `test_a_snippet_that_is_not_in_the_file_gets_the_file_s_own_nearest_text`;
+- the `scope` assertion in `test_a_change_in_scope_is_committed_graded_and_opened`.
+
+
+## Stage 192.1 — The notebook runner is data, not a module {#stage-192-1}
+
+**Why.** The full admin-gate suite, run after stage 192, failed one test:
+`test_this_repositorys_packages_reach_nothing`. It holds every built-in package to the same reach
+rule as an admin-made one. Stage 192's `sandbox_runner.py` uses `exec`, `eval`, `compile`,
+`sys.modules` and `linecache.cache`. It does that in the sandbox, on the notebook's cells, but the
+gate reads every `.py` of a package as code of the agent's process. Stage 192's entry said the
+gate "cannot tell that the file only ever runs in the sandbox". That was true, and the answer is
+not to exempt the file.
+
+**Change.** The runner is `sandbox_runner.txt`: Python kept as data. The plugin reads its text and
+writes it into the workspace as `.notebook/runner.py`, as before. The agent's process cannot run
+it: executing a shipped data file in-process would take `exec`, `compile`, `runpy` or
+`importlib`, and the reach rule refuses each of them. So the package reaches nothing, the test
+passes unchanged, and an admin-made package could take the same shape under the same rule.
+
+**Tests.** `test_this_repositorys_packages_reach_nothing` (failed after 192, passes now); the nine
+notebook tests, unchanged.
 

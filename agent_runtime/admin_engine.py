@@ -175,6 +175,57 @@ base suite. When you are done, say in a few lines what you changed and what the 
 """
 
 
+_GUTTER = re.compile(r"^ *\d+  ")
+
+
+def _without_gutter(old: str, new: Any) -> Optional[tuple]:
+    """``(old, new)`` with read_repo_file's line numbers removed, or None when not every non-blank
+    line of ``old`` starts with them."""
+    lines = str(old).split("\n")
+    if not any(ln.strip() for ln in lines) or not all(_GUTTER.match(ln) for ln in lines if ln.strip()):
+        return None
+
+    def strip(t: str) -> str:
+        return "\n".join(_GUTTER.sub("", ln, count=1) for ln in t.split("\n"))
+
+    new_text = str(new or "")
+    new_lines = [ln for ln in new_text.split("\n") if ln.strip()]
+    if new_lines and all(_GUTTER.match(ln) for ln in new_lines):
+        new_text = strip(new_text)
+    return strip(str(old)), new_text
+
+
+def _nearest(text: str, old: str) -> Dict[str, Any]:
+    """Where the file is closest to a snippet that was not found: the line most like the snippet's
+    first non-blank line, and the file's own lines there, exactly as they are, to copy from. On
+    the prototype server the engine guessed at indentation and at an em-dash for twelve steps
+    (stage 190.2); the file's text answers both."""
+    import difflib
+
+    first = next((ln for ln in old.split("\n") if ln.strip()), "")
+    want = _GUTTER.sub("", first, count=1).strip()
+    lines = text.split("\n")
+    best, score = None, 0.0
+    for i, ln in enumerate(lines):
+        if not ln.strip():
+            continue
+        r = difflib.SequenceMatcher(None, want, ln.strip()).ratio()
+        if r > score:
+            best, score = i, r
+    if best is None or score < 0.6:
+        return {"hint": "no line of the file is close to the snippet's first line; read the file again"}
+    span = max(1, len(old.split("\n")))
+    excerpt = lines[best:best + span]
+    out: Dict[str, Any] = {"nearest": {"line": best + 1, "similarity": round(score, 2),
+                                       "text": "\n".join(excerpt)},
+                           "hint": "copy old from nearest.text: it is the file's own text, with its "
+                                   "indentation and characters"}
+    odd = sorted({c for c in "\n".join(excerpt) if ord(c) > 127})
+    if odd:
+        out["nearest"]["non_ascii"] = [f"{c} U+{ord(c):04X}" for c in odd]
+    return out
+
+
 def _file_now(text: str) -> Dict[str, Any]:
     """A file's line count and a short digest of its content: a change's result then differs from
     every earlier one exactly when the file does (stage 180)."""
@@ -294,9 +345,22 @@ class RepoTools:
             return {"ok": False, "error": f"no file {rel}; create it with {create_with}"}
         text = target.read_text(encoding="utf-8")
         found = text.count(str(old or "")) if old else 0
+        note = None
+        if found == 0 and old:
+            # read_repo_file numbers its lines ("  134  code"), and a snippet copied from it with
+            # the numbers never matches: on the prototype server two core runs spent every edit on
+            # that and ended "the engine wrote nothing" (stage 190.2). Only when EVERY line carries
+            # the gutter, and the stripped snippet is unique, is it taken as meant.
+            stripped = _without_gutter(old, new)
+            if stripped is not None and text.count(stripped[0]) == 1:
+                old, new, found = stripped[0], stripped[1], 1
+                note = "removed read_repo_file's line numbers from old (and new); they are not in the file"
         if found != 1:
-            return {"ok": False, "error": (f"the snippet appears {found} times in {rel}; give one that "
-                                           "appears exactly once, with enough surrounding lines")}
+            out = {"ok": False, "error": (f"the snippet appears {found} times in {rel}; give one that "
+                                          "appears exactly once, with enough surrounding lines")}
+            if found == 0 and old:
+                out.update(_nearest(text, old))
+            return out
         line = text[:text.index(old)].count("\n") + 1
         after = text.replace(old, str(new or ""), 1)
         target.write_text(after, encoding="utf-8")
@@ -304,7 +368,10 @@ class RepoTools:
             self.written.append(rel)
         # Where the edit landed and what the file is now. Four edits of one file once answered with
         # identical bytes, and the progress rule ended the run as if it were repeating (stage 180).
-        return {"ok": True, "path": rel, "line": line, **_file_now(after)}
+        out = {"ok": True, "path": rel, "line": line, **_file_now(after)}
+        if note:
+            out["note"] = note
+        return out
 
     def _review_note(self, rel: str, out: Dict[str, Any]) -> Dict[str, Any]:
         if out.get("ok") and admin_gate.is_test_file(rel) and self._in_head(rel):

@@ -1,6 +1,10 @@
 """Runs a Jupyter notebook's code cells IN THE SANDBOX (architecture stage 192).
 
-This file is never imported by the agent. The notebook plugin copies its text into the
+This is Python kept as a .txt on purpose: it is data to the agent, never a module of it. The
+admin gate reads every .py of a package for what it reaches in the agent's process (exec, eval,
+sys.modules), and this file does all of those, in the sandbox, on the notebook's cells. As data it
+cannot run in the agent: a package has no way to execute a file it ships (exec, compile, runpy
+and importlib are each refused by the same reading). The notebook plugin copies its text into the
 conversation's workspace (``.notebook/runner.py``) and runs it there with ``execute_code``'s
 entrypoint, so it runs where any other code the agent writes runs: in the per-run container, with
 no network, a read-only root and the conversation's packages.

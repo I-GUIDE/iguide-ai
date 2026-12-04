@@ -13,7 +13,7 @@ Three tools, on a ``.ipynb`` in the conversation's working directory, the same d
   inserts or deletes one cell. A missing notebook is created by an insert. An edited cell's
   outputs are cleared, because they no longer describe its source.
 - ``notebook_run`` runs the code cells from the first one down (all, or up to ``upto``), in the
-  sandbox, through ``execute_code`` (``sandbox_runner.py`` has how). The notebook is written back
+  sandbox, through ``execute_code`` (``sandbox_runner.txt`` has how). The notebook is written back
   with its outputs and is offered as a download; the result says what each cell did.
 
 Why the whole notebook from the top on every run, and not one cell: each sandbox run is a fresh
@@ -377,7 +377,7 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
             run_id = uuid.uuid4().hex[:12]
             runner = ws / RUNNER
             runner.parent.mkdir(parents=True, exist_ok=True)
-            runner.write_text(Path(__file__).with_name("sandbox_runner.py").read_text(encoding="utf-8"),
+            runner.write_text(Path(__file__).with_name("sandbox_runner.txt").read_text(encoding="utf-8"),
                               encoding="utf-8")
             (ws / JOB).write_text(json.dumps({"path": rel, "upto": upto, "run_id": run_id}),
                                   encoding="utf-8")

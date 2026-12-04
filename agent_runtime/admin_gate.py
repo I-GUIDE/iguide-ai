@@ -672,6 +672,29 @@ def default_runner() -> Tuple[Runner, str]:
     return local_runner, "this process, with credentials removed and its network (not isolated)"
 
 
+def _write_from(repo: Path, commit: str, tree: Path, paths: Sequence[str]) -> None:
+    """Write ``paths`` as they are at ``commit`` into ``tree``, owned like the tree (stage 190.2).
+
+    Not ``git checkout`` inside the tree: by now ``grading_user`` may have handed it to the
+    container's user, and git run as root refuses a repository another user owns ("detected
+    dubious ownership"). On the prototype server that ended a core run after its whole base suite
+    had run (2026-12-04). ``git show`` reads the gate's own repository, which root owns."""
+    from agent_runtime import fork_safe
+
+    owner = tree.stat()
+    for rel in paths:
+        done = fork_safe.run(["git", "-C", str(repo), "show", f"{commit}:{rel}"], capture_output=True,
+                             timeout=60)
+        if done.returncode != 0:
+            raise GateError(f"git show {commit[:12]}:{rel} failed: "
+                            f"{(done.stderr or b'').decode('utf-8', 'replace').strip()[:300]}")
+        target = tree / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(done.stdout)
+        if hasattr(os, "lchown") and os.getuid() == 0:
+            os.lchown(str(target), owner.st_uid, owner.st_gid)
+
+
 def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
               targets: Sequence[str] = DEFAULT_TARGETS, runner: Optional[Runner] = None,
               timeout: int = 3600, work_root: Optional[Path] = None,
@@ -726,12 +749,19 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
         if collected is None:
             out["base_suite"].update(ok=False, verdict_reason="the base commit's tests could not be collected")
         if own:
-            if modified:
-                _git(tree, "checkout", head, "--", *modified)
             started = time.monotonic()
-            code, text, junit = _run_reported(runner, tree, list(own), timeout, f"{nonce}-own")
-            out["own_tests"] = {**parse_pytest(text, code, junit=junit),
-                                "seconds": round(time.monotonic() - started, 1), "files": list(own)}
+            try:
+                if modified:
+                    _write_from(repo, head, tree, modified)
+                code, text, junit = _run_reported(runner, tree, list(own), timeout, f"{nonce}-own")
+                out["own_tests"] = {**parse_pytest(text, code, junit=junit),
+                                    "seconds": round(time.monotonic() - started, 1), "files": list(own)}
+            except GateError as exc:
+                # The base suite's result is already in hand; a failure here fails the own tests,
+                # not the report (the prototype server lost a 12-minute base run this way).
+                out["own_tests"] = {"ok": False, "passed": 0, "failed": 0, "errors": 1,
+                                    "summary": f"the change's tests could not be run: {exc}",
+                                    "files": list(own)}
         elif own_dir and (tree / own_dir).is_dir() and any((tree / own_dir).rglob("test_*.py")):
             started = time.monotonic()
             code, text, junit = _run_reported(runner, tree, [own_dir], timeout, f"{nonce}-own")

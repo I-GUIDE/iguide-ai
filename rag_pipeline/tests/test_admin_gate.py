@@ -631,3 +631,47 @@ def test_the_tests_that_guard_a_protected_path_cannot_be_rewritten():
             assert why and f"guards a protected path ({label})" in why, (path, why)
     assert ag.core_path_reason("rag_pipeline/tests/test_admin_boundary.py", "M") is None, "a geo tool, not admin mode"
     assert ag.core_path_reason("rag_pipeline/tests/test_admin_gate_extra.py", "A") is None, "a new test may be added"
+
+
+def test_after_the_runner_starts_no_git_runs_inside_the_tree(repo, monkeypatch):
+    """Stage 190.2. On the prototype server the grading tree is handed to uid 1000 for the
+    container (``grading_user``), and the gate's git runs as root, so ``git checkout`` inside the
+    tree failed with "detected dubious ownership" after the whole base suite had run. The local
+    runner never re-owns the tree, so this test makes any git call inside it fail once the runner
+    has started, as git did there."""
+    base, head = change(repo, {
+        "agent_runtime/core.py": "ANSWER = 43\n",
+        "rag_pipeline/tests/test_core.py": "from agent_runtime import core\n\n\ndef test_the_answer():\n    assert core.ANSWER == 43\n",
+    })
+    started = []
+    real_git = ag._git
+
+    def runner(cwd, argv, timeout):
+        started.append(cwd)
+        return ag.local_runner(cwd, argv, timeout)
+
+    def git_as_root(where, *args, check=True):
+        if Path(where).resolve() in {Path(s).resolve() for s in started}:
+            raise ag.GateError(f"git {' '.join(args[:3])} failed: fatal: detected dubious ownership")
+        return real_git(where, *args, check=check)
+
+    monkeypatch.setattr(ag, "_git", git_as_root)
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS, runner=runner)
+    assert report["verdict"] == "pass", report["reasons"]
+    assert report["tests"]["own_tests"]["passed"] == 1
+
+
+def test_a_failure_preparing_the_own_run_keeps_the_base_suites_result(repo, monkeypatch):
+    base, head = change(repo, {
+        "agent_runtime/core.py": "ANSWER = 43\n",
+        "rag_pipeline/tests/test_core.py": "from agent_runtime import core\n\n\ndef test_the_answer():\n    assert core.ANSWER == 43\n",
+    })
+
+    def broken(*a, **k):
+        raise ag.GateError("git show failed: simulated")
+
+    monkeypatch.setattr(ag, "_write_from", broken)
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS)
+    assert report["verdict"] == "fail"
+    assert report["tests"]["base_suite"]["excused"], "the base run's result is kept"
+    assert "could not be run" in report["tests"]["own_tests"]["summary"]

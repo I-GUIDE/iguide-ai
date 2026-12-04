@@ -110,6 +110,8 @@ def test_a_change_in_scope_is_committed_graded_and_opened(source):
     assert record["state"] == "opened" and record["head"] and record["transcript"]
     assert ar.get(job["id"], "admin-2") is None, "a job is its owner's"
     assert ar.list_jobs("admin-1")[0]["id"] == job["id"] and ar.list_jobs("admin-2") == []
+    assert ar.list_jobs("admin-1")[0]["scope"] == "plugin", \
+        "the page tags a run by its scope from the list (stage 190.2)"
 
 
 def test_a_change_outside_its_scope_is_rejected_and_opens_nothing(source):

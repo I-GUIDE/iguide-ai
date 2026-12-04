@@ -847,3 +847,33 @@ def test_check_change_reports_the_core_footprint_apart_from_packages_and_tests(c
 def test_the_core_prompt_asks_for_a_plugin_first_and_no_substitute_file():
     assert "plugin package" in ae.CORE_SYSTEM_PROMPT and "core_footprint" in ae.CORE_SYSTEM_PROMPT
     assert "Do not change\nanother file in its place" in ae.CORE_SYSTEM_PROMPT
+
+
+# --- stage 190.2: an edit copied from read_repo_file ----------------------------------------------
+
+PROMPTS = ('CAPABILITY_AGENT_PROMPT = (\n'
+           '    "You answer questions about the agent\'s tools — what it can do.\\n"\n'
+           '    "Quote total_tools when asked how many.\\n"\n'
+           ')\n')
+
+
+def test_an_edit_copied_with_read_repo_file_s_line_numbers_still_lands(core_repo):
+    core_repo.write_file("agent_runtime/prompts_x.py", PROMPTS)
+    shown = core_repo.read_repo_file("agent_runtime/prompts_x.py")["text"].split("\n")
+    old = shown[2]                                   # "    3      \"Quote total_tools ..."
+    assert old.lstrip().startswith("3  ")
+    got = core_repo.edit_file("agent_runtime/prompts_x.py", old,
+                              old.replace("total_tools", "available_to_you"))
+    assert got["ok"] and "line numbers" in got["note"], got
+    text = (core_repo.work / "agent_runtime/prompts_x.py").read_text()
+    assert '    "Quote available_to_you when asked how many.\\n"\n' in text and "    3  " not in text
+
+
+def test_a_snippet_that_is_not_in_the_file_gets_the_file_s_own_nearest_text(core_repo):
+    core_repo.write_file("agent_runtime/prompts_x.py", PROMPTS)
+    wrong = '      "You answer questions about the agent\'s tools - what it can do.\\n"'   # 6 spaces, a hyphen
+    got = core_repo.edit_file("agent_runtime/prompts_x.py", wrong, "x")
+    assert not got["ok"] and got["nearest"]["line"] == 2
+    assert got["nearest"]["text"] == '    "You answer questions about the agent\'s tools — what it can do.\\n"'
+    assert got["nearest"]["non_ascii"] == ["— U+2014"]
+    assert core_repo.edit_file("agent_runtime/prompts_x.py", got["nearest"]["text"], "    \"x\"")["ok"]
