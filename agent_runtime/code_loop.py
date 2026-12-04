@@ -555,12 +555,16 @@ class OwnPeerSession:
                  thread_key: Optional[str], agent_name: Optional[str] = "code_agent", *,
                  task: Optional[str] = None, map_on_screen: bool = False,
                  trimmed_schemas: bool = False, step_limit: Optional[int] = None,
-                 step_context: Optional[Any] = None) -> None:
+                 step_context: Optional[Any] = None,
+                 request_errors: Optional[Any] = None) -> None:
         self.llm = llm
         # The turn as plugins see it, when this session asks them for step context (stage 140)
         # and about a failed model request (stage 142). Only the single loop passes one: the
         # peers are frozen, and a subagent is not asked.
         self.step_context_turn = step_context
+        # A turn asked about failed model requests only, never for step context (stage 217):
+        # admin mode's engine, where one provider blip cost a whole run.
+        self.request_error_turn = request_errors
         # A tighter cap than AGENT_CODE_MAX_STEPS for this session alone: a subagent's budget
         # (agent_runtime/subagents.py). None keeps the deployment's.
         self.step_limit = step_limit
@@ -782,7 +786,7 @@ class OwnPeerSession:
         ``MAX_RECOVERIES`` times for one request. ``compact`` lowers this session's budget to fit
         the failure and is refused when the request could not get smaller: sending the same
         thing again would fail the same way. Never raises."""
-        turn = self.step_context_turn
+        turn = self.step_context_turn or self.request_error_turn
         if turn is None or attempt >= request_errors.MAX_RECOVERIES or request_errors.fatal(exc):
             return None
         try:
@@ -1256,7 +1260,8 @@ def open_session(*, llm: Optional[Any], tools: Sequence[Any], system_prompt_over
                  agent_name: Optional[str] = "code_agent",
                  trimmed_schemas: bool = False,
                  step_limit: Optional[int] = None,
-                 step_context: Optional[Any] = None) -> OwnPeerSession:
+                 step_context: Optional[Any] = None,
+                 request_errors: Optional[Any] = None) -> OwnPeerSession:
     """A session over the same prepared tools and prompt ``build_agent_executor`` would bind."""
     from agent_runtime.executor_factory import (
         build_default_llm, peer_system_prompt, prepare_peer_tools,
@@ -1270,7 +1275,7 @@ def open_session(*, llm: Optional[Any], tools: Sequence[Any], system_prompt_over
                           peer_system_prompt(system_prompt_override), thread_key,
                           agent_name=agent_name, task=task, map_on_screen=map_on_screen,
                           trimmed_schemas=trimmed_schemas, step_limit=step_limit,
-                          step_context=step_context)
+                          step_context=step_context, request_errors=request_errors)
 
 
 __all__ = ["CHECKS_ENV", "CHECK_CODE_NOT_RUN", "CHECK_DEAD_END", "CHECK_MAP_CLAIM",

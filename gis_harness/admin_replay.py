@@ -65,6 +65,18 @@ STAGES: Sequence[Stage] = (
 _CHANGE_HEAD = re.compile(r"^\*\*(What changed|Change|Changes|The change|Now)\b", re.M)
 
 
+def scratch_dir() -> Path:
+    """Where the driver makes its temporary trees: under the code-execution work root, the path
+    the agent and the host share. The grading containers mount a tree by its host path, so a tree
+    in the container's own /tmp mounted as an empty directory (the scratch server, stage 215,
+    which had to set TMPDIR by hand)."""
+    import os
+
+    root = Path(os.getenv("AGENT_CODE_EXEC_WORK_ROOT") or "/tmp/iguide_codeexec") / "harness_tmp"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
 def git(repo: Path, *args: str, text: bool = True) -> Any:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=text, check=True).stdout
 
@@ -196,7 +208,7 @@ def replay(repo: Path, stage: Stage, owner: str, out_dir: Path, *, start: Any = 
         "changed": [f"{r['status']} {r['path']}" for r in report.get("changed") or []],
     }
     patch = admin_run._patch_path(job["id"]) if job.get("id") else None
-    with tempfile.TemporaryDirectory(prefix="admin-replay-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="admin-replay-", dir=scratch_dir()) as tmp:
         row["hidden"] = run_hidden(repo, sha, patch if row["changed"] else None, Path(tmp))
     # A stage with no test of its own (a CSS fix) is judged by the gate and a person's reading.
     row["handed_off"] = (row["verdict"] == "pass" and bool(row["hidden"].get("ok"))) if "ok" in row["hidden"] \
@@ -211,7 +223,7 @@ def control(repo: Path, stage: Stage) -> Dict[str, Any]:
     with the stage's own change applied. A stage whose tests pass on the parent too says nothing
     about an admin run's change."""
     sha = git(repo, "rev-parse", stage.sha).strip()
-    with tempfile.TemporaryDirectory(prefix="admin-replay-control-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="admin-replay-control-", dir=scratch_dir()) as tmp:
         tmp_path = Path(tmp)
         patch = tmp_path / "stage.patch"
         patch.write_bytes(git(repo, "diff", "--binary", f"{sha}^", sha, text=False))

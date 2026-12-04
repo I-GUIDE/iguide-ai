@@ -910,3 +910,58 @@ def test_check_change_says_when_the_tests_have_not_passed_on_the_change_as_it_st
     assert "tests_not_run" not in core_repo.check_change()
     core_repo.edit_file("agent_runtime/retries.py", "RETRIES = 0", "RETRIES = 0  # one attempt")
     assert "tests_not_run" in core_repo.check_change(), "an edit after the run needs another run"
+
+
+class _BlipError(Exception):
+    """What Lumen raised mid-reply on the scratch server (stage 217): no status, a transient text."""
+
+
+class _BlippingModel(ScriptedModel):
+    blips: int = 1
+    calls: int = 0
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):  # noqa: ANN001
+        type(self).calls += 1
+        if type(self).blips:
+            type(self).blips -= 1
+            raise _BlipError("Upstream error. Please try again.")
+        return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+
+def test_an_upstream_blip_does_not_end_the_engine_s_run(source, monkeypatch):  # noqa: F811
+    """Replay stage 197 ended after 688 s on one "Upstream error. Please try again." from Lumen.
+    The engine's session is now asked about a failed request, and upstream_retry sends it again."""
+    from agent_runtime import request_errors
+
+    monkeypatch.setattr(request_errors, "RETRY_PAUSE_S", 0.0)
+    _BlippingModel.blips, _BlippingModel.calls = 1, 0
+
+    def engine(work, prompt):
+        return ae.agent_engine(work, prompt, llm=_BlippingModel(messages=iter([AIMessage(content="Nothing to do.")])))
+
+    job = ar.start("Anything", "admin-1", engine=engine, dry_run=True, background=False)
+    assert "Upstream error" not in (job.get("error") or ""), job.get("error")
+    assert job["state"] == "failed" and "the engine wrote nothing" in job["error"]
+    assert _BlippingModel.calls == 2, "the same request, sent twice"
+
+
+def test_the_engine_is_never_given_step_context(source, monkeypatch):  # noqa: F811
+    """Only the failed-request hook reaches the engine: plugins' step context is for a user's turn."""
+    from agent_runtime import code_loop
+
+    seen = {}
+    real = code_loop.open_session
+
+    def spy(**kw):
+        seen.update(kw)
+        return real(**kw)
+
+    monkeypatch.setattr(code_loop, "open_session", spy)
+
+    def engine(work, prompt):
+        return ae.agent_engine(work, prompt, llm=ScriptedModel(messages=iter([AIMessage(content="Nothing to do.")])))
+
+    ar.start("Anything", "admin-1", engine=engine, dry_run=True, background=False)
+    assert seen.get("step_context") is None
+    turn = seen["request_errors"]
+    assert turn.peer == "code" and turn.handles.get("admin_engine") is True

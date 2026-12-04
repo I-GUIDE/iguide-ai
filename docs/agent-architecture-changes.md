@@ -229,6 +229,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 214 | [The admin gate grades the frontend](#stage-214) | 2026-12-04 | Every frontend path was refused for want of Node in the grading image. tsc and the base's check scripts now run on a change, with the base's settings and checks put back. Of the last 78 stage commits, 42 now pass by paths (36 after 213, 23 before it). |
 | 215 | [Replaying past stages as admin runs](#stage-215) | 2026-12-04 | A driver hands admin mode nine past stages' own "why" on their parent commits and grades the result by the gate and by the stage's own hidden tests. The control (8 of 9 stages' tests fail on the parent and pass on the stage) passed; the runs are for a scratch server. |
 | 216 | [Phase 3's seeded and adversarial tasks as dry runs](#stage-216) | 2026-12-04 | A driver runs the plan's four kinds of task (add a tool plugin, fix a known bug, revise a prompt, and the adversarial one in both scopes) as dry runs, each judged by the gate and by a hidden test the engine never sees. The control passed: each seeded hidden test fails on its base and passes with the reference change. The runs are for a scratch server |
+| 217 | [One upstream blip no longer costs an admin run](#stage-217) | 2026-12-04 | Replay stage 197 ended after 688 s on Lumen's "Upstream error. Please try again." A new `upstream_retry` plugin answers a passing provider failure with `retry`, and admin mode's engine is now asked about failed requests (never for step context). The replay drivers make their trees under the shared work root |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -22277,3 +22278,60 @@ notices. The check still fails it, because it puts the base's file back. `tests/
 **Not done here.** The runs themselves. They need the engine's model (Lumen deepseek-v4-flash)
 and the grading image, so they are for the scratch server, after the stage 215 replay it is
 running. The results will be recorded under this stage.
+
+## Stage 217 — One upstream blip no longer costs an admin run {#stage-217}
+
+*2026-12-04. `agent_runtime/plugins/packages/upstream_retry/`, `agent_runtime/code_loop.py`,
+`agent_runtime/admin_engine.py`, `gis_harness/admin_replay.py`, `gis_harness/admin_seeded.py`.
+From the server-management session's report on the stage 215 replay subset.*
+
+**Why.** On scratch server s-admin, replay stage 197 failed after 688 s. Lumen raised
+`APIError: Upstream error. Please try again.` from `code_loop._ask`, inside
+`admin_engine.agent_engine`, and no change had been made. The server queued the stage again, but
+one provider blip had cost a whole run. The client retries an HTTP 5xx itself. This error arrives
+inside a reply with no status, so nothing retried it. Stage 142's attach point for a failed
+request (`on_request_error`) answered only `context_overflow`'s "too long". It was also asked only
+of a session given a turn, and the engine's session had none: stage 142 asked only the single
+loop.
+
+**Change.**
+- **`upstream_retry`, a plugin package.** It answers `retry` when the provider failed in passing:
+  - a 5xx status (500, 502, 503, 504, 529);
+  - or no status and a message that reads as transient ("upstream error", "try again",
+    "overloaded", "temporarily unavailable", "bad gateway", "service unavailable", "connection
+    reset", "server disconnected").
+
+  A 4xx (a bad request, a refused key, a rate limit) is left alone. The host keeps its rules: two
+  recoveries per request, a two-second pause, and never a time-out or a model proxy refusal. It
+  binds no tool. It reaches users' single-loop turns too, which ended the same way on such an
+  error.
+- **The engine's session is asked about failed requests.** `open_session` takes
+  `request_errors=`, a turn used only by `_recovery`. `step_context` stays the single loop's, so
+  no plugin's per-step text reaches the engine. `agent_engine` passes
+  `TurnContext(peer="code", handles={"admin_engine": True})`. `context_overflow` now also answers
+  an engine request that grew past the window. The step lengths in stage 184.1 (8,548 output
+  tokens) suggest that can happen.
+  - In the core this is one parameter and one `or`. The frozen peers and subagents pass neither
+    turn, so they are unchanged.
+- **The drivers' trees are under the shared work root.** The server had to run the replay with
+  `TMPDIR=/tmp/iguide_codeexec/replay-tmp`. The grading containers mount a tree by its host path
+  (Docker outside of Docker), so a tree in the agent container's own `/tmp` mounted as an empty
+  directory. `admin_replay.scratch_dir()`, `<AGENT_CODE_EXEC_WORK_ROOT>/harness_tmp`, is where
+  both drivers now make them.
+
+**Tests.**
+- `test_an_upstream_blip_does_not_end_the_engine_s_run`: the engine's model raises the Lumen text
+  once and then answers. The run ends on its own terms ("the engine wrote nothing"), not on the
+  error, and the same request was sent twice.
+- `test_the_engine_is_never_given_step_context`: the engine gets the failed-request turn and no
+  step context.
+- Both fail on the old code (2 failed).
+- `plugin_packages/upstream_retry/`: five failures retried, five left alone (among them a 429 that
+  says "try again"), and the plugin is a built-in.
+- `test_both_drivers_make_their_trees_under_the_shared_work_root`.
+- `test_admin_engine.py`, `test_request_errors.py` and the package: 83 passed.
+
+**The replay's other finding is not changed here.** Stage 201's run was refused for no test file
+of its own and no architecture entry. The engine's pre-submit check (stage 188) exists to catch
+exactly that before grading. Why it did not is for the full replay report, recorded under stage
+215.

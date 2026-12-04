@@ -1008,6 +1008,15 @@ def engine_llm() -> Any:
     return llm
 
 
+def _request_error_turn() -> Any:
+    """The turn the engine's failed model requests are asked about (stage 217): the plugins that
+    answer ``on_request_error`` (a retry after an upstream blip, a compaction after a "too long")
+    see the engine as the ``code`` peer, with ``handles["admin_engine"]``."""
+    from agent_runtime import plugins
+
+    return plugins.TurnContext(peer="code", handles={"admin_engine": True})
+
+
 def agent_engine(work: Path, prompt: str, *, llm: Any = None,
                  runner: Optional[admin_gate.Runner] = None) -> Dict[str, Any]:
     """Run the agent's own loop on ``work`` to do ``prompt``; ``{ok, transcript, error?}``."""
@@ -1024,7 +1033,10 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
         llm=llm, tools=repo.tools(), prepare=lambda found, **_: list(found),
         system_prompt_override=core_system_prompt() if scope == "core" else SYSTEM_PROMPT,
         thread_key=None, task=prompt,
-        agent_name="admin_engine", step_limit=max_steps())
+        agent_name="admin_engine", step_limit=max_steps(),
+        # Asked about a failed model request (stage 217): a provider's passing upstream error
+        # ended the whole run after 688 s. Never asked for step context.
+        request_errors=_request_error_turn())
     session.instrument_thread = f"admin-{Path(work).name}::admin_engine"
     emit = admin_run.emitter()          # read here, in the run's thread
     session.observer = timeline_observer(emit)

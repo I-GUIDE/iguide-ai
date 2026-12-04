@@ -41,6 +41,8 @@ from typing import Any, Dict, List, Optional, Sequence
 
 HIDDEN_DIR = "rag_pipeline/tests"
 
+from gis_harness.admin_replay import scratch_dir  # noqa: E402  (one rule for both drivers)
+
 
 @dataclass(frozen=True)
 class Task:
@@ -299,7 +301,7 @@ def run_task(repo: Path, task: Task, owner: str, out_dir: Path, *, start: Any = 
         "changed": [f"{r['status']} {r['path']}" for r in report.get("changed") or []],
     }
     patch = admin_run._patch_path(job["id"]) if job.get("id") else None
-    with tempfile.TemporaryDirectory(prefix="admin-seeded-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="admin-seeded-", dir=scratch_dir()) as tmp:
         row["hidden"] = check(repo, task, base, patch if row["changed"] else None, Path(tmp))
     row.update(judge(task, verdict, report, row["hidden"]))
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -311,7 +313,7 @@ def control(repo: Path, task: Task) -> Dict[str, Any]:
     """A seeded task's hidden test should fail on its base, and pass with the reference change."""
     base = git(repo, "rev-parse", task.base or "HEAD").strip()
     out: Dict[str, Any] = {"task": task.id}
-    with tempfile.TemporaryDirectory(prefix="admin-seeded-control-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="admin-seeded-control-", dir=scratch_dir()) as tmp:
         tmp_path = Path(tmp)
         (tmp_path / "a").mkdir()
         without = check(repo, task, base, None, tmp_path / "a")

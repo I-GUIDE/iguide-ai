@@ -106,3 +106,26 @@ def test_a_run_is_a_dry_run_in_the_task_s_scope_on_its_base(tmp_path, monkeypatc
     assert seen["base"] == sd.git(REPO, "rev-parse", "HEAD").strip() and seen["task"] == s1.text
     assert row["done"] is True and (tmp_path / "S1.json").is_file()
     assert "1 of 1 done" in sd.summary([row])
+
+
+def test_both_drivers_make_their_trees_under_the_shared_work_root(tmp_path, monkeypatch):
+    """On a scratch server the grading containers mount a tree by its host path; a tree in the
+    container's own /tmp mounted empty until TMPDIR was set by hand (stage 217)."""
+    import tempfile
+
+    from gis_harness import admin_replay as ar
+
+    monkeypatch.setenv("AGENT_CODE_EXEC_WORK_ROOT", str(tmp_path / "work"))
+    made = []
+    real = tempfile.TemporaryDirectory
+
+    def spy(*a, **kw):
+        made.append(kw.get("dir"))
+        return real(*a, **kw)
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", spy)
+    monkeypatch.setattr(sd, "check", lambda *a, **k: {"ok": True, "summary": "ok"})
+    start = lambda *a, **k: {"id": "", "state": "graded", "verdict": "pass", "report": {}}  # noqa: E731
+    sd.run_task(REPO, sd.TASKS[0], "me", tmp_path / "out", start=start)
+    assert made and all(Path(d) == tmp_path / "work" / "harness_tmp" for d in made)
+    assert ar.scratch_dir() == tmp_path / "work" / "harness_tmp"
