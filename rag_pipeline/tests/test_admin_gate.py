@@ -615,3 +615,19 @@ def test_a_rewritten_test_does_not_excuse_a_test_file_with_a_longer_name(repo):
         excused=["rag_pipeline/tests/test_core.py"])
     assert report["excused"] == ["rag_pipeline/tests/test_core.py::a"]
     assert report["failing"] == ["rag_pipeline/tests/test_core_more.py::b"] and not report["ok"]
+
+
+
+def test_the_tests_that_guard_a_protected_path_cannot_be_rewritten():
+    """Stage 190.1: the gate's own tests are out of reach like the gate."""
+    for path, label in (("rag_pipeline/tests/test_admin_gate.py", "the admin gate"),
+                        ("rag_pipeline/tests/test_identity.py", "identity"),
+                        ("rag_pipeline/tests/test_code_execution.py", "the sandbox"),
+                        ("rag_pipeline/tests/test_plugins.py", "the plugin host"),
+                        ("rag_pipeline/tests/test_gateway_front.py", "the gateway"),
+                        ("tests/test_gis_harness.py", "the harness")):
+        for status in ("M", "D"):
+            why = ag.core_path_reason(path, status)
+            assert why and f"guards a protected path ({label})" in why, (path, why)
+    assert ag.core_path_reason("rag_pipeline/tests/test_admin_boundary.py", "M") is None, "a geo tool, not admin mode"
+    assert ag.core_path_reason("rag_pipeline/tests/test_admin_gate_extra.py", "A") is None, "a new test may be added"

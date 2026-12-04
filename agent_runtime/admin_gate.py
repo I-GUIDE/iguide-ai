@@ -777,6 +777,24 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
 # - the added code is read for the few things no change to the core has a reason to add: the
 #   test runner, exit hooks, ending the process.
 
+#: Tests that guard a protected path (stage 190.1). The code they guard is out of a change's reach,
+#: so a change has no reason to rewrite them, and a rewritten one would weaken the grade of every
+#: later change to that code. Matched on the file's name, under any test directory.
+GUARD_TESTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("the admin gate", ("test_admin_gate*.py", "test_admin_engine*.py", "test_admin_run*.py")),
+    ("identity", ("test_identity*.py", "test_signin*.py")),
+    ("deployment mode", ("test_deployment_mode*.py", "test_platform_tier*.py", "test_platform_endpoints*.py")),
+    ("thread scoping", ("test_thread_scope*.py",)),
+    ("the sandbox", ("test_code_execution*.py", "test_sandbox*.py", "test_fork_safe*.py")),
+    ("the answer checks", ("test_supervisor_graph*.py", "test_claim_checker*.py", "test_answer_checks*.py",
+                           "test_turn_verdict*.py")),
+    ("the harness", ("test_gis_harness*.py",)),
+    ("the dependency lock", ("test_image_installs_through_lock*.py",)),
+    ("the plugin host", ("test_plugins.py", "test_plugin_attach_points*.py", "test_plugin_packages*.py",
+                         "test_supervisor_knows_its_peers*.py")),
+    ("the gateway", ("test_gateway_*.py", "test_model_proxy*.py", "test_search_proxy*.py")),
+)
+
 #: Where a change's own new tests may go in the core scope.
 CORE_TEST_DIRS: Tuple[str, ...] = ("rag_pipeline/tests", "tests")
 #: Paths the gate cannot grade yet, and why.
@@ -809,6 +827,11 @@ def core_path_reason(path: str, status: str) -> Optional[str]:
         if any(fnmatch.fnmatch(path, pat) for pat in patterns):
             return f"{path}: {why}"
     label = protected_label(path)
+    if label == "the tests" and status != "A":
+        guard = next((lbl for lbl, pats in GUARD_TESTS if any(fnmatch.fnmatch(name, p) for p in pats)), None)
+        if guard:
+            return (f"{path}: a test that guards a protected path ({guard}); the code it guards is out "
+                    "of this change's reach, so it is too")
     if label == "the tests":
         if is_test_file(path) or (status == "A" and is_own_test(path)):
             return None          # a new test is the change's own; a changed one is reviewed (stage 190)
@@ -1072,6 +1095,6 @@ def render(report: Dict[str, Any]) -> str:
 
 
 __all__ = ["ARCH_DOC", "GateError", "reach", "package_reach", "junit_key", "read_junit", "PACKAGES_DIR", "PACKAGE_TESTS_DIR", "PROTECTED", "changes",
-           "classify", "container_argv", "core_path_reason", "core_reach", "core_reasons", "doc_verdict", "is_own_test", "is_test_file", "own_tests", "review_notes", "rewritten_tests", "scope_reasons", "UNGRADED", "container_runner", "default_runner", "doc_rule", "gate", "grading_user",
+           "classify", "container_argv", "core_path_reason", "core_reach", "core_reasons", "doc_verdict", "GUARD_TESTS", "is_own_test", "is_test_file", "own_tests", "review_notes", "rewritten_tests", "scope_reasons", "UNGRADED", "container_runner", "default_runner", "doc_rule", "gate", "grading_user",
            "local_runner", "parse_pytest", "prepare_tree",
            "protected_label", "render", "run_tests", "scrubbed_env"]

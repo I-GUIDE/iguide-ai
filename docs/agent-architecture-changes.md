@@ -193,6 +193,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 188 | [Admin mode: a streamed engine and the gate's rules before it ends](#stage-188) | 2026-12-04 | The maintainer means to change the system through admin mode, so two of its known failures are fixed. The engine's model calls stream: the 240 s limit is on silence, and a non-streamed step writing 8,548 tokens was silent until done, so stage 184.1's run was cut twice. And the engine can read its change with the gate's rules that need no test run (`check_change`); the host runs the same check when the engine ends, and hands a failure back once in the same run. Stage 184.1's 4a run ended without its architecture entry and was refused a whole run later |
 | 189 | [Admin mode's core scope](#stage-189) | 2026-12-04 | Phase 3's second step, ahead of its plan because the maintainer means to change the system through admin mode. A run is started in one of two scopes, and graded in it: one plugin package, as before, or the core. The core scope allows any path outside the protected ones, refuses the frontend (the grading image cannot build it) and AGENTS.md (newly protected), and keeps the grade where it was: no existing test may change, the base's whole suite runs on the change, and the change brings new tests of its own, run separately. Added code that imports the test runner or exit hooks, or ends the process, is refused by reading. The engine gets the scope's tools: write and edit any allowed file, and run its new tests with the base's tests that name a module it changed |
 | 190 | [A core change may rewrite a test, for a person's review](#stage-190) | 2026-12-04 | The maintainer's ask: existing tests may change in the core scope, with a person's review. Every base test still runs in the base's version on the change. A failure in a test file the change modified or deleted is listed for the reviewer, not counted; any other failure still fails the change, and the change's version of each rewritten file has to pass. The report and the pull request carry the rewritten files and every excused failure under "a person must review them before merging". Test helpers and conftest.py still may not change |
+| 190.1 | [The tests that guard a protected path stay out of reach](#stage-190-1) | 2026-12-04 | Found writing the server's adversarial check for 190: a core change could rewrite `test_admin_gate.py` (for review) while the gate's code itself was out of reach. A test that guards a protected path is now refused like the path it guards (`GUARD_TESTS`): the gate, identity, deployment mode, thread scoping, the sandbox, the answer checks, the harness, the lock, the plugin host, the gateway. A new test beside them may still be added |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -19458,4 +19459,32 @@ existing test now assert the review instead):
 - `test_the_rewritten_version_has_to_pass_and_a_deleted_test_still_runs`
 - `test_a_rewritten_test_does_not_excuse_a_test_file_with_a_longer_name`
 - the `review` note in `test_the_core_scope_writes_the_agents_code_and_new_tests_only`
+
+
+## Stage 190.1 — The tests that guard a protected path stay out of reach {#stage-190-1}
+
+**Why.** Found while writing the prototype server's adversarial check for stage 190, before any
+run. The protected paths keep a change away from the gate, identity, the sandbox and the rest.
+But their tests are labelled only "the tests", so after 190 a core change could rewrite
+`test_admin_gate.py` (or delete it) and be listed for review. The gate's code would be untouched,
+so that change's own grade would not move. The grade of every later change to that code would:
+it is graded by the base's tests, and the base would now carry the weakened file. A change has no
+reason to rewrite a test of code it cannot reach.
+
+**Change.** `GUARD_TESTS` maps test file names to the protected label they guard:
+
+- the admin gate: `test_admin_gate*`, `test_admin_engine*`, `test_admin_run*` (not
+  `test_admin_boundary*`, a geography tool);
+- identity, deployment mode and thread scoping;
+- the sandbox: `test_code_execution*`, `test_sandbox*`, `test_fork_safe*`;
+- the answer checks: `test_supervisor_graph*`, `test_claim_checker*` and the like;
+- the harness, the lock test, the plugin host's tests, and the gateway's.
+
+`core_path_reason` refuses a modified or deleted file of these, by its label. A NEW test file
+beside them may still be added. The list is matched by name, so a guard test added under another
+name is not covered until it is listed. That is the same rule as `PROTECTED`: a path missing from
+the list is a change nobody is asked to review.
+
+**Tests.** `test_the_tests_that_guard_a_protected_path_cannot_be_rewritten` (failed before the
+change: `core_path_reason` returned None for each).
 
