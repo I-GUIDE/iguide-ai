@@ -19789,3 +19789,100 @@ token set on the server as a secret.
 - a missing notebook names `notebook_read` and `notebook_edit` as the way to get one.
 
 The package passes the gate's reach rule (`test_this_repositorys_packages_reach_nothing`).
+
+## Stage 193.1 — platform_jupyter checked against a real Jupyter server {#stage-193-1}
+
+**Why.** Stage 193 was written against a fake hub, and no real hub had been reached. Before the
+first live run on the platform's hub, `hub.py` was checked against the sources of JupyterHub 6.2.0
+(`apihandlers/users.py`, `apihandlers/base.py`, `scopes.py`) and jupyter_server 2.21.1
+(`services/contents/`, `services/sessions/handlers.py`, `services/kernels/websocket.py` and
+`connection/channels.py`), and then run against a real jupyter_server 2.21.1 with ipykernel
+7.4.0. Where the sources contradicted the code, there is a fix and a test that failed before it.
+
+**What the sources contradicted.**
+
+1. **The cleanup did not delete anything.** jupyter_server's `FileContentsManager.delete_to_trash`
+   defaults to True, so a contents-API DELETE *moves* the file to the account's trash
+   (`send2trash`). A hidden path cannot be deleted through the API at all (HTTP 400, unless the
+   server sets `allow_hidden`), and a listing omits hidden files. Every notebook PUT also writes a
+   hidden copy (`.ipynb_checkpoints/<name>-checkpoint.ipynb`, "one checkpoint should always exist
+   for notebooks"). With the trash off, a non-empty directory is refused. So stage 193's "nothing
+   left on the hub" was false on any default server. It held only in the fake, which deleted for
+   real and had no hidden files. Now the run's directory is removed **from inside its kernel**.
+   Before the first cell, a silent request reads the kernel's working directory through a user
+   expression (`os.getcwd()`, accepted only if it ends in `iguide-agent-tests/<run>`), so nothing
+   runs in the notebook's namespace. After the last cell, another silent request runs
+   `shutil.rmtree` on it and reads back `os.path.exists`. A kernel that cannot answer, because it
+   is in another language or the socket is gone, falls back to the contents API. The result then
+   says so (`via: "contents API"`, with a note about the trash and hidden files). The result says
+   `via: "kernel"` when the kernel did it and the contents API then finds no directory.
+2. **The server's URL took the hub's base path twice.** The server model's `url` is
+   `url_path_join(user.url, …)`, which already carries the hub's `base_url`. A hub at
+   `https://x.org/jupyter` was sent to `https://x.org/jupyter/jupyter/user/<u>/`. The path is now
+   joined to the hub's origin. A `full_url` on another host (a hub with user subdomains) is
+   refused by name, because the token goes to the configured host only.
+3. **A failed spawn waited the full 300 s.** `POST /users/<u>/server` answers 201 (ready) or 202
+   (pending). A spawner that fails drops the server from `servers` (only active ones are listed),
+   and stage 193 waited for a `ready` that could not come. Started and then gone, not pending, is
+   now reported at once. The POST's 400 is no longer accepted as "already running". The tool
+   posts only when the server is neither ready nor pending, so a 400 there is a refusal, and its
+   message is reported.
+4. **`update_display_data` added an output.** The messaging docs say it replaces the display with
+   the same `transient.display_id`. It now does. **`clear_output(wait=True)`** cleared at once; it
+   now clears when the next output arrives.
+5. **A binary frame was fatal.** In the default ("legacy") framing, a message with buffers arrives
+   as `serialize_binary_message`: a count, offsets, the JSON, the buffers. `json.loads` raised on
+   it. Its JSON part is now read (`read_frame`).
+6. **A kernel the server lacks** is a 501 from `POST api/sessions`. It is now found from
+   `GET api/kernelspecs` before anything is uploaded, and the error names the kernels the server
+   has. Uploading first would leave the notebook with no kernel to clean up from.
+7. A socket closed mid-request raised an untyped exception out of the tool. It is now a
+   `HubError`, and cleanup goes on. The websocket URL carries `session_id`, as JupyterLab sends it
+   (without it, jupyter_server logs "No session ID specified").
+
+**What the sources confirmed.** The session POST body (`path`, `type`, `name`, `kernel.name`)
+is the current schema. An existing session for the same path is returned rather than a new one,
+which a fresh directory per run avoids. The scopes stage 193 names are sufficient: `servers`
+includes `read:servers` (the `servers` field of the user model), `start:servers` and
+`delete:servers`. With no subprotocol requested, jupyter_server 2.21 uses the legacy framing
+(`select_subprotocol` returns None), and a JSON text frame with `channel` is what it reads.
+`v1.kernel.websocket.jupyter.org` is used only when the client offers it, so no change was
+needed. The connection's `open` awaits the kernel "nudge" before reading client messages, so an
+`execute_request` sent right after connecting is not lost. Completion on both `execute_reply`
+and `status: idle`, in either order, with iopub output after the reply still counted, was already
+right. A test now pins it, and it passed before and after.
+
+**What the real server did differently from the fake** (each found by
+`test_real_jupyter_server.py`, then put into the fake):
+
+- A contents-API 404 has a body (`{"message": "file or directory … does not exist"}`); the fake
+  answered `None`. The new existence check read "a body" as "still there". `Hub.call` now
+  returns the status, and the check reads that.
+- After an interrupted cell, ipykernel answers the **next request `status: "aborted"`**, unrun
+  and with no user expressions, under `stop_on_error`. Measured: the cleanup request 0.08 s after
+  the interrupt was aborted, and the one after it ran. Cleanup now asks again on "aborted", at
+  most three times. Without the retry, both fake timeout tests fall back to the contents API.
+- A notebook PUT wrote `.ipynb_checkpoints/n-checkpoint.ipynb`. DELETE of it was HTTP 400, and
+  DELETE of the notebook put `n.ipynb` in `$XDG_DATA_HOME/Trash/files`. This was the premise of
+  fix 1, seen on the real server.
+- A `%time` magic ran ("Wall time" in the output). The sandbox's runner skips magics (stage
+  192), and this is the difference the plugin exists for.
+
+**Tests.** `test_platform_jupyter.py`: 25, 14 of them new. The fake now answers as jupyter_server
+does: DELETE to a trash, hidden paths refused and unlisted, a checkpoint beside each notebook, 404
+with a body, an aborted request after an interrupt, kernelspecs, 501 for an unknown kernel, and
+restart. Against the stage-193 package, 17 of those tests failed. The 300 s wait on a failed
+spawn was still waiting when it was stopped at 20 s, and five old tests also failed because the
+fake now asserts `session_id` on the websocket URL. `test_real_jupyter_server.py`: 5, against a
+real `jupyter_server` on 127.0.0.1 under `/user/<u>/` with token auth. Only the hub's user API is
+stubbed (`ensure_server`). The trash is a directory of the test's own (`XDG_DATA_HOME`). The file
+skips unless `jupyter_server` and `ipykernel` are installed. Neither is in `requirements.txt`, so
+CI skips it; `pip install jupyter_server ipykernel` runs it (≈42 s, 30 s of it the timeout case).
+The tests: a full run that leaves nothing in the directory, hidden or in the trash; the trash
+premise; an error with kernel cleanup; a 300 s sleep interrupted at the run's 30 s and still
+cleaned up; a missing kernelspec named before upload.
+
+**Not measured.** JupyterHub itself was not run: its user API is still a stub in both files, so
+spawn timing, the hub's proxy in front of the websocket and the platform's spawner (and whether
+its image sets `delete_to_trash` or `allow_hidden`) are first seen in the live run (step 2 of the
+plan for this plugin).
