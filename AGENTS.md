@@ -972,6 +972,15 @@ suppress the reinstall for the life of the conversation. Both evictions rename t
 aside before deleting it, because another run of the same conversation may have it mounted into
 a live container — the analysis peer and the code peer share the `::codeexec` session.
 
+**A notebook can have a live kernel, and the kernel mounts the workspace itself** (stage 210,
+`agent_runtime/live_kernels.py`). `notebook_execute` runs cells in an IPython kernel kept alive in
+the sandbox, one per notebook, reaped when idle. The container keeps `--network none`:
+`kernel_bridge.py` runs inside it and relays the kernel protocol over its stdin and stdout. Unlike a
+run, it mounts the conversation's workspace read-write rather than a copy, because it outlives a
+call, so what a cell writes is there at once; the dependency cache is still read-only. Every
+notebook tool call sends the notebook to the page as a `notebook` event, and the pane runs cells
+only through the panel actions the plugin declares.
+
 **A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
 `skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at
 `/work/skills/<name>/` (`skills.stage_skill_files`, stage 114). It writes through
@@ -1228,7 +1237,10 @@ upload are all registered in `src/plugins/map/index.tsx`.
   a bare `closeMain()` closes whichever is in front. A panel behind another stays mounted and is
   hidden by `visibility`, never `display:none` (MapLibre). An entry gives its tab a `label` or a
   `useLabel` hook, and `onShown` runs when it comes to the front. The rules are `shell/tabs.ts`
-  (`npm run check:tabs`).
+  (`npm run check:tabs`). One entry can hold several tabs, keyed `entry#thing` (`tabKey`, stage
+  212): the notebook has one per path, so compare `baseKey(shell.mainKey)` with an entry's key.
+  What the agent makes comes to the front once a turn: a notebook it edits or runs, and the map
+  on its first layer. A notebook it only reads opens behind.
 - **A section of the left panel is a plugin's too** (the `tabs` slot, stage 136; a section since
   stage 146). Tools (`src/plugins/tools/`, with the panels backend plugins declare), create mode
   (`src/plugins/create/`, stage 152: its toggle shows only where `GET /agent/plugins` lists the

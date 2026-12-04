@@ -1,95 +1,77 @@
 // The notebook panel's state and the rules for its buttons, apart from React so a check can run
-// them (notebook.check.ts; architecture stage NB1).
+// them (notebook.check.ts; architecture stages NB1 and 210.2).
 //
 // Nothing here decides what a button may do. The backend plugin declares its controls
 // (agent_runtime/plugins/packages/notebook PANEL); a button here is drawn only when a control
 // declares it, and its arguments are that control's, filled from the cell. The server runs only
 // what a control declares (panel_run), so a control this page has no button for is simply unused.
 import { type PanelDecl, type PanelElement, type ToolButton, fillTemplate, toolArgs } from '../../panels';
-
-export interface NbOutput {
-  type: string;          // stdout | stderr | execute_result | display_data | error
-  text?: string;
-  png?: string;          // base64
-  image_omitted?: string;
-  ename?: string;
-  evalue?: string;
-  traceback?: string;
-}
-
-export interface NbCell {
-  index: number;
-  type: 'code' | 'markdown' | 'raw';
-  source: string;
-  execution_count?: number | null;
-  outputs?: NbOutput[];
-}
-
-export interface NbRun { ok?: boolean; upto?: number | null; timed_out?: boolean; stderr?: string; error_cell?: number }
+import { joined, stripAnsi, type NbCell, type NotebookEvent } from './nb';
 
 export interface NbListed { path: string; where: string; file_id?: string }
+
+/** A run's outcome as the backend reports it with the notebook (live.py). */
+export interface NbRun { ok?: boolean; tool?: string; error_cell?: number; timed_out?: boolean; notes?: string[]; error?: string }
+
+/** What the `notebook` stream event carries: a listing, or one notebook whole with its kernel. */
+export type StreamEvent = { notebooks: NbListed[] } | (NotebookEvent & { run?: NbRun });
 
 export interface NotebookState {
   /** The conversation's notebooks; null until listed. */
   list: NbListed[] | null;
+  /** By path, the latest view of each notebook the agent or the user has opened. */
+  books: Record<string, NotebookEvent & { run?: NbRun }>;
   /** The notebook on screen. */
-  path: string | null;
-  cells: NbCell[] | null;
-  /** The last run's outcome, for the notebook on screen. */
-  run: NbRun | null;
-  /** Cell sources the user changed and has not saved, by index. */
-  drafts: Record<number, string>;
-  /** Which tool updated the view last, and when (ms), for "updated by the agent" notices. */
-  updated: { by: string; at: number } | null;
-  error: string | null;
+  open: string | null;
+  /** What the user started from the pane and is waiting on: a cell's index, or 'all'. */
+  running: number | 'all' | null;
 }
 
-export const EMPTY_STATE: NotebookState = {
-  list: null, path: null, cells: null, run: null, drafts: {}, updated: null, error: null,
-};
+export const EMPTY_STATE: NotebookState = { list: null, books: {}, open: null, running: null };
 
-/** What the `notebook` stream event carries: a listing, or one notebook whole. */
-export type NotebookEvent =
-  | { notebooks: NbListed[] }
-  | { path: string; cells: NbCell[]; by?: string; run?: NbRun };
-
-/** The state after a `notebook` event. A notebook other than the one on screen is added to the
- *  list, and replaces the view only when none is open: the agent working on another file does
- *  not take the user's away. A view of the open notebook drops the drafts it makes stale: a
- *  saved cell's draft goes, and so do all drafts when the cells' count changed. */
-export function applyEvent(state: NotebookState, ev: NotebookEvent, now = Date.now()): NotebookState {
+/** The state after a `notebook` event. A notebook other than the one on screen is kept and
+ *  listed, and replaces the view only when none is open: the agent working on another file does
+ *  not take the user's away. Returns whether it was a notebook this conversation had not shown. */
+export function applyEvent(state: NotebookState, ev: StreamEvent): { state: NotebookState; fresh: boolean } {
   if ('notebooks' in ev) {
     const list = ev.notebooks;
-    const path = state.path ?? (list.length === 1 ? list[0].path : null);
-    return { ...state, list, path };
+    const open = state.open ?? (list.length === 1 && list[0].path in state.books ? list[0].path : null);
+    return { state: { ...state, list, open }, fresh: false };
+  }
+  if (!ev || typeof ev.path !== 'string' || !ev.notebook || !Array.isArray(ev.notebook.cells)) {
+    return { state, fresh: false };
   }
   // A notebook the tools read is in the working directory now (an attachment is copied there).
   const known = state.list ?? [];
   const list = known.some((n) => n.path === ev.path)
     ? known.map((n) => (n.path === ev.path ? { path: n.path, where: 'working directory' } : n))
     : [...known, { path: ev.path, where: 'working directory' }];
-  if (state.path && state.path !== ev.path) return { ...state, list };
-  const sameShape = state.cells?.length === ev.cells.length;
-  const drafts: Record<number, string> = {};
-  if (sameShape) {
-    for (const [k, v] of Object.entries(state.drafts)) {
-      const cell = ev.cells[Number(k)];
-      if (cell && cell.source !== v) drafts[Number(k)] = v;
-    }
-  }
-  return {
-    ...state, list, path: ev.path, cells: ev.cells, drafts, error: null,
-    run: ev.by === 'notebook_run' ? (ev.run ?? null) : savedError(ev.cells),
-    updated: { by: ev.by || 'notebook_read', at: now },
-  };
+  const fresh = !(ev.path in state.books);
+  return { state: { ...state, list, books: { ...state.books, [ev.path]: ev }, open: state.open ?? ev.path }, fresh };
 }
 
-/** What the saved file says about its last run, for a view that is not a run's own: the first
- *  cell holding an error, else nothing. A status kept from an earlier run would describe outputs
- *  the file may no longer have (the agent may have edited or replaced it since). */
-export function savedError(cells: NbCell[]): NbRun | null {
-  const bad = cells.find((c) => (c.outputs || []).some((o) => o.type === 'error'));
-  return bad ? { ok: false, error_cell: bad.index } : null;
+/** The agent's tools that change a notebook: one of these brings its tab to the front. */
+export const CHANGES = ['notebook_edit', 'notebook_run', 'notebook_execute'];
+
+/** What a turn has done with each notebook's tab so far, by path. */
+export type TabMarks = Map<string, 'behind' | 'front'>;
+
+/** What the agent's `notebook` event does to the notebook's tab (stage 212). A notebook the agent
+ *  changes (edits or runs) comes to the front, once a turn: switch away and its next edit in the
+ *  same turn leaves you where you are. One it only reads, or whose kernel it starts or stops, gets
+ *  a tab behind the one you are looking at, once a turn: close it and it stays closed. A listing
+ *  touches no tab. Updates `marks`. */
+export function tabMove(ev: StreamEvent, marks: TabMarks): 'front' | 'behind' | null {
+  if (!ev || 'notebooks' in ev || typeof ev.path !== 'string' || !ev.path) return null;
+  const had = marks.get(ev.path);
+  if (CHANGES.includes(ev.tool || '')) {
+    if (had === 'front') return null;
+    marks.set(ev.path, 'front');
+    return 'front';
+  }
+  if (had) return null;
+  marks.set(ev.path, 'behind');
+  return 'behind';
 }
 
 /** The tool control with this label, if the plugin declares it. */
@@ -104,20 +86,30 @@ export function promptControls(panel: PanelDecl | null | undefined) {
     c.type === 'button' && c.action === 'prompt');
 }
 
-/** The declared text the panel shows as it is (the run's honesty note). */
+/** The declared text the panel shows as it is (what a run does). */
 export function notes(panel: PanelDecl | null | undefined): string[] {
   return (panel?.controls || []).flatMap((c) => (c.type === 'text' ? [c.text] : []));
 }
 
-/** The field values a cell fills: the notebook, the cell's index, where to run to, and its
- *  source as on screen (the draft, when there is one). */
-export function cellValues(path: string, cell: NbCell, draft?: string): Record<string, string> {
-  return { path, index: String(cell.index), upto: String(cell.index), source: draft ?? cell.source };
+/** A cell's error as the Fix prompt quotes it: name, value and the traceback's last lines, or a
+ *  line saying it raised none here. */
+export function errorOf(cell: NbCell): string {
+  const err = (cell.outputs || []).find((o) => o.output_type === 'error');
+  if (!err) return 'It raised no error in its last run here.';
+  const tb = stripAnsi((err.traceback || []).join('\n')).trim().split('\n').slice(-12).join('\n');
+  return `The error it raised:\n\n\`\`\`\n${err.ename}: ${err.evalue}${tb ? `\n${tb}` : ''}\n\`\`\``;
 }
 
-/** A tool control's arguments for a cell. An argument that is one field whole takes the field's
- *  value untrimmed, so a saved cell keeps its exact text; an index is sent as a number, which is
- *  what the tool's schema takes. The server pins every value the control writes as it is. */
+/** The field values a cell fills: the notebook, the cell's index, its source as on screen (the
+ *  draft, when there is one), and its error. */
+export function cellValues(path: string, index: number, cell: NbCell, draft?: string): Record<string, string> {
+  return { path, index: String(index), source: draft ?? joined(cell.source), error: errorOf(cell) };
+}
+
+/** A tool control's arguments. An argument that is one field whole takes the field's value
+ *  untrimmed, so a saved cell keeps its exact text. The `index` argument is sent as a number,
+ *  which is what notebook_edit's schema takes; `cells` stays text, as notebook_execute's does.
+ *  The server pins every value the control writes as it is. */
 export function argsFor(button: ToolButton, values: Record<string, string>): Record<string, string | number | boolean> {
   const out = toolArgs(button, values);
   for (const [k, v] of Object.entries(button.args)) {
@@ -125,7 +117,7 @@ export function argsFor(button: ToolButton, values: Record<string, string>): Rec
     if (!whole) continue;
     const raw = values[whole[1]] ?? '';
     if (!raw.trim()) { delete out[k]; continue; }
-    out[k] = /^(index|upto)$/.test(whole[1]) && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : raw;
+    out[k] = k === 'index' && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : raw;
   }
   return out;
 }
@@ -136,17 +128,11 @@ export function promptFor(template: string, values: Record<string, string>): str
   return fillTemplate(template, values);
 }
 
-/** A cell's outputs as plain text, for comparing what is on screen with the saved file. */
-export function outputsText(cell: NbCell): string[] {
-  return (cell.outputs || []).map((o) => o.type === 'error' ? `${o.ename}: ${o.evalue}`
-    : o.png ? '[image/png]' : o.image_omitted ? `[${o.image_omitted}]` : (o.text || ''));
-}
-
 /** One line about the last run, or null. */
-export function runLine(run: NbRun | null): string | null {
+export function runLine(run: NbRun | null | undefined): string | null {
   if (!run) return null;
-  if (run.timed_out) return 'The run timed out; the cells before it kept their outputs.';
+  if (run.timed_out) return 'The run timed out; the cell was interrupted and the kernel kept its other state.';
   if (run.error_cell !== undefined && run.error_cell !== null) return `The run stopped at cell ${run.error_cell} with an error.`;
-  if (run.ok) return run.upto === null || run.upto === undefined ? 'Ran every code cell from the top.' : `Ran from the top up to cell ${run.upto}.`;
-  return run.stderr ? `The run did not finish: ${run.stderr.slice(0, 300)}` : 'The run did not finish.';
+  if (run.ok) return null;
+  return run.error ? `The run did not start: ${run.error.slice(0, 300)}` : 'The run did not finish.';
 }

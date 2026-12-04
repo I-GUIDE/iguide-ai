@@ -1,0 +1,147 @@
+"""Live notebook kernels in the real Docker sandbox (stage 210.1): the container
+``DockerCodeExecutor.build_kernel_argv`` starts, and the same container started by the code
+execution service (gateway G2) with the agent talking to it over HTTP.
+
+Integration tests: opt in with ``-m integration``. They skip without Docker or without the
+sandbox image (``AGENT_CODE_EXEC_IMAGE``, default ``iguide-codeexec``, built from ``sandbox/``,
+which installs ipykernel since stage 210). Nothing here touches a network: the containers run with
+``--network none``, and the service listens on 127.0.0.1."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+import pytest
+
+from agent_runtime import code_execution as ce
+from agent_runtime import file_store, identity, live_kernels
+from agent_runtime.plugins.packages import notebook as nbp
+
+pytestmark = pytest.mark.integration
+
+SESSION = "conv-docker"
+IMAGE = os.getenv("AGENT_CODE_EXEC_IMAGE") or "iguide-codeexec"
+
+
+def _image_ready() -> bool:
+    if not shutil.which("docker"):
+        return False
+    return subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True).returncode == 0
+
+
+needs_image = pytest.mark.skipif(not _image_ready(), reason=f"no docker, or image {IMAGE} is not built")
+
+
+@pytest.fixture(autouse=True)
+def store(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path / "store"))
+    monkeypatch.setenv("AGENT_CODE_EXEC_WORK_ROOT", str(tmp_path / "work"))
+    monkeypatch.setenv("AGENT_PUBLIC_BASE_URL", "")
+    monkeypatch.delenv("UPLOAD_FOLDER", raising=False)
+    user = identity.set_user(identity.User(id="alice", role=4))
+    session = file_store.set_session(SESSION)
+    yield tmp_path
+    live_kernels.shutdown_all()
+    file_store.reset_session(session)
+    identity.reset_user(user)
+
+
+def _containers() -> list:
+    out = subprocess.run(["docker", "ps", "-q", "--filter", "name=agentkernel_"],
+                         capture_output=True, text=True).stdout
+    return out.split()
+
+
+def _exercise(executor) -> dict:
+    """One notebook through the kernel: state across calls, a magic, a shell line, a write into
+    the workspace, no network, a timed-out cell interrupted, restart and shutdown."""
+    t = {x.name: x for x in nbp.make_notebook_tools(SESSION, None, executor=executor)}
+    others = set(_containers())          # another process's kernels are not this test's
+
+    def call(name, **args):
+        return json.loads(t[name].invoke(args))
+
+    for src in ["import pandas as pd\ndf = pd.DataFrame({'a': [1, 2, 3]})", "df['a'].sum()",
+                "%time s = df['a'].mean()\nprint('mean', s)", "!echo shell-in-container",
+                "df.to_csv('out.csv')", "import urllib.request\nurllib.request.urlopen('https://pypi.org', timeout=5)",
+                "import time\ntime.sleep(300)", "int(s)",
+                "import matplotlib.pyplot as plt\nplt.plot([1, 2, 3])\nplt.show()"]:
+        assert call("notebook_edit", path="a.ipynb", action="insert", source=src)["ok"]
+    timings = {}
+    t0 = time.monotonic()
+    first = call("notebook_execute", path="a.ipynb", cells="0")
+    timings["first_call_s"] = round(time.monotonic() - t0, 1)
+    assert first["ok"] and first["kernel"]["backend"] == "docker", first
+    t0 = time.monotonic()
+    second = call("notebook_execute", path="a.ipynb", cells="1")
+    timings["second_call_s"] = round(time.monotonic() - t0, 1)
+    assert second["ran"][0]["outputs"][0]["text"] in ("6", "np.int64(6)"), "df survived between calls"
+    rest = call("notebook_execute", path="a.ipynb", cells="2-4")
+    text = " ".join(o.get("text", "") for c in rest["ran"] for o in c["outputs"])
+    assert "Wall time" in text and "shell-in-container" in text, rest
+    assert [f["filename"] for f in rest["files"]] == ["out.csv"]
+    assert (ce.session_workspace_dir(SESSION) / "out.csv").is_file(), "written into the workspace itself"
+    net = call("notebook_execute", path="a.ipynb", cells="5")
+    assert net["error"] and net["error"]["ename"] in ("URLError", "OSError", "gaierror"), \
+        f"the kernel's container has no network: {net['error']}"
+    t0 = time.monotonic()
+    slow = call("notebook_execute", path="a.ipynb", cells="6", timeout_seconds=15)
+    timings["timeout_call_s"] = round(time.monotonic() - t0, 1)
+    assert slow["timed_out"]["cell"] == 6 and any("interrupted" in n for n in slow["notes"]), slow
+    assert call("notebook_execute", path="a.ipynb", cells="7")["ran"][0]["outputs"][0]["text"] == "2", \
+        "the interrupted kernel kept s"
+    plot = call("notebook_execute", path="a.ipynb", cells="8")
+    assert any("image" in o for o in plot["ran"][0]["outputs"]), \
+        f"a figure reaches the notebook from the container's kernel: {plot['ran'][0]['outputs']}"
+    t0 = time.monotonic()
+    assert "restarted" in call("notebook_kernel", path="a.ipynb", action="restart")["note"]
+    timings["restart_s"] = round(time.monotonic() - t0, 1)
+    assert call("notebook_execute", path="a.ipynb", cells="7")["error"]["ename"] == "NameError"
+    assert set(_containers()) - others, "the kernel's container is running"
+    call("notebook_kernel", path="a.ipynb", action="shutdown")
+    for _ in range(30):
+        if not set(_containers()) - others:
+            break
+        time.sleep(0.5)
+    assert not set(_containers()) - others, "shutdown removes the container (--rm)"
+    return timings
+
+
+@needs_image
+def test_a_live_kernel_in_the_docker_sandbox():
+    timings = _exercise(ce.DockerCodeExecutor(image=IMAGE))
+    print("docker timings", timings)
+
+
+@needs_image
+def test_a_live_kernel_through_the_code_execution_service(tmp_path):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    env = {**os.environ, "AGENT_CODE_EXEC_IMAGE": IMAGE, "CODE_EXEC_PORT": str(port),
+           "AGENT_CODE_EXEC_WORK_ROOT": str(tmp_path / "work")}
+    proc = subprocess.Popen([sys.executable, "-m", "gateway.code_exec"], env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    url = f"http://127.0.0.1:{port}"
+    try:
+        import requests
+
+        for _ in range(100):
+            try:
+                if requests.get(f"{url}/health", timeout=1, proxies={"http": None}).ok:
+                    break
+            except requests.RequestException:
+                time.sleep(0.2)
+        else:
+            pytest.fail("the service did not start: " + proc.stderr.read().decode()[-2000:])
+        os.environ["NO_PROXY"] = os.environ["no_proxy"] = "127.0.0.1,localhost"
+        timings = _exercise(ce.ServiceCodeExecutor(url=url, image=IMAGE))
+        print("service timings", timings)
+    finally:
+        proc.terminate()
+        proc.wait(10)

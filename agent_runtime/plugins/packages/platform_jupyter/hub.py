@@ -1,21 +1,25 @@
 """A small client for one JupyterHub account: start its server, upload files, run a notebook's code
 cells in a fresh kernel over the kernel websocket, and clean up (architecture stage 193).
 
-Only the standard JupyterHub and Jupyter Server REST APIs and the kernel messaging protocol (v5.3,
-JSON over the websocket) are used, so any hub the platform runs will do. The token is sent only to
+Only the standard JupyterHub and Jupyter Server REST APIs and the kernel messaging protocol (v5.3)
+are used, so any hub the platform runs will do. The websocket asks for no subprotocol, so
+jupyter_server uses its default ("legacy") framing: a JSON text frame per message, with its
+``channel``, and a binary frame for a message with buffers. ``v1.kernel.websocket.jupyter.org`` is
+offered only to a client that asks for it. Checked against JupyterHub 6.2 and jupyter_server 2.21's
+sources and run against a real jupyter_server 2.21 with ipykernel 7.4 (stage 193.1). The token is sent only to
 the configured host, never in a URL, with redirects off, and never appears in a result or an error.
 """
 from __future__ import annotations
 
 import base64
-import json
 import time
-import uuid
-from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlsplit
 
-PROTOCOL = "5.3"
+from agent_runtime.plugins.packages.notebook import protocol
+from agent_runtime.plugins.packages.notebook.protocol import (PROTOCOL, expression_value,  # noqa: F401
+                                                              read_frame)
+
 
 
 class HubError(RuntimeError):
@@ -51,6 +55,13 @@ class Hub:
 
     def request(self, method: str, url: str, *, body: Any = None, ok: Tuple[int, ...] = (200, 201, 202, 204),
                 timeout: float = 60) -> Any:
+        """The payload of an answer whose status is in ``ok``; anything else is a HubError."""
+        return self.call(method, url, body=body, ok=ok, timeout=timeout)[1]
+
+    def call(self, method: str, url: str, *, body: Any = None, ok: Tuple[int, ...] = (200, 201, 202, 204),
+             timeout: float = 60) -> Tuple[int, Any]:
+        """``(status, payload)``. A 404 the caller accepts still has a body (jupyter_server's
+        ``{"message": ...}``), so a caller that means "is it there" reads the status."""
         if self._http is not None:
             status, payload = self._http(method, url, body)
         else:
@@ -72,7 +83,7 @@ class Hub:
             detail = payload.get("message") if isinstance(payload, dict) else payload
             raise HubError(self._scrub(f"{method} {urlsplit(url).path} answered HTTP {status}: "
                                        f"{str(detail or '')[:300]}"))
-        return payload
+        return status, payload
 
     # --- the account's server ------------------------------------------------------------------
 
@@ -85,17 +96,32 @@ class Hub:
             model = self.request("GET", api) or {}
             server = (model.get("servers") or {}).get("") or {}
             if server.get("ready"):
-                path = server.get("url") or f"/user/{quote(self.user)}/"
-                self.server_url = self.url + "/" + path.lstrip("/")
-                if not self.server_url.endswith("/"):
-                    self.server_url += "/"
+                self.server_url = self._server_url(server)
                 return self.server_url
+            if started and not server.get("pending"):
+                # Started and then gone: the spawner failed. Waiting longer changes nothing.
+                raise HubError("the account's server failed to start; the hub's spawner gave up "
+                               "(its log on the hub says why)")
             if not started and not server.get("pending"):
-                self.request("POST", f"{api}/server", body={}, ok=(201, 202, 400))
+                self.request("POST", f"{api}/server", body={}, ok=(201, 202))
                 started = True
+                continue
             if time.monotonic() >= deadline:
                 raise HubError(f"the account's server did not become ready within {int(timeout_s)} s")
             self._sleep(2)
+
+    def _server_url(self, server: Dict[str, Any]) -> str:
+        """The server model's ``url`` is a path that already carries the hub's base path
+        (``/jupyter/user/<u>/``), so it is joined to the hub's origin, not to its URL."""
+        hub = urlsplit(self.url)
+        full = server.get("full_url")
+        if full and urlsplit(full).netloc and urlsplit(full).netloc != hub.netloc:
+            raise HubError(f"the hub serves the account's server on its own host "
+                           f"({urlsplit(full).hostname}), and the token is sent to "
+                           f"{hub.hostname} only")
+        path = server.get("url") or f"{hub.path.rstrip('/')}/user/{quote(self.user)}/"
+        url = f"{hub.scheme}://{hub.netloc}/{path.lstrip('/')}"
+        return url if url.endswith("/") else url + "/"
 
     # --- files ---------------------------------------------------------------------------------
 
@@ -125,10 +151,39 @@ class Hub:
 
     def start_session(self, path: str, kernel: str) -> Tuple[str, str]:
         """``(session id, kernel id)`` for a new kernel whose working directory is the notebook's."""
-        got = self.request("POST", f"{self.server_url}api/sessions",
-                           body={"path": path, "name": path.rsplit("/", 1)[-1], "type": "notebook",
-                                 "kernel": {"name": kernel}}, ok=(200, 201))
+        try:
+            got = self.request("POST", f"{self.server_url}api/sessions",
+                               body={"path": path, "name": path.rsplit("/", 1)[-1], "type": "notebook",
+                                     "kernel": {"name": kernel}}, ok=(200, 201))
+        except HubError as exc:
+            if "HTTP 501" not in str(exc):
+                raise
+            # jupyter_server answers 501 for a kernel it does not have.
+            raise HubError(f"the hub has no kernel {kernel!r}; it has {self.kernel_names() or 'none listed'}. "
+                           "Set the notebook's kernelspec to one of them") from None
         return got["id"], got["kernel"]["id"]
+
+    def kernel_names(self) -> List[str]:
+        try:
+            specs = self.request("GET", f"{self.server_url}api/kernelspecs") or {}
+        except HubError:
+            return []
+        return sorted((specs.get("kernelspecs") or {}).keys())
+
+    def restart(self, kernel_id: str) -> bool:
+        try:
+            self.request("POST", f"{self.server_url}api/kernels/{quote(kernel_id)}/restart", ok=(200,),
+                         timeout=120)
+            return True
+        except HubError:
+            return False
+
+    def exists(self, path: str) -> bool:
+        """Whether the contents API still finds ``path`` (an unreachable server counts as yes)."""
+        try:
+            return self.call("GET", self._contents(path) + "?content=0", ok=(200, 404))[0] == 200
+        except HubError:
+            return True
 
     def end_session(self, session_id: str) -> None:
         try:
@@ -142,10 +197,15 @@ class Hub:
         except HubError:
             pass
 
-    def connect(self, kernel_id: str) -> Any:
+    def connect(self, kernel_id: str, session: str = "") -> Any:
+        """The kernel's channels, in jupyter_server's default ("legacy") framing: no subprotocol is
+        asked for, so each message is one JSON text frame carrying its ``channel``, or a binary
+        frame when it has buffers (``read_frame``)."""
         parts = urlsplit(self.server_url)
         scheme = "wss" if parts.scheme == "https" else "ws"
         url = f"{scheme}://{parts.netloc}{parts.path}api/kernels/{quote(kernel_id)}/channels"
+        if session:
+            url += f"?session_id={quote(session)}"
         if self._ws_connect is not None:
             return self._ws_connect(url, self._headers())
         from websockets.sync.client import connect
@@ -158,61 +218,9 @@ class Hub:
 
 
 def execute(ws: Any, code: str, session: str, timeout_s: float,
-            clock: Callable[[], float] = time.monotonic) -> Dict[str, Any]:
-    """Run one cell's code on an open kernel channel. ``{outputs, status, execution_count,
-    timed_out}`` with outputs in nbformat's shape."""
-    msg_id = uuid.uuid4().hex
-    ws.send(json.dumps({
-        "header": {"msg_id": msg_id, "username": "iguide-agent", "session": session,
-                   "msg_type": "execute_request", "version": PROTOCOL,
-                   "date": datetime.now(timezone.utc).isoformat()},
-        "parent_header": {}, "metadata": {}, "channel": "shell", "buffers": [],
-        "content": {"code": code, "silent": False, "store_history": True, "user_expressions": {},
-                    "allow_stdin": False, "stop_on_error": True},
-    }))
-    outputs: List[Dict[str, Any]] = []
-    status, count, replied, idle = "ok", None, False, False
-    deadline = clock() + timeout_s
-    while not (replied and idle):
-        left = deadline - clock()
-        if left <= 0:
-            return {"outputs": outputs, "status": "error", "execution_count": count, "timed_out": True}
-        try:
-            raw = ws.recv(timeout=left)
-        except TimeoutError:
-            return {"outputs": outputs, "status": "error", "execution_count": count, "timed_out": True}
-        msg = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
-        if (msg.get("parent_header") or {}).get("msg_id") != msg_id:
-            continue
-        kind = (msg.get("header") or {}).get("msg_type") or msg.get("msg_type")
-        content = msg.get("content") or {}
-        if kind == "stream":
-            if outputs and outputs[-1].get("output_type") == "stream" and outputs[-1]["name"] == content.get("name"):
-                outputs[-1]["text"] += content.get("text", "")
-            else:
-                outputs.append({"output_type": "stream", "name": content.get("name", "stdout"),
-                                "text": content.get("text", "")})
-        elif kind in ("display_data", "update_display_data"):
-            outputs.append({"output_type": "display_data", "data": content.get("data") or {},
-                            "metadata": content.get("metadata") or {}})
-        elif kind == "execute_result":
-            count = content.get("execution_count", count)
-            outputs.append({"output_type": "execute_result", "execution_count": count,
-                            "data": content.get("data") or {}, "metadata": content.get("metadata") or {}})
-        elif kind == "error":
-            outputs.append({"output_type": "error", "ename": content.get("ename", ""),
-                            "evalue": content.get("evalue", ""), "traceback": content.get("traceback") or []})
-        elif kind == "clear_output":
-            outputs.clear()
-        elif kind == "execute_input":
-            count = content.get("execution_count", count)
-        elif kind == "execute_reply":
-            replied = True
-            status = content.get("status", "ok")
-            count = content.get("execution_count", count)
-        elif kind == "status" and content.get("execution_state") == "idle":
-            idle = True
-    for out in outputs:
-        if out.get("output_type") == "stream":
-            out["text"] = out["text"].splitlines(True)
-    return {"outputs": outputs, "status": status, "execution_count": count, "timed_out": False}
+            clock: Callable[[], float] = time.monotonic, **kw: Any) -> Dict[str, Any]:
+    """``protocol.execute`` over the hub's websocket; a closed channel is a HubError."""
+    try:
+        return protocol.execute(ws, code, session, timeout_s, clock=clock, **kw)
+    except protocol.ChannelClosed as exc:
+        raise HubError(str(exc).replace("channel", "websocket")) from None

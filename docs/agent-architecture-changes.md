@@ -199,6 +199,8 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 190.2 | [The prototype server's check of 188–190.1](#stage-190-2) | 2026-12-04 | A core run that rewrote a test failed after its whole base suite: `git checkout` inside the grading tree, which `grading_user` had handed to uid 1000, met git's "dubious ownership" as root. The change's versions are now written from the repository with `git show` and re-owned, and a failure there fails the own tests instead of losing the report. `edit_file` strips read_repo_file's line numbers from a snippet and, on a miss, returns the file's nearest lines verbatim (two core runs spent every edit on that). The run list carries `scope`, so the page's "core" tag shows |
 | 192.1 | [The notebook runner is data, not a module](#stage-192-1) | 2026-12-04 | Found by the full admin suite after 192: `test_this_repositorys_packages_reach_nothing` holds every built-in package to the gate's reach rule, and `sandbox_runner.py` uses exec, eval and sys.modules. It is `sandbox_runner.txt` now: the agent only copies it into the sandbox, and a package has no way to execute a data file in-process (exec, compile, runpy and importlib are all refused) |
 | 193 | [Test a notebook on the platform's JupyterHub, as a dedicated test account](#stage-193) | 2026-12-04 | The maintainer's ask. A built-in plugin package, `platform_jupyter`, binds `notebook_test_on_platform` in the single loop when the deployment sets the hub's URL, a test account and its token. It uploads the notebook and the files its cells name, runs the code cells in a fresh kernel over the Jupyter kernel websocket, writes the outputs back, and removes the run's directory. The user approves every run. One core line: the token's name joins `SECRET_NAMES`. Not yet run against a real hub |
+| 193.1 | [platform_jupyter checked against a real Jupyter server](#stage-193-1) | 2026-12-04 | `hub.py` checked against JupyterHub 6.2 and jupyter_server 2.21 and run against a real jupyter_server: cleanup runs inside the kernel (the contents API's DELETE sends files to the trash and cannot remove hidden files), the base path is no longer doubled, a failed spawn is reported at once, display updates and binary frames are read. Found only on the real server: a 404 has a body, and the request after an interrupt is answered "aborted". 5 tests against a real server |
+| 193.2 | [Design: a gateway home for the hub token (not built)](#stage-193-2) | 2026-12-04 | For `AGENT_GATEWAY_NO_SECRETS=1` deployments: a hub proxy beside the search proxy holds the hub's URL, account and token, allows only the test account's run root and the kernels it started, and keeps a record of runs a judge could read. Design only |
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
@@ -215,6 +217,9 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 207 | [Each admin's own GitHub account](#stage-207) | 2026-12-04 | Asked: "Can each admin use their own github credential … and author their pull requests?" Every admin run had opened with one shared token. A GitHub App's user token now pushes and opens a connected admin's pull request, and the commit names them as author with the agent as co-author. The return from GitHub is finished by the page with its own sign-in, so an admin cannot keep another's account. Off unless the App is configured. Also fixed: the admin page's request loop, ~7,800 requests in a few seconds |
 | 208 | [A draft's view opened headless before the user sees it](#stage-208) | 2026-12-04 | A view (stage 139) was a page the host did not run, so the user was the first to open it. Where `AGENT_VIEW_CHECK_IMAGE` is set, `plugin_draft_test` now opens it in headless Chromium, in the page's own frame and policy with one sample file, and presses each control. A page error, a refused request or a blocked load fails the test. In a `--network none` container the shipped template passes (4 controls, 4 requests, 2.7 s in the browser, 3.0 s a call), a broken page fails for each fault it has, and so does the CSV case study's bug, which the page caught itself (seen through the debugger) |
 | 209 | [Tabs in the pane beside the chat](#stage-209) | 2026-12-04 | Asked: "Can we add tabs for the panels and allow multiple panels to be opened at the same time." The pane held one panel, and opening the notebook unmounted the map (camera and instance gone). It now holds tabs. Each open panel stays mounted behind the front one, hidden by `visibility`. In the browser the map stayed the same live instance across switches, and re-measured to its container (508×805) after a seam drag made behind the notebook. Frontend only |
+| 210 | [A live Jupyter kernel per notebook, and the notebook beside the chat](#stage-210) | 2026-12-04 | The maintainer's "live kernel + UI view". `notebook_execute` runs cells in an IPython kernel kept alive in the sandbox, one per notebook; the container keeps `--network none` because `kernel_bridge.py` relays the kernel protocol over its stdio. Local, Docker and the code execution service. A `notebook` event sends the notebook to a pane beside the chat. A restart lost iopub in 4 of 8 runs until the bridge nudged (0 of 6 after) |
+| 210.1 | [The live kernel on Docker](#stage-210-1) | 2026-12-04 | The sandbox image built and the kernel run in real containers, directly and through the service, also as uid 1000: first call 3.7 s direct, 1.2 s via the service. Found and fixed: the bridge's watcher reported a restarting kernel as dead |
+| 210.2 | [The live kernel and NB1's notebook panel, merged](#stage-210-2) | 2026-12-04 | "Merge them: live kernel plus the AI buttons". NB1's `controls` are the one panel mechanism; the controls drive the live kernel, with Explain/Fix/Extend per cell. Fixed while merging: Fix carries the error, the Docker kernel's figures (the image's Agg backend), a refusal names the matching button. On Docker in the browser: Fix turn 18-24 s, screen = file on 4/4 checks |
 | 211 | [A single-loop turn's trace says what runs](#stage-211) | 2026-12-04 | Asked through the prototype session: "revise the SSE messages to make them more consistent with what the agent is actually doing." A single-loop turn showed "Supervisor started / Next: analyze / Running analysis workflow / … / Supervisor finished", which a user read as the multi-agent version. The text of those events now comes from a table in `single_loop.py` in a single-loop turn ("Agent started / The agent takes the request / Working with its tools / …"). Event names, stages, nodes and routes are unchanged, and the peers keep their labels. Five scripted turns show no peer wording |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
@@ -21076,3 +21081,553 @@ does not show.
 With the create-mode wiring reverted, the 3 wiring tests fail. The rest test the new module. The
 case-study test failed against the first build.
 
+## Stage 193.1 — platform_jupyter checked against a real Jupyter server {#stage-193-1}
+
+**Why.** Stage 193 was written against a fake hub, and no real hub had been reached. Before the
+first live run on the platform's hub, `hub.py` was checked against the sources of JupyterHub 6.2.0
+(`apihandlers/users.py`, `apihandlers/base.py`, `scopes.py`) and jupyter_server 2.21.1
+(`services/contents/`, `services/sessions/handlers.py`, `services/kernels/websocket.py` and
+`connection/channels.py`), and then run against a real jupyter_server 2.21.1 with ipykernel
+7.4.0. Where the sources contradicted the code, there is a fix and a test that failed before it.
+
+**What the sources contradicted.**
+
+1. **The cleanup did not delete anything.** jupyter_server's `FileContentsManager.delete_to_trash`
+   defaults to True, so a contents-API DELETE *moves* the file to the account's trash
+   (`send2trash`). A hidden path cannot be deleted through the API at all (HTTP 400, unless the
+   server sets `allow_hidden`), and a listing omits hidden files. Every notebook PUT also writes a
+   hidden copy (`.ipynb_checkpoints/<name>-checkpoint.ipynb`, "one checkpoint should always exist
+   for notebooks"). With the trash off, a non-empty directory is refused. So stage 193's "nothing
+   left on the hub" was false on any default server. It held only in the fake, which deleted for
+   real and had no hidden files. Now the run's directory is removed **from inside its kernel**.
+   Before the first cell, a silent request reads the kernel's working directory through a user
+   expression (`os.getcwd()`, accepted only if it ends in `iguide-agent-tests/<run>`), so nothing
+   runs in the notebook's namespace. After the last cell, another silent request runs
+   `shutil.rmtree` on it and reads back `os.path.exists`. A kernel that cannot answer, because it
+   is in another language or the socket is gone, falls back to the contents API. The result then
+   says so (`via: "contents API"`, with a note about the trash and hidden files). The result says
+   `via: "kernel"` when the kernel did it and the contents API then finds no directory.
+2. **The server's URL took the hub's base path twice.** The server model's `url` is
+   `url_path_join(user.url, …)`, which already carries the hub's `base_url`. A hub at
+   `https://x.org/jupyter` was sent to `https://x.org/jupyter/jupyter/user/<u>/`. The path is now
+   joined to the hub's origin. A `full_url` on another host (a hub with user subdomains) is
+   refused by name, because the token goes to the configured host only.
+3. **A failed spawn waited the full 300 s.** `POST /users/<u>/server` answers 201 (ready) or 202
+   (pending). A spawner that fails drops the server from `servers` (only active ones are listed),
+   and stage 193 waited for a `ready` that could not come. Started and then gone, not pending, is
+   now reported at once. The POST's 400 is no longer accepted as "already running". The tool
+   posts only when the server is neither ready nor pending, so a 400 there is a refusal, and its
+   message is reported.
+4. **`update_display_data` added an output.** The messaging docs say it replaces the display with
+   the same `transient.display_id`. It now does. **`clear_output(wait=True)`** cleared at once; it
+   now clears when the next output arrives.
+5. **A binary frame was fatal.** In the default ("legacy") framing, a message with buffers arrives
+   as `serialize_binary_message`: a count, offsets, the JSON, the buffers. `json.loads` raised on
+   it. Its JSON part is now read (`read_frame`).
+6. **A kernel the server lacks** is a 501 from `POST api/sessions`. It is now found from
+   `GET api/kernelspecs` before anything is uploaded, and the error names the kernels the server
+   has. Uploading first would leave the notebook with no kernel to clean up from.
+7. A socket closed mid-request raised an untyped exception out of the tool. It is now a
+   `HubError`, and cleanup goes on. The websocket URL carries `session_id`, as JupyterLab sends it
+   (without it, jupyter_server logs "No session ID specified").
+
+**What the sources confirmed.** The session POST body (`path`, `type`, `name`, `kernel.name`)
+is the current schema. An existing session for the same path is returned rather than a new one,
+which a fresh directory per run avoids. The scopes stage 193 names are sufficient: `servers`
+includes `read:servers` (the `servers` field of the user model), `start:servers` and
+`delete:servers`. With no subprotocol requested, jupyter_server 2.21 uses the legacy framing
+(`select_subprotocol` returns None), and a JSON text frame with `channel` is what it reads.
+`v1.kernel.websocket.jupyter.org` is used only when the client offers it, so no change was
+needed. The connection's `open` awaits the kernel "nudge" before reading client messages, so an
+`execute_request` sent right after connecting is not lost. Completion on both `execute_reply`
+and `status: idle`, in either order, with iopub output after the reply still counted, was already
+right. A test now pins it, and it passed before and after.
+
+**What the real server did differently from the fake** (each found by
+`test_real_jupyter_server.py`, then put into the fake):
+
+- A contents-API 404 has a body (`{"message": "file or directory … does not exist"}`); the fake
+  answered `None`. The new existence check read "a body" as "still there". `Hub.call` now
+  returns the status, and the check reads that.
+- After an interrupted cell, ipykernel answers the **next request `status: "aborted"`**, unrun
+  and with no user expressions, under `stop_on_error`. Measured: the cleanup request 0.08 s after
+  the interrupt was aborted, and the one after it ran. Cleanup now asks again on "aborted", at
+  most three times. Without the retry, both fake timeout tests fall back to the contents API.
+- A notebook PUT wrote `.ipynb_checkpoints/n-checkpoint.ipynb`. DELETE of it was HTTP 400, and
+  DELETE of the notebook put `n.ipynb` in `$XDG_DATA_HOME/Trash/files`. This was the premise of
+  fix 1, seen on the real server.
+- A `%time` magic ran ("Wall time" in the output). The sandbox's runner skips magics (stage
+  192), and this is the difference the plugin exists for.
+
+**Tests.** `test_platform_jupyter.py`: 25, 14 of them new. The fake now answers as jupyter_server
+does: DELETE to a trash, hidden paths refused and unlisted, a checkpoint beside each notebook, 404
+with a body, an aborted request after an interrupt, kernelspecs, 501 for an unknown kernel, and
+restart. Against the stage-193 package, 17 of those tests failed. The 300 s wait on a failed
+spawn was still waiting when it was stopped at 20 s, and five old tests also failed because the
+fake now asserts `session_id` on the websocket URL. `test_real_jupyter_server.py`: 5, against a
+real `jupyter_server` on 127.0.0.1 under `/user/<u>/` with token auth. Only the hub's user API is
+stubbed (`ensure_server`). The trash is a directory of the test's own (`XDG_DATA_HOME`). The file
+skips unless `jupyter_server` and `ipykernel` are installed. Neither is in `requirements.txt`, so
+CI skips it; `pip install jupyter_server ipykernel` runs it (≈42 s, 30 s of it the timeout case).
+The tests: a full run that leaves nothing in the directory, hidden or in the trash; the trash
+premise; an error with kernel cleanup; a 300 s sleep interrupted at the run's 30 s and still
+cleaned up; a missing kernelspec named before upload.
+
+**Not measured.** JupyterHub itself was not run: its user API is still a stub in both files, so
+spawn timing, the hub's proxy in front of the websocket and the platform's spawner (and whether
+its image sets `delete_to_trash` or `allow_hidden`) are first seen in the live run (step 2 of the
+plan for this plugin).
+
+## Stage 193.2 — Design: a gateway home for the hub token (not built) {#stage-193-2}
+
+**Why.** With `AGENT_GATEWAY_NO_SECRETS=1` (G3d) the agent refuses to start while it holds
+`AGENT_PLATFORM_JUPYTER_TOKEN` (stage 193 put the name in `SECRET_NAMES`), so such a deployment
+cannot offer `notebook_test_on_platform` at all. The token needs a place on the gateway's side,
+as the search cluster's credentials got in G3d. This entry is the design. Nothing here is built,
+and building it waits for the maintainer's yes.
+
+**Shape: a hub proxy, like the search proxy.** A new gateway service, `gateway/hub_proxy/`
+(`python -m gateway.hub_proxy`, loopback port 5059; in compose the service `hub-proxy`, from the
+agent's own image, in `docker-compose.gateway-secrets.yml`, no published port). It holds
+`AGENT_PLATFORM_JUPYTER_URL`, `_USER` and `_TOKEN`. The agent holds none of them; it gets
+`AGENT_PLATFORM_JUPYTER_PROXY=http://hub-proxy:5059`. The proxy forwards each allowed request to
+the hub and adds `Authorization: token …` there. Redirects are off, and it uses
+`trust_env=False`, as the search proxy does. The token never leaves the gateway, in a request or
+in an error (the scrub moves with it).
+
+**The plugin's side** (a plugin change only, no core line):
+
+- `settings()` accepts `AGENT_PLATFORM_JUPYTER_PROXY` in place of the three. It is then the URL,
+  the token is a placeholder the proxy ignores, and `held_secrets()` sees nothing. The `https`
+  rule does not apply to it: it is an internal address, like `OPENSEARCH_NODE=http://search-proxy:5058`.
+- The approval card still names the hub's host and the account, so it asks the proxy
+  (`GET /_hub` → `{"host", "user"}`, cached for the process). If the proxy does not answer, the
+  gate stays shut: no card can be written that does not say where the cells will run.
+- `hub.py` is unchanged: the proxy serves the same paths under the same prefix, so `Hub` talks to
+  it as it talks to a hub. The kernel websocket is relayed too (below).
+
+**What the proxy allows** (`gateway/hub_proxy/policy.py`, refusals are 403 naming the reason, as
+in the search proxy), and only for the configured account `<u>`:
+
+- `GET /hub/api/users/<u>`, `POST /hub/api/users/<u>/server` (body `{}` only: no `user_options`,
+  so the agent cannot choose a bigger image or profile than the account's default);
+- under `/user/<u>/api/`: `GET kernelspecs`; `GET|PUT|DELETE contents/iguide-agent-tests/…` and
+  nothing else in the contents API; `POST sessions` whose body's `path` is under
+  `iguide-agent-tests/`; `DELETE sessions/<id>`; `POST kernels/<id>/interrupt|restart`; and the
+  websocket `kernels/<id>/channels`;
+- for `<id>`: only sessions and kernels this proxy created. It keeps the ids from the session
+  POST's answer until the session's DELETE, or for at most 2 h.
+
+Everything else is refused: another user's paths, the hub's admin API, token routes, terminals,
+`api/contents` outside the run root, and listing sessions or kernels.
+
+**What the policy does not buy, said plainly.** A kernel runs whatever code a cell holds, as the
+account, with the account's files and network. The proxy narrows the REST surface and keeps the
+secret out of the agent. It does not narrow what a cell can do. That boundary stays where stage
+193 put it: a dedicated, disposable account, and the user's approval of each run.
+
+**The websocket.** The proxy accepts the agent's websocket and opens its own to the hub, adding
+the token. It relays frames both ways unchanged (text and binary), with the legacy framing
+`hub.py` uses, and asks the hub for no subprotocol. Both sockets close when either does. A frame
+cap (64 MB, as `Hub.connect` has) and an idle limit (the run's 1,800 s plus margin) bound it.
+Starlette's `WebSocket` serves the agent's side, and `websockets` (already locked in
+`constraints.txt`) is the client to the hub.
+
+**Attribution and a record the gateway holds.** The agent sends `X-Iguide-User` and
+`X-Iguide-Turn` on each call, read in the calling thread as the model proxy requires. Until G3
+they are the agent's word, as the model proxy's are, and a relayed turn's attribution from
+`gateway/turns.py` wins. The proxy writes one record per session under
+`<file store>/hub_runs/`: user, turn, notebook path, times, how many cells were sent, and
+whether the run's directory was gone at the end. That gives the G3c judges something of their
+own. A judge could then correct an answer that says a notebook "was tested on the platform"
+when the gateway relayed no run for the turn. That judge is not part of this design's first
+slice.
+
+**What stays in the agent.** The approval (`before_tool` asks, every call). The proxy could
+require proof of approval, but the approval is answered in the agent's next turn, and the front
+sees only the reply text. Making the front check it is a G3 question for later, not this slice.
+
+**Shared token.** `AGENT_HUB_PROXY_TOKEN`, optional, on both sides, as `AGENT_MODEL_PROXY_TOKEN`:
+a request without it is a 404. Without it, the proxy relies on having no published port, like
+every gateway service.
+
+**Tests it would need** (offline, stubbed where used):
+
+- the policy table: each allowed request passes, and each refused one is a 403 naming its reason,
+  including a session POST outside the run root, `user_options` on the server POST, another
+  user's path, and an id the proxy did not create;
+- the token is added upstream and appears in no response, not even when the hub echoes it in an
+  error;
+- the websocket relays text and binary frames both ways, and closes when either side closes;
+- the plugin with `AGENT_PLATFORM_JUPYTER_PROXY` holds no secret (`held_secrets()` is empty),
+  shows the proxy's host and user on the card, and stays off when the proxy does not answer;
+- the existing fake-hub tests run unchanged through the proxy (an ASGI test client in front of
+  `FakeHub`), and `test_real_jupyter_server.py` gains a variant through the proxy.
+
+**Open questions for the maintainer.** (1) Should the proxy hold the only copy of the token, so
+that a non-gateway deployment keeps the direct path (the default here)? (2) Is the 2-hour id
+lifetime right, given the 1,800 s run cap? (3) Should the record of runs feed a judge in the
+first slice, or later?
+
+## Stage 210 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-210}
+
+**Why.** The maintainer, 2026-12-04: "hold actual hub connection for later dev. Focus on making an
+actual agent native jupyter notebook env first", then, asked what that should mean, "live kernel +
+UI view", on all three code backends now. Stage 192's `notebook_run` is "Restart and run all" in a
+fresh container with a stdlib runner. It has no kernel, no state between calls, and no `%` or `!`
+lines. A person builds a notebook a cell at a time against a live kernel, and the user could not
+see the notebook at all.
+
+**Change, backend.**
+
+- `agent_runtime/kernel_bridge.py` runs **inside the sandbox**, as `python -c <its source> <cwd>`.
+  It starts an IPython kernel with `jupyter_client` and relays the kernel protocol (5.3) over the
+  container's stdin and stdout, one JSON object per line. The kernel's ZMQ ports are unreachable
+  from outside a `--network none` container, and this way they never need to be reached: the
+  container keeps no network. The bridge ends when its stdin closes, so a dead agent process takes
+  its containers with it (`--rm`).
+- `agent_runtime/live_kernels.py` is the agent's end: one kernel per (conversation workspace,
+  notebook path). Kernels shut down after `AGENT_NOTEBOOK_KERNEL_IDLE_S` idle (default 1,800 s),
+  past `AGENT_NOTEBOOK_KERNELS_MAX` (default 6; the least recently used goes), or on request.
+  There are three transports, one per backend:
+  - Docker: `DockerCodeExecutor.build_kernel_argv`, the run posture held open with `docker run -i`;
+  - the code execution service (G2): new routes `/v1/kernels`, `/send`, `/recv` (long poll) and
+    `DELETE`, with the container built by the service from paths, as a run's is;
+  - local: a child of the agent's Python, which then needs `ipykernel` (added to
+    `requirements.txt`; the sandbox image installs its own copy).
+- **The kernel mounts the workspace itself, read-write**, not a per-run copy, so what a cell
+  writes is in the workspace at once. The dependency cache stays read-only, as in a run. A cell
+  has the same reach as `execute_code`, whose copy is carried back to the workspace anyway.
+- `notebook/protocol.py` is the kernel protocol client, moved out of `platform_jupyter/hub.py`
+  (stage 193.1), which now imports it. A live kernel and a hub's websocket share one
+  implementation.
+- Two tools in the `notebook` plugin (`kernel_tools.py`), single loop only:
+  - `notebook_execute(path, cells, timeout_seconds, dependencies, restart)` runs a cell or a range
+    in the notebook's kernel, starting it on first use. Packages the cells import, `!pip install`
+    lines and `dependencies` are installed first, through one entrypoint run of the conversation's
+    own executor (the install phase is exactly a run's). The pip line itself goes to the kernel as
+    a comment. A cell past the call's time is interrupted; a kernel that does not answer within
+    15 s is restarted, and the result says the state is gone. Outputs are written into the notebook
+    as it is on disk at the end (a cell the user edited meanwhile keeps its outputs off), and files
+    the cells changed are offered as downloads. A new kernel says which earlier cells have not run
+    in it.
+  - `notebook_kernel(path, action)`: status, interrupt, restart, shutdown.
+  - `notebook_run` is unchanged: the from-the-top check a reader's run gives.
+- **The notebook goes to the page** (`notebook/live.py`). After every notebook tool call,
+  `after_tool` sends a `notebook` stream event (declared in `Plugin.events`): the notebook as it
+  now stands, and its kernel's state. Images past 3 MB in total and stream text past 200,000
+  characters per output are replaced by a line saying so; the file keeps them. A chat-only client
+  gets nothing.
+- **A widget panel may declare actions** (`validate_panel`, `panel_run.declared_button`; a core
+  change of a few lines). `{"widget", "actions": [{"tool", "args"}]}` lets a frontend widget run
+  those tools with those argument names through `panel_run`. That is stage 187's path: the guards,
+  the turn log, the ledger, the agent's next turn told what ran. Nothing else can be run from the
+  page, and no second route exists. The notebook declares `notebook_execute`, `notebook_run`,
+  `notebook_edit`, `notebook_kernel` and `notebook_read`.
+
+**Change, frontend** (`map-ui-prototype/src/plugins/notebook/`, `backend: 'notebook'`, needs
+`tools`).
+
+- **The pane** beside the chat (`main`, key `notebook`, taking turns with the map) shows the
+  notebook: markdown cells drawn as text elements (nothing a cell holds is parsed as HTML), code
+  cells with their counts and outputs, and the kernel's state.
+- **Its controls:** Run (one cell), Run all (restart and run every cell), Interrupt, Restart,
+  edit a cell (double-click; Shift+Enter saves), and Download (the `.ipynb` with outputs, built in
+  the page).
+- **Output HTML** (a DataFrame) is drawn in a frame with `sandbox=""` and a policy that loads
+  nothing. Images are `<img>` elements from data URLs, SVG included, so an output's script cannot
+  run.
+- **Where else it appears:**
+  - the first notebook of a conversation opens the pane;
+  - a composer button toggles it once a notebook exists;
+  - a widget under Tools lists the conversation's notebooks;
+  - the latest view of each notebook is saved with the conversation, by augmenting
+    `StoredSession`, with no shell edit.
+- **Checks:** `npm run check:notebook` holds the pure helpers (`nb.ts`).
+
+**Measured** (local backend; the agent in local mode; model Lumen deepseek-v4-flash).
+
+- The kernel starts in 1.0 s. Five cells (`x = 21`, `x * 2`, `%time`, `!echo`, a file write) run
+  in 4.2 s in the first call, kernel start included.
+- A live turn ("create cities.ipynb ... build it a cell at a time and run each cell in the live
+  kernel") took 44, 35, 38 and 41 s over four trials. Each time the model alternated
+  `notebook_edit` and `notebook_execute`, then checked with `notebook_run`. The pane opened on its
+  own with 4 cells, the DataFrame as a table and the chart.
+- In the browser: an edit saved from the pane cleared that cell's outputs. Running it alone gave
+  count `[4]`, from the variables the agent's run had left. Run all restarted and numbered the
+  cells `[1]` to `[3]`. Interrupt stopped a 120 s sleep after 4 s. After a page reload and reopening
+  the conversation, the notebook came back, and a cell ran in the same kernel (`[4]`).
+- The transcript gained one line per pane action, and the agent sees each in its ledger.
+- **A restart lost iopub at first.** `restart_kernel` returns before the new kernel's iopub socket
+  is joined (ZMQ's slow joiner), so the first request after it lost its `idle`, and the call waited
+  90 s and reported the kernel dead. That happened in 4 of 8 runs of the restart test. The bridge
+  now sends `kernel_info` until iopub answers before it reports "restarted", as JupyterLab's
+  server nudges. After that, 0 of 6 runs failed.
+
+**Not measured.** The Docker and service backends were not run: there is no Docker here. Their
+argv and the service's path checks are tested; the sandbox image needs a rebuild for `ipykernel`.
+Interactive widgets (ipywidgets) do not work: the pane draws outputs, and there is no comm channel
+back to the kernel.
+
+**Tests** (`rag_pipeline/tests/plugin_packages/notebook/test_live_kernel.py`, 12, all new; the
+kernel tests run a real ipykernel and skip without it):
+
+- state kept across calls, a magic and a shell line run, a written file offered;
+- a new kernel names the cells that have not run in it;
+- a cell past its time is interrupted and the kernel keeps its state;
+- restart and shutdown;
+- a sandbox that cannot hold a kernel names `notebook_run`;
+- the pip line goes to the kernel as a comment;
+- idle kernels are reaped;
+- the Docker argv keeps the run posture and mounts the workspace;
+- the service starts a kernel only in an `agentws_*` workspace under its root;
+- the page gets the notebook after a notebook call, and nothing after other tools or on a
+  chat-only turn;
+- images past the budget stay in the file;
+- the pane may run only the declared calls.
+
+`test_map_plugin.py`: two assertions that the map's events were the only stream events now say
+the map owns its two, since the notebook declares one.
+
+## Stage 210.1 — The live kernel on Docker {#stage-210-1}
+
+**Why.** The maintainer, 2026-12-04: "keep the custom pane, test it on Docker next". Stage 210
+ran only on the local backend. The Docker argv and the service's routes were tested as data, and
+had never started a container.
+
+**How.** Docker 29.9 in the development container, and the sandbox image built from
+`sandbox/Dockerfile` (2.22 GB) with its own build checks: `verify_imports.py`,
+`check_hydrology.py`, and stage 210's `import ipykernel, jupyter_client, IPython`. The build used
+a scratch copy of the Dockerfile with three changes for this environment only, none of them in
+the repository:
+
+- the base image comes from `mirror.gcr.io`, because Docker Hub answered 429;
+- an early layer trusts the session proxy's CA;
+- apt uses https, because the proxy refuses plain HTTP with a 405.
+
+**Measured.** `test_live_kernel_docker.py` is integration-marked (`-m integration`). It skips
+without Docker or the image. One notebook runs through the kernel twice: once through
+`DockerCodeExecutor`, once through the code execution service run as its own process on
+127.0.0.1 (`ServiceCodeExecutor`, the `/v1/kernels` routes). Both checked:
+
+- state across calls (a pandas DataFrame);
+- `%time` and `!echo` ran in the container;
+- a file the cell wrote is in the workspace and offered;
+- an HTTPS request from a cell fails, because the container has no network;
+- a 300 s sleep is interrupted at the call's 15 s limit, and the kernel keeps its state;
+- restart clears the state;
+- shutdown removes the container (`--rm`).
+
+| | first call (container and kernel start) | next call | restart |
+|---|---|---|---|
+| Docker, direct | 3.7–3.8 s | 0.0 s | 0.4–1.1 s |
+| through the service | 1.2 s | 0.0 s | 0.4 s |
+
+The service's first call is faster because the service's process had already imported the
+executor. The difference is not the container.
+
+**As a non-root user.** The run was repeated with `--user 1000:1000` over a workspace that user
+owns, as on the VM. It passed, and `out.csv` was owned by uid 1000.
+
+**In the browser, on Docker.** The agent ran in local mode with `AGENT_CODE_EXEC_BACKEND=docker`
+and the built image, on Lumen deepseek-v4-flash. A turn of 44 s built the notebook. The pane showed
+4 cells, the table and the chart. After a page reload, a cell run from the pane ran in the same
+container (`agentkernel_e01024d6f860`, count `[4]`).
+
+**A race the Docker run found.** Through the service, a restart once came back "dead" in under a
+second. The bridge's watcher checks once a second whether the kernel process is alive. During
+`restart_kernel` there is a moment when it is not, and the watcher sent `{"bridge": "dead"}`. The
+host's probe after the restart read that as the kernel dying. The watcher now stays quiet while a
+restart (and its nudge) is in progress. After that, the Docker tests passed 3 of 3 runs, and the
+local kernel tests 3 of 3.
+
+**Seen, not changed.** The answer of the browser turn on Docker ended "One statement with a figure
+no tool here can produce was left out." The number scan cut one sentence. The earlier local turn's
+answer had called the chart "a ~22 KB PNG", while the tool's result said "about 21 KB". A number
+in no result is cut by design. The cut text is in the trace, not the log, so which sentence was cut
+was not confirmed.
+
+**Deploying it.** The sandbox image needs a rebuild for the RUN line stage 210 added to
+`sandbox/Dockerfile` (`pip install --no-cache-dir ipykernel jupyter_client`).
+
+## Stage 210.2 — The live kernel and NB1's notebook panel, merged {#stage-210-2}
+
+**Why.** The maintainer, after comparing the two notebook designs (relayed by the prototype
+server's session, then confirmed in this session): "Merge them: live kernel plus the AI buttons",
+on one branch on current `dsh`. Stage 210 had the live kernel and a pane. NB1 (`dsh-notebook-panel`,
+`557bf3a`) had a panel over `notebook_run` with per-cell Explain/Fix/Extend, and four fixes the
+live kernel needs too.
+
+**What the merged branch keeps.**
+
+- **From stage 210:**
+  - the live kernel, its three transports, `notebook_execute` and `notebook_kernel`;
+  - one `notebook` stream event, which carries the whole nbformat notebook with the kernel's state
+    (`live.py`), so the pane's Download is the file. NB1's own builder (`panel_view`,
+    `show_in_panel`) is gone. The event also carries NB1's listing (`{"notebooks": [...]}`, from
+    `notebook_read` with no path), and a run's outcome (`run`: ok, error cell, timed out, notes)
+    for the status line;
+  - the pane: opening by itself, the kernel badge, Run cell, Run all, Interrupt, Restart,
+    double-click edit, Download, output HTML in a frame with no scripts, the views saved with the
+    conversation.
+- **From NB1:**
+  - `controls` as **the one panel mechanism**: a widget declares button elements, and `panel_run`
+    pins every literal value. Stage 210's `actions` are removed from `validate_panel` and
+    `panel_run`, and `test_panel_widget_controls.py` is its one test file;
+  - the `source` element;
+  - per-cell Explain, Fix and Extend prompt buttons;
+  - the picker over the conversation's notebooks, and the widget under Tools;
+  - the catalog's single-loop context (`catalog._contexts`): the notebook row read "off" on a
+    single-loop deployment;
+  - the two stage-192 fixes: a file_id no longer copies the attachment over the working copy, and
+    a turn's run no longer stages the attachment over it;
+  - `describeRun` wording a structured error (no "[object Object]");
+  - `Shell.threadId()`;
+  - the quiet re-read after a turn that sent no notebook.
+- **The controls** (the notebook manifest's `PANEL`). "Run up to here" became "Run this cell":
+  - Open: `notebook_read`;
+  - Run this cell: `notebook_execute`, `cells` from the cell;
+  - Run all: `notebook_execute`, `restart` pinned true;
+  - Interrupt and Restart: `notebook_kernel`, `action` pinned;
+  - Save cell: `notebook_edit`, `action` pinned to `replace`;
+  - Explain, Fix and Extend.
+  The page draws a button only for a declared control, and the server runs only what one declares.
+- **From the merges with current `dsh`:** the live kernel was "194" on its branch, then 203, 204 and 207,
+  and `dsh`'s own stages took those numbers; the `dsh` session assigned 210. `dsh` merged NB1 itself
+  (`f3057b8`) while this was built; merging `dsh` again brought nothing of NB1's that was not
+  already here, and this entry's panel replaces NB1's on `dsh` when this branch is merged. `notebook_execute` is flagged `executes_code`, as stage 197 flags
+  `notebook_run`. Without the flag, the loop's `code_not_run` check would fire after a
+  live-kernel turn.
+
+**Fixed while merging, each seen live.**
+
+- **Fix carried the cell's source but not its error.** The control's template now ends in
+  `{error}`, which the page fills with the error's name, value and the traceback's last lines, or
+  "It raised no error in its last run here."
+- **A transcript line ran the error into "The agent will see…".** A detail that does not end in a
+  full stop now gets one.
+- **A refusal named the wrong button.** When no button sends a call's arguments, `panel_run`
+  reported the first button's objection ("does not send restart" for `restart=false`). It now
+  reports the objection of the button whose argument names match ("sends restart=True").
+- **No figure from the Docker kernel.** The sandbox image sets `MPLBACKEND=Agg` for runs, which
+  overrides the kernel's inline backend: `plt.show()` produced no output in the live kernel on
+  Docker. The kernel's container now sets
+  `MPLBACKEND=module://matplotlib_inline.backend_inline`. The argv test and both Docker integration
+  tests fail without it.
+
+**Measured** (Docker backend, the image built in 210.1, local agent, Lumen deepseek-v4-flash,
+in the browser):
+
+- A build turn ("create growth.ipynb ... build it a cell at a time and run each cell in the live
+  kernel") took 74 s, and 80 s on the run after the backend fix. Each cell has Explain, Fix and
+  Extend.
+- From the pane, a cell was changed to use an undefined name and run. The error showed, with "The
+  run stopped at cell 2 with an error."
+- Fix staged the cell's source and its `NameError`. Sent, the Fix turn took 24 s and 18 s on the
+  two runs; NB1 measured 14 s on the prototype. The agent fixed the name and reran the cell in the
+  kernel.
+- Run all renumbered `[1]` to `[3]`.
+- Screen against file: each cell's output count on screen equals the saved `.ipynb`'s after the
+  build, after the broken run, after Fix and after Run all, 4 of 4 checks.
+
+**Tests.**
+
+- `test_notebook_panel.py` (NB1's, adapted):
+  - the declaration: the nine controls, the pinned values, Fix's `{error}`;
+  - the listing; the whole cells on the side channel; Save only replaces;
+  - the kernel buttons send only interrupt or restart, and `restart=true`;
+  - no `execute_code` from the page;
+  - Run this cell and Run all in the live kernel, with the screen equal to the file;
+  - a chat-only turn gets nothing;
+  - the two stage-192 fixes.
+- `test_panel_widget_controls.py` (NB1's, unchanged).
+- `test_live_kernel.py`: stage 210's `actions` test removed; the argv test checks the backend.
+- `test_live_kernel_docker.py`: a figure reaches the notebook from the container's kernel.
+- `notebook.check.ts`: model rules (it runs `nb.check.ts` too); `npm run check:notebook`.
+
+**For the prototype.** Rebuild `iguide-codeexec` for the RUN line stage 210 added to
+`sandbox/Dockerfile` (`pip install --no-cache-dir ipykernel jupyter_client`, with its import
+check).
+
+## Stage 212 — The agent brings what it made to the front {#stage-212}
+
+**Why.** The user asked, relayed by the prototype server's session: "Can opening the notebook tab be
+triggered by the agent?" That session asked for stage 210's notebook (`dsh-platform-jupyter`,
+`34a0921`) to be folded into `dsh` through stage 209's tabs, with these rules:
+
+- the notebook opens or comes forward in a tab of its own beside Map, and does not replace the map;
+- a second notebook gets its own tab, and the same path reuses its tab;
+- the front tab moves only when the agent opens or edits a notebook in this turn, not on every
+  `notebook_read`;
+- the agent's map layers bring the Map tab forward the same way.
+
+On its branch the notebook pane opened by itself the first time a conversation showed a notebook,
+as the one thing in the pane. Since stage 209 it shares the pane with whatever else is open.
+
+**What changed.**
+
+- **One entry, several tabs** (`shell/tabs.ts`):
+  - a tab's key may be `entry#thing`. `baseKey` finds the `main` entry, and `instanceOf` gives the
+    rest, which `MainPanes` passes to the entry's component as `instance`. `useLabel(instance)`
+    names the tab.
+  - `openMain` checks the entry by its base key. `onShown` and `onResizeEnd` go to the entry, once
+    per entry.
+  - The notebook's tabs are `notebook#<path>`. The plugin's own tab (`notebook`) stays as the
+    picker before a notebook is chosen. Choosing one there opens that notebook's tab in its place.
+- **What a notebook event does to its tab** (`tabMove` in `plugins/notebook/model.ts`):
+  - `notebook_edit`, `notebook_run` and `notebook_execute` bring the notebook's tab to the front,
+    once a turn. Switch away, and the next edit in the same turn leaves you where you are.
+  - A read or a kernel action opens the tab behind the front tab, once a turn. Close it, and it
+    stays closed.
+  - A listing touches no tab.
+  - The marks live in the turn hook's closure, so a panel run (a cell the user runs from the pane)
+    starts with none and brings its own notebook forward, which is already in front.
+- **The map does the same** (`plugins/map/turn.ts`): the first `map_layer` of a turn opens Map in
+  front. Stage 155's rule is unchanged: a layer that arrives other than from the agent (a view's
+  saved GeoJSON) still opens Map behind.
+- **The notebook's own controls name their tab:**
+  - the composer button brings forward the notebook tab opened last, and closes the front tab
+    when it is a notebook;
+  - the widget's buttons and its `onOpen` open the notebook's tab;
+  - Close in the pane closes its own tab;
+  - the quiet re-read after a turn that sent no notebook reads the notebook of the front tab.
+
+**Fixed: two opens in one tick lost all but the last** (`App.tsx`, `apply`). Stage 209's actions
+read the tabs through a ref that was written on render. A turn's events arrive in one batch, so
+three opens in a row (read a.ipynb, edit it, a map layer) each started from the same stale tabs, and
+only Map's tab survived. The first replay showed exactly that: Map alone after turn 1, and
+a.ipynb's tab one turn late. `apply` and `hideMain` now write the ref themselves.
+
+**Measured** (in the browser at `localhost:5179`, local agent; `/agent/chat/stream` answered by
+five scripted turns of `notebook` and `map_layer` events through the page's own client):
+
+| Turn | Events | Tabs after | Front |
+|---|---|---|---|
+| 1 | read a, edit a, a map layer | a.ipynb, Map | Map (canvas 712×805) |
+| 2 | execute b, read a | a.ipynb, Map, b.ipynb | b.ipynb |
+| 3 (user had picked Map) | run b, edit b | unchanged | b.ipynb, once |
+| 4 (user on Map) | a listing | unchanged | Map |
+| 5 | read c | + c.ipynb | Map |
+
+- Close in b's pane closed only b, and the front went to Map, the tab before it.
+- The composer's Notebook button brought c forward.
+- No page errors.
+
+**Tests.**
+
+- `tabs.check.ts`, 6 new cases: the key, both readings, two notebooks in two tabs, and the same
+  notebook in the same tab.
+- `notebook.check.ts`, 8 new cases for `tabMove`.
+- The merged branch's Python tests (notebook, platform_jupyter, map plugin) pass on `dsh`.
+
+**The merge.**
+
+- From `34a0921`, unchanged: the live kernel (`live_kernels.py`, `kernel_bridge.py`), the
+  notebook plugin's kernel tools and live view, platform_jupyter's changes, the code-exec
+  service's kernel mount, and the sandbox image's `ipykernel`.
+- Changed for the tabs: the notebook's frontend plugin, `NotebookPane` (`instance`, its own Close),
+  and `KEY` moved to `store.ts` so the pane can name its tab without importing the plugin's index.
+- The architecture doc kept both sides' entries.
+
+**Not done, pending the user.** The prototype session showed the user a design that removes the
+panel widget above the composer and adds a "+" menu to the tab strip. The user has not decided.

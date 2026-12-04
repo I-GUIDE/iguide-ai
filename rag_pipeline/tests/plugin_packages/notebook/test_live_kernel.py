@@ -1,0 +1,216 @@
+"""Live notebook kernels (stage 210): ``notebook_execute`` and ``notebook_kernel`` on a real IPython
+kernel in the sandbox, the ``notebook`` stream event the page's pane draws, the panel actions it
+runs, and the container and service a deployed kernel lives in.
+
+The kernel tests run a real ``ipykernel`` on the local backend (``LocalSubprocessExecutor``: no
+Docker here) through ``agent_runtime/kernel_bridge.py``, exactly as the sandbox runs it, and skip
+when ipykernel is not installed. The Docker and service tests check what would be started, with
+the process stubbed where it is used."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from agent_runtime import file_store, identity, live_kernels, plugins
+from agent_runtime.code_execution import (DisabledExecutor, DockerCodeExecutor, LocalSubprocessExecutor,
+                                          session_workspace_dir)
+from agent_runtime.plugins.packages import notebook as nbp
+from agent_runtime.plugins.packages.notebook import kernel_tools, live
+
+SESSION = "conv-live"
+
+
+@pytest.fixture(autouse=True)
+def store(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path / "store"))
+    monkeypatch.setenv("AGENT_CODE_EXEC_WORK_ROOT", str(tmp_path / "work"))
+    monkeypatch.setenv("AGENT_PUBLIC_BASE_URL", "")
+    monkeypatch.delenv("UPLOAD_FOLDER", raising=False)
+    user = identity.set_user(identity.User(id="alice", role=4))
+    session = file_store.set_session(SESSION)
+    yield tmp_path
+    live_kernels.shutdown_all()
+    file_store.reset_session(session)
+    identity.reset_user(user)
+
+
+def tools(executor=None):
+    return {t.name: t for t in nbp.make_notebook_tools(SESSION, None,
+                                                       executor=executor or LocalSubprocessExecutor())}
+
+
+def call(tool, **args):
+    return json.loads(tool.invoke(args))
+
+
+def build(t, sources):
+    for src in sources:
+        assert call(t["notebook_edit"], path="a.ipynb", action="insert", source=src)["ok"]
+
+
+kernel = pytest.mark.skipif(not __import__("importlib").util.find_spec("ipykernel"),
+                            reason="ipykernel is not installed")
+
+
+@kernel
+def test_cells_run_one_call_at_a_time_and_keep_their_state():
+    t = tools()
+    build(t, ["x = 21", "x * 2", "%time y = 1\nprint('y is', y)", "!echo from-shell",
+              "open('out.csv', 'w').write('a,b\\n1,2\\n')"])
+    first = call(t["notebook_execute"], path="a.ipynb", cells="0")
+    assert first["ok"] and first["new_kernel"] and first["kernel"]["state"] == "running"
+    again = call(t["notebook_execute"], path="a.ipynb", cells="1")
+    assert again["ran"][0]["outputs"][0]["text"] == "42", "x from the earlier call is still defined"
+    assert again["ran"][0]["execution_count"] == 2 and "new_kernel" not in again
+    rest = call(t["notebook_execute"], path="a.ipynb", cells="2-4")
+    texts = [o.get("text", "") for c in rest["ran"] for o in c["outputs"]]
+    assert any("Wall time" in x for x in texts), "an IPython magic runs, unlike notebook_run's runner"
+    assert any("from-shell" in x for x in texts), "and a shell line"
+    assert [f["filename"] for f in rest["files"]] == ["out.csv"], "a file a cell wrote is offered"
+    assert rest["files"][0]["download_url"].endswith(f"/{rest['files'][0]['file_id']}/download")
+    saved = nbp.load(session_workspace_dir(SESSION) / "a.ipynb")
+    assert saved["cells"][1]["execution_count"] == 2 and saved["cells"][1]["outputs"]
+
+
+@kernel
+def test_a_new_kernel_says_the_earlier_cells_have_not_run_in_it():
+    t = tools()
+    build(t, ["z = 5", "z + 1"])
+    got = call(t["notebook_execute"], path="a.ipynb", cells="1")
+    assert got["error"]["ename"] == "NameError"
+    assert any("new kernel" in n and "cells 0..0" in n for n in got["notes"])
+
+
+@kernel
+def test_a_cell_past_its_time_is_interrupted_and_the_kernel_keeps_its_state():
+    t = tools()
+    build(t, ["keep = 7", "import time\ntime.sleep(120)", "keep"])
+    assert call(t["notebook_execute"], path="a.ipynb", cells="0")["ok"]
+    got = call(t["notebook_execute"], path="a.ipynb", cells="1", timeout_seconds=10)
+    assert got["timed_out"]["cell"] == 1 and any("interrupted" in n for n in got["notes"])
+    assert call(t["notebook_execute"], path="a.ipynb", cells="2")["ran"][0]["outputs"][0]["text"] == "7"
+
+
+@kernel
+def test_restart_and_shutdown():
+    t = tools()
+    build(t, ["v = 1", "v"])
+    call(t["notebook_execute"], path="a.ipynb", cells="0")
+    assert "restarted" in call(t["notebook_kernel"], path="a.ipynb", action="restart")["note"]
+    assert call(t["notebook_execute"], path="a.ipynb", cells="1")["error"]["ename"] == "NameError"
+    assert "a.ipynb" in call(t["notebook_kernel"], action="status")["kernels"]
+    assert call(t["notebook_kernel"], path="a.ipynb", action="shutdown")["kernel"] == {"state": "none"}
+    assert live_kernels.kernels_in(session_workspace_dir(SESSION)) == {}
+
+
+def test_a_sandbox_that_cannot_hold_a_kernel_names_notebook_run():
+    t = tools(DisabledExecutor("docker backend unavailable"))
+    build(t, ["1"])
+    got = call(t["notebook_execute"], path="a.ipynb", cells="0")
+    assert got["ok"] is False and "notebook_run" in got["error"]
+
+
+def test_a_pip_line_is_the_hosts_to_install_not_the_kernels():
+    assert kernel_tools._for_kernel("!pip install rich\nimport rich") == \
+        "# !pip install rich  (installed by the host before this cell)\nimport rich"
+
+
+def test_idle_kernels_are_reaped(monkeypatch):
+    class Chan(live_kernels.KernelChannel):
+        closed = False
+
+        def close(self):
+            Chan.closed = True
+
+    k = live_kernels.LiveKernel(key=("/w", "a.ipynb"), channel=Chan())
+    live_kernels._KERNELS[k.key] = k
+    monkeypatch.setenv(live_kernels.IDLE_ENV, "60")
+    assert live_kernels.reap(now=k.last_used + 61) == ["a.ipynb"] and Chan.closed
+
+
+# --- the container -------------------------------------------------------------------------------
+
+def test_the_docker_kernel_keeps_the_run_posture_and_mounts_the_workspace(tmp_path):
+    ws, deps = tmp_path / "agentws_x", tmp_path / "agentws_x" / ".deps"
+    argv = DockerCodeExecutor(image="img").build_kernel_argv(ws, "agentkernel_1", "SRC", "sub", deps)
+    assert argv[:4] == ["docker", "run", "-i", "--rm"]
+    for flag in (["--network", "none"], ["--read-only"], ["--cap-drop", "ALL"]):
+        i = argv.index(flag[0])
+        assert argv[i:i + len(flag)] == flag
+    assert f"{ws}:/work:rw" in argv and f"{deps}:/work/.deps:ro" in argv
+    assert "MPLBACKEND=module://matplotlib_inline.backend_inline" in argv, \
+        "the image's Agg backend would hide every figure from the kernel"
+    assert argv[-5:] == ["img", "python", "-c", "SRC", "/work/sub"]
+
+
+def test_the_service_starts_a_kernel_only_in_a_workspace_under_its_root(tmp_path, monkeypatch):
+    from gateway.code_exec import server
+
+    root = tmp_path / "work"
+    ws = root / "agentws_conv_1"
+    ws.mkdir(parents=True)
+    monkeypatch.setenv("AGENT_CODE_EXEC_WORK_ROOT", str(root))
+    started = {}
+
+    class Proc:
+        def __init__(self, argv):
+            started["argv"] = argv
+
+        def alive(self):
+            return True
+
+        def read_lines(self, wait):
+            return ['{"bridge": "ready"}'], False
+
+        def close(self):
+            started["closed"] = True
+
+    monkeypatch.setattr(live_kernels, "PipeProcess", Proc)
+    monkeypatch.setattr(server, "_executor", DockerCodeExecutor(image="img"))
+    got = json.loads(server.start_kernel(None, {"workspace": str(ws)}).body)
+    assert started["argv"][2] == "-i" and f"{ws.resolve()}:/work:rw" in started["argv"]
+
+    class Req:
+        path_params = {"id": got["id"]}
+        query_params = {"wait": "0"}
+
+    assert json.loads(server.recv_kernel(Req(), {}).body) == {"lines": ['{"bridge": "ready"}'], "ended": False}
+    server.delete_kernel(Req(), {})
+    assert started["closed"]
+    for bad in (str(tmp_path), str(root / "elsewhere"), str(root / "agentexec_1")):
+        with pytest.raises(server.Refused):
+            server.start_kernel(None, {"workspace": bad})
+    with pytest.raises(server.Refused):
+        server.start_kernel(None, {"workspace": str(ws), "cwd": "../up"})
+
+
+# --- the page --------------------------------------------------------------------------------------
+
+def test_each_notebook_call_sends_the_notebook_to_the_page(monkeypatch):
+    t = tools()
+    build(t, ["1 + 1"])
+    sent = []
+    monkeypatch.setattr("agent_runtime.streaming_trace.emit_trace_event", lambda e, d: sent.append((e, d)))
+    ctx = plugins.TurnContext(peer="analyze", thread_id="t")
+    monkeypatch.setattr(ctx, "child_thread", lambda role: SESSION)
+    live.after_tool({"name": "notebook_edit"}, {"content": json.dumps({"ok": True, "path": "a.ipynb"})}, ctx)
+    (event, payload), = sent
+    assert event == "notebook" and payload["path"] == "a.ipynb"
+    assert payload["notebook"]["cells"][0]["source"] == ["1 + 1"] and payload["kernel"] == {"state": "none"}
+    sent.clear()
+    live.after_tool({"name": "execute_code"}, {"content": json.dumps({"path": "a.ipynb"})}, ctx)
+    monkeypatch.setattr("agent_runtime.client_profile.chat_only", lambda: True)
+    live.after_tool({"name": "notebook_edit"}, {"content": json.dumps({"ok": True, "path": "a.ipynb"})}, ctx)
+    assert sent == [], "another tool, or a chat-only client, gets nothing"
+    assert "notebook" in plugins.registry().stream_events()
+
+
+def test_images_past_the_budget_stay_in_the_file(monkeypatch):
+    monkeypatch.setattr(live, "IMAGE_BUDGET", 10)
+    nb = {"cells": [{"cell_type": "code", "outputs": [{"output_type": "display_data",
+                                                      "data": {"image/png": "A" * 40}}]}]}
+    out = live._bounded(nb)["cells"][0]["outputs"][0]["data"]
+    assert "image/png" not in out and "left out of the live view" in out["text/plain"]
+    assert nb["cells"][0]["outputs"][0]["data"]["image/png"], "the notebook itself is untouched"

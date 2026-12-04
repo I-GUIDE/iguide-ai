@@ -16,7 +16,9 @@ One tool, ``notebook_test_on_platform``, on a notebook in the conversation's wor
    cell past its time, stops the run (a timed-out cell's kernel is interrupted);
 4. the outputs are written into the local notebook, which is offered as a download, and the
    result says what each cell did, as ``notebook_run``'s does;
-5. the session and the run's directory are removed. The server is left to the hub's idle culler.
+5. the run's directory is removed from inside its kernel (the contents API sends deletions to the
+   trash and cannot remove hidden files), then the session. The server is left to the hub's idle
+   culler.
 
 Every call asks the user first (``before_tool``): the cells run on the platform's infrastructure,
 with its network, in an account other conversations share.
@@ -50,7 +52,7 @@ from agent_runtime.plugins.manifest import ANALYZE, Plugin, ToolFlags
 from agent_runtime.plugins.packages.notebook import (NotebookError, cell_view, load, save,
                                                      source_of)
 
-from .hub import Hub, HubError, execute
+from .hub import Hub, HubError, execute, expression_value
 
 TOOL = "notebook_test_on_platform"
 REMOTE_ROOT = "iguide-agent-tests"
@@ -146,8 +148,15 @@ def run_on_hub(hub: Hub, nb: Dict[str, Any], name: str, files: List[Tuple[str, P
     report["kernel"] = kernel
     uploaded: List[str] = []
     session_id = None
+    removed_by_kernel = False
     try:
         hub.ensure_server(min(START_SECONDS, total_seconds))
+        # A kernel the server lacks is found before anything is uploaded: without a kernel there
+        # is nothing to clean up from, and the contents API's deletions go to the trash.
+        kernels = hub.kernel_names()
+        if kernels and kernel not in kernels:
+            raise HubError(f"the hub has no kernel {kernel!r}; it has {kernels}. "
+                           "Set the notebook's kernelspec to one of them")
         hub.make_dir(REMOTE_ROOT)
         hub.make_dir(remote_dir)
         made = {REMOTE_ROOT, remote_dir}
@@ -168,8 +177,10 @@ def run_on_hub(hub: Hub, nb: Dict[str, Any], name: str, files: List[Tuple[str, P
         hub.put_notebook(remote_nb, clean)
         report["uploaded"] = uploaded
         session_id, kernel_id = hub.start_session(remote_nb, kernel)
-        ws = hub.connect(kernel_id)
+        ws = hub.connect(kernel_id, session_id)
+        kernel_dir = None
         try:
+            kernel_dir = _kernel_dir(ws, session_id, remote_dir, clock)
             # Like "Restart and run all": no cell in the range keeps an earlier run's outputs.
             for i, cell in enumerate(nb["cells"]):
                 if cell.get("cell_type") == "code" and (upto is None or i <= upto):
@@ -202,6 +213,8 @@ def run_on_hub(hub: Hub, nb: Dict[str, Any], name: str, files: List[Tuple[str, P
                                        "evalue": str(first.get("evalue", ""))[:1000]}
                     break
         finally:
+            if kernel_dir:
+                ws, removed_by_kernel = _remove_from_kernel(hub, ws, kernel_id, session_id, kernel_dir, clock)
             try:
                 ws.close()
             except Exception:  # noqa: BLE001 - a closed socket is the goal
@@ -211,9 +224,72 @@ def run_on_hub(hub: Hub, nb: Dict[str, Any], name: str, files: List[Tuple[str, P
     finally:
         if session_id:
             hub.end_session(session_id)
-        report["cleanup"] = _remove(hub, remote_dir, uploaded, name) if hub.server_url else {"removed": True}
+        if not hub.server_url:
+            report["cleanup"] = {"removed": True}
+        elif removed_by_kernel and not hub.exists(remote_dir):
+            report["cleanup"] = {"removed": True, "via": "kernel"}
+        else:
+            report["cleanup"] = {**_remove(hub, remote_dir, uploaded, name), "via": "contents API",
+                                 "note": TRASH_NOTE}
     report["seconds"] = round(clock() - started, 1)
     return report
+
+
+TRASH_NOTE = ("removed through the contents API, which on a server with delete_to_trash "
+              "(jupyter_server's default) moves the files to the account's trash rather than "
+              "deleting them, and cannot remove hidden files")
+CLEANUP_SECONDS = 60
+
+
+def _kernel_dir(ws: Any, session: str, remote_dir: str, clock) -> Optional[str]:
+    """The kernel's working directory, the run's directory on the server's disk, asked of the
+    kernel itself without running anything in the notebook's namespace (a silent request whose
+    user expression reads it). None when the kernel cannot say (a kernel in another language) or
+    the answer is not the run's directory, and then the contents API cleans up."""
+    got = execute(ws, "", session, CLEANUP_SECONDS, clock=clock, silent=True,
+                  user_expressions={"cwd": "__import__('os').getcwd()"})
+    cwd = expression_value(got, "cwd")
+    if isinstance(cwd, str) and cwd.replace("\\", "/").rstrip("/").endswith("/" + remote_dir):
+        return cwd
+    return None
+
+
+def _remove_from_kernel(hub: Hub, ws: Any, kernel_id: str, session: str, kernel_dir: str,
+                        clock) -> Tuple[Any, bool]:
+    """Remove the run's directory from inside its kernel. The contents API cannot do it fully:
+    jupyter_server's DELETE sends files to the trash by default, refuses hidden files (the
+    ``.ipynb_checkpoints`` it writes itself beside every notebook it saves, and whatever a cell
+    hides), and refuses a non-empty directory when the trash is off. A kernel still busy with a
+    timed-out cell is restarted first; its working directory survives a restart."""
+    code = f"__import__('shutil').rmtree({kernel_dir!r}, ignore_errors=True)"
+    check = {"left": f"__import__('os').path.exists({kernel_dir!r})"}
+    for attempt in range(2):
+        try:
+            got = execute(ws, code, session, CLEANUP_SECONDS, clock=clock, silent=True,
+                          user_expressions=check)
+            # ipykernel answers the first request after an error (an interrupted cell's
+            # KeyboardInterrupt included) with "aborted", unrun, under stop_on_error: ask again.
+            for _ in range(3):
+                if got.get("status") != "aborted":
+                    break
+                time.sleep(0.2)
+                got = execute(ws, code, session, CLEANUP_SECONDS, clock=clock, silent=True,
+                              user_expressions=check)
+        except HubError:
+            got = {"timed_out": True}
+        if not got["timed_out"]:
+            return ws, expression_value(got, "left") is False
+        if attempt or not hub.restart(kernel_id):
+            break
+        try:
+            ws.close()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            ws = hub.connect(kernel_id, session)
+        except HubError:
+            break
+    return ws, False
 
 
 def _remove(hub: Hub, remote_dir: str, uploaded: List[str], name: str) -> Dict[str, Any]:
@@ -222,9 +298,12 @@ def _remove(hub: Hub, remote_dir: str, uploaded: List[str], name: str) -> Dict[s
 
     def tree(path: str) -> None:
         try:
-            model = hub.request("GET", hub._contents(path) + "?content=1", ok=(200, 404)) or {}
+            status, model = hub.call("GET", hub._contents(path) + "?content=1", ok=(200, 404))
         except HubError:
-            model = {}
+            status, model = 0, {}
+        if status == 404:
+            return
+        model = model if isinstance(model, dict) else {}
         for child in model.get("content") or []:
             child_path = child.get("path") or f"{path}/{child.get('name')}"
             if child.get("type") == "directory":

@@ -110,6 +110,9 @@ export function mapTurn(turn: TurnCtx): TurnHooks {
   // downloading when the stream ended, and the end-of-turn snapshot was taken without it.
   // Each download is kept here, and `settle` waits for them before the turn ends.
   const layerLoads: Promise<unknown>[] = [];
+  // The agent's first layer of the turn brings the map's tab to the front (stage 212), the way a
+  // notebook it edits does. Once a turn: switch to another tab and its next layer stays behind.
+  let fronted = false;
   // Layers the agent sent that did not draw, one sentence each. Shown on the answer card, not
   // only in the trace: the trace is folded once the turn ends, and the answer above it may say
   // the layer is on the map.
@@ -211,7 +214,9 @@ export function mapTurn(turn: TurnCtx): TurnHooks {
     events: {
       map_layer: (p) => {
         const layer = parseMapLayer(p);
-        if (layer) layerLoads.push(drawLayer(layer));
+        if (!layer) return;
+        if (!fronted) { fronted = true; turn.shell.openMain('map'); }
+        layerLoads.push(drawLayer(layer));
       },
       // The agent changed layers already on the map (agent_runtime/map_control.py).
       map_action: (p) => {

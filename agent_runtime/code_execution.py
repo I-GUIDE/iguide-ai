@@ -1982,6 +1982,48 @@ class DockerCodeExecutor(CodeExecutor):
         argv += [self.image, "python", f"/work/{entrypoint or 'script.py'}"]
         return argv
 
+    def build_kernel_argv(self, workspace: Path, name: str, source: str, cwd: str = "",
+                          deps_cache: Optional[Path] = None, turn: Optional[str] = None,
+                          egress_profile: Optional[Dict[str, Any]] = None) -> List[str]:
+        """A live notebook kernel (stage 210): the run posture, held open with ``-i``.
+
+        The same limits, read-only root, dropped capabilities and network as a run. Two
+        differences, both because the kernel outlives a call: the conversation's workspace is
+        mounted itself rather than a per-run copy, so what a cell writes is in the workspace at
+        once, and the container's stdin and stdout carry the kernel protocol
+        (``agent_runtime/kernel_bridge.py``, passed as ``source``). The dependency cache stays
+        read-only, as in a run."""
+        egress = egress_args(name, turn, egress_profile, phase="run")
+        argv = [
+            "docker", "run", "-i", "--rm", "--init", "--name", name,
+            *(egress or ["--network", exec_network() or "none"]),
+            "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--memory", self.memory, "--cpus", self.cpus, "--pids-limit", self.pids,
+            "--workdir", "/work",
+            "--tmpfs", "/tmp:rw,size=256m,exec",
+            "--env", "HOME=/tmp",
+            "--env", "JUPYTER_RUNTIME_DIR=/tmp/jupyter-runtime",
+            "--env", "IPYTHONDIR=/tmp/ipython",
+            # The image sets MPLBACKEND=Agg for runs, which would override the kernel's inline
+            # backend: plt.show() drew nothing in the live kernel (seen in the browser, 210.2).
+            "--env", "MPLBACKEND=module://matplotlib_inline.backend_inline",
+            "-v", f"{workspace}:/work:rw",
+        ]
+        pythonpath = f"/work/{DEPS_DIRNAME}"
+        lib = method_library_dir() if extraction_enabled() else None
+        if lib:
+            argv += ["-v", f"{lib}:{METHOD_LIBRARY_MOUNT}:ro"]
+            pythonpath = f"{METHOD_LIBRARY_MOUNT}:{pythonpath}"
+        argv += ["--env", f"PYTHONPATH={pythonpath}"]
+        if deps_cache is not None:
+            argv += ["-v", f"{deps_cache}:/work/{DEPS_DIRNAME}:ro"]
+        user = _host_user()
+        if user:
+            argv += ["--user", user]
+        where = "/work/" + cwd.strip("/") if cwd.strip("/") else "/work"
+        argv += [self.image, "python", "-c", source, where]
+        return argv
+
     def build_install_argv(self, work: Path, deps: List[str], name: str,
                            deps_cache: Optional[Path] = None,
                            constraints: Optional[str] = None,

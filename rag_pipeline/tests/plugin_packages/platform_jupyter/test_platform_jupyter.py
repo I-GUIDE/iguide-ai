@@ -42,20 +42,32 @@ def store(tmp_path, monkeypatch):
     identity.reset_user(user)
 
 
+HOME = "/home/jovyan"
+
+
 class FakeKernel:
     """The kernel channel: each execute_request runs in one namespace, answered with stream,
-    execute_result or error, execute_reply and idle, plus one message for another client."""
+    execute_result or error, execute_reply and idle, plus one message for another client.
+
+    The host's own silent requests are answered as an IPython kernel would on the hub's disk: the
+    working directory is the notebook's folder under the server's root, ``shutil.rmtree`` of it
+    removes everything there (hidden files included), and user expressions are evaluated. A
+    ``language="r"`` kernel cannot evaluate Python expressions. ``HANG`` in a cell never answers;
+    ``WEDGE`` also leaves the kernel deaf to everything until it is restarted."""
 
     def __init__(self, hub):
         self.hub = hub
         # The kernel's working directory is the notebook's: open() reads the uploaded files.
-        folder = hub.sessions["s1"]["path"].rsplit("/", 1)[0]
+        folder = self.folder = hub.sessions["s1"]["path"].rsplit("/", 1)[0]
 
         def _open(name, *a, **kw):
             body = hub.files[f"{folder}/{name}"]
             return io.StringIO(base64.b64decode(body["content"]).decode())
 
-        self.ns: dict = {"open": _open}
+        def _hide(name):                            # a cell writing a hidden file
+            hub.files[f"{folder}/{name}"] = {"type": "file", "content": ""}
+
+        self.ns: dict = {"open": _open, "hide": _hide}
         self.queue: list = []
         self.count = 0
         self.closed = False
@@ -64,10 +76,43 @@ class FakeKernel:
         return json.dumps({"header": {"msg_type": kind}, "parent_header": {"msg_id": parent},
                            "content": content})
 
+    def _silent(self, mid, req):
+        code, exprs = req["content"]["code"], req["content"]["user_expressions"]
+        here = f"{HOME}/{self.folder}"
+        assert req["content"]["silent"] and not req["content"]["store_history"]
+        if self.hub.language == "python" and "rmtree" in code:
+            assert repr(here) in code, code
+            self.hub.wipe(self.folder)
+        answers = {}
+        for name, expr in exprs.items():
+            if self.hub.language != "python":
+                answers[name] = {"status": "error", "ename": "SyntaxError"}
+            elif "getcwd" in expr:
+                answers[name] = {"status": "ok", "data": {"text/plain": repr(here)}}
+            elif "exists" in expr:
+                left = self.hub.under(self.folder)
+                answers[name] = {"status": "ok", "data": {"text/plain": repr(bool(left))}}
+        self.queue.append(self._msg(mid, "execute_reply", {"status": "ok", "user_expressions": answers}))
+        self.queue.append(self._msg(mid, "status", {"execution_state": "idle"}))
+
     def send(self, raw):
         req = json.loads(raw)
-        assert req["header"]["msg_type"] == "execute_request"
+        assert req["header"]["msg_type"] == "execute_request" and req["channel"] == "shell"
         mid, code = req["header"]["msg_id"], req["content"]["code"]
+        if self.hub.wedged:
+            return
+        if self.hub.abort_next:
+            # ipykernel, after an interrupted cell under stop_on_error: the next request is
+            # answered "aborted" without running.
+            self.hub.abort_next = False
+            self.queue.append(self._msg(mid, "execute_reply", {"status": "aborted"}))
+            self.queue.append(self._msg(mid, "status", {"execution_state": "idle"}))
+            return
+        if req["content"]["silent"]:
+            return self._silent(mid, req)
+        if "WEDGE" in code:
+            self.hub.wedged = True
+            return
         if "HANG" in code:
             return                                  # nothing ever comes back
         self.count += 1
@@ -108,16 +153,37 @@ class FakeKernel:
         self.closed = True
 
 
+def _hidden(rel):
+    return any(part.startswith(".") for part in rel.split("/"))
+
+
 class FakeHub:
-    def __init__(self, *, running=True, echo_token_on=None):
+    """The hub and the account's server, as jupyter_server 2.x answers: a notebook PUT also writes
+    its ``.ipynb_checkpoints`` copy, a listing omits hidden files, DELETE of a hidden path is a
+    400, and DELETE moves files to the trash (``delete_to_trash``, the default)."""
+
+    def __init__(self, *, running=True, echo_token_on=None, language="python"):
         self.running = running
         self.files: dict = {}
         self.dirs: set = set()
+        self.trash: list = []
         self.sessions: dict = {}
         self.calls: list = []
         self.kernel = None
         self.interrupted = 0
+        self.restarted = 0
+        self.wedged = False
+        self.abort_next = False
+        self.language = language
         self.echo_token_on = echo_token_on
+
+    def under(self, folder):
+        return [p for p in [*self.files, *self.dirs] if p == folder or p.startswith(folder + "/")]
+
+    def wipe(self, folder):
+        for p in self.under(folder):
+            self.files.pop(p, None)
+            self.dirs.discard(p)
 
     def http(self, method, url, body):
         self.calls.append((method, url))
@@ -140,24 +206,37 @@ class FakeHub:
                     self.dirs.add(rel)
                 else:
                     self.files[rel] = body
+                    if body["type"] == "notebook":
+                        folder, name = rel.rsplit("/", 1)
+                        stem = name.rsplit(".", 1)[0]
+                        self.files[f"{folder}/.ipynb_checkpoints/{stem}-checkpoint.ipynb"] = body
                 return 201, {}
             if method == "GET":
+                if rel in self.files:
+                    return 200, {"type": "file"}
                 if rel not in self.dirs:
-                    return 404, None
+                    return 404, {"message": f"file or directory '/{rel}' does not exist", "reason": None}
                 children = [{"path": p, "name": p.rsplit("/", 1)[-1], "type": "file"}
-                            for p in self.files if p.rsplit("/", 1)[0] == rel]
+                            for p in self.files if p.rsplit("/", 1)[0] == rel and not _hidden(p)]
                 children += [{"path": d, "name": d.rsplit("/", 1)[-1], "type": "directory"}
-                             for d in self.dirs if d.rsplit("/", 1)[0] == rel and d != rel]
+                             for d in self.dirs if d.rsplit("/", 1)[0] == rel and d != rel
+                             and not _hidden(d)]
                 return 200, {"type": "directory", "content": children}
             if method == "DELETE":
+                if _hidden(rel):
+                    return 400, {"message": f"Cannot delete file or directory '{rel}'"}
+                if rel not in self.files and rel not in self.dirs:
+                    return 404, {"message": f"file or directory '/{rel}' does not exist", "reason": None}
+                for p in self.under(rel) if rel in self.dirs else [rel]:
+                    self.trash.append(p)            # send2trash: moved, not deleted
                 if rel in self.dirs:
-                    if any(p.startswith(rel + "/") for p in [*self.files, *self.dirs]):
-                        return 400, {"message": "Directory not empty"}
-                    self.dirs.discard(rel)
+                    self.wipe(rel)
                 else:
                     self.files.pop(rel, None)
                 return 204, None
         if rest == "sessions" and method == "POST":
+            if body["kernel"]["name"] not in ("python3", "ir"):
+                return 501, {"message": f"The '{body['kernel']['name']}' kernel is not available."}
             self.sessions["s1"] = body
             return 201, {"id": "s1", "kernel": {"id": "k1", "name": body["kernel"]["name"]}}
         if rest.startswith("sessions/") and method == "DELETE":
@@ -165,11 +244,18 @@ class FakeHub:
             return 204, None
         if rest == "kernels/k1/interrupt":
             self.interrupted += 1
+            self.abort_next = True
             return 204, None
+        if rest == "kernels/k1/restart" and method == "POST":
+            self.restarted += 1
+            self.wedged = False
+            return 200, {"id": "k1"}
+        if rest == "kernelspecs":
+            return 200, {"default": "python3", "kernelspecs": {"python3": {}, "ir": {}}}
         raise AssertionError(f"unexpected {method} {url}")
 
     def ws(self, url, headers):
-        assert url == "wss://jupyter.example.org/user/iguide-agent-test/api/kernels/k1/channels"
+        assert url == "wss://jupyter.example.org/user/iguide-agent-test/api/kernels/k1/channels?session_id=s1"
         assert headers == {"Authorization": f"token {TOKEN}"}
         self.kernel = FakeKernel(self)
         return self.kernel
@@ -229,8 +315,9 @@ def test_a_run_uploads_executes_brings_the_outputs_back_and_cleans_up():
     assert saved["cells"][1]["outputs"][0]["text"] == ["2\n"], "another client's message is not ours"
     assert saved["cells"][2]["outputs"][0]["data"]["text/plain"] == "42"
     assert saved["cells"][2]["execution_count"] == 2
-    assert got["cleanup"] == {"removed": True}
+    assert got["cleanup"] == {"removed": True, "via": "kernel"}
     assert not fake.files and fake.dirs == {pj.REMOTE_ROOT} and not fake.sessions
+    assert not fake.trash, "nothing went to the server's trash"
     assert fake.kernel.closed
     book = got["notebook"]
     assert book["filename"] == "analysis.ipynb" and book["file_id"].startswith("file_")
@@ -270,7 +357,7 @@ def test_a_cell_past_its_time_is_interrupted_and_reported():
     fake = FakeHub()
     got = run(fake, timeout_seconds=30)
     assert got["ok"] is False and got["timed_out"]["cell"] == 1
-    assert fake.interrupted == 1 and got["cleanup"] == {"removed": True}
+    assert fake.interrupted == 1 and got["cleanup"] == {"removed": True, "via": "kernel"}
 
 
 def test_a_stopped_server_is_started_first():
@@ -330,3 +417,185 @@ def test_a_missing_notebook_names_how_to_get_one():
     session_workspace_dir(SESSION)
     got = run(FakeHub())
     assert got["ok"] is False and "notebook_read" in got["error"]
+
+
+# --- checked against JupyterHub 6.2 and jupyter_server 2.21 (stage 193.1) ----------------------
+
+def test_cleanup_leaves_nothing_in_the_trash_or_hidden():
+    """jupyter_server's DELETE sends files to the trash by default and refuses hidden paths, among
+    them the .ipynb_checkpoints it writes beside every notebook it saves. The run's directory is
+    removed from inside its kernel instead."""
+    notebook([("code", "hide('.cache/tiles.bin')\n1")])
+    fake = FakeHub()
+    got = run(fake)
+    assert got["ok"] and got["cleanup"] == {"removed": True, "via": "kernel"}
+    assert [p for p in fake.files if p.startswith(pj.REMOTE_ROOT + "/")] == [], fake.files
+    assert fake.trash == []
+
+
+def test_a_kernel_that_cannot_clean_up_falls_back_to_the_contents_api_and_says_so():
+    notebook([("code", "1")])
+    fake = FakeHub(language="r")
+    got = run(fake)
+    assert got["cleanup"]["via"] == "contents API" and "trash" in got["cleanup"]["note"]
+    assert fake.trash, "what the note says: the server moved the files to its trash"
+
+
+def test_a_wedged_kernel_is_restarted_to_clean_up():
+    notebook([("code", "WEDGE = 1")])
+    fake = FakeHub()
+    got = run(fake, timeout_seconds=30)
+    assert got["timed_out"]["cell"] == 0
+    assert fake.restarted == 1 and got["cleanup"] == {"removed": True, "via": "kernel"}
+    assert not [p for p in fake.files if p.startswith(pj.REMOTE_ROOT + "/")] and not fake.trash
+
+
+def _hub_api(models, posts=None, post_status=202, post_body=None):
+    """An http stub for the hub's user API only: GET answers the next model in turn."""
+    seq = list(models)
+
+    def http(method, url, body):
+        if method == "POST":
+            (posts if posts is not None else []).append(url)
+            return post_status, post_body
+        return 200, seq.pop(0) if len(seq) > 1 else seq[0]
+    return http
+
+
+def test_the_server_url_is_joined_to_the_hubs_origin_not_its_base_path():
+    """The server model's url already carries the hub's base path (/jupyter/user/<u>/)."""
+    http = _hub_api([{"servers": {"": {"ready": True, "url": "/jupyter/user/u/"}}}])
+    hub = hubmod.Hub("https://example.org/jupyter", "u", TOKEN, http=http, sleep=lambda s: None)
+    assert hub.ensure_server(5) == "https://example.org/jupyter/user/u/"
+
+
+def test_a_server_on_another_host_is_refused():
+    http = _hub_api([{"servers": {"": {"ready": True, "url": "/user/u/",
+                                       "full_url": "https://u.users.example.org/user/u/"}}}])
+    hub = hubmod.Hub("https://example.org", "u", TOKEN, http=http, sleep=lambda s: None)
+    with pytest.raises(hubmod.HubError, match="own host"):
+        hub.ensure_server(5)
+
+
+def test_a_failed_spawn_is_reported_at_once():
+    """Started, then gone from the user's servers, not pending: the spawner gave up."""
+    naps, posts = [], []
+    http = _hub_api([{"servers": {}}, {"servers": {"": {"pending": "spawn", "ready": False}}},
+                     {"servers": {}}], posts=posts)
+    hub = hubmod.Hub("https://example.org", "u", TOKEN, http=http, sleep=naps.append)
+    with pytest.raises(hubmod.HubError, match="failed to start"):
+        hub.ensure_server(300)
+    assert len(posts) == 1 and len(naps) <= 2
+
+
+def test_a_refused_start_says_why():
+    """POST .../server answers 201 or 202; a 400 is a refusal, not 'already running' (the tool
+    posts only when the server is neither ready nor pending)."""
+    http = _hub_api([{"servers": {}}], post_status=400, post_body={"message": "bad user_options"})
+    hub = hubmod.Hub("https://example.org", "u", TOKEN, http=http, sleep=lambda s: None)
+    with pytest.raises(hubmod.HubError, match="bad user_options"):
+        hub.ensure_server(0.2)
+
+
+def test_a_kernel_the_hub_lacks_names_the_ones_it_has():
+    ws = notebook([("code", "1")])
+    nb = nbp.load(ws / "analysis.ipynb")
+    nb["metadata"]["kernelspec"] = {"name": "python3-gis", "display_name": "GIS", "language": "python"}
+    nbp.save(ws / "analysis.ipynb", nb)
+    fake = FakeHub()
+    got = run(fake)
+    assert "python3-gis" in got["hub_error"] and "['ir', 'python3']" in got["hub_error"]
+    assert not fake.files and not fake.trash, "found before anything was uploaded"
+
+
+class Script:
+    """A kernel channel that answers one request with the messages a test scripts."""
+
+    def __init__(self, frames):
+        self.frames, self.sent = frames, None
+
+    def send(self, raw):
+        self.sent = json.loads(raw)
+
+    def recv(self, timeout=None):
+        if not self.frames:
+            raise TimeoutError
+        frame = self.frames.pop(0)
+        return frame(self.sent["header"]["msg_id"]) if callable(frame) else frame
+
+
+def _m(kind, content):
+    return lambda mid: json.dumps({"header": {"msg_type": kind}, "parent_header": {"msg_id": mid},
+                                   "content": content})
+
+
+def _done():
+    return [_m("execute_reply", {"status": "ok", "execution_count": 1}),
+            _m("status", {"execution_state": "idle"})]
+
+
+def test_update_display_data_updates_the_display_in_place():
+    ws = Script([_m("display_data", {"data": {"text/plain": "0%"}, "metadata": {},
+                                     "transient": {"display_id": "bar"}}),
+                 _m("update_display_data", {"data": {"text/plain": "100%"}, "metadata": {},
+                                            "transient": {"display_id": "bar"}}), *_done()])
+    got = hubmod.execute(ws, "x", "s", 5)
+    assert got["outputs"] == [{"output_type": "display_data", "data": {"text/plain": "100%"}, "metadata": {}}]
+
+
+def test_clear_output_with_wait_clears_when_the_next_output_arrives():
+    ws = Script([_m("stream", {"name": "stdout", "text": "step 1\n"}),
+                 _m("clear_output", {"wait": True}),
+                 _m("stream", {"name": "stdout", "text": "step 2\n"}), *_done()])
+    got = hubmod.execute(ws, "x", "s", 5)
+    assert got["outputs"] == [{"output_type": "stream", "name": "stdout", "text": ["step 2\n"]}]
+    ws = Script([_m("stream", {"name": "stdout", "text": "last\n"}),
+                 _m("clear_output", {"wait": True}), *_done()])
+    assert hubmod.execute(ws, "x", "s", 5)["outputs"][0]["text"] == ["last\n"], \
+        "a wait that no output follows clears nothing"
+
+
+def test_a_binary_frame_is_read_not_fatal():
+    """A message with buffers arrives as jupyter_server's binary frame: offsets, JSON, buffers."""
+    import struct
+
+    def binary(mid):
+        body = json.dumps({"header": {"msg_type": "display_data"}, "parent_header": {"msg_id": mid},
+                           "content": {"data": {"text/plain": "widget"}, "metadata": {}}}).encode()
+        buf = b"\x00\x01\x02"
+        start = 4 + 4 * 2
+        return struct.pack("!3I", 2, start, start + len(body)) + body + buf
+
+    ws = Script([binary, *_done()])
+    got = hubmod.execute(ws, "x", "s", 5)
+    assert got["outputs"][0]["data"] == {"text/plain": "widget"}
+
+
+def test_execute_reply_before_or_after_idle_both_complete_and_late_output_counts():
+    ws = Script([_m("status", {"execution_state": "busy"}),
+                 _m("execute_reply", {"status": "ok", "execution_count": 3}),
+                 _m("stream", {"name": "stdout", "text": "late\n"}),
+                 _m("status", {"execution_state": "idle"})])
+    got = hubmod.execute(ws, "x", "s", 5)
+    assert got["outputs"][0]["text"] == ["late\n"] and got["execution_count"] == 3
+    ws = Script([_m("status", {"execution_state": "idle"}),
+                 _m("execute_reply", {"status": "ok", "execution_count": 4})])
+    assert hubmod.execute(ws, "x", "s", 5)["execution_count"] == 4
+
+
+def test_a_timed_out_cell_keeps_its_stream_in_nbformat_shape():
+    ws = Script([_m("stream", {"name": "stdout", "text": "a\nb\n"})])
+    got = hubmod.execute(ws, "x", "s", 0.2)
+    assert got["timed_out"] and got["outputs"][0]["text"] == ["a\n", "b\n"]
+
+
+def test_a_closed_socket_is_a_hub_error():
+    class Closed:
+        def send(self, raw):
+            pass
+
+        def recv(self, timeout=None):
+            raise ConnectionError("closed")
+
+    with pytest.raises(hubmod.HubError, match="websocket closed"):
+        hubmod.execute(Closed(), "x", "s", 5)

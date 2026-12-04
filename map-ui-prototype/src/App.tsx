@@ -13,7 +13,7 @@ import {
   type TraceLine } from './agentClient';
 import { host } from './shell/host';
 import { MainPanes } from './shell/MainPanes';
-import { closeTab, openTab, type Tabs } from './shell/tabs';
+import { closeTab, openTab, type Tabs, baseKey } from './shell/tabs';
 import { ShellProvider, SlotList } from './shell/ShellContext';
 import type { Shell, ShellFile, TurnCtx, TurnHooks, TurnRequest, UploadHooks } from './shell/plugin';
 import { AuthError, authMessage } from './auth';
@@ -123,7 +123,7 @@ export default function App() {
   // notebook, a run being followed.
   const [openKeys, setOpenKeys] = useState<string[]>([]);
   const mainOpen = mainShown && openKeys.length > 0;
-  const mainPane = host.keyed('main', mainKey);
+  const mainPane = host.keyed('main', mainKey && baseKey(mainKey));
   // The left panel (stage 146): Chats, then a section per entry of the `tabs` slot, switched by
   // one control, and hidden or shown from the top bar's toggle. Which section is open and whether
   // the panel is shown are kept with the page's settings, so a reload does not reopen what the
@@ -774,12 +774,19 @@ export default function App() {
   mainRef.current = { open: mainOpen, key: mainKey, keys: openKeys, shown: mainShown };
   // Read through the ref: the actions below are memoized once and must see the current tabs.
   const tabsNow = (): Tabs => ({ keys: mainRef.current.keys, front: mainRef.current.key, shown: mainRef.current.shown });
-  const apply = (t: Tabs) => { setOpenKeys(t.keys); setMainKey(t.front); setMainShown(t.shown); };
+  // The ref is written here too, not only on the next render: two opens in one tick (a turn's
+  // events arrive together: a notebook read, its edit, a map layer) must each see the one before,
+  // or the last call wins and the others' tabs are lost (stage 212, found by the replayed turn).
+  const apply = (t: Tabs) => {
+    mainRef.current = { ...mainRef.current, keys: t.keys, key: t.front, shown: t.shown,
+                        open: t.shown && t.keys.length > 0 };
+    setOpenKeys(t.keys); setMainKey(t.front); setMainShown(t.shown);
+  };
   const openMain = useCallback((key?: string, opts?: { background?: boolean }) => {
     const now = mainRef.current;
     // A key that names no entry opens nothing: "open the map" on a page without one is a no-op.
     const want = key ?? (now.keys.includes(now.key ?? '') ? now.key : now.keys[0] ?? now.key);
-    if (!want || !host.keyed('main', want)) return;
+    if (!want || !host.keyed('main', baseKey(want))) return;
     apply(openTab(tabsNow(), want, opts?.background));
   }, []);
   // Close one tab (the one in front unless named); the pane closes with its last one.
@@ -788,10 +795,10 @@ export default function App() {
     if (gone) apply(closeTab(tabsNow(), gone));
   }, []);
   // Hide the pane, keeping its tabs, for the chat to take the width.
-  const hideMain = useCallback(() => setMainShown(false), []);
+  const hideMain = useCallback(() => { mainRef.current = { ...mainRef.current, shown: false, open: false }; setMainShown(false); }, []);
   const toggleMain = useCallback((key?: string) => {
     const now = mainRef.current;
-    const want = key && host.keyed('main', key) ? key : now.key;
+    const want = key && host.keyed('main', baseKey(key)) ? key : now.key;
     if (now.open && now.key === want) { closeMain(want ?? undefined); return; }
     openMain(want ?? undefined);
   }, [closeMain, openMain]);
@@ -799,7 +806,7 @@ export default function App() {
   // seam moved behind another tab) can measure itself again.
   const shownPane = mainOpen ? mainKey : null;
   useEffect(() => {
-    if (shownPane) requestAnimationFrame(() => host.keyed('main', shownPane)?.onShown?.());
+    if (shownPane) requestAnimationFrame(() => host.keyed('main', baseKey(shownPane))?.onShown?.());
   }, [shownPane]);
   // This conversation's files: what was attached, and what its turns produced. Not every file
   // this browser has seen: a plugin's view is told about the conversation it is opened in.
@@ -987,7 +994,7 @@ export default function App() {
               // Once the browser has laid the new width out, the pane settles (the map resizes
               // and re-frames once; the per-frame refit was suppressed during the drag).
               requestAnimationFrame(() => {
-                for (const k of openKeys) host.keyed('main', k)?.onResizeEnd?.();
+                for (const k of new Set(openKeys.map(baseKey))) host.keyed('main', k)?.onResizeEnd?.();
               });
             }}
           />

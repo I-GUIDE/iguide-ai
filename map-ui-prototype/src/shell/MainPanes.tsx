@@ -8,10 +8,11 @@
 // size, and never by display:none: MapLibre mounted in a display:none box never fires `load` and
 // freezes its canvas, which the pane once did (AGENTS.md, "Verifying UI and delivery changes").
 import { host } from './host';
+import { baseKey, instanceOf } from './tabs';
 
 function TabName({ k }: { k: string }) {
-  const entry = host.keyed('main', k);
-  const live = entry?.useLabel?.();
+  const entry = host.keyed('main', baseKey(k));
+  const live = entry?.useLabel?.(instanceOf(k));
   return <>{live || entry?.label || k}</>;
 }
 
@@ -59,13 +60,15 @@ export function MainPanes({ keys, active, onPick, onClose, onHide }: {
       )}
       <div className="mainpanes-body">
         {keys.map((k) => {
-          const entry = host.keyed('main', k);
+          // A tab of one thing an entry shows (`notebook#<path>`, stage 212) mounts the entry's
+          // component with that thing.
+          const entry = host.keyed('main', baseKey(k));
           if (!entry) return null;
           const on = k === active;
           return (
             <div key={k} className={`mainpane${on ? ' on' : ''}`} role={strip ? 'tabpanel' : undefined}
                  aria-hidden={on ? undefined : true}>
-              <entry.Component />
+              <entry.Component instance={instanceOf(k)} />
             </div>
           );
         })}

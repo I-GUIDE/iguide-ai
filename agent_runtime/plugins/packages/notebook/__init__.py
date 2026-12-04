@@ -20,6 +20,17 @@ Why the whole notebook from the top on every run, and not one cell: each sandbox
 container, so there is no kernel whose state a single cell could build on. Running from the top is
 what "Restart and run all" does, and it is the result a reader of the notebook will get.
 
+Stage 210 adds the other way of working, a live kernel (``kernel_tools.py``):
+
+- ``notebook_execute`` runs one cell or a range in the notebook's own IPython kernel, kept alive
+  in the sandbox (``agent_runtime/live_kernels.py``), so a cell builds on the state the earlier
+  ones left, and ``%`` magics and ``!`` lines run;
+- ``notebook_kernel`` reports, interrupts, restarts or shuts down that kernel.
+
+After every notebook tool call the notebook is sent to the page (``live.py``, a ``notebook``
+stream event), where the notebook pane shows it and lets the user run or edit a cell through the
+panel actions this manifest declares.
+
 Only code that the sandbox runs ever executes a cell. This module reads and writes JSON in the
 workspace and starts the run; it never executes a cell itself.
 """
@@ -38,11 +49,6 @@ JOB = ".notebook/job.json"
 OUTPUT_CHARS = 1500           # of one output, shown by notebook_read and notebook_run
 READ_CHARS = 30000            # of one notebook_read result, before the remaining cells are left out
 ACTIONS = ("replace", "patch", "insert", "delete")
-#: The stream event that carries a notebook to the page's notebook panel (stage NB1): every cell
-#: whole, with its outputs, on the side channel. The model reads the tools' own short results.
-NOTEBOOK_EVENT = "notebook"
-EVENT_TEXT_CHARS = 20000      # of one text output in the event
-EVENT_IMAGE_CHARS = 4_000_000  # of all images in one event, as base64; past it an image is named
 LIST_LIMIT = 100
 _PIP_RE = re.compile(r"^\s*[!%]\s*pip\s+install\s+(.+)$")
 
@@ -267,48 +273,7 @@ def run_report(nb: Dict[str, Any], run_id: str) -> Dict[str, Any]:
     return {"ran": ran, "error": error}
 
 
-# --- what the page's panel shows (stage NB1) ----------------------------------------------------
-
-def _panel_output(output: Dict[str, Any], budget: List[int]) -> Dict[str, Any]:
-    """One output whole, for the panel: text (clipped long), an error with its traceback, and a
-    PNG as base64 while the event's image budget lasts."""
-    kind = output.get("output_type")
-    if kind == "stream":
-        return {"type": output.get("name", "stdout"),
-                "text": _clip(source_of({"source": output.get("text")}), EVENT_TEXT_CHARS)}
-    if kind == "error":
-        # The runner's lines end in a newline; Jupyter's own do not.
-        lines = [str(t) for t in output.get("traceback") or []]
-        tb = re.sub(r"\x1b\[[0-9;]*m", "", "".join(t if t.endswith("\n") else t + "\n" for t in lines))
-        return {"type": "error", "ename": str(output.get("ename") or ""),
-                "evalue": _clip(output.get("evalue"), 2000), "traceback": _clip(tb, EVENT_TEXT_CHARS)}
-    data = output.get("data") or {}
-    out: Dict[str, Any] = {"type": kind}
-    if "text/plain" in data:
-        out["text"] = _clip(source_of({"source": data["text/plain"]}), EVENT_TEXT_CHARS)
-    png = data.get("image/png")
-    if png:
-        raw = (png if isinstance(png, str) else "".join(png)).replace("\n", "")
-        if len(raw) <= budget[0]:
-            budget[0] -= len(raw)
-            out["png"] = raw
-        else:
-            out["image_omitted"] = f"image/png, about {max(1, len(raw) * 3 // 4 // 1024)} KB"
-    return out
-
-
-def panel_view(nb: Dict[str, Any], path: str) -> Dict[str, Any]:
-    """The notebook as the panel draws it: every cell whole, each output whole."""
-    budget = [EVENT_IMAGE_CHARS]
-    cells = []
-    for i, cell in enumerate(nb["cells"]):
-        view: Dict[str, Any] = {"index": i, "type": cell.get("cell_type"), "source": source_of(cell)}
-        if cell.get("cell_type") == "code":
-            view["execution_count"] = cell.get("execution_count")
-            view["outputs"] = [_panel_output(o, budget) for o in cell.get("outputs") or []]
-        cells.append(view)
-    return {"path": path, "cells": cells}
-
+# --- the conversation's notebooks (stage NB1) ----------------------------------------------------
 
 def _skip(rel: Path) -> bool:
     return any(part.startswith(".") or part == "skills" for part in rel.parts[:-1])
@@ -338,44 +303,6 @@ def list_notebooks(workspace: Optional[Path]) -> List[Dict[str, Any]]:
                 found[name] = {"path": name, "where": "conversation files",
                                "file_id": record.get("file_id")}
     return list(found.values())[:LIST_LIMIT]
-
-
-def show_in_panel(call: Dict[str, Any], result: Dict[str, Any], ctx: Any) -> None:
-    """``after_tool``: send the notebook a tool read, changed or ran to the page's notebook
-    panel, whoever called the tool (the agent in a turn, or the panel's own button). A listing
-    goes as the list. The page refreshes from this event, so what it shows is the file."""
-    from agent_runtime.client_profile import chat_only
-    from agent_runtime.code_execution import session_workspace_dir
-    from agent_runtime.streaming_trace import emit_trace_event
-
-    if call.get("name") not in ("notebook_read", "notebook_edit", "notebook_run") or chat_only():
-        return
-    try:
-        out = json.loads(result.get("content") or "")
-    except (TypeError, ValueError):
-        return
-    if not isinstance(out, dict):
-        return
-    if "notebooks" in out:
-        emit_trace_event(NOTEBOOK_EVENT, {"notebooks": out["notebooks"]})
-        return
-    rel = out.get("path")
-    session = ctx.child_thread("codeexec") if getattr(ctx, "thread_id", None) else None
-    ws = session_workspace_dir(session) if session else None
-    if not rel or ws is None:
-        return
-    try:
-        nb = load(ws / rel)
-    except NotebookError:
-        return
-    view = panel_view(nb, str(rel))
-    view["by"] = call.get("name")
-    if call.get("name") == "notebook_run":
-        view["run"] = {k: out.get(k) for k in ("ok", "upto", "timed_out", "stderr")
-                       if out.get(k) is not None}
-        if out.get("error"):
-            view["run"]["error_cell"] = out["error"].get("cell")
-    emit_trace_event(NOTEBOOK_EVENT, view)
 
 
 # --- the tools --------------------------------------------------------------------------------
@@ -566,7 +493,53 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
                        "like 'Restart and run all'; the first error stops it.")
         return json.dumps(out, ensure_ascii=False, default=str)
 
+    def notebook_execute(path: str, cells: str = "", timeout_seconds: Optional[int] = None,
+                         dependencies: Optional[List[str]] = None, restart: bool = False) -> str:
+        from .kernel_tools import _json, execute_cells
+
+        try:
+            target = _find(path)
+            out = execute_cells(session=session_id, ws=_workspace(), target=target, rel=_rel(target),
+                                cells=cells, timeout_seconds=timeout_seconds,
+                                dependencies=dependencies, restart_first=bool(restart),
+                                executor=executor)
+        except (NotebookError, ValueError, OSError) as exc:
+            return _fail(exc)
+        return _json(out)
+
+    def notebook_kernel(path: str = "", action: str = "status") -> str:
+        from .kernel_tools import _json, kernel_action
+
+        try:
+            rel = _rel(_target(path)) if str(path or "").strip() else None
+            out = kernel_action(ws=_workspace(), rel=rel, action=action)
+        except (NotebookError, ValueError, OSError) as exc:
+            return _fail(exc)
+        return _json(out)
+
     return [
+        StructuredTool.from_function(
+            func=accept_null_defaults(notebook_execute), name="notebook_execute",
+            description=(
+                "Run code cells of a notebook in its live Jupyter (IPython) kernel in the sandbox, "
+                "as a person runs cells in Jupyter: the kernel keeps its variables between calls, "
+                "so a cell can use what earlier cells defined, and %magics and !shell lines run. "
+                "`cells`: '3' for one cell, '2-5' for a span, '' for all, in order; the first "
+                "error stops. The kernel starts on first use (a new kernel has run nothing yet); "
+                "`restart=true` restarts it first. Outputs are written into the notebook and "
+                "summarised here; files the cells wrote are offered as downloads. The sandbox has "
+                "no network: packages the cells import, '!pip install' lines and `dependencies` "
+                "are installed before the cells run. `timeout_seconds`: the whole call, default "
+                "300, at most 1800; a cell past it is interrupted."),
+        ),
+        StructuredTool.from_function(
+            func=accept_null_defaults(notebook_kernel), name="notebook_kernel",
+            description=(
+                "The live kernel of a notebook (see notebook_execute). `action`: 'status' (with "
+                "no `path`, every kernel of this conversation), 'interrupt' a running cell, "
+                "'restart' (every variable is lost), 'shutdown'. Idle kernels shut down by "
+                "themselves after a while."),
+        ),
         StructuredTool.from_function(
             func=accept_null_defaults(notebook_read), name="notebook_read",
             description=(
@@ -616,36 +589,50 @@ def _when(ctx: Any) -> bool:
     return bool(on and ctx.thread_id and ctx.handles.get("single_loop"))
 
 
+def prompt_sections(ctx: Any) -> Optional[List[str]]:
+    return ["\nJupyter notebooks: notebook_execute runs cells in a live kernel that keeps its state "
+            "between calls, as in Jupyter, so a notebook can be built and checked a cell at a time. "
+            "notebook_run runs the whole notebook from the top in a fresh interpreter, the result a "
+            "reader gets. The user sees the notebook beside the chat as it changes, and can run or "
+            "edit cells there too, so read a cell again before patching it.\n"]
+
+
 _CELL = "\n\nThe cell's source:\n\n```\n{source}\n```"
 
-#: The notebook panel (stage NB1). The page's ``notebook`` widget draws it: a picker, the cells,
-#: their outputs. These controls are everything its buttons may do. The tool buttons run through
-#: panel_run (guards, the turn log, a ledger row the agent's next turn reads), and a value written
-#: here as it is ("replace") is the only value its button can send. The prompt buttons put a
-#: question in the composer for the user to read and send.
+#: The notebook panel (stages NB1 and 210.2). The page's ``notebook`` widget draws it: a picker,
+#: the cells with their outputs, the kernel's state. These controls are everything its buttons
+#: may do. The tool buttons run through panel_run (guards, the turn log, a ledger row the agent's
+#: next turn reads), and a value written here as it is ("replace", "interrupt", ``True``) is the
+#: only value its button can send. The prompt buttons put a question in the composer for the user
+#: to read and send. ``error`` is the page's text for the cell's error, or a line saying it had
+#: none.
 PANEL = {
     "title": "Notebook", "slot": "composer", "widget": "notebook",
     "controls": [
         {"type": "text", "text": (
-            "Each run restarts from the top in a fresh sandbox with no network, like 'Restart "
-            "and run all': no state is kept between runs, and the first error stops it.")},
+            "Cells run in a live kernel in the sandbox, with no network. It keeps its variables "
+            "between runs, as in Jupyter; Run all restarts it and runs every cell from the top.")},
         {"type": "input", "id": "path", "label": "Notebook"},
         {"type": "input", "id": "index", "label": "Cell"},
-        {"type": "input", "id": "upto", "label": "Run up to cell"},
+        {"type": "input", "id": "error", "label": "The cell's error"},
         {"type": "source", "id": "source", "label": "Cell source", "language": "python"},
         {"type": "button", "label": "Open", "action": "tool", "tool": "notebook_read",
          "args": {"path": "{path}"}},
-        {"type": "button", "label": "Run all", "action": "tool", "tool": "notebook_run",
-         "args": {"path": "{path}"}},
-        {"type": "button", "label": "Run up to here", "action": "tool", "tool": "notebook_run",
-         "args": {"path": "{path}", "upto": "{upto}"}},
+        {"type": "button", "label": "Run this cell", "action": "tool", "tool": "notebook_execute",
+         "args": {"path": "{path}", "cells": "{index}"}},
+        {"type": "button", "label": "Run all", "action": "tool", "tool": "notebook_execute",
+         "args": {"path": "{path}", "restart": True}},
+        {"type": "button", "label": "Interrupt", "action": "tool", "tool": "notebook_kernel",
+         "args": {"path": "{path}", "action": "interrupt"}},
+        {"type": "button", "label": "Restart", "action": "tool", "tool": "notebook_kernel",
+         "args": {"path": "{path}", "action": "restart"}},
         {"type": "button", "label": "Save cell", "action": "tool", "tool": "notebook_edit",
          "args": {"path": "{path}", "action": "replace", "index": "{index}", "source": "{source}"}},
         {"type": "button", "label": "Explain", "action": "prompt",
          "template": "Explain cell {index} of the notebook {path}." + _CELL},
         {"type": "button", "label": "Fix", "action": "prompt",
-         "template": ("Fix cell {index} of the notebook {path}, and run the notebook up to it to "
-                      "check the fix." + _CELL)},
+         "template": ("Fix cell {index} of the notebook {path}, and run it in the kernel to check "
+                      "the fix." + _CELL + "\n\n{error}")},
         {"type": "button", "label": "Extend", "action": "prompt",
          # The user finishes the sentence: the staged text ends where they type.
          "template": ("Cell {index} of the notebook {path}:\n\n```\n{source}\n```\n\n"
@@ -653,16 +640,24 @@ PANEL = {
     ],
 }
 
+from . import live as _live  # noqa: E402
+
 PLUGIN = Plugin(
     id="notebook", peers=ANALYZE, order=205, tools=_tools, when=_when,
-    panel=PANEL, after_tool=show_in_panel, events=frozenset({NOTEBOOK_EVENT}),
     # None answered from the turn's log: a read must see the last edit, and a run has effects.
     flags={"notebook_read": ToolFlags(idempotent=False),
            "notebook_edit": ToolFlags(idempotent=False),
-           # A run is an execution record (stage 197): it runs execute_code itself.
-           "notebook_run": ToolFlags(idempotent=False, executes_code=True)},
-    about="reading, editing and running Jupyter notebooks; cells run in the sandbox",
-    summary="reading, editing cell by cell, and running Jupyter notebooks in the sandbox",
+           "notebook_kernel": ToolFlags(idempotent=False),
+           # A run is an execution record (stage 197): notebook_run runs execute_code itself, and
+           # notebook_execute runs cells in the sandbox's live kernel (stage 210).
+           "notebook_run": ToolFlags(idempotent=False, executes_code=True),
+           "notebook_execute": ToolFlags(idempotent=False, executes_code=True)},
+    after_tool=_live.after_tool, events=frozenset({_live.EVENT}), panel=PANEL,
+    prompt_sections=prompt_sections,
+    about="reading, editing and running Jupyter notebooks, in a live kernel or from the top; cells "
+          "run in the sandbox",
+    summary="reading, editing cell by cell, and running Jupyter notebooks in a live kernel in the "
+            "sandbox",
     summary_order=155,
     enabled_by="code execution, in the single loop",
 )

@@ -1,5 +1,5 @@
 // node check for the pane's tab rules (stage 209): npm run check:tabs
-import { closeTab, openTab, type Tabs } from './tabs';
+import { baseKey, closeTab, instanceOf, openTab, tabKey, type Tabs } from './tabs';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -26,6 +26,15 @@ eq('closing a tab behind keeps the front', closeTab(three, 'view'), { keys: ['ma
 eq('closing the last tab closes the pane', closeTab(map, 'map'), { keys: [], front: 'map', shown: false });
 eq('closing one that is not open changes nothing', closeTab(three, 'admin-run'), three);
 eq('closing behind a hidden pane keeps it hidden', closeTab({ ...three, shown: false }, 'notebook'), { keys: ['map', 'view'], front: 'map', shown: false });
+
+// Stage 212: one entry in several tabs, one per thing it shows.
+eq('a tab of what an entry shows names the entry and the thing', tabKey('notebook', 'a/b.ipynb'), 'notebook#a/b.ipynb');
+eq('with nothing to show it is the entry\'s own tab', [tabKey('notebook', null), tabKey('notebook', '')], ['notebook', 'notebook']);
+eq('the entry is read back from either', [baseKey('notebook#a/b.ipynb'), baseKey('map')], ['notebook', 'map']);
+eq('what it shows is read back whole, # and all', [instanceOf('notebook#x#1.ipynb'), instanceOf('map')], ['x#1.ipynb', undefined]);
+const two = openTab(openTab(map, tabKey('notebook', 'a.ipynb')), tabKey('notebook', 'b.ipynb'));
+eq('two notebooks are two tabs', two.keys, ['map', 'notebook#a.ipynb', 'notebook#b.ipynb']);
+eq('the same notebook again is the same tab', openTab(two, tabKey('notebook', 'a.ipynb')).keys, two.keys);
 
 console.log(failed ? `\n${failed} failed` : '\nall tab checks passed');
 if (failed) process.exit(1);

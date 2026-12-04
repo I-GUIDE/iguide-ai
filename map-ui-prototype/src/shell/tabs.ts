@@ -28,3 +28,24 @@ export function closeTab(t: Tabs, key: string): Tabs {
   const at = t.keys.indexOf(key);
   return { keys, front: keys[Math.max(at - 1, 0)], shown: t.shown };
 }
+
+// One entry of the `main` slot can be open in several tabs, one per thing it shows (the notebook,
+// one tab per notebook): the tab's key is the entry's key, `#`, and what it shows (stage 212). The
+// entry is found by the part before the first `#`; the rest is handed to its component.
+
+/** The `main` entry a tab belongs to. */
+export function baseKey(key: string): string {
+  const at = key.indexOf('#');
+  return at < 0 ? key : key.slice(0, at);
+}
+
+/** What the tab shows, or undefined for the entry's own tab. */
+export function instanceOf(key: string): string | undefined {
+  const at = key.indexOf('#');
+  return at < 0 ? undefined : key.slice(at + 1);
+}
+
+/** The tab of `base` showing `instance`; the entry's own tab when there is none. */
+export function tabKey(base: string, instance?: string | null): string {
+  return instance ? `${base}#${instance}` : base;
+}
