@@ -177,9 +177,10 @@ def run_child(parent: Any, agent: str, task: str, files: Optional[List[str]] = N
     allowed = {getattr(t, "name", "") for t in tools}
 
     def prepare(found: List[Any], **kwargs: Any) -> List[Any]:
-        # The peers' preparation adds the skill tools to every list it is given. A child binds
-        # exactly its definition's tools: measured live (stage 130), a definition listing four
-        # file tools ran with six, list_available_skills and load_skill among them.
+        # A child binds exactly its definition's tools: measured live (stage 130), a definition
+        # listing four file tools ran with six, list_available_skills and load_skill among them,
+        # added by the peers' preparation. That append is gone (stage 198); the filter stays so
+        # anything preparation adds later cannot widen a child either.
         from agent_runtime.executor_factory import prepare_peer_tools
 
         return [t for t in prepare_peer_tools(found, **kwargs) if getattr(t, "name", "") in allowed]

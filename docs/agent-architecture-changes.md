@@ -203,6 +203,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
 | 197 | [A tool that runs code is an execution record](#stage-197) | 2026-12-04 | The prototype server measured `code_not_run` firing after `notebook_run`: the check counted only a model call named `execute_code`, so a turn that ran the notebook and listed its cells was told nothing ran, ran the code again, and said the notebook had run "in the prior turn". `ToolFlags.executes_code` now says a tool runs code; `notebook_run` and `notebook_test_on_platform` declare it, and the execution checks read `plugins.tools_flagged("executes_code")` beside `execute_code` |
+| 198 | [Skills only through the skills plugin](#stage-198) | 2026-12-04 | The maintainer's item 1. With every switchable plugin off, the prototype measured 2 tools still bound, `list_available_skills` and `load_skill`: `prepare_peer_tools` appended `make_skill_tools` to every preloaded list, a fix from before skills were a plugin. The append is gone; the registry's skills plugin is the only source. All off: 2 tools before, 0 after; all on: 69 either way |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -20009,4 +20010,46 @@ step before the change, and answers in two steps with one run after it.
   event, two model steps, one run.
 - `test_the_tools_that_run_code_say_so_in_their_manifest`: both tools are flagged, and a
   `notebook_run` call alone is an execution record with a successful outcome.
+
+## Stage 198 — Skills only through the skills plugin {#stage-198}
+
+**Why.** The maintainer's first item of six, so that a plugin switch changes what the model is
+given. Measured by the prototype server session at `5558cae` (deepseek-v4-flash, one process in
+local mode, every switchable plugin and the user's plugins off for that process only): 58 tools
+bound with everything on, 2 with everything off, and the two were `list_available_skills` and
+`load_skill`. `executor_factory.prepare_peer_tools`, which every loop's list passes through
+(`code_loop.open_session`, `build_agent_executor`), appended `make_skill_tools` to any preloaded
+list. That was the fix for the analyze peer missing its skills, made before the skills were a
+plugin. Since stage 107 the registry binds them, so with the plugin on the append was a no-op
+(the dedup), and with it off it put them back. What it put back was also not what the plugin
+binds: the deployment's roots only, without the user's installed skills, and without the
+workspace a loaded skill is staged into.
+
+**What changed.** A preloaded list is the whole list: `prepare_peer_tools` adds nothing. No new
+hook. The comment in `subagents.run_child` and the paragraph in `AGENTS.md` that relied on the
+append now say it is gone; the child's filter stays, so nothing preparation adds later can widen a
+child.
+
+Two paths without the plugin lose the skill tools, and that is intended. The standalone
+`build_code_agent_executor` (the old `run_code_agent_query`, not used by a turn) and the
+capability agent's own loop, which still has `list_available_skills` through its `list_*`
+discovery; item 4 revisits that agent.
+
+**Measured** (local, the single loop's session over the registry's list, the analyze peer's view
+with a file attached and code execution on, every switchable plugin off for one user):
+
+| | everything on | everything off |
+|---|---|---|
+| before | 69 | 2 (`list_available_skills`, `load_skill`) |
+| after | 69 | 0 |
+
+(69 here and 58 on the server: the probe here counts with a file attached and code execution on.)
+
+**Tests.**
+
+- `test_skills_only_through_the_plugin.py` (new, 2, both fail first): a user who switched skills
+  off has neither tool bound in the single loop's session, and nobody else's turn changes;
+  preparing a list adds no tool.
+- `test_tool_set_gaps.py`: the test that the analyze peer gets the skill tools from a preloaded
+  list now builds that list from the registry, where they come from.
 
