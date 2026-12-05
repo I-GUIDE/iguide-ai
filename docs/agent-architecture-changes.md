@@ -252,6 +252,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 237 | [Three repositories, and a method in another language](#stage-237) | 2026-12-05 | The plan's "three repositories ... each with a known result". The create harness adds geopy's geodesic distance and geodesy's Vincenty destination point, each with the number its README reports. geodesy is JavaScript, and a repository's snapshot carried only Python and prose, so its method never reached the agent: source in twenty other suffixes now does |
 | 238 | [A source whose result no test reproduces is labelled](#stage-238) | 2026-12-05 | The plan's "a paper without available data is graded and labelled as such". A plugin made from a paper or a repository, none of whose tests claims a number the source reports, keeps its grade, and the record and the card say its expected values are the author's own |
 | 239 | [A follow-up that can tell a plugin from none](#stage-239) | 2026-12-05 | From 236.1: C1 to C5's follow-ups were answered as well and as fast without the plugin. C8 is a paper whose depth-damage coefficients exist only in it, and its follow-up is 40 buildings in a CSV. Both arms get the paper and the file, so the plugin is the only difference |
+| 240 | [A real publication in the create harness: TR-55 Chapter 2](#stage-240) | 2026-12-05 | The plan's "three open papers, each with a known result". USDA NRCS TR-55 (1986) is a US Government work in the public domain; its Chapter 2 is a 17-page PDF fixture. Example 2-1 reports 2.81 in of runoff, and the host's quote check reaches grade 1 on the real PDF |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24044,3 +24045,49 @@ in the question.
   the cap fails.
 
 **Not measured yet.** The run is the server's.
+
+## Stage 240 — A real publication in the create harness: TR-55 Chapter 2 {#stage-240}
+
+*2026-12-05. `gis_harness/fixtures/create/tr55_chapter2.pdf` (new), `gis_harness/create_tasks.py`,
+`tests/test_create_tasks.py`, `rag_pipeline/tests/test_paper_sources.py`. The plan's create mode,
+"three open papers, each with a known result, yield plugins that reproduce that result".*
+
+**Why.** The harness's two papers, C4 and C8, were written for it. The plan asks for open papers:
+a real publication, read from its own PDF, with a result it reports.
+
+**The publication.** USDA Natural Resources Conservation Service, *Technical Release 55: Urban
+Hydrology for Small Watersheds*, second edition, June 1986.
+- **Why this one.** As a work of the US Government it is in the public domain, so an excerpt can
+  sit beside the harness without a licence question.
+- **The fixture.** Its cover and Chapter 2 ("Estimating Runoff", pages 2-1 to 2-16), cut from
+  the full 164-page PDF with pypdf: 17 pages, 398 KB.
+- **The result it reports.** The worksheet for example 2-1 (figure 2-5) is a 250-acre pasture
+  watershed in Dyer County, Tennessee, with a weighted CN of 70.1, used as 70, and a 25-year
+  24-hour storm of 6.0 in. It reports a runoff Q of 2.81 in.
+- **The method.** The chapter's runoff equation: `Q = (P − 0.2S)² / (P + 0.8S)` with
+  `S = 1000/CN − 10`. It gives 2.805.
+
+**Change.**
+- **The task.** C9 asks for `scs_runoff_tool(rainfall_in, cn)` from the attached PDF, tested so
+  that it reproduces example 2-1.
+- **The hidden cases come from the chapter's Table 2-1.**
+  - 4.0 in on CN 80 is 2.04.
+  - 3.0 in on CN 98 is 2.77.
+  - 1.0 in on CN 60 is 0.00. That rain is below the initial abstraction (Ia = 0.2S = 1.33 in),
+    so the chapter's method gives no runoff, while the bare equation gives 0.02. A plugin that
+    applies the equation without that condition fails the case.
+- **The follow-up** is closed form (3.5 in on CN 85 is 2.02), so like C1 to C7 it is not
+  expected to discriminate.
+
+**Tests.**
+- `tests/test_create_tasks.py::test_c9_s_numbers_are_the_chapter_s_own` reads the PDF through
+  the extraction pipeline's own reader. It finds example 2-1's worksheet line ("70.1 70 25 6.0
+  2.81") and the Table 2-1 entries the hidden cases use, and recomputes each from the equation.
+  It also checks that the bare equation would fail the third case.
+- `rag_pipeline/tests/test_paper_sources.py::test_a_real_publication_reaches_grade_one` attaches
+  the PDF and reads it with `plugin_source_paper`. It stores a plugin quoting the worksheet line,
+  and the host grants grade 1 against its copy, with a claimed value of 2.81.
+- The create harness has 15 tests, and paper sources has 12.
+
+**Still short of the plan.** Two of the three papers. Public-domain government publications with
+worked examples are the easiest kind to add: USGS techniques and NOAA technical memoranda.

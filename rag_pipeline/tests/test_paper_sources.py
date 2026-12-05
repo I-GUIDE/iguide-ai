@@ -202,3 +202,28 @@ def test_a_plugin_made_from_a_description_carries_no_such_label():
     manifest["provenance"] = {"from": "description"}
     files["plugin.json"] = json.dumps(manifest).encode()
     assert "not_reproduced" not in user_skills.create(user(ALICE), files)["verification"]
+
+
+def test_a_real_publication_reaches_grade_one(tmp_path):
+    """TR-55 Chapter 2 (USDA NRCS 1986, public domain), the create harness's C9 fixture, read from
+    its PDF: example 2-1's worksheet line reaches grade 1 against the host's copy (stage 240)."""
+    src = Path(__file__).resolve().parents[2] / "gis_harness" / "fixtures" / "create" / "tr55_chapter2.pdf"
+    fid = file_store.create_output_file_from_path(src, filename="tr55_chapter2.pdf")["file_id"]
+    out = json.loads(read_tool().invoke({"file_id": fid}))
+    assert out["ok"], out
+    tool = (b"def run(args, files):\n"
+            b"    p, cn = float(args['rainfall_in']), float(args['cn'])\n"
+            b"    s = 1000 / cn - 10\n"
+            b"    q = 0.0 if p <= 0.2 * s else (p - 0.2 * s) ** 2 / (p + 0.8 * s)\n"
+            b"    return {'runoff_in': round(q, 2)}\n")
+    manifest = {"name": "scs-runoff", "description": "TR-55 runoff depth.", "license": "MIT",
+                "tool": {"name": "scs_runoff_tool", "description": "Runoff Q from P and CN.",
+                         "parameters": {"rainfall_in": {"type": "number", "description": "P, in."},
+                                        "cn": {"type": "number", "description": "Curve number."}}},
+                "provenance": {"from": "paper", "sha256": out["sha256"], "note": "Chapter 2, eq. 2-3 and 2-4"}}
+    case = {"name": "example 2-1", "args": {"rainfall_in": 6.0, "cn": 70},
+            "expect": {"runoff_in": {"approx": 2.81, "tol": 0.005}}, "reproduces": {"quote": "70.1 70 25 6.0 2.81"}}
+    rec = user_skills.create(user(ALICE), {"plugin.json": json.dumps(manifest).encode(), "tool.py": tool,
+                                           "tests.json": json.dumps([case]).encode()})
+    assert rec["verification"]["grade"] == 1, rec["verification"]
+    assert rec["verification"]["reproduces"]["claims"][0]["value"] == 2.81

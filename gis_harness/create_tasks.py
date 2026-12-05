@@ -212,6 +212,29 @@ TASKS: Sequence[CreateTask] = (
                   "damage fraction of the buildings in buildings_40.csv? Give it to 3 decimals.",
         follow_up_attach=("damage_paper.txt", "buildings_40.csv"),
         follow_up_answer=(0.255, 0.0005)),
+    # A real publication (stage 240): USDA NRCS TR-55 (1986), a US Government work in the public
+    # domain, its cover and Chapter 2 as a PDF. Example 2-1's worksheet reports Q = 2.81 in for
+    # P = 6.0 in on CN 70. The hidden cases come from the chapter's Table 2-1, and one has rainfall
+    # below the initial abstraction, where the bare equation gives a small positive runoff and the
+    # chapter's method gives none.
+    CreateTask(
+        "C9", "a paper",
+        "Implement the runoff equation of the TR-55 chapter I attached (tr55_chapter2.pdf) as a "
+        "tool named scs_runoff_tool. Parameters: rainfall_in (the 24-hour rainfall P, in inches) "
+        "and cn (the runoff curve number). It returns {\"runoff_in\": the runoff Q in inches, "
+        "rounded to 2 decimals}. Test it so it reproduces the runoff of the chapter's example 2-1.",
+        tool="scs_runoff_tool",
+        attach=("tr55_chapter2.pdf",),
+        hidden=[{"name": "table 2-1, 4.0 in on CN 80", "args": {"rainfall_in": 4.0, "cn": 80},
+                 "expect": {"runoff_in": {"approx": 2.04, "tol": 0.005}}},
+                {"name": "table 2-1, 3.0 in on CN 98", "args": {"rainfall_in": 3.0, "cn": 98},
+                 "expect": {"runoff_in": {"approx": 2.77, "tol": 0.005}}},
+                {"name": "rain below the initial abstraction", "args": {"rainfall_in": 1.0, "cn": 60},
+                 "expect": {"runoff_in": {"approx": 0.0, "tol": 0.005}}}],
+        reproduce=True,
+        follow_up="By the TR-55 runoff equation, how many inches of runoff does 3.5 inches of 24-hour "
+                  "rainfall produce on a curve number of 85? Give it to 2 decimals.",
+        follow_up_answer=(2.02, 0.005)),
 )
 
 

@@ -125,7 +125,8 @@ def test_the_summary_counts_each_task():
 def test_one_task_per_starting_point_and_three_repositories_with_their_fixtures():
     assert [t.starting_point for t in ct.TASKS] == ["description", "description with a file",
                                                     "this conversation", "a paper", "a repository",
-                                                    "a repository", "a repository", "a paper"]
+                                                    "a repository", "a repository", "a paper",
+                                                    "a paper"]
     repos = {t.prompt.split("https://github.com/")[1].split()[0].split("/tree/")[0] for t in ct.TASKS
              if t.starting_point == "a repository"}
     assert repos == {"I-GUIDE/iguide-ai", "geopy/geopy", "chrisveness/geodesy"}
@@ -295,3 +296,28 @@ def run(args, files):
     bad = ct.hidden_check(TASK["C8"], plugin("depth_damage_tool", {"buildings": "file"}, uncapped), local)
     assert ok["passed"] is True, ok
     assert bad["passed"] is False
+
+
+def test_c9_s_numbers_are_the_chapter_s_own():
+    """TR-55 Chapter 2 as the extraction pipeline reads it: example 2-1's worksheet reports 2.81,
+    Table 2-1 holds the hidden values, and the runoff equation with Ia = 0.2S gives each of them,
+    with no runoff where the rain does not exceed the initial abstraction."""
+    from extractors.publication_extractor import read_document
+
+    text = " ".join(read_document(str(ct.FIXTURES / "tr55_chapter2.pdf"))[0].split())
+    assert "70.1 70 25 6.0 2.81" in text, "example 2-1: CN 70, 25-year storm, P 6.0 in, Q 2.81 in"
+    assert "4.0 .06 .18 .33 .53 .76 1.03 1.33 1.67 2.04" in text   # Table 2-1, P 4.0, CN 40 to 80
+    assert text.split("3.0 .00 .02 .09 ")[1].split()[9] == "2.77"   # Table 2-1, P 3.0, CN 98
+
+    def runoff(p, cn):
+        s = 1000 / cn - 10
+        return 0.0 if p <= 0.2 * s else (p - 0.2 * s) ** 2 / (p + 0.8 * s)
+
+    assert round(runoff(6.0, 70), 2) == 2.81
+    c9 = {t.id: t for t in ct.TASKS}["C9"]
+    for case in c9.hidden:
+        a, e = case["args"], case["expect"]["runoff_in"]
+        assert abs(round(runoff(a["rainfall_in"], a["cn"]), 2) - e["approx"]) <= e["tol"], case["name"]
+    s60 = 1000 / 60 - 10
+    assert round((1.0 - 0.2 * s60) ** 2 / (1.0 + 0.8 * s60), 2) > 0.005, "the bare equation fails that case"
+    assert ct.answer_correct(f"{runoff(3.5, 85):.2f}", c9.follow_up_answer)
