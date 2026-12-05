@@ -1030,7 +1030,9 @@ both. Once the run phase has network, the run container should use a stronger ru
 4. Decryption in the proxy, for keys and GET-only. **Built**
    ([stage 294](agent-architecture-changes.md#stage-294)): a key is sealed to the proxy when the user
    saves it, and the proxy decrypts only a run with a key for the host or a GET-only run. Measured live
-   against a local echo server, with Squid 6.14 and with the image's Squid 5.7; not on a deployment.
+   against a local echo server, with Squid 6.14 and with the image's Squid 5.7. Measured on the server with
+   real hosts ([stage 302](agent-architecture-changes.md#stage-302)): the key reached only its host, the
+   spliced hosts carried none, GET only refused a POST, and the key appeared nowhere; not on the deployment.
 5. gVisor for networked runs. **The setting is built** ([stage 299](agent-architecture-changes.md#stage-299)):
    `AGENT_CODE_EXEC_EGRESS_RUNTIME=runsc` puts every code container with network under gVisor. Off by
    default, because the VM has no gVisor; its cost on the image's libraries is not measured.
@@ -1052,7 +1054,10 @@ both. Once the run phase has network, the run container should use a stronger ru
   (built, [stage 294](agent-architecture-changes.md#stage-294): the key never reaches the container, which gets
   only the proxy's CA bundle; the agent stores it sealed and the proxy opens it per request. Measured live
   against an echo server: the header and query keys replace the client's own, nothing is added over plain HTTP,
-  and the key is in neither the access log nor Squid's output. Not measured on a deployment)
+  and the key is in neither the access log nor Squid's output. On the server against httpbin.org,
+  [stage 302](agent-architecture-changes.md#stage-302): the token the run received matched the saved key, two other
+  hosts were spliced and carried no Authorization, and the key was in no log, output or store. Not measured on the
+  deployment)
 - one user's environment changes nothing in another user's runs;
   (holds: `test_gateway_egress.py::test_two_users_back_to_back_each_run_carries_only_its_own_user_s_network`,
   [stage 248](agent-architecture-changes.md#stage-248), on the profile files the proxy reads; measured live on the server,

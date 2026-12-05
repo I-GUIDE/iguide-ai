@@ -392,3 +392,32 @@ def test_the_routes_need_a_signed_in_user(per_user):
     c = app.test_client()
     assert c.post("/agent/compute-env/keys", json={"host": "api.census.gov", "value": VALUE}).status_code == 403
     assert c.delete("/agent/compute-env/keys/api.census.gov").status_code == 403
+
+
+def test_a_get_only_refusal_says_the_method_and_the_switch(monkeypatch, tmp_path):
+    """The server's line from stage 302, verbatim apart from the run id: the note named only "refused
+    by the egress proxy", so the code saw a 403 with no reason it could act on."""
+    from gateway.egress import log
+
+    monkeypatch.setenv(policy.PROFILES_ENV, str(tmp_path))
+    monkeypatch.setenv(policy.LEVEL_ENV, "geodata")
+    policy.write_profile(str(tmp_path), "941b61c6477b",
+                         {"level": "geodata", "hosts": ["httpbin.org"], "get_only": True})
+    line = ("1796507501.351 r941b61c6477b.tdb277b5771d7473fb707b2c73c5989de 172.23.0.5 "
+            "TCP_DENIED/403 3408 POST https://httpbin.org/post httpbin.org - get_only")
+    row = log.parse(line)
+    assert row["why"] == "get_only" and row["method"] == "POST" and not row["allowed"]
+    note = log.note_for_run([row])
+    assert "httpbin.org: refused, a POST" in note
+    assert "allows only reads (GET, HEAD, OPTIONS)" in note
+    assert "switch GET only off in the Tools tab" in note
+    assert "refused by the egress proxy" not in note
+
+
+def test_refusals_name_the_panel_the_page_shows():
+    """The page's name for it (stage 125), not the tab's old name."""
+    allowed = policy.explain("a.org", "packages", [], lambda a: True, lambda h: ["8.8.8.8"],
+                             per_user=True, ceiling="geodata")
+    off = policy.explain("a.org", "off", [], lambda a: True, lambda h: [], reason="user_off")
+    for msg in (allowed, off):
+        assert policy.ENV_PANEL in msg and "Plugins tab" not in msg

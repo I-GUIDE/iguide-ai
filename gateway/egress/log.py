@@ -140,5 +140,5 @@ def note_for_run(rows: List[Dict[str, Any]]) -> str:
                        f"{policy.per_minute()} a minute, {policy.max_mb()} MB)")
         lines.append(policy.explain(r["host"], lvl, hosts, public_data_tools.public_address,
                                     resolve, cap=cap, reason=why, per_user=per_user,
-                                    ceiling=ceiling))
+                                    ceiling=ceiling, method=r.get("method")))
     return "\n".join(lines)

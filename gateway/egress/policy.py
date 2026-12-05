@@ -296,13 +296,19 @@ def run_proxy_env(run_id: str, turn_id: Optional[str], secret: str,
 
 # --- why a host was refused ------------------------------------------------------------------------
 
+#: Where a user changes their compute environment, as the page names it (stage 125: the UI says
+#: "Tools"; the panel is Tools > Installed > Compute environment).
+ENV_PANEL = "the Tools tab (Installed > Compute environment)"
+
 def explain(host: str, lvl: str, hosts: Sequence[str],
             public: Callable[[str], bool], resolve: Callable[[str], List[str]],
             cap: Optional[str] = None, reason: Optional[str] = None,
-            per_user: bool = False, ceiling: Optional[str] = None) -> str:
+            per_user: bool = False, ceiling: Optional[str] = None,
+            method: Optional[str] = None) -> str:
     """The sentence a run is given for a refused host: the host and the setting that would allow
     it, or that nothing would ("errors name the alternatives"). ``per_user``: the setting is the
-    user's own (their compute environment), within the deployment's ``ceiling``."""
+    user's own (their compute environment), within the deployment's ``ceiling``. ``method``: the
+    refused request's, which a GET-only refusal names."""
     host = (host or "").lower()
     if cap:
         return f"[egress] {host}: refused, {cap}"
@@ -311,7 +317,12 @@ def explain(host: str, lvl: str, hosts: Sequence[str],
                 "user can change allows it.")
     if reason == "user_off":
         return (f"[egress] {host}: refused, the user's compute environment is set to 'off'. "
-                "The user can choose a level with network in the Plugins tab.")
+                f"The user can choose a level with network in {ENV_PANEL}.")
+    if reason == "get_only":
+        sent = f"a {method.upper()}" if method and method != "-" else "a request that is not a read"
+        return (f"[egress] {host}: refused, {sent}: the user's compute environment allows only "
+                f"reads ({', '.join(m for m in GET_ONLY_METHODS if m != 'CONNECT')}). The user can "
+                f"switch GET only off in {ENV_PANEL}.")
     if reason in ("no_name", "sni_no_name"):
         return (f"[egress] {host or '?'}: refused, the request named no host. Use the service's "
                 "host name over HTTPS.")
@@ -334,8 +345,8 @@ def explain(host: str, lvl: str, hosts: Sequence[str],
         if per_user:
             top = ceiling or lvl
             return (f"[egress] {host}: refused, not on this user's allowlist (level '{lvl}', "
-                    f"at most '{top}' here). The user can add {host} to their compute "
-                    "environment (Plugins tab), or the agent can ask for it with "
+                    f"at most '{top}' here). The user can add {host} in {ENV_PANEL}, "
+                    "or the agent can ask for it with "
                     "request_network_host, which the user approves.")
         widen = ("AGENT_CODE_EXEC_EGRESS=geodata allows the public geodata hosts"
                  if lvl == "packages" else

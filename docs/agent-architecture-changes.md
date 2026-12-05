@@ -326,6 +326,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 299 | [Code containers with network can run under gVisor](#stage-299) | 2026-12-05 | Plan step 5, the code half. `AGENT_CODE_EXEC_EGRESS_RUNTIME=runsc` puts every code container that joins the egress network under that runtime: a run, a live kernel, an install, a user's package build. A container without network is unchanged, and so is everything when it is unset, apart from one warning. Not measured: gVisor could not be installed here, and installing it on the VM is the user's call. 9 tests |
 | 300 | [Seeded admin runs at a rate: 3 of 6, and S1's hang is A1's loop](#stage-300) | 2026-12-05 | Two seeded runs on the server: S3 passed both, S2 one, and S1 none, dying on Lumen upstream errors after hangs. Replayed at temperature 0, as the engine sends it, S1's failed request loops for 600 s, as A1 did, on a false belief the doc itself caused: its header said a section was "at the end", and the section is a tenth of the way in. The pointer is corrected. The loop itself stays the user's decision |
 | 301 | [Per-user egress profiles, measured on the server](#stage-301) | 2026-12-05 | Stage G2.1's profiles run live for the first time, on dsh 1934f6b with a scratch proxy at level `geodata`. The same code in two users' turns, back to back: the user at `packages` was refused all four hosts, and the user at `geodata` with one added host reached the two geodata hosts and that host, and was refused the fourth. Twice, the same verdicts. A refusal reaches the code as a certificate failure; the `[egress]` line on stderr is what names the cause. No code change |
+| 302 | [Users' keys at the proxy, measured on the server; a GET-only refusal says why](#stage-302) | 2026-12-05 | Stage 294 run on the server against real hosts, on cc21f64: the key reached only httpbin.org, decrypted under the proxy's CA; two other hosts were spliced with their public certificates and carried no Authorization; GET only refused a POST; and the key was in no log, output or store. The one gap: the run's note said only "refused by the egress proxy" for the GET-only refusal. It now names the method and the switch, and every note names the panel the page shows (Tools, not Plugins). 2 tests |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -28286,4 +28287,53 @@ setting to change, and both users' notes did.
 
 **Not measured:** the same claim with the agent pool (stage 277), where each user also has their
 own agent container; and under gVisor (stage 299).
+
+## Stage 302 — Users' keys at the proxy, measured on the server; a GET-only refusal says why {#stage-302}
+
+[Stage 294](#stage-294) was measured against a local echo server. The server session ran it against
+real hosts on dsh `cc21f64` and reported each step passing, with one gap in what the run is told.
+
+**Setup.**
+- A scratch egress proxy from that commit, with the key pair's private half, level `geodata`,
+  per-user profiles on, and `AGENT_CODE_EXEC_EGRESS_CA` on a host path the agent shares (the bundle
+  was 223,285 bytes). The key pair went from `python -m gateway.egress.keys` straight into 0600
+  files; nothing was printed.
+- A scratch agent with the public half, token mode, plain `docker run` (no `.env`), single loop,
+  Lumen deepseek-v4-flash, one test user.
+- A 40-character dummy key, made inside the agent container, saved once with
+  `POST /agent/compute-env/keys` for `httpbin.org` (`Authorization`, `Bearer`), never printed. The
+  run printed only a 16-hex sha256 prefix of the token it received, compared outside the run.
+- Hosts `httpbin.org`, `example.com` and `postman-echo.com` added to the user's environment.
+
+**Results.**
+
+| Step | Result |
+|---|---|
+| Save the key | 200. The answer listed host, header and prefix and no value; `applied` was `{keys: 1, getOnly: false}` |
+| GET only off (35 s, 3 model calls) | httpbin `/headers`: an `Authorization: Bearer …` whose sha256 prefix equals the saved key's; certificate issued by "iguide egress proxy (adds users' keys)", so decrypted. `example.com` and `postman-echo.com`: public CAs (spliced), and postman-echo saw no `Authorization` at all |
+| GET only on (28 s, 4 model calls) | postman-echo `/headers`: decrypted (the proxy's certificate) and no `Authorization` added, the "decrypted, no key" case. httpbin `POST /post`: 403 with Squid's page; Squid logged `TCP_DENIED/403 … POST https://httpbin.org/post … get_only` |
+| The key anywhere | 0 hits, by fixed-string count, in the access log, `cache.log`, the proxy's output (73 lines), the agent's output (81 lines), the agent's store, the profiles directory (sealed entries only) and the 24 work-root directories touched |
+
+The access log shows the split directly: with GET only off, httpbin is logged as a `GET` (decrypted)
+while the other two are `TCP_TUNNEL`; with GET only on, postman-echo is logged as a `GET`.
+
+**The gap.** The GET-only refusal reached the run's stderr as "[egress] httpbin.org: refused by the
+egress proxy". The proxy knew why (`get_only` is the log line's last field and the row's `why`), but
+`policy.explain` had no branch for it and fell through to the allowlist check, which the host
+passed, and so to its catch-all sentence. A model reading that cannot tell a GET-only refusal from
+an outage.
+
+**Change.**
+- `explain` takes the request's `method` and answers `get_only` with the method and the switch:
+  "[egress] httpbin.org: refused, a POST: the user's compute environment allows only reads (GET,
+  HEAD, OPTIONS). The user can switch GET only off in the Tools tab (Installed > Compute
+  environment)." `log.note_for_run` passes the row's method.
+- Every note named the "Plugins tab", the page's name before stage 125. The panel is Tools >
+  Installed > Compute environment, and `policy.ENV_PANEL` names it once for all the notes.
+
+**Tests (2).** `test_a_get_only_refusal_says_the_method_and_the_switch` parses the server's own log
+line (`parse`, then `note_for_run`, with a GET-only profile for its run); the old catch-all sentence
+must not appear. `test_refusals_name_the_panel_the_page_shows` covers the allowlist and `off` notes.
+
+**Not measured:** the new sentence in a live run; and the proxy on the deployment.
 
