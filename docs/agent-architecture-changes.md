@@ -23800,6 +23800,19 @@ off. It uninstalls the plugin, even when a turn fails, and asks the question N m
 - `--follow-up-from DIR` runs only this step, on the verified plugins of an earlier run's
   `rows.json`.
 
+**The plan's last two criteria hold already, and one now has a test.**
+- "A second user's request for a private plugin's id answers 404": a plugin is an item of the
+  skills store, and `test_user_skills.py::test_a_private_skill_is_a_404_to_everyone_else` covers
+  it, together with the other refusals.
+- "A draft whose description carries an instruction is shown whole on the approval card" had no
+  test. The card is the Tools tab's detail, filled from `GET /agent/skills/<id>`. Everything an
+  installed tool puts in front of the model is in its `plugin.json`, and the detail renders that
+  file whole in a `<pre>`. `rag_pipeline/tests/test_draft_card_whole.py` stores a draft with the
+  instruction planted at the END of three descriptions: the plugin's, at the store's limit of
+  1,024 characters, the tool's at 900 and a parameter's at 400. The detail must return the
+  stored `plugin.json` byte for byte. The test passed on the change, because it pins behaviour
+  that already existed. Against a card cut to 2,000 characters it fails.
+
 **Not measured by this stage.** The plan's "three repositories and three open papers": this
 stage has one of each. More sources are more rows in `TASKS`, each with a fixture and a known
 number.

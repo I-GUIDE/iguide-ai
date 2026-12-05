@@ -393,7 +393,9 @@ conversation only.
   ([stage 236](agent-architecture-changes.md#stage-236): `--follow-up`; the model run is
   pending)
 - a second user's request for a private plugin's id answers 404;
+  (holds: `test_user_skills.py`, the store's 404 for any item the caller may not see)
 - a draft whose description carries an instruction is shown whole on the approval card.
+  (holds: `test_draft_card_whole.py`, [stage 236](agent-architecture-changes.md#stage-236))
 
 ### The plugin gallery
 
