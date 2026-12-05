@@ -261,6 +261,40 @@ TASKS: Sequence[CreateTask] = (
                   "gutter with Manning's n of 0.015, a cross slope of 0.025 and a longitudinal slope "
                   "of 0.02? Give it in metres to 2 decimals.",
         follow_up_answer=(2.83, 0.005)),
+    # A third real publication, USGS and public domain: Snyder's manual reports the ellipsoidal
+    # Mercator northing from rounded intermediates, 0.06 m below what Equation 7-7 gives exactly,
+    # so a test reproduces it only with a tolerance around the manual's own number (stage 242).
+    CreateTask(
+        "C11", "a paper",
+        "Implement the ellipsoidal Mercator projection of the manual pages I attached "
+        "(snyder_mercator.pdf, Snyder's Map Projections, equations 7-6 to 7-8) as a tool named "
+        "mercator_ellipsoid_tool. Parameters: lat and lon (degrees), central_meridian (degrees), and "
+        "optional semi_major_m and e_squared, which default to the Clarke 1866 ellipsoid the manual "
+        "uses. It returns {\"x_m\": x rounded to 1 decimal, \"y_m\": y rounded to 1 decimal, "
+        "\"k\": the scale factor rounded to 7 decimals}. Test it so it reproduces the manual's "
+        "numerical example for the ellipsoid.",
+        tool="mercator_ellipsoid_tool",
+        attach=("snyder_mercator.pdf",),
+        hidden=[{"name": "60 N, 10 E of the central meridian, Clarke 1866",
+                 "args": {"lat": 60, "lon": 10, "central_meridian": 0},
+                 "expect": {"x_m": {"approx": 1113207.0, "tol": 0.2},
+                            "y_m": {"approx": 8362377.9, "tol": 0.2},
+                            "k": {"approx": 1.994917, "tol": 1e-6}}},
+                {"name": "southern hemisphere",
+                 "args": {"lat": -45, "lon": 120, "central_meridian": 100},
+                 "expect": {"x_m": {"approx": 2226414.0, "tol": 0.2},
+                            "y_m": {"approx": -5591021.0, "tol": 0.2},
+                            "k": {"approx": 1.4118185, "tol": 1e-6}}},
+                {"name": "another ellipsoid (WGS 84)",
+                 "args": {"lat": 40, "lon": -88, "central_meridian": -90,
+                          "semi_major_m": 6378137.0, "e_squared": 0.00669437999014},
+                 "expect": {"x_m": {"approx": 222639.0, "tol": 0.2},
+                            "y_m": {"approx": 4838471.4, "tol": 0.2},
+                            "k": {"approx": 1.3036007, "tol": 1e-6}}}],
+        reproduce=True,
+        follow_up="By the ellipsoidal Mercator of Snyder's manual on the Clarke 1866 ellipsoid, what is "
+                  "the northing y of latitude 50 N? Give it in metres to 1 decimal.",
+        follow_up_answer=(6413230.5, 0.2)),
 )
 
 

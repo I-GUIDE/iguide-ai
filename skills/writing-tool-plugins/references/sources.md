@@ -76,3 +76,10 @@ paper's text, found by `provenance.sha256`:
 Either way, a number in the quote has to be one of the case's expected values, to the quote's own
 rounding, with a tolerance of at most 1% of it. A quote that is not in the source refuses the
 plugin.
+
+A source often computes its example from rounded intermediate values, so a faithful tool can
+differ from the printed number in its last place. Snyder's map projection manual, for example,
+prints a northing of 4,139,145.6 m where the formula gives 4,139,145.66. Write the source's number
+in `expect`, with a tolerance that covers the difference (`{"approx": 4139145.6, "tol": 0.2}`).
+Your tool's own 4139145.7 is not the quoted number, and a claim that expects it refuses the
+plugin. Say in `provenance.note` that the source rounded.

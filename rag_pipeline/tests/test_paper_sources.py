@@ -255,3 +255,47 @@ def test_a_rounded_quote_in_a_real_manual_reaches_grade_one(tmp_path):
                                            "tests.json": json.dumps([case]).encode()})
     assert rec["verification"]["grade"] == 1, rec["verification"]
     assert rec["verification"]["reproduces"]["claims"][0]["value"] == 2.7
+
+
+def _mercator_plugin(sha: str, case: dict) -> dict:
+    tool = (b"import math\n"
+            b"def run(args, files):\n"
+            b"    a = float(args.get('semi_major_m') or 6378206.4)\n"
+            b"    e2 = float(args.get('e_squared') or 0.00676866)\n"
+            b"    e, p = math.sqrt(e2), math.radians(float(args['lat']))\n"
+            b"    s = math.sin(p)\n"
+            b"    y = a * math.log(math.tan(math.pi / 4 + p / 2) * ((1 - e * s) / (1 + e * s)) ** (e / 2))\n"
+            b"    x = a * math.radians(float(args['lon']) - float(args['central_meridian']))\n"
+            b"    return {'x_m': round(x, 1), 'y_m': round(y, 1),\n"
+            b"            'k': round(math.sqrt(1 - e2 * s * s) / math.cos(p), 7)}\n")
+    params = {k: {"type": "number", "description": k} for k in ("lat", "lon", "central_meridian")}
+    manifest = {"name": "mercator-ellipsoid", "description": "Snyder's ellipsoidal Mercator.", "license": "MIT",
+                "tool": {"name": "mercator_ellipsoid_tool", "description": "Equations 7-6 to 7-8.",
+                         "parameters": params},
+                "provenance": {"from": "paper", "sha256": sha, "note": "Appendix A, p. 267"}}
+    return user_skills.create(user(ALICE), {"plugin.json": json.dumps(manifest).encode(), "tool.py": tool,
+                                            "tests.json": json.dumps([case]).encode()})
+
+
+def test_a_source_s_own_rounding_is_reproduced_only_around_its_number(tmp_path):
+    """Snyder's USGS manual (public domain), the harness's C11 fixture, an OCR'd scan. The manual
+    prints y = 4,139,145.6 m from rounded intermediates; the exact formula gives 4,139,145.7 at one
+    decimal. A test expecting the plugin's own 4139145.7 does not check the quoted number, and its
+    claim refuses the plugin; one expecting the manual's 4139145.6 within 0.2 m reaches grade 1
+    (stage 242)."""
+    src = Path(__file__).resolve().parents[2] / "gis_harness" / "fixtures" / "create" / "snyder_mercator.pdf"
+    fid = file_store.create_output_file_from_path(src, filename="snyder_mercator.pdf")["file_id"]
+    out = json.loads(read_tool().invoke({"file_id": fid}))
+    assert out["ok"], out
+    args = {"lat": 35, "lon": -75, "central_meridian": -180}
+    with pytest.raises(user_skills.Invalid) as refused:
+        _mercator_plugin(out["sha256"], {"name": "ellipsoid example", "args": args,
+                                         "expect": {"y_m": 4139145.7},
+                                         "reproduces": {"quote": "4,139,145.6 m"}})
+    assert "no expected value of the case is a number in its quote" in str(refused.value.issues)
+    manual = _mercator_plugin(out["sha256"], {"name": "ellipsoid example", "args": args,
+                                              "expect": {"y_m": {"approx": 4139145.6, "tol": 0.2}},
+                                              "reproduces": {"quote": "4,139,145.6 m"}})
+    assert manual["verification"]["grade"] == 1, manual["verification"]
+    assert manual["verification"]["reproduces"]["claims"][0]["value"] == 4139145.6
+

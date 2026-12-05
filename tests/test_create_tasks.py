@@ -126,7 +126,7 @@ def test_one_task_per_starting_point_and_three_repositories_with_their_fixtures(
     assert [t.starting_point for t in ct.TASKS] == ["description", "description with a file",
                                                     "this conversation", "a paper", "a repository",
                                                     "a repository", "a repository", "a paper",
-                                                    "a paper", "a paper"]
+                                                    "a paper", "a paper", "a paper"]
     repos = {t.prompt.split("https://github.com/")[1].split()[0].split("/tree/")[0] for t in ct.TASKS
              if t.starting_point == "a repository"}
     assert repos == {"I-GUIDE/iguide-ai", "geopy/geopy", "chrisveness/geodesy"}
@@ -341,3 +341,37 @@ def test_c10_s_numbers_are_the_manual_s_own():
         got = spread(a["discharge_m3s"], a["manning_n"], a["cross_slope"], a["longitudinal_slope"])
         assert abs(round(got, 2) - e["approx"]) <= e["tol"], case["name"]
     assert ct.answer_correct(f"{spread(0.12, 0.015, 0.025, 0.02):.2f}", c10.follow_up_answer)
+
+
+def test_c11_s_numbers_are_the_manual_s_own():
+    """Snyder's USGS manual as the extraction pipeline reads its OCR layer: equations 7-6 to 7-8
+    and the ellipsoid example, recomputed. Exactly, y is 4,139,145.66 m; the manual prints
+    4,139,145.6 because it rounded its intermediates, so the example is matched with a tolerance
+    around the manual's number (stage 242)."""
+    import math
+
+    from extractors.publication_extractor import read_document
+
+    text = " ".join(read_document(str(ct.FIXTURES / "snyder_mercator.pdf"))[0].split())
+    for quoted in ("MERCATOR PROJECTION (ELLIPSOID)", "e2 = 0.00676866", "11688673.7 m",
+                   "4,139,145.6 m", "1.2194146", "(7-8)"):
+        assert quoted in text, quoted
+
+    def merc(lat, lon, lon0, a=6378206.4, e2=0.00676866):
+        e, p = math.sqrt(e2), math.radians(lat)
+        s = math.sin(p)
+        y = a * math.log(math.tan(math.pi / 4 + p / 2) * ((1 - e * s) / (1 + e * s)) ** (e / 2))
+        return {"x_m": a * math.radians(lon - lon0), "y_m": y, "k": math.sqrt(1 - e2 * s * s) / math.cos(p)}
+
+    ex = merc(35, -75, -180)
+    assert round(ex["x_m"], 1) == 11688673.7 and round(ex["k"], 7) == 1.2194146
+    assert 0.05 < ex["y_m"] - 4139145.6 < 0.1        # the manual's own rounding, not ours
+    c11 = {t.id: t for t in ct.TASKS}["C11"]
+    for case in c11.hidden:
+        a = dict(case["args"])
+        extra = {"a": a.pop("semi_major_m"), "e2": a.pop("e_squared")} if "semi_major_m" in a else {}
+        got = merc(a["lat"], a["lon"], a["central_meridian"], **extra)
+        for key, want in case["expect"].items():
+            assert abs(got[key] - want["approx"]) <= want["tol"], (case["name"], key)
+    assert ct.answer_correct(f"{merc(50, 0, 0)['y_m']:.1f}", c11.follow_up_answer)
+

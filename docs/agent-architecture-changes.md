@@ -254,6 +254,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 239 | [A follow-up that can tell a plugin from none](#stage-239) | 2026-12-05 | From 236.1: C1 to C5's follow-ups were answered as well and as fast without the plugin. C8 is a paper whose depth-damage coefficients exist only in it, and its follow-up is 40 buildings in a CSV. Both arms get the paper and the file, so the plugin is the only difference |
 | 240 | [A real publication in the create harness: TR-55 Chapter 2](#stage-240) | 2026-12-05 | The plan's "three open papers, each with a known result". USDA NRCS TR-55 (1986) is a US Government work in the public domain; its Chapter 2 is a 17-page PDF fixture. Example 2-1 reports 2.81 in of runoff, and the host's quote check reaches grade 1 on the real PDF |
 | 241 | [A second real publication: HEC-22's gutter spread](#stage-241) | 2026-12-05 | FHWA's Urban Drainage Design Manual (public domain), five pages with Equation 4-2 and Example 4-1, which reports a spread of 2.7 m. The plugin returns 2.73; the host accepts the quote to its own rounding |
+| 242 | [A third real publication: Snyder's Mercator, and a source's own rounding](#stage-242) | 2026-12-05 | USGS Professional Paper 1395 (public domain), four scanned pages. The manual prints y = 4,139,145.6 m from rounded intermediates; the formula gives 4,139,145.66. Only a test expecting the manual's number, with a tolerance, reproduces it; the guide says so |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24133,3 +24134,54 @@ fhwa.dot.gov, and its pages are marked archived, superseded by the fourth editio
 
 **Where the plan's papers stand.** There are two real publications, TR-55 and HEC-22, and two
 written for the harness, C4 and C8. The plan asks for three open papers.
+
+## Stage 242 — A third real publication: Snyder's Mercator, and a source's own rounding {#stage-242}
+
+*2026-12-05. `gis_harness/fixtures/create/snyder_mercator.pdf` (new), `gis_harness/create_tasks.py`,
+`skills/writing-tool-plugins/references/sources.md`, `tests/test_create_tasks.py`,
+`rag_pipeline/tests/test_paper_sources.py`. The plan's "three open papers".*
+
+**The publication.** John P. Snyder, *Map Projections — A Working Manual*, USGS Professional Paper
+1395 (1987), from pubs.usgs.gov. It is a US Government work in the public domain, and its method is
+geodesy, a third domain beside TR-55's runoff and HEC-22's gutter flow.
+- **The fixture.** Four pages: the title page, page 44 with equations 7-6 to 7-8 (the Mercator on
+  the ellipsoid), and pages 266-267 of Appendix A, which work the example. 147 KB, against 22 MB
+  for the whole manual.
+- **The text is OCR.** The PDF is a scan, and its text layer comes from Acrobat's Paper Capture.
+  The extraction pipeline's reader finds the example's lines intact ("= 6378206.4 ln 1.9135331 =
+  4,139,145.6 m"), although the equations themselves read as fragments.
+- **The example.** Clarke 1866 (a = 6378206.4 m, e² = 0.00676866), φ = 35° N, λ = 75° W, λ0 = 180° W.
+  The manual gives x = 11,688,673.7 m, y = 4,139,145.6 m and k = 1.2194146.
+
+**What it showed.** Exactly, y is 4,139,145.655 m, which is 4,139,145.7 at the manual's one decimal.
+The manual's 4,139,145.6 comes from intermediates it rounded on the way (ln 1.9135331).
+- **A test of the tool's own value is refused.** A case expecting 4139145.7 and quoting
+  "4,139,145.6 m" is refused by the host, not left at grade 2: the claim that the test reproduces
+  the quote does not hold, because 4139145.7 is not 4139145.6 to the quote's rounding (± 0.05).
+- **A test of the manual's number reaches grade 1.** Expecting 4139145.6 with a tolerance of 0.2 m
+  (5 × 10⁻⁸ of the value, far inside the 1% limit) passes, and the claim's value is 4139145.6.
+- **The guide says so.** `references/sources.md` now tells an author to expect the source's printed
+  number, with a tolerance covering its rounding, and to say in `provenance.note` that the source
+  rounded.
+- **No rule changed.** The host's rule is the one stages 128 and 235 wrote. This is the first real
+  source where it bites, and C11 tests whether the model works it out.
+
+**The task.** C11 asks for `mercator_ellipsoid_tool`, with Clarke 1866 as the default ellipsoid,
+tested so that it reproduces the manual's ellipsoid example. Its hidden cases are:
+- 60° N, 10° E of the central meridian;
+- a southern-hemisphere point;
+- a point on WGS 84, which tests that the optional ellipsoid parameters reach the formula.
+
+The follow-up asks for the northing of 50° N, 6,413,230.5 m.
+
+**Tests.**
+- `tests/test_create_tasks.py::test_c11_s_numbers_are_the_manual_s_own` finds the example's numbers
+  in the reader's text and recomputes the example, the hidden values and the follow-up. It pins
+  the manual's rounding gap as 0.05 to 0.1 m.
+- `rag_pipeline/tests/test_paper_sources.py::test_a_source_s_own_rounding_is_reproduced_only_around_its_number`
+  shows the refusal and the grade 1 against the host's copy of the real PDF.
+- The create harness and paper sources together: 31 passed.
+
+**Where the plan's papers stand.** There are three real publications with a known result: TR-55
+(C9), HEC-22 (C10) and Snyder (C11). Each yields a plugin that reproduces its result at grade 1 in
+the host's own tests. Whether the model's own plugins reach it is the server run's question.
