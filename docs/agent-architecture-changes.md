@@ -25332,8 +25332,16 @@ in the single loop is still handed back; the code peer still counts an HTML fenc
 
 Full suite: 6430 passed, 40 skipped.
 
-**Not measured live yet.** The brand-guidelines task on an image with this stage is the check:
-the answer should be the snippet, with no run and no run report.
+**Measured** (prototype server, s-brand at 937803d, Lumen deepseek-v4-flash, 3 trials per arm):
+- `code_not_executed` fired in 0 of 6 trials (6 of 6 before), and no trial ran `execute_code`.
+- With the skill, every trial was `load_skill` and then the answer: 2 model calls, 6.7 to 12.0 s.
+  The answer is the snippet, but it opens with the model's planning sentence ("I have the brand
+  guidelines. Now I'll produce the HTML snippet using Anthropic's official colors and
+  typography."), stage 255's shape, now that nothing bounces the first reply. It used the two
+  neutral colours and both fonts but no accent, so it missed `#d97757` as before.
+- Without the skill, two trials searched (5 and 8 calls, about 40 s) and one answered at once; their
+  colours matched one, none and none of the patterns.
+- The planning sentence stays a recorded finding: a check for it would match phrasing.
 
 ## Stage 263 — A create-mode task that ends in layer rules {#stage-263}
 
