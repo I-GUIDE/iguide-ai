@@ -125,7 +125,7 @@ def _always(ctx: Any) -> bool:
 # input's one line.
 
 PANEL_SLOTS = frozenset({"composer", "sidebar"})
-PANEL_ELEMENTS = frozenset({"text", "input", "choice", "source", "button", "table"})
+PANEL_ELEMENTS = frozenset({"text", "input", "choice", "source", "button", "table", "layers", "legend"})
 #: A field of a tool's JSON result, dotted for a nested one (a table's rows and columns, stage 223).
 _PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}(\.[A-Za-z_][A-Za-z0-9_]{0,63}){0,5}$")
 PANEL_ACTIONS = frozenset({"prompt", "tool", "map"})
@@ -217,6 +217,9 @@ def _validate_elements(bad: Callable[[str], PluginError], elements: List[Any], n
         if kind == "table":
             _validate_table(bad, el, where, runs)
             continue
+        if kind in ("layers", "legend"):
+            _validate_layer_view(bad, el, where)
+            continue
         if kind == "text":
             if not _text(el.get("text"), 500):
                 raise bad(f"{where}: text needs 1 to 500 characters")
@@ -279,6 +282,46 @@ def _validate_elements(bad: Callable[[str], PluginError], elements: List[Any], n
             raise bad(f"{where}: template names {unknown}, which no earlier input or choice declares")
 
 
+def _validate_selector(bad: Callable[[str], PluginError], layers: Any, where: str, name: str,
+                       placeholders: Callable[[str, str], None]) -> None:
+    """Which layers on the map a map button or a layer view names: by what drew them (``tool``, one
+    name or a list), their ``source``, a part of their ``label`` or their ``group``; never by id,
+    which is minted per turn."""
+    if not isinstance(layers, Mapping) or not layers:
+        raise bad(f"{where}: {name} must name at least one of {list(MAP_BUTTON_CONDITIONS)}")
+    for key, value in layers.items():
+        if key not in MAP_BUTTON_CONDITIONS:
+            raise bad(f"{where}: {name}: unknown condition {key} "
+                      f"(one of {list(MAP_BUTTON_CONDITIONS)})")
+        if key == "tool":
+            names = value if isinstance(value, list) else [value]
+            if not 0 < len(names) <= 12 or not all(isinstance(n, str) and _TOOL_RE.match(n)
+                                                   for n in names):
+                raise bad(f"{where}: {name}.tool must be a tool name or a list of 1 to 12")
+            continue
+        if not _text(value, 80):
+            raise bad(f"{where}: {name}.{key} needs 1 to 80 characters")
+        placeholders(value, f"{name}.{key}")
+
+
+def _validate_layer_view(bad: Callable[[str], PluginError], el: Mapping[str, Any], where: str) -> None:
+    """A list of the layers on the map that ``layers`` names, each with a switch to show or hide
+    it, or their legends (stage 226). Both are live views of the map the page draws from its own
+    layer state, so they take no placeholders: a field's value would not be a layer list's."""
+    unknown = sorted(set(el) - {"type", "layers", "label"})
+    if unknown:
+        raise bad(f"{where}: unknown key {unknown[0]}")
+
+    def no_placeholders(value: str, name: str) -> None:
+        if _PLACEHOLDER_RE.search(value):
+            raise bad(f"{where}: {name}: a {el['type']} element shows what is on the map and "
+                      "takes no placeholders")
+
+    _validate_selector(bad, el.get("layers"), where, "layers", no_placeholders)
+    if el.get("label") is not None and not _text(el["label"], 60):
+        raise bad(f"{where}: label needs 1 to 60 characters")
+
+
 def _validate_map_button(bad: Callable[[str], PluginError], el: Mapping[str, Any], where: str,
                          fields: Mapping[str, Any]) -> None:
     """A button that changes layers already on the map (stage 221): ``map`` names the change and
@@ -298,22 +341,7 @@ def _validate_map_button(bad: Callable[[str], PluginError], el: Mapping[str, Any
         if missing:
             raise bad(f"{where}: {name} names {missing}, which no earlier input or choice declares")
 
-    layers = m.get("layers")
-    if not isinstance(layers, Mapping) or not layers:
-        raise bad(f"{where}: map.layers must name at least one of {list(MAP_BUTTON_CONDITIONS)}")
-    for key, value in layers.items():
-        if key not in MAP_BUTTON_CONDITIONS:
-            raise bad(f"{where}: map.layers: unknown condition {key} "
-                      f"(one of {list(MAP_BUTTON_CONDITIONS)})")
-        if key == "tool":
-            names = value if isinstance(value, list) else [value]
-            if not 0 < len(names) <= 12 or not all(isinstance(n, str) and _TOOL_RE.match(n)
-                                                   for n in names):
-                raise bad(f"{where}: map.layers.tool must be a tool name or a list of 1 to 12")
-            continue
-        if not _text(value, 80):
-            raise bad(f"{where}: map.layers.{key} needs 1 to 80 characters")
-        placeholders(value, f"map.layers.{key}")
+    _validate_selector(bad, m.get("layers"), where, "map.layers", placeholders)
     action = m["action"]
     if action == "group":
         if not _text(m.get("label"), 60):

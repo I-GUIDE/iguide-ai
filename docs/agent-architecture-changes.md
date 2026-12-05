@@ -238,6 +238,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 223 | [A panel table of a tool button's result, and panels drawn in order](#stage-223) | 2026-12-05 | The plan's "table bound to a tool result's JSON". A `table` element shows the latest result of one of its panel's own tool buttons, as text, from a declared list path and columns. Terrain's panel shows the elevation "Elevation here" fetched. Elements are now drawn in their declared order, each run of buttons as one row; all buttons used to be gathered at the end |
 | 224 | [Reports, a moderators' queue and the Verified badge](#stage-224) | 2026-12-05 | The gallery's "any user can report a plugin; reports go to moderators" and "Verified". A signed-in user who can see someone else's skill, tool or subagent reports it with a reason, kept without their id. Moderators get a queue in the Market and dismiss or take down from it. A moderator's badge covers the version they verified while it is listed; an edit, unlisting or takedown ends it |
 | 225 | [An example names the plugins it needs, and opening it offers them](#stage-225) | 2026-12-05 | The gallery's "an example can name the plugins it needs; running it offers to install them". An example lists up to 8 store items its author can see; each viewer sees whether they have each installed and on, with Install, Switch on and Install all. One the viewer cannot see is only "not available", without its name. Naming installs nothing |
+| 226 | [A layer list and a legend as panel elements](#stage-226) | 2026-12-05 | The plan's last two panel parts. `layers` lists the map's layers its selector names, each with a show/hide switch and zoom; `legend` shows their classes or colour. Both name layers as a map button does and take no placeholders; the page draws them from its own layer state, nothing reaches the server. Terrain's panel lists its layers above "Only terrain" and "Hide terrain" |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -22973,3 +22974,85 @@ it off. The routes were answered by the drive script.
 - A built-in the Market offers (`offer="install"`, stage 182) cannot be named yet; only store
   items can.
 - Starting the example does not wait for the installs; the offer sits above the start button.
+
+## Stage 226 — A layer list and a legend as panel elements {#stage-226}
+
+*2026-12-05. `agent_runtime/plugins/manifest.py`, `agent_runtime/plugins/builtin.py` (terrain's
+panel), `map-ui-prototype/src/panels.ts`, `src/components/DeclaredPanel.tsx`,
+`src/plugins/tools/index.tsx`, `src/plugins/map-buttons/index.ts` and `views.tsx` (new),
+`src/plugins/map/panelAction.ts`, `src/styles.css`,
+`skills/writing-tool-plugins/references/manifest.md`. From the plan's level 1 list of what a panel
+is made of: "a table bound to a tool result's JSON, a layer list and a legend". Stage 223 built the
+table and left the other two open.*
+
+**Why.** Terrain's panel said "Terrain layers already on the map:" above "Only terrain" and "Hide
+terrain", and did not say which layers those were or whether each was shown. To hide one of the
+two, the user went to the map's layer panel, which lists every layer of every tool. A user's own
+plugin (stage 222) had no way to show a key at all. A plugin about flood layers could
+group and recolour them (stages 220, 221) but not put their legend beside its own controls.
+
+**Change.**
+- **The declaration.**
+  - `{"type": "layers", "layers": {...}, "label": ...}` and `{"type": "legend", "layers": {...},
+    "label": ...}`.
+  - `layers` is the map button's selector: `tool` (a name or a list of 1 to 12), `source`, part of
+    the `label`, `group`. Never an id, which is minted per turn. The check is now one function,
+    `_validate_selector`, which map buttons call too, so the two cannot drift; the map buttons'
+    messages are unchanged.
+  - Both are live views of the map, so they take no placeholders. A `{field}` in one is refused
+    with "a layers element shows what is on the map and takes no placeholders".
+  - An unknown key stops the boot (`html` among them), and so does a label over 60 characters.
+  - A user's panel takes both through the same validator.
+- **The page.**
+  - The tools plugin declares a keyed slot, `panel.elements`. `DeclaredPanel` draws a `layers` or
+    `legend` element through the entry for its type, and without one says "This page has no map."
+    So the shell still imports no map code.
+  - The map-buttons plugin (stage 221, which needs map and tools) fills both keys with components
+    reading the map's store (`views.tsx`).
+  - A layer list row is a switch (show or hide, through `changeLayers`, the layer host's one door)
+    and a zoom button (`fitLayer`). It reads "None on the map yet." when nothing matches.
+  - A legend gives each matching layer's classes, coloured by `resolveLegend` as the layer panel
+    colours them, or else its one colour. A picture with no legend is left out.
+  - The rows come from pure functions in `panelAction.ts`, `layerRows` and `legendBlocks`.
+- **Terrain's panel** replaces its text line with a `layers` element, "Terrain layers on the map",
+  over the three terrain tools. The buttons below it stay.
+
+**Tests** (`test_panel_layer_views.py`, 16; 15 failed before the change. The 16th, that the
+server never runs a layer view, passes either way, and it guards the rule.)
+- four good elements;
+- eight bad ones, each with its reason: no selector, an empty one, an `id` condition, a bad tool
+  name, an empty label match, a placeholder, a long label, an unknown key;
+- terrain lists exactly its three tools' layers;
+- the plugin list serves the element;
+- the server's panel runner never sees it;
+- a user's panel takes a legend and a list and refuses a placeholder.
+
+`test_plugin_panels.py`'s terrain layout pin moves on purpose. `test_map_buttons.py` passes
+unchanged after the shared selector check.
+
+`npm run check:mapbuttons`, five new cases:
+- a list names its layers in drawing order with whether each is shown;
+- a list that names nothing is empty;
+- a legend's classes take their own colour or the palette's next;
+- a one-colour layer is one entry;
+- a picture with no legend is left out.
+
+`tsc` clean, and all 32 `check:*` scripts pass, `check:shell` among them ("the shell loads no
+plugin code by itself"). Plugin, panel, catalog, terrain, map, manifest, sandboxed, create mode,
+user, skill, persona and plugin package tests: 851 passed, 7 skipped.
+
+**In the browser** (Vite dev server, Chromium; `/agent/plugins` from a fresh `catalog.describe()`).
+- Terrain's panel, opened with nothing on the map, read "Terrain layers on the map / None on the
+  map yet."
+- Three layers were put on the map through the store: a 3DEP elevation raster, a "Flood at 222 m"
+  layer with three classes, and OSM schools. The list showed the two terrain layers, both on;
+  schools were not listed.
+- Switching off "Flood at 222 m" hid it in the map's state (`fl:false`), and the map's own layer
+  panel showed it struck through.
+- A user's panel-only plugin, "Flood key", opened from Tools > Installed. It showed "Flood depth"
+  with the three classes in their colours (0–0.5 m, 0.5–2 m, > 2 m), and a list holding only the
+  flood layer.
+- No page errors.
+
+**Open.** A legend for a raster draws only what the tool sent as `legend`. The terrain rasters send
+none, so their colour ramps have no key in a panel, as in the layer panel.

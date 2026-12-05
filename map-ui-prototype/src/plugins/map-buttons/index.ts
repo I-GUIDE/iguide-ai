@@ -2,10 +2,13 @@
 // declared panels and owns the `panel.actions` slot; the map owns the layers. This plugin joins
 // the two, so neither imports the other, and with either left out the button is drawn disabled.
 import type { FrontendPlugin } from '../../shell/plugin';
-import type { MapButton } from '../../panels';
+import { createElement } from 'react';
+
+import type { LayerView, MapButton } from '../../panels';
 import { describeMapAction } from '../map/layerHost';
 import { buttonAction } from '../map/panelAction';
 import { changeLayers, fitLayer, layersNow } from '../map/store';
+import { LayerList, LegendView } from './views';
 
 export const plugin: FrontendPlugin = {
   id: 'map-buttons',
@@ -21,5 +24,12 @@ export const plugin: FrontendPlugin = {
         return said;
       },
     }, { key: 'map' });
+    // A panel's layer list and legend (stage 226), drawn from the map's own layer state.
+    host.add('panel.elements', {
+      Component: ({ el }) => createElement(LayerList, { el: el as LayerView }),
+    }, { key: 'layers' });
+    host.add('panel.elements', {
+      Component: ({ el }) => createElement(LegendView, { el: el as LayerView }),
+    }, { key: 'legend' });
   },
 };

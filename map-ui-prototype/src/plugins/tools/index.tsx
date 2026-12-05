@@ -36,6 +36,12 @@ declare module '../../shell/plugin' {
     'panel.actions': {
       run(button: PanelElement, values: Record<string, string>, shell: Shell): string;
     };
+    /** How a declared panel draws an element the page fills from its own state, keyed by the
+     *  element's type (`layers`, `legend`, stage 226). With no entry the panel says it cannot
+     *  draw it here. */
+    'panel.elements': {
+      Component: ComponentType<{ el: PanelElement; values: Record<string, string>; shell: Shell }>;
+    };
     /** A button on a row of the user's own skills and tools (Tools > Installed). `label` is
      *  null for a row the action does not apply to. */
     'tools.item.actions': {
@@ -127,6 +133,7 @@ export const plugin: FrontendPlugin = {
   setup(h) {
     h.declare('panel.widgets', { kind: 'keyed', about: 'A panel a backend plugin names as its `widget`, drawn above the composer.' });
     h.declare('panel.actions', { kind: 'keyed', about: 'What a declared panel\'s button does for an action the page applies itself (`map`).' });
+    h.declare('panel.elements', { kind: 'keyed', about: 'How a declared panel draws an element the page fills from its own state (`layers`, `legend`).' });
     h.declare('tools.item.actions', { kind: 'list', about: 'A button on a row of the user\'s own skills and tools.' });
     h.add('tabs', {
       label: 'Tools',

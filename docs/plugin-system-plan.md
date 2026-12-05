@@ -745,8 +745,9 @@ A user's own plugin declares a panel the same way, elements only, its tool butto
 own tool, opened from its row in Tools > Installed
 ([stage 222](agent-architecture-changes.md#stage-222)). A table of the latest result of a panel's
 own tool button, and elements drawn in their declared order
-([stage 223](agent-architecture-changes.md#stage-223)). Not yet: a layer list or a legend as
-panel elements.
+([stage 223](agent-architecture-changes.md#stage-223)). A layer list, each layer with a switch,
+and a legend, both naming their layers as a map button does
+([stage 226](agent-architecture-changes.md#stage-226)).
 
 - **Where a panel goes:**
   - a section in the Plugins sidebar;

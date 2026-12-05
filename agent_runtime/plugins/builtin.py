@@ -655,7 +655,10 @@ def builtin_plugins() -> List[Plugin]:
                                 {"key": "ground_resolution_m", "label": "Pixel (m)"}]},
                    # Buttons that change layers already on the map (stage 221). The page applies
                    # them as it applies a press in the layer panel; nothing reaches the server.
-                   {"type": "text", "text": "Terrain layers already on the map:"},
+                   # What is on the map, each with its switch (stage 226), above the buttons
+                   # that act on all of them at once.
+                   {"type": "layers", "label": "Terrain layers on the map",
+                    "layers": {"tool": _TERRAIN_LAYER_TOOLS}},
                    {"type": "button", "label": "Only terrain", "action": "map",
                     "map": {"action": "show_only", "layers": {"tool": _TERRAIN_LAYER_TOOLS}}},
                    {"type": "button", "label": "Hide terrain", "action": "map",

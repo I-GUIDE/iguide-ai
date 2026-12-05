@@ -103,6 +103,8 @@ shape as the agent's built-in panels. A plugin made only of a panel has no `tool
 | `button`, `action: "tool"` | Runs this plugin's own tool now, without a model step. `args` maps the tool's parameters to values or `{id}` text. Only this plugin's tool, and only its parameters |
 | `table` | The latest result of this panel's own tool button, as a table: `tool` (the tool a button of the panel runs), optional `rows` (the result's list of objects, dotted for a nested one; without it the result is one row), `columns` (1 to 8 of `{key, label}`, a key dotted for a nested field), optional `label` |
 | `button`, `action: "map"` | Changes layers already on the map. `map.action` is one of show, hide, show_only, remove, bring_to_front, send_to_back, zoom_to, group (with `label`), ungroup, opacity (with `value`, 0 to 1), color (with `#rrggbb`). `map.layers` names the layers by `tool` (a name or a list), `source`, `label` (a part of it) or `group` |
+| `layers` | The layers on the map that `layers` names (as a map button names them), each with a switch to show or hide it and a button to zoom to it; optional `label`. No `{id}` text: it shows what is on the map |
+| `legend` | The legends of the layers `layers` names: each layer's classes, or its one colour; optional `label`. No `{id}` text |
 
 `title` is up to 60 characters, a panel has 1 to 30 elements, and a field's `id` must come before
 any button that names it. A panel is elements only: the page's own widgets are not offered to a

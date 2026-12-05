@@ -2,7 +2,8 @@
 import type { LayerArtifact } from '../../contracts';
 import { fillMapButton, missingMapFields, type MapButton } from '../../panels';
 import { applyLayerAction } from './layerHost';
-import { buttonAction, buttonLayers } from './panelAction';
+import { buttonAction, buttonLayers, layerRows, legendBlocks } from './panelAction';
+import { CATEGORY_PALETTE } from './palette';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -40,6 +41,23 @@ const named = btn({ action: 'group', layers: { tool: TERRAIN, label: '{part}' },
 eq('a field the text names is missing until filled', missingMapFields(named, { name: 'T', part: '' }), ['part']);
 eq('the fields fill the text; a tool list stays as it is',
    fillMapButton(named, { name: ' Relief ', part: 'slope' }), { action: 'group', layers: { tool: TERRAIN, label: 'slope' }, label: 'Relief' });
+
+// A layer list and a legend (stage 226).
+const hidden = L.map((l) => (l.id === 'sl' ? { ...l, visible: false } : l));
+eq('a layer list names its layers in drawing order, with whether each is shown',
+   layerRows(hidden, { tool: TERRAIN }), [{ id: 'dem', label: 'Elevation', visible: true }, { id: 'sl', label: 'Slope', visible: false, group: 'Terrain' }, { id: 'fl', label: 'Flood at 3 m', visible: true }]);
+eq('a list that names nothing on the map is empty', layerRows(L, { tool: 'qgis_processing_run' }), []);
+const red: [number, number, number, number] = [200, 0, 0, 255];
+const keyed: LayerArtifact[] = [
+  { kind: 'geojson', id: 'lisa', source: 'analysis', label: 'Clusters', data: fc, legend: [{ label: 'High-High', color: red }, { label: 'Low-Low' }] },
+  { kind: 'geojson', id: 'buf', source: 'analysis', label: 'Buffer 500 m', data: fc, color: [234, 88, 12, 255] },
+  { kind: 'raster', id: 'pic', source: 'analysis', label: 'Picture', url: 'u', bounds: [0, 0, 1, 1] },
+];
+eq('a legend takes the classes, coloured as the layer panel colours them',
+   legendBlocks(keyed, { label: 'clusters' }), [{ id: 'lisa', label: 'Clusters', entries: [{ label: 'High-High', color: red }, { label: 'Low-Low', color: CATEGORY_PALETTE[0] }] }]);
+eq('a layer of one colour is one entry', legendBlocks(keyed, { label: 'buffer' }).map((b) => b.entries),
+   [[{ label: 'Buffer 500 m', color: [234, 88, 12, 255] }]]);
+eq('a picture with no legend is left out', legendBlocks(keyed, { source: 'analysis' }).map((b) => b.id), ['lisa', 'buf']);
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all map button checks passed');

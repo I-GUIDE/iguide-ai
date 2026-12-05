@@ -17,7 +17,16 @@ export type PanelElement =
   | { type: 'button'; label: string; action: 'prompt'; template: string }
   | { type: 'button'; label: string; action: 'tool'; tool: string; args: Record<string, string | number | boolean> }
   | MapButton
-  | TableElement;
+  | TableElement
+  | LayerView;
+
+/** The layers on the map that `layers` names, each with a switch to show or hide it (`layers`), or
+ *  their legends (`legend`) (stage 226). A live view the page draws from its own layer state; it
+ *  takes no placeholders. Drawn by whichever page plugin fills `panel.elements` for its type. */
+export interface LayerView {
+  type: 'layers' | 'legend'; label?: string;
+  layers: { tool?: string | string[]; source?: string; label?: string; group?: string };
+}
 
 /** The latest result of one of the panel's tool buttons, as a table (stage 223). `rows` names
  *  the result's list of objects, dotted for a nested one; without it the result is one row. */

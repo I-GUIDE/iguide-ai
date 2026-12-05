@@ -70,6 +70,15 @@ export function DeclaredPanel({ panel, onPrompt, onRunTool, onClose, busy }: {
         </div>
       );
     }
+    if (el.type === 'layers' || el.type === 'legend') {
+      // Drawn from the page's own layer state by whichever plugin fills `panel.elements` (the
+      // map-buttons plugin, stage 226). A page without a map has none.
+      const entry = host.keyed('panel.elements', el.type);
+      const title = el.label ? <div className="declpanel-tabletitle">{el.label}</div> : null;
+      if (!entry) return <div key={`v${i}`} className="declpanel-table">{title}<p className="declpanel-text muted">This page has no map.</p></div>;
+      const Component = entry.Component;
+      return <div key={`v${i}`} className="declpanel-table">{title}<Component el={el} values={values} shell={host.shell()} /></div>;
+    }
     if (el.type === 'table') {
       return <ResultTable key={`t${i}`} el={el} content={results[el.tool]}
                           button={(elements.find((b) => b.type === 'button' && b.action === 'tool' && b.tool === el.tool) as ToolButton | undefined)?.label} />;
