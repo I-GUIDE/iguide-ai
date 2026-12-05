@@ -1,0 +1,203 @@
+{
+ "plugins": [
+  {
+   "id": "rs_embed",
+   "kind": "tools",
+   "about": "remote-sensing foundation-model embeddings for a map region",
+   "loops": [
+    "analyze",
+    "code"
+   ],
+   "tools": [
+    "list_embedding_models",
+    "embed_region",
+    "segment_region",
+    "embedding_change",
+    "compare_regions",
+    "align_embedding_colors",
+    "list_prediction_heads",
+    "list_embedding_packages",
+    "predict_for_region",
+    "predict_from_package"
+   ],
+   "enabled_by": "",
+   "offer": "always",
+   "panel": {
+    "title": "Satellite embeddings",
+    "slot": "composer",
+    "widget": "rs-embed-operations"
+   },
+   "state": "on",
+   "when": "every turn",
+   "note": ""
+  },
+  {
+   "id": "terrain",
+   "kind": "tools",
+   "about": "elevation and terrain: a DEM for a bounding box or shape, slope and aspect, zonal statistics over a raster, inundation at a water level",
+   "loops": [
+    "analyze",
+    "code"
+   ],
+   "tools": [
+    "dem_for_region",
+    "zonal_stats_for_raster",
+    "terrain_derivative",
+    "inundation_at_level"
+   ],
+   "enabled_by": "",
+   "offer": "always",
+   "panel": {
+    "title": "Terrain",
+    "slot": "composer",
+    "elements": [
+     {
+      "type": "text",
+      "text": "Elevation from USGS 3DEP, for places in the United States."
+     },
+     {
+      "type": "input",
+      "id": "place",
+      "label": "Place",
+      "placeholder": "Urbana, Illinois"
+     },
+     {
+      "type": "choice",
+      "id": "product",
+      "label": "Show",
+      "options": [
+       {
+        "value": "hillshade",
+        "label": "Hillshade"
+       },
+       {
+        "value": "slope",
+        "label": "Slope"
+       },
+       {
+        "value": "aspect",
+        "label": "Aspect"
+       },
+       {
+        "value": "elevation",
+        "label": "Elevation"
+       }
+      ],
+      "default": "hillshade"
+     },
+     {
+      "type": "button",
+      "label": "Put it on the map",
+      "action": "prompt",
+      "template": "Show the {product} of the terrain around {place} on the map."
+     },
+     {
+      "type": "button",
+      "label": "Flood at 3 m",
+      "action": "prompt",
+      "template": "Show which ground around {place} would be under water if the water rose 3 m above its lowest point, on the map."
+     },
+     {
+      "type": "text",
+      "text": "Or straight from a point, without asking the agent:"
+     },
+     {
+      "type": "input",
+      "id": "lat",
+      "label": "Latitude",
+      "placeholder": "40.11"
+     },
+     {
+      "type": "input",
+      "id": "lon",
+      "label": "Longitude",
+      "placeholder": "-88.21"
+     },
+     {
+      "type": "button",
+      "label": "Elevation here",
+      "action": "tool",
+      "tool": "dem_for_region",
+      "args": {
+       "lat": "{lat}",
+       "lon": "{lon}"
+      }
+     },
+     {
+      "type": "table",
+      "tool": "dem_for_region",
+      "label": "Elevation fetched",
+      "columns": [
+       {
+        "key": "min_m",
+        "label": "Lowest (m)"
+       },
+       {
+        "key": "max_m",
+        "label": "Highest (m)"
+       },
+       {
+        "key": "mean_m",
+        "label": "Mean (m)"
+       },
+       {
+        "key": "ground_resolution_m",
+        "label": "Pixel (m)"
+       }
+      ]
+     },
+     {
+      "type": "layers",
+      "label": "Terrain layers on the map",
+      "layers": {
+       "tool": [
+        "dem_for_region",
+        "terrain_derivative",
+        "inundation_at_level"
+       ]
+      }
+     },
+     {
+      "type": "button",
+      "label": "Only terrain",
+      "action": "map",
+      "map": {
+       "action": "show_only",
+       "layers": {
+        "tool": [
+         "dem_for_region",
+         "terrain_derivative",
+         "inundation_at_level"
+        ]
+       }
+      }
+     },
+     {
+      "type": "button",
+      "label": "Hide terrain",
+      "action": "map",
+      "map": {
+       "action": "hide",
+       "layers": {
+        "tool": [
+         "dem_for_region",
+         "terrain_derivative",
+         "inundation_at_level"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "state": "on",
+   "when": "every turn",
+   "note": ""
+  }
+ ],
+ "counts": {
+  "on": 2
+ },
+ "disabled_setting": "AGENT_PLUGINS_DISABLED",
+ "profile": null,
+ "note": "Two rows of GET /agent/plugins for scripts/panels-browser.ts. test_panel_browser_fixture.py holds each panel equal to its manifest."
+}

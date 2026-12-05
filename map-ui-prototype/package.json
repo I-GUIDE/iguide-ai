@@ -25,6 +25,7 @@
     "check:replay": "esbuild src/replay.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/replaycheck.mjs && node node_modules/.cache/replaycheck.mjs",
     "replay:shots": "esbuild scripts/replay-shots.ts --bundle --platform=node --format=esm --packages=external --outfile=node_modules/.cache/replayshots.mjs --log-level=warning && node node_modules/.cache/replayshots.mjs",
     "browser:layerrules": "esbuild scripts/layer-rules-reload.ts --bundle --platform=node --format=esm --packages=external --outfile=node_modules/.cache/layerrulesreload.mjs --log-level=warning && node node_modules/.cache/layerrulesreload.mjs",
+    "browser:panels": "esbuild scripts/panels-browser.ts --bundle --platform=node --format=esm --packages=external --outfile=node_modules/.cache/panelsbrowser.mjs --log-level=warning && node node_modules/.cache/panelsbrowser.mjs",
     "check:markdown": "esbuild src/markdown.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/markdowncheck.mjs && node node_modules/.cache/markdowncheck.mjs",
     "check:conversations": "esbuild src/conversations.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/conversationscheck.mjs && node node_modules/.cache/conversationscheck.mjs",
     "check:chats": "esbuild src/chatList.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/chatscheck.mjs && node node_modules/.cache/chatscheck.mjs",

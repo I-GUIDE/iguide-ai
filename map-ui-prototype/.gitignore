@@ -7,3 +7,4 @@ dist
 *.tsbuildinfo
 dist-replay
 dist-layerrules
+dist-panels

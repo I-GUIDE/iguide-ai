@@ -916,8 +916,9 @@ private or link-shared until it does. No plugin restyles the app as a whole.
 **Done when:**
 - the rs-embed panel is a declared panel with behaviour unchanged, and no plugin id appears in
   frontend code;
-  (partly: declared, `test_plugin_panels.py` and `panels.check.ts`; behaviour checked in a browser,
-  stage 118. `src/plugins/index.ts` names `rs_embed` as a page plugin's backend, stage 158)
+  (holds: declared, `test_plugin_panels.py` and `panels.check.ts`; behaviour walked in a real browser
+  by `npm run browser:panels` against the manifests' own panels,
+  [stage 283](agent-architecture-changes.md#stage-283), run by hand since it needs a browser. `src/plugins/index.ts` names `rs_embed` as a page plugin's backend, stage 158)
 - a user-made layer-management plugin groups new layers as they arrive and survives a reload;
   (holds: grouping in `layerRules.check.ts` and `test_layer_rules.py`; grouping and the reload in a
   real browser with `npm run browser:layerrules`, [stage 282](agent-architecture-changes.md#stage-282),

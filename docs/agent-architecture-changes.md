@@ -306,6 +306,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 280 | [S3's follow-up on a second survey: the skill carries the conventions](#stage-280) | 2026-12-05 | On 577667c, asked about `survey_ft_north.csv`, which no saved skill mentions, S3 was 3 of 3 correct with the skill (0.194) and 0 of 3 without (0.521, feet unconverted and `ffh` not subtracted). Every SKILL.md still wrote the setup file's 0.091, which no longer answers the question. The model calls were a median of 4 either way. Measurement only |
 | 281 | [A self-cleaning live check of the hub tools](#stage-281) | 2026-12-05 | The user asked that changes are tested on the platform's own JupyterHub too. `gis_harness/hub_live_check.py` signs in as a turn does (JWT mode, the user's platform token from the environment, never printed) and times each hub tool against a real hub in `~/agent-check-<hex>`: write, edit with its restore point, read, shell, kernels, a named kernel started, and `hub_run_code` with its output copied back. It then removes everything it made and reports anything left. dsh now carries the hub plugin's 193.7 to 193.10 (merge d336feb). The run on jupyter.i-guide.io is the hub testing session's, with a token from the user |
 | 282 | [The layer-rules reload as a kept browser check](#stage-282) | 2026-12-05 | The plan's criterion that a user's layer-management plugin "groups new layers as they arrive and survives a reload" was partly held: the reload had been checked once, in stage 220, by a script that was not kept. `npm run browser:layerrules` (`map-ui-prototype/scripts/layer-rules-reload.ts`) builds the page, serves it beside a fake agent API, and drives headless Chromium through one turn of three layers and a reload. Seven checks, 5.4 s in the browser; both halves fail when broken. Not a `check:*` script, because the admin gate runs those with no browser |
+| 283 | [The built-in panels as a kept browser check](#stage-283) | 2026-12-05 | The plan's criterion that rs-embed's panel is declared "with behaviour unchanged" was partly held: stage 118 walked it once by hand. `npm run browser:panels` repeats that walk in headless Chromium against the page's build: the Tools tab, rs-embed's widget with a region right-dragged on the map, and terrain's declared elements. The fake agent API serves a fixture of the two panel rows, and `test_panel_browser_fixture.py` holds each to its manifest. Twelve checks, 2.8 s in the browser; fail-first on the region gating and on a stale fixture |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -27176,4 +27177,61 @@ browser (stage 214), and this one needs one.
   IndexedDB copy, which is the dev and local path.
 - Running in CI. `verify.yml` runs no frontend script at all, so the `check:*` scripts are run by
   hand and by the admin gate's frontend grader (stage 214), and this one by hand.
+
+## Stage 283 — The built-in panels as a kept browser check {#stage-283}
+
+**Why.** Phase 4's frontend list says "the rs-embed panel is a declared panel with behaviour
+unchanged, and no plugin id appears in frontend code". The declaration was held by
+`test_plugin_panels.py` and `panels.check.ts`, and `src/plugins/index.ts` names `rs_embed` only as
+a page plugin's backend (stage 158). The behaviour was walked once, by hand, in stage 118. That is
+the same gap stage 282 closed for the layer rules, and the same tools close it.
+
+**What.** `map-ui-prototype/scripts/panels-browser.ts`, run as `npm run browser:panels`
+(`-- --no-build` reuses the last build into `dist-panels/`, gitignored). It walks stage 118's own
+list in headless Chromium against a fake agent API:
+
+- `GET /agent/plugins` answers with `scripts/fixtures/panel-plugins.json`. That file holds the two
+  rows the real catalog serves for the built-ins whose panel is drawn above the composer: rs-embed's
+  widget and terrain's elements. Anything else under `/agent/` is a 404.
+- A fake list could drift from what ships. `rag_pipeline/tests/test_panel_browser_fixture.py` holds
+  each row's panel equal to its plugin's manifest (`plugins.registry().known[id].panel`). It also
+  checks that the names the walk types, picks and expects come from terrain's manifest: Place,
+  Show/slope, and the button's template.
+
+The checks:
+
+1. The Tools tab lists `rs_embed` and `terrain` as the built-ins with a panel to open.
+2. rs-embed's panel opens the map.
+3. It shows two steps, the first asking for a region.
+4. It shows four operations, Embed, Segment, Change and Predict, all disabled.
+5. A right-drag on the map, as the step says, marks the step done and enables the operations.
+   The drag is ten mouse moves with the right button held.
+6. Embed stages "Embed this drawn region with the gse model for … and put the embedding on the
+   map." in the composer.
+7. Embed shows as pressed, and its settings open.
+8. Opening terrain's panel closes rs-embed's.
+9. Terrain's "Put it on the map" is disabled until a place is entered.
+10. With "Urbana, Illinois" and Slope, it stages "Show the slope of the terrain around Urbana,
+    Illinois on the map.".
+11. Nothing was sent to `/agent/chat*`: a panel stages, the user sends.
+12. No page errors.
+
+Stage 118's walk also sent the staged terrain question and saw slope and elevation layers drawn.
+That half is a turn, which the agent and the harness cover. It is not repeated here.
+
+**Measured.**
+
+- On dsh at this commit: 12 of 12, 2.8 s in the browser, 7.9 s for the build.
+- Fail-first:
+  - With the operations' `disabled` no longer reading `hasRegion`, check 4 fails (all four "on"
+    before a region), and the rest pass.
+  - With terrain's text in the fixture changed, `test_each_served_panel_is_its_manifests` fails
+    and names the file to regenerate.
+  - In both cases the source was restored and the check passed again.
+- `--no-build` reuses whatever was built last. Run straight after the fail-first, it failed on the
+  broken build although the source was already restored. The default rebuilds, and passed.
+
+**What it does not cover.** A panel a user's plugin declares (stage 222, `test_user_panels.py`), the
+map-slot and answer-slot panels (stages 227 and 229), and rs-embed's model chips beyond the default
+pick. Like stage 282, it needs a browser and runs by hand. `verify.yml` runs no frontend script.
 
