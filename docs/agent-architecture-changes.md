@@ -283,6 +283,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 268 | [A dead end offers only the routes the run has](#stage-268) | 2026-12-05 | The dead-end observation told the admin engine to compute with geopandas and deliver with `add_map_layer`, tools it does not have. Without `execute_code` bound it now says only to read the error and work another way; the peers' text is unchanged |
 | 269 | [The container's git identity is the lowest-precedence one](#stage-269) | 2026-12-05 | Stage 267's `GIT_AUTHOR_*` variables outranked the `git -c user.name=…` that two `test_github_link.py` tests author with, and S1 on d3136d9 was refused for them. The identity is now a global config file in the grading repository's own git directory, which a test's own `-c`, environment or repository configuration outranks |
 | 270 | [The admin drivers keep the engine's per-call record](#stage-270) | 2026-12-05 | A1 died on Lumen's upstream error three times, and no record said how large any of its requests had been: the seeded driver runs the engine in its own process and configured no logging, so every `turn_instrumentation` line was dropped. Both admin drivers now write those lines and the engine's warnings to `<task>.engine.log` and count them in the row. Harness only; the core is unchanged |
+| 271 | [A saved-skill task whose conventions only the conversation states](#stage-271) | 2026-12-05 | S1 and S2 re-ask their setup word for word with its files, so a fresh conversation has all the first one had and the skill cannot show a difference (stage 260). S3 states the survey's units and datum in the setup, which no file holds, and its follow-up asks without them. Harness only |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25664,3 +25665,44 @@ afterwards, and a record logged after the run does not reach the file.
 
 **Not done.** A fourth A1 run. With this in place it would say at what request size the upstream
 stops answering, which the 30-minute silences cannot.
+
+## Stage 271 — A saved-skill task whose conventions only the conversation states {#stage-271}
+
+**Why.** The plan counts skills done when "a skill saved from a conversation reproduces that
+conversation's answer in fewer model calls than without it". Stage 260 measured S1 and S2: the skill
+was saved and verified in 6 of 6 trials, and the follow-up was 3 of 3 correct with it and 3 of 3
+without, at 3 model calls each. Both follow-ups are their setup word for word, with the same files.
+A fresh conversation therefore has everything the first one had, and the answer is within the
+model's reach without the skill. It is the same finding the plugin follow-ups gave before C10
+(stage 246), which discriminated because the plugin kept what the inputs did not: the manual's
+printed exponents.
+
+What a team saves a skill for is often of that kind: what its own data means, said once in a
+conversation and in no file. S3 is that case.
+
+**What changed** (`gis_harness/create_tasks.py`, harness only):
+- **S3**, "this conversation, as a skill", skill `survey-ft-damage`, on C8's paper
+  (`damage_paper.txt`) and a new survey file, `fixtures/create/survey_ft.csv`. That file has 30
+  buildings with columns `class, depth, ffh`, generated with seed 270; 15 are dry under the right
+  reading.
+- **The setup states the survey's conventions:** depth is water above the ground in feet, `ffh` is
+  the first-floor height in metres, and the paper's depth is above the first floor.
+- **The follow-up** is the same request with the same files and without those sentences, as a
+  colleague would ask it the next day.
+- **The right answer is 0.091.** Reading the depth as metres above the floor gives 0.320.
+  Converting feet but not subtracting `ffh` gives 0.137, and subtracting without converting gives
+  0.290.
+- **The skill is verified** when its `SKILL.md` body names `feet` and `ffh`.
+
+**Tests:** `tests/test_create_tasks.py`.
+- `test_s3_re_asks_without_the_conventions_and_its_number_is_theirs` checks four things:
+  - the follow-up is the setup with the conventions taken off, and has the same files;
+  - the coefficients are the paper's;
+  - 0.091 follows from the CSV under the stated conventions;
+  - each reading that drops a convention lands more than 0.04 away.
+- The word-for-word test of S1 and S2 now leaves S3 out, and says why.
+
+**What it does not show by itself.** A wrong answer without the skill is expected here, because the
+follow-up alone lacks the conventions. What S3 measures is whether the saved skill carries them:
+whether the model writes them into `SKILL.md` and loads the skill on the follow-up. The run is
+three trials on Lumen deepseek-v4-flash, recorded when it comes back.

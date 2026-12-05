@@ -129,6 +129,7 @@ def test_one_task_per_starting_point_and_three_repositories_with_their_fixtures(
                                                     "a paper", "a paper", "a paper",
                                                     "this conversation, as a skill",
                                                     "this conversation, as a skill",
+                                                    "this conversation, as a skill",
                                                     "a description, as layer rules"]
     repos = {t.prompt.split("https://github.com/")[1].split()[0].split("/tree/")[0] for t in ct.TASKS
              if t.starting_point == "a repository"}
@@ -391,7 +392,7 @@ def test_a_skill_task_re_asks_its_own_setup_with_its_files_and_its_numbers_are_t
     C8's follow-up on the same paper and CSV."""
     import geopandas as gpd
 
-    for t in (t for t in ct.TASKS if t.kind == "skill"):
+    for t in (t for t in ct.TASKS if t.kind == "skill" and t.id != "S3"):
         assert t.follow_up == t.setup and list(t.follow_up_attach) == list(t.attach), t.id
         assert t.tool == "load_skill" and not t.hidden and t.skill_mentions, t.id
     s1 = TASK["S1"]
@@ -504,3 +505,33 @@ def test_rules_that_do_something_else_are_not_verified_and_say_where(rules, prob
 def test_a_package_without_rules_is_not_verified():
     out = ct.rules_check(TASK["L1"], {"plugin.json": b'{"name": "tidy-osm"}'}, "plugin")
     assert out["passed"] is False and out["failed"][0]["name"] == "layer_rules"
+
+
+def test_s3_re_asks_without_the_conventions_and_its_number_is_theirs():
+    """S3's follow-up is its setup with the survey's conventions taken off, the same files attached
+    (stage 271): a fresh conversation has the files and the paper, and only the skill has the
+    conventions. 0.091 is the paper's curve on depth in feet above the ground, converted, less the
+    first-floor height; the two readings that drop a convention give numbers far outside it."""
+    import csv
+
+    s3 = TASK["S3"]
+    assert s3.setup.startswith(s3.follow_up) and "feet" in s3.setup and "feet" not in s3.follow_up
+    assert list(s3.follow_up_attach) == list(s3.attach) and s3.tool == "load_skill"
+    coef = {"R1": (0.28, 0.62), "R2": (0.21, 0.71), "C1": (0.17, 0.83)}
+    paper = (ct.FIXTURES / "damage_paper.txt").read_text()
+    assert all(f"{k}" in paper and f"{a:.2f}    {b:.2f}" in paper for k, (a, b) in coef.items())
+    rows = list(csv.DictReader((ct.FIXTURES / "survey_ft.csv").open()))
+
+    def mean(depth):
+        out = []
+        for r in rows:
+            a, b = coef[r["class"]]
+            d = depth(float(r["depth"]), float(r["ffh"]))
+            out.append(0.0 if d <= 0 else min(1.0, a * d ** b))
+        return sum(out) / len(out)
+
+    right, tol = s3.follow_up_answer
+    assert abs(mean(lambda ft, ffh: ft * 0.3048 - ffh) - right) < tol
+    for wrong in (lambda ft, ffh: ft, lambda ft, ffh: ft * 0.3048, lambda ft, ffh: ft - ffh):
+        assert abs(mean(wrong) - right) > 0.04
+    assert ct.skill_check(s3, {"SKILL.md": b"Convert feet to metres, then subtract ffh."}, "skill")["passed"]

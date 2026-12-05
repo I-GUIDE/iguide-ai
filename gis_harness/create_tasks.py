@@ -333,6 +333,29 @@ TASKS: Sequence[CreateTask] = (
         follow_up=("Using the depth-damage method of the paper damage_paper.txt, what is the mean "
                    "damage fraction of the buildings in buildings_40.csv? Give it to 3 decimals."),
         follow_up_attach=("damage_paper.txt", "buildings_40.csv"), follow_up_answer=(0.255, 0.0005)),
+    # A skill that carries what only the conversation said (stage 271). S1 and S2 re-ask their
+    # setup word for word, files and all, so a fresh conversation has everything the first one had
+    # and reaches the answer without the skill (stage 260). Here the setup states the survey's
+    # conventions, which no file holds: depths are feet above ground, and the paper's depth is
+    # above the first floor, whose height is the ffh column in metres. The follow-up asks as a
+    # colleague would the next day, without them. Right: 0.091; reading depth as metres above the
+    # floor gives 0.320, converting feet but not subtracting ffh 0.137.
+    CreateTask(
+        "S3", "this conversation, as a skill",
+        "Save what we just did as a skill named survey-ft-damage, so that the next time someone "
+        "asks for the mean damage of one of our survey CSVs by this paper's method it is done the "
+        "same way. Write the steps that worked, with our survey's conventions.",
+        kind="skill", skill_name="survey-ft-damage", skill_mentions=("feet", "ffh"),
+        tool="load_skill", attach=("damage_paper.txt", "survey_ft.csv"), hidden=[],
+        setup=("Using the depth-damage method of the paper damage_paper.txt, what is the mean "
+               "damage fraction of the buildings in our survey file survey_ft.csv? Give it to 3 "
+               "decimals. Our survey's conventions: the depth column is the water depth above the "
+               "ground, in feet, because our gauges read feet; ffh is the first-floor height above "
+               "the ground, in metres; the paper's depth is above the first floor."),
+        follow_up=("Using the depth-damage method of the paper damage_paper.txt, what is the mean "
+                   "damage fraction of the buildings in our survey file survey_ft.csv? Give it to 3 "
+                   "decimals."),
+        follow_up_attach=("damage_paper.txt", "survey_ft.csv"), follow_up_answer=(0.091, 0.0005)),
     # A user's layer management (stage 263; plan, frontend level 2: "a user-made layer-management
     # plugin groups new layers as they arrive"). Stage 220 left open whether the model writes valid
     # rules from a plain request. The map applies them in the page, so there is no follow-up turn.

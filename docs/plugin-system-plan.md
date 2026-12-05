@@ -645,7 +645,9 @@ a fourth top tab, because a skill is found, installed and shared the same way a 
   than without it (the with-and-without baseline);
   (not met, [stage 260](agent-architecture-changes.md#stage-260): S1 and S2 saved a verified skill in 6 of 6 trials;
   the follow-up was 3 of 3 correct with the skill and 3 of 3 without, at 3 model calls each. The answer is
-  within the model's reach without it, as the plugin follow-ups were before C10)
+  within the model's reach without it, as the plugin follow-ups were before C10.
+  [Stage 271](agent-architecture-changes.md#stage-271) adds S3, whose survey conventions are said only in
+  the conversation)
 - an exported skill passes the specification's reference validator (`skills-ref validate`);
   (holds, stage 247: `skills-ref validate` 0.1.1 passes the five shipped skills and a store export;
   `test_agent_skills.py` mirrors its rules offline, and the store warns on a field outside the format)
