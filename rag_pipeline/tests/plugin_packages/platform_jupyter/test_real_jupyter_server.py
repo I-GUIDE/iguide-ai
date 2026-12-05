@@ -107,7 +107,7 @@ def _write(cells, kernelspec=None):
 
 
 def _run(server, **args):
-    (tool,) = pj.make_platform_jupyter_tools(SESSION, None, hub_factory=_factory(server["url"]))
+    tool = {t.name: t for t in pj.make_platform_jupyter_tools(SESSION, None, hub_factory=_factory(server["url"]))}[pj.TOOL]
     return json.loads(tool.invoke({"path": "analysis.ipynb", **args}))
 
 

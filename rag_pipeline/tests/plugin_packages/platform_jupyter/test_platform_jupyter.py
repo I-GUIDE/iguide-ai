@@ -278,8 +278,8 @@ def notebook(cells):
 
 
 def tool(fake, files=None):
-    (t,) = pj.make_platform_jupyter_tools(SESSION, files, hub_factory=fake.factory)
-    return t
+    # The test tool by name: in dev and local mode the plugin also binds the hub's file tools (193.4).
+    return {x.name: x for x in pj.make_platform_jupyter_tools(SESSION, files, hub_factory=fake.factory)}[pj.TOOL]
 
 
 def run(fake, **args):

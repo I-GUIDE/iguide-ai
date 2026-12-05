@@ -202,6 +202,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 193.1 | [platform_jupyter checked against a real Jupyter server](#stage-193-1) | 2026-12-04 | `hub.py` checked against JupyterHub 6.2 and jupyter_server 2.21 and run against a real jupyter_server: cleanup runs inside the kernel (the contents API's DELETE sends files to the trash and cannot remove hidden files), the base path is no longer doubled, a failed spawn is reported at once, display updates and binary frames are read. Found only on the real server: a 404 has a body, and the request after an interrupt is answered "aborted". 5 tests against a real server |
 | 193.2 | [Design: a gateway home for the hub token (not built)](#stage-193-2) | 2026-12-04 | For `AGENT_GATEWAY_NO_SECRETS=1` deployments: a hub proxy beside the search proxy holds the hub's URL, account and token, allows only the test account's run root and the kernels it started, and keeps a record of runs a judge could read. Design only |
 | 193.3 | [The live notebook kernel on a local JupyterHub](#stage-193-3) | 2026-12-05 | Asked: "try connecting to a local jupyterhub env … investigate how they may work together". A hub kernel behind `notebook_execute` and the pane (`AGENT_NOTEBOOK_KERNEL=hub`, local and dev mode), measured against JupyterHub 6.2.0; `scripts/local_jupyterhub/` |
+| 193.4 | [The hub's files from the conversation](#stage-193-4) | 2026-12-05 | Asked: "Do we get the file system from jupyterhub" (only through the kernel), then "yes, build the first two". `hub_files` and `hub_fetch`, and a hub browser in the notebook pane and under Tools |
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
@@ -21441,6 +21442,88 @@ skipped the dependency install and said it ran on the hub. Two tests failed (605
   in about 11 s each, 10 s of it the deliberate time-out cell.
 
 `notebook.check.ts` holds the pane's `whereLine`.
+
+## Stage 193.4 — The hub's files from the conversation {#stage-193-4}
+
+**Why.** The user asked "Do we get the file system from jupyterhub". The answer was only through
+the kernel: the agent's tools and the pane saw the conversation's working directory, never the hub
+account's home. Two of the three ways offered were then asked for: "yes, build the first two".
+
+1. **Browse the hub home from the pane, and open a notebook that is already there.**
+2. **Bring a hub file into the conversation as a download.**
+
+The third, the hub as the notebook's home (one file the pane and JupyterLab both edit), is not
+built. It needs a rule for concurrent edits.
+
+**Two tools of the platform_jupyter plugin** (`hub_files.py`), read-only on the hub:
+
+- **`hub_files(path)`** lists a folder of the account's home through the server's contents API:
+  folders first, each entry with its name, path, type, size and modification time. jupyter_server
+  itself leaves hidden files out. A path with `..` is refused before the hub is asked.
+- **`hub_fetch(path, replace=false)`** copies one file into the working directory as
+  `hub/<its path>`. There the notebook tools, the pane and code runs use it, and it is offered as
+  a download (one object naming the same file in all three keys, the Downloads contract).
+  - A notebook is read as a notebook and must have a list of cells; any other file comes as bytes.
+  - A copy made before is kept unless `replace`, because the pane or the agent may have changed it
+    since. The result says so and how to take the hub's version.
+  - A file over 50 MB is left on the hub, and the refusal points at reading it in a hub kernel
+    cell.
+  - Nothing on the hub changes.
+- Both are bound in local and dev mode only, like the hub kernel (`hub_kernel.allowed`), until the
+  platform says how each user's token reaches the agent. `hub_fetch` is not idempotent, because it
+  writes, and the hub's file may change.
+
+**A copy's kernel starts beside its original.** `hub/work/rainfall.ipynb` on a hub kernel starts
+in `work/` on the hub (`hub_kernel.remote_path`), not in the conversation's own folder. So a
+notebook that reads the `data.csv` next to it finds it. Started in the conversation's folder, it
+would not have.
+
+**The page.**
+
+- The plugin declares a panel (`widget: "hub-files"`) whose controls are all the browser may do:
+  - List: `hub_files` on a path;
+  - Open: `hub_fetch` on a path;
+  - Copy again: `hub_fetch` with `replace` pinned true.
+
+  The notebook frontend plugin draws it in two places, a cloud button in the notebook pane's
+  header (also offered by an empty pane) and the widget under Tools.
+- Listing a folder is quiet, like opening a notebook: no transcript line per folder looked at, and
+  panel_run still records it for the agent's next turn. Opening a file says what came in, and a
+  notebook then opens in its own tab.
+- The browser shows only when the plugin is on and declares the List button (`hubAvailable`).
+- The pane no longer repeats the run's "this kernel runs on the hub" note (`paneNotes`). That note
+  is for the agent; the pane says it from the kernel's state.
+
+**Measured** (local mode; Lumen deepseek-v4-flash; the local JupyterHub of 193.3, with `work/`
+holding `rainfall.ipynb` and `data.csv`, and a `notes.txt`):
+
+- **The agent's turn.** "What is in the work folder of my JupyterHub home? Open rainfall.ipynb from
+  there and run it in the live kernel." took 48 s.
+  - The tools called were `hub_files`, `hub_fetch` (the notebook, and `data.csv` too) and
+    `notebook_execute`.
+  - The notebook opened in its own tab, `hub/work/rainfall.ipynb`, on the hub kernel. Its cells
+    printed `4` and `261.8 mm in 4 months`, reading the hub's `data.csv` beside the original.
+- **The browser by hand.**
+  - The cloud button listed `iguide-agent`, `work` and `notes.txt`.
+  - `work` listed `data.csv` (45 B) and `rainfall.ipynb` (857 B), with their times.
+  - Clicking `data.csv` said it had been copied before (by the agent's turn), offered the hub's
+    version again, and its Download saved `data.csv`.
+
+**Tests.**
+
+- `rag_pipeline/tests/plugin_packages/platform_jupyter/test_hub_files.py`, against a fake contents
+  API:
+  - listing order and fields, and the parent folder;
+  - the refusals (`..`, a notebook listed as a folder, a missing path, a folder fetched);
+  - a notebook into the working directory and the downloads;
+  - bytes, and a kept copy against `replace`;
+  - the size limit, which never asks for the content;
+  - the mode gate, and the panel declaring only the two tools.
+- With `AGENT_TEST_JUPYTERHUB_*` set, the same against a real hub: 1 passed.
+- `test_platform_jupyter.py` and `test_real_jupyter_server.py` now pick the test tool by name,
+  since the plugin binds three tools in dev and local mode.
+- `notebook.check.ts`: the breadcrumb, sizes, reading a listing and a fetch, when the browser
+  shows, and `paneNotes`.
 
 ## Stage 210 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-210}
 

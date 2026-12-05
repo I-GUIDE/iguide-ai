@@ -393,7 +393,7 @@ def make_platform_jupyter_tools(session_id: Optional[str], input_file_ids: Optio
                        "are in the notebook in the working directory.")
         return json.dumps(out, ensure_ascii=False, default=str)
 
-    return [StructuredTool.from_function(
+    tools = [StructuredTool.from_function(
         func=accept_null_defaults(notebook_test_on_platform), name=TOOL,
         description=(
             "Test a notebook in the working directory on the platform's JupyterHub, where it will "
@@ -406,6 +406,13 @@ def make_platform_jupyter_tools(session_id: Optional[str], input_file_ids: Optio
             "notebook; this is the final check that it runs on the platform. `timeout_seconds`: "
             "the whole run, at most 1800."),
     )]
+    # The account's files, read-only (stage 193.4): local and dev mode, as the hub kernel.
+    from . import hub_files as _hub_files
+    from .hub_kernel import allowed
+
+    if allowed() is None:
+        tools.extend(_hub_files.tools(session_id, hub_factory))
+    return tools
 
 
 def _tools(ctx: Any) -> List[Any]:
@@ -441,9 +448,35 @@ def _before_tool(call: Dict[str, Any], ctx: Any) -> Any:
 
 
 def prompt_sections(ctx: Any) -> Optional[List[str]]:
-    return ["\nA notebook meant for the platform can be tested where it will run: "
+    from .hub_kernel import allowed
+
+    text = ("\nA notebook meant for the platform can be tested where it will run: "
             f"{TOOL} runs it on the platform's JupyterHub, after the user approves. Work on it with "
-            "notebook_run in the sandbox first; test it there once it runs.\n"]
+            "notebook_run in the sandbox first; test it there once it runs.\n")
+    if allowed() is None:
+        text += ("The user's JupyterHub home can be read: hub_files lists a folder there, and "
+                 "hub_fetch copies a file into the working directory (as hub/<its path>).\n")
+    return [text]
+
+
+#: The hub browser (stage 193.4). The page's ``hub-files`` widget draws the account's folders; these
+#: controls are all its buttons may do: list a folder, copy a file in, or copy it in again over an
+#: earlier copy ("replace", pinned).
+PANEL = {
+    "title": "JupyterHub", "slot": "composer", "widget": "hub-files",
+    "controls": [
+        {"type": "text", "text": (
+            "Files in your JupyterHub home. Opening one copies it into this conversation, "
+            "under hub/; nothing on the hub changes.")},
+        {"type": "input", "id": "path", "label": "Path in your hub home"},
+        {"type": "button", "label": "List", "action": "tool", "tool": "hub_files",
+         "args": {"path": "{path}"}},
+        {"type": "button", "label": "Open", "action": "tool", "tool": "hub_fetch",
+         "args": {"path": "{path}"}},
+        {"type": "button", "label": "Copy again", "action": "tool", "tool": "hub_fetch",
+         "args": {"path": "{path}", "replace": True}},
+    ],
+}
 
 
 # A live notebook kernel on the hub, for notebook_execute and the pane (stage 193.3).
@@ -455,7 +488,10 @@ _live_kernels.register_launcher(_hub_kernel.NAME, _hub_kernel.launch)
 PLUGIN = Plugin(
     id="platform_jupyter", peers=ANALYZE, order=206, tools=_tools, when=_when,
     before_tool=_before_tool, prompt_sections=prompt_sections,
-    flags={TOOL: ToolFlags(idempotent=False, executes_code=True)},
+    flags={TOOL: ToolFlags(idempotent=False, executes_code=True),
+           # A copy writes the working directory, and the hub's file may have changed since.
+           "hub_fetch": ToolFlags(idempotent=False)},
+    panel=PANEL,
     about="testing a notebook on the platform's JupyterHub as a dedicated test account; each run "
           "is approved by the user",
     summary="testing a notebook on the platform's JupyterHub, where it will be published",

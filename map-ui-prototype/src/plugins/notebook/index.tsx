@@ -16,6 +16,7 @@ import { useEffect } from 'react';
 import type { StreamEvent, TabMarks } from './model';
 import { Icon } from './icons';
 import { chipText, notes, placeholderFor, selectionRequest, tabMove } from './model';
+import { HubBrowser } from './HubBrowser';
 import { NotebookPane } from './NotebookPane';
 import { EMPTY, KEY, clearSelection, loadPanel, nbStore, openBook, quietRead, receive } from './store';
 import { host } from '../../shell/host';
@@ -144,6 +145,22 @@ function NotebookWidget({ composer }: { composer: ComposerApi }) {
   );
 }
 
+/** The platform_jupyter plugin's widget under Tools (stage 193.4): its declared text and the hub
+ *  browser. Opening a notebook from it shows the notebook beside the chat. */
+function HubWidget() {
+  const shell = useShell();
+  const hubPanel = useStore(nbStore, (s) => s.hubPanel);
+  useEffect(() => { void loadPanel(shell); }, [shell.live]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="declpanel nb-widget" aria-label="JupyterHub panel">
+      <div className="declpanel-title">JupyterHub</div>
+      {notes(hubPanel).map((t) => <p key={t} className="declpanel-text">{t}</p>)}
+      {hubPanel ? <HubBrowser closable={false} />
+        : <p className="declpanel-text">The hub's files are offered in local and dev mode, with the hub configured.</p>}
+    </div>
+  );
+}
+
 export const plugin: FrontendPlugin = {
   id: 'notebook',
   setup(h) {
@@ -152,6 +169,11 @@ export const plugin: FrontendPlugin = {
     h.add('composer.buttons', { Component: NotebookButton }, { order: 20 });
     h.add('composer.top', { Component: SelectionChip }, { order: 20 });
     h.add('composer.placeholder', { usePlaceholder }, { order: 20 });
+    h.add('panel.widgets', {
+      Component: HubWidget,
+      suggestions: ['List the notebooks in my JupyterHub home'],
+      onOpen(shell) { void loadPanel(shell); },
+    }, { key: 'hub-files' });
     h.add('panel.widgets', {
       Component: NotebookWidget,
       suggestions: ['Make a notebook that plots y = x² for x from 0 to 10, building it a cell at a time'],
@@ -190,10 +212,10 @@ export const plugin: FrontendPlugin = {
       async restore(rec) {
         const books = (rec.notebooks && typeof rec.notebooks === 'object' ? rec.notebooks : {}) as typeof EMPTY.books;
         const paths = Object.keys(books);
-        nbStore.set((s) => ({ ...EMPTY, panel: s.panel, books, open: paths[0] ?? null }));
+        nbStore.set((s) => ({ ...EMPTY, panel: s.panel, hubPanel: s.hubPanel, books, open: paths[0] ?? null }));
         return [];
       },
-      reset() { nbStore.set((s) => ({ ...EMPTY, panel: s.panel })); },
+      reset() { nbStore.set((s) => ({ ...EMPTY, panel: s.panel, hubPanel: s.hubPanel })); },
     });
   },
 };

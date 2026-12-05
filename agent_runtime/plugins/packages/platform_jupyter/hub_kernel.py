@@ -159,9 +159,21 @@ def allowed() -> Optional[str]:
     return None
 
 
+def remote_path(workspace: Path, path: str) -> str:
+    """Where on the hub a notebook's kernel starts. A notebook copied from the hub (under
+    ``hub/``, stage 193.4) starts beside its original, so the files next to it there are next to
+    it in the kernel; any other starts in the conversation's own folder."""
+    from .hub_files import LOCAL_ROOT, clean_path
+
+    rel = str(path).strip("/")
+    if rel.startswith(LOCAL_ROOT + "/"):
+        return clean_path(rel[len(LOCAL_ROOT) + 1:])
+    return "/".join(p for p in (FOLDER, Path(workspace).name, rel) if p)
+
+
 def launch(workspace: Path, path: str, hub_factory: Any = None) -> HubChannel:
-    """A channel to a new kernel on the hub for the notebook at ``path`` in ``workspace``: its
-    folder is ``iguide-agent/<the workspace's name>/<the notebook's folder>`` in the account."""
+    """A channel to a new kernel on the hub for the notebook at ``path`` in ``workspace``, started
+    where ``remote_path`` says."""
     from . import settings
 
     why = allowed()
@@ -169,7 +181,7 @@ def launch(workspace: Path, path: str, hub_factory: Any = None) -> HubChannel:
         raise live_kernels.KernelUnavailable(why)
     url, user, token = settings()
     hub = hub_factory(url, user, token) if hub_factory else Hub(url, user, token)
-    remote = "/".join(p for p in (FOLDER, Path(workspace).name, str(path).strip("/")) if p)
+    remote = remote_path(workspace, path)
     try:
         return HubChannel(hub, remote)
     except HubError as exc:

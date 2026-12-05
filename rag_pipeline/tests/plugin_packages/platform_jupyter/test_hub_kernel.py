@@ -207,6 +207,10 @@ def test_the_launcher_puts_each_conversation_in_its_own_folder(monkeypatch):
     ws = session_workspace_dir(SESSION)
     ch = hub_kernel.launch(ws, "work/a.ipynb", hub_factory=lambda *a: hubs.append(FakeHub(FakeWS())) or hubs[-1])
     assert ch.where == f"iguide-agent/{ws.name}/work"
+    # A copy from the hub (hub/<its path>, stage 193.4) runs beside its original there.
+    ch = hub_kernel.launch(ws, "hub/work/rain.ipynb", hub_factory=lambda *a: hubs.append(FakeHub(FakeWS())) or hubs[-1])
+    assert ch.where == "work" and hubs[-1].calls[-1] == "session work/rain.ipynb python3"
+    assert hub_kernel.remote_path(ws, "hub/top.ipynb") == "top.ipynb"
 
 
 # --- notebook_execute on a kernel that is not in the sandbox ---------------------------------

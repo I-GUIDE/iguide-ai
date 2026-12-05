@@ -986,7 +986,9 @@ take a cell's text from the page. A number a person reads counts cells from 1, a
 counts from 0 (stage 210.3). A kernel can also run on a JupyterHub instead (`AGENT_NOTEBOOK_KERNEL=hub`,
 `platform_jupyter/hub_kernel.py`, stage 193.3; local and dev mode only): a plugin adds a backend
 with `live_kernels.register_launcher`, and the notebook tools do not change. Its files and packages
-are the hub's; the result and the pane say so.
+are the hub's; the result and the pane say so. The hub home's files are read with `hub_files` and
+`hub_fetch` (stage 193.4), which copy into the working directory as `hub/<path>`, never write the
+hub; such a copy's hub kernel starts beside its original.
 
 **A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
 `skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at

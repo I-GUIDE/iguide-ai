@@ -170,6 +170,12 @@ export function argsFor(button: ToolButton, values: Record<string, string>): Rec
   return out;
 }
 
+/** A run's notes as the pane shows them: the note saying where the kernel runs is for the agent;
+ *  the pane says that itself, from the kernel's state (whereLine). */
+export function paneNotes(notes: string[] | undefined): string[] {
+  return (notes || []).filter((n) => !/^this kernel runs on the /.test(n));
+}
+
 /** Where this notebook's kernel runs, from its state (stage 193.3): the sandbox has no network
  *  and keeps files in the conversation; a hub kernel has the hub's packages and keeps files there. */
 export function whereLine(kernel: { state?: string; backend?: string } | undefined): string | null {

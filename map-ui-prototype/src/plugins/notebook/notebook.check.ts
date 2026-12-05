@@ -1,11 +1,12 @@
 // The notebook panel's rules (model.ts) and drawing helpers (nb.ts, through nb.check.ts).
 // Run: npm run check:notebook
 import './nb.check';
+import { crumbs, hubAvailable, parseFetched, parseListing, sizeText } from './hub';
 import type { PanelDecl } from '../../panels';
 import { describeRun } from '../../panelRun';
 import type { NbCell, NotebookEvent } from './nb';
 import { EMPTY_STATE, type TabMarks, applyEvent, argsFor, cellValues, cellsPhrase, chipText, keepSelection, notes,
-         placeholderFor, runLine, selectCells, selectionRequest, tabMove, toolControl, whereLine } from './model';
+         placeholderFor, runLine, selectCells, selectionRequest, tabMove, toolControl, paneNotes, whereLine } from './model';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -119,6 +120,29 @@ eq('the pane says where the kernel runs, from its state (stage 193.3)',
     whereLine({ state: 'running', backend: 'docker' })?.includes('no network'),
     whereLine({ state: 'running', backend: 'local-unsafe' })?.includes('not in a sandbox'),
     whereLine({ state: 'none' }), whereLine(undefined)], [true, true, true, null, null]);
+
+eq('the pane leaves out the run note it says itself',
+   paneNotes(['the cell was interrupted (KeyboardInterrupt); the kernel kept its other state',
+              'this kernel runs on the hub, with its packages and network; a file a cell writes is there']),
+   ['the cell was interrupted (KeyboardInterrupt); the kernel kept its other state']);
+
+// The hub browser (stage 193.4).
+eq('the breadcrumb starts at home', crumbs('work/data').map((c) => [c.label, c.path]),
+   [['Home', ''], ['work', 'work'], ['data', 'work/data']]);
+eq('home alone', crumbs(''), [{ label: 'Home', path: '' }]);
+eq('sizes read as a person reads them', [sizeText(512), sizeText(2048), sizeText(5 * 1024 * 1024), sizeText(undefined)],
+   ['512 B', '2.0 KB', '5.0 MB', '']);
+eq('a listing is read, a refusal says why, anything else is not a listing',
+   [parseListing(JSON.stringify({ ok: true, path: 'w', entries: [{ name: 'a', path: 'w/a', type: 'file' }] })),
+    parseListing(JSON.stringify({ ok: false, error: 'HTTP 404' })), parseListing('nope'), parseListing('{"ok": true}')],
+   [{ path: 'w', entries: [{ name: 'a', path: 'w/a', type: 'file' }] }, { error: 'HTTP 404' }, null, null]);
+eq('a fetch result is read, and an unreadable one is a failure',
+   [parseFetched('{"ok": true, "path": "hub/a.ipynb", "type": "notebook"}').path, parseFetched('<html>').ok],
+   ['hub/a.ipynb', false]);
+eq('the browser shows only where the hub plugin declares its List button',
+   [hubAvailable({ title: 'JupyterHub', slot: 'composer', widget: 'hub-files',
+                   controls: [{ type: 'button', label: 'List', action: 'tool', tool: 'hub_files', args: { path: '{path}' } }] } as any),
+    hubAvailable(null), hubAvailable(panel)], [true, false, false]);
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all notebook checks pass');

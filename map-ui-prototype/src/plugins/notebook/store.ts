@@ -7,6 +7,8 @@ import type { PanelDecl } from '../../panels';
 import { runPanelTool } from '../../panelRun';
 import type { Shell } from '../../shell/plugin';
 import { createStore } from '../../shell/store';
+import { tabKey } from '../../shell/tabs';
+import { HUB_BACKEND, type Fetched, type HubListing, hubAvailable, parseFetched, parseListing } from './hub';
 import { EMPTY_STATE, type NotebookState, type Selection, type StreamEvent, applyEvent, argsFor, keepSelection,
          selectCells, toolControl } from './model';
 
@@ -24,9 +26,25 @@ export interface Store extends NotebookState {
   selected: Selection | null;
   /** Where a shift-click range starts. */
   anchor: number | null;
+  /** The JupyterHub plugin's panel, when the hub browser is available (stage 193.4). */
+  hubPanel: PanelDecl | null;
+  hub: HubState;
 }
 
-export const EMPTY: Store = { ...EMPTY_STATE, panel: null, working: null, error: null, selected: null, anchor: null };
+/** The hub browser: shown or not, the folder listed, and what it is doing. */
+export interface HubState {
+  shown: boolean;
+  listing: HubListing | null;
+  working: string | null;
+  error: string | null;
+  /** The last file copied in, for its line and its download. */
+  fetched: Fetched | null;
+}
+
+const NO_HUB: HubState = { shown: false, listing: null, working: null, error: null, fetched: null };
+
+export const EMPTY: Store = { ...EMPTY_STATE, panel: null, working: null, error: null, selected: null, anchor: null,
+                               hubPanel: null, hub: NO_HUB };
 export const nbStore = createStore<Store>(EMPTY);
 
 /** A `notebook` event. Returns true when it is a notebook this conversation had not shown yet. */
@@ -62,8 +80,64 @@ export async function loadPanel(shell: Shell): Promise<PanelDecl | null> {
   if (have) return have;
   const list = await fetchPlugins(shell.agentConfig()).catch(() => null);
   const panel = list?.plugins.find((p) => p.id === BACKEND)?.panel ?? null;
-  if (panel) nbStore.set((s) => ({ ...s, panel }));
+  // The hub plugin's panel too, when it is on here: its buttons are the hub browser's.
+  const hub = list?.plugins.find((p) => p.id === HUB_BACKEND);
+  const hubPanel = hub && hub.state === 'on' && hubAvailable(hub.panel) ? hub.panel ?? null : null;
+  if (panel || hubPanel) nbStore.set((s) => ({ ...s, panel: panel ?? s.panel, hubPanel }));
   return panel;
+}
+
+const setHub = (up: Partial<HubState>) => nbStore.set((s) => ({ ...s, hub: { ...s.hub, ...up } }));
+
+export function showHub(shown: boolean): void {
+  setHub({ shown });
+}
+
+/** List a hub folder. Quiet, like opening a notebook: no transcript line for each folder looked
+ *  at, though panel_run still records it for the agent's next turn. */
+export async function listHub(shell: Shell, path: string): Promise<void> {
+  const control = toolControl(nbStore.get().hubPanel, 'List');
+  if (!control) return;
+  setHub({ working: path ? `Listing ${path}…` : 'Listing your hub home…', error: null });
+  try {
+    const res = await runPanelTool(shell.agentConfig(), HUB_BACKEND,
+      { tool: control.tool, args: argsFor(control, { path }), threadId: shell.threadId() });
+    if (res.status !== 'ran') { setHub({ error: res.status === 'refused' ? res.reason : res.question }); return; }
+    const got = parseListing(res.content);
+    if (!got) setHub({ error: 'The hub sent no listing.' });
+    else if ('error' in got) setHub({ error: got.error });
+    else setHub({ listing: got });
+  } catch (e: any) {
+    setHub({ error: String(e?.message || e) });
+  } finally {
+    setHub({ working: null });
+  }
+}
+
+/** Copy a hub file into the conversation. Not quiet: a line in the transcript says what came in,
+ *  and where. A notebook then opens in its own tab. */
+export async function openFromHub(shell: Shell, path: string, again = false): Promise<Fetched | null> {
+  const control = toolControl(nbStore.get().hubPanel, again ? 'Copy again' : 'Open');
+  if (!control) return null;
+  setHub({ working: `Copying ${path}…`, error: null });
+  try {
+    const res = await shell.runTool(HUB_BACKEND, control.tool, argsFor(control, { path }),
+                                    `${again ? 'Copy again' : 'Open'} ${path} from JupyterHub`);
+    if (!res || res.status !== 'ran') {
+      setHub({ error: !res ? 'Not copied.' : res.status === 'refused' ? res.reason : res.question });
+      return null;
+    }
+    const got = parseFetched(res.content);
+    setHub({ fetched: got, error: got.ok ? null : got.error || 'Not copied.' });
+    if (got.ok && got.type === 'notebook' && got.path) {
+      await quietRead(shell, got.path);
+      openBook(got.path);
+      shell.openMain(tabKey(KEY, got.path));
+    }
+    return got;
+  } finally {
+    setHub({ working: null });
+  }
 }
 
 /** A read that puts no line in the transcript: opening a notebook the pane has not shown (an

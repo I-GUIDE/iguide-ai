@@ -128,6 +128,37 @@ class Hub:
     def _contents(self, path: str) -> str:
         return f"{self.server_url}api/contents/{_quote_path(path)}"
 
+    def stat(self, path: str) -> Dict[str, Any]:
+        """The contents model of ``path`` without its content: ``type`` (directory, notebook or
+        file), ``size``, ``last_modified``. A missing path is a HubError saying so."""
+        status, got = self.call("GET", self._contents(path) + "?content=0", ok=(200, 404))
+        if status == 404:
+            raise HubError(f"there is no {path or 'home folder'!r} on the hub")
+        return got or {}
+
+    def list_dir(self, path: str) -> List[Dict[str, Any]]:
+        """A folder's entries (``name``, ``path``, ``type``, ``size``, ``last_modified``), as the
+        server lists them: hidden files are left out by jupyter_server itself."""
+        got = self.request("GET", self._contents(path) + "?content=1") or {}
+        if got.get("type") != "directory":
+            raise HubError(f"{path!r} is a {got.get('type') or 'file'}, not a folder")
+        return [{k: e.get(k) for k in ("name", "path", "type", "size", "last_modified")}
+                for e in got.get("content") or []]
+
+    def read_notebook(self, path: str) -> Dict[str, Any]:
+        got = self.request("GET", self._contents(path) + "?content=1&type=notebook", timeout=120) or {}
+        content = got.get("content")
+        if not isinstance(content, dict):
+            raise HubError(f"{path!r} did not come back as a notebook")
+        return content
+
+    def read_file(self, path: str) -> bytes:
+        got = self.request("GET", self._contents(path) + "?content=1&type=file&format=base64",
+                           timeout=300) or {}
+        if got.get("format") != "base64" or not isinstance(got.get("content"), str):
+            raise HubError(f"{path!r} did not come back as a file")
+        return base64.b64decode(got["content"])
+
     def make_dir(self, path: str) -> None:
         self.request("PUT", self._contents(path), body={"type": "directory"}, ok=(200, 201))
 
