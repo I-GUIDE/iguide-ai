@@ -384,6 +384,8 @@ conversation only.
 
 **Done when:**
 - five designed create tasks × 3 trials each end in a verified plugin;
+  ([stage 236](agent-architecture-changes.md#stage-236): the driver and its hidden cases; the
+  model run is pending)
 - three repositories and three open papers, each with a known result, yield plugins that reproduce
   that result, and a paper without available data is graded and labelled as such;
 - a follow-up task is solved with the plugin in fewer model calls than without it, at equal

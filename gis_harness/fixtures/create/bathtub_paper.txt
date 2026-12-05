@@ -1,0 +1,23 @@
+A bathtub estimate of mean flood depth on a gridded terrain
+
+1. Introduction
+Rapid flood assessments often need a first estimate of how deep the water stands before any
+hydraulic model is run. We describe the simplest such estimate and report it for a small grid.
+
+2. Method
+Given the elevations of the cells of a terrain grid, in metres, and a water level (the stage), in
+metres, every cell whose elevation is below the stage is inundated. The depth of an inundated cell
+is the stage minus its elevation. Cells at or above the stage are dry and are not counted. We report
+the number of inundated cells and the mean depth over the inundated cells only.
+
+3. Data
+The test grid has five cells with elevations 218.9, 219.4, 220.1, 221.0 and 219.8 m. The stage is
+220.5 m.
+
+4. Results
+At a stage of 220.5 m, 4 of the 5 cells are inundated, and the mean inundation depth over the
+inundated cells is 0.95 m.
+
+5. Discussion
+A bathtub fill ignores connectivity and flow, so it overstates the flooded area behind levees and
+in closed depressions.

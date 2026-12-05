@@ -1,0 +1,135 @@
+"""The create-mode driver of stage 236 (gis_harness/create_tasks.py). The model runs on the
+prototype server; offline, these check that the driver reads a submit, runs the hidden cases
+through the host's test runner on the stored files, and scores a trial as verified only when the
+hidden cases pass."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from gis_harness import create_tasks as ct
+
+TASK = {t.id: t for t in ct.TASKS}
+
+
+def submit_result(**body):
+    return {"name": "plugin_draft_submit", "content": json.dumps(body)}
+
+
+def test_the_last_successful_submit_is_the_one_read():
+    turn = {"tool_results": [submit_result(ok=True, submitted="sk_a", name="x", grade=2),
+                             submit_result(ok=False, error="duplicate"),
+                             submit_result(ok=True, submitted="sk_b", name="x", grade=1,
+                                           reproduces=[{"value": 0.95}])]}
+    assert ct.submitted(turn)["id"] == "sk_b" and ct.submitted(turn)["grade"] == 1
+    assert ct.submitted({"tool_results": [submit_result(ok=False, error="no")]}) is None
+
+
+@pytest.fixture
+def local(monkeypatch, tmp_path):
+    """The host's test runner, with the sandbox replaced by this interpreter in a temp dir."""
+    from agent_runtime import sandboxed_plugins as sp
+
+    class Ex:
+        n = 0
+
+        def execute(self, code, **kw):
+            Ex.n += 1
+            work = tmp_path / f"r{Ex.n}"
+            work.mkdir()
+            for spec in kw.get("input_files") or []:
+                (work / spec["dest"]).write_bytes(Path(spec["source"]).read_bytes())
+            p = subprocess.run([sys.executable, "-c", code], cwd=work, capture_output=True, text=True, timeout=120)
+            return SimpleNamespace(stdout=p.stdout, stderr=p.stderr, error=None if p.returncode == 0 else "failed",
+                                   artifacts=[], exit_code=p.returncode)
+
+    monkeypatch.setattr(sp, "_executor", lambda: Ex())
+    return sp.run_tests
+
+
+def plugin(name, params, code):
+    manifest = {"name": name.replace("_tool", "").replace("_", "-"), "description": "d", "license": "MIT",
+                "tool": {"name": name, "description": "d",
+                         "parameters": {p: {"type": t, "description": p} for p, t in params.items()}}}
+    return {"plugin.json": json.dumps(manifest).encode(), "tool.py": code.encode(),
+            "tests.json": b"[]"}
+
+
+BATHTUB_RIGHT = """
+import json
+def run(args, files):
+    els = json.loads(args["elevations"]); s = float(args["stage"])
+    wet = [s - e for e in els if e < s]
+    return {"cells": len(wet), "mean_depth_m": round(sum(wet) / len(wet), 2) if wet else 0}
+"""
+
+BATHTUB_WRONG = """
+import json
+def run(args, files):
+    els = json.loads(args["elevations"]); s = float(args["stage"])
+    wet = [s - e for e in els if e < s]
+    return {"cells": len(wet), "mean_depth_m": round(sum(wet) / len(els), 2)}   # over every cell
+"""
+
+
+def test_hidden_cases_pass_a_right_plugin_and_fail_a_wrong_one(local):
+    params = {"elevations": "string", "stage": "number"}
+    right = ct.hidden_check(TASK["C4"], plugin("bathtub_depth_tool", params, BATHTUB_RIGHT), local)
+    wrong = ct.hidden_check(TASK["C4"], plugin("bathtub_depth_tool", params, BATHTUB_WRONG), local)
+    assert right == {"passed": True, "cases": 2, "failed": []}
+    assert wrong["passed"] is False and wrong["failed"][0]["name"] == "two wet"
+
+
+def test_a_hidden_file_reaches_the_plugin(local):
+    code = """
+import geopandas as gpd
+def run(args, files):
+    g = gpd.read_file(files["geojson"])
+    return {"count": len(g), "area_km2": round(g.to_crs(g.estimate_utm_crs()).area.sum() / 1e6, 2)}
+"""
+    out = ct.hidden_check(TASK["C2"], plugin("feature_area_tool", {"geojson": "file"}, code), local)
+    assert out["passed"] is True, out
+
+
+def test_a_trial_is_verified_only_when_the_hidden_cases_pass():
+    turns = [{"tool_calls": [{"name": "plugin_draft_test"}, {"name": "plugin_draft_submit"}],
+              "usage": [{}, {}, {}], "seconds": 40.0}]
+    sub = {"id": "sk_a", "grade": 2}
+    ok = ct.score(TASK["C4"], turns, sub, {"passed": True})
+    bad = ct.score(TASK["C4"], turns, sub, {"passed": False, "failed": [{"name": "two wet"}]})
+    unchecked = ct.score(TASK["C4"], turns, sub, {"passed": None, "error": "no sandbox"})
+    none = ct.score(TASK["C1"], turns, None, None)
+    assert ok["verified"] and not bad["verified"] and not unchecked["verified"] and not none["verified"]
+    assert ok["reproduced"] is False and "reproduced" not in none
+    assert ok["model_calls"] == 3 and ok["draft_tests"] == 1
+
+
+def test_the_summary_counts_each_task():
+    rows = [ct.score(TASK["C4"], [{"usage": [{}], "seconds": 10}], {"id": "a", "grade": 1}, {"passed": True}),
+            ct.score(TASK["C4"], [{"usage": [{}], "seconds": 20}], {"id": "b", "grade": 2}, {"passed": False}),
+            ct.score(TASK["C1"], [{"usage": [{}], "seconds": 5}], None, None)]
+    s = ct.summarise(rows)
+    assert s["verified"] == 1 and s["submitted"] == 2 and s["trials"] == 3
+    assert s["tasks"]["C4"]["reproduced"] == 1 and s["tasks"]["C1"]["submitted"] == 0
+    assert "Verified 1 of 3 trials" in ct.report(s)
+
+
+def test_five_tasks_one_per_starting_point_with_their_fixtures():
+    assert [t.starting_point for t in ct.TASKS] == ["description", "description with a file",
+                                                    "this conversation", "a paper", "a repository"]
+    for t in ct.TASKS:
+        for name in [*t.attach, *t.hidden_files.values()]:
+            assert (ct.FIXTURES / name).is_file(), name
+    paper = (ct.FIXTURES / "bathtub_paper.txt").read_text()
+    assert "mean inundation depth over the\ninundated cells is 0.95 m" in paper
+
+
+def test_the_paper_s_reported_number_is_what_its_method_gives():
+    els, stage = [218.9, 219.4, 220.1, 221.0, 219.8], 220.5
+    wet = [stage - e for e in els if e < stage]
+    assert len(wet) == 4 and round(sum(wet) / len(wet), 2) == 0.95

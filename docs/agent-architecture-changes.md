@@ -248,6 +248,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 233 | [Trusted local plugins (route 3)](#stage-233) | 2026-12-05 | The plan's route 3. `AGENT_LOCAL_PLUGINS` names directories of plugin packages in the built-ins' layout; in local mode they load into the agent's process beside the built-ins, with every attach point. Any other mode stops at boot. The catalog shows each one's `origin`, the boot banner its directories |
 | 234 | [A plugin carries subagents and skills](#stage-234) | 2026-12-05 | The plan's "a plugin may bundle definitions in a new manifest field, `agents`, beside `tools`". `plugin.json` names `agents` and `skills`, each a directory checked by the store's own rules; installed, they join the owner's turns with the plugin and leave with it. The Tools card lists them |
 | 235 | [A paper as create mode's starting point](#stage-235) | 2026-12-05 | The plan's "A paper as a starting point is not built yet". `plugin_source_paper(file_id)` reads an attached paper with the extraction pipeline's reader into the workspace; the host keeps its own copy by sha256. Grade 1 checks a quote against that copy with the repository's rules, and submit stamps the paper read |
+| 236 | [Create mode, measured: five designed tasks](#stage-236) | 2026-12-05 | The plan's create-mode "Done when: five designed create tasks × 3 trials each end in a verified plugin". `gis_harness/create_tasks.py` sends one create-mode conversation per starting point and checks each submitted plugin against hidden cases the agent never saw, run by the host's own test runner on the stored files. The model run is the server's |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -23744,3 +23745,64 @@ results sentence wraps across two lines in the PDF, and a planted instruction fo
 
 A model run of create mode from a paper is not measured yet. That is the plan's "three open
 papers, each with a known result", which needs the server.
+
+## Stage 236 — Create mode, measured: five designed tasks {#stage-236}
+
+*2026-12-05. `gis_harness/create_tasks.py` (new), `gis_harness/fixtures/create/` (new),
+`tests/test_create_tasks.py` (new). The plan's create mode, "Done when: five designed create tasks
+× 3 trials each end in a verified plugin; three repositories and three open papers, each with a
+known result, yield plugins that reproduce that result".*
+
+**Why.** Stages 122 to 128 and 235 built create mode from each starting point and tested every
+host check offline. None of it says whether a model, given a user's request, ends with a plugin
+that is right. The plugin's own tests and its grade are the agent's word about its own work, so
+they cannot be the measure.
+
+**Change.** A driver, `python -m gis_harness.create_tasks`, in the shape of the other harness
+drivers.
+- **One task per starting point.** Each task is one create-mode conversation sent through
+  `/agent/chat/stream` as the map UI sends it (`createMode: true`). The prompt fixes the tool's
+  name, its parameters and the keys of its result, as a user who knows what they want would.
+  - **C1, a description:** miles to kilometres.
+  - **C2, a description with a file:** the feature count and UTM area of an attached GeoJSON.
+  - **C3, this conversation:** a first turn computes a population density with `execute_code`,
+    and the second asks for that calculation as a tool.
+  - **C4, a paper:** a bathtub inundation method from a five-cell paper written for this,
+    attached as text. It reports "4 of the 5 cells are inundated, and the mean inundation depth
+    over the inundated cells is 0.95 m". The test
+    `test_the_paper_s_reported_number_is_what_its_method_gives` checks that the number follows
+    from the paper's own data.
+  - **C5, a repository:** the haversine distance from `examples/methods/geodist` on this branch.
+- **Verified means hidden cases pass.** A trial is verified when the agent submitted a plugin
+  and that plugin passes the task's hidden cases. These are inputs the agent never saw, such as
+  a different GeoJSON with a known area, or a stage under which no cell is wet. The driver
+  exports the submitted files from `/agent/skills/<id>/export` and replaces their `tests.json`
+  with the hidden cases. It then runs them with `sandboxed_plugins.run_tests`, the host's own
+  runner. Where the driver's machine has no sandbox, the result is `passed: None` and the trial
+  is not counted as verified.
+- **Reproduced means grade 1.** For C4 and C5, a trial is also reproduced when the host stored
+  the plugin at grade 1. That means the host found the quoted result in the source and a
+  passing case checks that number.
+- **The record.** Per trial, it keeps model calls, seconds, draft-test calls and the submitted
+  id. The API key is read from `AGENT_CHAT_API_KEY` and is never written to the run's files.
+  Drafts are left in the store as drafts, not installed.
+
+**Not measured by this stage.**
+- **The plan's "three repositories and three open papers".** This stage has one of each. More
+  sources are more rows in `TASKS`, each with a fixture and a known number.
+- **The with-and-without follow-up.** The plan's follow-up task solved with the plugin in fewer
+  model calls.
+
+**Tests.** `tests/test_create_tasks.py`, 7. Before the change the file failed at collection,
+because the module did not exist. The tests cover:
+- the last successful submit is the one read;
+- the hidden cases pass a right bathtub plugin and fail one that averages over every cell,
+  through the host's runner with this interpreter standing in for the sandbox;
+- a hidden file reaches a plugin's `files`;
+- a trial is verified only when the hidden cases pass, and not when the check could not run;
+- the summary counts each task;
+- the five tasks cover the five starting points, and their fixtures exist;
+- the paper's number follows from its data.
+
+The model run, on Lumen deepseek-v4-flash × 3 trials, is the server's, and is recorded below
+when it returns.
