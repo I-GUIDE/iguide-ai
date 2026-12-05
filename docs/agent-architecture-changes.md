@@ -312,6 +312,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 286 | [The judges read the fetch record](#stage-286) | 2026-12-05 | The fetch proxy's record now has a reader. With `AGENT_GATEWAY_CHECKS=1` and `AGENT_PUBLIC_FETCH_SERVICE_URL` on the front, an answer that names neither the host nor the site of a download that returned data gets a correction in the agent's banner. The fetch proxy also charges a relayed turn's fetches to the user the front signed in, as the model proxy does. 3 tests, all failing first |
 | 287 | [The agent pool with real agents](#stage-287) | 2026-12-05 | The first measurement of an agent per user with real agents, on the VM with the dsh-677bb21 image at runc. 9 of 9 turns answered with no refusal or 5xx. An agent starts in 10 s and holds 553 MiB idle or about 640 MiB after a turn. A first turn that finds a ready warm agent gets its first byte in 0.02 s. `/health` counted a warm agent that was still booting as warm, so the probe's first turn measured that boot. The pool now reports `warm_ready` too, the probe waits for it and records the wait, and `--out`'s directory is created. 4 tests, failing first |
 | 288 | [The pool probe samples memory](#stage-288) | 2026-12-05 | Users per host under load is the one Phase 4 figure stage 287 left unmeasured. `agent_pool_probe --sample-every S` reads each pool agent's memory from `docker stats` and the host's MemAvailable while the turns run, and reports the peaks and how many agents of the peak size the host could hold at 80%. Queued on the scratch server at `--users 10`. 4 tests (3 failing first) |
+| 289 | [The fetch proxy live; its record before the last byte](#stage-289) | 2026-12-05 | The first live download through the fetch proxy, on the scratch server: a TIGERweb query answered 200 with 190 bytes, and the row had the right host, status, bytes and `attribution: header`. A read made at once returned nothing, though: the row was written after the last chunk, and a client with a Content-Length is done at the last byte. The relay now holds one chunk back and writes the row before passing on the last. 2 tests, failing first |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -27573,4 +27574,47 @@ and the reading should be kept with the turns it belongs to.
 
 **Next.** Queued on the scratch server: `--users 10 --sample-every 5`, at runc, with real agents,
 after the seeded rate runs.
+
+## Stage 289 — The fetch proxy live; its record before the last byte {#stage-289}
+
+**Measured** (the scratch server, 2026-12-05, dsh 8131aa0).
+
+- **Setup.** `python -m gateway.fetch_proxy` on loopback in a scratch container, in local mode,
+  with no shared token and records under a scratch store. It logged the default allowlist of nine
+  hosts.
+- **The download.** `POST /v1/fetch` with a TIGERweb query for GEOID 17019:
+  - status 200, `X-Fetch-Final-Url` the same URL (no redirect);
+  - `Content-Type: application/json;charset=UTF-8`, `Content-Length` 190, and 190 bytes received;
+  - the body was the county's GEOID.
+- **The row** in `GET /v1/fetches`: the URL and final URL, host `tigerweb.geo.census.gov`, status
+  200, 190 bytes, 202 ms, user and turn null (no headers sent), `attribution: header`.
+
+This is the live download stage 284 could not make from this sandbox.
+
+**The defect.** The server's first `GET /v1/fetches`, sent as soon as the body was read, returned
+`{"fetches": []}`. A few seconds later the row was there, with the default days and with `days=2`.
+
+- The row was written in the `finally` of the body's generator. That runs only when the generator
+  is asked for a chunk after the last.
+- A client holding a `Content-Length` stops reading at the last byte, so it can be done before the
+  row exists.
+- The agent saves the file before the model writes the answer, so the front's judge (stage 286)
+  would normally read the row seconds later. But "normally" is a race, and a judge that misses the
+  row gives no verdict.
+
+The server's diagnosis was right.
+
+**What changed** (`gateway/fetch_proxy/server.py`). The body is relayed by `_relay`:
+
+- It holds one chunk back, so it knows which chunk is last, and writes the row before passing that
+  chunk on.
+- A body over the cap or the deadline is recorded as refused before the stream ends with an error,
+  as before.
+- A client gone mid-stream is recorded in the `finally`, once.
+
+**Tests** (2, failing before the change):
+
+- `test_the_row_is_written_before_the_last_byte_leaves`: a two-chunk body, no row after the first
+  chunk, the row present when the last chunk is out, and written once;
+- `test_a_relay_cut_at_the_cap_is_recorded_as_refused`.
 

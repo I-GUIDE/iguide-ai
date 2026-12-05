@@ -128,27 +128,49 @@ async def fetch(request: Request) -> Response:
         if resp.headers.get(name):
             headers[name] = resp.headers[name]
 
-    def body() -> Iterator[bytes]:
-        size, why = 0, None
-        try:
-            for chunk in resp.iter_content(chunk_size=64 * 1024):
-                if not chunk:
-                    continue
-                size += len(chunk)
-                if size > cap:
-                    why = f"over the {cap / 1e6:.0f} MB limit"
-                elif time.monotonic() - started > pdt._DEADLINE_S:
-                    why = f"longer than {pdt._DEADLINE_S} s"
-                if why:
-                    # Ending the stream early, not truncating it quietly: the agent's read fails.
-                    raise RuntimeError(why)
-                yield chunk
-        finally:
-            resp.close()
-            records.append({**row, "bytes": size, "ms": int((time.monotonic() - started) * 1000),
+    return StreamingResponse(_relay(resp, row, cap, started), status_code=resp.status_code, headers=headers)
+
+
+def _relay(resp: Any, row: Dict[str, Any], cap: int, started: float, *, clock=time.monotonic,
+           deadline_s: Optional[float] = None) -> Iterator[bytes]:
+    """The upstream body, passed on chunk by chunk, with the fetch recorded once.
+
+    The row is written BEFORE the last chunk is passed on, one chunk held back to know which is
+    last (stage 289). Written after it, as it was, a caller holding a Content-Length was done at the
+    last byte and could read the record before it existed. A body over the cap or the deadline ends
+    the stream with an error, recorded as refused: the agent's read fails, never a quiet truncation.
+    """
+    deadline = pdt._DEADLINE_S if deadline_s is None else deadline_s
+    size, why, held, recorded = 0, None, None, False
+
+    def record() -> None:
+        nonlocal recorded
+        if not recorded:
+            recorded = True
+            records.append({**row, "bytes": size, "ms": int((clock() - started) * 1000),
                             **({"refused": why} if why else {})})
 
-    return StreamingResponse(body(), status_code=resp.status_code, headers=headers)
+    try:
+        for chunk in resp.iter_content(chunk_size=64 * 1024):
+            if not chunk:
+                continue
+            size += len(chunk)
+            if size > cap:
+                why = f"over the {cap / 1e6:.0f} MB limit"
+            elif clock() - started > deadline:
+                why = f"longer than {deadline} s"
+            if why:
+                record()
+                raise RuntimeError(why)
+            if held is not None:
+                yield held
+            held = chunk
+        record()
+        if held is not None:
+            yield held
+    finally:
+        resp.close()
+        record()                      # a client gone mid-stream: what was read from upstream so far
 
 
 async def fetches(request: Request) -> JSONResponse:

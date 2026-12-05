@@ -1328,7 +1328,8 @@ Routes 1 and 2 do not wait for stage 2: they work with one shared agent.
   ([stage 284](agent-architecture-changes.md#stage-284)). Web search still fetches from the agent's
   process, so its URLs are the agent's account. Since [stage 286](agent-architecture-changes.md#stage-286) a judge reads
   the fetch record: an answer that names no source for a download that returned data is corrected, and a
-  relayed turn's fetches are charged to the user the front signed in. Review 2026-12-05)
+  relayed turn's fetches are charged to the user the front signed in. A live download through the proxy was
+  made and recorded, [stage 289](agent-architecture-changes.md#stage-289). Review 2026-12-05)
 - a plugin that removes a check inside the loop does not stop the gateway's check from firing;
   (holds by construction: the judges run in the front's process over the stream it relays, whatever the
   agent ran. `test_front_corrects_the_answer_from_the_layer_it_relayed` corrects an answer that no check

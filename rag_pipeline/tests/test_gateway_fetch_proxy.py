@@ -223,3 +223,28 @@ def test_a_turn_the_front_relayed_is_attributed_by_the_gateway_not_the_header(en
     first, second = records.read_fetches()
     assert first["user"] == records.user_key("bob") and first["attribution"] == "gateway"
     assert second["user"] == records.user_key("carol") and second["attribution"] == "header"
+
+
+def test_the_row_is_written_before_the_last_byte_leaves(env):
+    """Stage 289: a caller reading its own fetch straight back found nothing. The row was written
+    after the last chunk, and with a Content-Length the client is done at the last byte."""
+    body = b"x" * (64 * 1024 + 10)                    # two chunks
+    relay = server._relay(Resp(200, body), {"url": TIGER, "status": 200}, cap=10 * 1024 * 1024,
+                          started=0.0, clock=lambda: 1.0, deadline_s=60)
+    first = next(relay)
+    assert records.read_fetches() == []               # nothing recorded mid-stream
+    last = next(relay)
+    [row] = records.read_fetches()                    # recorded by the time the last chunk is out
+    assert first + last == body and row["bytes"] == len(body) and "refused" not in row
+    with pytest.raises(StopIteration):
+        next(relay)
+    assert len(records.read_fetches()) == 1           # and only once
+
+
+def test_a_relay_cut_at_the_cap_is_recorded_as_refused(env):
+    relay = server._relay(Resp(200, b"y" * (200 * 1024)), {"url": TIGER}, cap=100 * 1024,
+                          started=0.0, clock=lambda: 1.0, deadline_s=60)
+    with pytest.raises(RuntimeError, match="over the 0 MB limit"):
+        list(relay)
+    [row] = records.read_fetches()
+    assert "over the" in row["refused"] and row["bytes"] > 100 * 1024
