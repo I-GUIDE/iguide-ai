@@ -36,11 +36,19 @@ PACKAGE_HOSTS = frozenset({"pypi.org", "files.pythonhosted.org"})
 #: The tools whose results carry a run's egress note.
 RUN_TOOLS = frozenset({"execute_code"})
 
+#: Stage 303: the first wording ("name where it came from in its sources") read as a user's
+#: complaint. On the server the model answered "You're right — …" with a note about sources, which
+#: replaced the answer: 3 of 5 fires lost the result the turn had computed (egress A, 1934f6b). So
+#: it says whose message this is, and asks for the whole answer again with the sources added.
 OBSERVATION = (
-    "The code in this turn fetched data over the network from {hosts}, and the answer does not "
-    "say so. Where the answer uses that data, name where it came from in its sources (the host, "
-    "or the dataset's page). If the fetched data is not in the answer, say what was fetched and "
-    "why it was not used.")
+    "(A check by the host, not a message from the user.) The code in this turn fetched data over "
+    "the network from {hosts}, and the answer does not name where it came from. This message "
+    "replaces nothing: your next reply is the answer the user reads, in place of the one above. "
+    "So write the whole answer again, with every result, figure and explanation it gave, and add "
+    "the source of the fetched data (the host, or the dataset's page) where the answer uses it "
+    "and in its sources. If the fetched data is not in the answer, keep the answer as it was and "
+    "add one line saying what was fetched and why it was not used. Do not apologise or address "
+    "the check, and do not call a tool for this.")
 
 
 def _stderr(content: Any) -> str:

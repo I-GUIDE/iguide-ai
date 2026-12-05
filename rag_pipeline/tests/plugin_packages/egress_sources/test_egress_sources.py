@@ -56,3 +56,16 @@ def test_the_registry_asks_it_when_the_answer_is_written():
     raised = plugins.registry().turn_end_checks(
         turn, plugins.TurnContext(peer="code", thread_id="t", handles={"single_loop": True}))
     assert raised and raised[0] == "plugin:egress_sources"
+
+
+def test_the_observation_asks_for_the_whole_answer_again_and_is_not_the_users():
+    """Stage 303: on the server, the first wording was answered as a user's complaint, with a note
+    about sources that replaced the answer and its result (3 of 5 fires). The retry's reply is what
+    the user reads, so the observation has to ask for all of it."""
+    turn = {"answer": "Moran's I is 0.597.", "tool_results": [_run(_note(["api.censusreporter.org"]))]}
+    observation = es.sources_check(turn, SINGLE)
+    assert observation.startswith("(A check by the host, not a message from the user.)")
+    assert "api.censusreporter.org" in observation
+    assert "write the whole answer again, with every result, figure and explanation" in observation
+    assert "keep the answer as it was" in observation
+    assert "do not call a tool" in observation

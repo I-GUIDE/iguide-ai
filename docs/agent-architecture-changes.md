@@ -327,6 +327,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 300 | [Seeded admin runs at a rate: 3 of 6, and S1's hang is A1's loop](#stage-300) | 2026-12-05 | Two seeded runs on the server: S3 passed both, S2 one, and S1 none, dying on Lumen upstream errors after hangs. Replayed at temperature 0, as the engine sends it, S1's failed request loops for 600 s, as A1 did, on a false belief the doc itself caused: its header said a section was "at the end", and the section is a tenth of the way in. The pointer is corrected. The loop itself stays the user's decision |
 | 301 | [Per-user egress profiles, measured on the server](#stage-301) | 2026-12-05 | Stage G2.1's profiles run live for the first time, on dsh 1934f6b with a scratch proxy at level `geodata`. The same code in two users' turns, back to back: the user at `packages` was refused all four hosts, and the user at `geodata` with one added host reached the two geodata hosts and that host, and was refused the fourth. Twice, the same verdicts. A refusal reaches the code as a certificate failure; the `[egress]` line on stderr is what names the cause. No code change |
 | 302 | [Users' keys at the proxy, measured on the server; a GET-only refusal says why](#stage-302) | 2026-12-05 | Stage 294 run on the server against real hosts, on cc21f64: the key reached only httpbin.org, decrypted under the proxy's CA; two other hosts were spliced with their public certificates and carried no Authorization; GET only refused a POST; and the key was in no log, output or store. The one gap: the run's note said only "refused by the egress proxy" for the GET-only refusal. It now names the method and the switch, and every note names the panel the page shows (Tools, not Plugins). 2 tests |
+| 303 | [egress_sources measured: hosts named 5 of 5, but its retry cost three answers](#stage-303) | 2026-12-05 | Stage 253's plugin on the server, six questions with network, plugin on against off. On: the answer named a fetched host 5 of 5 times, against 0 of 5 off. But the model read the observation as a user's complaint ("You're right — …") and its note about sources replaced the answer: 3 of 5 fires lost the computed result, so on scored 3 of 6 correct against off's 5 of 6. The observation now says it is the host's, and asks for the whole answer again with the sources added. Plugin text only; not re-measured. 1 test |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -28336,4 +28337,65 @@ line (`parse`, then `note_for_run`, with a GET-only profile for its run); the ol
 must not appear. `test_refusals_name_the_panel_the_page_shows` covers the allowlist and `off` notes.
 
 **Not measured:** the new sentence in a live run; and the proxy on the deployment.
+
+## Stage 303 — egress_sources measured: hosts named 5 of 5, but its retry cost three answers {#stage-303}
+
+[Stage 253](#stage-253)'s `egress_sources` plugin had not run where code has network. The server
+session ran it on dsh `1934f6b` ("egress A") and reported it here.
+
+**Setup.** A scratch egress proxy at `all`, on its own internal and outward networks. Two scratch
+agents from that commit, `AGENT_MODE=local`, single loop, Lumen deepseek-v4-flash,
+`AGENT_EXTRACTION=1`, `AGENT_PUBLIC_FETCH=0`: one with the plugin, one with
+`AGENT_PLUGINS_DISABLED=egress_sources`. Stage 49.5's six network questions, one trial each, both
+arms at once, graded against S49.5's references.
+
+**Results.**
+
+| Task | Plugin on: correct | hosts the runs reached | observation | calls, s | Plugin off: correct | calls, s |
+|---|---|---|---|---|---|---|
+| T03L | no: the answer is only a sources correction; 110.02 and 11.95 are gone | api.census.gov, api.censusreporter.org | fired | 15, 386 | yes | 12, 176 |
+| T04L | yes (OSRM 15.3 min, 10.9 km); the retry kept the figures | router.project-osrm.org | fired | 7, 43 | yes | 7, 143 |
+| T05L | no: a correction only, no station pair | api.census.gov, api.censusreporter.org | fired | 19, 349 | yes | 22, 258 |
+| T06L | yes (0.47°, 550 mi²) | none | no | 5, 27 | yes | 10, 69 |
+| T08L | yes (0.803 against 0.80); the retry kept it | planetarycomputer, a sentinel blob host | fired | 18, 386 | no (0.734) | 8, 236 |
+| T09L | no: a correction only; I = 0.597 is gone | api.censusreporter.org | fired | 17, 182 | yes | 18, 170 |
+
+- **Hosts named:** on 5 of 5 turns whose code fetched data; off 0 of 5 (S49.5's network arm: 0 of 6).
+- **Correct:** on 3 of 6, off 5 of 6. T08L's difference is one trial each way and says nothing
+  about the plugin; the three lost results do.
+- The observation fired exactly once in each turn whose code fetched data, and not in T06L.
+- In both arms the generated **Sources:** line never lists the hosts. It carries the catalogue's
+  entries (TIGERweb, OSM, 3DEP). With the plugin on, the hosts are named in the body.
+- The three lost turns still delivered their maps (4, 5 and 3 layers): only the text was replaced.
+- The proxy denied 46 requests at level `all`, 40 of them for the per-minute cap (`rate`), 22 from
+  one T08L run, which still reached 0.803.
+
+**Why the results were lost.** A check's observation enters the history as a plain human message
+(`code_loop`, the ending reply's checks), and the model's next ending reply is the answer. The
+observation read "name where it came from in its sources". The model took it as the user's
+complaint, answered "You're right — I fetched population data … Let me correct that", and wrote a
+fresh message about sources. That message replaced the turn's answer. Nothing asked it to keep the
+answer whole.
+
+**Change.** Plugin text only, so the core is unchanged:
+- The observation opens "(A check by the host, not a message from the user.)".
+- It says the next reply replaces the answer above, and asks for the whole answer again: "with
+  every result, figure and explanation it gave", with the fetched data's source added where it is
+  used and in the sources.
+- When the fetched data is not in the answer, it asks for the answer as it was plus one line saying
+  what was fetched.
+- No apology, no tool call.
+
+The server named a second fix: the host appending the sources to the first answer instead of a
+retry. That is deterministic and costs no model call. But no attach point lets a plugin amend the
+answer (`turn_end_check` returns an observation), so it would be a core change, and the core is
+kept as small as possible. If the reworded observation still loses answers, that is the next step,
+and it would serve every check whose fix is an addition rather than a rewrite.
+
+**Test (1).** `test_the_observation_asks_for_the_whole_answer_again_and_is_not_the_users` holds the
+wording's three parts: whose message it is, the whole answer again, the answer kept when the data
+is unused.
+
+**Not measured:** the reworded observation. It needs egress A's plugin-on arm again on this
+commit; the measure is correct answers back at the off arm's rate with the hosts still named.
 

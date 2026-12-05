@@ -1047,8 +1047,11 @@ both. Once the run phase has network, the run container should use a stronger ru
 - every URL a run fetched appears in the turn's record, and the Sources line names it;
   (built, [stage 253](agent-architecture-changes.md#stage-253): each run's result carries the proxy's
   record of the hosts it reached, so the turn's log holds it, and the `egress_sources` plugin hands back an
-  answer that names none of them. The record is the host, not the URL, until step 4 decrypts. Not measured
-  live: it needs a deployment with egress on)
+  answer that names none of them. The record is the host, not the URL, until step 4 decrypts. Measured on the
+  server, [stage 303](agent-architecture-changes.md#stage-303): with the plugin on, answers named a fetched host 5 of 5
+  times, against 0 of 5 off; but its retry replaced the answer with a sources note in 3 of 5 fires, so correct answers
+  fell from 5 of 6 to 3 of 6. The observation is reworded to ask for the whole answer again; not yet re-measured.
+  Neither arm's generated Sources line lists the hosts: they are named in the body)
 - a user's key never appears in the container (environment, files, `/proc`), and requests to its
   host carry it;
   (built, [stage 294](agent-architecture-changes.md#stage-294): the key never reaches the container, which gets
