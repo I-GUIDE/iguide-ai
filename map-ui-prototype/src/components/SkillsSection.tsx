@@ -124,6 +124,8 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
         {skill.kind === 'plugin' && skill.tool && <span className="plugin-state skill-tool" title={`Tool ${skill.tool}; its code runs only in the sandbox`}>tool</span>}
         {skill.hooks?.before_tool && <span className="plugin-state skill-tool" title={`Asked before every call to ${skill.hooks.before_tool.tools?.join(', ')}; it can allow, ask you, or refuse. It runs only in the sandbox`}>guard</span>}
         {skill.hooks?.answer_check && <span className="plugin-state skill-tool" title="Reads each finished answer and can send it back once for a fix. It runs only in the sandbox">check</span>}
+        {skill.agents?.length ? <span className="plugin-state skill-tool" title={`Carries ${skill.agents.length} subagent definition${skill.agents.length > 1 ? 's' : ''}, used in your turns while it is installed and on`}>subagents</span> : null}
+        {skill.skills?.length ? <span className="plugin-state skill-tool" title={`Carries ${skill.skills.length} skill${skill.skills.length > 1 ? 's' : ''}, offered in your turns while it is installed and on`}>skills</span> : null}
         {skill.view && <span className="plugin-state skill-tool" title={`A page of its author's, shown in a frame that has no network and no access to this app. It may: ${skill.view.capabilities.map((c) => c.allows).join('; ') || 'only show what is written in it'}.`}>view</span>}
         {skill.draft && <span className="plugin-state skill-update" title="Submitted by create mode; read it, then install it">draft</span>}
         {skill.kind === 'plugin' && <GradeBadge v={skill.verification} />}
@@ -139,6 +141,13 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
       <div className="plugin-about">{skill.description}</div>
       {skill.hooks?.before_tool?.tools?.length ? (
         <div className="plugin-when">guards {skill.hooks.before_tool.tools.map((t) => <code key={t}>{t}</code>).reduce((a: any, b: any) => [a, ', ', b] as any)}</div>
+      ) : null}
+      {skill.agents?.length || skill.skills?.length ? (
+        <div className="plugin-when">
+          carries {[...(skill.agents || []).map((a) => ({ ...a, kind: 'subagent' })), ...(skill.skills || []).map((x) => ({ ...x, kind: 'skill' }))]
+            .map((d) => <span key={`${d.kind}:${d.name}`} title={d.description}>{d.kind} <code>{d.name}</code></span>)
+            .reduce((a: any, b: any) => [a, ', ', b] as any)}
+        </div>
       ) : null}
       {skill.source?.kind === 'github' && skill.source.url && (
         <div className="plugin-when">

@@ -699,7 +699,8 @@ compatibility is promised.
    **Built** ([stage 120](agent-architecture-changes.md#stage-120)).
 2. Definitions in the store and the gallery, after skills. **Built**
    ([stage 130](agent-architecture-changes.md#stage-130)): one `AGENT.md`, kept, shared and
-   installed through the skills store. A plugin bundling definitions is not built.
+   installed through the skills store. A plugin bundling definitions, and skills, is built
+   ([stage 234](agent-architecture-changes.md#stage-234)): `agents` and `skills` in `plugin.json`.
 3. Parallel children, after a measurement.
 
 **Done when:**

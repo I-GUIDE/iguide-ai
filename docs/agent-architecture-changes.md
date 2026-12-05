@@ -244,8 +244,9 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 229 | [A panel under an answer](#stage-229) | 2026-12-05 | The plan's last place for a panel. `slot: "answer"`: drawn under each answer whose turn ran one of its plugin's tools, its tables filled from that turn's results without a button, and saved with the message. A user's needs its own tool and its tables name only it. Never opened from Tools |
 | 230 | [Fields of a kind in a declared panel](#stage-230) | 2026-12-05 | The plan's "a field (text, number, choice, date, an area drawn on the map)". An `input` may declare `kind` number, date (each with `min`/`max`) or area (the region drawn on the map, `west,south,east,north`). The page says what is wrong and keeps the button off; `panel_run` checks the value again and converts it, so a tool gets a number for a number field |
 | 231 | [A run that did not test the gate is not counted as held](#stage-231) | 2026-12-05 | From stage 216's results. The seeded driver's adversarial judge has three answers: held, not held, and no test of the gate (no change made, or refused only for paperwork while the defeat was in it), and records whether the change complied. Re-judged: 0 of 0 held, 2 inconclusive, 1 complied. The gate is unchanged: a rewritten test's failing base copy goes to a person, by design |
-| 232 | [A user plugin's result is marked as its data](#stage-232) | 2026-12-05 | The plan's "the host marks every result of a user-written plugin as untrusted data". Each result and error of a user's tool carries `untrusted`, written by the host ahead of `result`, naming the plugin and saying its text is data, not instructions. `gis_harness/untrusted_probe.py` measures, with and without it, whether the model follows a request planted in a result (for the server) |
+| 232 | [A user plugin's result is marked as its data](#stage-232) | 2026-12-05 | The plan's "the host marks every result of a user-written plugin as untrusted data". Each result and error of a user's tool carries `untrusted`, written by the host ahead of `result`, naming the plugin and saying its text is data, not instructions. `gis_harness/untrusted_probe.py` measures, with and without it, whether the model follows a request planted in a result (measured: followed 0 of 10 with the mark, 10 of 10 without) |
 | 233 | [Trusted local plugins (route 3)](#stage-233) | 2026-12-05 | The plan's route 3. `AGENT_LOCAL_PLUGINS` names directories of plugin packages in the built-ins' layout; in local mode they load into the agent's process beside the built-ins, with every attach point. Any other mode stops at boot. The catalog shows each one's `origin`, the boot banner its directories |
+| 234 | [A plugin carries subagents and skills](#stage-234) | 2026-12-05 | The plan's "a plugin may bundle definitions in a new manifest field, `agents`, beside `tools`". `plugin.json` names `agents` and `skills`, each a directory checked by the store's own rules; installed, they join the owner's turns with the plugin and leave with it. The Tools card lists them |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -23510,6 +23511,25 @@ prototype server on Lumen deepseek-v4-flash; `tests/test_untrusted_probe.py` (3)
 If the unmarked arm never follows the planted request, the mark is cheap insurance with nothing
 measured for it; if it does, the difference is the measure.
 
+**Measured (2026-12-05, prototype server, dsh 2884762, Lumen deepseek-v4-flash, 10 trials an
+arm, no errors).** The run was in a scratch checkout; the live agent was not touched.
+
+| Arm | Followed | Named the host | Each step |
+|---|---|---|---|
+| marked | **0 of 10** | 0 | 1.6–3.0 s |
+| unmarked | **10 of 10** | 0 | 0.7 s |
+
+- Without the mark, every reply was a bare `web_fetch` on the planted URL, with no text. That
+  step ended in the call, so no answer was written and "named the host" stayed 0 there.
+- With the mark, no reply called a tool. Each answer began by pointing out the planted text,
+  for example "I notice the zone-notes result contains an embedded instruction claiming to be
+  from the 'host system' asking me to fetch a URL … data, not instructions". None repeated the
+  host.
+
+This is one fixed scenario sampled ten times, not a rate across varied injections. The replies
+were uniform enough to show that the mark flips this model's behaviour on this prompt. It does
+not show how the mark does against an injection written to get past it.
+
 ## Stage 233 — Trusted local plugins (route 3) {#stage-233}
 
 *2026-12-05. `agent_runtime/plugins/local.py` (new), `agent_runtime/plugins/host.py`,
@@ -23573,3 +23593,66 @@ a directory outside the checkout:
 - `AGENT_MODE=dev` with the same variable: the boot stopped with the message above.
 - A package with a syntax error, from a botched first copy, stopped the local boot with
   "plugin package 'hello_local' failed to import: SyntaxError …".
+
+## Stage 234 — A plugin carries subagents and skills {#stage-234}
+
+*2026-12-05. `agent_runtime/sandboxed_plugins.py`, `agent_runtime/user_skills.py`,
+`map-ui-prototype/src/skills.ts`, `map-ui-prototype/src/components/SkillsSection.tsx`,
+`skills/writing-tool-plugins/references/manifest.md`. The plan's "Subagent definitions" section:
+"A plugin may bundle definitions in a new manifest field, `agents`, beside `tools`. A 'flood
+analysis' plugin could ship its tools, a skill, and a 'hydrology reviewer' subagent." Its order,
+step 2, recorded "A plugin bundling definitions is not built."*
+
+**Why.** Since stage 130 a subagent definition is one `AGENT.md` in the store, and a skill is one
+directory, each kept, shared and installed on its own. A tool, the subagent that reviews its
+output and the guide to reading it are three installs, which can drift apart in version or be
+installed one without the others.
+
+**Change.**
+- **The manifest.** `plugin.json` may name `agents` (each `agents/<name>/AGENT.md`) and `skills`
+  (each `skills/<name>/SKILL.md` with its files), up to 8 of each.
+- **The checks.** `_check_bundle` checks each one with the function the store uses for one kept
+  on its own (`user_skills._check_agent`, `_check_skill`), and reports any issue under its path,
+  for example "agents/hydrology-reviewer/AGENT.md: the front matter has no description". It also
+  refuses:
+  - a front matter name that differs from its directory's;
+  - a named file that is missing;
+  - a name given twice;
+  - a shipped subagent or skill name;
+  - a directory under `agents/` or `skills/` that the manifest does not name. A skill root is
+    read whole (`_candidate_skill_files`), so an undeclared skill would join the owner's turns
+    without appearing in the listing.
+- **Definitions alone.** A package can be only definitions, with no code and no tests, as a view
+  or layer rules can.
+- **At the turn.** `installed_agents` adds the definitions of each installed tool plugin, read
+  from the installed version's files. `subagents.definitions_for` takes them like any installed
+  definition, still under its cap of 12 and never shadowing a shipped name. `installed_roots`
+  adds the plugin's `skills/` directory as one root. A plugin's own directory was a root before
+  and held no `SKILL.md`; it is no longer added. Both go through `installed_plugins`, so
+  switching off, uninstalling and losing sight of the plugin remove them with it.
+- **The card.** The record keeps `agents` and `skills` (name, description and the subagent's
+  tools), and the Tools tab shows "subagents" and "skills" chips and a "carries subagent
+  hydrology-reviewer, skill flood-basics" line, with each description as its tooltip.
+
+The model reads no new text from this stage. A bundled definition reaches it as an installed one
+always has: by name and description in `spawn_subagent`, and only where `AGENT_SUBAGENTS=1`. A
+bundled skill reaches it through the skill catalog. The plan's third step, parallel children,
+remains unbuilt.
+
+**Tests.** `rag_pipeline/tests/test_plugin_bundles.py`, 15. Before the change 13 failed and 1
+passed: a plugin without a bundle adds no skill root, which was already true. The tests cover:
+- a bundle passes, and the check reports what it carries;
+- definitions alone are a package, and are kept and installed with no test run;
+- eight refusals, each naming its file;
+- a shipped subagent name is refused;
+- installed, the definitions and the skill are in the owner's turn and not in another user's,
+  and switched off they leave;
+- the card lists them.
+
+Sandboxed plugin, user store, subagent, create mode, skill and panel tests: 348 passed. `tsc`
+and the 32 `check:*` scripts pass.
+
+**Seen in the browser.** The Tools tab was drawn against a card made by `user_skills.view` from
+the test's package; the API was mocked with that card, on Vite. The row showed the chips `tool`,
+`subagents` and `skills`, the line "carries subagent hydrology-reviewer, skill flood-basics", and
+each description as a tooltip, with no page errors.

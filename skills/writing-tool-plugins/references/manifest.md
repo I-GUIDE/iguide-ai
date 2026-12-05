@@ -124,3 +124,28 @@ drew; it has no default. Inside longer text (`"note": "around {day}"`) a field i
 any button that names it. A panel is elements only: the page's own widgets are not offered to a
 plugin. A tool button runs through the same path as the agent's call, with the user's guards, and
 the conversation's record shows it.
+
+## Subagents and skills a plugin carries
+
+A plugin can carry subagent definitions and skills that belong with its tool, for example a flood
+depth tool, a "hydrology reviewer" subagent and a guide to reading the depth grid. Each is a file
+of the same shape the store keeps on its own, in a directory named after it:
+
+```json
+{
+  "agents": ["hydrology-reviewer"],
+  "skills": ["flood-basics"]
+}
+```
+
+with `agents/hydrology-reviewer/AGENT.md` and `skills/flood-basics/SKILL.md` in the package.
+
+| Field | Rule |
+|---|---|
+| `agents` | Up to 8 names. Each is `agents/<name>/AGENT.md`, whose front matter `name` is `<name>`: a description, instructions, optional `tools` and `max_steps` |
+| `skills` | Up to 8 names. Each is `skills/<name>/SKILL.md` (and its files), whose front matter `name` is `<name>` |
+
+A directory under `agents/` or `skills/` that the manifest does not name is refused. So is a name
+the deployment already ships. A plugin may be only these, with no tool and no tests. Once
+installed, they join their owner's turns as the plugin's tool does, and they leave with it when it
+is switched off or uninstalled. A subagent's `tools` may name the plugin's own tool.

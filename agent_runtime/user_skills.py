@@ -745,6 +745,10 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
         panel = _installed_panel(record, install) if install else record.get("panel")
         if panel:
             out["panel"] = panel
+        if record.get("agents"):
+            out["agents"] = record["agents"]
+        if record.get("skills"):
+            out["skills"] = record["skills"]
         if record.get("view"):
             from agent_runtime.sandboxed_plugins import VIEW_CAPABILITIES
 
@@ -836,6 +840,10 @@ def _apply(record: Dict[str, Any], checked: Mapping[str, Any], files: Mapping[st
         record["layer_rules"] = list(checked["layer_rules"]) if checked.get("layer_rules") else None
         # A panel (stage 222): data the page draws; served from the installed version's manifest.
         record["panel"] = dict(checked["panel"]) if checked.get("panel") else None
+        # Definitions it carries (stage 234), for the card; a turn reads them from the installed
+        # version's files (`installed_agents`, `installed_roots`).
+        record["agents"] = list(checked.get("agents") or [])
+        record["skills"] = list(checked.get("skills") or [])
     if record["kind"] == "agent":
         spec = checked.get("agent") or {}
         record["agent"] = {"tools": spec.get("tools"), "max_steps": spec.get("max_steps")}
@@ -1402,6 +1410,12 @@ def installed_roots(user: Any) -> List[Path]:
             base = _version_dir(record["id"], str(entry.get("version") or ""))
         except NotFound:
             continue
+        if record.get("kind") == "plugin":
+            # A plugin's own directory holds no SKILL.md; the skills it carries (stage 234) are
+            # one root, which holds only the declared ones (the check refuses any other).
+            if record.get("skills") and (base / str(record.get("name") or "") / "skills").is_dir():
+                roots.append(base / str(record.get("name") or "") / "skills")
+            continue
         if (base / str(record.get("name") or "")).is_dir():
             roots.append(base)
     return roots
@@ -1429,6 +1443,20 @@ def installed_agents(user: Any) -> List[Dict[str, Any]]:
         out.append({"name": checked["name"], "description": checked["description"],
                     "instructions": spec["instructions"], "tools": spec["tools"],
                     "max_steps": spec["max_steps"], "author": record.get("author") or ""})
+    # The definitions a tool plugin carries (stage 234), read from the version installed.
+    for record, files in installed_plugins(user):
+        for row in record.get("agents") or []:
+            raw = files.get(f"agents/{row.get('name')}/{AGENT_FILE}")
+            if raw is None:
+                continue
+            checked = _check_agent({AGENT_FILE: raw})
+            if not checked["ok"]:
+                continue
+            spec = checked["agent"]
+            out.append({"name": checked["name"], "description": checked["description"],
+                        "instructions": spec["instructions"], "tools": spec["tools"],
+                        "max_steps": spec["max_steps"], "author": record.get("author") or "",
+                        "plugin": record.get("name") or ""})
     return out
 
 

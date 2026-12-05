@@ -116,10 +116,14 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
     view = m.get("view")
     rules = m.get("layer_rules")
     panel = m.get("panel")
-    if tool is None and not hooks and view is None and rules is None and panel is None:
+    bundled = m.get("agents") is not None or m.get("skills") is not None
+    if tool is None and not hooks and view is None and rules is None and panel is None and not bundled:
         error(f"{MANIFEST} needs a tool object (name, description, parameters), hooks, a view, "
-              "layer_rules, a panel, or a combination")
+              "layer_rules, a panel, agents, skills, or a combination")
         return out
+    # Subagent definitions and skills it carries (stage 234), each checked as the store checks one
+    # kept on its own.
+    out["agents"], out["skills"] = _check_bundle(m, files, error, warn)
     # Layer rules (stage 220) are data the map applies; nothing of them runs on the host.
     out["layer_rules"] = _check_layer_rules(rules, error) if rules is not None else None
     # A view (stage 139) is a page, not code the host runs: a package that is only a view has no
@@ -213,6 +217,61 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
     out["runs_code"] = runs_code
     out["ok"] = not any(i["level"] == "error" for i in issues)
     return out
+
+
+# --- definitions a plugin carries (stage 234) ---------------------------------------------------------
+#
+# plugin-system-plan.md, "Subagent definitions": "A plugin may bundle definitions in a new manifest
+# field, `agents`, beside `tools`." ``agents`` names ``agents/<name>/AGENT.md`` and ``skills`` names
+# ``skills/<name>/SKILL.md``. A directory under either that the manifest does not name is refused,
+# because a skill root is read whole: an undeclared skill would join its owner's turns unlisted.
+
+MAX_BUNDLED = 8
+_BUNDLE = {"agents": "AGENT.md", "skills": "SKILL.md"}
+
+
+def _check_bundle(m: Mapping[str, Any], files: Mapping[str, bytes], error: Any,
+                  warn: Any) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    from agent_runtime import user_skills
+
+    found: Dict[str, List[Dict[str, Any]]] = {"agents": [], "skills": []}
+    for field, leaf in _BUNDLE.items():
+        names = m.get(field)
+        names = [] if names is None else names
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            error(f"{field} must be a list of names, each a directory under {field}/")
+            names = []
+        if len(names) > MAX_BUNDLED:
+            error(f"{field} names {len(names)}; a plugin carries at most {MAX_BUNDLED}")
+            names = names[:MAX_BUNDLED]
+        dupes = sorted({n for n in names if names.count(n) > 1})
+        if dupes:
+            error(f"{field}: {', '.join(dupes)} named twice")
+        present = {p.split("/")[1] for p in files if p.startswith(f"{field}/") and p.count("/") >= 2}
+        for stray in sorted(present - set(names)):
+            error(f"{field}/{stray} is not declared in {MANIFEST}'s {field}; name it there or remove it")
+        for name in dict.fromkeys(names):
+            where = f"{field}/{name}/{leaf}"
+            if where not in files:
+                error(f"{where} is not in the plugin")
+                continue
+            prefix = f"{field}/{name}/"
+            own = {p[len(prefix):]: v for p, v in files.items() if p.startswith(prefix)}
+            checked = (user_skills._check_agent(own) if field == "agents"
+                       else user_skills._check_skill(own))
+            for issue in checked["issues"]:
+                (error if issue["level"] == "error" else warn)(f"{where}: {issue['message']}")
+            if checked.get("name") and checked["name"] != name:
+                error(f"{where}: its name is {checked['name']!r}, not the directory's {name!r}")
+            if field == "skills" and checked.get("name") in user_skills._builtin_skill_names():
+                error(f"{where}: {checked['name']!r} is the name of a skill this deployment ships")
+            if not checked["ok"]:
+                continue
+            row: Dict[str, Any] = {"name": checked["name"], "description": checked["description"]}
+            if field == "agents":
+                row["tools"] = checked["agent"]["tools"]
+            found[field].append(row)
+    return found["agents"], found["skills"]
 
 
 # --- a panel (stage 222) ---------------------------------------------------------------------------

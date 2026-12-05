@@ -519,6 +519,8 @@ sandbox before any version is kept (grade 2: passes a checked value; 3: only run
 is stored, shared and installed through `user_skills` (kind `plugin`), and `user_plugins` binds the
 installed ones for their owner. Its code never runs in the agent's process. Its result reaches
 the model with the host's `untrusted` field beside it, never inside it (stage 232).
+It may carry subagent definitions and skills (`agents`, `skills` in `plugin.json`, stage 234),
+which join its owner's turns with it and leave with it.
 
 **Create mode is the user's to enter** (`agent_runtime/create_mode.py`, stage 122). The request's
 `createMode`, set by a toggle the user presses, binds four draft tools (write, read, test, submit) on
