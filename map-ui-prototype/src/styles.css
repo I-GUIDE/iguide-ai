@@ -1162,3 +1162,8 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .nb-hub .nb-status { margin: 8px 10px; }
 .nb-ibtn.on { background: var(--soft2); color: var(--brand); }
 @media (max-width: 520px) { .nb-hub-row { grid-template-columns: 18px 1fr auto; } .nb-hub-row .nb-hub-meta:last-child { display: none; } }
+/* The hub's files as a left-panel section (stage 193.5). */
+.hubfiles-side { padding: 4px 12px; display: flex; flex-direction: column; gap: 8px; }
+.hubfiles-note { margin: 0; font-size: 12.5px; color: var(--muted); }
+.nb-hub.compact .nb-hub-row { grid-template-columns: 18px 1fr auto; }
+.nb-hub.compact .nb-hub-list { max-height: none; }

@@ -21,7 +21,7 @@ async function download(shell: ReturnType<typeof useShell>, url: string, name: s
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-export function HubBrowser({ closable = true }: { closable?: boolean }) {
+export function HubBrowser({ closable = true, compact = false }: { closable?: boolean; compact?: boolean }) {
   const shell = useShell();
   const hub = useStore(nbStore, (s) => s.hub);
   const busy = !!hub.working || shell.busy;
@@ -33,7 +33,7 @@ export function HubBrowser({ closable = true }: { closable?: boolean }) {
   const here = hub.listing?.path ?? '';
   const f = hub.fetched;
   return (
-    <section className="nb-hub" aria-label="Your JupyterHub home">
+    <section className={`nb-hub${compact ? ' compact' : ''}`} aria-label="Your JupyterHub home">
       <div className="nb-hub-head">
         <Icon name="cloud" size={16} />
         <nav className="nb-hub-crumbs" aria-label="Folder">
@@ -47,6 +47,11 @@ export function HubBrowser({ closable = true }: { closable?: boolean }) {
           ))}
         </nav>
         <span className="viewpane-from">{hub.working || ''}</span>
+        {hub.listing?.lab && (
+          <a className="nb-ibtn" href={hub.listing.lab} target="_blank" rel="noopener noreferrer"
+             title="Open this folder in JupyterLab, in a new tab" aria-label="Open this folder in JupyterLab">
+            <Icon name="external" size={16} /></a>
+        )}
         {closable && (
           <button type="button" className="nb-ibtn" title="Hide the hub" aria-label="Hide the hub"
                   onClick={() => showHub(false)}><Icon name="close" size={16} /></button>
@@ -72,7 +77,7 @@ export function HubBrowser({ closable = true }: { closable?: boolean }) {
               <Icon name={e.type === 'directory' ? 'folder' : e.type === 'notebook' ? 'notebook' : 'file'} size={15} />
               <span className="nb-hub-name">{e.name}</span>
               <span className="nb-hub-meta">{sizeText(e.size)}</span>
-              <span className="nb-hub-meta">{e.modified ? e.modified.replace('T', ' ').slice(0, 16) : ''}</span>
+              {!compact && <span className="nb-hub-meta">{e.modified ? e.modified.replace('T', ' ').slice(0, 16) : ''}</span>}
             </button>
           </li>
         ))}

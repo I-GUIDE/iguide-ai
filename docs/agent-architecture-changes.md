@@ -203,6 +203,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 193.2 | [Design: a gateway home for the hub token (not built)](#stage-193-2) | 2026-12-04 | For `AGENT_GATEWAY_NO_SECRETS=1` deployments: a hub proxy beside the search proxy holds the hub's URL, account and token, allows only the test account's run root and the kernels it started, and keeps a record of runs a judge could read. Design only |
 | 193.3 | [The live notebook kernel on a local JupyterHub](#stage-193-3) | 2026-12-05 | Asked: "try connecting to a local jupyterhub env … investigate how they may work together". A hub kernel behind `notebook_execute` and the pane (`AGENT_NOTEBOOK_KERNEL=hub`, local and dev mode), measured against JupyterHub 6.2.0; `scripts/local_jupyterhub/` |
 | 193.4 | [The hub's files from the conversation](#stage-193-4) | 2026-12-05 | Asked: "Do we get the file system from jupyterhub" (only through the kernel), then "yes, build the first two". `hub_files` and `hub_fetch`, and a hub browser in the notebook pane and under Tools |
+| 193.5 | [The hub's files as a side panel; JupyterLab in a new tab](#stage-193-5) | 2026-12-05 | Asked: "Add the file management as a side panel … Would it be better if we just use jupyterlab itself as the panel?" A Hub section of the left panel; JupyterLab cannot be framed (the hub sends `frame-ancestors 'none'`), so it opens in a new tab |
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
@@ -21524,6 +21525,66 @@ holding `rainfall.ipynb` and `data.csv`, and a `notes.txt`):
   since the plugin binds three tools in dev and local mode.
 - `notebook.check.ts`: the breadcrumb, sizes, reading a listing and a fetch, when the browser
   shows, and `paneNotes`.
+
+## Stage 193.5 — The hub's files as a side panel; JupyterLab in a new tab {#stage-193-5}
+
+**Why.** The user: "Add the file management as a side panel. What operation can we do with it?
+Would it be better if we just use jupyterlab itself as the panel?"
+
+**The side panel.**
+
+- A section of the left panel, "Hub", is a frontend plugin of its own (`src/plugins/hubfiles/`).
+  It fronts the agent's `platform_jupyter`, so the page leaves it out where the agent leaves that
+  plugin out (stage 158). It needs `notebook`, whose browser and store it uses.
+- It shows the plugin's declared text and the same hub browser as the pane's cloud button, in a
+  compact form (no modification time).
+- What it can do is what the panel declares (193.4):
+  - browse the hub home;
+  - copy a file into the conversation (a notebook opens beside the chat);
+  - download the copy;
+  - copy the hub's version again.
+
+  It adds one link, the folder in JupyterLab.
+- Measured in Chromium against the local hub: the section listed `iguide-agent`, `work` and
+  `notes.txt`. `work` listed its two files, and clicking `rainfall.ipynb` copied it and opened its
+  tab with its 3 cells.
+
+**JupyterLab as the panel: measured, and not possible as a frame.**
+
+- The local hub answers both `/user/alice/lab` and `/hub/login` with
+  `content-security-policy: frame-ancestors 'none'`, JupyterHub's and jupyter_server's default. A
+  browser refuses to draw either inside another page.
+- Framing would also need, all from the platform's hub admins:
+  - that header changed on the hub and on every user server;
+  - the hub's sign-in cookie sent inside a frame from another site, which browsers block as a
+    third-party cookie unless the two share a site;
+  - the page then has no view of what the user does inside Lab. No cell selection reaches the chat,
+    no run reaches the ledger, and none of the agent's checks see it.
+- So JupyterLab opens in a new tab, in the user's own browser and hub sign-in: `hub_files` returns
+  `lab`, `<hub>/hub/user-redirect/lab/tree/<folder>`, with no token in it. In a browser not
+  signed in to the hub, that link landed on the hub's login (measured), as it should.
+
+**What else the contents API allows, not built.** All of these write to the user's hub:
+
+- save a notebook from the conversation back to the hub;
+- upload a conversation file to the hub;
+- make a folder;
+- rename or move;
+- delete (to the hub's trash);
+- duplicate.
+
+Each would be a declared control and a tool, with a `before_tool` question for anything that
+overwrites or deletes. Saving back is the step toward the hub being the notebook's home (193.3's
+third way).
+
+**A rule the suite held.** As pushed in 193.4 (`29aee75`), `hub_fetch` registered its download with
+`overwrite=True`. No producer may hard-code that (`test_output_overwrite_scope`): an overwrite once
+let one conversation's write take over another's file. It failed there (6063 passed, 1 failed). A
+copy taken again is now a new download.
+
+**Layout.** With five sections the left panel's segmented control no longer fits its width:
+"Chats" and "Admin" are cut at the edges (seen in the screenshot). "Admin" was already cut with
+four.
 
 ## Stage 210 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-210}
 

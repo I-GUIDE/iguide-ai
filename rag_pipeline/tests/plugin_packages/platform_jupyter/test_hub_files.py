@@ -93,6 +93,9 @@ def test_a_folder_lists_folders_first_with_types_and_sizes():
                                                                 ("notes.txt", "file")]
     work = call(t, "hub_files", path="/work/")
     assert work["path"] == "work" and work["parent"] == ""
+    assert work["lab"] == "http://127.0.0.1:8010/hub/user-redirect/lab/tree/work", \
+        "JupyterLab opens in the user's own tab and hub sign-in, never with the token"
+    assert "tok" not in json.dumps(work)
     assert {e["name"]: e["type"] for e in work["entries"]} == {"data.csv": "file", "demo.ipynb": "notebook"}
     assert all("size" in e for e in work["entries"])
 

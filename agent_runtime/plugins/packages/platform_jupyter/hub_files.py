@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 from pathlib import PurePosixPath
+from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
 from .hub import Hub, HubError
@@ -61,6 +62,9 @@ def list_folder(hub: Hub, path: Optional[str]) -> Dict[str, Any]:
     if folder:
         parent = folder.rsplit("/", 1)[0] if "/" in folder else ""
         out["parent"] = parent
+    # Where the user opens this folder in JupyterLab, in their own browser and hub sign-in: the
+    # hub sends frame-ancestors 'none', so Lab is a new tab, not a frame in the page (stage 193.5).
+    out["lab"] = f"{hub.url}/hub/user-redirect/lab/tree/{quote(folder)}"
     return out
 
 
@@ -68,7 +72,6 @@ def fetch(hub: Hub, session: str, path: Optional[str], replace: bool = False) ->
     """Copy one hub file into the conversation. A copy fetched before is kept unless ``replace``:
     the pane and the agent may have changed it since."""
     from agent_runtime.code_execution import resolve_workspace_file, session_workspace_dir
-    from agent_runtime.file_store import create_output_file_from_path
 
     src = clean_path(path)
     if not src:
@@ -106,7 +109,6 @@ def fetch(hub: Hub, session: str, path: Optional[str], replace: bool = False) ->
     out["note"] = (f"Copied from the hub. notebook_read(path={rel!r}) opens it, and the notebook pane shows it."
                    if kind == "notebook" else
                    f"Copied from the hub; code in the working directory reads it as {rel!r}.")
-    _ = create_output_file_from_path  # imported here so a missing store fails before the copy
     return _offer(out, dest)
 
 
@@ -116,7 +118,8 @@ def _offer(out: Dict[str, Any], dest: Any) -> Dict[str, Any]:
     from agent_runtime.file_store import create_output_file_from_path
 
     try:
-        record = create_output_file_from_path(dest, filename=dest.name, overwrite=True)
+        # Never overwrite (test_output_overwrite_scope): a copy taken again is a new download.
+        record = create_output_file_from_path(dest, filename=dest.name)
         out.update({k: record[k] for k in ("file_id", "filename", "download_url") if k in record})
     except (OSError, ValueError) as exc:
         out["download_error"] = str(exc)

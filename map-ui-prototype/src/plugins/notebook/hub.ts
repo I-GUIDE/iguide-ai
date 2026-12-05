@@ -7,7 +7,9 @@ export const HUB_BACKEND = 'platform_jupyter';
 
 export interface HubEntry { name: string; path: string; type: 'directory' | 'notebook' | 'file'; size?: number; modified?: string }
 
-export interface HubListing { path: string; parent?: string; entries: HubEntry[]; more?: number }
+export interface HubListing { path: string; parent?: string; entries: HubEntry[]; more?: number;
+  /** This folder in JupyterLab, for a new tab with the user's own hub sign-in (stage 193.5). */
+  lab?: string }
 
 /** A hub_files result, or null when it is not one. */
 export function parseListing(content: string): HubListing | { error: string } | null {
@@ -16,7 +18,8 @@ export function parseListing(content: string): HubListing | { error: string } | 
   if (!got || typeof got !== 'object') return null;
   if (got.ok === false) return { error: String(got.error || 'the hub did not answer') };
   if (!Array.isArray(got.entries)) return null;
-  return { path: String(got.path ?? ''), parent: got.parent, entries: got.entries, more: got.more };
+  const lab = typeof got.lab === 'string' && /^https?:\/\//.test(got.lab) ? got.lab : undefined;
+  return { path: String(got.path ?? ''), parent: got.parent, entries: got.entries, more: got.more, ...(lab ? { lab } : {}) };
 }
 
 /** What a hub_fetch result says: where the copy is, and its download. */
