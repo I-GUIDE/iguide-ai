@@ -318,6 +318,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 292 | [A skill's card names each script's language](#stage-292) | 2026-12-05 | The plan's card lists "each script's language", and the card listed file names only. Each file under `scripts/` now carries a language, read from its extension or its `#!` line, or "not recognised"; a record stored earlier gets it from the name. 10 tests, all failing before |
 | 293 | [The chat-only correction runs with validation off](#stage-293) | 2026-12-05 | The plan's last deferred decision, made by the user: yes. With `AGENT_VALIDATION=0` (production's setting) a chat-only answer that says "shown on the map" now still gets "There is no map in this view", from the agent and from the gateway's judge. Every other check stays off. 4 tests, 2 failing before; 5 lines in the core |
 | 294 | [Users' keys added by the egress proxy, and GET-only runs](#stage-294) | 2026-12-05 | Plan step 4. A key a user saves for one host is sealed to the proxy at once and added to their code's HTTPS requests to that host by Squid, so it never enters the container. Only a run with a key for the host, or a GET-only run, is decrypted. Measured live with Squid 6.14 and the image's Squid 5.7. 41 tests, 1 Squid leak found and closed |
+| 295 | [Each user's packages and setup script, built once into a cache every run mounts](#stage-295) | 2026-12-05 | Plan step 3. A user lists pip packages and a setup script in the compute environment panel. They are built once, in the install phase's posture, into a cache keyed by the image, its versions, the packages and the script. Every run of that user mounts the cache read-only, after the conversation's own packages. Measured live on the local Docker daemon: 3.5 s to build, the package imported from the cache with nothing reinstalled, and a write refused. 19 tests, 2 bugs found on the first run |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -27912,3 +27913,93 @@ plan named: a CA to guard, kept inside the proxy's container and made new at eac
 One failed on first run: an address was accepted as a key's host. `clean_entry` now refuses one.
 `npm run check:computeenv` covers the client's requests and the label each key gets.
 `test_compute_env.py` and `test_gateway_egress.py` pass unchanged.
+
+## Stage 295 — Each user's packages and setup script, built once into a cache every run mounts {#stage-295}
+
+**Why.** This is step 3 of the per-user compute environment. A conversation's code installs what it
+imports into that conversation's `.deps`, which is deleted after 72 hours idle. A user who always
+needs the same packages paid the install again in every conversation. Anything pip cannot install,
+such as a data file or a small command-line tool, had no place at all. Claude Code's cloud
+environments answer this with a setup script whose result is cached, and the plan takes that shape.
+
+**Change.**
+- **`agent_runtime/user_packages.py` (new):**
+  - **The record.** `compute_env` holds `packages`, pip specs checked by `_sanitize_deps`, the rule a
+    run's own dependencies follow, with at most 30. It also holds `setup`, a bash script of at most
+    8,000 characters.
+  - **The build.** It runs once, in the install phase's posture: package-manager network (the egress
+    proxy's install level where that is on), dropped capabilities, the install phase's memory. The
+    user's cache is writable at `/iguide/userdeps`. pip installs the packages with `--target`, pinned
+    to the image's own versions as every install is. Then `bash -eu` runs the script, with
+    `$USER_DEPS` naming the directory. The build mounts only its own work directory and the cache.
+  - **The cache.** It is keyed by a hash of the image, the constraints, the packages and the script,
+    so a change to any of them builds a new one, and a run never mounts a cache built from other
+    inputs. It lives under the work root in a directory named by a digest of the user's id. A build
+    writes into a temporary directory and renames it into place only when it succeeded. Older builds
+    are renamed aside before they are deleted, because a live run may still have one mounted. A
+    cache over `AGENT_CODE_EXEC_DEPS_CACHE_MB` is refused.
+  - **Failures.** A failed build leaves `last-failure.json` with the log's tail. It is not retried on
+    its own: a save or the panel's "Build again" button starts it again.
+- **`code_execution`:**
+  - A run, and a live notebook kernel, of a user with a ready cache mounts it read-only at
+    `/iguide/userdeps`. The cache comes last on `PYTHONPATH`, so the conversation's `.deps` wins, and
+    its `bin` goes on `PATH`. A package the cache holds is not installed again into `.deps`.
+  - Without a cache the run's argv is exactly what it was.
+  - A run never waits for a build. With nothing ready it starts one in the background and goes
+    without it.
+- **Docker executor only.** Through the code execution service or the local subprocess backend, the
+  panel says it is not available here.
+- **Routes:**
+  - `PUT /agent/compute-env` takes `packages` and `setup`, and a change to either starts a build.
+  - `POST /agent/compute-env/build` builds again after a failure.
+  - The view carries `packages`, `setup`, `maxPackages` and `build`. `build` holds the state (`none`,
+    `due`, `building`, `ready`, `stale`, `failed`, `unsupported`), the size and the log's tail.
+- **Prompt.** The compute environment note tells the model which of the user's packages are
+  installed, only once the cache is ready, so it imports them rather than asking to install them.
+- **Panel.** The Tools tab's compute environment section has a packages box, a setup script box, "Save
+  and build", the build's status line with its log, and "Build again" after a failure. The panel asks
+  again every 5 s while a build is pending. The section shows even where the deployment's network
+  ceiling is off, because a build uses the package registries, which every level allows.
+
+**Core lines.** `code_execution.py`: 26 added, 5 changed (the mount helper, the run's cache, and the
+drop of the packages it holds). `live_kernels.py`: 5 added, 1 changed. The rest is the new module and the panel.
+
+**Measured live** on the local Docker daemon with `iguide-codeexec:latest`:
+- **Build:** `tinydb` plus a script that writes a module and a small command into `$USER_DEPS` took
+  3.5 s, giving a 0.2 MB cache.
+- **A run:** `import mydata` gave 42, the script's command ran from `PATH`, and `tinydb` imported from
+  `/iguide/userdeps/tinydb/`. The run's `installed` was `[]`, although its code imports `tinydb`.
+  Writing to `/iguide/userdeps` failed with `Read-only file system`.
+- **A failing script** (`false` on its second line) failed the build, and the old cache stayed in
+  place. The first live run's log ended in pip's notices rather than where the script stopped,
+  because stdout and stderr were joined after the fact. The wrapper now sends stderr to stdout, pip's
+  version notices are off, and the log ends with the exit status. A package that does not exist ends
+  the log with pip's `No matching distribution found for no-such-package-zzzq`.
+- **The panel, driven in Chromium against the local server** (ceiling off): save, "Building…",
+  then "Built (0.2 MB)" with the log, then a failing package with its log and "Build again". No page
+  errors.
+
+**Tests.** `rag_pipeline/tests/test_user_packages.py`, 19 tests, cover:
+- the package and script rules, and a refused save changing nothing;
+- the cache key moving with every input;
+- the status walk from none to due, ready and stale;
+- a new build removing the old one;
+- a failed build keeping its log and leaving nothing half-built;
+- the size cap;
+- a build that cannot start;
+- the build's posture and mounts;
+- a run's argv with and without a cache;
+- a run dropping packages the cache holds;
+- a run starting a build without waiting;
+- the other backends;
+- the routes;
+- the model's note.
+
+Two bugs failed on the first run:
+- A build that failed reported `building`, because its status was read while it still held the
+  user's lock. The status is now read after the lock is released.
+- A setup script of only spaces was kept as written.
+
+`npm run check:computeenv` covers parsing the packages box, the status words, when the panel asks
+again, and the two requests. The full suite at stage 294 was 6,659 passed and 42 skipped.
+

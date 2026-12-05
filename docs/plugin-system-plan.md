@@ -1022,7 +1022,11 @@ both. Once the run phase has network, the run container should use a stronger ru
    `compute_env.effective()` is the interface, and the proxy applies it per run
    ([Stage G2.1](agent-architecture-changes.md#stage-g2-1), behind
    `AGENT_CODE_EXEC_EGRESS_PROFILES`).
-3. The per-user setup script and package cache.
+3. The per-user setup script and package cache. **Built**
+   ([stage 295](agent-architecture-changes.md#stage-295)): the user's packages and script are built once,
+   in the install phase's posture, into a cache keyed by the image, its versions, the packages and the
+   script, and every run of that user mounts it read-only after the conversation's `.deps`. Docker
+   executor only; measured live on a local daemon, not on a deployment.
 4. Decryption in the proxy, for keys and GET-only. **Built**
    ([stage 294](agent-architecture-changes.md#stage-294)): a key is sealed to the proxy when the user
    saves it, and the proxy decrypts only a run with a key for the host or a GET-only run. Measured live

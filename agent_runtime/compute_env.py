@@ -134,7 +134,8 @@ def _uid(user: Any) -> Optional[str]:
 def get(user: Any) -> Dict[str, Any]:
     """The user's record: ``{level, hosts}``. ``level`` None means "the deployment's"."""
     uid = _uid(user)
-    empty = {"level": None, "hosts": [], "keys": [], "get_only": False}
+    empty = {"level": None, "hosts": [], "keys": [], "get_only": False, "packages": [],
+             "setup": ""}
     if not uid:
         return dict(empty)
     try:
@@ -162,11 +163,16 @@ def get(user: Any) -> Dict[str, Any]:
             continue
         stored.append(entry)
     return {"level": level, "hosts": hosts[:MAX_HOSTS], "keys": stored[:_keys().MAX_KEYS],
-            "get_only": data.get("get_only") is True, "updated_at": data.get("updated_at")}
+            "get_only": data.get("get_only") is True,
+            "packages": [str(x) for x in (data.get("packages") or [])
+                         if isinstance(x, str)][:_packages().MAX_PACKAGES],
+            "setup": str(data.get("setup") or "")[:_packages().MAX_SCRIPT_CHARS],
+            "updated_at": data.get("updated_at")}
 
 
 def save(user: Any, *, level: Any = "keep", hosts: Any = None, get_only: Any = None,
-         keys: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+         keys: Optional[List[Dict[str, Any]]] = None, packages: Any = None,
+         setup: Any = None) -> Dict[str, Any]:
     """Change the user's level and/or replace their hosts. A level above the ceiling is refused."""
     uid = _uid(user)
     if not uid:
@@ -194,6 +200,13 @@ def save(user: Any, *, level: Any = "keep", hosts: Any = None, get_only: Any = N
         record["get_only"] = get_only
     if keys is not None:                    # only add_key/remove_key pass this, already sealed
         record["keys"] = keys
+    try:                                    # step 3 (stage 295): the user's packages and script
+        if packages is not None:
+            record["packages"] = _packages().check_packages(packages)
+        if setup is not None:
+            record["setup"] = _packages().check_script(setup)
+    except _packages().PackagesError as exc:
+        raise EnvError(str(exc)) from None
     from datetime import datetime, timezone
 
     record["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -201,6 +214,7 @@ def save(user: Any, *, level: Any = "keep", hosts: Any = None, get_only: Any = N
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps({"level": record["level"], "hosts": record["hosts"],
                                "keys": record["keys"], "get_only": record["get_only"],
+                               "packages": record["packages"], "setup": record["setup"],
                                "updated_at": record["updated_at"]}, indent=2), encoding="utf-8")
     os.replace(tmp, path)
     return record
@@ -212,6 +226,12 @@ def add_host(user: Any, host: Any) -> Dict[str, Any]:
     if host in record["hosts"]:
         return record
     return save(user, hosts=[*record["hosts"], host])
+
+
+def _packages():
+    from agent_runtime import user_packages
+
+    return user_packages
 
 
 def _keys():
@@ -320,7 +340,18 @@ def view(user: Any) -> Dict[str, Any]:
             "updatedAt": record.get("updated_at"),
             "keys": [_key_view(e) for e in record["keys"]], "getOnly": record["get_only"],
             "keysOffered": keys_offered(), "keysEnforced": keys_enforced(), "applied": applied,
-            "keyHeaders": list(_keys().KEY_HEADERS), "keyPrefixes": list(_keys().PREFIXES)}
+            "keyHeaders": list(_keys().KEY_HEADERS), "keyPrefixes": list(_keys().PREFIXES),
+            "packages": record["packages"], "setup": record["setup"],
+            "maxPackages": _packages().MAX_PACKAGES, "build": _build_status(user)}
+
+
+def _build_status(user: Any) -> Dict[str, Any]:
+    try:
+        up = _packages()
+        return up.status(up.executor(), user)
+    except Exception:  # noqa: BLE001 - the panel still loads
+        logger.warning("compute_env: package build status unreadable", exc_info=True)
+        return {"state": "unknown"}
 
 
 def keys_note(user: Any = None) -> str:
@@ -338,7 +369,26 @@ def keys_note(user: Any = None) -> str:
     if eff.get("get_only"):
         parts.append("The user's code runs may only send GET, HEAD and OPTIONS requests; any other "
                      "method is refused by the network proxy.")
+    pk = _ready_packages(user)
+    if pk:
+        parts.append("The user's own packages are installed for every code run: "
+                     f"{', '.join(pk[:30])}. Import them; they need no install.")
     return ("COMPUTE ENVIRONMENT: " + " ".join(parts)) if parts else ""
+
+
+def _ready_packages(user: Any = None) -> List[str]:
+    """The user's packages when their cache is built (stage 295), else []."""
+    try:
+        up = _packages()
+        if up.ready(up.executor(), user) is None:
+            return []
+        if user is None:
+            from agent_runtime import identity
+
+            user = identity.personal_user()
+        return list(get(user)["packages"])
+    except Exception:  # noqa: BLE001
+        return []
 
 
 # --- the agent asks for a host ----------------------------------------------------------------

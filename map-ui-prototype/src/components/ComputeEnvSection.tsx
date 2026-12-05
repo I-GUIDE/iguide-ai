@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import type { AgentConfig } from '../agentClient';
-import { type ComputeEnv, type Level, addKey, fetchComputeEnv, keyTarget, removeKey, saveComputeEnv } from '../computeEnv';
+import {
+  type ComputeEnv, type EnvChange, type Level, addKey, buildPending, buildWords, fetchComputeEnv, keyTarget,
+  parsePackages, rebuildPackages, removeKey, saveComputeEnv,
+} from '../computeEnv';
 
 // The user's compute environment in the Tools tab (stage 124): how much network their code runs
 // get, up to the deployment's ceiling, and the hosts they added. The agent can ask to add a host,
 // and only the user's approval on the card adds it; removing one needs no approval.
 // Keys (stage 294): a key the user saves for a host is sealed for the network proxy by the agent
 // and never shown again; the proxy adds it to the run's HTTPS requests to that host.
+// Packages (stage 295): the user's own pip packages and setup script, built once into a cache
+// every one of their runs mounts. Shown whatever the network ceiling, since builds use the
+// package registries, which every level allows.
 
 export function ComputeEnvSection({ cfg, live }: { cfg: AgentConfig; live: boolean }) {
   const [env, setEnv] = useState<ComputeEnv | null | undefined>(undefined);
@@ -17,7 +23,7 @@ export function ComputeEnvSection({ cfg, live }: { cfg: AgentConfig; live: boole
   const refresh = useCallback(() => { if (live) fetchComputeEnv(cfg).then(setEnv); else setEnv(null); }, [cfg, live]);
   useEffect(() => { refresh(); }, [refresh]);
 
-  const save = async (change: { level?: Level | null; hosts?: string[]; getOnly?: boolean }, done: string) => {
+  const save = async (change: EnvChange, done: string) => {
     setError(''); setNote('');
     try { setEnv(await saveComputeEnv(cfg, change)); setNote(done); setHost(''); }
     catch (e: any) { setError(String(e?.message || e)); }
@@ -46,8 +52,22 @@ export function ComputeEnvSection({ cfg, live }: { cfg: AgentConfig; live: boole
   if (!live) return <p className="pluginempty">Connect to a live agent to see your compute environment.</p>;
   if (env === undefined) return <p className="pluginempty">Loading your compute environment…</p>;
   if (env === null) return <p className="pluginempty">The compute environment could not be read from the agent.</p>;
+  const packages = env.canEdit && env.build?.state !== 'unsupported'
+    ? <PackagesBlock env={env} save={save} rebuild={async () => {
+        setError(''); setNote('');
+        try { setEnv(await rebuildPackages(cfg)); setNote('Building again.'); }
+        catch (e: any) { setError(String(e?.message || e)); }
+      }} refresh={refresh} />
+    : null;
   if (env.ceiling === 'off') {
-    return <p className="plugin-when">Code runs offline on this deployment (packages still install), so there is nothing to choose.</p>;
+    return (
+      <>
+        <p className="plugin-when">Code runs offline on this deployment (packages still install), so there is no network to choose.</p>
+        {note && <p className="plugin-when skill-note" role="status">{note}</p>}
+        {error && <p className="skill-error" role="alert">{error}</p>}
+        {packages}
+      </>
+    );
   }
   const label = (lv: Level) => env.levels.find((l) => l.id === lv)?.label || lv;
   return (
@@ -149,8 +169,57 @@ export function ComputeEnvSection({ cfg, live }: { cfg: AgentConfig; live: boole
               </label>
             </>
           )}
+          {packages}
         </>
       ) : <p className="plugin-when">Sign in to choose your own level and hosts.</p>}
+    </>
+  );
+}
+
+function PackagesBlock({ env, save, rebuild, refresh }: {
+  env: ComputeEnv; save: (change: EnvChange, done: string) => Promise<void>;
+  rebuild: () => Promise<void>; refresh: () => void;
+}) {
+  const savedPackages = (env.packages || []).join('\n');
+  const savedSetup = env.setup || '';
+  const [pk, setPk] = useState(savedPackages);
+  const [setup, setSetup] = useState(savedSetup);
+  useEffect(() => { setPk(savedPackages); }, [savedPackages]);
+  useEffect(() => { setSetup(savedSetup); }, [savedSetup]);
+  // While a build is under way the panel asks again, so "Building…" turns into the result.
+  const pending = buildPending(env.build);
+  useEffect(() => {
+    if (!pending) return undefined;
+    const t = window.setTimeout(refresh, 5000);
+    return () => window.clearTimeout(t);
+  }, [pending, env, refresh]);
+  const changed = pk !== savedPackages || setup !== savedSetup;
+  const b = env.build;
+  return (
+    <>
+      <p className="plugin-when"><b>Packages</b></p>
+      <p className="plugin-when">
+        Packages you always need, installed once for every code run instead of again in each conversation, and a
+        setup script for anything pip cannot install (it runs with <code>$USER_DEPS</code> naming the directory
+        your runs mount).
+      </p>
+      <textarea rows={3} value={pk} onChange={(e) => setPk(e.target.value)} className="env-text" aria-label="Your packages"
+                placeholder={'one per line, e.g.\nrasterstats\nxarray>=2024.1'} spellCheck={false} />
+      <textarea rows={4} value={setup} onChange={(e) => setSetup(e.target.value)} className="env-text" aria-label="Setup script"
+                placeholder="optional bash, e.g. curl -sSLo $USER_DEPS/data.csv https://…" spellCheck={false} />
+      <div className="rule-row">
+        <button type="button" className="demoback" disabled={!changed}
+                onClick={() => save({ packages: parsePackages(pk), setup }, 'Saved.')}>
+          Save and build</button>
+        {b?.state === 'failed' && <button type="button" className="demoback" onClick={rebuild}>Build again</button>}
+      </div>
+      <p className="plugin-when" role="status" aria-label="Package build">{buildWords(b)}</p>
+      {b?.log && (b.state === 'failed' || b.state === 'ready') && (
+        <details className="plugin-when">
+          <summary>Build log</summary>
+          <pre className="build-log">{b.log}</pre>
+        </details>
+      )}
     </>
   );
 }

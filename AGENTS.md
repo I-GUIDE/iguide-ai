@@ -1364,6 +1364,11 @@ agent needs no Docker socket (`docker-compose.gateway.yml`).
   Never log a key, return it, or put it in a run's environment: a decrypted run gets only the proxy's
   CA bundle (`AGENT_CODE_EXEC_EGRESS_CA`). A Squid helper annotation must end in `_`, or Squid 6
   prints it, key and all, to cache.log.
+- **A user's own packages are a cache their runs mount** (step 3, stage 295, `agent_runtime/user_packages.py`).
+  It is built once from the packages and setup script in their compute environment, keyed by the image,
+  its versions, the packages and the script, and mounted read-only at `/iguide/userdeps`, last on
+  `PYTHONPATH`. A run never waits for a build, and without a ready cache its argv is the one it was.
+  Docker executor only.
 - **Both sides must agree** on `AGENT_CODE_EXEC_EGRESS*` and on the work root's path: the proxy, the
   service and the agent read the same variables, and Docker mounts the work root by host path.
 

@@ -486,6 +486,17 @@ def egress_args(run_id: str, turn_id: Optional[str], profile: Optional[Dict[str,
     return args
 
 
+def _user_deps_args(user_deps: Optional[Path], pythonpath: str) -> List[str]:
+    """``PYTHONPATH`` for a run, with the user's package cache after everything else on it and
+    mounted read-only (stage 295). Without one, exactly the variable it was."""
+    if user_deps is None:
+        return ["--env", f"PYTHONPATH={pythonpath}"]
+    from agent_runtime.user_packages import MOUNT
+
+    return ["--env", f"PYTHONPATH={pythonpath}:{MOUNT}", "-v", f"{user_deps}:{MOUNT}:ro",
+            "--env", f"PATH={MOUNT}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"]
+
+
 #: Where a decrypted run finds the proxy's CA bundle, and the variables that point libraries at it.
 EGRESS_CA_MOUNT = "/etc/iguide-egress-ca.pem"
 _CA_VARS = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "PIP_CERT",
@@ -610,6 +621,7 @@ class _RunInfo:
     frames: List[Dict[str, Any]] = field(default_factory=list)
     ran_s: Optional[float] = None
     egress_runs: List[str] = field(default_factory=list)   # container names, for the egress log
+    user_deps: Optional[Path] = None         # the user's package cache, mounted ro (stage 295)
 
 
 def _prepare_runtime(work: Path) -> Optional[Path]:
@@ -1713,6 +1725,12 @@ class CodeExecutor:
         # …and what an earlier run in this same conversation already installed.
         deps, cached = _drop_preinstalled(deps, cached_dep_names(deps_cache))
         auto = [a for a in auto if a not in cached]
+        # …and what the user's own package cache holds (stage 295; Docker only).
+        from agent_runtime import user_packages
+        info.user_deps = user_packages.for_run(self)
+        if info.user_deps is not None:
+            deps, mine = _drop_preinstalled(deps, cached_dep_names(info.user_deps))
+            auto = [a for a in auto if a not in mine]
         try:
             work = Path(tempfile.mkdtemp(prefix="agentexec_", dir=_work_root()))
         except OSError as exc:
@@ -2003,7 +2021,8 @@ class DockerCodeExecutor(CodeExecutor):
                    bridge_dir: Optional[Path] = None,
                    runtime: bool = False,
                    turn: Optional[str] = None,
-                   egress_profile: Optional[Dict[str, Any]] = None) -> List[str]:
+                   egress_profile: Optional[Dict[str, Any]] = None,
+                   user_deps: Optional[Path] = None) -> List[str]:
         """Execution phase: NO network, read-only rootfs, deps importable via PYTHONPATH."""
         egress = egress_args(name, turn, egress_profile, phase="run")
         argv = [
@@ -2042,7 +2061,7 @@ class DockerCodeExecutor(CodeExecutor):
             rt = f"/work/{code_watch.RUNTIME_DIRNAME}"
             pythonpath = f"{rt}:{pythonpath}"
             argv += ["--env", f"IGUIDE_STACK_FILE={rt}/{code_watch.STACK_FILENAME}"]
-        argv += ["--env", f"PYTHONPATH={pythonpath}"]
+        argv += _user_deps_args(user_deps, pythonpath)
         if deps_cache is not None:
             # READ-ONLY on purpose. The cache outlives the run, so code that could write to it
             # could leave a poisoned `numpy.py` for the NEXT turn of the conversation to
@@ -2056,7 +2075,8 @@ class DockerCodeExecutor(CodeExecutor):
 
     def build_kernel_argv(self, workspace: Path, name: str, source: str, cwd: str = "",
                           deps_cache: Optional[Path] = None, turn: Optional[str] = None,
-                          egress_profile: Optional[Dict[str, Any]] = None) -> List[str]:
+                          egress_profile: Optional[Dict[str, Any]] = None,
+                          user_deps: Optional[Path] = None) -> List[str]:
         """A live notebook kernel (stage 210): the run posture, held open with ``-i``.
 
         The same limits, read-only root, dropped capabilities and network as a run. Two
@@ -2086,7 +2106,7 @@ class DockerCodeExecutor(CodeExecutor):
         if lib:
             argv += ["-v", f"{lib}:{METHOD_LIBRARY_MOUNT}:ro"]
             pythonpath = f"{METHOD_LIBRARY_MOUNT}:{pythonpath}"
-        argv += ["--env", f"PYTHONPATH={pythonpath}"]
+        argv += _user_deps_args(user_deps, pythonpath)
         if deps_cache is not None:
             argv += ["-v", f"{deps_cache}:/work/{DEPS_DIRNAME}:ro"]
         user = _host_user()
@@ -2192,7 +2212,8 @@ class DockerCodeExecutor(CodeExecutor):
         argv = self.build_argv(work, name, deps_cache, entrypoint,
                                **({"bridge_dir": bridge_dir} if bridge_dir else {}),
                                **({"runtime": True} if info.runtime is not None else {}),
-                               **({"turn": turn} if turn else {}))
+                               **({"turn": turn} if turn else {}),
+                               **({"user_deps": info.user_deps} if info.user_deps else {}))
         try:
             # The container is named so it can be reached: SIGUSR1 asks it for its stack
             # (tini, from --init, forwards it to python), and kill ends it. Killing the docker

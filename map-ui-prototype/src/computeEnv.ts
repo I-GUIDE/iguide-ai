@@ -26,6 +26,38 @@ export interface ComputeEnv {
   keysEnforced?: boolean;
   keyHeaders?: string[];
   keyPrefixes?: string[];
+  /** The user's own packages and setup script (stage 295), built once into a cache every run mounts. */
+  packages?: string[];
+  setup?: string;
+  maxPackages?: number;
+  build?: BuildStatus;
+}
+
+export type BuildState = 'none' | 'due' | 'building' | 'ready' | 'stale' | 'failed' | 'unsupported' | 'unknown';
+export interface BuildStatus { state: BuildState; log?: string; sizeMb?: number; builtAt?: number; at?: number; reason?: string }
+
+/** The packages box's text as the list the agent stores: one spec per line, or separated by
+ * commas or spaces; blank lines and duplicates dropped. */
+export function parsePackages(text: string): string[] {
+  return [...new Set(text.split(/[\s,]+/).map((p) => p.trim()).filter(Boolean))];
+}
+
+/** What the panel says about the cache. */
+export function buildWords(b: BuildStatus | undefined): string {
+  switch (b?.state) {
+    case 'ready': return `Built${b.sizeMb != null ? ` (${b.sizeMb} MB)` : ''}: every code run has these.`;
+    case 'building': return 'Building… runs go without your packages until it finishes.';
+    case 'due': case 'stale': return 'Waiting to build; it starts with your next save or code run.';
+    case 'failed': return 'The last build failed; your runs go without these packages.';
+    case 'unsupported': return `Not available here: ${b.reason || 'this deployment cannot build a package cache'}.`;
+    case 'none': case undefined: return 'No packages or setup script yet.';
+    default: return 'The build status could not be read.';
+  }
+}
+
+/** Whether the panel should ask again shortly (a build is under way or about to start). */
+export function buildPending(b: BuildStatus | undefined): boolean {
+  return b?.state === 'building' || b?.state === 'due' || b?.state === 'stale';
 }
 
 export type SavedKey = { host: string; header: string; prefix: string } | { host: string; param: string };
@@ -53,7 +85,9 @@ export async function fetchComputeEnv(cfg: AgentConfig): Promise<ComputeEnv | nu
   try { return (await call(cfg)) as ComputeEnv; } catch { return null; }
 }
 
-export async function saveComputeEnv(cfg: AgentConfig, change: { level?: Level | null; hosts?: string[]; getOnly?: boolean }): Promise<ComputeEnv> {
+export interface EnvChange { level?: Level | null; hosts?: string[]; getOnly?: boolean; packages?: string[]; setup?: string }
+
+export async function saveComputeEnv(cfg: AgentConfig, change: EnvChange): Promise<ComputeEnv> {
   return (await call(cfg, { method: 'PUT', body: JSON.stringify(change) }, true)) as ComputeEnv;
 }
 
@@ -69,4 +103,9 @@ export async function addKey(cfg: AgentConfig, key: NewKey): Promise<ComputeEnv>
 
 export async function removeKey(cfg: AgentConfig, host: string): Promise<ComputeEnv> {
   return (await call(cfg, { method: 'DELETE' }, false, `/agent/compute-env/keys/${encodeURIComponent(host)}`)) as ComputeEnv;
+}
+
+/** Build the package cache again (after a failure); the answer is the panel's view. */
+export async function rebuildPackages(cfg: AgentConfig): Promise<ComputeEnv> {
+  return (await call(cfg, { method: 'POST' }, false, '/agent/compute-env/build')) as ComputeEnv;
 }

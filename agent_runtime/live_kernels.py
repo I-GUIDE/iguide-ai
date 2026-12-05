@@ -312,9 +312,13 @@ def _launch(executor: Any, workspace: Path, cwd: str, deps_cache: Optional[Path]
             raise KernelUnavailable(f"the code execution service did not start a kernel: {exc}") from None
     if isinstance(executor, ce.DockerCodeExecutor):
         name = f"agentkernel_{uuid.uuid4().hex[:12]}"
+        from agent_runtime import user_packages
+
+        user_deps = user_packages.for_run(executor)
         argv = executor.build_kernel_argv(workspace, name, source, cwd, deps_cache,
                                           turn=ce._current_turn_id(),
-                                          egress_profile=ce.user_egress_profile())
+                                          egress_profile=ce.user_egress_profile(),
+                                          **({"user_deps": user_deps} if user_deps else {}))
         return PipeChannel(PipeProcess(argv), "docker")
     if isinstance(executor, ce.LocalSubprocessExecutor):
         runtime = tempfile.mkdtemp(prefix="agentkernel_")
