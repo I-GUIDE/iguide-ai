@@ -260,7 +260,7 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
               <Issues issues={detail.issues || []} />
               <div className="plugin-when">
                 {detail.files.length} file{detail.files.length === 1 ? '' : 's'}:{' '}
-                {detail.files.map((f) => f.path).join(', ')}
+                {detail.files.map((f) => (f.language ? `${f.path} (${f.language})` : f.path)).join(', ')}
                 {detail.license ? ` · licence ${detail.license}` : ''}
                 {detail.compatibility ? ` · ${detail.compatibility}` : ''}
               </div>

@@ -315,6 +315,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 289 | [The fetch proxy live; its record before the last byte](#stage-289) | 2026-12-05 | The first live download through the fetch proxy, on the scratch server: a TIGERweb query answered 200 with 190 bytes, and the row had the right host, status, bytes and `attribution: header`. A read made at once returned nothing, though: the row was written after the last chunk, and a client with a Content-Length is done at the last byte. The relay now holds one chunk back and writes the row before passing on the last. 2 tests, failing first |
 | 290 | [Web search and page reads through the gateway](#stage-290) | 2026-12-05 | With `AGENT_WEB_SERVICE_URL` set, the fetch proxy runs each web search provider and reads each page, applying `web_fetch`'s guard from its own settings and the turn's caps, and records both. The agent keeps the budget, the citation allowlist, dedupe, extraction and the cache, and changes in two call sites (8 lines). With both settings, every URL a turn fetched is the gateway's record. 10 tests; 3 fail with the call sites reverted |
 | 291 | [Notices to an owner and to moderators](#stage-291) | 2026-12-05 | An owner is told when a moderator takes their skill or tool down, restores it, verifies it or removes its badge, once per change; the notice never carries who reported it or why. A moderator's listing counts the reports filed since they last read the queue. Both come with `GET /agent/skills`; `POST /agent/skills/notices/read` marks them read. Driven in the browser as owner and moderator. 11 tests, all failing before; one passed vacuously at first and was fixed |
+| 292 | [A skill's card names each script's language](#stage-292) | 2026-12-05 | The plan's card lists "each script's language", and the card listed file names only. Each file under `scripts/` now carries a language, read from its extension or its `#!` line, or "not recognised"; a record stored earlier gets it from the name. 10 tests, all failing before |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -27751,4 +27752,28 @@ down from the queue; the other verified and reported twice.
 **Not built.** Delivery outside the page (e-mail or the platform's own notifications), a moderator's
 note to the owner on a takedown, and a notice when someone reports an item; the owner is told only
 what a moderator did.
+
+## Stage 292 — A skill's card names each script's language {#stage-292}
+
+**Why.** The plan's skills section lists what the card shows: the whole `SKILL.md` and every text
+file, `compatibility`, the tools in `allowed-tools` this agent lacks, "each script's language", and
+the host's validation result. All of these but the language were there. The tools the agent lacks
+come as a warning among the issues. The card listed the files by name only, so it did not say what
+a script would run as. A skill's scripts run only in the sandbox, but the person installing it
+decides from the card.
+
+**What.** `user_skills.script_language(path, head)`:
+- reads the extension (Python, shell, R, JavaScript, TypeScript, Ruby, Perl, Julia, Lua, SQL,
+  PowerShell, Jupyter notebook);
+- for a name with no extension, reads the `#!` line (`python`, `Rscript`, `bash`, `sh`, `node`, …);
+- otherwise answers "not recognised", so the script is never left out.
+
+Each file entry under `scripts/` gets a `language` when the skill is stored (`_file_entry`, from its
+first 200 bytes). `view` fills it from the name for a record stored before this stage
+(`_with_language`), so older skills show it without a migration. Other files carry no language. On
+the card, a script shows as `scripts/depth.py (Python)`.
+
+**Tests.** `rag_pipeline/tests/test_skill_script_languages.py`: eight shapes of path and first
+line, the card for a stored skill, and a record without the field. All 10 tests failed before the
+change.
 

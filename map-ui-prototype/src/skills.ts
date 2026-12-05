@@ -77,7 +77,8 @@ export interface SkillView {
   /** The version this user installed, which an edit does not move. */
   installedVersion?: string | null;
   updateAvailable: boolean;
-  files: { path: string; bytes: number }[];
+  /** `language` is set for a file under scripts/ (stage 292): what will run in the sandbox. */
+  files: { path: string; bytes: number; language?: string }[];
   bytes: number;
   license?: string;
   compatibility?: string;

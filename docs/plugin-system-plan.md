@@ -620,7 +620,7 @@ A round trip (export, then fetch back) is part of the test.
 - the full `SKILL.md` and every text file;
 - `compatibility`, if given;
 - the tools named in `allowed-tools` that this agent lacks;
-- each script's language;
+- each script's language ([stage 292](agent-architecture-changes.md#stage-292));
 - the host's validation result.
 
 **The risk is the text itself.** A skill's body enters the model's context when it loads. One scan

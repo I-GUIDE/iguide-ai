@@ -542,6 +542,56 @@ def _check_skill(files: Mapping[str, bytes]) -> Dict[str, Any]:
     return result
 
 
+# --- a script's language, for the card (stage 292) ------------------------------------------
+#
+# The plan's card shows "each script's language": the person installing a skill decides on what
+# the card says will run in their sandbox. Read from the extension, or from a `#!` line when the
+# name has none; a script that tells neither is "not recognised", never left out.
+
+_SCRIPT_EXTENSIONS = {
+    ".py": "Python", ".sh": "shell", ".bash": "shell", ".zsh": "shell", ".r": "R",
+    ".js": "JavaScript", ".mjs": "JavaScript", ".ts": "TypeScript", ".rb": "Ruby", ".pl": "Perl",
+    ".jl": "Julia", ".lua": "Lua", ".sql": "SQL", ".ps1": "PowerShell", ".ipynb": "Jupyter notebook",
+}
+_SHEBANG_LANGUAGES = (("python", "Python"), ("rscript", "R"), ("bash", "shell"), ("zsh", "shell"),
+                      ("node", "JavaScript"), ("ruby", "Ruby"), ("perl", "Perl"), ("julia", "Julia"))
+
+
+def script_language(path: str, head: bytes = b"") -> str:
+    name = path.rsplit("/", 1)[-1]
+    if "." in name:
+        language = _SCRIPT_EXTENSIONS.get("." + name.rsplit(".", 1)[-1].lower())
+        if language:
+            return language
+    first = head.split(b"\n", 1)[0].decode("utf-8", "replace").strip().lower() if head else ""
+    if first.startswith("#!"):
+        for needle, language in _SHEBANG_LANGUAGES:
+            if needle in first:
+                return language
+        if first.split()[0].endswith("/sh") or first.endswith(" sh"):
+            return "shell"
+    return "not recognised"
+
+
+def _is_script(path: str) -> bool:
+    return path.startswith("scripts/") and not path.endswith("/")
+
+
+def _file_entry(path: str, content: bytes) -> Dict[str, Any]:
+    entry: Dict[str, Any] = {"path": path, "bytes": len(content)}
+    if _is_script(path):
+        entry["language"] = script_language(path, content[:200])
+    return entry
+
+
+def _with_language(entry: Mapping[str, Any]) -> Dict[str, Any]:
+    """A record stored before stage 292 has no language; the name still gives most of them."""
+    out = dict(entry)
+    if _is_script(str(out.get("path") or "")) and not out.get("language"):
+        out["language"] = script_language(str(out["path"]))
+    return out
+
+
 # --- who may see what ------------------------------------------------------------------------
 
 def _uid(user: Any) -> Optional[str]:
@@ -733,7 +783,7 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
         "on": bool(install) and not install.get("off"),
         "installedVersion": (install or {}).get("version"),
         "updateAvailable": bool(install) and install.get("version") != latest,
-        "files": record.get("files") or [], "bytes": record.get("bytes") or 0,
+        "files": [_with_language(f) for f in record.get("files") or []], "bytes": record.get("bytes") or 0,
         "license": record.get("license") or "", "compatibility": record.get("compatibility") or "",
         "issues": record.get("issues") or [], "source": record.get("source") or {"kind": "upload"},
         "createdAt": record.get("created_at"), "updatedAt": record.get("updated_at"),
@@ -870,7 +920,7 @@ def _apply(record: Dict[str, Any], checked: Mapping[str, Any], files: Mapping[st
         record["agent"] = {"tools": spec.get("tools"), "max_steps": spec.get("max_steps")}
     record.update(
         name=checked["name"], description=checked["description"], version=version,
-        files=[{"path": p, "bytes": len(files[p])} for p in sorted(files)],
+        files=[_file_entry(p, files[p]) for p in sorted(files)],
         bytes=sum(len(c) for c in files.values()), issues=checked["issues"],
         license=checked.get("license") or "", compatibility=checked.get("compatibility") or "",
         updated_at=_now())
