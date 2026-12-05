@@ -894,7 +894,8 @@ off unless `AGENT_PUBLIC_FETCH=1`, and while off the decider is not told it exis
 (`requires_flag` in `capability_registry`). Do not give the sandbox a network instead. A
 container with network reaches whatever its host can, not just the internet, and the code it
 runs is written by a model reading untrusted text. Stage 34 of
-`docs/agent-architecture-changes.md` has the measurements.
+`docs/agent-architecture-changes.md` has the measurements. With `AGENT_PUBLIC_FETCH_SERVICE_URL`
+set, the gateway's fetch proxy makes the download instead (below, stage 284).
 
 **An input is staged under its file_id and its filename, and a file_id the code names is an
 input.** `_build_staging` (`agent_runtime/langchain_exec_tools.py`) gives every staged file both
@@ -1423,6 +1424,18 @@ ownership check, the daily limit refusal, CORS origins, the SSE writer) moved ou
   stayed in `api/server.py` for that reason: they wrap the two.
 - **The route functions did not move.** The front still answers storage and `/agent/whoami` with
   the agent's own view functions, taken from its URL map.
+
+**The fetch proxy** (`gateway/fetch_proxy/`, stage 284, on when the agent sets
+`AGENT_PUBLIC_FETCH_SERVICE_URL`). `fetch_public_data` asks it for each URL, and it fetches with
+the gate of `public_data_tools` (`open_checked`) read from its own environment, follows the
+redirects, and records each fetch, refused or not, under `<file store>/public_fetches/` by user
+digest and turn (`GET /v1/fetches`). The agent still checks the URL first and saves the file.
+
+- **`X-Fetch-Final-Url` is believed only from the proxy.** In the direct path a server could send
+  it to rename where its file came from.
+- **A change to the gate goes in `public_data_tools`,** which the proxy imports. Set the same
+  `AGENT_PUBLIC_FETCH_*` on both; the stricter list wins.
+- Web search still fetches from the agent's process.
 
 **An agent per user** (`gateway/agent_pool.py`, stage 277, `AGENT_GATEWAY_AGENT_PER_USER=1`, needs
 `AGENT_GATEWAY_SIGNIN=1`). The front sends a signed-in user's turns and forwarded routes to that

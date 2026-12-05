@@ -261,6 +261,37 @@ services:
     networks:
       - iguide-network
 
+  # The gateway's fetch proxy (gateway/fetch_proxy, stage 284): fetch_public_data's downloads, made
+  # and recorded here when agent-api sets AGENT_PUBLIC_FETCH_SERVICE_URL. Same image, no published
+  # port; it needs outbound HTTPS to the allowlisted hosts and the file store for its records.
+  fetch-proxy:
+    profiles: ["gateway"]
+    build:
+      context: .
+      dockerfile: rag_pipeline/Dockerfile
+    container_name: fetch-proxy
+    logging: *journald-logging
+    command: ["python", "-m", "gateway.fetch_proxy", "--host", "0.0.0.0", "--port", "5059"]
+    environment:
+      # The records (public_fetches/) beside the model proxy's, in the shared file store.
+      - AGENT_FILE_STORAGE_ROOT=/app/agent_chat_files
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    env_file:
+      - .env
+      - path: gateway.env
+        required: false
+    volumes:
+      - agent_chat_files:/app/agent_chat_files
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5059/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - iguide-network
+
   # Gateway G3a: the front (gateway/front). It answers /agent/chat/stream itself (sign-in, the API
   # key and the credit limit with the agent's own functions, then the chat-only, createMode and
   # mapState decisions), forwards the turn to agent-api's internal route, and relays the stream

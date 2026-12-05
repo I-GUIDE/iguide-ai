@@ -363,19 +363,82 @@ def _filename(url: str, content_type: str, requested: Optional[str]) -> str:
     return name
 
 
-def fetch(url: str, *, filename: Optional[str] = None, max_bytes: Optional[int] = None,
-          hosts: Optional[Sequence[str]] = None,
-          resolver: Callable[..., Any] = socket.getaddrinfo,
-          session_factory: Callable[[], Any] = _session) -> Dict[str, Any]:
-    """Fetch ``url`` through the gate and save it as a conversation file. Raises ``Refused``."""
-    from agent_runtime.file_store import create_output_file_from_path
+# The gateway's fetch proxy (gateway/fetch_proxy, stage 284). Set, the agent asks the proxy for
+# each URL instead of fetching it: the proxy applies this module's gate from its own settings,
+# follows the redirects, and keeps the record of what the turn fetched. Unset, nothing changes.
+SERVICE_ENV = "AGENT_PUBLIC_FETCH_SERVICE_URL"
+SERVICE_TOKEN_ENV = "AGENT_PUBLIC_FETCH_SERVICE_TOKEN"
+FINAL_URL_HEADER = "X-Fetch-Final-Url"
+REFUSED_HEADER = "X-Fetch-Refused"
 
-    cap = max_bytes or _int_env("AGENT_PUBLIC_FETCH_MAX_MB", 50) * 1024 * 1024
-    deadline = time.monotonic() + _DEADLINE_S
-    session = session_factory()
+
+def service_url() -> Optional[str]:
+    raw = (os.getenv(SERVICE_ENV) or "").strip()
+    return raw.rstrip("/") or None
+
+
+class _ServiceSession:
+    """``fetch``'s session when the fetch proxy fetches. ``get`` asks the proxy for one URL, with
+    who and which turn it is for (the model proxy's headers), and returns the proxy's streamed
+    answer: the final response after the redirects, its URL in ``FINAL_URL_HEADER``. A refusal the
+    proxy makes itself raises ``Refused`` with its words."""
+
+    def __init__(self, base: str, post: Optional[Callable[..., Any]] = None):
+        self.base, self._post = base, post
+
+    def _headers(self) -> Dict[str, str]:
+        from agent_runtime import model_proxy
+
+        headers: Dict[str, str] = {}
+        try:
+            from agent_runtime import identity, turn_control
+
+            user, turn = identity.current_user_id(), turn_control.current()
+            if user:
+                headers[model_proxy.USER_HEADER] = str(user)
+            if turn is not None:
+                headers[model_proxy.TURN_HEADER] = turn.id
+        except Exception:  # noqa: BLE001 - attribution must never break a fetch
+            pass
+        token = (os.getenv(SERVICE_TOKEN_ENV) or "").strip()
+        if token:
+            headers[model_proxy.TOKEN_HEADER] = token
+        return headers
+
+    def get(self, url: str, **kwargs: Any) -> Any:
+        if self._post is None:
+            self._post = _session().post
+        resp = self._post(f"{self.base}/v1/fetch", json={"url": url}, headers=self._headers(),
+                          stream=True, timeout=(_CONNECT_TIMEOUT_S, _DEADLINE_S))
+        if resp.headers.get(REFUSED_HEADER):
+            try:
+                why = str(json.loads(b"".join(resp.iter_content(_ERROR_READ_BYTES))).get("error"))
+            except Exception:  # noqa: BLE001
+                why = f"the fetch proxy refused it (HTTP {resp.status_code})"
+            resp.close()
+            raise Refused(why)
+        return resp
+
+
+def open_checked(url: str, hosts: Optional[Sequence[str]] = None,
+                 resolver: Callable[..., Any] = socket.getaddrinfo,
+                 session: Any = None) -> Tuple[Any, str, str]:
+    """``(response, final url, its host)`` for ``url``: each hop checked against the allowlist
+    and resolved to public addresses before it is requested, redirects followed by hand.
+
+    Through the fetch proxy the proxy does all of that itself, from its own settings; the URL is
+    still checked here first, so a refusal reads the same and costs no request."""
+    session = session or _session()
     current = url
     for _hop in range(_MAX_REDIRECTS + 1):
         current, host = check_url(current, hosts)
+        if isinstance(session, _ServiceSession):
+            resp = session.get(current)
+            final = resp.headers.get(FINAL_URL_HEADER)
+            if final:
+                current = final
+                host = (urlsplit(final).hostname or host).lower()
+            return resp, current, host
         resolve_public(host, resolver)
         resp = session.get(current, allow_redirects=False, stream=True,
                            timeout=(_CONNECT_TIMEOUT_S, _READ_TIMEOUT_S))
@@ -383,9 +446,23 @@ def fetch(url: str, *, filename: Optional[str] = None, max_bytes: Optional[int] 
             current = urljoin(current, resp.headers["Location"])
             resp.close()
             continue
-        break
-    else:
-        raise Refused(f"more than {_MAX_REDIRECTS} redirects")
+        return resp, current, host
+    raise Refused(f"more than {_MAX_REDIRECTS} redirects")
+
+
+def fetch(url: str, *, filename: Optional[str] = None, max_bytes: Optional[int] = None,
+          hosts: Optional[Sequence[str]] = None,
+          resolver: Callable[..., Any] = socket.getaddrinfo,
+          session_factory: Optional[Callable[[], Any]] = None) -> Dict[str, Any]:
+    """Fetch ``url`` through the gate and save it as a conversation file. Raises ``Refused``."""
+    from agent_runtime.file_store import create_output_file_from_path
+
+    cap = max_bytes or _int_env("AGENT_PUBLIC_FETCH_MAX_MB", 50) * 1024 * 1024
+    deadline = time.monotonic() + _DEADLINE_S
+    if session_factory is None:
+        via = service_url()
+        session_factory = (lambda: _ServiceSession(via)) if via else _session
+    resp, current, host = open_checked(url, hosts, resolver, session_factory())
     content_type = (resp.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
     size = 0
     tmp = tempfile.NamedTemporaryFile(prefix="public_fetch_", delete=False)
@@ -492,5 +569,6 @@ def make_public_data_tools(*, per_turn: Optional[int] = None) -> List[Any]:
                                          name="fetch_public_data", description=description)]
 
 
-__all__ = ["BRIDGE_EXTRA_HOSTS", "DEFAULT_HOSTS", "bridge_hosts", "ENABLE_ENV", "Refused", "allowed_hosts", "check_url", "fetch",
-           "is_enabled", "make_public_data_tools", "resolve_public"]
+__all__ = ["BRIDGE_EXTRA_HOSTS", "DEFAULT_HOSTS", "bridge_hosts", "ENABLE_ENV", "FINAL_URL_HEADER", "REFUSED_HEADER",
+           "Refused", "SERVICE_ENV", "allowed_hosts", "check_url", "fetch", "is_enabled",
+           "make_public_data_tools", "open_checked", "resolve_public", "service_url"]

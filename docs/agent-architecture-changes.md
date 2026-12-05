@@ -304,9 +304,10 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 279 | [A driver for the agent pool, live](#stage-279) | 2026-12-05 | `gis_harness/agent_pool_probe.py` talks to a front running stage 277's pool as several scratch users: each user's first turn and second, then all at once, with the time to the first byte and to the end of each stream and the pool's counts from `/health` after each turn. It mints cookies with a scratch deployment's throwaway secret. Harness only; no measurement yet |
 | 279.1 | [The pool, run against a real Docker daemon](#stage-2791) | 2026-12-05 | Stage 279's driver, run in this sandbox against the real front, the real launcher and a real daemon (runc), with a stand-in agent image, found that at the cap a warm agent still booting was passed over and an idle user's agent was evicted to start a third. A booting warm agent is now claimed before anything is started or evicted, and starts, evictions and idle reclaims are logged by container name. Variables, principal and container flags checked as stage 277 meant them |
 | 280 | [S3's follow-up on a second survey: the skill carries the conventions](#stage-280) | 2026-12-05 | On 577667c, asked about `survey_ft_north.csv`, which no saved skill mentions, S3 was 3 of 3 correct with the skill (0.194) and 0 of 3 without (0.521, feet unconverted and `ffh` not subtracted). Every SKILL.md still wrote the setup file's 0.091, which no longer answers the question. The model calls were a median of 4 either way. Measurement only |
-| 281 | [A self-cleaning live check of the hub tools](#stage-281) | 2026-12-05 | The user asked that changes are tested on the platform's own JupyterHub too. `gis_harness/hub_live_check.py` signs in as a turn does (JWT mode, the user's platform token from the environment, never printed) and times each hub tool against a real hub in `~/agent-check-<hex>`: write, edit with its restore point, read, shell, kernels, a named kernel started, and `hub_run_code` with its output copied back. It then removes everything it made and reports anything left. dsh now carries the hub plugin's 193.7 to 193.10 (merge d336feb). The run on jupyter.i-guide.io is the hub testing session's, with a token from the user |
+| 281 | [A self-cleaning live check of the hub tools](#stage-281) | 2026-12-05 | The user asked that changes are tested on the platform's own JupyterHub too. `gis_harness/hub_live_check.py` signs in as a turn does (JWT mode, the user's platform token from the environment, never printed) and times each hub tool against a real hub in `~/agent-check-<hex>`: write, edit with its restore point, read, shell, kernels, a named kernel started, and `hub_run_code` with its output copied back. It then removes everything it made and reports anything left. dsh now carries the hub plugin's 193.7 to 193.10 (merge d336feb). On jupyter.i-guide.io (dsh 601d9ce): every step passed, 26 kernels, nothing left behind, timings within the 193.10 run's spread; the UI walk (kernel dropdown, code on the hub with approval) passed too |
 | 282 | [The layer-rules reload as a kept browser check](#stage-282) | 2026-12-05 | The plan's criterion that a user's layer-management plugin "groups new layers as they arrive and survives a reload" was partly held: the reload had been checked once, in stage 220, by a script that was not kept. `npm run browser:layerrules` (`map-ui-prototype/scripts/layer-rules-reload.ts`) builds the page, serves it beside a fake agent API, and drives headless Chromium through one turn of three layers and a reload. Seven checks, 5.4 s in the browser; both halves fail when broken. Not a `check:*` script, because the admin gate runs those with no browser |
 | 283 | [The built-in panels as a kept browser check](#stage-283) | 2026-12-05 | The plan's criterion that rs-embed's panel is declared "with behaviour unchanged" was partly held: stage 118 walked it once by hand. `npm run browser:panels` repeats that walk in headless Chromium against the page's build: the Tools tab, rs-embed's widget with a region right-dragged on the map, and terrain's declared elements. The fake agent API serves a fixture of the two panel rows, and `test_panel_browser_fixture.py` holds each to its manifest. Twelve checks, 2.8 s in the browser; fail-first on the region gating and on a stale fixture |
+| 284 | [Public fetches through the gateway](#stage-284) | 2026-12-05 | The gateway criterion that a turn's fetched URLs are the gateway's record, not the agent's account, was partly held: `fetch_public_data` downloaded from the agent's process. `gateway/fetch_proxy/` makes each download with `public_data_tools`' own gate, read from its own settings, and records it by user digest and turn. The agent asks it when `AGENT_PUBLIC_FETCH_SERVICE_URL` is set, and nothing changes when it is not. The core change is one function extracted and one session class, in one file. 8 new tests, fail-first on the proxy's turn cap and on the final-URL header. Web search still fetches from the agent |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -27109,8 +27110,39 @@ approval questions a turn would ask are not part of the check.
 - the token never reaches the report.
 
 From here, a change that touches what runs on a hub is checked with this on jupyter.i-guide.io.
-The hub testing session holds the token from the user and runs it. Its first result is recorded
-when it reports.
+The hub testing session holds the token from the user and runs it.
+
+**Measured on jupyter.i-guide.io** (the hub testing session, dsh 601d9ce, 2026-12-05). It signed in
+as the user's own account with an access token refreshed from their refresh token, at their request.
+
+- `python -m gis_harness.hub_live_check --kernel geoai`: exit 0, `"ok": true`, 26 kernels. The
+  token appeared in neither the JSON, stdout nor stderr. Seconds per step:
+
+  | step | s |
+  |---|---|
+  | sign in | 0.75 |
+  | server ready | 11.5 (the server was asleep and started cold) |
+  | hub_write (two files) | 3.93 |
+  | hub_edit | 2.43 |
+  | hub_read | 1.24 |
+  | hub_shell | 4.12 |
+  | hub_kernels | 1.1 |
+  | kernel geoai | 3.76 |
+  | hub_run_code | 7.64 |
+  | clean up | 4.07 |
+
+- Beside the 193.10 run on 6c0a40c, same hub and day: sign in 0.9 → 0.75 s, a write about 2 s per
+  file (1.6–2.3 then), edit 2.8 → 2.43, shell 3.5 → 4.12, run_code 8.2 → 7.64, the geoai kernel's
+  start 5.6 → 3.76. Nothing slowed beyond the run-to-run spread, so the merge (d336feb) cost nothing.
+- The UI end to end, on the merged tree with Lumen deepseek-v4-flash, the agent in local mode with
+  the user's minted hub token:
+  - The kernel dropdown offered 26 kernels. Choosing geoai took 3 s, and Run all printed the
+    geoai environment's Python 4 s later.
+  - Code on JupyterHub: `execute_code` was left out on both turns, and the turn made one
+    `hub_run_code` call. The approval card appeared at 9 s, and the answer 28 s after Approve. The
+    run was on the user's hub server (8 CPUs), and its output file came back as a download.
+- Clean-up: the check folder, the UI test's folder with its geoai session, and `iguide-agent/`
+  were removed, and `hub.exists` found nothing left. No conda environment was installed.
 
 ## Stage 282 — The layer-rules reload as a kept browser check {#stage-282}
 
@@ -27234,4 +27266,80 @@ That half is a turn, which the agent and the harness cover. It is not repeated h
 **What it does not cover.** A panel a user's plugin declares (stage 222, `test_user_panels.py`), the
 map-slot and answer-slot panels (stages 227 and 229), and rs-embed's model chips beyond the default
 pick. Like stage 282, it needs a browser and runs by hand. `verify.yml` runs no frontend script.
+
+## Stage 284 — Public fetches through the gateway {#stage-284}
+
+**Why.** The gateway's criterion reads: "a turn's model, fetched URLs, code runs and layers are
+recorded by the gateway, and the answer checks read those records". The review of 2026-12-05 left
+it partly held for one reason. `fetch_public_data` and web search fetch from the agent's process,
+so their URLs are the agent's account. This stage moves `fetch_public_data`. The user asked that
+the agent's core be patched as little as possible, so the gate stays where it is and the gateway
+imports it.
+
+**What.**
+
+- **`gateway/fetch_proxy/`**, a small Starlette service shaped like the search proxy (G3d).
+  `python -m gateway.fetch_proxy` listens on loopback port 5059. In compose it is the `fetch-proxy`
+  service, under the gateway profile, with no published port.
+  - `POST /v1/fetch {"url": ...}` fetches the URL with `public_data_tools.open_checked`. That is
+    the agent's own gate: HTTPS GET only, an allowlisted host, every address public, and each
+    redirect re-checked. The settings are the proxy's own: `AGENT_PUBLIC_FETCH_HOSTS`, `_MAX_MB` and
+    `_PER_TURN`.
+  - It answers with the final response's status, type and body, and the final URL in
+    `X-Fetch-Final-Url`.
+  - A refusal of its own (gate, turn cap, declared size, caller token, an unreachable host) carries
+    `X-Fetch-Refused` and says why. A body that runs past the cap or the deadline ends the stream
+    early instead of truncating it quietly.
+  - Every fetch, refused or not, is a line under `<file store>/public_fetches/<day>.jsonl`, beside
+    the model proxy's `model_calls/`. A line holds the user's digest (never the id), the turn, the
+    URL asked for and the one answered, the status, the bytes and the time. `GET /v1/fetches`
+    returns them by turn or user.
+  - Attribution is the agent's word, as at the model proxy: `X-Iguide-User` and `X-Iguide-Turn`.
+    `AGENT_PUBLIC_FETCH_SERVICE_TOKEN` adds a shared token.
+- **The agent's side** (`agent_runtime/public_data_tools.py`, the only core file changed):
+  - The hop loop of `fetch` is now `open_checked`, so the proxy can call it. Its behaviour is
+    unchanged, and the 44 existing tests pass unedited.
+  - With `AGENT_PUBLIC_FETCH_SERVICE_URL` set, `fetch` uses `_ServiceSession`. It still checks the
+    URL itself first, so a refusal reads the same and costs no request. It then posts to the proxy
+    with the attribution headers and takes the final URL from the proxy's header, for the file's
+    lineage and name. It skips its own DNS check: the proxy resolves.
+  - The file is saved, shaped and returned as before.
+- **Compose:** the `fetch-proxy` service in `docker-compose.yml`. `docker-compose.gateway-secrets.yml`
+  sets `AGENT_PUBLIC_FETCH_SERVICE_URL` on agent-api, and agent-api waits for the proxy to be
+  healthy.
+
+**Measured.**
+
+- `rag_pipeline/tests/test_gateway_fetch_proxy.py`, 8 tests. They drive the agent's `fetch` through
+  the proxy's own ASGI app, with the proxy's upstream a table of answers:
+  - a fetch with a redirect is saved, its lineage names the URL answered, and the proxy's record
+    holds the turn, the user's digest and no id;
+  - the proxy refuses a host the agent's list allowed;
+  - a redirect into a non-public address is refused by the proxy;
+  - the turn and file caps apply at the proxy;
+  - an upstream 503 passes through with the service's message;
+  - the shared token is required when set;
+  - a direct server's `X-Fetch-Final-Url` is ignored.
+- Fail-first:
+  - With the proxy's turn claim always granted, the cap test fails.
+  - With the direct path reading `X-Fetch-Final-Url`, the header test fails.
+  - Both pass again once restored.
+- Related suites: 108 passed (fetch proxy, public data tools, egress, lineage). The compose-reading
+  tests: 70 passed. `docker compose ... --profile gateway config` lists `fetch-proxy`.
+- Process smoke: `python -m gateway.fetch_proxy` with a per-turn cap of 2.
+  - `/health` answered.
+  - A host off the list and an `http://` URL were each refused with the header and the reason.
+  - The third fetch of the turn was refused by the cap.
+  - `GET /v1/fetches?turn=` returned the three refusals.
+- A successful download over the internet was not made here: this sandbox reaches the internet
+  only through its own proxy, which a gate that ignores proxy settings by design cannot use. It
+  needs a run on the VM.
+
+**What is still the agent's account.**
+
+- Web search: the supervisor's fallback through `ddgs`, and the web tools. The criterion stays
+  partly held for that.
+- No answer check reads the fetch records yet. The judges read the relayed layers and the code
+  runs. A judge needs a claim to check against these records, such as "I downloaded …", and none
+  is written.
 
