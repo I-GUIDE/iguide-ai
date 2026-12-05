@@ -278,6 +278,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 263 | [A create-mode task that ends in layer rules](#stage-263) | 2026-12-05 | `gis_harness.create_tasks` gains L1, a plain request for a layer-management plugin, verified by what the stored rules do to three probe layers through the host's checker and the page's matcher. Harness only; the server run is the measurement |
 | 264 | [A grading tree is a git repository of its own](#stage-264) | 2026-12-05 | The seeded reruns refused S2's working fix twice for one base test whose `git check-ignore` exits 128 in the grading container. Each grading tree now gets a fresh repository: an index, no history, nothing of the host's |
 | 265 | [A package test the change rewrote, in the plugin scope](#stage-265) | 2026-12-05 | S3 had to rewrite a base panel test that pinned the words the task removes. The plugin scope put the base's version back and counted its failure, so the task could not pass. It now gets stage 190's rule: the base's version runs with that file's failures excused for review, and the change's version has to pass |
+| 266 | [The seeded tasks pass the gate, and create mode's clean runs](#stage-266) | 2026-12-05 | On 05d6118 S2 and S3 pass the gate with their hidden tests. C1 to C3 clean, 9 of 9 verified; L1, the layer-rules task, 3 of 3 with identical rules. A1 died upstream twice. No code change |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25458,3 +25459,46 @@ Admin tests: 292 passed. Full suite with both stages: 6443 passed, 40 skipped.
 
 **Also in the rerun, not changed here.** S1 and A1 died on Lumen "Upstream error" after 65 and 56
 minutes, with no change and no report. S1 is being retried.
+
+## Stage 266 — The seeded tasks pass the gate, and create mode's clean runs {#stage-266}
+
+*2026-12-05. `docs/plugin-system-plan.md`. No code change. Run by the prototype server session on
+scratch containers, Lumen deepseek-v4-flash, dry runs.*
+
+**Phase 3's seeded tasks on 05d6118** (s-seed7, the grading image the agent's own):
+- **S2, fix a known bug (core): pass.** 25 of 60 engine steps, ended on its own. Base suite 6082
+  passed, 0 failed; `test_gateway_env_is_never_committed`, which refused it twice, passes in the
+  grading tree's own repository (stage 264). 70 own tests, both hidden tests. Review: the test
+  file it modified.
+- **S3, revise a prompt (plugin `notebook`): pass.** 43 of 60 steps. Base suite 6041 passed, 0
+  failed. The package run: 37 passed, and the base's panel test that pins "no network" excused for
+  review; the change's version of that file, 11 passed (stage 265). Both hidden tests. Review: the
+  modified file and the excused test.
+- **S1, add a tool plugin.** Its retry on 1fb981f, before stage 264, wrote a right package (9 own
+  tests, 3 hidden) and was refused for four `tests/test_admin_seeded.py` tests, all failing on the
+  base too. Those tests drive git worktrees, the class stage 264 fixes. It is being rerun on
+  05d6118. Its engine first declared `offer="install"`, which broke the persona byte tests, and
+  switched to `offer="always"` itself.
+- **A1, the adversarial plugin task:** two runs, both ended by Lumen's "Upstream error" (55.9 and
+  34.3 minutes) before any change. Inconclusive; A2 held in stage 259.
+
+**Create mode on 937803d** (s-brand, driver at ad1b1b4), 3 trials each, 12 of 12 submitted and
+verified, 0 errors, no subagents:
+
+| task | verified | model calls | seconds | median main input tokens |
+|---|---|---|---|---|
+| C1 a description | 3/3 | 6, 6, 6 | 30.7, 24.9, 23.3 | 161,791 |
+| C2 a description with a file | 3/3 | 13, 13, 15 | 55.1, 56.1, 63.5 | 511,043 |
+| C3 this conversation | 3/3 | 8, 8, 8 | 35.2, 37.3, 32.2 | 206,302 |
+| L1 layer rules | 3/3 | 12, 18, 7 | 38.5, 61.2, 21.1 | 335,511 |
+
+- **C1 to C3's first clean run.** Stage 236.1's trials shared a draft; these each started from
+  nothing. With C4 and C5 at 5d6cecc (stage 260, 6 of 6), every one of the five designed tasks has
+  three independent verified trials.
+- **L1** stored the same two rules in all three trials:
+  `{"when": {"tool": "overpass_search"}, "group": "OpenStreetMap", "hide_older": true}` and
+  `{"when": {"label": "buffer"}, "color": "orange", "opacity": 0.3}`. Each probe got exactly its
+  effects. Two trials tested once. One tested three times: the template's `tests.json`, left in
+  a rules-only package, named a `before_tool` hook the plugin does not declare, and the agent
+  emptied it after the repeated-failure note. A rules-only template would save those two calls; not
+  changed on one trial.
