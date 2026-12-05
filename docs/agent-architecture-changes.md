@@ -292,6 +292,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 276 | [An agent per container, measured on the VM: cold start, memory, agents per host](#stage-276) | 2026-12-05 | The plan asks for cold start, memory per active user and users per host on the VM before an agent per user is chosen. With runc (gVisor is not installed): cold start median 10.19 s, an agent ~640 MiB after a code turn, so about 70 agents fit in 80% of the RAM the deployed services leave, 57 with a sandbox each. Two tiny turns and no CPU load: an upper bound. Record only |
 | 277 | [An agent per user, behind a flag: the gateway's agent pool](#stage-277) | 2026-12-05 | Phase 4 stage 2, first slice. With `AGENT_GATEWAY_AGENT_PER_USER=1` the front sends each signed-in user's turns and forwarded routes to their own agent container: a warm pool against the 10 s cold start, a cap, idle reclaim that spares a turn in flight, gVisor by default. Every agent still mounts the shared stores, so users are separate processes, not separate volumes. Gateway only; off, nothing changes |
 | 278 | [A1's hang is one request, and S3's skill carried its answer](#stage-278) | 2026-12-05 | Instrumented, A1's three upstream deaths are one 53-message request (~61k input tokens) hanging 600 s each, after calls of 60k that answered in 1.1 s. The drivers now save a request that raises, and `replay_request` sends it again timing each streamed line. S3 was 3 of 3 with its skill and 0 of 3 without, but every SKILL.md wrote the answer for the very file the follow-up asked about; its follow-up now asks about a second survey. Harness only |
+| 279 | [A driver for the agent pool, live](#stage-279) | 2026-12-05 | `gis_harness/agent_pool_probe.py` talks to a front running stage 277's pool as several scratch users: each user's first turn and second, then all at once, with the time to the first byte and to the end of each stream and the pool's counts from `/health` after each turn. It mints cookies with a scratch deployment's throwaway secret. Harness only; no measurement yet |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -26265,3 +26266,33 @@ buildings with the same conventions, generated with a fixed seed.
   - each stream line is classified;
   - a replay times each line, says how the stream ended, and writes no key.
 - The S3 test above, rewritten for the second survey.
+
+## Stage 279 — A driver for the agent pool, live {#stage-279}
+
+**Why.** Stage 277 built an agent per signed-in user and tested it only against fakes: a fake
+launcher and local Flask apps. Three things only a live run can show:
+- what a user's first turn costs when it claims a warm agent, and when it has to start one (stage
+  276 measured a bare cold start at a median of 10.19 s, not a turn behind the front);
+- whether a second turn really goes to the same agent with no start;
+- what several first turns at once do to the pool.
+
+**What it does.** `gis_harness/agent_pool_probe.py` mints sign-in cookies for `probe-user-1..N`
+with `JWT_ACCESS_TOKEN_SECRET` and sends each a question that needs no tool:
+1. each user's first turn, in order;
+2. each user's second turn;
+3. one turn per user, all at once.
+
+For every turn it records the status, the time to the first byte of the stream, the time to its
+end, and whether an answer arrived. After each sequential turn, and before and after the run, it
+reads the pool's counts from the front's `/health` (`agent_pool`: agents, assigned, warm, busy).
+
+The secret it signs with is the scratch deployment's own. Run against the platform's secret, it
+would mint real sign-ins, so it is for a scratch front only, which its docstring says.
+
+**Tests.** `tests/test_agent_pool_probe.py`, new:
+- a minted cookie names the user and expires;
+- one turn times the first byte and the end, and sends the cookie;
+- each user turns twice in order, then all at once.
+
+No measurement yet. The run is queued for the scratch server after S3 and A1.
+
