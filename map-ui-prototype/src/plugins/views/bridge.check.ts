@@ -6,6 +6,7 @@ import {
   CAPABILITIES, MAX_FILE_BYTES, MAX_STAGE_CHARS, PREFIX_LINES, SANDBOX, VIEW_CSP, WRAPPER_CSP, answer,
   decide, frameDocument, refusal, saveName, viewDocument,
 } from './bridge';
+import { viewAction } from './key';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -95,6 +96,17 @@ eq('there is no request that sends a message, runs a tool or reads the page',
 // --- answers
 eq('an answer names the request it answers', [answer(7, { files: [] }), refusal(7, 'no')],
    [{ iguide: 1, re: 7, ok: true, result: { files: [] } }, { iguide: 1, re: 7, ok: false, error: 'no' }]);
+
+// --- whose row offers the view (stage 297)
+const v = (o: object) => ({ kind: 'plugin', view: {}, ...o });
+eq('the author opens it installed and previews it otherwise',
+   [viewAction(v({ mine: true, installed: true })), viewAction(v({ mine: true }))], ['Open its view', 'Preview its view']);
+eq('someone else opens it only when their version is reviewed',
+   [viewAction(v({ installed: true })), viewAction(v({ installed: true, view: { held: true } }))], ['Open its view', null]);
+eq('a moderator reviews a listed one, installed or not',
+   [viewAction(v({ view: { reviewable: true } })), viewAction(v({ installed: true, view: { held: true, reviewable: true } }))],
+   ['Review its view', 'Review its view']);
+eq('no view, no button', [viewAction({ kind: 'plugin', mine: true }), viewAction({ kind: 'skill', view: {} } as any)], [null, null]);
 
 if (failed) { console.error(`\n${failed} failed`); process.exit(1); }
 console.log('\nall view checks passed');

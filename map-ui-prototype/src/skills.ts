@@ -48,7 +48,15 @@ export interface SkillView {
   testsJson?: string;
   /** A view the plugin carries (stage 139): a page of its author's, shown in a sandboxed frame,
    *  and what it may ask the app to do. Only its author can open it. */
-  view?: { title: string; entry: string; capabilities: { id: string; allows: string }[] };
+  view?: {
+    title: string; entry: string; capabilities: { id: string; allows: string }[];
+    /** A moderator reviewed the view at the caller's version (stage 297). */
+    reviewed?: boolean;
+    /** Installed by someone else at a version nobody reviewed: its page does not open for them. */
+    held?: boolean;
+    /** The caller is a moderator and it is listed: they may open its latest version to review it. */
+    reviewable?: boolean;
+  };
   /** The hosts a tool plugin's code fetches from (stage 254): declared, never granted by
    *  installing; `allows` is the server's sentence for the card. */
   network?: { hosts: string[]; allows: string };
@@ -186,6 +194,8 @@ export interface ViewPage {
   id: string; name: string; version: string; title: string; capabilities: string[]; html: string;
   /** The author's own latest version, not installed (stage 167). */
   preview?: boolean;
+  /** Opened by a moderator to review it, not installed (stage 297). */
+  review?: boolean;
 }
 
 /** The page of a plugin's view: the version the caller installed, or, for its author, the latest

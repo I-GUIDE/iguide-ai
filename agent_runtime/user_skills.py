@@ -826,6 +826,13 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
             out["view"] = {"title": v.get("title") or "", "entry": v.get("entry") or "",
                            "capabilities": [{"id": c, "allows": VIEW_CAPABILITIES.get(c, c)}
                                             for c in v.get("capabilities") or []]}
+            # Stage 297: whose browser the page may run in. Its author's always; anyone else's
+            # only at a version a moderator reviewed. A moderator may open a listed one to review.
+            out["view"]["reviewed"] = _view_reviewed(record, (install or {}).get("version") or latest)
+            if not mine:
+                out["view"]["held"] = bool(install) and not _view_reviewed(record, install.get("version"))
+                out["view"]["reviewable"] = (is_moderator(user) and bool(record.get("public"))
+                                             and not record.get("taken_down"))
     if full:
         try:
             out["skillMd"] = _skill_md_text(record["id"], latest, record.get("name") or "")
@@ -1163,14 +1170,23 @@ def uninstall(user: Any, skill_id: str) -> None:
         _prune_versions(record)
 
 
-HAS_VIEW = ("this plugin has a view: a page its author wrote, which runs in the browser of whoever "
-            "installs it. Until shared plugins are reviewed, a plugin with a view can be kept and "
-            "used by its author but not shared or listed")
+VIEW_HELD = ("this plugin's view is a page its author wrote, which would run in your browser. It "
+             "opens for someone else only at a version a moderator reviewed, and the version you "
+             "installed has not been reviewed yet. Its tools work meanwhile")
+
+
+def _view_reviewed(record: Mapping[str, Any], version: Any) -> bool:
+    """A moderator reviewed this version's view (stage 297). An edit is a new version, and a
+    takedown forgets every review."""
+    return bool(version) and not record.get("taken_down") \
+        and str(version) in (record.get("view_reviewed") or [])
 
 
 def view_page(user: Any, skill_id: str) -> Dict[str, Any]:
     """The page of a plugin's view: ``{title, capabilities, html, version, preview}``, read from
-    its own manifest. For now only its author opens it (``HAS_VIEW``).
+    its own manifest. Its author opens it at any version; anyone else who installed it, only at a
+    version a moderator reviewed (``VIEW_HELD``, stage 297); a moderator opens a listed one's latest
+    version to review it.
 
     Installed, it is the version the caller installed. Not installed, the author gets their latest
     version marked ``preview`` (stage 167; decided 2026-12-02): a page create mode just wrote can
@@ -1182,9 +1198,18 @@ def view_page(user: Any, skill_id: str) -> Dict[str, Any]:
         record = _visible(skill_id, user)
         if record.get("kind") != "plugin" or not record.get("view"):
             raise NotFound("this plugin has no view")
-        if not _is_owner(record, user):
-            raise NotFound("this plugin has no view you can open")
+        mine = _is_owner(record, user)
         entry = _install_of(uid, skill_id)
+        review = False
+        if not mine:
+            if entry and _view_reviewed(record, entry.get("version")):
+                pass
+            elif is_moderator(user) and record.get("public") and not record.get("taken_down"):
+                entry, review = None, True       # the latest, which is what a badge would cover
+            elif entry:
+                raise NotFound(VIEW_HELD)
+            else:
+                raise NotFound("this plugin has no view you can open")
         version = str(entry["version"]) if entry else str(record.get("version") or "")
         if not version:
             raise NotFound("this plugin has no version to open")
@@ -1198,7 +1223,7 @@ def view_page(user: Any, skill_id: str) -> Dict[str, Any]:
         raise NotFound("this version of the plugin has no view")
     return {"id": skill_id, "name": record.get("name"), "version": version,
             "title": found["title"], "capabilities": found["capabilities"], "html": found["html"],
-            "preview": not entry}
+            "preview": not entry, "review": review}
 
 
 def _unlicensed_repo_copy(record: Mapping[str, Any]) -> bool:
@@ -1231,8 +1256,6 @@ def share(user: Any, skill_id: str, *, rotate: bool = False) -> str:
         record = _owned(skill_id, user)
         if _unlicensed_repo_copy(record):
             raise Invalid(UNLICENSED)
-        if record.get("view"):
-            raise Invalid(HAS_VIEW)
         if rotate or not record.get("share_token"):
             record["share_token"] = secrets.token_urlsafe(18)
             _write_json(_def_path(skill_id), record)
@@ -1271,15 +1294,15 @@ def set_public(user: Any, skill_id: str, public: bool) -> Dict[str, Any]:
                 raise Invalid("a moderator took this skill down; it cannot be listed")
             if _unlicensed_repo_copy(record):
                 raise Invalid(UNLICENSED)
-            if record.get("view"):
-                raise Invalid(HAS_VIEW)
             base = _version_dir(skill_id, record["version"]) / record["name"]
             files = {p.relative_to(base).as_posix(): p.read_bytes()
                      for p in sorted(base.rglob("*")) if p.is_file()}
             checked = check(files)
             _refuse_unless_ok(checked)
             record["issues"] = checked["issues"]
-            if record.get("kind") == "plugin" and (record.get("verification") or {}).get("grade") not in (1, 2):
+            ver = record.get("verification") or {}
+            # A plugin that is only a view runs no code to test; a moderator's review is its check.
+            if record.get("kind") == "plugin" and ver.get("grade") not in (1, 2) and not ver.get("view_only"):
                 raise Invalid("a plugin whose tests check no value (grade 3) can be kept and used, "
                               "but not listed; add an expected value to a test")
         record["public"] = bool(public)
@@ -1302,6 +1325,7 @@ def set_taken_down(user: Any, skill_id: str, taken_down: bool, *,
         if taken_down:
             record["public"] = False
             record.pop("verified_version", None)
+            record.pop("view_reviewed", None)    # a takedown forgets every review of its view
         _write_json(_def_path(skill_id), record)
         if changed:
             _notify_owner(record, "taken_down" if taken_down else "restored",
@@ -1423,9 +1447,17 @@ def set_verified(user: Any, skill_id: str, on: bool) -> Dict[str, Any]:
                 raise Invalid("only a public item can be verified")
             record["verified_version"] = record.get("version")
             record["verified_at"] = _now()
+            if record.get("view"):
+                # Verifying covers the view too: the moderator could open it (view_page). A review
+                # outlives the badge (unlisting, a newer version), because it is about these bytes.
+                reviewed = [v for v in record.get("view_reviewed") or [] if v != record.get("version")]
+                record["view_reviewed"] = [*reviewed, str(record.get("version"))][-20:]
         else:
             record.pop("verified_version", None)
             record.pop("verified_at", None)
+            # Removing the badge withdraws the review of that version's view as well.
+            record["view_reviewed"] = [v for v in record.get("view_reviewed") or []
+                                       if v != str(record.get("version"))]
         _write_json(_def_path(skill_id), record)
         if was != is_verified(record):
             _notify_owner(record, "verified" if on else "badge_removed")

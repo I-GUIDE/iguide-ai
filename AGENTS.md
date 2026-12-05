@@ -1266,8 +1266,9 @@ upload are all registered in `src/plugins/map/index.tsx`.
   carrying data and its parent's does. It reaches the app only through `bridge.decide`, and only
   for the capabilities its manifest declares (`files.read`, `files.save`, `composer.stage`; one
   list in `bridge.ts` and in `sandboxed_plugins.VIEW_CAPABILITIES`, held equal by a test). The page
-  is served as JSON (`GET /agent/skills/<id>/view`) to its author who installed it, never as a
-  document on this origin. A plugin with a view cannot be shared or listed yet. The host's helper
+  is served as JSON (`GET /agent/skills/<id>/view`), never as a document on this origin: to its
+  author at any version, to anyone else who installed it only at a version a moderator reviewed
+  (verifying records the review, stage 297), and to a moderator reviewing a listed one. The host's helper
   in the frame reports the view's uncaught errors (type `error`, no capability needed, lines
   counted from the author's first line), and the pane shows them as text with a button that puts
   a fix request in the composer (stage 154).

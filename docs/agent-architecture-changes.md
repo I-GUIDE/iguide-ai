@@ -320,6 +320,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 294 | [Users' keys added by the egress proxy, and GET-only runs](#stage-294) | 2026-12-05 | Plan step 4. A key a user saves for one host is sealed to the proxy at once and added to their code's HTTPS requests to that host by Squid, so it never enters the container. Only a run with a key for the host, or a GET-only run, is decrypted. Measured live with Squid 6.14 and the image's Squid 5.7. 41 tests, 1 Squid leak found and closed |
 | 295 | [Each user's packages and setup script, built once into a cache every run mounts](#stage-295) | 2026-12-05 | Plan step 3. A user lists pip packages and a setup script in the compute environment panel. They are built once, in the install phase's posture, into a cache keyed by the image, its versions, the packages and the script. Every run of that user mounts the cache read-only, after the conversation's own packages. Measured live on the local Docker daemon: 3.5 s to build, the package imported from the cache with nothing reinstalled, and a write refused. 19 tests, 2 bugs found on the first run |
 | 296 | [A test that the gateway's judges fire with the agent's answer checks left out](#stage-296) | 2026-12-05 | The plan said the judges' independence held "by construction", and no test removed a check. One now leaves every plugin with an answer check out of the agent, and the front still corrects a map claim and a chat-only claim. A judge mutated to consult the agent's plugins fails it. Test only |
+| 297 | [A plugin with a view can be shared, and its view opens for others once a moderator reviews it](#stage-297) | 2026-12-05 | Until now a plugin with a view could not be shared or listed at all, which the plan tied to review. It can now. The page opens in another user's browser only at a version a moderator reviewed: verifying records the review, and removing the badge or a takedown withdraws it. A moderator opens a listed one's view to review it. Driven in Chromium as author, installer and moderator. 4 new tests replace the refusal's |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -28026,4 +28027,65 @@ registry would see the plugins gone.
 **Measured.** With a mutation in `gateway/checks.notes` that returns no corrections when the registry
 has no answer check, the new test fails and the other 15 pass. Without the mutation, all 16 pass. No
 production code changed.
+
+## Stage 297 — A plugin with a view can be shared, and its view opens for others once a moderator reviews it {#stage-297}
+
+**Why.** Since stage 139 a plugin with a view could be kept and used only by its author. Sharing or
+listing one was refused (`HAS_VIEW`), because its page would run in another person's browser and
+"shared plugins are not reviewed yet". Moderators have verified listed items since stage 224, so a
+review now exists. The rule became what the plan says: "a view is its author's only until shared
+plugins are reviewed". The frame was never the reason for the refusal. A view runs in two nested
+frames with no network and reaches the app only for the capabilities it declares.
+
+**Change** (`agent_runtime/user_skills.py`):
+- **Sharing and listing.** A plugin with a view may be shared by link and listed. A plugin that is
+  only a view runs no code to test, so its grade 3 no longer stops the listing: the moderator's
+  review is its check. A plugin with tools still needs grade 1 or 2.
+- **Reviews are recorded per version.** `view_reviewed` is a list of versions whose view a moderator
+  reviewed. Verifying a listed plugin with a view adds the current version. Removing the badge
+  takes that version off. A takedown clears the list, and a restore does not bring it back.
+  - An edit is a new version, so it needs a review of its own.
+  - An installer keeps the reviewed version they installed until they press Update. Then the view
+    is held again until the new version is reviewed.
+  - Unlisting ends the badge but not the review, because the review is about the version's bytes.
+- **`view_page`:**
+  - The author gets the page at any version, as before.
+  - Anyone else who installed it gets the page only at a reviewed version. Otherwise the refusal is
+    `VIEW_HELD`, which says the tools work meanwhile.
+  - A moderator gets a listed plugin's latest version, marked `review`, without installing it.
+  - A plugin reached only by a link is never reviewable, since only a listed item can be verified.
+- **The listing** marks each view `reviewed`, and for someone other than the author `held` or
+  `reviewable`.
+
+**Page** (`map-ui-prototype`):
+- The row's button comes from one rule, `viewAction` in `src/plugins/views/key.ts`. It offers
+  "Open its view" to the author and to an installer at a reviewed version, "Preview its view" to
+  the author before installing, and "Review its view" to a moderator on a listed one.
+- The author's share and list buttons are back for a plugin with a view. The row says whether
+  others can open the view yet, and an installer's row says when theirs is held.
+- The pane marks a moderator's review with a "review" chip.
+- The Market's footnote says how a view is listed.
+
+**Measured in Chromium.** The real agent server ran in local mode, with the personal stores' owner
+chosen per request by a test header, and the Vite dev server in front of it.
+1. Alice listed her view-only plugin. Her row read "Its view opens for other people only once a
+   moderator reviews this version".
+2. Bob installed it. His row read "Its view opens once a moderator reviews the version you
+   installed", and it offered no "Open its view".
+3. A moderator pressed "Review its view". The pane opened with the "review" chip and the page's
+   text inside the nested frame. They pressed Verify.
+4. Bob reloaded, and "Open its view" showed the same page in his frame.
+
+No page errors.
+
+**Tests.** `test_plugin_views.py`: the refusal's test is replaced, as an intended change, by four:
+- shared and listed with the view held;
+- the moderator's review opens the view, an edit keeps the installer on the reviewed version, and
+  Update holds it again;
+- removing the badge or a takedown withdraws the review;
+- nobody else opens an unlisted view, and a moderator opens only a listed one.
+
+The card test now expects `reviewed: false`. `npm run check:views` holds `viewAction`'s four cases.
+The views, layer-rules, skill-store and view-check suites pass (122 passed, 4 skipped), as do `tsc`
+and all 33 `check:*` scripts.
 

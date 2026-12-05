@@ -17,7 +17,7 @@ import { ViewPane, viewStore } from './ViewPane';
 // The tab names the view it shows (stage 209).
 const useViewLabel = () => useStore(viewStore, (s) => s.page?.title || 'View');
 
-import { KEY } from './key';
+import { KEY, viewAction } from './key';
 
 export { KEY };
 
@@ -26,11 +26,11 @@ export const plugin: FrontendPlugin = {
   setup(h) {
     h.add('main', { Component: ViewPane, useLabel: useViewLabel }, { key: KEY, order: 50 });
     h.add('tools.item.actions', {
-      label: (item) => (item.kind !== 'plugin' || !item.view ? null
-        : item.installed ? 'Open its view' : item.mine ? 'Preview its view' : null),
+      label: (item) => viewAction(item),
       async run(item, shell) {
-        // The server gives the page of the version this user installed, or its author's latest
-        // as a preview before it is installed (stage 167).
+        // The server gives the page of the version this user installed, its author's latest as a
+        // preview before it is installed (stage 167), or a listed one's latest to a moderator
+        // reviewing it (stage 297).
         const page = await getViewPage(shell.agentConfig(), item.id);
         viewStore.set({ page });
         shell.openMain(KEY);

@@ -1464,8 +1464,8 @@ progress rule, identity and ownership, and the sandbox.
 - **Plugins a user makes** stay in the sandbox while one agent process serves every user. Their
   interface is data the page draws ([declared panels](#level-1-declared-panels)), or, since stage
   139, a view: a page of their own in a sandboxed frame that reaches the app only for the
-  capabilities it declares ([level 3](#level-3-custom-views)). A view is its author's only until
-  shared plugins are reviewed.
+  capabilities it declares ([level 3](#level-3-custom-views)). A view opens for anyone but its
+  author only at a version a moderator reviewed ([stage 297](agent-architecture-changes.md#stage-297)).
 - **With an agent per user,** a user's own plugins may use the attach points in their own agent. A
   plugin someone else shared can then read the installer's files, spend their quota and reach the
   hosts their level allows, so a shared in-loop plugin needs declared permissions and a review

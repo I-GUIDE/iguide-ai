@@ -157,6 +157,15 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
         </div>
       )}
       {skill.takenDown && <div className="plugin-when">A moderator took this skill down. Only you can see it.</div>}
+      {skill.view && skill.mine && skill.visibility !== 'private' && (
+        <div className="plugin-when">
+          {skill.view.reviewed ? 'A moderator reviewed this version\'s view: it opens for the people who install it.'
+            : 'Its view opens for other people only once a moderator reviews this version; its tools work meanwhile.'}
+        </div>
+      )}
+      {skill.view?.held && (
+        <div className="plugin-when">Its view opens once a moderator reviews the version you installed; its tools work meanwhile.</div>
+      )}
       <div className="skill-actions">
         <button type="button" className="demoback" aria-expanded={open} onClick={onToggle}>
           {open ? 'Close' : 'Read it'}
@@ -186,7 +195,7 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
         {/* What other frontend plugins can do with an item (the views plugin opens a plugin's
             view): once it is installed, or, for its author, before (a preview, stage 167). Each
             action's label decides; null shows nothing. */}
-        {(skill.installed || skill.mine) && host.slots.entries('tools.item.actions').map((e, i) => {
+        {(skill.installed || skill.mine || skill.view?.reviewable) && host.slots.entries('tools.item.actions').map((e, i) => {
           const action = e.item as { label(s: SkillView): string | null; run(s: SkillView, shell: Shell): Promise<void> | void };
           const label = action.label(skill);
           return label ? (
@@ -227,19 +236,19 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
         )}
         {skill.mine && (
           <>
-            {/* A plugin with a view is its author's only, for now: its page would run in another
-                person's browser, and shared plugins are not reviewed yet. The server refuses both
-                (user_skills.HAS_VIEW), so the buttons are not offered. */}
-            {!skill.view && <button type="button" className="demoback" disabled={busy} onClick={copyLink}>Copy link</button>}
-            {!skill.view && skill.visibility === 'link' && (
+            {/* A plugin with a view can be shared and listed (stage 297); its page opens for
+                someone else only at a version a moderator reviewed, which the server enforces
+                (user_skills.view_page). */}
+            <button type="button" className="demoback" disabled={busy} onClick={copyLink}>Copy link</button>
+            {skill.visibility === 'link' && (
               <button type="button" className="demoback" disabled={busy}
                       onClick={() => act(() => unshareSkill(cfg, skill.id), 'Link revoked.')}>Revoke link</button>
             )}
-            {!skill.view && <button type="button" className="demoback" disabled={busy || skill.takenDown}
+            <button type="button" className="demoback" disabled={busy || skill.takenDown}
                     onClick={() => act(() => setSkillPublic(cfg, skill.id, skill.visibility !== 'public'),
                                        skill.visibility === 'public' ? 'Unlisted.' : 'Listed in the market.')}>
               {skill.visibility === 'public' ? 'Unlist' : 'List in market'}
-            </button>}
+            </button>
             <a className="demoback" href={skillExportUrl(cfg, skill.id)} download>Download</a>
             <button type="button" className="demoback danger" disabled={busy}
                     onClick={() => {
@@ -612,7 +621,7 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
               adds it to your agent only, at the version you installed.</p>
           </div>
         )}
-        <p className="plugin-foot">Skills and tools people listed publicly. A tool is listed only after the host ran its tests and they checked a value.</p>
+        <p className="plugin-foot">Skills and tools people listed publicly. A tool is listed only after the host ran its tests and they checked a value. A view opens for the people who install it only at a version a moderator reviewed.</p>
       </>
     );
   }
