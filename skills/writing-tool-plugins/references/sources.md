@@ -63,8 +63,12 @@ test, a case can claim to reproduce it:
  "reproduces": {"path": "README.md", "quote": "the file's exact words holding the number"}}
 ```
 
-The host reads that file at `provenance.commit` and checks the quote is there. `quote` is at most
-300 characters, and the case needs `expect` with that result.
+The host reads that file at `provenance.commit` and checks the quote is there. `path` is from the
+repository's root. A path beside the file you wrapped (`provenance.path`) also works, and so does
+the end of one path in the repository. `quote` is at most 300 characters, one passage copied
+exactly: words joined with "…" or retyped symbols are not in the source. The case needs `expect`
+with that result. A refusal names the files that do hold the quote, or the source's lines nearest
+to it.
 
 Against a paper, the claim is only the quote, and the host checks it in its own copy of the
 paper's text, found by `provenance.sha256`:
@@ -74,8 +78,9 @@ paper's text, found by `provenance.sha256`:
 ```
 
 Either way, a number in the quote has to be one of the case's expected values, to the quote's own
-rounding, with a tolerance of at most 1% of it. A quote that is not in the source refuses the
-plugin.
+rounding, with a tolerance of at most 1% of it, or of the quote's own rounding where that is wider
+(a printed "2.7" allows 0.05). A quote that is not in the source refuses the plugin, and so does a
+refused submit: nothing is stored until a submit succeeds, whatever the last test said.
 
 A source often computes its example from rounded intermediate values, so a faithful tool can
 differ from the printed number in its last place. Snyder's map projection manual, for example,

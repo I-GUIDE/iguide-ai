@@ -264,6 +264,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 249 | [The clarification harness gets an `ask_user` arm and repeated trials](#stage-249) | 2026-12-05 | `gis_harness.clarify --policies ask,ask_user --trials 3` measures the plan's ask_user criterion against stage 62's gate on its 14 tasks. Driver only; the run is sent to the server |
 | 250 | [Create mode saves the steps that worked as a skill](#stage-250) | 2026-12-05 | A fifth template, `skill`: one SKILL.md, checked and not run, stored as a skill draft the user installs. Four existing descriptions were shortened to keep create mode's prompt inside its budget |
 | 251 | [The create harness measures a skill saved from a conversation](#stage-251) | 2026-12-05 | S1 (area in the fitting UTM zone) and S2 (the depth-damage paper): the setup's work, saved as a skill, then the setup's own request re-asked with the skill installed and without. Driver only |
+| 252 | [A true claim that was refused, and a refused submit reported as stored](#stage-252) | 2026-12-05 | From the server's rerun of stage 244: a claim path is read beside the wrapped file too, the tolerance may be as wide as the quote's rounding, a missed quote is answered with the nearest lines, and create mode hands back a turn whose last submit was refused |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24674,3 +24675,73 @@ harness already has the with-and-without follow-up, so the skill tasks go there.
 The create harness: 20 passed.
 
 **The run.** `--tasks S1,S2 --trials 3 --follow-up 3` on the server, after the queued runs.
+
+
+## Stage 252 — A true claim that was refused, and a refused submit reported as stored {#stage-252}
+
+*2026-12-05. `agent_runtime/plugin_sources.py`, `agent_runtime/create_mode.py`,
+`agent_runtime/plugins/builtin.py` (one line in the create-mode manifest),
+`skills/writing-tool-plugins/references/sources.md`, `rag_pipeline/tests/test_plugin_sources.py`,
+`rag_pipeline/tests/test_create_mode.py`.*
+
+**Why: the server's rerun of stage 244** (create-lumen, C4 to C11 × 3, on bcb02e9, Lumen
+deepseek-v4-flash). 14 of 24 trials verified, and every submitted trial whose task has a result to
+claim reached grade 1. 10 of 24 were not submitted. Their causes, by trial:
+- **C5, three trials: a true quote, refused for its path.** The task points create mode at a
+  subdirectory of a repository. Its README sits there and the claim said `README.md`, which the
+  host read from the root.
+- **C10, two trials: no tolerance could pass.** The manual prints "2.7" for a value the formula
+  gives as 2.73. A tolerance that bridges the two to the quote's rounding is 0.05, and the cap was
+  1% of the value, 0.027.
+- **C9 and C11, three trials: a paper quoted from memory.** One quote retyped a glyph the text
+  layer spells differently, and one joined two sentences with "…". The refusal gave nothing to
+  copy.
+- **All nine refused trials ended the same way.** The refused submit was followed by a passing
+  `plugin_draft_test`, no second submit, and an answer saying the tool was ready under Tools.
+  Nothing had been stored.
+- C7, one trial, did not find the snapshot's files. Not changed here: the result already names
+  `/work/plugin_source/<repo>/` and each file's workspace path, and the trial's trace does not show
+  which path it tried.
+
+The follow-ups were unchanged from stage 246: C10 is 3 of 3 correct with the plugin and 0 of 3
+without; the others are equal, and the arm with the plugin sometimes takes more calls.
+
+**Change.** All in the grade-1 check and create mode. The loop and the hook interface are unchanged.
+- **A claim's path is read three ways** (`verify_reproduction`):
+  - from the repository's root;
+  - beside the file the plugin wraps, `provenance.path`;
+  - as the end of exactly one path in the repository, with the whole repository at the commit read
+    by the host (`repo_texts`).
+
+  The path recorded on the grade is the resolved one. A quote in some other file is still refused,
+  and the refusal names up to three files that hold it.
+- **The tolerance cap** is the larger of 1% of the value and the quote's own rounding
+  (`_claimed_number`). The expected value still has to be the quoted number to that rounding, so a
+  claim can never be looser than the source printed it.
+- **A missed quote is answered with the source's nearest lines** (`nearest_lines`): up to three
+  lines holding most of the quote's numbers, then most of its words. Both refusals now also say
+  that a quote is one passage copied exactly. This is stage 243's answer to a missed edit, applied
+  to a missed quote.
+- **Create mode's `turn_end_check`** (`create_mode.unstored_submit`). When the turn's last
+  `plugin_draft_submit` was refused and no submit after it succeeded, the answer is handed back
+  once:
+  - the observation says nothing is stored and that a passing test stores nothing;
+  - it says to submit again, or to say in the answer that nothing was stored and why.
+
+  A turn with no submit is not this check's concern, since the request may not have asked for one.
+  It is the hook rules, map and stand-in already implement. It is the first check create mode
+  contributes.
+- `plugin_source_repository`'s `next` says provenance paths are from the root. When the snapshot is
+  a subdirectory, it gives that subdirectory's README path from the root.
+
+**Tests.** Each failed before the change:
+- `test_a_claim_path_is_read_beside_the_wrapped_file_or_as_the_end_of_a_path`;
+- `test_a_tolerance_may_be_as_wide_as_the_quote_s_own_rounding`;
+- `test_a_missed_quote_is_answered_with_the_source_s_nearest_lines`;
+- `test_a_refused_submit_with_none_stored_after_it_is_handed_back`, through the registry's
+  `turn_end_checks`.
+
+The test file's fake repository now serves its tree to `repo_texts` as well as `file_at`.
+
+**The run.** C4 to C11 × 3 again on the server, and then S1 and S2 (stage 251).
+

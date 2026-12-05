@@ -399,6 +399,8 @@ conversation only.
   papers, TR-55 Chapter 2, HEC-22 and Snyder's map projection manual, each reproduced at grade 1 in the
   host's tests. On the server (create-lumen-2) 0 of 12 paper and repository trials claimed the result they
   tested; [stage 244](agent-architecture-changes.md#stage-244) tells a passing draft where the claim goes.
+  On its rerun every submitted trial that could claim a result reached grade 1, and 10 of 24 were not
+  submitted; [stage 252](agent-architecture-changes.md#stage-252) fixes the four causes.
   [Stage 238](agent-architecture-changes.md#stage-238): the label)
 - a follow-up task is solved with the plugin in fewer model calls than without it, at equal
   correctness (the with-and-without baseline Anthropic's skill-creator uses);

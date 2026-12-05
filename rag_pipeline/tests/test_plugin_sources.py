@@ -87,9 +87,12 @@ def env(monkeypatch, tmp_path):
     (tmp_path / "work").mkdir()
     ex = LocalExecutor(tmp_path)
     monkeypatch.setattr(sp, "_executor", lambda: ex)
-    monkeypatch.setattr(ps, "file_at", lambda repo, commit, path: {"README.md": README}[path]
-                        if (repo, commit) == ("octo/geodist", COMMIT) and path == "README.md"
+    tree = {"README.md": README}
+    monkeypatch.setattr(ps, "file_at", lambda repo, commit, path: tree[path]
+                        if (repo, commit) == ("octo/geodist", COMMIT) and path in tree
                         else (_ for _ in ()).throw(skill_sources.NotFound(f"{path} is not in {repo}")))
+    monkeypatch.setattr(ps, "repo_texts", lambda repo, commit: dict(tree))
+    return tree
 
 
 def fake_fetch(license_="MIT"):
@@ -248,3 +251,56 @@ def test_a_quote_s_rounding_holds_at_its_boundary_at_any_magnitude():
         assert "value" in got, (quote, got)
     got = plugin_sources._claimed_number("c", "4,139,145.6 m", {"expect": {"v": 4139145.66}})
     assert "reason" in got
+
+
+def test_a_claim_path_is_read_beside_the_wrapped_file_or_as_the_end_of_a_path(env):
+    """Stage 252: C5 pointed create mode at examples/geodist and quoted that directory's README as
+    "README.md". Three trials quoted the right sentence and were refused, because the path was
+    read from the root, where another README lives."""
+    env["README.md"] = "# a monorepo\n"
+    env["examples/geodist/README.md"] = README
+    prov = {"from": "repository", "repo": "octo/geodist", "commit": COMMIT, "path": "examples/geodist/core.py"}
+    files = package(reproduces=QUOTE, provenance=prov)
+    found = ps.verify_reproduction(files, sp.check(files))
+    assert found["status"] == "verified", found
+    assert found["claims"][0]["path"] == "examples/geodist/README.md", "the resolved path is recorded"
+
+    # No provenance path: a unique file ending in the given path is the one meant.
+    deep = {"from": "repository", "repo": "octo/geodist", "commit": COMMIT}
+    claim = {"path": "geodist/README.md", "quote": QUOTE["quote"]}
+    files = package(reproduces=claim, provenance=deep)
+    assert ps.verify_reproduction(files, sp.check(files))["claims"][0]["path"] == "examples/geodist/README.md"
+
+    # The quote is elsewhere entirely: the refusal names the file that holds it.
+    env["docs/results.md"] = README
+    claim = {"path": "NOTES.md", "quote": QUOTE["quote"]}
+    files = package(reproduces=claim, provenance=deep)
+    refused = ps.verify_reproduction(files, sp.check(files))
+    assert refused["status"] == "refused"
+    assert "docs/results.md" in refused["reason"] and "examples/geodist/README.md" in refused["reason"]
+
+
+def test_a_tolerance_may_be_as_wide_as_the_quote_s_own_rounding():
+    """Stage 252: C10's source printed "2.7"; the tool gives 2.73, which no tolerance under 1% of
+    the value (0.027) can match to the quote, so a faithful tool could not reach grade 1."""
+    got = ps._claimed_number("c", "T = 2.7 m", {"expect": {"v": {"approx": 2.73, "tol": 0.05}}})
+    assert "value" in got, got
+    got = ps._claimed_number("c", "T = 2.7 m", {"expect": {"v": {"approx": 2.73, "tol": 0.06}}})
+    assert "too loose" in got["reason"] and "0.05" in got["reason"]
+    # A precisely printed number keeps the 1% cap.
+    got = ps._claimed_number("c", "202.42 km", {"expect": {"v": {"approx": 202.42, "tol": 3}}})
+    assert "too loose" in got["reason"]
+
+
+def test_a_missed_quote_is_answered_with_the_source_s_nearest_lines(env):
+    """Stage 252: C9 and C11 quoted a paper from memory (a retyped glyph, two sentences joined
+    with an ellipsis) and were refused with nothing to copy."""
+    claim = dict(QUOTE, quote="Chicago to Urbana is 202.42 km … by haversine")
+    files = package(reproduces=claim)
+    refused = ps.verify_reproduction(files, sp.check(files))
+    assert refused["status"] == "refused" and "one passage" in refused["reason"]
+    assert any("202.42" in line for line in refused["nearest"])
+
+    text = "Results\nThe mean distance was 202.42 km (σ = 3.1).\nOther text here.\n"
+    near = ps.nearest_lines(text, "the mean distance was 202.42 km (sigma = 3.1)")
+    assert near[0] == "The mean distance was 202.42 km (σ = 3.1)."

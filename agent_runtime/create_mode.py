@@ -850,8 +850,10 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                      f"them from /work/{got['snapshot']}. Copy the code you wrap INTO tool.py: the "
                      "plugin has to be self-contained. Set provenance to {\"from\": \"repository\", "
                      f"\"repo\": \"{got['repo']}\", \"commit\": \"{got['commit']}\", \"path\": the "
-                     "file you wrapped}. If the repository reports a result for this method, test "
-                     "it with \"reproduces\"."),
+                     "file you wrapped, from the repository's root}. If the repository reports a "
+                     "result for this method, test it with \"reproduces\"."
+                     + (f" This snapshot is the repository's {got['path']}/, so its README.md is "
+                        f"{got['path']}/README.md from the root." if got.get("path") else "")),
         }, ensure_ascii=True, default=str)
 
     def plugin_source_paper(file_id: str) -> str:
@@ -905,6 +907,35 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
     ]
 
 
+#: Handed back when a turn's last submit was refused and none succeeded after it (stage 252).
+UNSTORED_SUBMIT_OBSERVATION = (
+    "The last plugin_draft_submit in this turn was refused, and no submit after it succeeded, so "
+    "nothing is stored for the user: {error} A passing plugin_draft_test does not store anything. "
+    "Fix what the refusal names and call plugin_draft_submit again, or say in the answer that "
+    "nothing was stored and why.")
+
+
+def unstored_submit(turn: Mapping[str, Any]) -> Optional[str]:
+    """The create-mode plugin's ``turn_end_check`` (stage 252): an observation when the turn's
+    last ``plugin_draft_submit`` was refused. On the server's run of stage 244, all nine trials
+    whose submit was refused went on to a passing test, never submitted again, and answered that
+    the tool was ready under Tools."""
+    last = None
+    for result in turn.get("tool_results") or []:
+        if not isinstance(result, Mapping) or result.get("name") != "plugin_draft_submit":
+            continue
+        content = result.get("content")
+        try:
+            last = json.loads(content) if isinstance(content, str) else dict(content or {})
+        except (TypeError, ValueError):
+            last = {"ok": False, "error": str(content)[:300]}
+    if not isinstance(last, Mapping) or last.get("ok") is not False:
+        return None
+    error = " ".join(str(last.get("error") or "the host refused it.").split())[:400]
+    return UNSTORED_SUBMIT_OBSERVATION.format(error=error if error.endswith(".") else error + ".")
+
+
 __all__ = ["DRAFT_DIR", "GUIDE_SKILL", "GUIDE_TOPICS", "NOTE", "PACKAGE_SPEC", "TEMPLATES",
            "conversation_material", "draft_files", "gallery_search", "guide_root", "guide_text",
-           "make_create_tools", "next_step", "on", "requested", "reset", "set_on", "template_files"]
+           "make_create_tools", "next_step", "on", "requested", "reset", "set_on", "template_files",
+           "UNSTORED_SUBMIT_OBSERVATION", "unstored_submit"]

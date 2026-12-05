@@ -259,8 +259,45 @@ def file_at(repo_full: str, commit: str, path: str) -> str:
     return files[path].decode("utf-8", "replace")
 
 
+def repo_texts(repo_full: str, commit: str) -> Dict[str, str]:
+    """Every file of a public repository at a commit, as text, fetched by the host."""
+    from agent_runtime import skill_sources
+
+    owner, _, name = repo_full.partition("/")
+    repo = skill_sources.RepoRef(owner, name, "", commit)
+    _names, files = skill_sources._members(skill_sources._tarball(repo, commit), "")
+    return {p: b.decode("utf-8", "replace") for p, b in files.items()}
+
+
+def _holds(path: str, text: str, quote: str) -> bool:
+    haystack = _flat(text + ("\n" + _notebook_text(text) if path.lower().endswith(".ipynb") else ""))
+    return _flat(quote) in haystack
+
+
+def nearest_lines(text: str, quote: str, n: int = 3) -> List[str]:
+    """The source's own lines most like a quote that is not in it (stage 252): the ones holding
+    most of the quote's numbers, then most of its words. A model that rebuilt a quote from memory
+    (glyphs a PDF's text layer spells differently, passages joined with "…") can copy one of these."""
+    numbers = {m.group(0).replace(",", "") for m in _NUMBER_RE.finditer(quote)}
+    words = {w for w in re.findall(r"[A-Za-z]{3,}", quote.lower())}
+    scored = []
+    for line in {_flat(l) for l in text.splitlines()}:
+        if not line or len(line) > 400:
+            continue
+        found = {m.group(0).replace(",", "") for m in _NUMBER_RE.finditer(line)}
+        score = (len(numbers & found), len(words & set(re.findall(r"[A-Za-z]{3,}", line.lower()))))
+        if score[0] or score[1] >= 2:
+            scored.append((score, line))
+    return [line[:200] for _score, line in sorted(scored, key=lambda s: (-s[0][0], -s[0][1], s[1]))[:n]]
+
+
+_ONE_PASSAGE = (" A quote is one passage copied exactly from the source: words joined with \"…\" or "
+                "retyped symbols are not in it.")
+
+
 def verify_reproduction(files: Mapping[str, bytes], checked: Mapping[str, Any],
-                        *, fetch_file: Optional[Callable[[str, str, str], str]] = None) -> Dict[str, Any]:
+                        *, fetch_file: Optional[Callable[[str, str, str], str]] = None,
+                        list_texts: Optional[Callable[[str, str], Dict[str, str]]] = None) -> Dict[str, Any]:
     """Check every ``reproduces`` claim in the package's tests against its source.
 
     ``{"status": "none"}`` when no case claims one; ``"verified"`` with the claims;
@@ -279,27 +316,54 @@ def verify_reproduction(files: Mapping[str, bytes], checked: Mapping[str, Any],
     if provenance.get("from") == "paper":
         return _verify_against_paper(claims, str(provenance.get("sha256") or ""))
     repo, commit = str(provenance.get("repo") or ""), str(provenance.get("commit") or "")
+    # A claim's path is read as the author meant it (stage 252): from the repository's root, then
+    # beside the file the plugin wraps (`provenance.path`), then as the end of any path in the
+    # repository. A user who pointed create mode at a directory (".../tree/dsh/examples/geodist")
+    # gets a README there, and "README.md" named the root's: three trials of C5 quoted the right
+    # sentence and were refused for that.
+    wrapped_dir = str(provenance.get("path") or "").strip("/").rpartition("/")[0]
     verified = []
+    tree: Optional[Dict[str, str]] = None
     for case in claims:
         claim = case["reproduces"]
         name = case.get("name") or "a case"
-        path, quote = str(claim.get("path") or ""), str(claim.get("quote") or "")
+        path, quote = str(claim.get("path") or "").strip("/"), str(claim.get("quote") or "")
+        candidates = [path] + ([f"{wrapped_dir}/{path}"] if wrapped_dir and not path.startswith(wrapped_dir + "/") else [])
+        resolved, texts = None, []
         try:
-            text = (fetch_file or file_at)(repo, commit, path)
-        except skill_sources.NotFound as exc:
-            return {"status": "refused", "reason": f"test {name!r}: {exc}"}
+            for cand in candidates:
+                try:
+                    text = (fetch_file or file_at)(repo, commit, cand)
+                except skill_sources.NotFound:
+                    continue
+                texts.append(text)
+                if _holds(cand, text, quote):
+                    resolved = cand
+                    break
+            holding: List[str] = []
+            if resolved is None:
+                if tree is None:
+                    tree = (list_texts or repo_texts)(repo, commit)
+                holding = sorted(p for p, text in tree.items() if _holds(p, text, quote))
+                ends = [p for p in holding if p == path or p.endswith("/" + path)]
+                if len(ends) == 1:
+                    resolved = ends[0]
         except (skill_sources.SourceError, OSError) as exc:
             return {"status": "unchecked", "reason": f"the source could not be reached ({exc})"}
-        haystack = _flat(text + ("\n" + _notebook_text(text) if path.lower().endswith(".ipynb") else ""))
-        if _flat(quote) not in haystack:
+        if resolved is None:
+            where = (f" It is in {', '.join(holding[:3])}: give that path." if holding else
+                     f" {path} is not in the repository." if not texts else "")
+            near = nearest_lines("\n".join(texts), quote) if texts and not holding else []
             return {"status": "refused",
                     "reason": f"test {name!r}: the quoted result is not in {path} of {repo} at "
-                              f"{commit[:10]}. Quote the file's own words exactly, or drop "
-                              "\"reproduces\"."}
+                              f"{commit[:10]}.{where} Quote the file's own words exactly, or drop "
+                              "\"reproduces\"." + (_ONE_PASSAGE + " The file has these lines with its "
+                                                    "numbers: " + " | ".join(near) if near else ""),
+                    **({"nearest": near} if near else {})}
         found = _claimed_number(name, quote, case)
         if "reason" in found:
             return {"status": "refused", "reason": found["reason"]}
-        verified.append({"case": name, "path": path, **found})
+        verified.append({"case": name, "path": resolved, **found})
     return {"status": "verified", "repo": repo, "commit": commit, "claims": verified}
 
 
@@ -318,9 +382,13 @@ def _verify_against_paper(claims: List[Mapping[str, Any]], sha: str) -> Dict[str
         name = case.get("name") or "a case"
         quote = str(case["reproduces"].get("quote") or "")
         if _flat(quote) not in haystack:
+            near = nearest_lines(text, quote)
             return {"status": "refused",
                     "reason": f"test {name!r}: the quoted result is not in the paper {sha[:12]}. "
-                              "Quote its own words exactly, or drop \"reproduces\"."}
+                              "Quote its own words exactly, or drop \"reproduces\"." + _ONE_PASSAGE
+                              + (" The paper's text has these lines with its numbers: "
+                                 + " | ".join(near) if near else ""),
+                    **({"nearest": near} if near else {})}
         found = _claimed_number(name, quote, case)
         if "reason" in found:
             return {"status": "refused", "reason": found["reason"]}
@@ -333,19 +401,24 @@ def _claimed_number(name: str, quote: str, case: Mapping[str, Any]) -> Dict[str,
     quoted, expected = _quoted_numbers(quote), _expected_numbers(case.get("expect") or {})
     # The expected value has to BE the quoted number, to the quote's own rounding; the case's
     # tolerance is not allowed to bridge the gap, or "250 ± 60" would reproduce "202.42".
-    hits = [(q, e_tol) for q, q_round in quoted for e, e_tol in expected
+    hits = [(q, e_tol, q_round) for q, q_round in quoted for e, e_tol in expected
             if abs(q - e) <= q_round + 4 * sys.float_info.epsilon * max(abs(q), abs(e), 1.0)]
     if not hits:
         return {"reason": f"test {name!r}: no expected value of the case is a number in its "
                           f"quote ({quote[:80]!r}), so the test does not check the result the "
                           "source reports."}
-    value, tolerance = min(hits, key=lambda h: h[1])
-    if tolerance > max(MAX_RELATIVE_TOLERANCE * abs(value), 1e-9):
+    value, tolerance, rounding = min(hits, key=lambda h: h[1])
+    # The cap is 1% of the value, or the quote's own rounding where that is wider (stage 252): a
+    # source that prints 2.7 for a method giving 2.73 cannot be matched closer than ±0.05, and a
+    # 1% cap of 0.027 left a faithful tool no way to grade 1 (C10, 2 of 3 trials refused).
+    cap = max(MAX_RELATIVE_TOLERANCE * abs(value), rounding, 1e-9)
+    if tolerance > cap + 4 * sys.float_info.epsilon * max(abs(value), 1.0):
         return {"reason": f"test {name!r}: a tolerance of {tolerance:g} on {value:g} is too "
-                          f"loose to count as reproducing it (at most "
-                          f"{MAX_RELATIVE_TOLERANCE:.0%} of the value)."}
+                          f"loose to count as reproducing it (at most {cap:g}: "
+                          f"{MAX_RELATIVE_TOLERANCE:.0%} of the value, or the quote's own rounding "
+                          "where that is wider)."}
     return {"quote": _flat(quote)[:MAX_QUOTE], "value": value, "tolerance": tolerance}
 
 
 __all__ = ["MAX_QUOTE", "SOURCE_DIR", "SourceRefused", "UNTRUSTED", "fetch_for_draft", "fetched_for",
-           "file_at", "verify_reproduction"]
+           "file_at", "nearest_lines", "repo_texts", "verify_reproduction"]

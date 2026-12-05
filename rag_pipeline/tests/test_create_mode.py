@@ -270,3 +270,25 @@ def test_the_draft_test_summary_keeps_what_a_failing_case_was_called_with():
          "called_with": called}]})
     assert out["cases"][0]["called_with"] == called
     assert "args[param] and files[param]" in create_mode.PACKAGE_SPEC
+
+
+def test_a_refused_submit_with_none_stored_after_it_is_handed_back():
+    """Stage 252: on the server's run of stage 244, all nine trials whose submit was refused went
+    on to a passing test, never submitted again, and answered that the tool was ready."""
+    from agent_runtime import plugins
+
+    def result(name, payload):
+        return {"name": name, "tool_call_id": name, "content": json.dumps(payload)}
+
+    refused = result("plugin_draft_submit", {"ok": False, "error": "test 'c': the quoted result is not in README.md"})
+    passed = result("plugin_draft_test", {"ok": True, "grade": 2})
+    stored = result("plugin_draft_submit", {"ok": True, "submitted": "skill_1", "name": "geodist"})
+    turn = {"answer": "Your tool is ready under Tools.", "tool_calls": [], "tool_results": [refused, passed]}
+    observation = create_mode.unstored_submit(turn)
+    assert observation and "nothing is stored" in observation and "not in README.md" in observation
+    assert create_mode.unstored_submit(dict(turn, tool_results=[refused, passed, stored])) is None
+    assert create_mode.unstored_submit(dict(turn, tool_results=[passed])) is None, "no submit is not this check's"
+    assert create_mode.unstored_submit(dict(turn, tool_results=[stored, refused])) is not None
+
+    raised = plugins.registry().turn_end_checks(turn, plugins.TurnContext(peer="code", thread_id="t"))
+    assert raised and raised[0] == "plugin:create_mode"
