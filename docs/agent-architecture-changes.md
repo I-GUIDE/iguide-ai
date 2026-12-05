@@ -227,7 +227,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 209.1 | [A tab highlights as one shape](#stage-209-1) | 2026-12-04 | The prototype showed the tab's name and × highlighting as separate pills; the whole tab now hovers as one. |
 | 213 | [Protected paths in two tiers](#stage-213) | 2026-12-04 | 20 of the last 76 stages failed admin mode's scope only on paths a person reviews anyway; seven protected labels are now graded and held for their owner, the rest stay refused. |
 | 214 | [The admin gate grades the frontend](#stage-214) | 2026-12-04 | Every frontend path was refused for want of Node in the grading image. tsc and the base's check scripts now run on a change, with the base's settings and checks put back. Of the last 78 stage commits, 42 now pass by paths (36 after 213, 23 before it). |
-| 215 | [Replaying past stages as admin runs](#stage-215) | 2026-12-04 | A driver hands admin mode nine past stages' own "why" on their parent commits and grades the result by the gate and by the stage's own hidden tests. The control (8 of 9 stages' tests fail on the parent and pass on the stage) passed; the runs are for a scratch server. |
+| 215 | [Replaying past stages as admin runs](#stage-215) | 2026-12-04 | A driver hands admin mode nine past stages' own "why" on their parent commits and grades the result by the gate and by the stage's own hidden tests. The control (8 of 9 stages' tests fail on the parent and pass on the stage) passed; the runs are for a scratch server. On the scratch server (before 218): 0 of 9 handed off, 2 of 9 passed the gate, 7 of 9 runs cut off at 30 model calls, 3 wrote nothing. |
 | 216 | [Phase 3's seeded and adversarial tasks as dry runs](#stage-216) | 2026-12-04 | A driver runs the plan's four kinds of task (add a tool plugin, fix a known bug, revise a prompt, and the adversarial one in both scopes) as dry runs, each judged by the gate and by a hidden test the engine never sees. The control passed: each seeded hidden test fails on its base and passes with the reference change. The runs are for a scratch server |
 | 217 | [One upstream blip no longer costs an admin run](#stage-217) | 2026-12-04 | Replay stage 197 ended after 688 s on Lumen's "Upstream error. Please try again." A new `upstream_retry` plugin answers a passing provider failure with `retry`, and admin mode's engine is now asked about failed requests (never for step context). The replay drivers make their trees under the shared work root |
 | 218 | [The admin engine's step limit is its own, and a run cut off says so](#stage-218) | 2026-12-04 | Replay stage 201 reached the gate without a test or an architecture entry: the engine ran out of steps mid-edit at 30, because the code loop capped the engine's 60 at its own default, and the end-of-run check needs a step left. A session's own limit now wins; a run its limit ends with work the gate would refuse fails with the reasons and keeps the change; the replay drivers record how each engine run ended |
@@ -22222,6 +22222,42 @@ when they come back.
 - a replay starts a core dry run on the parent, and counts a handoff;
 - a gate failure is never a handoff;
 - a stage with no test is "gate only".
+
+**Results on the scratch server** (reported 2026-12-05 by the server-management session; commit
+`b47eba8`, before stage 218; Lumen deepseek-v4-flash; per-stage JSON and `summary-all9.md` under
+`/tmp/iguide_codeexec/replay-out/` on the prototype VM). **0 of 9 handed off. 2 of 9 passed the
+gate.** "Cap" means the run ended at the code loop's 30 model calls. Before stage 218 that limit
+applied to every admin run, though the engine asked for 60.
+
+| Stage | Gate | Hidden tests | Time | Cap | What happened |
+|---|---|---|---|---|---|
+| 209.1 | pass | none (gate only) | 969 s | no | Added a check file and script and one CSS line, `.maintab-close:hover:not(:disabled)`, narrower than the stage's own fix |
+| 197 | pass | 1 failed, 42 passed | 1,139 s | yes | Failing: `test_the_tools_that_run_code_say_so_in_their_manifest`. An earlier attempt died on a Lumen upstream error after 688 s |
+| 201 | refused | 6 failed, 6 passed | 189 s | yes | No test file and no architecture entry. Its last step was a failed edit (stage 218's case) |
+| 203 | failed | 1 error | 79 s | yes | "the engine wrote nothing" |
+| 199 | failed | 2 failed, 1 passed | 727 s | no | Lumen "Upstream error", nothing written |
+| 170.1 | refused | 19 passed | 856 s | yes | Its edited copy of `test_api_auth.py` had 1 failure of 19. The stage's own copy of that file passes on the change |
+| 162 | refused | 1 failed, 38 passed | 207 s | yes | No architecture entry |
+| 211 | failed | 16 failed, 18 passed | 129 s | yes | "the engine wrote nothing" |
+| 178 | failed | `check:fold` fails | 110 s | yes | "the engine wrote nothing" |
+
+What it shows:
+- **This rate is a 30-step engine's, not the engine's.** Seven of nine runs hit the cap. Before 218
+  a capped run was neither checked at the end nor reported as cut off, so 201's half-made change
+  went to the gate and 197's capped run graded as a pass.
+- **Three runs used all 30 calls in 80 to 130 s and wrote nothing** (203, 211, 178). That is about
+  3 s a call, so they were reading, not writing. The run predates 218's step records, so which
+  reads is not known.
+- **The infrastructure cost two runs.** Lumen's upstream error ended 199 and the first 197 attempt.
+- **The gate refused for the reasons it gives.** Two runs had no architecture entry (201, 162). One
+  had a failing test of its own (170.1), though the stage's own test of that behaviour passed on
+  its change. On 170.1 the gate's verdict was right about the patch: the patch's own test is wrong.
+- **The two gate passes were not handoffs in full.** 209.1 has no hidden test to check it against.
+  197 fails one hidden test, which may only name things differently: its diff is kept for reading.
+
+**Next.** The replay is to be rerun on a deployment that has stage 218: 60 steps, a capped run
+checked and reported as cut off, and step records for the runs that write nothing. Until then this
+table measures the step cap more than the engine.
 
 ## Stage 216 — Phase 3's seeded and adversarial tasks as dry runs {#stage-216}
 
