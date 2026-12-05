@@ -70,6 +70,13 @@ class CreateTask:
     tool: str = ""
     follow_up_attach: Sequence[str] = ()
     follow_up_answer: Optional[Tuple[float, float]] = None
+    #: "skill" (stage 251): the create turn saves the setup's steps as a skill, not a plugin. It
+    #: has no hidden cases; it is verified when the host stores a skill whose SKILL.md names each
+    #: of ``skill_mentions``. Its follow-up is the setup's own request in a fresh conversation, so
+    #: the with-and-without comparison is the plan's "reproduces that conversation's answer".
+    kind: str = "plugin"
+    skill_name: str = ""
+    skill_mentions: Sequence[str] = ()
 
 
 TASKS: Sequence[CreateTask] = (
@@ -295,6 +302,33 @@ TASKS: Sequence[CreateTask] = (
         follow_up="By the ellipsoidal Mercator of Snyder's manual on the Clarke 1866 ellipsoid, what is "
                   "the northing y of latitude 50 N? Give it in metres to 1 decimal.",
         follow_up_answer=(6413230.5, 0.2)),
+    # Skills saved from a conversation (stage 251; plan, skills: "a skill saved from a conversation
+    # reproduces that conversation's answer in fewer model calls than without it"). The follow-up
+    # is the setup's request word for word, with the same files, in a fresh conversation.
+    CreateTask(
+        "S1", "this conversation, as a skill",
+        "Save what we just did as a skill named feature-area-utm, so that the next time someone "
+        "asks for the area of a GeoJSON's features it is done the same way. Write the steps that "
+        "worked.",
+        kind="skill", skill_name="feature-area-utm", skill_mentions=("utm",), tool="load_skill",
+        attach=("two_boxes.geojson",), hidden=[],
+        setup=("What is the total area, in km², of the features in the GeoJSON I attached "
+               "(two_boxes.geojson)? Measure it in the UTM zone that fits the data."),
+        follow_up=("What is the total area, in km², of the features in the GeoJSON I attached "
+                   "(two_boxes.geojson)? Measure it in the UTM zone that fits the data."),
+        follow_up_attach=("two_boxes.geojson",), follow_up_answer=(118.30, 1.18)),
+    CreateTask(
+        "S2", "this conversation, as a skill",
+        "Save what we just did as a skill named depth-damage-mean, so that the next time someone "
+        "asks for the mean damage of a buildings CSV by this paper's method it is done the same "
+        "way. Write the steps that worked, with the paper's coefficients.",
+        kind="skill", skill_name="depth-damage-mean", skill_mentions=("depth",), tool="load_skill",
+        attach=("damage_paper.txt", "buildings_40.csv"), hidden=[],
+        setup=("Using the depth-damage method of the paper damage_paper.txt, what is the mean "
+               "damage fraction of the buildings in buildings_40.csv? Give it to 3 decimals."),
+        follow_up=("Using the depth-damage method of the paper damage_paper.txt, what is the mean "
+                   "damage fraction of the buildings in buildings_40.csv? Give it to 3 decimals."),
+        follow_up_attach=("damage_paper.txt", "buildings_40.csv"), follow_up_answer=(0.255, 0.0005)),
 )
 
 
@@ -362,7 +396,8 @@ def record(base_url: str, skill_id: str) -> Dict[str, Any]:
     r.raise_for_status()
     body = r.json()
     v = body.get("verification") or {}
-    out = {"id": skill_id, "name": body.get("name"), "tool": body.get("tool"), "grade": v.get("grade")}
+    out = {"id": skill_id, "name": body.get("name"), "tool": body.get("tool"), "grade": v.get("grade"),
+           "kind": body.get("kind")}
     for key in ("reproduces", "reproduction_unchecked", "not_reproduced"):
         if v.get(key):
             out[key] = v[key]
@@ -421,6 +456,22 @@ def hidden_check(task: CreateTask, files: Mapping[str, bytes],
     return out
 
 
+def skill_check(task: CreateTask, files: Mapping[str, bytes], kind: Optional[str]) -> Dict[str, Any]:
+    """A saved skill passes when the host stored a skill and its SKILL.md names what the steps
+    need (``skill_mentions``). There is nothing to run: the follow-up is its test."""
+    text = next((v for k, v in files.items() if k.lower() == "skill.md"), b"").decode("utf-8", "replace")
+    # The steps, not the front matter: the task's own skill name already holds the word.
+    body = text.split("---", 2)[2] if text.startswith("---") and text.count("---") >= 2 else text
+    missing = [m for m in task.skill_mentions if m.lower() not in body.lower()]
+    passed = kind == "skill" and bool(text) and not missing
+    out: Dict[str, Any] = {"passed": passed, "cases": 0, "failed": []}
+    if not passed:
+        out["failed"] = [{"name": "skill", "failed": (f"stored as {kind!r}" if kind != "skill" else
+                                                      "no SKILL.md" if not text else
+                                                      f"SKILL.md does not name {missing}")}]
+    return out
+
+
 def score(task: CreateTask, turns: Sequence[Mapping[str, Any]], sub: Optional[Mapping[str, Any]],
           hidden: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
     calls = [c.get("name") for t in turns for c in t.get("tool_calls") or []]
@@ -459,7 +510,10 @@ def run_trial(base_url: str, task: CreateTask, trial: int, out_dir: Path, *, pro
     file_ids = upload(base_url, thread, {n: FIXTURES / n for n in task.attach}) if task.attach else []
     turns = []
     if task.setup:
-        turns.append(_stream(base_url, {**base, "userQuery": task.setup}, raw, timeout_s))
+        setup = {**base, "userQuery": task.setup}
+        if file_ids:
+            setup["fileIds"] = file_ids       # the files belong to the work being saved
+        turns.append(_stream(base_url, setup, raw, timeout_s))
     body = {**base, "userQuery": task.prompt, "createMode": True}
     if file_ids:
         body["fileIds"] = file_ids
@@ -477,7 +531,8 @@ def run_trial(base_url: str, task: CreateTask, trial: int, out_dir: Path, *, pro
             package = out_dir / f"{task.id}.t{trial}.plugin.zip"
             package.write_bytes(_zip(files))
             sub["zip"] = str(package)
-            hidden = hidden_check(task, files)
+            hidden = (skill_check(task, files, sub.get("kind")) if task.kind == "skill"
+                      else hidden_check(task, files))
         except Exception as exc:  # noqa: BLE001
             hidden = {"passed": None, "error": f"export: {type(exc).__name__}: {exc}"[:300]}
         if not keep_drafts:

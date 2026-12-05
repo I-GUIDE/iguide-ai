@@ -126,7 +126,9 @@ def test_one_task_per_starting_point_and_three_repositories_with_their_fixtures(
     assert [t.starting_point for t in ct.TASKS] == ["description", "description with a file",
                                                     "this conversation", "a paper", "a repository",
                                                     "a repository", "a repository", "a paper",
-                                                    "a paper", "a paper", "a paper"]
+                                                    "a paper", "a paper", "a paper",
+                                                    "this conversation, as a skill",
+                                                    "this conversation, as a skill"]
     repos = {t.prompt.split("https://github.com/")[1].split()[0].split("/tree/")[0] for t in ct.TASKS
              if t.starting_point == "a repository"}
     assert repos == {"I-GUIDE/iguide-ai", "geopy/geopy", "chrisveness/geodesy"}
@@ -155,7 +157,8 @@ def test_a_right_answer_states_the_number_within_its_tolerance():
 
 def test_every_task_has_a_follow_up_its_tool_answers():
     for t in ct.TASKS:
-        assert t.tool and t.tool in t.prompt and t.follow_up and t.follow_up_answer, t.id
+        named = t.skill_name if t.kind == "skill" else t.tool
+        assert t.tool and named and named in t.prompt and t.follow_up and t.follow_up_answer, t.id
         for name in t.follow_up_attach:
             assert (ct.FIXTURES / name).is_file(), name
 
@@ -374,4 +377,54 @@ def test_c11_s_numbers_are_the_manual_s_own():
         for key, want in case["expect"].items():
             assert abs(got[key] - want["approx"]) <= want["tol"], (case["name"], key)
     assert ct.answer_correct(f"{merc(50, 0, 0)['y_m']:.1f}", c11.follow_up_answer)
+
+
+# --- skills saved from a conversation (stage 251) ---------------------------------------------
+
+def test_a_skill_task_re_asks_its_own_setup_with_its_files_and_its_numbers_are_the_data_s():
+    """The plan's measure is the conversation's own answer, reproduced: the follow-up is the setup
+    word for word. S1's 118.30 km² is the two boxes measured in UTM 16N (pyproj), S2's 0.255 is
+    C8's follow-up on the same paper and CSV."""
+    import geopandas as gpd
+
+    for t in (t for t in ct.TASKS if t.kind == "skill"):
+        assert t.follow_up == t.setup and list(t.follow_up_attach) == list(t.attach), t.id
+        assert t.tool == "load_skill" and not t.hidden and t.skill_mentions, t.id
+    s1 = TASK["S1"]
+    g = gpd.read_file(ct.FIXTURES / "two_boxes.geojson")
+    km2 = g.to_crs(g.estimate_utm_crs()).area.sum() / 1e6
+    assert abs(km2 - s1.follow_up_answer[0]) < 0.01 and s1.follow_up_answer[1] <= 0.01 * km2
+    assert TASK["S2"].follow_up_answer == TASK["C8"].follow_up_answer
+
+
+def test_a_saved_skill_is_verified_only_as_a_skill_that_names_its_method():
+    s1 = TASK["S1"]
+    good = {"SKILL.md": b"---\nname: feature-area-utm\ndescription: d\n---\n1. Reproject to UTM.\n"}
+    assert ct.skill_check(s1, good, "skill")["passed"] is True
+    assert "stored as 'plugin'" in ct.skill_check(s1, good, "plugin")["failed"][0]["failed"]
+    vague = {"SKILL.md": b"---\nname: feature-area-utm\ndescription: d\n---\n1. Measure it.\n"}
+    assert "does not name ['utm']" in ct.skill_check(s1, vague, "skill")["failed"][0]["failed"]
+    assert ct.skill_check(s1, {}, "skill")["passed"] is False
+
+
+def test_a_skill_trial_attaches_its_files_to_the_setup_and_checks_the_skill(tmp_path, monkeypatch):
+    bodies = []
+
+    def stream(base, body, raw, timeout):
+        bodies.append(body)
+        results = ([submit_result(ok=True, submitted="sk_5a1e00000001")] if body.get("createMode") else [])
+        return {"tool_results": results, "tool_calls": [], "usage": [{}], "seconds": 1.0, "answer": "ok"}
+
+    monkeypatch.setattr(ct, "_stream", stream)
+    monkeypatch.setattr("gis_harness.client.upload", lambda *a, **k: ["file_000000000001"])
+    monkeypatch.setattr(ct, "record", lambda base, sid: {"id": sid, "name": "feature-area-utm",
+                                                         "tool": None, "grade": None, "kind": "skill"})
+    monkeypatch.setattr(ct, "_export", lambda base, sid: {
+        "SKILL.md": b"---\nname: feature-area-utm\ndescription: d\n---\nUse the UTM zone.\n"})
+    monkeypatch.setattr(ct, "hidden_check", lambda *a, **k: pytest.fail("a skill has no hidden cases"))
+    monkeypatch.setattr(ct, "_delete", lambda base, sid: None)
+    row = ct.run_trial("http://x", TASK["S1"], 1, tmp_path)
+    assert [b.get("createMode", False) for b in bodies] == [False, True]
+    assert bodies[0]["fileIds"] == ["file_000000000001"], "the setup's work needs the file"
+    assert row["verified"] and row["plugin"]["kind"] == "skill"
 

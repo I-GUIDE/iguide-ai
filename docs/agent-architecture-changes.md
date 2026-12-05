@@ -263,6 +263,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 248 | [Three gallery and network claims that held untested now have tests](#stage-248) | 2026-12-05 | A tool plugin fetched from a repository is tested, pinned, and moves only on its owner's update; a create-mode export fetched back keeps its content version and grade; two users' runs back to back carry only their own network. Test-only: no code changed |
 | 249 | [The clarification harness gets an `ask_user` arm and repeated trials](#stage-249) | 2026-12-05 | `gis_harness.clarify --policies ask,ask_user --trials 3` measures the plan's ask_user criterion against stage 62's gate on its 14 tasks. Driver only; the run is sent to the server |
 | 250 | [Create mode saves the steps that worked as a skill](#stage-250) | 2026-12-05 | A fifth template, `skill`: one SKILL.md, checked and not run, stored as a skill draft the user installs. Four existing descriptions were shortened to keep create mode's prompt inside its budget |
+| 251 | [The create harness measures a skill saved from a conversation](#stage-251) | 2026-12-05 | S1 (area in the fitting UTM zone) and S2 (the depth-damage paper): the setup's work, saved as a skill, then the setup's own request re-asked with the skill installed and without. Driver only |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24637,3 +24638,39 @@ Create mode, its guide, skills, the skill store and the create harness: 124 pass
 
 **Not done.** Whether a saved skill makes the re-run cheaper. That is the measurement this stage
 makes possible.
+
+## Stage 251 — The create harness measures a skill saved from a conversation {#stage-251}
+
+*2026-12-05. `gis_harness/create_tasks.py`, `tests/test_create_tasks.py`.*
+
+**Why.** The plan's criterion: "a skill saved from a conversation reproduces that conversation's
+answer in fewer model calls than without it". Stage 250 made the skill possible to save. The create
+harness already has the with-and-without follow-up, so the skill tasks go there.
+
+**Change.**
+- **Two tasks of kind `skill`.**
+  - S1: the area of `two_boxes.geojson` in the UTM zone that fits it. That is 118.30 km² in
+    UTM 16N, with tolerance 1.18, 1%.
+  - S2: the mean damage fraction of `buildings_40.csv` by the method of `damage_paper.txt`. That
+    is 0.255, C8's follow-up.
+- **Each trial.**
+  - The setup turn does the work, with create mode off and the files attached. The files used to
+    reach only the create turn, which was enough for C3's setup, since it had no files.
+  - The create turn asks to "save what we just did as a skill named …".
+- **Verified.** The host stored a skill, not a plugin, and its steps (not its front matter, where
+  the skill's own name already holds the word) name the method, as "utm" or "depth". A skill has
+  no hidden cases, and the follow-up is its test.
+- **The follow-up** is the setup's request word for word, with the same files, in a fresh
+  conversation. It runs three times with the skill installed and three without.
+  - `used_tool` counts `load_skill`.
+  - The upload-and-install path is the plugins' own, since a skill zip uploads the same way.
+
+**Tests.** `tests/test_create_tasks.py`, which failed before the change:
+- `test_a_skill_task_re_asks_its_own_setup_with_its_files_and_its_numbers_are_the_data_s`: S1's
+  number is recomputed with pyproj;
+- `test_a_saved_skill_is_verified_only_as_a_skill_that_names_its_method`;
+- `test_a_skill_trial_attaches_its_files_to_the_setup_and_checks_the_skill`.
+
+The create harness: 20 passed.
+
+**The run.** `--tasks S1,S2 --trials 3 --follow-up 3` on the server, after the queued runs.

@@ -631,7 +631,8 @@ a fourth top tab, because a skill is found, installed and shared the same way a 
   (partly: import is tested against a fake GitHub; no real repository's skill has been installed and used)
 - a skill saved from a conversation reproduces that conversation's answer in fewer model calls
   than without it (the with-and-without baseline);
-  (not measured; create mode saves a skill since [stage 250](agent-architecture-changes.md#stage-250))
+  (not measured; create mode saves a skill since [stage 250](agent-architecture-changes.md#stage-250), and the
+  create harness's S1 and S2 measure it, [stage 251](agent-architecture-changes.md#stage-251))
 - an exported skill passes the specification's reference validator (`skills-ref validate`);
   (holds, stage 247: `skills-ref validate` 0.1.1 passes the five shipped skills and a store export;
   `test_agent_skills.py` mirrors its rules offline, and the store warns on a field outside the format)
