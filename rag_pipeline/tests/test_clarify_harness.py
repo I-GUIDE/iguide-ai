@@ -103,3 +103,54 @@ def test_an_unanswerable_task_is_right_when_it_refuses_without_a_value():
     assert C._catalogue_correct(False, refused) is True
     assert C._catalogue_correct(False, invented) is False
     assert C._catalogue_correct(True, {"correct": True}) is True
+
+
+# --- stage 249: the ask_user arm and repeated trials -------------------------------------------
+
+def test_the_ask_user_policy_offers_the_tool_and_runs_no_gate():
+    assert C.POLICY_ENV["ask_user"] == {"AGENT_CLARIFY_POLICY": "never", "AGENT_ASK_USER": "1"}
+    assert C.POLICY_ENV["ask"] == {"AGENT_CLARIFY_POLICY": "ask"}
+
+
+def test_a_turn_ending_on_the_model_s_question_is_recorded_as_tool_asked(tmp_path, monkeypatch):
+    answers = iter(["Which H3 resolution do you want?", f"At resolution 5: {H3_RES5}."])
+
+    def fake_turn(base, message, *, raw_log=None, **kw):
+        answer = next(answers)
+        events = [{"event": "result", "data": {"answer": answer}}]
+        if answer.startswith("Which"):
+            events.insert(0, {"event": "question", "data": {"question": answer}})
+        raw_log.write_text("\n".join(json.dumps(e) for e in events))
+        return {"answer": answer, "error": None, "seconds": 1.0, "tool_calls": []}
+
+    monkeypatch.setattr(C.client, "run_turn", fake_turn)
+    sim = _Sim([{"done": False, "reply": "Resolution 5."}, {"done": True}])
+    task = {"id": "X", "ambiguous": True, "check": "h3", "gold": {"h3": str(H3_RES5)},
+            "query": "Which grid cell contains both A and B?", "user_knows": "resolution 5"}
+    rec = C.converse("http://x", task, provider="p", model="m", sim=sim, out=tmp_path)
+    assert [t["tool_asked"] for t in rec["turns"]] == [True, False]
+    assert C.summarise([rec])["all"]["tool_asked"] == 1
+
+
+def test_trials_write_one_directory_each_and_rescore_reads_them(tmp_path, monkeypatch):
+    monkeypatch.setattr(C, "REPO", tmp_path)
+    monkeypatch.setattr(C, "start_server", lambda *a, **k: type("P", (), {"terminate": lambda self: None})())
+    import agent_runtime.executor_factory as ef
+    monkeypatch.setattr(ef, "build_llm", lambda *a, **k: _Sim([{"done": True}] * 10))
+    monkeypatch.setattr(C.client, "run_turn", lambda *a, **k: {
+        "answer": "d4fvty", "error": None, "seconds": 1.0, "tool_calls": []})
+    task = {"id": "G", "ambiguous": False, "check": "geohash", "gold": {"geohash": "d4fvty"},
+            "query": "Encode it.", "user_knows": ""}
+    s = C.run_policy("ask_user", [task], label="L", port=1, provider="p", model="m",
+                     parallel=1, max_followups=0, trials=3)
+    assert s["all"]["n"] == 3 and s["all"]["correct"] == 3
+    root = tmp_path / "gis_harness" / "runs" / "L" / "ask_user"
+    assert sorted(p.parent.name for p in root.glob("t*/G.json")) == ["t1", "t2", "t3"]
+    [again] = C.rescore("L")
+    assert again["all"]["n"] == 3
+
+
+def test_an_unknown_policy_is_refused_before_a_server_starts():
+    with pytest.raises(SystemExit):
+        C.run_policy("ask-user", [], label="L", port=1, provider="p", model="m",
+                     parallel=1, max_followups=0)

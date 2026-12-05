@@ -282,8 +282,8 @@ not be.
 **Done when:**
 - the gate's 14 tasks × 3 trials, run through the single loop with `ask_user`, score at least what
   the gate scored, with no question on the fully specified tasks;
-  (not measured: stage 108 ran no gate tasks through `ask_user`; the clarification gate's own run, stage 62,
-  was one trial)
+  (not measured yet: the harness arm is [stage 249](agent-architecture-changes.md#stage-249), `clarify --policies
+  ask,ask_user --trials 3`; the gate's own run, stage 62, was one trial)
 - a tool whose manifest demands approval does not run without it, whatever the model does;
   (holds for a guard's *ask*: `test_ask_user.py`, the call is NOT RUN, and an approval is for the exact call
   and used up by one run. No manifest field demands approval; a guard plugin does)

@@ -1,7 +1,11 @@
 """Does asking the user help? Three clarification policies, a simulated user, one task set.
 
     python -m gis_harness.clarify --tasks-file TASKS.json --label clarify-1 \\
-        --policies never,assume,ask --model lumen:deepseek-v4-flash [--port 5340]
+        --policies never,assume,ask --model lumen:deepseek-v4-flash [--port 5340] [--trials 3]
+
+`ask_user` is a fourth policy (stage 249): no gate, and the loop is offered the `ask_user` tool
+(AGENT_ASK_USER=1, agent_runtime/ask_user.py), so the model decides mid-turn whether to ask. A
+turn that ends on its question carries a `question` event, recorded as `tool_asked`.
 
 Each policy gets its own local server (AGENT_CLARIFY_POLICY, agent_runtime/clarify_policy.py),
 and every task is run as a CONVERSATION: the question; then, while the agent's reply asks the
@@ -171,6 +175,22 @@ def _gate_fired(events_path: Path) -> Optional[bool]:
     return None
 
 
+# What each policy sets on its server. The gate's three are AGENT_CLARIFY_POLICY's own values.
+POLICY_ENV = {"never": {"AGENT_CLARIFY_POLICY": "never"},
+              "assume": {"AGENT_CLARIFY_POLICY": "assume"},
+              "ask": {"AGENT_CLARIFY_POLICY": "ask"},
+              "ask_user": {"AGENT_CLARIFY_POLICY": "never", "AGENT_ASK_USER": "1"}}
+
+
+def _tool_asked(events_path: Path) -> bool:
+    """Whether the turn ended on the model's own question (an ``ask_user`` call)."""
+    try:
+        return any(json.loads(line).get("event") == "question"
+                   for line in events_path.read_text().splitlines())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def converse(base_url: str, task: Dict[str, Any], *, provider: str, model: str, sim: Any,
              out: Path, max_followups: int = 2) -> Dict[str, Any]:
     from . import tasks as T
@@ -200,6 +220,7 @@ def converse(base_url: str, task: Dict[str, Any], *, provider: str, model: str, 
         last = turn
         turns.append({"user": message, "answer": turn.get("answer"), "error": turn.get("error"),
                       "seconds": turn.get("seconds"), "gate_asked": turn["gate_asked"],
+                      "tool_asked": _tool_asked(ev),
                       "tool_calls": len(turn.get("tool_calls") or [])})
         if turn.get("error") or not turn.get("answer"):
             break
@@ -242,8 +263,8 @@ def rescore(label: str) -> List[Dict[str, Any]]:
     results = []
     for pol_dir in sorted(p for p in base.iterdir() if p.is_dir()):
         recs = []
-        for f in sorted(pol_dir.glob("*.json")):
-            if f.name == "summary.json":
+        for f in sorted(pol_dir.rglob("*.json")):   # t1/, t2/ ... when the run had --trials
+            if f.name == "summary.json" or "_data" in f.parts:
                 continue
             rec = json.loads(f.read_text())
             cat = T.BY_ID.get(rec["task"])
@@ -264,6 +285,7 @@ def summarise(records: List[Dict[str, Any]]) -> Dict[str, Any]:
         return {"n": len(rs), "correct": sum(r["correct"] for r in rs),
                 "lenient": sum(r["lenient"] for r in rs),
                 "asked": sum(1 for r in rs if r["asked"]),
+                "tool_asked": sum(1 for r in rs if any(t.get("tool_asked") for t in r.get("turns") or [])),
                 "needless_asks": sum(r["needless_ask"] for r in rs),
                 "turns_mean": round(sum(r["n_turns"] for r in rs) / n, 2),
                 "seconds_mean": round(sum(r["seconds"] for r in rs) / n, 1),
@@ -274,9 +296,12 @@ def summarise(records: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def run_policy(policy: str, tasks: List[Dict[str, Any]], *, label: str, port: int,
-               provider: str, model: str, parallel: int, max_followups: int) -> Dict[str, Any]:
+               provider: str, model: str, parallel: int, max_followups: int,
+               trials: int = 1) -> Dict[str, Any]:
     from agent_runtime.executor_factory import build_llm
 
+    if policy not in POLICY_ENV:
+        raise SystemExit(f"unknown policy {policy!r}; choose from {', '.join(POLICY_ENV)}")
     root = REPO / "gis_harness" / "runs" / label / policy
     root.mkdir(parents=True, exist_ok=True)
     # The simulated user runs in THIS process, which is a harness, not a deployment: Lumen is
@@ -285,16 +310,21 @@ def run_policy(policy: str, tasks: List[Dict[str, Any]], *, label: str, port: in
 
     os.environ["AGENT_MODE"] = "local"
     sim = build_llm(provider, model)            # before the server, so a failure leaks nothing
-    proc = start_server(port, root / "server.log", extra_env={"AGENT_CLARIFY_POLICY": policy})
+    proc = start_server(port, root / "server.log", extra_env=POLICY_ENV[policy])
     records: List[Dict[str, Any]] = []
     lock = threading.Lock()
     try:
-        def one(task):
+        def one(item):
+            trial, task = item
+            # One directory per trial, so a task's files from trial 1 are not overwritten.
+            out = root if trials == 1 else root / f"t{trial}"
+            out.mkdir(parents=True, exist_ok=True)
             try:
                 rec = converse(f"http://localhost:{port}", task, provider=provider, model=model,
-                               sim=sim, out=root, max_followups=max_followups)
+                               sim=sim, out=out, max_followups=max_followups)
+                rec["trial"] = trial
             except Exception as exc:  # noqa: BLE001 - one task never sinks the run
-                rec = {"task": task["id"], "ambiguous": bool(task.get("ambiguous")),
+                rec = {"task": task["id"], "trial": trial, "ambiguous": bool(task.get("ambiguous")),
                        "error": f"{type(exc).__name__}: {exc}", "correct": False,
                        "lenient": False, "asked": 0, "needless_ask": False, "n_turns": 0,
                        "seconds": 0.0}
@@ -305,7 +335,7 @@ def run_policy(policy: str, tasks: List[Dict[str, Any]], *, label: str, port: in
                       f" asked={rec['asked']} turns={rec['n_turns']} {rec['seconds']}s"
                       f"{' ERR ' + str(rec['error'])[:80] if rec.get('error') else ''}", flush=True)
         with ThreadPoolExecutor(max_workers=max(1, parallel)) as pool:
-            list(pool.map(one, tasks))
+            list(pool.map(one, [(k, task) for k in range(1, trials + 1) for task in tasks]))
     finally:
         proc.terminate()
     summary = summarise(records)
@@ -322,6 +352,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--port", type=int, default=5340)
     ap.add_argument("--parallel", type=int, default=1, help="conversations in flight per policy")
     ap.add_argument("--max-followups", type=int, default=2)
+    ap.add_argument("--trials", type=int, default=1, help="conversations per task per policy")
     ap.add_argument("--only", default="", help="comma-separated task ids")
     ap.add_argument("--rescore", action="store_true", help="re-score a finished --label, no calls")
     a = ap.parse_args(argv)
@@ -341,7 +372,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         results = list(pool.map(lambda ip: run_policy(ip[1], tasks, label=a.label,
                                                       port=a.port + ip[0], provider=provider,
                                                       model=model, parallel=a.parallel,
-                                                      max_followups=a.max_followups),
+                                                      max_followups=a.max_followups,
+                                                      trials=a.trials),
                                 enumerate(policies)))
     out = REPO / "gis_harness" / "runs" / a.label / "summary.json"
     out.write_text(json.dumps(results, indent=1))

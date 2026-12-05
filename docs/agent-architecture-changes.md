@@ -261,6 +261,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 246 | [A tolerance means what it says at any magnitude; the C8 to C11 baseline](#stage-246) | 2026-12-05 | C8 to C11 on `8ab4f65`: 12 of 12 verified, none claimed. C10's follow-up discriminates (3/3 with the plugin, 0/3 without). 4139145.7 against 4139145.6 ± 0.1 failed by float noise; the runner and the quote check now allow a few ulps |
 | 247 | [The shipped skills and the store's exports pass the format's reference validator](#stage-247) | 2026-12-05 | `skills-ref validate` 0.1.1 refused all three shipped skills and the generated one (a top-level `tags`; `allowed-tools: []`). Tags move to `metadata`, the emitter writes the format, and the store warns on a field outside it. Five of five shipped skills and a store export now pass |
 | 248 | [Three gallery and network claims that held untested now have tests](#stage-248) | 2026-12-05 | A tool plugin fetched from a repository is tested, pinned, and moves only on its owner's update; a create-mode export fetched back keeps its content version and grade; two users' runs back to back carry only their own network. Test-only: no code changed |
+| 249 | [The clarification harness gets an `ask_user` arm and repeated trials](#stage-249) | 2026-12-05 | `gis_harness.clarify --policies ask,ask_user --trials 3` measures the plan's ask_user criterion against stage 62's gate on its 14 tasks. Driver only; the run is sent to the server |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24539,3 +24540,45 @@ user's runs").
   `test_sandboxed_plugins.py`, which runs a plugin's tests in this interpreter.
 
 GitHub skills, sandboxed plugins, plugin round trip and egress: 95 passed.
+
+## Stage 249 — The clarification harness gets an `ask_user` arm and repeated trials {#stage-249}
+
+*2026-12-05. `gis_harness/clarify.py`, `rag_pipeline/tests/test_clarify_harness.py`.*
+
+**Why.** The plan's first ask_user item asks that "the gate's 14 tasks × 3 trials, run through the
+single loop with `ask_user`, score at least what the gate scored, with no question on the fully
+specified tasks".
+- Stage 108 built `ask_user` and ran none of those tasks through it.
+- The gate's own run (stage 62, `clarify-1`) was one trial: 9 of 14 correct, 7 asked, 0 needless.
+- Its notes say the gate's decision varied between runs, so a rate needs repeated trials.
+- `gis_harness.clarify` had neither an `ask_user` arm nor a trial count.
+
+**Change.**
+- **The `ask_user` policy.** Its server runs with `AGENT_CLARIFY_POLICY=never` (no gate) and
+  `AGENT_ASK_USER=1`, so the loop is offered the tool and decides mid-turn whether to ask.
+  - Each policy's environment is one table, `POLICY_ENV`.
+  - A name outside it stops the run before any server starts.
+- **What a question looks like.**
+  - A turn that ends on the model's question carries a `question` event.
+  - Each turn records it as `tool_asked`, and the summary counts conversations with one.
+  - The simulated user's verdict (`asked`) is still the measure the gate was scored by. The new
+    field says which mechanism asked.
+- **Trials.** `--trials N` runs each task N times per policy, one directory per trial (`t1/`,
+  `t2/` ...), so a trial's files are not overwritten. `--rescore` reads them all.
+- **The loop.** Both arms run on the default loop, which has been the single loop since stage 167.
+  The gate is a graph node before the loop, so `ask` still runs it.
+
+**Tests.** `test_clarify_harness.py`, all of which failed before the change (no `POLICY_ENV`, no
+`trials`):
+- `test_the_ask_user_policy_offers_the_tool_and_runs_no_gate`;
+- `test_a_turn_ending_on_the_model_s_question_is_recorded_as_tool_asked`;
+- `test_trials_write_one_directory_each_and_rescore_reads_them`;
+- `test_an_unknown_policy_is_refused_before_a_server_starts`.
+
+Clarification harness: 15 passed.
+
+**The run.** Sent to the server session:
+- the command is `--policies ask,ask_user --trials 3` on stage 62's task file, Lumen
+  deepseek-v4-flash;
+- the task file is kept outside the repository with the benchmark items;
+- its results will be recorded here when they arrive.
