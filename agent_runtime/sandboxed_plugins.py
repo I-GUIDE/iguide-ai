@@ -737,7 +737,7 @@ def _check_network(raw: Any, error: Callable[[str], None]) -> Optional[Dict[str,
     return {"hosts": clean}
 
 
-def run_network(manifest: Mapping[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+def run_network(manifest: Mapping[str, Any], grants: Any = ()) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """The network one call of a user's tool runs with, and what to tell the model about it
     (stage 254). ``(profile, report)``: the profile grants the declared hosts that the user's own
     network already allows, and nothing else; the report is empty when the tool declared none.
@@ -763,12 +763,17 @@ def run_network(manifest: Mapping[str, Any]) -> Tuple[Dict[str, Any], Dict[str, 
                                          f"(per-user network profiles, {policy.PROFILES_ENV}, are off)"))
         return dict(OFFLINE), report
     eff = compute_env.effective()
+    # Hosts the user allowed for this plugin only (stage 193.12): like the hosts of their own
+    # network, within their level and the deployment's, and only those the plugin declared.
+    granted = [h for h in (grants or ()) if h in declared]
     lvl, allowed = policy.run_allowlist(policy.level(), public_data_tools.bridge_hosts(),
                                         policy.extra_hosts(), {"level": eff["level"],
-                                                               "hosts": list(eff.get("hosts") or [])})
+                                                               "hosts": [*list(eff.get("hosts") or []), *granted]})
     reachable = [h for h in declared if policy.host_permitted(h, lvl, allowed) is None]
     missing = [h for h in declared if h not in reachable]
     report["reachable"] = reachable
+    if granted:
+        report["granted_for_this_plugin"] = [h for h in granted if h in reachable]
     if missing:
         report["not_reachable"] = missing
         report["next"] = ("Outside the user's network: ask for each with request_network_host, which "
@@ -953,7 +958,7 @@ def make_tool(record: Mapping[str, Any], files: Mapping[str, bytes], session: Op
         code = _harness(files, entry, [{"name": tool["name"], "args": args, "files": call_files}])
         where = str(record.get("runs_on") or SANDBOX)
         if where == SANDBOX:
-            profile, network = run_network(m)
+            profile, network = run_network(m, record.get("allow_hosts") or ())
             with plugin_run_network(profile):
                 result = _executor().execute(code, dependencies=requirements or None, input_files=staging,
                                              session=session, label=tool["name"])

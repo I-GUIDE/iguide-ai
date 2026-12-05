@@ -199,6 +199,18 @@ def make_blueprint(caller: Caller) -> Blueprint:
         logger.info("Plugin runs on: %s %s", skill_id, data["where"])
         return jsonify(user_skills.view(record, user))
 
+    @bp.route("/agent/skills/<skill_id>/hosts", methods=["PUT"])
+    @guarded
+    def plugin_hosts(user, skill_id):
+        """PUT ``{hosts: [...]}``: the declared hosts the caller allows this installed plugin to
+        reach, for this plugin only (stage 193.12). An empty list takes every grant back."""
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict) or not isinstance(data.get("hosts"), list):
+            return jsonify({"error": "send {\"hosts\": [\"api.example.org\"]}, or [] to allow none"}), 400
+        record = user_skills.set_plugin_hosts(user, skill_id, data["hosts"])
+        logger.info("Plugin hosts: %s %d", skill_id, len(data["hosts"]))
+        return jsonify(user_skills.view(record, user))
+
     @bp.route("/agent/skills/<skill_id>/switch", methods=["PUT"])
     @guarded
     def switch(user, skill_id):

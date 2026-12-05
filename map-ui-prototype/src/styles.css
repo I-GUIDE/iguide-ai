@@ -1240,3 +1240,12 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .nb-hub-input input { font: inherit; font-size: 13px; padding: 2px 6px; border: 1px solid var(--brand); border-radius: 5px; min-width: 0; }
 .nb-hub-why { font-size: 11.5px; color: var(--muted); }
 .nb-hub-pick { list-style: none; margin: 0; padding: 4px; border-bottom: 1px solid var(--line); max-height: 180px; overflow: auto; background: var(--soft); }
+
+/* One plugin's settings page in the Tools tab (stage 193.12). */
+.psettings { display: flex; flex-direction: column; gap: 10px; padding: 4px 2px 16px; }
+.psettings-back { align-self: flex-start; font-size: 13px; }
+.psettings-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.psettings-section { border-top: 1px solid var(--line, #e3e3e3); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.psettings-section h4 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; opacity: 0.7; }
+.psettings-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.psettings-host { display: flex; flex-direction: column; gap: 2px; }

@@ -51,7 +51,14 @@ export interface SkillView {
   view?: { title: string; entry: string; capabilities: { id: string; allows: string }[] };
   /** The hosts a tool plugin's code fetches from (stage 254): declared, never granted by
    *  installing; `allows` is the server's sentence for the card. */
-  network?: { hosts: string[]; allows: string };
+  network?: {
+    hosts: string[]; allows: string;
+    /** Declared hosts the user allowed for this plugin only (stage 193.12). */
+    allowed?: string[];
+    /** What each declared host reaches now, for the user who installed it. */
+    status?: { declared?: string[]; reachable?: string[]; not_reachable?: string[];
+               granted_for_this_plugin?: string[]; why?: string };
+  };
   /** A plugin's layer rules (stage 220): the installed version's, checked by the host. */
   layerRules?: import('./plugins/map/layerRules').LayerRule[];
   /** Subagent definitions and skills a tool plugin carries (stage 234); they join the installer's
@@ -236,6 +243,11 @@ export async function setSkillOn(cfg: AgentConfig, id: string, on: boolean): Pro
  *  (stage 193.11). */
 export async function setSkillRunsOn(cfg: AgentConfig, id: string, where: string): Promise<SkillView> {
   return call(cfg, `/agent/skills/${enc(id)}/runs-on`, { method: 'PUT', body: JSON.stringify({ where }) }, true);
+}
+
+/** The hosts a plugin declared that the user allows it to reach, for it only (stage 193.12). */
+export async function setSkillHosts(cfg: AgentConfig, id: string, hosts: string[]): Promise<SkillView> {
+  return call(cfg, `/agent/skills/${enc(id)}/hosts`, { method: 'PUT', body: JSON.stringify({ hosts }) }, true);
 }
 
 export async function setSkillPublic(cfg: AgentConfig, id: string, on: boolean): Promise<SkillView> {

@@ -4,6 +4,7 @@ import type { AgentConfig } from '../agentClient';
 import { host } from '../shell/host';
 import { useShell } from '../shell/ShellContext';
 import type { Shell } from '../shell/plugin';
+import { RUNNER_LABEL, openSettings } from './PluginSettings';
 import { SegmentedControl } from './SegmentedControl';
 import {
   type GithubPreview, type ReportItem, type SkillIssue, type SkillListing, type SkillView, REPORT_MAX_CHARS,
@@ -11,9 +12,6 @@ import {
   listSkills, openSharedSkill, previewGithub, reportSkill, resolveReports, setSkillPublic, setSkillVerified,
   shareSkill, skillExportUrl, skillShareUrl, uninstallSkill, setSkillOn, setSkillRunsOn, unshareSkill, updateFromGithub,
 } from '../skills';
-
-/** How a place a plugin may run is named to its user (stage 193.11). */
-const RUNNER_LABEL: Record<string, string> = { hub: 'my JupyterHub' };
 
 // Skills in the Tools tab (architecture stage 115). Installed shows the user's own skills and
 // the ones they installed; Market shows public skills of others. Listed is not installed: a skill
@@ -166,6 +164,10 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
         <button type="button" className="demoback" aria-expanded={open} onClick={onToggle}>
           {open ? 'Close' : 'Read it'}
         </button>
+        {(skill.installed || skill.mine) && (
+          <button type="button" className="demoback" aria-label={`Settings for ${skill.name}`}
+                  onClick={() => openSettings({ kind: 'skill', id: skill.id })}>Settings</button>
+        )}
         {!skill.installed && (
           <button type="button" className="demoback" disabled={busy}
                   onClick={() => act(() => installSkill(cfg, skill.id), `Installed ${skill.name}.`)}>Install</button>

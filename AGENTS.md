@@ -1019,7 +1019,9 @@ is Linux without root: `hub_conda_kernel` (stage 193.10) makes a conda env in `~
 it as a kernel started through `<conda> run -p`, because a kernelspec does not activate an env. A user's
 own tool plugin may run on their hub instead of the sandbox (stage 193.11): runners are registered
 (`sandboxed_plugins.register_runner`), the user chooses per plugin (`user_skills.set_runs_on`), and
-someone else's plugin stays in the sandbox, where its declared network is all it reaches.
+someone else's plugin stays in the sandbox, where its declared network is all it reaches. Every plugin has a
+settings page in the Tools tab (stage 193.12), and a user may allow a host a plugin declared for that
+plugin only (`user_skills.set_plugin_hosts`, `allow_hosts`), within their level and the deployment's.
 
 **A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
 `skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at

@@ -265,6 +265,11 @@ export interface PluginRow {
   /** `install`: an admin-made built-in offered in the Market, off until the user installs it
    *  (stage 182). `always`, or absent from an older agent: on wherever its gate is open. */
   offer?: 'always' | 'install';
+  /** The attach points it uses in a turn, the stream events it sends and the request fields it
+   *  reads (stage 193.12), for its settings page. Absent from an older agent. */
+  hooks?: string[];
+  events?: string[];
+  request_fields?: string[];
 }
 
 export interface PluginList {

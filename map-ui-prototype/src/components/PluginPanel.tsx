@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useStore } from '../shell/store';
+import { PluginSettings, openSettings, settingsStore } from './PluginSettings';
 
 import type { AgentConfig, PluginList, PluginRow } from '../agentClient';
 import { PLACE_WORDS, drawable, panelPlace } from '../panels';
@@ -159,6 +161,8 @@ function Installed({ list, loading, openPanelIds, places, onTogglePanel, onPromp
             <span>{offForMe ? 'Off for me' : 'On for me'}</span>
           </label>
         )}
+        <button type="button" className="demoback" aria-label={`Settings for ${row.id}`}
+                onClick={() => openSettings({ kind: 'builtin', id: row.id })}>Settings</button>
         {fromMarket && switches?.canEdit && (
           <button type="button" className="demoback" onClick={() => uninstall(row.id)}
                   aria-label={`Uninstall ${row.id}`}>Uninstall</button>
@@ -262,6 +266,11 @@ export function PluginPanel(p: Props) {
     if (p.live) void fetchToolSwitches(p.cfg).then((s) => setStandIn(s?.standIn ?? null));
     else setStandIn(null);
   }, [p.cfg, p.live]);
+  // One plugin's settings page (stage 193.12), in place of the lists until its Back is pressed.
+  const settingsOpen = useStore(settingsStore, (s) => s.target !== null);
+  if (settingsOpen) {
+    return <div className="demopanel pluginpanel" aria-label="Tools"><PluginSettings cfg={p.cfg} /></div>;
+  }
   return (
     <div className="demopanel pluginpanel" aria-label="Tools">
       {/* Stays in view while the list scrolls: the list is long, and the way to the Market

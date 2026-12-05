@@ -210,6 +210,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 193.9 | [A conversation's code on the user's JupyterHub](#stage-193-9) | 2026-12-05 | Asked: "Build it" (the hub as where a conversation's code runs, chosen by the user, each run approved). A composer toggle sends `codeOnHub`; `execute_code` is left out and `hub_run_code` runs on the hub, its outputs copied back with file_ids. Compared with Open WebUI's separation of users |
 | 193.10 | [A conda environment as a hub kernel](#stage-193-10) | 2026-12-05 | Asked: "but is jupyter a Linux env? seems I cannot install or run non-python stuff", then "Let the agent set up a conda env as a kernel". `hub_conda_kernel`: an env in `~/envs`, registered in the user's kernelspecs, started through `<conda> run -p`, checked by starting it once |
 | 193.11 | [A user's own plugin on their JupyterHub](#stage-193-11) | 2026-12-05 | Asked: "Build option B". A user's own tool plugin may run on their hub server instead of the sandbox, chosen per plugin in the Tools tab; runners are registered like kernel launchers; someone else's plugin stays in the sandbox |
+| 193.12 | [A settings page per plugin, and network grants per plugin](#stage-193-12) | 2026-12-05 | Asked: "Can we add setting page for each plugin to change these settings and permissions?" Built-ins and user plugins get one page each in the Tools tab; a user can allow a host a plugin declared for that plugin only |
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
@@ -22194,6 +22195,49 @@ on …" made one call; it reported host `jupyter-iguide-2duser-2d137206` and the
 for the turn. **First run, a correction:** the call's folder was removed but its empty parents
 (`iguide-agent/<conversation>/`, `iguide-agent/`) stayed; the cleanup now removes them while
 empty, and the second run left nothing.
+
+## Stage 193.12 — A settings page per plugin, and network grants per plugin {#stage-193-12}
+
+**Asked** (2026-12-05): "Can we add setting page for each plugin to change these settings and
+permissions?" Asked back and answered: every plugin gets a page (built-ins and user plugins), and
+a user may grant network access per plugin.
+
+**Where the settings were.** On/off was a switch on each row (built-ins, stage 185; installed
+skills and plugins); where a user's own plugin runs, a switch on its row (193.11); version, update
+and uninstall, buttons on its row; sharing, in the row's expanded view. A plugin's network was not
+per plugin at all: a user's tool reached only the hosts it declared that were also on the user's
+one network list for all their code (stage 254). What a plugin can do showed only as chips with
+tooltips.
+
+**The page** (`map-ui-prototype/src/components/PluginSettings.tsx`, a Settings button on every row
+of the Tools tab, in place of the lists until "All tools"):
+
+- a built-in: on or off for you, or why it stays on (`alwaysOn`); what it can do, from new catalog
+  fields (`hooks`: the attach points its manifest uses, `events`, `request_fields`, the same for
+  every caller, so the cached catalog stays built as nobody), in words per attach point; when it
+  joins a turn and what turns it on in this deployment;
+- a skill or user plugin: on or off for you, the installed version and an update, where it runs
+  (193.11), its declared hosts each with a switch "Allow for this plugin" and what that host
+  reaches now, what it can do (tool, guards, check, view capabilities, panel, carried subagents
+  and skills), and uninstall.
+
+**Per-plugin network grants** (`user_skills.set_plugin_hosts`, `PUT /agent/skills/<id>/hosts`, the
+install record's `allow_hosts`). A grant names hosts the plugin declared, each checked as a host
+added to the user's own network is (`compute_env.check_host`: a public name, not blocked by the
+deployment). `run_network(manifest, grants)` adds them to that run's profile as if they were on the
+user's list, for that plugin's runs only, within the user's level and the deployment's: a user at
+level `off` gets nothing from a grant, and the deployment's ceiling and blocklist still decide.
+The view reports, per declared host, whether it is reachable now and whether through a grant.
+Before, the way to let one plugin reach a host was to add the host to the user's network for all
+their code; a grant is narrower.
+
+**Checked in the browser** (local mode, two plugins of the dev user's own): the station-fetch
+plugin's page showed its two declared hosts; switching "Allow for this plugin" on for one stored
+the grant (`PUT …/hosts`, 200) and the page then said it is not reachable because this
+deployment gives code no network, which is true of a local run (egress off). The map built-in's
+page listed what it does (checks the answer, sees results, fills part of the instructions, sends
+`map_action` and `map_layer`, reads `mapState`) and why it stays on. No page errors. A grant
+reaching a host through the egress proxy was tested offline only (`test_plugin_settings.py`).
 
 ## Stage 210 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-210}
 
