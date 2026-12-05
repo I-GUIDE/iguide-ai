@@ -129,7 +129,7 @@ def test_a_cell_runs_over_the_websocket_and_the_operations_are_the_servers_calls
     ch = hub_kernel.HubChannel(hub, "f/a.ipynb")
     ch.recv(1)                                   # ready
     got = protocol.execute(ch, "6 * 7", "s", 5)
-    assert got["outputs"][0]["text"] == "42" and not got["timed_out"]
+    assert got["outputs"][0]["data"]["text/plain"] == "42" and not got["timed_out"]
     ch.op("interrupt")
     ch.op("restart")
     assert ch.recv(1) == {"bridge": "restarted"}
@@ -234,6 +234,25 @@ def test_a_kernel_elsewhere_installs_nothing_in_the_sandbox_and_says_where_files
     assert got["ok"] and got["kernel"]["backend"] == "hub", got
     assert any("not installed: shapely" in n and "%pip install" in n for n in got["notes"])
     assert any("runs on the hub" in n and "iguide-agent/x" in n for n in got["notes"])
+
+
+@kernel
+def test_a_sandbox_kernel_is_not_elsewhere(monkeypatch):
+    """The first version compared a channel's transport name ("local-unsafe", "docker") with
+    "sandbox", so every sandbox kernel after the first call skipped its installs and said it ran
+    on the hub (caught by the full suite, stage 193.3)."""
+    from agent_runtime.plugins.packages.notebook import kernel_tools
+
+    calls = []
+    real = kernel_tools._install
+    monkeypatch.setattr(kernel_tools, "_install", lambda *a, **k: calls.append(1) or real(*a, **k))
+    t = {x.name: x for x in nbp.make_notebook_tools(SESSION, None, executor=LocalSubprocessExecutor())}
+    t["notebook_edit"].invoke({"path": "a.ipynb", "action": "insert", "source": "6 * 7"})
+    for _ in range(2):
+        got = json.loads(t["notebook_execute"].invoke({"path": "a.ipynb", "cells": "0"}))
+        assert got["ok"] and not any("runs on the" in n for n in got.get("notes", [])), got
+    assert len(calls) == 2, "the sandbox install step runs on every call, the kernel's first and later"
+    assert not live_kernels.elsewhere(live_kernels.get(session_workspace_dir(SESSION), "a.ipynb"))
 
 
 # --- a real hub, opted in ---------------------------------------------------------------------

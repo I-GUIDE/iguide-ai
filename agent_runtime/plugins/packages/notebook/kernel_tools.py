@@ -171,8 +171,7 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
     notes: List[str] = []
     # A kernel outside the sandbox (stage 193.3, the hub) has its own packages: the sandbox's
     # install step would install where that kernel cannot import from.
-    elsewhere = (kernel.backend if kernel is not None else live_kernels.chosen_backend()) != live_kernels.SANDBOX
-    if elsewhere:
+    if live_kernels.elsewhere(kernel):
         installed, install_error = [], None
         if dependencies:
             notes.append(f"not installed: {', '.join(dependencies)}. This kernel runs on the hub, with the "
@@ -277,7 +276,7 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
     if installed:
         out["installed"] = installed
     live = live_kernels.get(ws, rel)
-    if live is not None and live.backend != live_kernels.SANDBOX:
+    if live is not None and live_kernels.elsewhere(live):
         where = getattr(live.channel, "where", "")
         notes.append(f"this kernel runs on the {live.backend}, with its packages and network; a file a "
                      f"cell writes is there{f' (in {where})' if where else ''}, not in the working directory")

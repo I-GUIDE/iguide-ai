@@ -76,6 +76,15 @@ def register_launcher(name: str, launch: Callable[..., Any]) -> None:
     LAUNCHERS[name] = launch
 
 
+def elsewhere(kernel: Optional["LiveKernel"] = None) -> bool:
+    """Whether this kernel (or, with none, the next one started) runs outside the sandbox: on a
+    backend a plugin registered. A sandbox channel's own ``backend`` names its transport
+    ("docker", "service", "local-unsafe"), never "sandbox", so compare with the launchers."""
+    if kernel is not None:
+        return kernel.backend in LAUNCHERS
+    return chosen_backend() != SANDBOX
+
+
 def chosen_backend() -> str:
     """The backend new kernels start on (``BACKEND_ENV``): "sandbox", or a launcher's name."""
     return (os.environ.get(BACKEND_ENV) or SANDBOX).strip().lower() or SANDBOX

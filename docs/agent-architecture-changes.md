@@ -21422,6 +21422,13 @@ hub needed a channel (`platform_jupyter/hub_kernel.py`, `HubChannel`), not a sec
    - its idle culler;
    - whether a run there should ask first.
 
+**A bug the full suite caught.** As first pushed (`53b3d41`), "is this kernel elsewhere?" compared a
+channel's `backend` with "sandbox". A sandbox channel's `backend` names its transport ("docker",
+"service", "local-unsafe"), never "sandbox". So every sandbox kernel, from its second call on,
+skipped the dependency install and said it ran on the hub. Two tests failed (6055 passed).
+`live_kernels.elsewhere` now asks whether the backend is a registered launcher, and
+`test_a_sandbox_kernel_is_not_elsewhere` holds it.
+
 **Tests.** `rag_pipeline/tests/plugin_packages/platform_jupyter/test_hub_kernel.py` holds:
 
 - the channel's contract against a fake hub and websocket: ready, a cell, interrupt and restart
