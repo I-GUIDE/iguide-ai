@@ -63,6 +63,7 @@ A package is a folder:
 |---|---|
 | Fields and limits of `plugin.json`; requirements | `references/manifest.md` |
 | Rules for the user's map: group new layers, colour them, hide older ones | `references/manifest.md` (Layer rules) |
+| Buttons for the user: a prompt to send, a run of the tool, a change to the map's layers | `references/manifest.md` (A panel) |
 | Writing cases, comparing values, the grade | `references/tests.md` |
 | A test fails or the run crashes | `references/debugging.md` |
 | A panel of the plugin's own: a table editor, a chart, a form | `references/views.md` |

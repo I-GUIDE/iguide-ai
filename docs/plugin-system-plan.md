@@ -738,6 +738,9 @@ panel declared as a widget, and terrain's as elements. A button that runs one of
 tools directly ([stage 187](agent-architecture-changes.md#stage-187)). A button that changes
 layers already on the map, naming them by what drew them, their source, label or group, applied by
 the page with nothing sent to the server ([stage 221](agent-architecture-changes.md#stage-221)).
+A user's own plugin declares a panel the same way, elements only, its tool buttons limited to its
+own tool, opened from its row in Tools > Installed
+([stage 222](agent-architecture-changes.md#stage-222)).
 
 - **Where a panel goes:**
   - a section in the Plugins sidebar;

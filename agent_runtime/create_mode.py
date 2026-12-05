@@ -522,11 +522,23 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                                "issues": checked["issues"]}, default=str)
         # A view is opened headless where the deployment has a browser for it (stage 208).
         seen = view_check.check_package(files) if checked.get("view") else None
+        if not checked.get("runs_code", True) and not checked.get("view") and checked.get("panel") \
+                and not checked.get("layer_rules"):
+            # Only a panel (stage 222): data the page draws, read whole by the host.
+            return json.dumps({
+                "ok": True, "stage": "checks", "kind": "panel", "panel": checked.get("panel"),
+                "warnings": [i["message"] for i in checked["issues"] if i["level"] == "warning"],
+                "note": "A panel is data the page draws under Tools > Installed; nothing runs. A "
+                        "prompt button puts its text in the user's message box for them to send, "
+                        "and a map button changes layers already on the map.",
+                "next": "Check each button's text reads well with its fields filled in, then submit "
+                        "it with plugin_draft_submit."}, default=str)
         if not checked.get("runs_code", True) and not checked.get("view"):
-            # Only layer rules (stage 220): data the host has just read whole.
+            # Only layer rules (stage 220), with or without a panel: data the host has just read.
             return json.dumps({
                 "ok": True, "stage": "checks", "kind": "layer_rules",
                 "layer_rules": checked.get("layer_rules"),
+                **({"panel": checked["panel"]} if checked.get("panel") else {}),
                 "warnings": [i["message"] for i in checked["issues"] if i["level"] == "warning"],
                 "note": "Layer rules are data the map applies to each new layer; nothing runs, and "
                         "the host has read every value (layer_rules above is what the map will get).",

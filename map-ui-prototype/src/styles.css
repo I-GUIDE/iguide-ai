@@ -906,7 +906,9 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .declpanel { margin: 0 18px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px;
   background: var(--panel); display: grid; gap: 8px; min-width: 0; }
 .pluginpanel .declpanel { margin: 8px 0 0; }
-.declpanel-title { font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); }
+.declpanel-title { font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; justify-content: space-between; }
+.declpanel-close { border: 0; background: none; font-size: 16px; line-height: 1; color: var(--muted); cursor: pointer; padding: 0 2px; }
+.declpanel-close:hover { color: #111827; background: none; }
 .declpanel-text { margin: 0; font-size: 12.5px; line-height: 1.45; color: #3b4046; }
 .declpanel-said { margin: 6px 0 0; font-size: 12px; color: #4b5563; }
 .declpanel-field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }

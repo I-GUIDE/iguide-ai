@@ -46,6 +46,8 @@ export interface SkillView {
   view?: { title: string; entry: string; capabilities: { id: string; allows: string }[] };
   /** A plugin's layer rules (stage 220): the installed version's, checked by the host. */
   layerRules?: import('./plugins/map/layerRules').LayerRule[];
+  /** A panel the plugin declares (stage 222), of the version installed; drawn by the page. */
+  panel?: import('./panels').PanelDecl;
   /** The view's page, on a single plugin's card: what will run in the frame. */
   viewSource?: string;
   name: string;

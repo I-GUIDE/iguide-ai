@@ -50,8 +50,9 @@ export const TAB = 'plugins';       // the tab's id from when it was called Plug
 interface ToolsState {
   /** The agent's plugins. `undefined` until the first answer; null when it could not be asked. */
   list: PluginList | null | undefined;
-  /** The plugin whose panel is open, with the panel its manifest declares (stage 118). */
-  openPanel: { id: string; panel: PanelDecl } | null;
+  /** The plugin whose panel is open, with the panel its manifest declares (stage 118). `user`
+   *  for a user's own plugin (stage 222), whose panel is always drawn above the composer. */
+  openPanel: { id: string; panel: PanelDecl; user?: boolean } | null;
   /** A skill's share link opens this tab, where the skill is shown to read and install. */
   skillToken: string | null;
 }
@@ -110,8 +111,9 @@ function OpenPanel({ composer }: { composer: ComposerApi }) {
   const widget = host.keyed('panel.widgets', open.panel.widget);
   return (
     <>
-      {open.panel.slot === 'composer' && open.panel.elements && (
+      {(open.panel.slot === 'composer' || open.user) && open.panel.elements && (
         <DeclaredPanel panel={open.panel} busy={composer.busy}
+                       onClose={() => store.set((s) => ({ ...s, openPanel: null }))}
                        onPrompt={(t) => { composer.stage(t); composer.focus(); }}
                        onRunTool={(tool, args, label) => { void shell.runTool(open.id, tool, args, label); }} />
       )}
@@ -133,6 +135,16 @@ export const plugin: FrontendPlugin = {
       opensAtLoad: () => !!skillTokenFrom(),
     }, { key: TAB, order: 10 });
     h.add('composer.above', { Component: OpenPanel });
+    // A user's own plugin may declare a panel (stage 222): opened from its row, drawn above the
+    // composer like a built-in's. The listing carries the panel of the version installed.
+    h.add('tools.item.actions', {
+      label: (item) => (item.kind === 'plugin' && item.panel && item.installed && item.on !== false
+        ? 'Open its panel' : null),
+      run(item, shell) {
+        store.set((s) => ({ ...s, openPanel: { id: item.id, panel: item.panel as PanelDecl, user: true } }));
+        shell.foldSidebarIfNarrow();
+      },
+    });
     h.add('chat.starters', (shell) => activeWidget(shell)?.suggestions ?? null);
   },
 };

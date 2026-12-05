@@ -115,9 +115,10 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
     hooks = m.get("hooks")
     view = m.get("view")
     rules = m.get("layer_rules")
-    if tool is None and not hooks and view is None and rules is None:
+    panel = m.get("panel")
+    if tool is None and not hooks and view is None and rules is None and panel is None:
         error(f"{MANIFEST} needs a tool object (name, description, parameters), hooks, a view, "
-              "layer_rules, or a combination")
+              "layer_rules, a panel, or a combination")
         return out
     # Layer rules (stage 220) are data the map applies; nothing of them runs on the host.
     out["layer_rules"] = _check_layer_rules(rules, error) if rules is not None else None
@@ -205,11 +206,52 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
         if cases and not any(c.get("hook") == kind for c in cases):
             error(f"no test exercises the {kind} hook; add a case with \"hook\": \"{kind}\"")
     out["tool"] = {"name": tname, "description": tdesc, "parameters": params} if has_tool else None
+    # A panel (stage 222) is data the page draws, in the built-ins' shape.
+    out["panel"] = _check_panel(panel, out["tool"], error) if panel is not None else None
     out["provenance"] = _check_provenance(m.get("provenance"), error)
     out["entry"] = entry
     out["runs_code"] = runs_code
     out["ok"] = not any(i["level"] == "error" for i in issues)
     return out
+
+
+# --- a panel (stage 222) ---------------------------------------------------------------------------
+#
+# plugin-system-plan.md, frontend level 1: "Panels for users' own plugins ... the declaration format
+# is the same". So it is checked by the built-ins' own validator. Two rules more for a user's: the
+# page draws elements only (a widget is code this repository ships, named by a built-in), and a tool
+# button may run only this package's own tool, with arguments that are its parameters, because
+# panel_run runs only what the installed version's panel declares.
+
+def _check_panel(panel: Any, tool: Optional[Mapping[str, Any]], error: Any) -> Optional[Dict[str, Any]]:
+    from agent_runtime.plugins.manifest import PluginError, validate_panel
+
+    if isinstance(panel, Mapping) and panel.get("widget") is not None:
+        error("panel: a plugin's panel is elements only; widgets are the page's own")
+        return None
+    try:
+        validate_panel("panel", panel)
+    except PluginError as exc:
+        error(str(exc).replace("plugin panel: panel: ", "panel: "))
+        return None
+    own = (tool or {}).get("name") or ""
+    params = set((tool or {}).get("parameters") or {})
+    ok = True
+    for el in panel.get("elements") or []:
+        if el.get("action") != "tool":
+            continue
+        label = el.get("label")
+        if el.get("tool") != own:
+            error(f"panel: button {label!r} runs {el.get('tool')}, which is not this plugin's tool"
+                  + (f" ({own})" if own else " (it has none)"))
+            ok = False
+            continue
+        extra = sorted(set(el.get("args") or {}) - params)
+        if extra:
+            error(f"panel: button {label!r} sends {', '.join(extra)}, which is not one of {own}'s "
+                  f"parameters ({', '.join(sorted(params)) or 'none'})")
+            ok = False
+    return json.loads(json.dumps(panel)) if ok else None
 
 
 # --- layer rules (stage 220) ---------------------------------------------------------------------

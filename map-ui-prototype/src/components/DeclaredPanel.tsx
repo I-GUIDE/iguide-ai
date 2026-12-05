@@ -10,8 +10,10 @@ import { host } from '../shell/host';
 // (stage 221) changes layers already on the map, through whichever page plugin fills the
 // `panel.actions` slot for `map`; it says below the buttons what it did.
 
-export function DeclaredPanel({ panel, onPrompt, onRunTool, busy }: {
+export function DeclaredPanel({ panel, onPrompt, onRunTool, onClose, busy }: {
   panel: PanelDecl;
+  /** Closes the panel; drawn as a button beside its title when given. */
+  onClose?: () => void;
   onPrompt: (text: string) => void;
   /** Runs a tool button's call; a page without it draws tool buttons disabled. */
   onRunTool?: (tool: string, args: Record<string, unknown>, label: string) => void;
@@ -28,7 +30,10 @@ export function DeclaredPanel({ panel, onPrompt, onRunTool, busy }: {
   };
   return (
     <div className="declpanel" aria-label={panel.title}>
-      <div className="declpanel-title">{panel.title}</div>
+      <div className="declpanel-title">{panel.title}
+        {onClose && <button type="button" className="declpanel-close" aria-label={`Close ${panel.title}`}
+                            title="Close this panel" onClick={onClose}>×</button>}
+      </div>
       {elements.map((el, i) => {
         if (el.type === 'text') return <p key={i} className="declpanel-text">{el.text}</p>;
         if (el.type === 'input') {

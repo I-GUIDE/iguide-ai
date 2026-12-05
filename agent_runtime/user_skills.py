@@ -643,10 +643,10 @@ def set_on(user: Any, skill_id: str, on: bool) -> Dict[str, Any]:
 
 # --- the client's view ------------------------------------------------------------------------
 
-def _installed_rules(record: Mapping[str, Any], install: Mapping[str, Any]) -> Optional[List[Dict[str, Any]]]:
-    """The layer rules of the version *install* pinned (stage 220), checked again from its own
-    manifest: an edit does not move another user's install, so the page must not apply the
-    record's latest. None when that version has none or cannot be read."""
+def _installed_manifest(record: Mapping[str, Any], install: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """The manifest of the version *install* pinned, read from that version's own files: an edit
+    does not move another user's install, so what the page is handed must not be the record's
+    latest. None when it cannot be read."""
     if record.get("kind") != "plugin":
         return None
     try:
@@ -657,14 +657,48 @@ def _installed_rules(record: Mapping[str, Any], install: Mapping[str, Any]) -> O
     from agent_runtime import sandboxed_plugins
 
     try:
-        rules = sandboxed_plugins.manifest_of(files).get("layer_rules")
+        return sandboxed_plugins.manifest_of(files)
     except sandboxed_plugins.PluginPackageError:
         return None
+
+
+def _installed_rules(record: Mapping[str, Any], install: Mapping[str, Any]) -> Optional[List[Dict[str, Any]]]:
+    """The layer rules of the version *install* pinned (stage 220), checked again."""
+    rules = (_installed_manifest(record, install) or {}).get("layer_rules")
     if rules is None:
         return None
+    from agent_runtime import sandboxed_plugins
+
     problems: List[str] = []
     clean = sandboxed_plugins._check_layer_rules(rules, problems.append)
     return clean if clean and not problems else None
+
+
+def _installed_panel(record: Mapping[str, Any], install: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """The panel of the version *install* pinned (stage 222), checked again against that version's
+    own tool, since a tool button may run only what that panel declares."""
+    m = _installed_manifest(record, install) or {}
+    if m.get("panel") is None:
+        return None
+    from agent_runtime import sandboxed_plugins
+
+    tool = m.get("tool") if isinstance(m.get("tool"), dict) else None
+    problems: List[str] = []
+    clean = sandboxed_plugins._check_panel(m["panel"], tool, problems.append)
+    return clean if clean and not problems else None
+
+
+def installed_panel(user: Any, skill_id: str) -> Tuple[Dict[str, Any], Dict[str, Any], Optional[Dict[str, Any]]]:
+    """``(record, install, panel)`` of a plugin *user* installed and may still see (stage 222): what
+    a panel button of theirs may run. NotFound when it is not installed, or no longer visible."""
+    uid = _uid(user)
+    install = _install_of(uid, skill_id) if uid else None
+    if not install:
+        raise NotFound(skill_id)
+    record = _read_def(skill_id)
+    if record.get("kind") != "plugin" or not _can_view(record, user):
+        raise NotFound(skill_id)
+    return record, install, _installed_panel(record, install)
 
 
 def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[str, Any]:
@@ -703,6 +737,11 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
         rules = _installed_rules(record, install) if install else record.get("layer_rules")
         if rules:
             out["layerRules"] = rules
+        # A panel (stage 222): the installed version's for someone who installed it, since its
+        # tool buttons run only what that version declares; else the record's, for the card.
+        panel = _installed_panel(record, install) if install else record.get("panel")
+        if panel:
+            out["panel"] = panel
         if record.get("view"):
             from agent_runtime.sandboxed_plugins import VIEW_CAPABILITIES
 
@@ -792,6 +831,8 @@ def _apply(record: Dict[str, Any], checked: Mapping[str, Any], files: Mapping[st
         # Layer rules (stage 220): data the map applies, read again from the installed version's
         # manifest for the page (`_installed_rules`); kept here for the card.
         record["layer_rules"] = list(checked["layer_rules"]) if checked.get("layer_rules") else None
+        # A panel (stage 222): data the page draws; served from the installed version's manifest.
+        record["panel"] = dict(checked["panel"]) if checked.get("panel") else None
     if record["kind"] == "agent":
         spec = checked.get("agent") or {}
         record["agent"] = {"tools": spec.get("tools"), "max_steps": spec.get("max_steps")}
@@ -820,7 +861,8 @@ def _verify(checked: Mapping[str, Any], files: Mapping[str, bytes]) -> Optional[
         # grade of something nobody checked a value of. It cannot be listed either way.
         return {"grade": 3, "ran_at": _now(), "cases": [], "view_only": True}
     if not checked.get("runs_code", True):
-        # Only layer rules (stage 220): data, every value of which the host read in the checks.
+        # Only layer rules (stage 220) or a panel (stage 222): data, every value of which the host
+        # read in the checks.
         # Nothing runs, so it is graded as checked values are, and can be listed.
         return {"grade": 2, "ran_at": _now(), "cases": [], "data_only": True}
     from agent_runtime import sandboxed_plugins

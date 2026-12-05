@@ -68,3 +68,42 @@ layer as it arrives. They are data, not code. A plugin made only of `layer_rules
 
 A rule needs at least one of `group`, `color`, `opacity` and `hide_older`. Rules apply only for the
 user who installed the plugin and switched it on.
+
+## A panel
+
+A plugin can give the user buttons: a panel under Tools > Installed, opened from the plugin's row
+and drawn above the message box. It is data the page draws with its own controls, in the same
+shape as the agent's built-in panels. A plugin made only of a panel has no `tool.py` and no
+`tests.json`.
+
+```json
+{
+  "name": "ring-buffer",
+  "description": "Buffers the last layer by a distance, with buttons for it.",
+  "license": "MIT",
+  "tool": {"name": "ring_buffer", "description": "...", "parameters": {"distance_m": {"type": "number", "description": "metres"}}},
+  "panel": {"title": "Buffer", "slot": "composer", "elements": [
+    {"type": "input", "id": "dist", "label": "Distance (m)", "placeholder": "500"},
+    {"type": "button", "label": "Ask for it", "action": "prompt",
+     "template": "Buffer the last layer by {dist} m and put it on the map."},
+    {"type": "button", "label": "Run it", "action": "tool", "tool": "ring_buffer",
+     "args": {"distance_m": "{dist}"}},
+    {"type": "button", "label": "Hide buffers", "action": "map",
+     "map": {"action": "hide", "layers": {"tool": "ring_buffer"}}}
+  ]}
+}
+```
+
+| Element | What it is |
+|---|---|
+| `text` | A line of text, up to 500 characters |
+| `input` | A one-line field: `id` (lowercase), `label`, optional `placeholder` and `default` |
+| `choice` | 1 to 12 `options` of `{value, label}`, optional `default` |
+| `button`, `action: "prompt"` | Puts `template` in the message box, with each `{id}` filled from the fields; the user reads it and sends it |
+| `button`, `action: "tool"` | Runs this plugin's own tool now, without a model step. `args` maps the tool's parameters to values or `{id}` text. Only this plugin's tool, and only its parameters |
+| `button`, `action: "map"` | Changes layers already on the map. `map.action` is one of show, hide, show_only, remove, bring_to_front, send_to_back, zoom_to, group (with `label`), ungroup, opacity (with `value`, 0 to 1), color (with `#rrggbb`). `map.layers` names the layers by `tool` (a name or a list), `source`, `label` (a part of it) or `group` |
+
+`title` is up to 60 characters, a panel has 1 to 30 elements, and a field's `id` must come before
+any button that names it. A panel is elements only: the page's own widgets are not offered to a
+plugin. A tool button runs through the same path as the agent's call, with the user's guards, and
+the conversation's record shows it.

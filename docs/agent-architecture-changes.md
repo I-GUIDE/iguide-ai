@@ -234,6 +234,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 219 | [Layer groups and one colour, for the agent and the layer panel](#stage-219) | 2026-12-04 | The plan's level 2 listed grouping and restyling layers as not built. `map_action` gains `group`, `ungroup` and `color`; a group's name stands for its layers in any action; the request's map state carries each layer's group; the layer panel gathers a group under one header whose eye shows or hides all of it |
 | 220 | [A user's layer management as a plugin](#stage-220) | 2026-12-04 | Level 2's last item. A plugin may declare `layer_rules` in `plugin.json`: data the host checks and normalises, never code. The map applies an installed plugin's rules to each layer as it arrives (group it, colour it, set its opacity, hide older matching layers), matching on the tool that made the layer, its source or a part of its label. A rules-only package runs nothing, so it is graded and listable |
 | 221 | [A panel button that changes layers on the map](#stage-221) | 2026-12-04 | Level 1's third kind of button, which waited for level 2's groups. A declared button with `action: "map"` names a layer change and the layers it applies to by what drew them (a tool or several), source, a part of the label or a group; the page applies it as it applies a press in the layer panel, and nothing reaches the server. Terrain's panel gets "Only terrain" and "Hide terrain" |
+| 222 | [A user's own plugin can declare a panel](#stage-222) | 2026-12-05 | Stage 187's open item. `plugin.json` may carry `panel`, checked by the built-ins' own validator, elements only, a tool button limited to the package's own tool and its parameters. A panel-only package runs nothing and is graded as checked data. The card serves the installed version's panel; a tool button runs through `panel_run` as a built-in's does, for the user who installed the plugin and has it on |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -22645,3 +22646,90 @@ With `?ui-without=map` both buttons were disabled, titled "This page has no map"
 **Open.** A user's own plugin cannot declare a panel yet (stage 187's note stands), so map buttons
 are for built-ins; a user's rules (stage 220) are the user's route. `zoom_to` on several layers
 fits the first, as the agent's does.
+
+## Stage 222 — A user's own plugin can declare a panel {#stage-222}
+
+*2026-12-05. `agent_runtime/sandboxed_plugins.py`, `agent_runtime/user_skills.py`,
+`agent_runtime/panel_run.py`, `agent_runtime/create_mode.py`, `skills/writing-tool-plugins/`
+(`SKILL.md`, `references/manifest.md`), `map-ui-prototype/src/plugins/tools/index.tsx`,
+`src/components/DeclaredPanel.tsx`, `src/skills.ts`, `src/styles.css`. From stage 187's "Only
+built-in plugins declare panels", and the plan's level 1: "Panels for users' own plugins ... the
+declaration format is the same."*
+
+**Why.** A user's tool plugin reached the page only through the model (the agent calls its tool)
+or, since stage 139, through a view, which is a page of its own in a frame, graded 3 and never
+listable. The common case needs neither: a field and a button that runs the tool, a saved prompt,
+a button that hides the plugin's results on the map. Built-ins have had that since stages 118, 187
+and 221; a user's plugin had to ask the agent each time, spending a model turn on a call whose
+arguments the user already knew.
+
+**Change.**
+- **The declaration** (`_check_panel`): `panel` in `plugin.json`, checked by
+  `manifest.validate_panel`, the built-ins' own validator, so the two cannot drift. Two rules more:
+  - elements only. A widget is code this repository ships, named by a built-in, and a user's
+    plugin is never handed one;
+  - a tool button runs only this package's own tool ("runs dem_for_region, which is not this
+    plugin's tool (ring_buffer)"), and sends only its parameters ("sends radius, which is not one
+    of ring_buffer's parameters"). A tool button in a package with no tool is refused ("it has
+    none").
+  
+  A package may be only a panel (saved prompts, map buttons). It runs nothing, so `_verify` grades
+  it 2 `data_only`, as stage 220 does rules, and it can be listed. Create mode's
+  `plugin_draft_test` reports `kind: panel` for such a draft.
+- **The card** (`user_skills.view`) carries `panel`: the installed version's for someone who
+  installed it (`_installed_panel`, read from that version's `plugin.json` and checked again
+  against that version's tool), the record's for the author's card. Stage 220's
+  `_installed_rules` now shares one reader with it, `_installed_manifest`.
+- **A tool button, pressed** (`panel_run.run`). An id that is not a built-in is looked up as the
+  caller's installed plugin (`user_skills.installed_panel`):
+  - not installed, or no longer visible to them: 404, as for an unknown plugin;
+  - switched off by them (stage 185), or the `user_plugins` built-in switched off: 409
+    `switched_off`;
+  - the deployment left `user_plugins` out: 409 `gate_closed`.
+  
+  Then everything is the built-in path: only a call the installed version's panel declares, with
+  the arguments it declares; the `user_plugins` gate (code execution on); the tool built as a turn
+  of its owner builds it (`plugin.tools(ctx)`, in the sandbox), only the one whose name is the
+  record's tool; `run_tool_with_memo` with the guards, the turn log and the `via: panel` ledger
+  row. No new route: `POST /agent/plugins/<id>/run` already took any id.
+- **The page.** The tools plugin fills its own `tools.item.actions` slot with "Open its panel" for
+  an installed, switched-on plugin whose card has a panel. It opens through the same store as a
+  built-in's panel and is drawn above the message box by `OpenPanel`, whatever its slot says. Tool
+  buttons go through `shell.runTool` with the plugin's id, as a built-in's do. `DeclaredPanel` has a
+  close button now (`onClose`), for both.
+- **The guide.** `references/manifest.md` has "A panel": an example with all three buttons and a
+  table of the elements; `SKILL.md`'s table lists it.
+
+**Tests** (each failed before the change):
+- `rag_pipeline/tests/test_user_panels.py`, 15 tests; on the old code 13 failed. The two that
+  passed are refusals that held already, because an id the registry did not know was a 404: a call
+  no button declares, and a user who has not installed the plugin. The cases: the panel checked and
+  kept; five bad panels, each with its reason; a tool button with no tool; a panel-only package
+  graded 2 `data_only` with the sandbox set to fail the test if asked; the card carries the
+  installed version's panel while the author's edit moves their own; a press runs the owner's tool
+  (the sandbox replaced by a recording tool) and writes the ledger row; an extra argument runs
+  nothing; someone who has not installed it gets a 404, a switched-off plugin a 409, and neither
+  runs anything; a press uses the installed version's panel, not the author's newer one that pins
+  the value; create mode reports `kind: panel`.
+- `tsc` clean; `check:panels`, `check:shell`, `check:slots`, `check:tabs`, `check:mapbuttons`,
+  `check:skills`, `check:toolcontrols`, `check:hooks` pass. Map, plugin, panel, sandboxed, skills,
+  create mode, persona, single loop, layer, view and user tests: 1316 passed, 13 skipped. Guide and
+  create mode tests: 77 passed.
+
+**In the browser** (Vite dev server, Chromium; `/agent/plugins`, `/agent/skills` and the run route
+answered by the script). The listing held one installed plugin, `ring-buffer`, with a panel: a
+distance field, "Ask for it" (prompt), "Run it" (its tool) and "Hide buffers" (a map button on
+`tool: ring_buffer`). Its row in Tools > Installed had "Open its panel"; pressing it drew the
+Buffer panel above the message box. With the field empty the two buttons that need it were
+disabled. With 250: "Ask for it" put "Buffer the last layer by 250 m and put it on the map." in the
+composer; "Hide buffers" hid the buffer layer, left the schools, and said "Hid Buffer 500 m"; "Run
+it" sent `POST /agent/plugins/sk_ring/run` with `{tool: ring_buffer, args: {distance_m: "250"},
+threadId}`. The × closed the panel. No page errors.
+
+**Not measured.** On the deployed server, and a real sandboxed run from a press: this container has
+no sandbox image and cannot reach the server.
+
+**Open.** A user's panel is always drawn above the message box: the sidebar slot is drawn under a
+built-in's row in the plugin list, and a user's row is in a different section. A panel cannot yet
+show a tool result as a table (the plan's "table bound to a tool result's JSON"), for built-ins
+either.

@@ -109,6 +109,32 @@ def _approval_pending(thread_id: Optional[str], key: str) -> bool:
     return bool(last) and last.get("tool") == ask_user.APPROVAL and last.get("via") == PEER
 
 
+def _user_plugin(plugin_id: str, registry: Any):
+    """A plugin the caller installed (stage 222), as ``run`` needs it: the panel of the version they
+    installed, and the ``user_plugins`` built-in's gate and tools, which build a user's tools for a
+    turn (in the sandbox). Raises ``PanelRunError``: 404 when the caller has not installed it (or
+    may no longer see it), 409 when they switched it off or the deployment leaves users' tools out."""
+    from types import SimpleNamespace
+
+    from agent_runtime import identity, user_skills
+
+    try:
+        record, install, panel = user_skills.installed_panel(identity.personal_user(), plugin_id)
+    except user_skills.NotFound:
+        raise PanelRunError(f"no plugin {plugin_id} is loaded here", status=404) from None
+    if install.get("off"):
+        raise PanelRunError(f"{record.get('name') or plugin_id} is switched off for you "
+                            "(Tools > Installed)", status=409, reason="switched_off")
+    try:
+        host = registry.get("user_plugins")
+    except Exception:  # noqa: BLE001
+        raise PanelRunError("users' own tools are not available on this deployment", status=409,
+                            reason="gate_closed") from None
+    holder = SimpleNamespace(id=plugin_id, panel=panel or {}, when=host.when, tools=host.tools,
+                             enabled_by=getattr(host, "enabled_by", ""))
+    return holder, record
+
+
 def run(plugin_id: str, tool: str, args: Any, *, thread_id: Optional[str],
         approve: bool = False, code_exec: Optional[bool] = None) -> Dict[str, Any]:
     """Run *tool* of *plugin_id* for the conversation *thread_id* (already scoped to the caller).
@@ -127,10 +153,12 @@ def run(plugin_id: str, tool: str, args: Any, *, thread_id: Optional[str],
     if not thread_id:
         raise PanelRunError("a panel run belongs to a conversation: send threadId")
     registry = plugins.registry()
+    own = None
     try:
         plugin = registry.get(plugin_id)
     except Exception:  # noqa: BLE001
-        raise PanelRunError(f"no plugin {plugin_id} is loaded here", status=404) from None
+        # A user's own plugin (stage 222): the panel of the version the caller installed.
+        plugin, own = _user_plugin(plugin_id, registry)
     buttons = _tool_buttons(plugin, tool)
     if not buttons:
         raise PanelRunError(f"{plugin_id} declares no button that runs {tool}", status=404)
@@ -139,7 +167,7 @@ def run(plugin_id: str, tool: str, args: Any, *, thread_id: Optional[str],
     # pinned value, stage 210.2), else the first one's (a name no button sends).
     named = [b for b in buttons if isinstance(args, Mapping) and set(args) <= set(b.get("args") or {})]
     clean = _check_args(button or (named or buttons)[0], args)
-    if plugin_id in off_for_turn():
+    if plugin_id in off_for_turn() or (own is not None and "user_plugins" in off_for_turn()):
         raise PanelRunError(f"{plugin_id} is switched off for you (Tools > Installed)",
                             status=409, reason="switched_off")
     ctx = plugins.TurnContext(peer="analyze", thread_id=thread_id, code_exec=code_exec, unified=True)
@@ -148,8 +176,12 @@ def run(plugin_id: str, tool: str, args: Any, *, thread_id: Optional[str],
         open_ = plugin.when(ctx)
     except Exception:  # noqa: BLE001 - a gate that raises reads as closed
         open_ = False
-    found = [t for t in (registry.resolve_tools(ctx) if open_ else [])
-             if getattr(t, "name", None) == tool]
+    if own is not None:
+        # Only this plugin's own tool, built as a turn of its owner builds it (the sandbox).
+        made = plugin.tools(ctx) if open_ and own.get("tool") == tool else []
+    else:
+        made = registry.resolve_tools(ctx) if open_ else []
+    found = [t for t in made if getattr(t, "name", None) == tool]
     if not found:
         raise PanelRunError(f"{tool} is not available in this conversation"
                             + (f" ({plugin.enabled_by})" if getattr(plugin, "enabled_by", "") else ""),
