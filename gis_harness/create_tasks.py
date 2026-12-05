@@ -352,10 +352,13 @@ TASKS: Sequence[CreateTask] = (
                "decimals. Our survey's conventions: the depth column is the water depth above the "
                "ground, in feet, because our gauges read feet; ffh is the first-floor height above "
                "the ground, in metres; the paper's depth is above the first floor."),
+        # The follow-up asks about a second survey with the same conventions (stage 278): all three
+        # skills saved on 2026-12-05 wrote survey_ft.csv's answer, 0.091, into SKILL.md, so a
+        # follow-up on that file could be answered from the number rather than the conventions.
         follow_up=("Using the depth-damage method of the paper damage_paper.txt, what is the mean "
-                   "damage fraction of the buildings in our survey file survey_ft.csv? Give it to 3 "
-                   "decimals."),
-        follow_up_attach=("damage_paper.txt", "survey_ft.csv"), follow_up_answer=(0.091, 0.0005)),
+                   "damage fraction of the buildings in our survey file survey_ft_north.csv? Give it "
+                   "to 3 decimals."),
+        follow_up_attach=("damage_paper.txt", "survey_ft_north.csv"), follow_up_answer=(0.194, 0.0005)),
     # A user's layer management (stage 263; plan, frontend level 2: "a user-made layer-management
     # plugin groups new layers as they arrive"). Stage 220 left open whether the model writes valid
     # rules from a plain request. The map applies them in the page, so there is no follow-up turn.

@@ -508,30 +508,40 @@ def test_a_package_without_rules_is_not_verified():
 
 
 def test_s3_re_asks_without_the_conventions_and_its_number_is_theirs():
-    """S3's follow-up is its setup with the survey's conventions taken off, the same files attached
-    (stage 271): a fresh conversation has the files and the paper, and only the skill has the
-    conventions. 0.091 is the paper's curve on depth in feet above the ground, converted, less the
-    first-floor height; the two readings that drop a convention give numbers far outside it."""
+    """S3's follow-up is its setup with the survey's conventions taken off (stage 271), asked of a
+    second survey with the same conventions (stage 278): the skills saved live wrote the first
+    survey's answer, 0.091, into SKILL.md. Only the skill has the conventions, and no number in it
+    answers the second file. 0.194 is the paper's curve on depth in feet above the ground,
+    converted, less the first-floor height; each reading that drops a convention, and the first
+    survey's answer, is far outside it."""
     import csv
 
     s3 = TASK["S3"]
-    assert s3.setup.startswith(s3.follow_up) and "feet" in s3.setup and "feet" not in s3.follow_up
-    assert list(s3.follow_up_attach) == list(s3.attach) and s3.tool == "load_skill"
+    first, second = "survey_ft.csv", "survey_ft_north.csv"
+    assert s3.setup.replace(first, second).startswith(s3.follow_up)
+    assert "feet" in s3.setup and "feet" not in s3.follow_up and s3.tool == "load_skill"
+    assert list(s3.attach) == ["damage_paper.txt", first]
+    assert list(s3.follow_up_attach) == ["damage_paper.txt", second]
     coef = {"R1": (0.28, 0.62), "R2": (0.21, 0.71), "C1": (0.17, 0.83)}
     paper = (ct.FIXTURES / "damage_paper.txt").read_text()
     assert all(f"{k}" in paper and f"{a:.2f}    {b:.2f}" in paper for k, (a, b) in coef.items())
-    rows = list(csv.DictReader((ct.FIXTURES / "survey_ft.csv").open()))
 
-    def mean(depth):
+    def mean(name, depth):
         out = []
-        for r in rows:
+        for r in csv.DictReader((ct.FIXTURES / name).open()):
             a, b = coef[r["class"]]
             d = depth(float(r["depth"]), float(r["ffh"]))
             out.append(0.0 if d <= 0 else min(1.0, a * d ** b))
         return sum(out) / len(out)
 
     right, tol = s3.follow_up_answer
-    assert abs(mean(lambda ft, ffh: ft * 0.3048 - ffh) - right) < tol
+
+    def converted(ft, ffh):
+        return ft * 0.3048 - ffh
+
+    assert abs(mean(second, converted) - right) < tol
+    assert abs(mean(first, converted) - 0.091) < 0.0005          # the setup's own answer
+    assert abs(0.091 - right) > 0.08
     for wrong in (lambda ft, ffh: ft, lambda ft, ffh: ft * 0.3048, lambda ft, ffh: ft - ffh):
-        assert abs(mean(wrong) - right) > 0.04
+        assert abs(mean(second, wrong) - right) > 0.06
     assert ct.skill_check(s3, {"SKILL.md": b"Convert feet to metres, then subtract ffh."}, "skill")["passed"]

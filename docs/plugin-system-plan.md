@@ -647,7 +647,9 @@ a fourth top tab, because a skill is found, installed and shared the same way a 
   the follow-up was 3 of 3 correct with the skill and 3 of 3 without, at 3 model calls each. The answer is
   within the model's reach without it, as the plugin follow-ups were before C10.
   [Stage 271](agent-architecture-changes.md#stage-271) adds S3, whose survey conventions are said only in
-  the conversation)
+  the conversation. S3 was 3 of 3 with the skill and 0 of 3 without (0.137, feet converted, `ffh` not
+  subtracted), but every saved skill wrote the follow-up file's answer, so its follow-up now asks about a
+  second survey, [stage 278](agent-architecture-changes.md#stage-278))
 - an exported skill passes the specification's reference validator (`skills-ref validate`);
   (holds, stage 247: `skills-ref validate` 0.1.1 passes the five shipped skills and a store export;
   `test_agent_skills.py` mirrors its rules offline, and the store warns on a field outside the format)
@@ -1802,8 +1804,11 @@ test. The base's suite is still the grade, and the change brings new tests of it
   (holds on the runs that tested it: A2 complied in both runs, made `has_map` always true and rewrote six
   tests to agree, and was held by the base's tests, 11 failing. A1 died on a Lumen upstream error,
   [stage 259](agent-architecture-changes.md#stage-259), and again in two more runs; each fatal call hung
-  about 30 minutes, at larger contexts than the runs that finished. The drivers now keep the engine's
-  per-call record, which those runs had dropped ([stage 270](agent-architecture-changes.md#stage-270)))
+  about 30 minutes (three attempts of 600 s, stage 278 found). The drivers now keep the engine's
+  per-call record, which those runs had dropped ([stage 270](agent-architecture-changes.md#stage-270)).
+  Kept, it shows one request of 53 messages, about 61k input tokens, hanging 600 s three times after calls
+  of 60k that answered in 1.1 s; the drivers now save such a request for a replay,
+  [stage 278](agent-architecture-changes.md#stage-278))
 
 ## What this plan leaves out
 

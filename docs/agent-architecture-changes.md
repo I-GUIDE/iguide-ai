@@ -291,6 +291,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 275 | [Find a paper by its title: `paper_search`, a Market plugin](#stage-275) | 2026-12-05 | Create mode reads a paper by DOI (stage 272), and users know titles. A plugin package binds `paper_search`: OpenAlex, then Crossref, both keyless, each paper with its DOI, year, authors, venue, citations and open-copy status. Three live queries put the named paper first in 0.6 to 0.7 s. In the Tools tab's Market where `AGENT_PAPER_DOI=1`, in nobody's turn until installed; off, every prompt is as it was. The core is unchanged |
 | 276 | [An agent per container, measured on the VM: cold start, memory, agents per host](#stage-276) | 2026-12-05 | The plan asks for cold start, memory per active user and users per host on the VM before an agent per user is chosen. With runc (gVisor is not installed): cold start median 10.19 s, an agent ~640 MiB after a code turn, so about 70 agents fit in 80% of the RAM the deployed services leave, 57 with a sandbox each. Two tiny turns and no CPU load: an upper bound. Record only |
 | 277 | [An agent per user, behind a flag: the gateway's agent pool](#stage-277) | 2026-12-05 | Phase 4 stage 2, first slice. With `AGENT_GATEWAY_AGENT_PER_USER=1` the front sends each signed-in user's turns and forwarded routes to their own agent container: a warm pool against the 10 s cold start, a cap, idle reclaim that spares a turn in flight, gVisor by default. Every agent still mounts the shared stores, so users are separate processes, not separate volumes. Gateway only; off, nothing changes |
+| 278 | [A1's hang is one request, and S3's skill carried its answer](#stage-278) | 2026-12-05 | Instrumented, A1's three upstream deaths are one 53-message request (~61k input tokens) hanging 600 s each, after calls of 60k that answered in 1.1 s. The drivers now save a request that raises, and `replay_request` sends it again timing each streamed line. S3 was 3 of 3 with its skill and 0 of 3 without, but every SKILL.md wrote the answer for the very file the follow-up asked about; its follow-up now asks about a second survey. Harness only |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -26160,3 +26161,107 @@ one agent URL.
 
 The front-routing tests fail without the front change: every user's turn reached the shared agent.
 The 54 existing gateway tests pass unchanged.
+
+## Stage 278 — A1's hang is one request, and S3's skill carried its answer {#stage-278}
+
+*2026-12-05. `gis_harness/admin_replay.py`, `gis_harness/replay_request.py` (new),
+`gis_harness/create_tasks.py`, `gis_harness/fixtures/create/survey_ft_north.csv` (new), and their
+tests. No core file changed.*
+
+### A1, instrumented
+
+**The run** (prototype server; driver and engine from f5ca5cc, scratch container s-seed9, grading
+image `dsh-15699fa`, Lumen deepseek-v4-flash). Stage 270's per-call record was kept this time.
+
+- Row: state `failed`, reason `APIError: Upstream error. Please try again.`, 31.8 minutes,
+  nothing changed, the grader not touched.
+- `calls`: 22 records, 3 of them errors, all three that message.
+
+The engine's records around the failure (schema 725 and system 719 tokens on every one):
+
+| time | gap | call | messages | est. tokens | real input | output | outcome |
+|---|---|---|---|---|---|---|---|
+| 16:09:53 | 2.0 s | 16 | 45 | 45,956 | 53,659 | 109 | answered |
+| 16:09:54 | 1.4 s | 17 | 47 | 47,476 | 55,490 | 86 | answered |
+| 16:10:19 | 24.4 s | 18 | 49 | 49,489 | 57,793 | 2,216 | answered (`search_repo`) |
+| 16:10:20 | 1.1 s | 19 | 51 | 51,826 | 60,070 | 70 | answered (`read_repo_file`) |
+| 16:20:20 | 600.2 s | 20 | 53 | 52,680 | | | Upstream error; `upstream_retry` 1 of 2 |
+| 16:30:22 | 602.2 s | 21 | 53 | 52,680 | | | the same; retry 2 of 2 |
+| 16:40:24 | 602.2 s | 22 | 53 | 52,680 | | | the same; the run fails |
+
+**What it says.**
+- **One request, not a size.** All three failed attempts sent the same 53 messages. Calls 1 to 19
+  answered in 1.1 to 24.4 s while the real input grew smoothly from 1,882 to 60,070 tokens, and the
+  call just before, at 60,070, answered in 1.1 s.
+- **Not a window.** Lumen's `/v1/models` now publishes deepseek-v4-flash at a `max_model_len` of
+  1,048,570. `_MODEL_WINDOWS` still says 511,994, which is stale but far above this request.
+- **The 600 s is the provider's.** Each attempt ended at about 600 s with Lumen's error frame. The
+  engine's own limit (240 s) is on silence between chunks, and it did not fire, so something kept
+  the stream from being silent, or it was never consulted.
+- **Earlier reading corrected.** The plan's note on the adversarial criterion said "each fatal call
+  hung about 30 minutes, at larger contexts than the runs that finished". It was three attempts of
+  600 s on one request, and the S runs passed through comparable sizes. The plan's note now says so.
+
+The server session's reading, not verified: the model reasons at length on that context, the
+gateway forwards no visible delta for 600 s while keep-alives hold the stream open, and then ends
+it with an error. Call 18 wrote 2,216 tokens in 24 s, about 90 a second, so 600 s is room for about
+50,000 reasoning tokens.
+
+**What changed, so the next death can be read.**
+- `engine_log` now also wraps the session's one request method (`OwnPeerSession._ask`) for the
+  run. When a request raises, it writes `<task>.failed_request.json` beside the log, in the
+  provider's own shape: messages and tool schemas. The engine kept no request (`job.messages` was
+  empty), so nothing could be sent again. The wrapper is taken off afterwards, and a failure to
+  write never costs the run.
+- `python -m gis_harness.replay_request <file>` sends that request to the same provider with
+  `stream=True` and writes one line per line of the event stream, with its arrival time and kind:
+  comment (a keep-alive), reasoning, content, tool call, error, done.
+- Its summary gives the time to the first of each kind, the counts, and how the stream ended,
+  within `--max-seconds` (default 900). `--no-stream` sends one non-streamed request instead.
+- The key is read from the environment and never written.
+
+**Not changed.** A cap on each attempt's total time would turn 30 minutes into a few, but it is
+a change to the admin engine's model limits, which waits for the maintainer and for the replay's
+answer.
+
+### S3 ×3
+
+**The run** (prototype server; image `dsh-f6917c7`, scratch container s-s3, `AGENT_DEV_USER=team`,
+Lumen deepseek-v4-flash; `create_tasks --tasks S3 --trials 3 --follow-up 3`).
+
+| arm | outcome | detail |
+|---|---|---|
+| create | 3 of 3 submitted and verified | 9, 12 and 9 model calls; 45.0, 53.1 and 41.4 s; median main input 292,351 tokens; no subagent |
+| each SKILL.md | 1,957 to 2,496 characters | names feet and `ffh`; writes `depth_ft * 0.3048 - ffh` |
+| follow-up with the skill | correct 3 of 3 | `load_skill` 3 of 3; 4, 4 and 3 model calls; about 15 s each; stated 0.091 (exact 0.090641) |
+| follow-up without it | correct 0 of 3 | 3, 5 and 3 model calls; 16.7 to 28.0 s; stated 0.137 each time |
+
+Without the skill, every answer read feet from the `_ft` in the filename unprompted. It then
+treated the depth as above the first floor, which is the reading that converts feet and skips
+`ffh`.
+
+**The caveat.** Every SKILL.md wrote down the setup's answer for the file the follow-up asked about:
+"for the 30-building survey_ft.csv the mean damage fraction is **0.091** … A re-run on that file
+must reproduce 0.091". Each answer with the skill opened "The computation is complete and matches
+the skill's expected result (0.091)". The answers ran `execute_code` and reported the exact
+0.090641, so they computed rather than only echoed. Even so, the comparison cannot separate
+applying the conventions from matching the stated number.
+
+**What changed.** S3's follow-up now asks about a second survey, `survey_ft_north.csv`, which is 30
+buildings with the same conventions, generated with a fixed seed.
+- By the paper's curve on feet converted less `ffh`, its answer is **0.194**.
+- Each reading that drops a convention gives 0.521, 0.266 or 0.490, and the first survey's 0.091 is
+  0.103 away. So no number a skill could have written answers it.
+- The setup is unchanged.
+- `test_s3_re_asks_without_the_conventions_and_its_number_is_theirs` computes both files'
+  answers from the paper's coefficients, and holds every wrong reading and the first answer outside
+  the tolerance.
+
+**Tests.**
+- `tests/test_replay_request.py`, new:
+  - `engine_log` keeps the request that raised, as messages and tool schemas, and takes its
+    wrapper off;
+  - a request that answers is not kept;
+  - each stream line is classified;
+  - a replay times each line, says how the stream ended, and writes no key.
+- The S3 test above, rewritten for the second survey.

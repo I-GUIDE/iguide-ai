@@ -245,12 +245,63 @@ def engine_log(path: Path) -> Iterator[None]:
     root.addHandler(handler)
     if root.getEffectiveLevel() > logging.INFO:
         root.setLevel(logging.INFO)
+    restore = _keep_failed_requests(failed_request_path(path))
     try:
         yield
     finally:
+        restore()
         root.removeHandler(handler)
         root.setLevel(level)
         handler.close()
+
+
+def failed_request_path(log_path: Path) -> Path:
+    """Where ``engine_log`` keeps the last model request that raised: beside the log."""
+    name = log_path.name[:-len(".engine.log")] if log_path.name.endswith(".engine.log") else log_path.stem
+    return log_path.with_name(f"{name}.failed_request.json")
+
+
+def _keep_failed_requests(path: Path):
+    """Save a model request that raises, so it can be replayed (stage 278).
+
+    A1 hung on one request of 53 messages, 600 s three times, and the engine keeps no request, so
+    nothing could be sent again to see what the provider streams. This wraps the session's one
+    request method for the run and writes the request, in the provider's own shape (messages and
+    tool schemas), when it raises. Harness only: the session's code is unchanged, and the wrapper is
+    taken off afterwards. A failure to write is ignored, as the log's is."""
+    from agent_runtime import code_loop
+
+    original = code_loop.OwnPeerSession._ask
+
+    def _ask(self, system, messages, config, step):
+        try:
+            return original(self, system, messages, config, step)
+        except Exception as exc:
+            try:
+                write_request(path, self, [system, *messages], exc)
+            except Exception:  # noqa: BLE001 - the record never costs the run
+                pass
+            raise
+
+    code_loop.OwnPeerSession._ask = _ask
+
+    def restore() -> None:
+        code_loop.OwnPeerSession._ask = original
+
+    return restore
+
+
+def write_request(path: Path, session: Any, messages: Sequence[Any], exc: BaseException) -> None:
+    from langchain_core.messages import convert_to_openai_messages
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+
+    llm = getattr(session, "llm", None) or getattr(session, "_llm", None)
+    model = getattr(llm, "model_name", None) or getattr(llm, "model", None)
+    record = {"model": model, "error": f"{type(exc).__name__}: {str(exc)[:300]}",
+              "messages": convert_to_openai_messages(list(messages)),
+              "tools": [convert_to_openai_tool(t) for t in getattr(session, "tools", None) or []]}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def call_summary(path: Path) -> Dict[str, Any]:
