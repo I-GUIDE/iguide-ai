@@ -53,20 +53,27 @@ class Resp:
 class FakeHub:
     """The three requests of the sign-in, as a requests.Session would make them."""
 
-    def __init__(self, accept=True, name="carol"):
+    def __init__(self, accept=True, name="carol", xsrf_at_login=True):
         self.accept, self.name, self.calls, self.minted = accept, name, [], 0
+        self.xsrf_at_login = xsrf_at_login
         self.cookies = {}
 
     def __call__(self):
         return self
 
-    def get(self, url, cookies=None, **kw):
+    def get(self, url, cookies=None, headers=None, **kw):
         self.calls.append(("GET", url, dict(cookies or {})))
         if url.endswith("/hub/login"):
             if self.accept and cookies:
-                self.cookies.update({"jupyterhub-session-id": "s", "_xsrf": "x"})
+                self.cookies.update({"jupyterhub-session-id": "s", **({"_xsrf": "x"} if self.xsrf_at_login else {})})
                 return Resp(302, location="/hub/home")
             return Resp(302, location="https://platform.example/docs/jupyterhub-login")
+        if url.endswith("/hub/home"):
+            self.cookies["_xsrf"] = "x"
+            return Resp(200)
+        # As JupyterHub 4 does: a cookie-authenticated API call without the session's _xsrf is a 403.
+        if (headers or {}).get("X-XSRFToken") != self.cookies.get("_xsrf") or "Referer" not in (headers or {}):
+            return Resp(403, {"message": "'_xsrf' argument missing from GET"})
         return Resp(200, {"name": self.name})
 
     def post(self, url, json=None, headers=None, **kw):
@@ -89,6 +96,18 @@ def test_the_caller_signs_in_with_their_platform_token_and_gets_their_own_hub_to
     mint = fake.calls[-1]
     assert mint[1] == f"{URL}/hub/api/users/carol/tokens" and mint[2]["xsrf"] == "x"
     assert 300 <= mint[2]["json"]["expires_in"] <= 3600
+
+
+def test_a_hub_that_sets_no_xsrf_at_login_is_asked_for_its_home_page_first():
+    """The platform's hub (JupyterHub 4.x) sets _xsrf only on a page it serves, and refuses the
+    cookie-authenticated /hub/api/user without it (measured on jupyter.i-guide.io: 403)."""
+    fake = FakeHub(xsrf_at_login=False)
+    token = as_caller()
+    try:
+        assert hub_auth.for_caller(URL, session_factory=fake) == ("carol", "hubtoken-1")
+    finally:
+        identity.reset_user(token)
+    assert [c[1].rsplit("/hub", 1)[1] for c in fake.calls] == ["/login", "/home", "/api/user", "/api/users/carol/tokens"]
 
 
 def test_a_hub_token_is_kept_per_user_and_renewed_before_it_expires():

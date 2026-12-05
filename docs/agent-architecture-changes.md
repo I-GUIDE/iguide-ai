@@ -21760,12 +21760,33 @@ local hub reads `jwt-access-token`; the hub answered with its `auth_url`. The hu
 the hub's own configuration, so it is a setting (`AGENT_PLATFORM_JUPYTER_JWT_COOKIE`), defaulting
 to the platform tier's.
 
+**Against the platform's own hub** (2026-12-05, the user's own prod token, given in this session
+at their request; only to `jupyter.i-guide.io`). Three corrections before it worked:
+
+1. **The cookie is `jwt-access-token-prod`.** Sent as `jwt-access-token`, and also as nine other
+   cookie, header and parameter names, the hub redirected to its login page (no hub cookies). The
+   user's browser sends `jwt-access-token-prod` and `jwt-refresh-token-prod` to the hub (the cookie
+   domain is `.i-guide.io`); with that name the login answered 302 to `/hub/home` with
+   `jupyterhub-session-id` and `jupyterhub-hub-login`. It is the platform tier's cookie name, so a
+   prod deployment's `JWT_ACCESS_TOKEN_NAME` already names it, and `AGENT_PLATFORM_JUPYTER_JWT_COOKIE`
+   overrides it.
+2. **No `_xsrf` at login.** The platform's hub (it reports 4.0.2) sets `_xsrf` only on a page it
+   serves, and `/hub/api/user` with the login cookie answered 403 *"'_xsrf' argument missing from
+   GET"*. Adding a same-origin `Referer` alone did not change that. `hub_auth` now loads
+   `/hub/home` first when the cookie is missing, then sends `_xsrf` and the `Referer`. The local
+   6.2.0 hub set `_xsrf` at login, which is why the first version passed there.
+3. **The hub's user name comes from `id`:** `iguide-user-137206` for
+   `http://cilogon.org/serverE/users/137206`. The hub derives it; the agent takes whatever
+   `/hub/api/user` says.
+
+Then: sign-in and a one-hour token in 0.7 s, the token scoped to that user's own server and tokens
+(`servers!user=…`, `tokens!user=…`, not admin), and `hub_files` listed the home in 1.2 s (40
+folders). Nothing was written to the hub.
+
 **Open, and the platform's to answer.**
 
-- The platform hub's `cookie_name` (or header), its `username_claim_field`, and whether its
-  `secret` is the platform's JWT secret. The platform's tokens seen by the agent carry `id` (a
-  CILogon URL), `role` and `exp`. If the hub's claim is `id`, the v2 authenticator cuts the name at
-  the first "@", and a URL becomes a long, odd user name.
+- Answered by the measurement above: the cookie (`jwt-access-token-prod` on prod) and that the hub
+  accepts the platform's access token. The dev tier's hub and cookie are not measured.
 - With the gateway (G3) in front, the agent receives `X-Iguide-Principal`, not the token, so there
   is no credential to sign in with. The front would have to forward it, or mint the hub token
   itself.

@@ -97,7 +97,14 @@ def _sign_in(url: str, credential: str, session_factory, now: float) -> Tuple[st
             where = r.headers.get("location") or f"HTTP {r.status_code}"
             raise HubError(f"the hub at {host} did not accept the platform sign-in (it answered {where}); "
                            "sign in to the platform again, or the hub is not set up for it")
-        me = session.get(f"{url}/hub/api/user", timeout=30)
+        # A hub API call made with the login cookie must look like the hub's own page: it needs the
+        # session's _xsrf and a same-origin Referer. The platform's hub (4.x) sets no _xsrf at
+        # login, only on a page it serves, so /hub/home is loaded first (measured: without it,
+        # /hub/api/user answers 403 "'_xsrf' argument missing from GET").
+        if "_xsrf" not in session.cookies:
+            session.get(f"{url}/hub/home", timeout=30)
+        same_origin = {"Referer": f"{url}/hub/home", "X-XSRFToken": session.cookies.get("_xsrf") or ""}
+        me = session.get(f"{url}/hub/api/user", headers=same_origin, timeout=30)
         if me.status_code != 200:
             raise HubError(f"the hub at {host} signed in but would not say who as (HTTP {me.status_code})")
         name = str(me.json().get("name") or "")
@@ -105,7 +112,7 @@ def _sign_in(url: str, credential: str, session_factory, now: float) -> Tuple[st
         life = int(max(300, min(TOKEN_SECONDS, jwt_left)))
         minted = session.post(f"{url}/hub/api/users/{quote(name)}/tokens",
                               json={"note": "I-GUIDE agent", "expires_in": life},
-                              headers={"X-XSRFToken": session.cookies.get("_xsrf") or ""}, timeout=30)
+                              headers=same_origin, timeout=30)
         if minted.status_code not in (200, 201):
             raise HubError(f"the hub at {host} did not issue a token for {name} (HTTP {minted.status_code})")
         return name, str(minted.json()["token"]), now + life
