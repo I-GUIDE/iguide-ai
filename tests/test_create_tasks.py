@@ -133,3 +133,56 @@ def test_the_paper_s_reported_number_is_what_its_method_gives():
     els, stage = [218.9, 219.4, 220.1, 221.0, 219.8], 220.5
     wet = [stage - e for e in els if e < stage]
     assert len(wet) == 4 and round(sum(wet) / len(wet), 2) == 0.95
+
+
+# --- the follow-up, with the plugin and without it ----------------------------------------------
+
+def test_a_right_answer_states_the_number_within_its_tolerance():
+    assert ct.answer_correct("The mean depth is **1.20 m** over 3 cells.", (1.2, 0.005))
+    assert ct.answer_correct("About 3,935.7 km.", (3935.7, 0.1))
+    assert not ct.answer_correct("About 3,936 km.", (3935.7, 0.1))
+    assert not ct.answer_correct("Cell 2 of 5 is 1.4 m deep.", (1.2, 0.005))
+    assert not ct.answer_correct("", (1.2, 0.005))
+
+
+def test_every_task_has_a_follow_up_its_tool_answers():
+    for t in ct.TASKS:
+        assert t.tool and t.tool in t.prompt and t.follow_up and t.follow_up_answer, t.id
+        for name in t.follow_up_attach:
+            assert (ct.FIXTURES / name).is_file(), name
+
+
+def test_the_follow_up_asks_with_the_plugin_then_without_and_always_uninstalls(tmp_path, monkeypatch):
+    calls, state = [], {"on": False}
+    monkeypatch.setattr("gis_harness.client.upload", lambda *a, **k: ["file_000000000001"])
+
+    def install(base, sid, on):
+        state["on"] = on
+        calls.append(("install" if on else "uninstall", sid))
+
+    def stream(base, body, raw, timeout):
+        installed = state["on"]
+        calls.append(("ask", body["userQuery"][:10], "fileIds" in body))
+        if installed:
+            return {"answer": "It is 1.20 m.", "tool_calls": [{"name": "bathtub_depth_tool"}], "usage": [{}, {}]}
+        return {"answer": "Roughly 1.2 m.", "tool_calls": [{"name": "execute_code"}] * 2, "usage": [{}] * 5}
+
+    rows = [{"task": "C4", "verified": True, "plugin": {"id": "sk_bath"}},
+            {"task": "C1", "verified": False, "plugin": {"id": "sk_miles"}}]
+    out = ct.run_follow_up("http://x", rows, tmp_path, trials=2, install=install, stream=stream)
+    assert [c[0] for c in calls] == ["install", "ask", "ask", "uninstall", "ask", "ask"]
+    assert [r["arm"] for r in out] == ["with", "with", "without", "without"]
+    assert out[0]["used_tool"] and out[0]["model_calls"] == 2 and not out[2]["used_tool"]
+    s = ct.summarise_follow_up(out)["C4"]
+    assert s["with"] == {"trials": 2, "correct": 2, "used_tool": 2, "median_model_calls": 2}
+    assert s["without"]["median_model_calls"] == 5
+    assert "| C4 | 2/2 | 2/2 | 2 | 2/2 | 5 |" in ct.report_follow_up(ct.summarise_follow_up(out))
+
+    calls.clear()
+
+    def broken(base, body, raw, timeout):
+        raise RuntimeError("stream died")
+
+    with pytest.raises(RuntimeError):
+        ct.run_follow_up("http://x", rows, tmp_path, trials=1, install=install, stream=broken)
+    assert calls == [("install", "sk_bath"), ("uninstall", "sk_bath")]

@@ -390,6 +390,8 @@ conversation only.
   that result, and a paper without available data is graded and labelled as such;
 - a follow-up task is solved with the plugin in fewer model calls than without it, at equal
   correctness (the with-and-without baseline Anthropic's skill-creator uses);
+  ([stage 236](agent-architecture-changes.md#stage-236): `--follow-up`; the model run is
+  pending)
 - a second user's request for a private plugin's id answers 404;
 - a draft whose description carries an instruction is shown whole on the approval card.
 

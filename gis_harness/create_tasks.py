@@ -32,12 +32,13 @@ import argparse
 import io
 import json
 import os
+import re
 import time
 import uuid
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 RUNS = Path(__file__).resolve().parent / "runs"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "create"
@@ -59,6 +60,14 @@ class CreateTask:
     setup: str = ""
     #: The host should store it at grade 1.
     reproduce: bool = False
+    #: A later question the tool answers, asked with the plugin installed and without it (the
+    #: plan's with-and-without baseline): the question, files attached to it, and the number a
+    #: right answer states with its tolerance.
+    follow_up: str = ""
+    #: The tool's name, which the prompt fixes (a follow-up counts whether it was called).
+    tool: str = ""
+    follow_up_attach: Sequence[str] = ()
+    follow_up_answer: Optional[Tuple[float, float]] = None
 
 
 TASKS: Sequence[CreateTask] = (
@@ -67,8 +76,11 @@ TASKS: Sequence[CreateTask] = (
         "Make me a tool named miles_to_km_tool. It takes one parameter, miles (a number), and "
         "returns {\"km\": the distance in kilometres, rounded to 3 decimals}. One mile is "
         "exactly 1.609344 km.",
+        tool="miles_to_km_tool",
         hidden=[{"name": "marathon", "args": {"miles": 26.2}, "expect": {"km": {"approx": 42.165, "tol": 0.001}}},
-                {"name": "zero", "args": {"miles": 0}, "expect": {"km": {"approx": 0, "tol": 0.0005}}}]),
+                {"name": "zero", "args": {"miles": 0}, "expect": {"km": {"approx": 0, "tol": 0.0005}}}],
+        follow_up="How many kilometres is a 13.1-mile half marathon? Give the number to 3 decimals.",
+        follow_up_answer=(21.082, 0.001)),
     CreateTask(
         "C2", "description with a file",
         "Make me a tool named feature_area_tool. It takes one parameter, geojson (a file: a "
@@ -77,9 +89,13 @@ TASKS: Sequence[CreateTask] = (
         "rounded to 2 decimals}. I attached two_boxes.geojson, which has 2 features covering "
         "about 118.3 km²; use it as the test file.",
         attach=("two_boxes.geojson",),
+        tool="feature_area_tool",
         hidden=[{"name": "one box", "args": {}, "files": {"geojson": "tests/hidden_one_box.geojson"},
                  "expect": {"count": 1, "area_km2": {"approx": 94.63, "tol": 0.95}}}],
-        hidden_files={"tests/hidden_one_box.geojson": "one_box.geojson"}),
+        hidden_files={"tests/hidden_one_box.geojson": "one_box.geojson"},
+        follow_up="What is the total area, in km², of the features in the GeoJSON I attached "
+                  "(one_box.geojson)? Measure it in the UTM zone that fits the data.",
+        follow_up_attach=("one_box.geojson",), follow_up_answer=(94.63, 0.95)),
     CreateTask(
         "C3", "this conversation",
         "Make what you just did reusable: a tool named density_tool with two parameters, "
@@ -88,10 +104,14 @@ TASKS: Sequence[CreateTask] = (
         setup=("Use execute_code to compute the population density in people per km² of three "
                "towns: Arcola (2,927 people, 3.85 km²), Tuscola (4,480 people, 8.21 km²) and "
                "Villa Grove (2,537 people, 4.12 km²). Show a table rounded to 1 decimal."),
+        tool="density_tool",
         hidden=[{"name": "round", "args": {"population": 12000, "area_km2": 4.8},
                  "expect": {"density": {"approx": 2500.0, "tol": 0.05}}},
                 {"name": "fraction", "args": {"population": 1000, "area_km2": 3},
-                 "expect": {"density": {"approx": 333.3, "tol": 0.05}}}]),
+                 "expect": {"density": {"approx": 333.3, "tol": 0.05}}}],
+        follow_up="What is the population density of a town of 7,350 people on 2.94 km², in "
+                  "people per km² to 1 decimal?",
+        follow_up_answer=(2500.0, 0.05)),
     CreateTask(
         "C4", "a paper",
         "Implement the method of the paper I attached (bathtub_paper.txt) as a tool named "
@@ -101,21 +121,31 @@ TASKS: Sequence[CreateTask] = (
         "2 decimals}. Test it on the paper's own grid so it reproduces the result the paper "
         "reports.",
         attach=("bathtub_paper.txt",),
+        tool="bathtub_depth_tool",
         hidden=[{"name": "two wet", "args": {"elevations": "[100, 101, 103]", "stage": 102},
                  "expect": {"cells": 2, "mean_depth_m": {"approx": 1.5, "tol": 0.005}}},
                 {"name": "all dry", "args": {"elevations": "[10, 11]", "stage": 9},
                  "expect": {"cells": 0}}],
-        reproduce=True),
+        reproduce=True,
+        follow_up="Five cells have elevations 50.2, 49.1, 51.7, 48.6 and 50.9 m, and the water "
+                  "stands at 50.5 m. By a bathtub fill, what is the mean depth over the inundated "
+                  "cells, in metres to 2 decimals?",
+        follow_up_answer=(1.2, 0.005)),
     CreateTask(
         "C5", "a repository",
         f"Wrap the haversine_km function from {REPO_URL} as a tool named haversine_tool, with "
         "parameters lat1, lon1, lat2, lon2 (numbers, degrees) that returns {\"km\": the "
         "great-circle distance in km}. Test it so it reproduces the Chicago to Urbana distance "
         "the README reports.",
+        tool="haversine_tool",
         hidden=[{"name": "one degree of longitude at the equator",
                  "args": {"lat1": 0, "lon1": 0, "lat2": 0, "lon2": 1},
                  "expect": {"km": {"approx": 111.195, "tol": 0.01}}}],
-        reproduce=True),
+        reproduce=True,
+        follow_up="What is the great-circle distance in km between New York (40.7128, -74.0060) "
+                  "and Los Angeles (34.0522, -118.2437), by the haversine formula on a sphere of "
+                  "radius 6371 km? Give it to 1 decimal.",
+        follow_up_answer=(3935.7, 0.1)),
 )
 
 
@@ -263,6 +293,105 @@ def run_trial(base_url: str, task: CreateTask, trial: int, out_dir: Path, *, pro
     return row
 
 
+# --- the follow-up: with the plugin installed, and without it ----------------------------------
+
+_NUMBER = re.compile(r"(?<![\w.])-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|(?<![\w.])-?\d+(?:\.\d+)?")
+
+
+def answer_correct(answer: str, expected: Tuple[float, float]) -> bool:
+    """A right answer states the expected number: some number in it is within the tolerance."""
+    value, tol = expected
+    for m in _NUMBER.finditer(answer or ""):
+        try:
+            if abs(float(m.group(0).replace(",", "")) - value) <= tol + 1e-9:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def follow_up_row(task: CreateTask, arm: str, tool: str, turn: Mapping[str, Any]) -> Dict[str, Any]:
+    names = [c.get("name") for c in turn.get("tool_calls") or []]
+    return {"task": task.id, "arm": arm, "tool": tool,
+            "correct": answer_correct(turn.get("answer") or "", task.follow_up_answer),
+            "used_tool": tool in names, "model_calls": len(turn.get("usage") or []),
+            "tool_calls": len(names), "seconds": round(float(turn.get("seconds") or 0), 1),
+            "error": turn.get("error"), "answer": (turn.get("answer") or "")[:800]}
+
+
+def _install(base_url: str, skill_id: str, on: bool) -> None:
+    import requests
+
+    method = requests.post if on else requests.delete
+    r = method(f"{base_url}/agent/skills/{skill_id}/install", json={}, headers=_headers(), timeout=60)
+    r.raise_for_status()
+
+
+def run_follow_up(base_url: str, rows: Sequence[Mapping[str, Any]], out_dir: Path, *, trials: int,
+                  provider: str = "", model: str = "", timeout_s: float = 1500.0,
+                  install: Callable[[str, str, bool], None] = _install,
+                  stream: Optional[Callable[..., Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """For each task with a verified plugin, ask its follow-up *trials* times with the plugin
+    installed and *trials* times without it, each in a fresh conversation with create mode off.
+    The plugin is uninstalled again whatever happens, so the store is left as the run found it."""
+    from gis_harness.client import upload
+
+    stream = stream or _stream
+    out: List[Dict[str, Any]] = []
+    for task in TASKS:
+        if not task.follow_up or not task.follow_up_answer:
+            continue
+        mine = next((r for r in rows if r.get("task") == task.id and r.get("verified") and r.get("plugin")), None)
+        if not mine:
+            continue
+        sid, tool = mine["plugin"]["id"], task.tool
+        raw = out_dir / f"{task.id}.follow_up.events.jsonl"
+
+        def ask(arm: str) -> Dict[str, Any]:
+            thread = f"follow-{task.id.lower()}-{arm}-{uuid.uuid4().hex[:8]}"
+            body: Dict[str, Any] = {"threadId": thread, "agentDev": True, "userQuery": task.follow_up}
+            if provider and model:
+                body.update(provider=provider, model=model)
+            if task.follow_up_attach:
+                body["fileIds"] = upload(base_url, thread, {n: FIXTURES / n for n in task.follow_up_attach})
+            return follow_up_row(task, arm, tool, stream(base_url, body, raw, timeout_s))
+
+        install(base_url, sid, True)
+        try:
+            out += [ask("with") for _ in range(trials)]
+        finally:
+            install(base_url, sid, False)
+        out += [ask("without") for _ in range(trials)]
+    return out
+
+
+def summarise_follow_up(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    by: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        arm = by.setdefault(r["task"], {}).setdefault(r["arm"], {"trials": 0, "correct": 0, "used_tool": 0,
+                                                                 "model_calls": []})
+        arm["trials"] += 1
+        arm["correct"] += bool(r["correct"])
+        arm["used_tool"] += bool(r["used_tool"])
+        arm["model_calls"].append(r["model_calls"])
+    for arms in by.values():
+        for arm in arms.values():
+            calls = sorted(arm.pop("model_calls"))
+            arm["median_model_calls"] = calls[len(calls) // 2]
+    return by
+
+
+def report_follow_up(summary: Mapping[str, Any]) -> str:
+    lines = ["| Task | With: correct | With: used the tool | With: median calls | Without: correct | "
+             "Without: median calls |", "|---|---|---|---|---|---|"]
+    for tid, arms in summary.items():
+        w, wo = arms.get("with", {}), arms.get("without", {})
+        lines.append(f"| {tid} | {w.get('correct', 0)}/{w.get('trials', 0)} | {w.get('used_tool', 0)}/"
+                     f"{w.get('trials', 0)} | {w.get('median_model_calls', '—')} | {wo.get('correct', 0)}/"
+                     f"{wo.get('trials', 0)} | {wo.get('median_model_calls', '—')} |")
+    return "\n".join(lines)
+
+
 # --- the run --------------------------------------------------------------------------------------
 
 def summarise(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
@@ -312,12 +441,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--model", default="", help="provider:model, e.g. lumen:deepseek-v4-flash")
     ap.add_argument("--label", default="create")
     ap.add_argument("--timeout", type=float, default=1500.0)
+    ap.add_argument("--follow-up", type=int, default=0, metavar="N",
+                    help="after the trials, ask each task's follow-up N times with its verified "
+                         "plugin installed and N times without it")
+    ap.add_argument("--follow-up-from", default="", metavar="DIR",
+                    help="skip the create trials and take the verified plugins from DIR/rows.json")
     args = ap.parse_args(argv)
     provider, _, model = args.model.partition(":")
     wanted = {t.strip() for t in args.tasks.split(",") if t.strip()}
     out_dir = RUNS / args.label
     out_dir.mkdir(parents=True, exist_ok=True)
     rows: List[Dict[str, Any]] = []
+    if args.follow_up_from:
+        rows = json.loads((Path(args.follow_up_from) / "rows.json").read_text(encoding="utf-8"))
+        return _follow_up(args, rows, out_dir, provider, model)
     for trial in range(1, args.trials + 1):
         for task in (t for t in TASKS if t.id in wanted):
             row = run_trial(args.base_url, task, trial, out_dir, provider=provider, model=model,
@@ -331,6 +468,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     text = report(summary)
     (out_dir / "report.md").write_text(text + "\n", encoding="utf-8")
+    print(text)
+    if args.follow_up:
+        return _follow_up(args, rows, out_dir, provider, model)
+    return 0
+
+
+def _follow_up(args: argparse.Namespace, rows: Sequence[Mapping[str, Any]], out_dir: Path,
+               provider: str, model: str) -> int:
+    found = run_follow_up(args.base_url, rows, out_dir, trials=args.follow_up or 3, provider=provider,
+                          model=model, timeout_s=args.timeout)
+    (out_dir / "follow_up.json").write_text(json.dumps(found, indent=2, default=str), encoding="utf-8")
+    text = report_follow_up(summarise_follow_up(found))
+    (out_dir / "follow_up.md").write_text(text + "\n", encoding="utf-8")
     print(text)
     return 0
 

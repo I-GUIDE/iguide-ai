@@ -248,7 +248,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 233 | [Trusted local plugins (route 3)](#stage-233) | 2026-12-05 | The plan's route 3. `AGENT_LOCAL_PLUGINS` names directories of plugin packages in the built-ins' layout; in local mode they load into the agent's process beside the built-ins, with every attach point. Any other mode stops at boot. The catalog shows each one's `origin`, the boot banner its directories |
 | 234 | [A plugin carries subagents and skills](#stage-234) | 2026-12-05 | The plan's "a plugin may bundle definitions in a new manifest field, `agents`, beside `tools`". `plugin.json` names `agents` and `skills`, each a directory checked by the store's own rules; installed, they join the owner's turns with the plugin and leave with it. The Tools card lists them |
 | 235 | [A paper as create mode's starting point](#stage-235) | 2026-12-05 | The plan's "A paper as a starting point is not built yet". `plugin_source_paper(file_id)` reads an attached paper with the extraction pipeline's reader into the workspace; the host keeps its own copy by sha256. Grade 1 checks a quote against that copy with the repository's rules, and submit stamps the paper read |
-| 236 | [Create mode, measured: five designed tasks](#stage-236) | 2026-12-05 | The plan's create-mode "Done when: five designed create tasks × 3 trials each end in a verified plugin". `gis_harness/create_tasks.py` sends one create-mode conversation per starting point and checks each submitted plugin against hidden cases the agent never saw, run by the host's own test runner on the stored files. The model run is the server's |
+| 236 | [Create mode, measured: five designed tasks](#stage-236) | 2026-12-05 | The plan's create-mode "Done when: five designed create tasks × 3 trials each end in a verified plugin". `gis_harness/create_tasks.py` sends one create-mode conversation per starting point and checks each submitted plugin against hidden cases the agent never saw, run by the host's own test runner on the stored files. The follow-up asks a later question with each verified plugin installed and without it. The model run is the server's |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -23787,14 +23787,26 @@ drivers.
   id. The API key is read from `AGENT_CHAT_API_KEY` and is never written to the run's files.
   Drafts are left in the store as drafts, not installed.
 
-**Not measured by this stage.**
-- **The plan's "three repositories and three open papers".** This stage has one of each. More
-  sources are more rows in `TASKS`, each with a fixture and a known number.
-- **The with-and-without follow-up.** The plan's follow-up task solved with the plugin in fewer
-  model calls.
+**The follow-up, with the plugin and without it.** The plan's third criterion is "a follow-up
+task is solved with the plugin in fewer model calls than without it, at equal correctness".
+`--follow-up N` takes each task's first verified plugin and installs it for the run's user. It
+then asks the task's follow-up question N times, each in a fresh conversation with create mode
+off. It uninstalls the plugin, even when a turn fails, and asks the question N more times.
+- A follow-up is a later question the tool answers, with the number a right answer states. For
+  C4: "Five cells have elevations 50.2, 49.1, 51.7, 48.6 and 50.9 m, and the water stands at
+  50.5 m ... the mean depth over the inundated cells", which is 1.20 m.
+- **Correct** means a number in the answer is within the tolerance. The driver also records
+  whether the tool was called, model calls, tool calls and seconds.
+- `--follow-up-from DIR` runs only this step, on the verified plugins of an earlier run's
+  `rows.json`.
 
-**Tests.** `tests/test_create_tasks.py`, 7. Before the change the file failed at collection,
-because the module did not exist. The tests cover:
+**Not measured by this stage.** The plan's "three repositories and three open papers": this
+stage has one of each. More sources are more rows in `TASKS`, each with a fixture and a known
+number.
+
+**Tests.** `tests/test_create_tasks.py`, 10. Before the change the file failed at collection,
+because the module did not exist; the three follow-up tests were added with the follow-up and failed
+on the missing `answer_correct` before it. The tests cover:
 - the last successful submit is the one read;
 - the hidden cases pass a right bathtub plugin and fail one that averages over every cell,
   through the host's runner with this interpreter standing in for the sandbox;
@@ -23802,7 +23814,10 @@ because the module did not exist. The tests cover:
 - a trial is verified only when the hidden cases pass, and not when the check could not run;
 - the summary counts each task;
 - the five tasks cover the five starting points, and their fixtures exist;
-- the paper's number follows from its data.
+- the paper's number follows from its data;
+- a right answer states the number within its tolerance, so "3,936" is not "3,935.7 ± 0.1";
+- every task has a follow-up that names its tool;
+- the follow-up asks with the plugin, then without, and uninstalls it even when a turn fails.
 
 The model run, on Lumen deepseek-v4-flash × 3 trials, is the server's, and is recorded below
 when it returns.
