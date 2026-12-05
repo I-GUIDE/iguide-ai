@@ -774,6 +774,8 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
                              "seconds": round(time.monotonic() - started, 1), "targets": base_targets}
         if collected is None:
             out["base_suite"].update(ok=False, verdict_reason="the base commit's tests could not be collected")
+        else:
+            _excuse_failing_on_base(out["base_suite"], base_tree, runner, timeout, nonce)
         if own:
             started = time.monotonic()
             try:
@@ -822,6 +824,44 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
             shutil.rmtree(work, ignore_errors=True)
             _git(repo, "worktree", "prune", check=False)
     return out
+
+
+def _excuse_failing_on_base(suite: Dict[str, Any], base_tree: Path, runner: "Runner", timeout: int,
+                            nonce: str) -> None:
+    """The base's failing tests run again on the base commit itself, in the same place (stage 259).
+
+    A test that fails there too fails without the change. It may say something about where the
+    grade runs: the seeded rerun's S2 fixed its bug, passed its hidden and own tests, and was refused
+    for ``test_gateway_env_is_never_committed``, whose ``git check-ignore`` exits 128 in a worktree
+    whose git directory is not in the container. Or it is the task: a base test the change was asked
+    to make pass. The two cannot be told apart here, so the grade does not move. Such a failure
+    still fails the suite, and is named (``fail_on_base_too``) in the report and, when every failure
+    is one, in the reason, so a reader and a driver can tell "the base is not green here" from "the
+    change broke it". A test that passes on the re-run is not named. The base tree holds no code
+    of the change. Named here, not excused: a failing task test excused would pass a change that
+    did nothing (``test_a_forged_summary_and_exit_code_do_not_pass_the_suite``)."""
+    failing = list(suite.get("failing") or [])
+    if suite.get("ok") or not failing:
+        return
+    try:
+        code, text, junit = _run_reported(runner, base_tree, failing, timeout, f"{nonce}-basefail")
+        rows = read_junit(junit) if junit else []
+    except Exception:  # noqa: BLE001 - the report stands as it was
+        logger.warning("admin gate: re-running the failing tests on the base failed", exc_info=True)
+        return
+    on_base = {_junit_nodeid(r["classname"], r["name"]) for r in rows if r["outcome"] in ("failed", "errors")}
+    also = [t for t in failing if t in on_base]
+    if not also:
+        return
+    suite["fail_on_base_too"] = also
+    counted = int(suite.get("failed") or 0) + int(suite.get("errors") or 0)
+    if len(also) == counted == len(failing) and not suite.get("missing_count"):
+        suite["verdict_reason"] = (f"{suite.get('verdict_reason') or 'tests fail'}, and every one fails on "
+                                   "the base commit too, where the grade runs")
+        suite["summary"] = (f"{suite.get('summary', '')}; every failing test fails on the base commit "
+                            "too, where the grade runs")
+    else:
+        suite["summary"] = f"{suite.get('summary', '')}; {len(also)} of them fail on the base commit too"
 
 
 def _own_tests_on_base(repo: Path, head: str, base_tree: Path, files: Sequence[str],
@@ -1242,6 +1282,12 @@ def render(report: Dict[str, Any]) -> str:
             lines += [f"- {t}" for t in excused[:30]]
         elif tests and not tests.get("skipped"):
             lines += ["", "None of the base's tests in those files fails on this change."]
+    on_base = ((tests.get("base_suite") or {}).get("fail_on_base_too") or []) if tests else []
+    if on_base:
+        lines += ["", "**The base's tests that fail on the base commit too, where the grade runs** "
+                  "(stage 259). They fail without the change: either the base is not green where the "
+                  "grade runs, or the change was asked to fix them and did not. They still count:"]
+        lines += [f"- {t}" for t in on_base[:30]]
     lines += ["", "The branch's own code runs when the tests import it, so a package could behave "
               "differently under test. Read the package."]
     return "\n".join(lines)

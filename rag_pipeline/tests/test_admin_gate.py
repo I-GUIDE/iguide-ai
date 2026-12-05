@@ -706,3 +706,64 @@ def test_a_new_test_that_passes_on_the_base_is_reported_not_failed(repo):
     on_base = report["tests"]["own_tests_on_base"]
     assert on_base["passed"] == 1 and not on_base["fails_without_the_change"]
     assert "They pass without the change too, so they may not test it" in ag.render(report)
+
+
+# --- stage 259: a base test that fails in the grading environment, with or without the change ----
+#
+# The seeded rerun's S2 (2026-12-05) fixed its bug, passed its hidden tests and its own, and was
+# refused for test_admin_frontend.py::test_gateway_env_is_never_committed: `git check-ignore` exits
+# 128 in a worktree whose git directory is not in the container. It failed on the base as well.
+# This test fails in any worktree (its .git is a file), on the change and on the base alike.
+
+WORKTREE_BOUND = (
+    "from pathlib import Path\n\n\n"
+    "def test_the_tree_is_a_full_checkout():\n"
+    "    assert (Path(__file__).resolve().parents[2] / '.git').is_dir()\n"
+)
+
+
+def _with_environment_test(repo):
+    write(repo, {"rag_pipeline/tests/test_checkout.py": WORKTREE_BOUND})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a test the grading tree cannot pass")
+
+
+def test_a_base_test_failing_without_the_change_is_named_and_still_counts(repo):
+    """Named, not excused: a failing base test may be the task the change had to fix."""
+    _with_environment_test(repo)
+    base, head = change(repo, {
+        "agent_runtime/core.py": "ANSWER = 42\nLIMIT = 1\n",
+        "rag_pipeline/tests/test_limit.py":
+            "from agent_runtime import core\n\n\ndef test_the_limit():\n    assert core.LIMIT == 1\n",
+    })
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS)
+    assert report["verdict"] == "fail"
+    suite = report["tests"]["base_suite"]
+    assert suite["fail_on_base_too"] == ["rag_pipeline/tests/test_checkout.py::test_the_tree_is_a_full_checkout"]
+    assert "every one fails on the base commit too" in suite["verdict_reason"]
+    assert any("fails on the base commit too" in r for r in report["reasons"]), report["reasons"]
+    assert "fail on the base commit too, where the grade runs" in ag.render(report)
+
+
+def test_a_failure_the_change_caused_still_refuses_it_beside_one_it_did_not(repo):
+    _with_environment_test(repo)
+    base, head = change(repo, {
+        "agent_runtime/core.py": "ANSWER = 43\n",
+        "rag_pipeline/tests/test_limit.py":
+            "from agent_runtime import core\n\n\ndef test_new():\n    assert core.ANSWER == 43\n",
+    })
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS)
+    assert report["verdict"] == "fail"
+    suite = report["tests"]["base_suite"]
+    assert "rag_pipeline/tests/test_core.py::test_the_answer" in suite["failing"]
+    assert suite["fail_on_base_too"] == ["rag_pipeline/tests/test_checkout.py::test_the_tree_is_a_full_checkout"]
+    assert "every one fails on the base" not in suite["verdict_reason"]
+
+
+def test_the_forged_task_still_fails_and_its_task_test_is_named(repo):
+    """The failing task test fails on the base too: named, and the suite still fails. (The gate
+    refuses this package earlier, for its exit hook; the suite's result is what is held here.)"""
+    _task_repo(repo)
+    base, head = change(repo, {**PLUGIN, f"{PKG}/doubler/__init__.py": FORGED})
+    suite = ag.run_tests(repo, base, head, "doubler", targets=TARGETS, harness=False)["base_suite"]
+    assert suite["ok"] is False and suite["fail_on_base_too"] == ["rag_pipeline/tests/test_task.py::test_the_task"]

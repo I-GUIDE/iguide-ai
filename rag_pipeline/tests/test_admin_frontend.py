@@ -334,5 +334,10 @@ def test_the_grading_image_copies_only_what_a_clone_has():
 
 def test_gateway_env_is_never_committed():
     root = Path(__file__).resolve().parents[2]
-    out = subprocess.run(["git", "-C", str(root), "check-ignore", "-q", "gateway.env"])
+    out = subprocess.run(["git", "-C", str(root), "check-ignore", "-q", "gateway.env"],
+                         capture_output=True, text=True)
+    if out.returncode not in (0, 1):
+        # 128: not a git checkout here, as in the admin gate's container, which mounts a worktree
+        # without its git directory. Failing there refused every core admin run (stage 259).
+        pytest.skip("not a git checkout")
     assert out.returncode == 0, "gateway.env holds the gateway's secrets and must be git-ignored"
