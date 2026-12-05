@@ -75,6 +75,9 @@ class PluginRegistry:
 
         self.profile = NONE
         self.disabled_by_env: frozenset = frozenset()
+        #: Local-mode plugins (stage 233), each with the directory it came from; set by
+        #: ``registry()``.
+        self.local: Dict[str, str] = {}
         #: Every plugin this registry was given, loaded or not, and the ids the profile left out.
         #: For the plugin list (`plugins.catalog`); nothing binds from these.
         self.known: Dict[str, Plugin] = dict(known)
@@ -566,11 +569,18 @@ def registry() -> PluginRegistry:
             chosen = _profile.current()
             by_env = [p.strip() for p in (os.getenv("AGENT_PLUGINS_DISABLED") or "").split(",")
                       if p.strip()]
+            from agent_runtime.plugins.local import discover_local
+
             # The manifests in builtin.py, then each plugin that lives in a package directory of
-            # its own (stage 131). Two with one id is an error, as it always was.
+            # its own (stage 131), then a local-mode owner's own (stage 233). Two with one id is
+            # an error, as it always was. The owner named the local ones, so a profile's
+            # `enabled` list does not leave them out; `disabled` still can.
+            local, origin = discover_local()
+            enabled = None if chosen.enabled is None else [*chosen.enabled, *origin]
             _REGISTRY = PluginRegistry(
-                [*builtin_plugins(), *discover()], enabled=chosen.enabled,
+                [*builtin_plugins(), *discover(), *local], enabled=enabled,
                 disabled=[*chosen.disabled, *(i for i in by_env if i not in chosen.disabled)])
+            _REGISTRY.local = origin
             _REGISTRY.profile = chosen
             _REGISTRY.disabled_by_env = frozenset(by_env)
             from agent_runtime import turn_log

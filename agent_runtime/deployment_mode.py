@@ -176,6 +176,10 @@ def local_mode_report() -> list:
         shown = re.sub(r"(://)[^@/]+@", r"\1***@", url)
         where = "local " if _is_local_url(url) else "REMOTE"
         lines.append(f"  [{where}] {name}={shown}  — {role}")
+    own = str(os.getenv("AGENT_LOCAL_PLUGINS") or "").strip()
+    if own:
+        lines.append(f"  [trusted] AGENT_LOCAL_PLUGINS={own}  — your own plugins, run in this "
+                     "process with its credentials (stage 233)")
     public = str(os.getenv("AGENT_PUBLIC_BASE_URL") or "").strip()
     if public:
         lines.append(f"  [ignored] AGENT_PUBLIC_BASE_URL={public}  — download links stay "

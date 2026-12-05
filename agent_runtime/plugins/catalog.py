@@ -186,6 +186,10 @@ def _build_rows(registry: Any) -> Dict[str, Any]:
         }
         if plugin.panel is not None:
             row["panel"] = dict(plugin.panel)
+        local_dir = (getattr(registry, "local", None) or {}).get(plugin_id)
+        if local_dir:
+            # A local-mode owner's own plugin (stage 233): not code this repository reviewed.
+            row["origin"] = {"local": local_dir}
         gates = open_gate.get(plugin_id, set())
         if plugin_id in registry.left_out:
             name = getattr(registry.profile, "name", "")

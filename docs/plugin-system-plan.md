@@ -988,7 +988,9 @@ it serves one person, who is the only one at risk.
   `before_tool` guard (for the tools it names) and `answer_check`, tested by the host, run only in
   their owner's turns. A guard that fails denies. Each run costs a container start, measured at
   0.26 s on the sandbox image, so the warm hook container this plan expected is not needed yet.
-- **Route 3 is small** and could be built at any time.
+- **Route 3 is built** ([stage 233](agent-architecture-changes.md#stage-233)): `AGENT_LOCAL_PLUGINS`
+  names directories of plugin packages that load into the agent's process in local mode only,
+  with every attach point a built-in has. Another loop is still route 4.
 - **WebAssembly** could confine code inside the process, but Python on it is still heavy and
   immature, so this plan does not count on it.
 

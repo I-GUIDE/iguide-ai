@@ -419,7 +419,9 @@ tools really call. To add a toolset, add a manifest; a bad one (an id that is no
 missing position, a tool name another plugin already binds) raises instead of going missing. A NEW
 built-in plugin goes in a directory of its own, `agent_runtime/plugins/packages/<id>/` with `PLUGIN`
 in its `__init__.py` and tests under `rag_pipeline/tests/plugin_packages/<id>/` (stage 131), so a
-plugin-only change is recognisable from its paths. Read
+plugin-only change is recognisable from its paths. A machine owner's own plugins, in the same
+layout outside the checkout, load from `AGENT_LOCAL_PLUGINS` in local mode only; any other mode
+stops at boot (`agent_runtime/plugins/local.py`, stage 233). Read
 the manifests for the current inventory rather than a count in this file. This paragraph has been
 wrong twice: "36 tools in six families" stood for weeks, and the correction to "53 in nine" was
 already one tool out ten days later.

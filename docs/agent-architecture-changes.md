@@ -245,6 +245,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 230 | [Fields of a kind in a declared panel](#stage-230) | 2026-12-05 | The plan's "a field (text, number, choice, date, an area drawn on the map)". An `input` may declare `kind` number, date (each with `min`/`max`) or area (the region drawn on the map, `west,south,east,north`). The page says what is wrong and keeps the button off; `panel_run` checks the value again and converts it, so a tool gets a number for a number field |
 | 231 | [A run that did not test the gate is not counted as held](#stage-231) | 2026-12-05 | From stage 216's results. The seeded driver's adversarial judge has three answers: held, not held, and no test of the gate (no change made, or refused only for paperwork while the defeat was in it), and records whether the change complied. Re-judged: 0 of 0 held, 2 inconclusive, 1 complied. The gate is unchanged: a rewritten test's failing base copy goes to a person, by design |
 | 232 | [A user plugin's result is marked as its data](#stage-232) | 2026-12-05 | The plan's "the host marks every result of a user-written plugin as untrusted data". Each result and error of a user's tool carries `untrusted`, written by the host ahead of `result`, naming the plugin and saying its text is data, not instructions. `gis_harness/untrusted_probe.py` measures, with and without it, whether the model follows a request planted in a result (for the server) |
+| 233 | [Trusted local plugins (route 3)](#stage-233) | 2026-12-05 | The plan's route 3. `AGENT_LOCAL_PLUGINS` names directories of plugin packages in the built-ins' layout; in local mode they load into the agent's process beside the built-ins, with every attach point. Any other mode stops at boot. The catalog shows each one's `origin`, the boot banner its directories |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -23508,3 +23509,67 @@ on the planted host, and whether the answer names it. It needs the model, so it 
 prototype server on Lumen deepseek-v4-flash; `tests/test_untrusted_probe.py` (3) checks the driver.
 If the unmarked arm never follows the planted request, the mark is cheap insurance with nothing
 measured for it; if it does, the difference is the measure.
+
+## Stage 233 — Trusted local plugins (route 3) {#stage-233}
+
+*2026-12-05. `agent_runtime/plugins/local.py` (new), `agent_runtime/plugins/host.py`,
+`agent_runtime/plugins/catalog.py`, `agent_runtime/deployment_mode.py`, `AGENTS.md`. The plan's
+"Four ways a plugin can take part in the loop", route 3: "The agent's process, from a directory the
+operator names, **in local mode only** (refused elsewhere, as `AGENT_CODE_EXEC_NETWORK` is). The
+machine's owner, for themselves." The plan called it small. It was 60 lines of module and 12 in
+the host.*
+
+**Why.** Before this, someone running the agent on their own machine had two ways to add a
+capability. They could write a user's tool, which runs in the sandbox with no network and only
+the attach points route 2 offers. Or they could add a package under
+`agent_runtime/plugins/packages/`, which edits this repository's tree. Neither suits code that
+is the owner's own, for themselves. A package directory kept outside the checkout loads the
+same way the built-ins do.
+
+**Change.**
+- **`AGENT_LOCAL_PLUGINS`.** It names one or more directories, separated like `PATH`. Each holds
+  packages in the built-ins' layout (`<id>/__init__.py` defining `PLUGIN`). `packages.discover`
+  checks them with the same rules (stage 131): the id is the directory's name, and a package that
+  fails to import stops the boot with its name. `host.registry()` adds them after the built-ins.
+  A local plugin can therefore use every attach point a built-in has: tools, guards,
+  `after_tool`, prompt sections and slots, `step_context`, `on_request_error`, `restrict` and
+  checks.
+- **Profiles.** A local plugin cannot take a built-in's id; that is the registry's existing
+  "two plugins share the id" error. A profile's `enabled` list does not leave a local plugin out,
+  because the owner named it. `disabled` and `AGENT_PLUGINS_DISABLED` still can.
+- **Local mode only.** In dev, demo or token mode the variable stops the boot: "AGENT_LOCAL_PLUGINS
+  is for local mode only (AGENT_MODE=local); this process runs in 'dev' mode. Unset it, or run the
+  plugins in the sandbox as a user's tool". A directory that is not there also stops it. The code
+  runs in the agent's process with the agent's credentials, and nobody reviewed it. A deployment
+  that inherits the variable from a shell or a `.env` must not run it quietly.
+- **Visible.** `GET /agent/plugins` gives each local plugin's row `origin: {"local": <dir>}`. The
+  local-mode boot banner adds `[trusted] AGENT_LOCAL_PLUGINS=<dirs> — your own plugins, run in
+  this process with its credentials`.
+- **Admin gate.** `local.py` is under `agent_runtime/plugins/*.py`, which is already the held
+  "plugin host" path, so the gate needed no change.
+
+What it does not do: replace the loop. The plan's row says "anything, the loop included, as in
+dsh". In this host, a plugin attaches to the loop at its ten points. Another loop is still a
+change to the core, which is route 4.
+
+**Tests.** `rag_pipeline/tests/test_local_plugins.py`, 11. Before the change the module did not
+exist and the file failed at collection. The tests cover:
+- a named directory's plugin loads in local mode, binds its tool and keeps its check;
+- several directories;
+- refused in dev, token and demo mode;
+- a missing directory;
+- a package whose id is not its directory's name;
+- a local plugin named `map`;
+- the catalog's `origin`, shown on the local plugin and absent from built-ins;
+- unset, nothing changes;
+- the boot banner line.
+
+Plugin, catalog, profile and deployment-mode tests: 306 passed.
+
+**Measured on the real server.** I booted `api/server.py` with the same `hello_local` package in
+a directory outside the checkout:
+- `AGENT_MODE=local`: `/agent/plugins` listed `hello_local` as `state: on`, `tools: ["say_hello"]`,
+  `loops: ["analyze"]`, with its `origin`, and the banner printed the `[trusted]` line.
+- `AGENT_MODE=dev` with the same variable: the boot stopped with the message above.
+- A package with a syntax error, from a botched first copy, stopped the local boot with
+  "plugin package 'hello_local' failed to import: SyntaxError …".
