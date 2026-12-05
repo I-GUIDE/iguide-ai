@@ -242,6 +242,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 227 | [A panel on the map](#stage-227) | 2026-12-05 | The plan's "a control on the map". A panel's `slot` may be `map`: a card over the map's top right, opened from Tools like any panel, bringing the map to the front, and staying open across tabs. Where the page has no map it is drawn above the composer. One word on the server; the map declares `map.controls`, the tools plugin `panel.places` |
 | 228 | [The store's checks as a command](#stage-228) | 2026-12-05 | The plan's "the validator ships as a command". `python -m agent_runtime.plugin_check PATH...` reads a package directory or zip under the store's rules and gives the server's own verdict: `user_skills.check`, and for a plugin that runs code the submit's tests and grade (`_verify`). `--no-tests`, `--json`; exit 0, 1 or 2. No change to the store |
 | 229 | [A panel under an answer](#stage-229) | 2026-12-05 | The plan's last place for a panel. `slot: "answer"`: drawn under each answer whose turn ran one of its plugin's tools, its tables filled from that turn's results without a button, and saved with the message. A user's needs its own tool and its tables name only it. Never opened from Tools |
+| 230 | [Fields of a kind in a declared panel](#stage-230) | 2026-12-05 | The plan's "a field (text, number, choice, date, an area drawn on the map)". An `input` may declare `kind` number, date (each with `min`/`max`) or area (the region drawn on the map, `west,south,east,north`). The page says what is wrong and keeps the button off; `panel_run` checks the value again and converts it, so a tool gets a number for a number field |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -23278,3 +23279,85 @@ terrain's panel was declared as `answer` with a table over `dem_for_region`.
 
 **Open.** A result is matched to its plugin by tool name. A tool two plugins bind is drawn by the
 last one listed, as `builtin.TOOL_FLAGS` already treats such a tool as one.
+
+## Stage 230 — Fields of a kind in a declared panel {#stage-230}
+
+*2026-12-05. `agent_runtime/plugins/manifest.py`, `agent_runtime/panel_run.py`,
+`map-ui-prototype/src/panels.ts`, `src/panels.check.ts`, `src/components/DeclaredPanel.tsx`,
+`src/plugins/tools/index.tsx`, `src/plugins/map-buttons/index.ts`, `src/styles.css`,
+`skills/writing-tool-plugins/references/manifest.md`. The plan's list of what a panel is made of:
+"a field (text, number, choice, date, an area drawn on the map)". Until this stage an `input` was
+one line of text.*
+
+**Why.** A panel's tool button passes field values to a tool as text. A radius typed as "five", a
+date typed as "June", or a box with west east of east reached the tool, which failed inside the
+sandbox or, worse, read the value some other way. That cost a run and a reply. The area case was
+worse: the page already had the region the user drew on the map, and the user had to copy four
+numbers out of it by hand.
+
+**Change.**
+- **The declaration.** An `input` may declare `kind`: `text` (the default, so every existing panel
+  is unchanged), `number`, `date` or `area` (`INPUT_KINDS`).
+  - A number or a date may declare `min` and `max` of its own kind, and its `default` must be one
+    of its values.
+  - An area has no default and no range: its value is the region drawn on the map, written
+    `west,south,east,north` in degrees.
+  - A bad declaration is refused with the reason ("min is more than max", "default 80 is above
+    max 50", "an area has no default; its value is the region drawn on the map"). A user's plugin
+    goes through the same check (`sandboxed_plugins._check_panel` calls `validate_panel`).
+- **The value, on the server.** `field_value(el, value)` is one function: a number comes back as a
+  number (from a number or numeric text; true/false is not a number), a date in its normal form, an
+  area as four numbers with west before east and south before north, inside ±180 and ±90.
+- `panel_run._check_args` applies it when a tool button is pressed. It applies only to an argument
+  that is exactly one typed field (`"radius_km": "{radius}"`). A wrong value is refused before the
+  tool is resolved or its gate asked, naming the field: "Radius (km): 500 is above max 50". Inside
+  longer text a placeholder is text, as before. So the page's own check is a convenience, not the
+  guard: a request sent by hand meets the same rule.
+- **The page.**
+  - A number field is the browser's number input, and a date its date picker.
+  - `fieldProblem` in `panels.ts` mirrors `field_value`'s messages. A wrong value is said under the
+    field, and a button that reads that field stays off with the field and the reason as its
+    tooltip (`wrongFields`, `buttonFields`). An empty field is missing, not wrong, as before.
+  - An area field is a text box and, where the page keeps a region, a "Use drawn area" button.
+  - Where the region comes from is a new slot the tools plugin declares, `panel.fields`, keyed by
+    kind. The map-buttons plugin fills `area` with the drawn region's box to five decimals
+    (`areaText`), so neither the tools plugin nor the shell imports the map.
+  - With nothing drawn, the button says "Draw a region on the map first (right-drag on the map)"
+    and brings the map to the front. On a page without the map the button is absent and the user
+    types the four numbers, checked the same way.
+
+**Tests.**
+- `test_panel_typed_fields.py`, 31 tests. All 31 failed before the change, at collection (the
+  module had no `INPUT_KINDS` or `field_value`). They cover:
+  - the four kinds;
+  - a text input without a kind, as before;
+  - ten bad declarations, each with its message;
+  - six values that pass, with what they become;
+  - nine that do not;
+  - a button's typed argument converted while text inside longer text is not;
+  - a value out of range refused by `_check_args`;
+  - `run` refusing a bad area before the plugin's gate is asked;
+  - a user's plugin declaring all three kinds.
+- `npm run check:panels`, eleven new cases (number, date and area values, an empty field, text,
+  the box's rounding, the fields a button reads, the wrong ones named).
+
+`tsc` clean, and all 32 `check:*` scripts pass. Panel, panel run, manifest, sandboxed plugin,
+create-mode guide, plugin check and notebook tests: 228 passed, 1 skipped.
+
+**In the browser** (Vite dev server, Chromium; the agent's routes mocked, the button's call
+recorded). A user's plugin with a composer panel: Radius (km), number 0.1 to 50, default 5; Date,
+from 2015-01-01; Area.
+- The fields drew as a number input holding 5, a date picker and a text box with "Use drawn area".
+- Radius 80: "80 is above max 50" under the field, and Summarise stayed off.
+- "Use drawn area" with nothing drawn: "Draw a region on the map first (right-drag on the map)".
+- A region drawn by right-dragging on the map, then "Use drawn area": the field read
+  `-91.2954,39.3307,-86.7046,41.65775`.
+- Summarise sent `{radius_km: "7.5", date: "2020-06-01", bbox: "-91.2954,39.3307,-86.7046,41.65775"}`.
+  The server turns "7.5" into 7.5, as the tests hold.
+- `?ui-without=map`: no "Use drawn area". A typed `-88.3,40.05,-89,40.16` said "an area's west is
+  not less than east" and kept the button off. The corrected box was sent.
+- No page errors on either page.
+
+**Open.** An area is a box. A drawn polygon, or a layer already on the map used as the area, would
+need a value that is not four numbers and a way for a tool to read it (a file id): not in this
+stage. A choice still has no kind: its values are the plugin's own.

@@ -751,7 +751,10 @@ and a legend, both naming their layers as a map button does
 ([stage 226](agent-architecture-changes.md#stage-226)). A panel on the map, a card at its top
 right that stays open across tabs ([stage 227](agent-architecture-changes.md#stage-227)). A
 panel under each answer whose turn ran its plugin's tool, its tables filled from that turn
-([stage 229](agent-architecture-changes.md#stage-229)).
+([stage 229](agent-architecture-changes.md#stage-229)) Fields
+of a kind: a number and a date, each with a range, and an area taken from the region drawn on the
+map, checked again by the host when a button runs a tool
+([stage 230](agent-architecture-changes.md#stage-230)).
 
 - **Where a panel goes:**
   - a section in the Plugins sidebar;

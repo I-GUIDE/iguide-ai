@@ -25,7 +25,7 @@ import logging
 import uuid
 from typing import Any, Dict, List, Mapping, Optional
 
-from agent_runtime.plugins.manifest import _PLACEHOLDER_RE
+from agent_runtime.plugins.manifest import _PLACEHOLDER_RE, field_value
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +51,13 @@ def _tool_buttons(plugin: Any, tool: str) -> List[Mapping[str, Any]]:
             and el.get("tool") == tool]
 
 
+def _fields(plugin: Any) -> Dict[str, Mapping[str, Any]]:
+    """The panel's ``input`` fields by id, for their kinds (stage 230)."""
+    panel = getattr(plugin, "panel", None) or {}
+    return {el["id"]: el for el in [*(panel.get("elements") or []), *(panel.get("controls") or [])]
+            if isinstance(el, Mapping) and el.get("type") == "input" and isinstance(el.get("id"), str)}
+
+
 def declared_button(plugin: Any, tool: str, args: Any = None) -> Optional[Mapping[str, Any]]:
     """The ``tool`` button of *plugin*'s panel that names *tool*, or None. With *args*, the
     first such button that sends exactly those (a panel may declare two buttons for one tool:
@@ -60,14 +67,15 @@ def declared_button(plugin: Any, tool: str, args: Any = None) -> Optional[Mappin
         return buttons[0] if buttons else None
     for button in buttons:
         try:
-            _check_args(button, args)
+            _check_args(button, args, _fields(plugin))
         except PanelRunError:
             continue
         return button
     return None
 
 
-def _check_args(button: Mapping[str, Any], args: Any) -> Dict[str, Any]:
+def _check_args(button: Mapping[str, Any], args: Any,
+                fields: Optional[Mapping[str, Mapping[str, Any]]] = None) -> Dict[str, Any]:
     declared = button.get("args") or {}
     if not isinstance(args, Mapping):
         raise PanelRunError("send args as an object")
@@ -82,6 +90,16 @@ def _check_args(button: Mapping[str, Any], args: Any) -> Dict[str, Any]:
     for key, value in clean.items():
         fixed = declared[key]
         if isinstance(fixed, str) and _PLACEHOLDER_RE.search(fixed):
+            # An argument that is exactly one typed field gets a value of its kind (stage 230): a
+            # number as a number, a date or an area in its normal form, inside its declared range.
+            # Inside longer text a placeholder is text, as before.
+            whole = _PLACEHOLDER_RE.fullmatch(fixed)
+            el = (fields or {}).get(whole.group(1)) if whole else None
+            if el is not None and (el.get("kind") or "text") != "text":
+                try:
+                    clean[key] = field_value(el, value)
+                except ValueError as exc:
+                    raise PanelRunError(f"{el.get('label') or whole.group(1)}: {exc}") from None
             continue
         if value != fixed or type(value) is not type(fixed):
             raise PanelRunError(f"this button sends {key}={fixed!r}, not {value!r}")
@@ -166,7 +184,7 @@ def run(plugin_id: str, tool: str, args: Any, *, thread_id: Optional[str],
     # No button sends these: the refusal of the one that sends these argument names says why (a
     # pinned value, stage 210.2), else the first one's (a name no button sends).
     named = [b for b in buttons if isinstance(args, Mapping) and set(args) <= set(b.get("args") or {})]
-    clean = _check_args(button or (named or buttons)[0], args)
+    clean = _check_args(button or (named or buttons)[0], args, _fields(plugin))
     if plugin_id in off_for_turn() or (own is not None and "user_plugins" in off_for_turn()):
         raise PanelRunError(f"{plugin_id} is switched off for you (Tools > Installed)",
                             status=409, reason="switched_off")

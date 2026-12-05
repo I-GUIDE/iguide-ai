@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { type PanelDecl, type PanelElement, type TableElement, type ToolButton, panelRows, fillMapButton, tableOf, fillTemplate, initialValues, missingArgFields, missingFields, missingMapFields, toolArgs } from '../panels';
+import { type InputElement, type PanelDecl, type PanelElement, type TableElement, type ToolButton, buttonFields, fieldProblem, wrongFields, panelRows, fillMapButton, tableOf, fillTemplate, initialValues, missingArgFields, missingFields, missingMapFields, toolArgs } from '../panels';
 import { host } from '../shell/host';
 
 // A panel a plugin declared as elements (stage 118), drawn with the page's own controls. A
@@ -43,14 +43,7 @@ export function DeclaredPanel({ panel, onPrompt, onRunTool, onClose, busy, resul
   };
   const field = (el: PanelElement, i: number) => {
     if (el.type === 'text') return <p key={i} className="declpanel-text">{el.text}</p>;
-    if (el.type === 'input') {
-      return (
-        <label key={el.id} className="declpanel-field">{el.label}
-          <input type="text" value={values[el.id] || ''} placeholder={el.placeholder}
-                 onChange={(e) => set(el.id, e.target.value)} />
-        </label>
-      );
-    }
+    if (el.type === 'input') return <Field key={el.id} el={el} value={values[el.id] || ''} set={(v) => set(el.id, v)} />;
     if (el.type === 'source') {
       return (
         <label key={el.id} className="declpanel-field">{el.label}
@@ -89,11 +82,15 @@ export function DeclaredPanel({ panel, onPrompt, onRunTool, onClose, busy, resul
     return null;
   };
   const button = (el: Extract<PanelElement, { type: 'button' }>, i: number) => {
+    // A typed field it reads holding a value of the wrong kind keeps it off, saying why (stage 230).
+    const wrong = wrongFields(elements, values, buttonFields(el));
+    const wrongSaid = wrong.map((w) => `${w.label}: ${w.problem}`).join('; ');
     if (el.action === 'tool') {
       const need = missingArgFields(el, values);
       return (
-        <button key={i} type="button" className="rsbtn" disabled={busy || !onRunTool || need.length > 0}
+        <button key={i} type="button" className="rsbtn" disabled={busy || !onRunTool || need.length > 0 || wrong.length > 0}
                 title={need.length ? `Fill in ${need.map(labelOf).join(' and ')} first`
+                                   : wrong.length ? wrongSaid
                                    : `Runs ${el.tool} now, without asking the agent`}
                 onClick={() => { void runTool(el.tool, toolArgs(el, values), el.label); }}>{el.label}</button>
       );
@@ -112,8 +109,9 @@ export function DeclaredPanel({ panel, onPrompt, onRunTool, onClose, busy, resul
     }
     const missing = missingFields(el.template, values);
     return (
-      <button key={i} type="button" className="rsbtn" disabled={busy || missing.length > 0}
+      <button key={i} type="button" className="rsbtn" disabled={busy || missing.length > 0 || wrong.length > 0}
               title={missing.length ? `Fill in ${missing.map(labelOf).join(' and ')} first`
+                                    : wrong.length ? wrongSaid
                                     : fillTemplate(el.template, values)}
               onClick={() => onPrompt(fillTemplate(el.template, values))}>{el.label}</button>
     );
@@ -129,6 +127,37 @@ export function DeclaredPanel({ panel, onPrompt, onRunTool, onClose, busy, resul
         : field(r.el, r.i)))}
       {said && <p className="declpanel-said" role="status">{said}</p>}
     </div>
+  );
+}
+
+/** One line the user fills in, drawn for its kind (stage 230). A number and a date use the
+ *  browser's own controls; an area is typed or taken from where this page keeps one (the region
+ *  drawn on the map, `panel.fields`). A value of the wrong kind is said under the field. */
+function Field({ el, value, set }: { el: InputElement; value: string; set: (v: string) => void }) {
+  const kind = el.kind || 'text';
+  const problem = fieldProblem(el, value);
+  const source = kind === 'area' ? host.keyed('panel.fields', 'area') : undefined;
+  const [none, setNone] = useState('');
+  const take = () => {
+    const got = source?.read(host.shell());
+    if (got) { set(got); setNone(''); } else setNone(source?.empty || '');
+  };
+  const bound = (b: number | string | undefined) => (b === undefined ? undefined : String(b));
+  return (
+    <label className="declpanel-field">{el.label}
+      <span className={kind === 'area' ? 'declpanel-area' : undefined}>
+        <input type={kind === 'number' ? 'number' : kind === 'date' ? 'date' : 'text'} value={value}
+               min={bound(el.min)} max={bound(el.max)} step={kind === 'number' ? 'any' : undefined}
+               placeholder={el.placeholder || (kind === 'area' ? 'west,south,east,north' : undefined)}
+               aria-invalid={problem ? true : undefined}
+               onChange={(e) => { set(e.target.value); setNone(''); }} />
+        {kind === 'area' && source && (
+          <button type="button" className="rsbtn" title="Fill this from the region drawn on the map"
+                  onClick={(e) => { e.preventDefault(); take(); }}>Use drawn area</button>
+        )}
+      </span>
+      {(problem || none) && <span className="declpanel-text muted" role="status">{problem || none}</span>}
+    </label>
   );
 }
 

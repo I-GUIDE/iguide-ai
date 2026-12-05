@@ -104,7 +104,7 @@ turn's result of the tool without a button (a `table` names the plugin's tool).
 | Element | What it is |
 |---|---|
 | `text` | A line of text, up to 500 characters |
-| `input` | A one-line field: `id` (lowercase), `label`, optional `placeholder` and `default` |
+| `input` | A one-line field: `id` (lowercase), `label`, optional `placeholder` and `default`. Optional `kind`: `text` (the default), `number`, `date` (YYYY-MM-DD) or `area`; a number or date may give `min` and `max` |
 | `choice` | 1 to 12 `options` of `{value, label}`, optional `default` |
 | `button`, `action: "prompt"` | Puts `template` in the message box, with each `{id}` filled from the fields; the user reads it and sends it |
 | `button`, `action: "tool"` | Runs this plugin's own tool now, without a model step. `args` maps the tool's parameters to values or `{id}` text. Only this plugin's tool, and only its parameters |
@@ -112,6 +112,13 @@ turn's result of the tool without a button (a `table` names the plugin's tool).
 | `button`, `action: "map"` | Changes layers already on the map. `map.action` is one of show, hide, show_only, remove, bring_to_front, send_to_back, zoom_to, group (with `label`), ungroup, opacity (with `value`, 0 to 1), color (with `#rrggbb`). `map.layers` names the layers by `tool` (a name or a list), `source`, `label` (a part of it) or `group` |
 | `layers` | The layers on the map that `layers` names (as a map button names them), each with a switch to show or hide it and a button to zoom to it; optional `label`. No `{id}` text: it shows what is on the map |
 | `legend` | The legends of the layers `layers` names: each layer's classes, or its one colour; optional `label`. No `{id}` text |
+
+A typed field's value is checked twice: the page says what is wrong under the field and keeps the
+button off, and the host checks it again when a button runs your tool. When a tool button's
+argument is exactly one typed field (`"radius_km": "{radius}"`), your tool gets a number for a
+`number` field, `YYYY-MM-DD` for a `date`, and `west,south,east,north` in degrees for an `area`.
+On a page with the map, an area field has a "Use drawn area" button that takes the region the user
+drew; it has no default. Inside longer text (`"note": "around {day}"`) a field is plain text.
 
 `title` is up to 60 characters, a panel has 1 to 30 elements, and a field's `id` must come before
 any button that names it. A panel is elements only: the page's own widgets are not offered to a

@@ -11,6 +11,8 @@
 // `panel.actions`: what a declared button does for an action the page applies itself, such as a
 // map button (stage 221, filled by `../map-buttons`). `panel.places`: a part of the page that draws
 // an open panel of a slot itself, such as a card on the map (stage 227, filled by `../map-buttons`).
+// `panel.fields`: where a typed field's value comes from, such as an area from the region drawn on
+// the map (stage 230, filled by `../map-buttons`).
 import { useCallback, useEffect } from 'react';
 import type { ComponentType } from 'react';
 import { fetchPlugins, type PluginList, type PluginRow } from '../../agentClient';
@@ -48,6 +50,14 @@ declare module '../../shell/plugin' {
      *  panel of that slot is drawn above the composer. */
     'panel.places': {
       open?(shell: Shell): void;
+    };
+    /** Where a typed field's value comes from on this page, keyed by the field's kind (`area`,
+     *  stage 230: the region drawn on the map). `read` returns the value, or null with nothing to
+     *  read (and may bring into view where to make one); `empty` says what to do first. With no
+     *  entry the user types the value. */
+    'panel.fields': {
+      read(shell: Shell): string | null;
+      empty: string;
     };
     /** A button on a row of the user's own skills and tools (Tools > Installed). `label` is
      *  null for a row the action does not apply to. */
@@ -220,6 +230,7 @@ export const plugin: FrontendPlugin = {
     h.declare('panel.actions', { kind: 'keyed', about: 'What a declared panel\'s button does for an action the page applies itself (`map`).' });
     h.declare('panel.elements', { kind: 'keyed', about: 'How a declared panel draws an element the page fills from its own state (`layers`, `legend`).' });
     h.declare('panel.places', { kind: 'keyed', about: 'A part of the page that draws an open panel of a slot itself, keyed by the slot (`map`).' });
+    h.declare('panel.fields', { kind: 'keyed', about: 'Where a typed field\'s value comes from on this page, keyed by its kind (`area`: the region drawn on the map).' });
     h.declare('tools.item.actions', { kind: 'list', about: 'A button on a row of the user\'s own skills and tools.' });
     h.add('tabs', {
       label: 'Tools',

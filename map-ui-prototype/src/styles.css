@@ -929,7 +929,7 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .declpanel-table th { font-weight: 600; color: #4b5563; }
 .declpanel-text.muted { color: #6b7280; }
 .declpanel-field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
-.declpanel-field input[type=text] { width: 100%; box-sizing: border-box; font-size: 13px; padding: 6px 8px; }
+.declpanel-field input[type=text], .declpanel-field input[type=number], .declpanel-field input[type=date] { width: 100%; box-sizing: border-box; font-size: 13px; padding: 6px 8px; }
 .declpanel-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .declpanel-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
@@ -1193,3 +1193,8 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .declpanel-legend .lp-legend li { display: flex; align-items: center; gap: 6px; padding: 1px 0; font-size: 12px; }
 .declpanel-legend .lp-legend .swatch { width: 10px; height: 10px; border-radius: 2px; flex: 0 0 auto; }
 .declpanel-legend .lp-legend .llabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* An area field and its button on one line (stage 230). */
+.declpanel-area { display: flex; gap: 6px; align-items: center; }
+.declpanel-area input { flex: 1; min-width: 0; }
+.declpanel-field input[aria-invalid] { border-color: #b42318; }

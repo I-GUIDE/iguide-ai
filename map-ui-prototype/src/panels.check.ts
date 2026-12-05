@@ -1,5 +1,5 @@
 // Declared panels' helpers (panels.ts). Run: npm run check:panels
-import { ANSWER_RESULT_CHARS, PLACE_WORDS, TABLE_ROWS, addAnswerResult, answerBlocksOf, drawable, panelPlace, type AnswerBlock, type PanelDecl, panelRows, fillTemplate, initialValues, missingArgFields, missingFields, tableOf, toolArgs, type PanelElement, type TableElement, type ToolButton } from './panels';
+import { areaText, buttonFields, fieldProblem, wrongFields, type InputElement, ANSWER_RESULT_CHARS, PLACE_WORDS, TABLE_ROWS, addAnswerResult, answerBlocksOf, drawable, panelPlace, type AnswerBlock, type PanelDecl, panelRows, fillTemplate, initialValues, missingArgFields, missingFields, tableOf, toolArgs, type PanelElement, type TableElement, type ToolButton } from './panels';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -73,5 +73,29 @@ eq('a tool no answer panel owns changes nothing', addAnswerResult(blocks, owners
 eq('a tool whose panel goes elsewhere changes nothing', addAnswerResult(blocks, owners, 'other_tool', 'x'), blocks);
 eq('a long result is cut', addAnswerResult([], owners, 'zone_stats', 'y'.repeat(ANSWER_RESULT_CHARS + 50))[0].results.zone_stats.length, ANSWER_RESULT_CHARS);
 eq('a message\'s blocks are read back; anything else is none', [answerBlocksOf({ panelBlocks: blocks }).length, answerBlocksOf({}).length, answerBlocksOf({ panelBlocks: [{ id: 1 }] }).length], [1, 0, 0]);
+// Typed fields (stage 230). The server says the same (manifest.field_value).
+const radius: InputElement = { type: 'input', id: 'radius', label: 'Radius (km)', kind: 'number', min: 0.1, max: 50, default: 5 };
+const day: InputElement = { type: 'input', id: 'day', label: 'Date', kind: 'date', min: '2015-01-01' };
+const area: InputElement = { type: 'input', id: 'area', label: 'Area', kind: 'area' };
+eq('a number default starts as its text', initialValues([radius, day, area]), { radius: '5', day: '', area: '' });
+eq('a number in range passes', [fieldProblem(radius, '2.5'), fieldProblem(radius, ' 12 ')], [null, null]);
+eq('a number out of range says so', [fieldProblem(radius, '51'), fieldProblem(radius, '0')], ['51 is above max 50', '0 is below min 0.1']);
+eq('words in a number field are not a number', fieldProblem(radius, 'far'), '"far" is not a number');
+eq('an empty typed field is missing, not wrong', fieldProblem(radius, '  '), null);
+eq('a real date passes; a made-up one does not',
+   [fieldProblem(day, '2020-06-01'), fieldProblem(day, '2020-02-30'), fieldProblem(day, '2014-12-31')],
+   [null, '"2020-02-30" is not a date written YYYY-MM-DD', '2014-12-31 is before min 2015-01-01']);
+eq('an area is four numbers, west before east and south before north',
+   [fieldProblem(area, '-88.3,40.05,-88.15,40.16'), fieldProblem(area, '1,2,3'), fieldProblem(area, '-88,40,-89,41'), fieldProblem(area, '0,95,1,96')],
+   [null, 'not an area written west,south,east,north in degrees', "an area's west is not less than east", "an area's latitude must be between -90 and 90"]);
+eq('a text field takes anything', fieldProblem({ type: 'input', id: 'q', label: 'Q' }, '1,2,3'), null);
+eq('a drawn box is written to five decimals', areaText([-88.300001234, 40.0512345678, -88.15, 40.16]), '-88.3,40.05123,-88.15,40.16');
+const sumBtn: ToolButton = { type: 'button', label: 'Summarise', action: 'tool', tool: 'zone_summary',
+                             args: { radius_km: '{radius}', bbox: '{area}', size: 3, note: 'near {radius}' } };
+eq('a button reads the fields its arguments name, once each', buttonFields(sumBtn), ['radius', 'area']);
+eq('a wrong field it reads is named with why',
+   wrongFields([radius, day, area, sumBtn], { radius: '80', day: 'soon', area: '' }, buttonFields(sumBtn)),
+   [{ id: 'radius', label: 'Radius (km)', problem: '80 is above max 50' }]);
+
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all panel checks passed');

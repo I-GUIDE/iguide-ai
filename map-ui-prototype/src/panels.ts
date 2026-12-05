@@ -10,7 +10,7 @@
 
 export type PanelElement =
   | { type: 'text'; text: string }
-  | { type: 'input'; id: string; label: string; placeholder?: string; default?: string }
+  | InputElement
   | { type: 'choice'; id: string; label: string; options: { value: string; label: string }[]; default?: string }
   /** A block of text the user edits, such as a notebook cell's source (stage NB1). */
   | { type: 'source'; id: string; label: string; language?: 'python' | 'markdown' | 'text' }
@@ -19,6 +19,83 @@ export type PanelElement =
   | MapButton
   | TableElement
   | LayerView;
+
+/** One line the user fills in (stage 118). Since stage 230 it has a `kind`: text (the default), a
+ *  number or a date (each with an optional `min` and `max`), or an area: the region drawn on the
+ *  map, written `west,south,east,north` in degrees, with no default. The server checks a value of
+ *  a typed field again when a button runs a tool (manifest.field_value), so `fieldProblem` is only
+ *  how the page says it first. */
+export interface InputElement {
+  type: 'input'; id: string; label: string; placeholder?: string;
+  kind?: 'text' | 'number' | 'date' | 'area';
+  default?: string | number; min?: number | string; max?: number | string;
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const numberOf = (v: string): number | null => {
+  const t = v.trim();
+  if (!t || !/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) return null;
+  const n = Number(t); return Number.isFinite(n) ? n : null;
+};
+const dateOf = (v: string): string | null => {
+  const t = v.trim();
+  if (!DATE.test(t)) return null;
+  const d = new Date(`${t}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === t ? t : null;
+};
+
+/** Why *value* is not one a typed field holds, in the server's words, or null when it is (an
+ *  empty value is a missing one, not a wrong one). A text field takes anything. */
+export function fieldProblem(el: InputElement, value: string): string | null {
+  const kind = el.kind || 'text';
+  if (kind === 'text' || !value.trim()) return null;
+  if (kind === 'number') {
+    const n = numberOf(value);
+    if (n === null) return `${JSON.stringify(value.trim())} is not a number`;
+    if (el.min !== undefined && n < Number(el.min)) return `${n} is below min ${el.min}`;
+    if (el.max !== undefined && n > Number(el.max)) return `${n} is above max ${el.max}`;
+    return null;
+  }
+  if (kind === 'date') {
+    const d = dateOf(value);
+    if (d === null) return `${JSON.stringify(value.trim())} is not a date written YYYY-MM-DD`;
+    if (el.min !== undefined && d < String(el.min)) return `${d} is before min ${el.min}`;
+    if (el.max !== undefined && d > String(el.max)) return `${d} is after max ${el.max}`;
+    return null;
+  }
+  const parts = value.split(',').map(numberOf);
+  if (parts.length !== 4 || parts.some((p) => p === null)) return 'not an area written west,south,east,north in degrees';
+  const [w, s, e, n] = parts as number[];
+  if (Math.abs(w) > 180 || Math.abs(e) > 180) return "an area's longitude must be between -180 and 180";
+  if (Math.abs(s) > 90 || Math.abs(n) > 90) return "an area's latitude must be between -90 and 90";
+  if (w >= e) return "an area's west is not less than east";
+  if (s >= n) return "an area's south is not less than north";
+  return null;
+}
+
+/** A box `[west, south, east, north]` as an area field's value: degrees to 5 decimals (about a
+ *  metre), the form the server reads. */
+export function areaText(bbox: [number, number, number, number]): string {
+  return bbox.map((v) => String(Number(v.toFixed(5)))).join(',');
+}
+
+/** The fields *ids* names whose value is wrong for its kind, with why: what keeps a button off. */
+export function wrongFields(elements: PanelElement[], values: Record<string, string>, ids: string[]):
+    { id: string; label: string; problem: string }[] {
+  return elements.flatMap((el) => {
+    if (el.type !== 'input' || !ids.includes(el.id)) return [];
+    const problem = fieldProblem(el, values[el.id] || '');
+    return problem ? [{ id: el.id, label: el.label, problem }] : [];
+  });
+}
+
+/** The fields a button reads: its template's, or its arguments'. */
+export function buttonFields(el: PanelElement): string[] {
+  if (el.type !== 'button') return [];
+  const texts = el.action === 'prompt' ? [el.template]
+    : el.action === 'tool' ? Object.values(el.args).filter((v): v is string => typeof v === 'string') : [];
+  return [...new Set(texts.flatMap((t) => [...t.matchAll(PLACEHOLDER)].map((m) => m[1])))];
+}
 
 /** The layers on the map that `layers` names, each with a switch to show or hide it (`layers`), or
  *  their legends (`legend`) (stage 226). A live view the page draws from its own layer state; it
@@ -182,7 +259,7 @@ export function fillTemplate(template: string, values: Record<string, string>): 
 export function initialValues(elements: PanelElement[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const el of elements) {
-    if (el.type === 'input') out[el.id] = el.default || '';
+    if (el.type === 'input') out[el.id] = el.default === undefined || el.default === null ? '' : String(el.default);
     if (el.type === 'source') out[el.id] = '';
     if (el.type === 'choice') out[el.id] = el.default || el.options[0]?.value || '';
   }

@@ -151,6 +151,116 @@ def _text(value: Any, limit: int) -> bool:
     return isinstance(value, str) and 0 < len(value.strip()) <= limit
 
 
+#: What an ``input`` holds (stage 230): one line of text (the default, as before), a number, a date
+#: written YYYY-MM-DD, or an area: the region drawn on the map, written ``west,south,east,north`` in
+#: degrees. A number or a date may declare ``min`` and ``max``; an area's value comes from the map,
+#: so it has no default.
+INPUT_KINDS = frozenset({"text", "number", "date", "area"})
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _number(value: Any) -> Optional[Union[int, float]]:
+    """*value* as a number, from a number or a numeric string; None for anything else (true/false
+    included, which Python counts as numbers)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return value if value == value and abs(value) != float("inf") else None
+    if isinstance(value, str):
+        text = value.strip()
+        try:
+            return int(text)
+        except ValueError:
+            pass
+        try:
+            out = float(text)
+        except ValueError:
+            return None
+        return out if out == out and abs(out) != float("inf") else None
+    return None
+
+
+def _date(value: Any) -> Optional[str]:
+    import datetime as _dt
+
+    if not isinstance(value, str) or not _DATE_RE.match(value.strip()):
+        return None
+    try:
+        return _dt.date.fromisoformat(value.strip()).isoformat()
+    except ValueError:
+        return None
+
+
+def field_value(el: Mapping[str, Any], value: Any) -> Any:
+    """*value* as a typed ``input`` *el* holds it (stage 230), or ``ValueError`` saying why not. A
+    number comes back as a number, a date and an area as their normal text. A text field's value is
+    returned as it is."""
+    kind = el.get("kind") or "text"
+    if kind == "number":
+        num = _number(value)
+        if num is None:
+            raise ValueError(f"{value!r} is not a number")
+        if el.get("min") is not None and num < el["min"]:
+            raise ValueError(f"{num} is below min {el['min']}")
+        if el.get("max") is not None and num > el["max"]:
+            raise ValueError(f"{num} is above max {el['max']}")
+        return num
+    if kind == "date":
+        day = _date(value)
+        if day is None:
+            raise ValueError(f"{value!r} is not a date written YYYY-MM-DD")
+        if el.get("min") and day < el["min"]:
+            raise ValueError(f"{day!r} is before min {el['min']}")
+        if el.get("max") and day > el["max"]:
+            raise ValueError(f"{day!r} is after max {el['max']}")
+        return day
+    if kind == "area":
+        parts = value.split(",") if isinstance(value, str) else []
+        nums = [_number(p) if p.strip() else None for p in parts]
+        if len(nums) != 4 or any(n is None for n in nums):
+            raise ValueError(f"{value!r} is not an area written west,south,east,north in degrees")
+        west, south, east, north = nums
+        if not (-180 <= west <= 180 and -180 <= east <= 180):
+            raise ValueError("an area's longitude must be between -180 and 180")
+        if not (-90 <= south <= 90 and -90 <= north <= 90):
+            raise ValueError("an area's latitude must be between -90 and 90")
+        if west >= east:
+            raise ValueError("an area's west is not less than east")
+        if south >= north:
+            raise ValueError("an area's south is not less than north")
+        return ",".join(f"{n:g}" if isinstance(n, float) else str(n) for n in nums)
+    return value
+
+
+def _validate_input_kind(bad: Callable[[str], "PluginError"], el: Mapping[str, Any], where: str) -> None:
+    kind = el.get("kind", "text")
+    if kind not in INPUT_KINDS:
+        raise bad(f"{where}: kind must be one of {sorted(INPUT_KINDS)}")
+    bounds = [b for b in ("min", "max") if el.get(b) is not None]
+    if kind == "area":
+        if el.get("default") is not None:
+            raise bad(f"{where}: an area has no default; its value is the region drawn on the map")
+        if bounds:
+            raise bad(f"{where}: an area has no min or max")
+        return
+    if kind == "text":
+        if bounds:
+            raise bad(f"{where}: only a number or a date has a min or max")
+        return
+    read = _date if kind == "date" else _number
+    for b in bounds:
+        ok = read(el[b]) is not None and (kind == "date" or not isinstance(el[b], str))
+        if not ok:
+            raise bad(f"{where}: {b} must be " + ("a date written YYYY-MM-DD" if kind == "date" else "a number"))
+    if len(bounds) == 2 and read(el["min"]) > read(el["max"]):
+        raise bad(f"{where}: min is more than max")
+    if el.get("default") is not None:
+        try:
+            field_value(el, el["default"])
+        except ValueError as exc:
+            raise bad(f"{where}: default {exc}") from None
+
+
 def validate_panel(plugin_id: str, panel: Any) -> None:
     """Raise ``PluginError`` naming the first thing wrong with a declared panel."""
     def bad(why: str) -> PluginError:
@@ -250,6 +360,8 @@ def _validate_elements(bad: Callable[[str], PluginError], elements: List[Any], n
                     raise bad(f"{where}: option values repeat")
                 if el.get("default") is not None and el.get("default") not in values:
                     raise bad(f"{where}: default is not one of the options")
+            if kind == "input":
+                _validate_input_kind(bad, el, where)
             if kind == "source" and el.get("language") not in (None, *SOURCE_LANGUAGES):
                 raise bad(f"{where}: language must be one of {sorted(SOURCE_LANGUAGES)}")
             fields[fid] = el
