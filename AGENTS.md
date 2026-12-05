@@ -1357,6 +1357,13 @@ agent needs no Docker socket (`docker-compose.gateway.yml`).
   hosts from `compute_env.effective()` in a profile file the proxy reads and the run cannot reach.
   Squid then asks `allow_helper.py` per request, for the CONNECT host and the SNI. A profile that
   cannot be written means no network, never the deployment's wider list.
+- **Users' keys are added by the proxy, never given to the run** (step 4, stage 294,
+  `gateway/egress/keys.py`). The agent seals a key to `AGENT_CODE_EXEC_EGRESS_KEYS_PUBLIC` when the
+  user saves it and stores only that; the private half lives on the proxy alone. Squid decrypts only
+  a run whose profile has a key for the host, or a GET-only run, and splices every other connection.
+  Never log a key, return it, or put it in a run's environment: a decrypted run gets only the proxy's
+  CA bundle (`AGENT_CODE_EXEC_EGRESS_CA`). A Squid helper annotation must end in `_`, or Squid 6
+  prints it, key and all, to cache.log.
 - **Both sides must agree** on `AGENT_CODE_EXEC_EGRESS*` and on the work root's path: the proxy, the
   service and the agent read the same variables, and Docker mounts the work root by host path.
 

@@ -317,6 +317,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 291 | [Notices to an owner and to moderators](#stage-291) | 2026-12-05 | An owner is told when a moderator takes their skill or tool down, restores it, verifies it or removes its badge, once per change; the notice never carries who reported it or why. A moderator's listing counts the reports filed since they last read the queue. Both come with `GET /agent/skills`; `POST /agent/skills/notices/read` marks them read. Driven in the browser as owner and moderator. 11 tests, all failing before; one passed vacuously at first and was fixed |
 | 292 | [A skill's card names each script's language](#stage-292) | 2026-12-05 | The plan's card lists "each script's language", and the card listed file names only. Each file under `scripts/` now carries a language, read from its extension or its `#!` line, or "not recognised"; a record stored earlier gets it from the name. 10 tests, all failing before |
 | 293 | [The chat-only correction runs with validation off](#stage-293) | 2026-12-05 | The plan's last deferred decision, made by the user: yes. With `AGENT_VALIDATION=0` (production's setting) a chat-only answer that says "shown on the map" now still gets "There is no map in this view", from the agent and from the gateway's judge. Every other check stays off. 4 tests, 2 failing before; 5 lines in the core |
+| 294 | [Users' keys added by the egress proxy, and GET-only runs](#stage-294) | 2026-12-05 | Plan step 4. A key a user saves for one host is sealed to the proxy at once and added to their code's HTTPS requests to that host by Squid, so it never enters the container. Only a run with a key for the host, or a GET-only run, is decrypted. Measured live with Squid 6.14 and the image's Squid 5.7. 41 tests, 1 Squid leak found and closed |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -27806,3 +27807,108 @@ It is a deterministic text check that costs no model call.
 - Before the change the first and the last failed (2 failed, 37 passed); after, 50 passed with
   `test_gateway_front.py`.
 
+## Stage 294 — Users' keys added by the egress proxy, and GET-only runs {#stage-294}
+
+**Why.** This is step 4 of the per-user compute environment. Code that reads a keyed API (the
+Census API's `key=`, a Planetary Computer subscription key) had two bad choices: paste the key into
+code, where it sits in the conversation and the run's files, or not use the API. The plan's answer is
+Claude Code's network secrets: the proxy adds the key on the way out, and the container never holds
+it. GET-only is the other half of the same step. A run that only reads from the web cannot send a
+user's files anywhere with a POST.
+
+**Change.**
+- `gateway/egress/keys.py` (new):
+  - The seal: X25519 with an ephemeral key, HKDF-SHA256 and AES-GCM, with the host as associated
+    data, so a sealed key copied to another host's entry does not open.
+  - The agent holds the public half (`AGENT_CODE_EXEC_EGRESS_KEYS_PUBLIC`) and the proxy the private
+    half (`..._PRIVATE`). `python -m gateway.egress.keys` prints a pair.
+  - An entry names one exact host (no domain, no address). The key goes in one of four headers with
+    an optional prefix (`Bearer`, `Token`, …) or in a query parameter.
+- `compute_env`:
+  - `add_key` seals at once and stores only the sealed form. Saving a key adds its host, and a second
+    key for a host replaces the first. A host blocked later drops its key.
+  - `get_only` is a setting of the record.
+  - `effective()` carries the sealed keys and `get_only` only where the proxy applies them
+    (`keys_enforced`: a public key, and per-user profiles).
+  - `view()` lists where each key goes, never the key or its sealed form.
+- Routes: `POST /agent/compute-env/keys`, `DELETE /agent/compute-env/keys/<host>`, and `getOnly` on
+  `PUT /agent/compute-env`. A failure logs the exception's type only.
+- `code_execution`:
+  - The run's profile carries the sealed keys and `get_only`. The install phase never does: pip is
+    not decrypted.
+  - A plugin's narrowed run never carries them.
+  - A decrypted run gets the proxy's CA bundle mounted, with `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`,
+    `CURL_CA_BUNDLE`, `PIP_CERT` and `NODE_EXTRA_CA_CERTS` pointing at it. Without the file it gets
+    none, and TLS to a decrypted host fails: closed, not open.
+- The proxy (`policy._key_lines`, the image):
+  - `ssl_bump bump` only where `allow_helper.py bump` says the run has a key for the SNI host or is
+    GET-only; everything else is spliced as before.
+  - `key_helper.py` (url_rewrite) opens the key per request and returns either a rewritten URL or a
+    note. `request_header_access`/`request_header_add` replace the client's own header with the note.
+  - `http_access deny !method_ok` enforces GET-only.
+  - `strip_query_terms on` keeps a query key out of the access log.
+  - The entrypoint makes a CA at start and writes the bundle (public roots plus that CA) in place, so
+    a kernel's bind mount sees it. It refuses to start without `AGENT_CODE_EXEC_EGRESS_CA`, because
+    then a GET-only run would not be decrypted and its limit would not hold.
+  - With keys off, Squid's configuration is byte-identical to before, for every level.
+- The `compute_env` plugin's prompt section names the hosts that have keys and how each is sent,
+  never a key. It is empty otherwise, so other turns' prompts do not change.
+- The Tools tab: a Keys section (a password field cleared on submit, where the key goes, Remove)
+  and a GET-only switch.
+
+**Measured.** Each setup ran against an echo server that returns the request it received.
+- Squid 6.14 locally, then the built image (Debian's Squid 5.7, the version a deployment runs).
+- The address rule was stubbed, because the echo server's address is private. Everything else ran as
+  shipped.
+
+Results, the same on both:
+- **Header key:** a client sending `Authorization: Bearer CLIENT` arrived as `Bearer <the user's
+  key>`. Its `X-Api-Key` passed through untouched.
+- **Query key:** `?get=NAME&key=CLIENT` arrived as `?get=NAME&key=<the user's key>`.
+- **Plain HTTP to the keyed host:** nothing was added.
+- **Run without a key:** spliced. The client saw the upstream's certificate (issuer
+  `UpstreamTestCA`), not the proxy's. A keyed run saw `iguide egress proxy (adds users' keys)`.
+- **GET-only run:** GET 200, HEAD 200, POST 403 with reason `get_only`. A run that is not GET-only
+  could POST (200).
+- **Logs:** the key appeared 0 times in the access log and 0 times in Squid's output.
+- **Logging difference:** Squid 5.7 logs a spliced tunnel as `TCP_TUNNEL/500` although the response
+  arrived; 6.14 logged it as 200.
+
+The first local run found two faults, both fixed before the second:
+- **The key was printed to cache.log.** Squid 6 warns about a helper annotation whose name does not
+  end in `_`, and the warning printed `iguide_h0=Bearer <key>`. The notes are now `iguide_h<i>_`.
+- **The header arrived as `Bearer%20<key>`.** The note was written URL-encoded. `%'{…}note` writes
+  it as it is; a key has no spaces or control characters, so nothing can break the header line.
+
+The image run found a third: `/var/lib/squid` does not exist in the slim image, so
+`security_file_certgen` could not create its database. The entrypoint now creates the directory.
+
+The browser run (local mode, Chromium) covered the panel:
+- saving a query key and a header key showed `query parameter ?key=…` and
+  `Authorization: Bearer …`;
+- the key field was empty after each save;
+- `.example.org` was refused with "a key is for one exact host";
+- the GET-only switch saved, and Remove took out the key and left the host;
+- the key appeared in no response, the server log or the store.
+
+**What it cannot stop.** A server that echoes a request's headers or URL hands the key back to the
+code that sent the request. GET-only narrows what such code can send on; it does not hide the key
+from a server that reflects it. The proxy can read every decrypted request, which is the cost the
+plan named: a CA to guard, kept inside the proxy's container and made new at each start.
+
+**Tests.** `rag_pipeline/tests/test_egress_keys.py`, 41 tests:
+- the seal (host binding, the private key, no public key);
+- entries;
+- what is added and where nothing is;
+- the profile;
+- Squid's configuration with keys off and on;
+- the three helpers run as the image runs them;
+- the record (stored sealed, never shown, replaced, kept across saves, dropped when blocked);
+- the run (sealed keys and the CA in the run phase, none in install or a plugin's run, unchanged
+  argv without keys);
+- the model's note;
+- the routes.
+
+One failed on first run: an address was accepted as a key's host. `clean_entry` now refuses one.
+`npm run check:computeenv` covers the client's requests and the label each key gets.
+`test_compute_env.py` and `test_gateway_egress.py` pass unchanged.

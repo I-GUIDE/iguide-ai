@@ -1,6 +1,6 @@
 """Start Squid as the egress proxy: write its configuration from the environment, then exec it.
 
-Standard library only. Reads the same variables as the code execution side
+Standard library only (step 4's keys add ``cryptography``, in the image). Reads the same variables as the code execution side
 (``AGENT_CODE_EXEC_EGRESS``, ``..._HOSTS``, ``..._ALLOW_ALL``, ``..._SECRET``, caps), so the
 proxy and whoever explains its refusals agree on the level.
 """
@@ -19,6 +19,48 @@ LOG_DIR = "/var/log/iguide-egress"
 
 def warn(msg: str) -> None:
     print(f"egress: {msg}", file=sys.stderr, flush=True)
+
+
+SSL_DB = "/var/lib/squid/ssl_db"
+SYSTEM_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
+
+
+def make_key_ca(proxy) -> "tuple[str, str]":
+    """The CA that signs the certificates of hosts the proxy decrypts (step 4, stage 294), made
+    fresh at each start; its key never leaves this container. The bundle runs trust is written to
+    ``AGENT_CODE_EXEC_EGRESS_CA`` (a shared path the code execution side mounts): the public roots
+    plus this CA, so a spliced host still verifies. Written in place, not replaced, so a bind mount
+    of the file in a running kernel sees the new CA. Exits when the path is unset: without the
+    bundle a GET-only run would not be decrypted, and its limit would not hold over HTTPS."""
+    shared = (os.getenv("AGENT_CODE_EXEC_EGRESS_CA") or "").strip()
+    if not shared:
+        sys.exit("egress: AGENT_CODE_EXEC_EGRESS_KEYS_PRIVATE is set, so AGENT_CODE_EXEC_EGRESS_CA "
+                 "must name where to write the CA bundle runs trust")
+    cert = os.path.join(CONF_DIR, "key-ca.pem")
+    key = os.path.join(CONF_DIR, "key-ca.key")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "825",
+                    "-subj", "/CN=iguide egress proxy (adds users' keys)",
+                    "-addext", "basicConstraints=critical,CA:TRUE",
+                    "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+                    "-keyout", key, "-out", cert], check=True, capture_output=True)
+    for path, mode in ((cert, 0o644), (key, 0o600)):
+        os.chown(path, proxy.pw_uid, proxy.pw_gid)
+        os.chmod(path, mode)
+    with open(SYSTEM_BUNDLE, encoding="utf-8") as fh:
+        roots = fh.read()
+    with open(cert, encoding="utf-8") as fh:
+        mine = fh.read()
+    os.makedirs(os.path.dirname(shared) or ".", exist_ok=True)
+    with open(shared, "w", encoding="utf-8") as fh:
+        fh.write(roots.rstrip("\n") + "\n" + mine)
+    os.chmod(shared, 0o644)
+    if os.path.exists(SSL_DB):
+        subprocess.run(["rm", "-rf", SSL_DB], check=True)
+    os.makedirs(os.path.dirname(SSL_DB), exist_ok=True)   # absent in the slim image (measured)
+    subprocess.run(["/usr/lib/squid/security_file_certgen", "-c", "-s", SSL_DB, "-M", "4MB"],
+                   check=True, capture_output=True)
+    subprocess.run(["chown", "-R", f"{proxy.pw_uid}:{proxy.pw_gid}", SSL_DB], check=True)
+    return cert, key
 
 
 def main() -> None:
@@ -67,6 +109,10 @@ def main() -> None:
         profiles = os.getenv(policy.PROFILES_ENV)
         if not os.path.isdir(profiles):
             sys.exit(f"egress: {policy.PROFILES_ENV}={profiles} is not a directory")
+    with_keys = per_user and policy.keys_enabled()
+    ca_key = ""
+    if with_keys:
+        cert, ca_key = make_key_ca(proxy)
     conf = os.path.join(CONF_DIR, "squid.conf")
     with open(conf, "w", encoding="utf-8") as fh:
         fh.write(policy.squid_conf(lvl=lvl if lvl != "off" else "packages",
@@ -74,11 +120,17 @@ def main() -> None:
                                    nonpublic_file=os.path.join(CONF_DIR, "nonpublic.txt"),
                                    cert=cert, log=os.path.join(LOG_DIR, "access.log"),
                                    helpers="/opt/egress", max_body_mb=policy.max_mb(),
-                                   per_user=per_user))
+                                   per_user=per_user, keys=with_keys, ca_key=ca_key,
+                                   ssl_db=SSL_DB))
     warn(f"level {lvl}: {len(hosts)} hosts allowed" if lvl != "all" else
          "level all: every public host")
     if per_user:
         warn(f"per-user: each run's own profile applies, at most level {lvl}")
+    if with_keys:
+        warn("keys: a run's HTTPS to a host it has a key for (or every host, for a GET-only run) "
+             "is decrypted and the key added; every other connection is spliced")
+    elif (os.getenv("AGENT_CODE_EXEC_EGRESS_KEYS_PRIVATE") or "").strip():
+        warn("keys: the private key is set but per-user profiles are off; no key is added")
     os.execvp("squid", ["squid", "-N", "-f", conf])
 
 

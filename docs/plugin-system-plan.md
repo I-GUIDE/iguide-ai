@@ -1023,7 +1023,10 @@ both. Once the run phase has network, the run container should use a stronger ru
    ([Stage G2.1](agent-architecture-changes.md#stage-g2-1), behind
    `AGENT_CODE_EXEC_EGRESS_PROFILES`).
 3. The per-user setup script and package cache.
-4. Decryption in the proxy, for keys and GET-only.
+4. Decryption in the proxy, for keys and GET-only. **Built**
+   ([stage 294](agent-architecture-changes.md#stage-294)): a key is sealed to the proxy when the user
+   saves it, and the proxy decrypts only a run with a key for the host or a GET-only run. Measured live
+   against a local echo server, with Squid 6.14 and with the image's Squid 5.7; not on a deployment.
 5. gVisor for networked runs.
 
 **Done when:**
@@ -1040,7 +1043,10 @@ both. Once the run phase has network, the run container should use a stronger ru
   live: it needs a deployment with egress on)
 - a user's key never appears in the container (environment, files, `/proc`), and requests to its
   host carry it;
-  (not built: step 4)
+  (built, [stage 294](agent-architecture-changes.md#stage-294): the key never reaches the container, which gets
+  only the proxy's CA bundle; the agent stores it sealed and the proxy opens it per request. Measured live
+  against an echo server: the header and query keys replace the client's own, nothing is added over plain HTTP,
+  and the key is in neither the access log nor Squid's output. Not measured on a deployment)
 - one user's environment changes nothing in another user's runs;
   (holds: `test_gateway_egress.py::test_two_users_back_to_back_each_run_carries_only_its_own_user_s_network`,
   [stage 248](agent-architecture-changes.md#stage-248), on the profile files the proxy reads; not measured live)

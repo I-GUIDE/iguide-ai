@@ -434,6 +434,17 @@ def _compute_env_before_tool(call, ctx):
     return Decision("ask", compute_env.approval(call))
 
 
+def _compute_env_note(ctx):
+    # Empty unless the user's runs carry keys or GET only (stage 294), so other turns' prompts
+    # are the bytes they were.
+    from agent_runtime import compute_env
+
+    try:
+        return compute_env.keys_note()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _stand_in_check(turn):
     from agent_runtime import single_loop
 
@@ -741,7 +752,7 @@ def builtin_plugins() -> List[Plugin]:
         # Each user's compute environment (stage 124): the agent may ask for one more host for the
         # user's code runs, and only the user's approval adds it.
         Plugin(id="compute_env", peers=BOTH, order=255, tools=_compute_env_tools, when=_compute_env_when,
-               before_tool=_compute_env_before_tool,
+               before_tool=_compute_env_before_tool, prompt_sections=_compute_env_note,
                flags={"request_network_host": ToolFlags(idempotent=False)},
                about="asking the user to let their code runs reach one more public host; only "
                      "their approval adds it",

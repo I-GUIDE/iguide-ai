@@ -20,6 +20,14 @@ proxy's policy, owned by the gateway track): the level in force for this user's 
 added to it. The proxy applies it per run when the deployment turns that on
 (``AGENT_CODE_EXEC_EGRESS_PROFILES``, Stage G2.1; ``enforced()`` reports it). Where it is off, the
 record is kept and shown, and the panel and the tool say runs get the deployment's level.
+
+**Keys** (step 4, stage 294): a user may save a key for one exact host (a Census API key, a
+subscription key). It is sealed to the egress proxy the moment it arrives (``gateway.egress.keys``)
+and only the sealed form is stored; nothing here can open it, and no view returns it. The proxy adds
+it to the run's HTTPS requests to that host, so the key never enters the code's container. Saving a
+key adds its host to the user's hosts. **GET only** (``get_only``) limits every request of the
+user's runs to GET, HEAD and OPTIONS. Both reach a run only where the proxy adds keys
+(``keys_enforced()``); the agent's model can neither add a key nor see one.
 """
 from __future__ import annotations
 
@@ -126,15 +134,16 @@ def _uid(user: Any) -> Optional[str]:
 def get(user: Any) -> Dict[str, Any]:
     """The user's record: ``{level, hosts}``. ``level`` None means "the deployment's"."""
     uid = _uid(user)
+    empty = {"level": None, "hosts": [], "keys": [], "get_only": False}
     if not uid:
-        return {"level": None, "hosts": []}
+        return dict(empty)
     try:
         data = json.loads(_path(uid).read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {"level": None, "hosts": []}
+        return dict(empty)
     except (OSError, ValueError) as exc:
         logger.warning("compute_env: unreadable record, using the defaults: %s", exc)
-        return {"level": None, "hosts": []}
+        return dict(empty)
     level = data.get("level") if data.get("level") in LEVELS else None
     hosts = []
     for h in data.get("hosts") or []:
@@ -142,10 +151,22 @@ def get(user: Any) -> Dict[str, Any]:
             hosts.append(check_host(h))  # a host blocked since it was added drops out here
         except EnvError:
             continue
-    return {"level": level, "hosts": hosts[:MAX_HOSTS], "updated_at": data.get("updated_at")}
+    stored = []
+    for raw in data.get("keys") or []:
+        entry = _keys().clean_entry(raw)
+        if entry is None:
+            continue
+        try:
+            check_host(entry["host"])       # a host blocked since its key was saved drops out
+        except EnvError:
+            continue
+        stored.append(entry)
+    return {"level": level, "hosts": hosts[:MAX_HOSTS], "keys": stored[:_keys().MAX_KEYS],
+            "get_only": data.get("get_only") is True, "updated_at": data.get("updated_at")}
 
 
-def save(user: Any, *, level: Any = "keep", hosts: Any = None) -> Dict[str, Any]:
+def save(user: Any, *, level: Any = "keep", hosts: Any = None, get_only: Any = None,
+         keys: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """Change the user's level and/or replace their hosts. A level above the ceiling is refused."""
     uid = _uid(user)
     if not uid:
@@ -167,12 +188,19 @@ def save(user: Any, *, level: Any = "keep", hosts: Any = None) -> Dict[str, Any]
         if len(checked) > MAX_HOSTS:
             raise EnvError(f"at most {MAX_HOSTS} added hosts")
         record["hosts"] = checked
+    if get_only is not None:
+        if not isinstance(get_only, bool):
+            raise EnvError("getOnly must be true or false")
+        record["get_only"] = get_only
+    if keys is not None:                    # only add_key/remove_key pass this, already sealed
+        record["keys"] = keys
     from datetime import datetime, timezone
 
     record["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     path = _path(uid)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps({"level": record["level"], "hosts": record["hosts"],
+                               "keys": record["keys"], "get_only": record["get_only"],
                                "updated_at": record["updated_at"]}, indent=2), encoding="utf-8")
     os.replace(tmp, path)
     return record
@@ -184,6 +212,77 @@ def add_host(user: Any, host: Any) -> Dict[str, Any]:
     if host in record["hosts"]:
         return record
     return save(user, hosts=[*record["hosts"], host])
+
+
+def _keys():
+    from gateway.egress import keys
+
+    return keys
+
+
+def keys_offered() -> bool:
+    """Whether a key can be saved here: the agent holds the proxy's public key to seal it to."""
+    try:
+        return bool(_keys().public_key())
+    except Exception:  # noqa: BLE001 - no cryptography, no keys
+        return False
+
+
+def keys_enforced() -> bool:
+    """Whether saved keys and GET only reach runs: keys offered, and the proxy reads per-user
+    profiles. The proxy adds a key only where it holds the private half; the agent cannot see that,
+    so the panel says what the agent knows."""
+    return keys_offered() and enforced()
+
+
+def add_key(user: Any, host: Any, value: Any, *, header: Any = None, prefix: Any = None,
+            param: Any = None) -> Dict[str, Any]:
+    """Seal ``value`` to the proxy for ``host`` and store only the sealed form. Replaces a key
+    already saved for that host, and adds the host to the user's hosts."""
+    if not _uid(user):
+        raise EnvError("sign in to keep a compute environment")
+    k = _keys()
+    host = check_host(host)
+    if host.startswith("."):
+        raise EnvError("a key is for one exact host, not a whole domain")
+    try:
+        clear = k.check_value(value)
+        entry: Dict[str, Any] = {"host": host}
+        if param:
+            entry["param"] = str(param).strip()
+        else:
+            entry["header"] = str(header or "Authorization")
+            entry["prefix"] = str(prefix or "")
+        entry["sealed"] = k.seal(clear, host)
+    except k.KeyError_ as exc:
+        raise EnvError(str(exc)) from None
+    del clear, value
+    entry = k.clean_entry(entry)
+    if entry is None:
+        raise EnvError(f"the header must be one of {', '.join(k.KEY_HEADERS)}, the prefix one of "
+                       f"{', '.join(p or '(none)' for p in k.PREFIXES)}, and a query parameter "
+                       "letters, digits, '_', '.' or '-'")
+    record = get(user)
+    others = [e for e in record["keys"] if e["host"] != host]
+    if len(others) >= k.MAX_KEYS:
+        raise EnvError(f"at most {k.MAX_KEYS} keys")
+    hosts = record["hosts"] if host in record["hosts"] else [*record["hosts"], host]
+    return save(user, hosts=hosts, keys=[*others, entry])
+
+
+def remove_key(user: Any, host: Any) -> Dict[str, Any]:
+    if not _uid(user):
+        raise EnvError("sign in to keep a compute environment")
+    host = str(host or "").strip().lower()
+    record = get(user)
+    return save(user, keys=[e for e in record["keys"] if e["host"] != host])
+
+
+def _key_view(entry: Dict[str, Any]) -> Dict[str, Any]:
+    """A saved key as the panel shows it: where it goes, never the key or its sealed form."""
+    if entry.get("param"):
+        return {"host": entry["host"], "param": entry["param"]}
+    return {"host": entry["host"], "header": entry["header"], "prefix": entry["prefix"]}
 
 
 def effective(user: Any = None) -> Dict[str, Any]:
@@ -199,7 +298,13 @@ def effective(user: Any = None) -> Dict[str, Any]:
     chosen = record["level"] or top
     level = chosen if LEVELS.index(chosen) <= LEVELS.index(top) else top
     hosts = record["hosts"] if level in ("packages", "geodata") else []
-    return {"level": level, "hosts": hosts}
+    out: Dict[str, Any] = {"level": level, "hosts": hosts}
+    if level != "off" and keys_enforced():
+        if record["keys"]:
+            out["keys"] = record["keys"]        # sealed: only the proxy opens them
+        if record["get_only"]:
+            out["get_only"] = True
+    return out
 
 
 def view(user: Any) -> Dict[str, Any]:
@@ -207,10 +312,33 @@ def view(user: Any) -> Dict[str, Any]:
     top = ceiling()
     record = get(user)
     eff = effective(user)
+    applied = {"keys": len(eff.get("keys") or []), "getOnly": bool(eff.get("get_only"))}
+    eff = {"level": eff["level"], "hosts": eff["hosts"]}     # never the sealed keys
     return {"level": record["level"], "hosts": record["hosts"], "effective": eff, "ceiling": top,
             "levels": [{"id": lv, "label": LEVEL_WORDS[lv]} for lv in LEVELS[:LEVELS.index(top) + 1]],
             "enforced": enforced(), "canEdit": bool(_uid(user)), "maxHosts": MAX_HOSTS,
-            "updatedAt": record.get("updated_at")}
+            "updatedAt": record.get("updated_at"),
+            "keys": [_key_view(e) for e in record["keys"]], "getOnly": record["get_only"],
+            "keysOffered": keys_offered(), "keysEnforced": keys_enforced(), "applied": applied,
+            "keyHeaders": list(_keys().KEY_HEADERS), "keyPrefixes": list(_keys().PREFIXES)}
+
+
+def keys_note(user: Any = None) -> str:
+    """What the model is told when this user's runs carry keys or GET only, else "". It names the
+    hosts and where each key goes, never a key. Without it a model asks the user for a key the
+    proxy already adds, or writes one into code."""
+    eff = effective(user)
+    parts = []
+    if eff.get("keys"):
+        where = ", ".join(f"{e['host']} (query parameter {e['param']})" if e.get("param")
+                          else f"{e['host']} ({e['header']} header)" for e in eff["keys"])
+        parts.append("The user saved keys for some hosts. Code's HTTPS requests to "
+                     f"{where} get the key added by the network proxy: the code sends the "
+                     "request without one, and never sees, prints or asks for the key.")
+    if eff.get("get_only"):
+        parts.append("The user's code runs may only send GET, HEAD and OPTIONS requests; any other "
+                     "method is refused by the network proxy.")
+    return ("COMPUTE ENVIRONMENT: " + " ".join(parts)) if parts else ""
 
 
 # --- the agent asks for a host ----------------------------------------------------------------
@@ -257,5 +385,6 @@ def approval(call: Dict[str, Any]) -> Optional[str]:
               "can remove it.")
 
 
-__all__ = ["EnvError", "LEVELS", "add_host", "approval", "ceiling", "check_host", "effective",
-           "enforced", "get", "make_tools", "save", "view"]
+__all__ = ["EnvError", "LEVELS", "add_host", "add_key", "approval", "ceiling", "check_host",
+           "effective", "enforced", "get", "keys_enforced", "keys_offered", "make_tools",
+           "remove_key", "save", "view"]

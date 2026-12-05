@@ -125,8 +125,20 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(name)
 
 
+def _keys_module():
+    try:
+        from gateway.egress import keys          # the agent and the code execution service
+    except ImportError:                          # the egress image: the module sits beside this one
+        import keys  # type: ignore[no-redef]
+    return keys
+
+
 def clean_profile(raw: Any) -> Optional[Dict[str, Any]]:
-    """A profile ``{level, hosts}`` as it may be stored, or None if it is not one."""
+    """A profile ``{level, hosts}`` as it may be stored, or None if it is not one.
+
+    Step 4 (stage 294) adds two optional fields, present only when set: ``keys``, the user's keys
+    SEALED to the proxy (``keys.clean_entries``; never a key in the clear), and ``get_only``, which
+    limits every request of the run to GET, HEAD and OPTIONS."""
     if not isinstance(raw, dict) or raw.get("level") not in LEVELS:
         return None
     hosts = raw.get("hosts") or []
@@ -143,7 +155,15 @@ def clean_profile(raw: Any) -> Optional[Dict[str, Any]]:
         except ValueError:
             pass
         out.append(h)
-    return {"level": raw["level"], "hosts": out}
+    profile: Dict[str, Any] = {"level": raw["level"], "hosts": out}
+    if raw.get("keys"):
+        entries = _keys_module().clean_entries(raw["keys"])
+        if entries is None:
+            return None
+        profile["keys"] = entries
+    if raw.get("get_only") is True:
+        profile["get_only"] = True
+    return profile
 
 
 def write_profile(directory: str, run_id: str, profile: Dict[str, Any]) -> bool:
@@ -350,14 +370,57 @@ NONPUBLIC_NETWORKS: Tuple[str, ...] = (
 )
 
 
+#: Methods a GET-only run may send (``get_only`` in its profile). CONNECT opens the tunnel.
+GET_ONLY_METHODS: Tuple[str, ...] = ("GET", "HEAD", "OPTIONS", "CONNECT")
+
+
+def keys_enabled() -> bool:
+    """Whether this proxy adds users' keys (step 4): per-user profiles on, and its private key set."""
+    return per_user_enabled() and bool((os.getenv(_keys_module().PRIVATE_ENV) or "").strip())
+
+
+def _key_lines(helpers: str, ssl_db: str, outgoing_ca: str) -> Tuple[str, str, str]:
+    """``(top, access, bump)``: the parts of Squid's configuration that decrypt a keyed host's
+    traffic and add the key (stage 294). Only a run whose profile names a key for the host, or
+    asks for GET only, is decrypted; every other connection is spliced as before."""
+    headers = _keys_module().KEY_HEADERS
+    top = (f"sslcrtd_program /usr/lib/squid/security_file_certgen -s {ssl_db} -M 4MB\n"
+           "sslcrtd_children 3 startup=1 idle=1\n"
+           f"tls_outgoing_options cafile={outgoing_ca}\n"
+           f"external_acl_type run_bump ttl=0 negative_ttl=0 children-max=1 %un %ssl::>sni "
+           f"/usr/bin/python3 {helpers}/allow_helper.py bump\n"
+           f"external_acl_type run_method ttl=0 negative_ttl=0 children-max=1 %un %>rm "
+           f"/usr/bin/python3 {helpers}/allow_helper.py method\n"
+           "acl bump_sni external run_bump\nacl method_ok external run_method\n"
+           f"url_rewrite_program /usr/bin/python3 {helpers}/key_helper.py\n"
+           "url_rewrite_children 2 startup=1 idle=1\n"
+           'url_rewrite_extras "%un"\n'
+           "url_rewrite_access deny CONNECT\nurl_rewrite_access allow all\n")
+    for i, name in enumerate(headers):
+        top += (f"acl key_h{i} note iguide_h{i}_\n"
+                f"request_header_access {name} deny key_h{i}\n"
+                # %' writes the note as it is; the default URL-encodes the space after a prefix
+                f"request_header_add {name} \"%'{{iguide_h{i}_}}note\" key_h{i}\n")
+    top += "strip_query_terms on\n"
+    return top, "http_access deny !method_ok\n", "ssl_bump terminate !allowed_sni\nssl_bump bump bump_sni\nssl_bump splice all\n"
+
+
 def squid_conf(*, lvl: str, hosts_file: str, nonpublic_file: str, cert: str, log: str,
-               helpers: str, max_body_mb: int, port: int = 3128, per_user: bool = False) -> str:
+               helpers: str, max_body_mb: int, port: int = 3128, per_user: bool = False,
+               keys: bool = False, ca_key: str = "", ssl_db: str = "/var/lib/squid/ssl_db",
+               outgoing_ca: str = "/etc/ssl/certs/ca-certificates.crt") -> str:
     """Squid's configuration for ``lvl``. TLS is spliced, never decrypted: the host is read from
     the CONNECT line and checked again against the SNI of the client's hello.
 
     ``per_user``: both checks are asked of ``allow_helper.py`` instead of a static list, because
     each run's list is its own (its profile). Squid accepts a helper ACL in ``ssl_bump`` (measured
-    on 5.7: an SNI the helper refused was terminated, an allowed one spliced)."""
+    on 5.7: an SNI the helper refused was terminated, an allowed one spliced).
+
+    ``keys`` (step 4, stage 294; per-user only): ``cert`` is then a CA, with ``ca_key``, and a run
+    whose profile has a key for the host (or asks for GET only) is decrypted so the key can be
+    added (``_key_lines``). Without it the configuration is exactly as before."""
+    keys = keys and per_user
+    key_top, key_access, key_bump = _key_lines(helpers, ssl_db, outgoing_ca) if keys else ("", "", "")
     if per_user:
         allow_hosts = (
             f"external_acl_type run_host ttl=0 negative_ttl=0 children-max=1 %un %DST "
@@ -372,8 +435,12 @@ def squid_conf(*, lvl: str, hosts_file: str, nonpublic_file: str, cert: str, log
         # Every name, as a regex: "dstdomain ." matches no host at all (measured on Squid 5.7,
         # Stage G2.2: example.com and pypi.org TCP_DENIED at this level, tunnelled with the regex).
         allow_hosts = "acl allowed_hosts dstdom_regex -n .\nacl allowed_sni ssl::server_name_regex .\n"
+    port_line = (f"http_port {port} ssl-bump tls-cert={cert} tls-key={ca_key} "
+                 "generate-host-certificates=on dynamic_cert_mem_cache_size=4MB" if keys else
+                 f"http_port {port} ssl-bump tls-cert={cert} generate-host-certificates=off")
+    bump_rules = key_bump or "ssl_bump splice allowed_sni\nssl_bump terminate all\n"
     return f"""# Written by gateway/egress (policy.squid_conf). Do not edit by hand.
-http_port {port} ssl-bump tls-cert={cert} generate-host-certificates=off
+{port_line}
 visible_hostname egress-proxy
 cache deny all
 cache_mem 0 MB
@@ -391,7 +458,7 @@ acl run proxy_auth REQUIRED
 external_acl_type caps ttl=0 negative_ttl=0 children-max=1 concurrency=0 %un %DST %>p /usr/bin/python3 {helpers}/caps_helper.py
 acl within_caps external caps
 
-{allow_hosts}acl nonpublic dst "{nonpublic_file}"
+{allow_hosts}{key_top}acl nonpublic dst "{nonpublic_file}"
 acl ip_literal dstdom_regex -n ^[0-9.]+$ ^\\[?[0-9a-fA-F:]+\\]?$
 acl SSL_ports port 443
 acl Safe_ports port 80 443
@@ -405,13 +472,11 @@ http_access deny ip_literal
 http_access deny !allowed_hosts
 http_access deny !within_caps
 http_access deny nonpublic
-http_access allow run
+{key_access}http_access allow run
 http_access deny all
 
 ssl_bump peek step1
-ssl_bump splice allowed_sni
-ssl_bump terminate all
-on_unsupported_protocol respond all
+{bump_rules}on_unsupported_protocol respond all
 
 reply_body_max_size {max_body_mb} MB
 deny_info ERR_IGUIDE_EGRESS allowed_hosts

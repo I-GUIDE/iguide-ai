@@ -406,7 +406,14 @@ def user_egress_profile() -> Optional[Dict[str, Any]]:
         from agent_runtime import compute_env
 
         eff = compute_env.effective()
-        return {"level": eff["level"], "hosts": list(eff.get("hosts") or [])}
+        out = {"level": eff["level"], "hosts": list(eff.get("hosts") or [])}
+        # Step 4 (stage 294): the user's keys, SEALED to the proxy, and GET only. Present only
+        # where the proxy adds keys (compute_env.keys_enforced); a plugin's run never has them.
+        if eff.get("keys"):
+            out["keys"] = list(eff["keys"])
+        if eff.get("get_only"):
+            out["get_only"] = True
+        return out
     except Exception:  # noqa: BLE001 - no profile: the deployment's level applies, as in G2
         _LOG.warning("could not read the user's compute environment", exc_info=True)
         return None
@@ -441,6 +448,7 @@ def egress_args(run_id: str, turn_id: Optional[str], profile: Optional[Dict[str,
         _LOG.warning("%s is on but %s is unset; the run stays --network none",
                      policy.LEVEL_ENV, policy.SECRET_ENV)
         return []
+    decrypted = False
     if policy.per_user_enabled():
         prof = policy.clean_profile(profile) if profile is not None else None
         if prof is None:
@@ -450,6 +458,10 @@ def egress_args(run_id: str, turn_id: Optional[str], profile: Optional[Dict[str,
                 if phase == "run":
                     return []
                 prof = {"level": "packages", "hosts": []}
+            if phase != "run":
+                # The install phase (pip) is never decrypted: no keys, no GET-only.
+                prof = {"level": prof["level"], "hosts": prof["hosts"]}
+            decrypted = bool(prof.get("keys") or prof.get("get_only"))
             try:
                 policy.write_profile(policy.profiles_dir() or "", run_id, prof)
             except OSError:
@@ -463,12 +475,39 @@ def egress_args(run_id: str, turn_id: Optional[str], profile: Optional[Dict[str,
                                os.getenv(policy.PROXY_ENV) or policy.DEFAULT_PROXY)
     for k, v in env.items():
         args += ["--env", f"{k}={v}"]
+    if decrypted:
+        args += _egress_ca_args()
     # A host behind a TLS-intercepting proxy of its own needs its CA inside the run as well.
     ca = (os.getenv("AGENT_CODE_EXEC_EXTRA_CA") or "").strip()
     if ca and os.path.isfile(ca):
         args += ["-v", f"{ca}:/etc/iguide-extra-ca.crt:ro"]
         for k in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "PIP_CERT"):
             args += ["--env", f"{k}=/etc/iguide-extra-ca.crt"]
+    return args
+
+
+#: Where a decrypted run finds the proxy's CA bundle, and the variables that point libraries at it.
+EGRESS_CA_MOUNT = "/etc/iguide-egress-ca.pem"
+_CA_VARS = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "PIP_CERT",
+            "NODE_EXTRA_CA_CERTS")
+
+
+def _egress_ca_args() -> List[str]:
+    """Mount the egress proxy's CA bundle into a run whose HTTPS the proxy decrypts (step 4: the
+    run carries keys or GET only). The proxy writes the bundle as the public roots plus its own CA
+    (``gateway/egress/image/entrypoint.py``), so the hosts it only splices still verify. Without
+    the file the run gets no bundle and a decrypted host fails its certificate check: closed,
+    never a key sent somewhere unverified."""
+    from gateway.egress import keys
+
+    ca = (os.getenv(keys.CA_ENV) or "").strip()
+    if not ca or not os.path.isfile(ca):
+        _LOG.warning("%s is not a file; a run with keys or GET only will fail TLS to the hosts "
+                     "the proxy decrypts", keys.CA_ENV)
+        return []
+    args = ["-v", f"{ca}:{EGRESS_CA_MOUNT}:ro"]
+    for k in _CA_VARS:
+        args += ["--env", f"{k}={EGRESS_CA_MOUNT}"]
     return args
 
 
