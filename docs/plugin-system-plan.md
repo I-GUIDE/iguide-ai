@@ -1031,7 +1031,9 @@ both. Once the run phase has network, the run container should use a stronger ru
    ([stage 294](agent-architecture-changes.md#stage-294)): a key is sealed to the proxy when the user
    saves it, and the proxy decrypts only a run with a key for the host or a GET-only run. Measured live
    against a local echo server, with Squid 6.14 and with the image's Squid 5.7; not on a deployment.
-5. gVisor for networked runs.
+5. gVisor for networked runs. **The setting is built** ([stage 299](agent-architecture-changes.md#stage-299)):
+   `AGENT_CODE_EXEC_EGRESS_RUNTIME=runsc` puts every code container with network under gVisor. Off by
+   default, because the VM has no gVisor; its cost on the image's libraries is not measured.
 
 **Done when:**
 - a run container cannot reach the metadata address, the Docker gateway, `agent-api`, or a LAN

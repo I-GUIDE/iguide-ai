@@ -1370,6 +1370,9 @@ agent needs no Docker socket (`docker-compose.gateway.yml`).
   its versions, the packages and the script, and mounted read-only at `/iguide/userdeps`, last on
   `PYTHONPATH`. A run never waits for a build, and without a ready cache its argv is the one it was.
   Docker executor only.
+- **A code container with network can run under gVisor** (step 5, stage 299): `AGENT_CODE_EXEC_EGRESS_RUNTIME`
+  names the runtime, added by `egress_args`, so every container it gives network gets it. Unset, nothing
+  changes. A new code container with network gets its network from `egress_args`, or it escapes this.
 - **Both sides must agree** on `AGENT_CODE_EXEC_EGRESS*` and on the work root's path: the proxy, the
   service and the agent read the same variables, and Docker mounts the work root by host path.
 

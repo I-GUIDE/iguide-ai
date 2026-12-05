@@ -322,6 +322,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 296 | [A test that the gateway's judges fire with the agent's answer checks left out](#stage-296) | 2026-12-05 | The plan said the judges' independence held "by construction", and no test removed a check. One now leaves every plugin with an answer check out of the agent, and the front still corrects a map claim and a chat-only claim. A judge mutated to consult the agent's plugins fails it. Test only |
 | 297 | [A plugin with a view can be shared, and its view opens for others once a moderator reviews it](#stage-297) | 2026-12-05 | Until now a plugin with a view could not be shared or listed at all, which the plan tied to review. It can now. The page opens in another user's browser only at a version a moderator reviewed: verifying records the review, and removing the badge or a takedown withdraws it. A moderator opens a listed one's view to review it. Driven in Chromium as author, installer and moderator. 4 new tests replace the refusal's |
 | 298 | [The pool with ten users, and the web route through the gateway, measured on the scratch server](#stage-298) | 2026-12-05 | Server results for stages 287 and 290. Ten users on the pool at runc: 40 of 40 turns answered, a peak of 6.95 GiB for 11 agents, about 49 agents in 80% of the host. A burst of all ten answered first bytes in 0.02 to 0.04 s. Users after the fourth waited 2.8 to 3.6 s while the next warm agent booted. Through the fetch proxy, a DuckDuckGo search, a census.gov page read and a refused metadata address behaved as built. No code change |
+| 299 | [Code containers with network can run under gVisor](#stage-299) | 2026-12-05 | Plan step 5, the code half. `AGENT_CODE_EXEC_EGRESS_RUNTIME=runsc` puts every code container that joins the egress network under that runtime: a run, a live kernel, an install, a user's package build. A container without network is unchanged, and so is everything when it is unset, apart from one warning. Not measured: gVisor could not be installed here, and installing it on the VM is the user's call. 9 tests |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -28136,4 +28137,48 @@ read the headers case-sensitively.
 `GET /v1/fetches` listed each as a row (`web_search` with its three URLs, `web_page` with host,
 status, bytes and time, and the refused one with its reason). No user or turn was set in these
 direct requests, so `attribution` read `header`.
+
+## Stage 299 — Code containers with network can run under gVisor {#stage-299}
+
+**Why.** This is step 5 of the per-user compute environment. Claude Code gives each session its own
+VM. Here a code container shares the VM that runs the agent and holds its secrets, so a container
+escape reaches both. That was tolerable while every run was `--network none`. With egress (G2) a run
+has a way out, so the plan puts networked runs under a stronger runtime, with gVisor (`runsc`) as the
+candidate. The agent pool has defaulted to `runsc` since stage 277. Code runs had no runtime setting
+at all.
+
+**Change** (`agent_runtime/code_execution.py`):
+- **The setting.** `AGENT_CODE_EXEC_EGRESS_RUNTIME` names the Docker runtime for a code container
+  that joins the egress network.
+- **Where it applies.** `egress_args` adds `--runtime <name>` beside `--network`. That one function is
+  called for every such container, so the runtime covers runs, live kernels, the install phase and a
+  user's package build (stage 295), from the agent or from the code execution service.
+- **Not at all, when unset.** Every argv is what it was, and one warning per process says that runs
+  with network are not under gVisor.
+- **A bad value.** A value that is not a runtime name (one token of letters, digits, `.`, `_` and `-`)
+  keeps the container offline, with a warning, rather than give it network under a runtime nobody
+  chose.
+- **Containers without network are unchanged.** A container with no network has nothing to reach
+  after an escape that its own mounts did not already give it.
+- **The default stays unset, unlike the pool's `runsc`.** The VM has no gVisor, and the server
+  session is testing egress there now. A default of `runsc` would make every networked run fail with
+  Docker's "unknown runtime".
+- **Compose.** `docker-compose.yml` passes the variable to the `code-exec` service. agent-api reads it
+  from `.env`.
+
+**Not measured.** Its cost on the image's geospatial libraries is still the open question the plan
+names. Downloading gVisor into this sandbox to measure it was refused by the session's permission
+check, and installing it on the VM needs the user's word. The measurement is: the same runs (a
+GDAL/rasterio read, a geopandas overlay, pysheds' basin check, a pip install) under runc and runsc,
+timing each and noting what fails.
+
+**Tests.** `rag_pipeline/tests/test_egress_runtime.py`, 9 tests:
+- unset, no `--runtime` anywhere and exactly one warning;
+- set, all four networked argvs carry it, before the image;
+- a container without network is unchanged;
+- five bad values (an extra flag, a flag, a path, a shell separator, an over-long name) each keep the
+  container offline.
+
+`test_gateway_egress.py`, `test_egress_keys.py` and `test_user_packages.py` pass unchanged (107 with
+the new file).
 

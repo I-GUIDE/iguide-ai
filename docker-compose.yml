@@ -398,6 +398,9 @@ services:
       - AGENT_CODE_EXEC_EGRESS_LOG=/var/log/iguide-egress/access.log
       - AGENT_CODE_EXEC_EGRESS_PROFILES=${AGENT_CODE_EXEC_EGRESS_PROFILES:-}
       - AGENT_CODE_EXEC_EGRESS_BLOCK=${AGENT_CODE_EXEC_EGRESS_BLOCK:-}
+      # Plan step 5: runsc puts every code container with network under gVisor. It needs gVisor
+      # installed on the host and registered with Docker; unset, those containers use runc.
+      - AGENT_CODE_EXEC_EGRESS_RUNTIME=${AGENT_CODE_EXEC_EGRESS_RUNTIME:-}
       - AGENT_FILE_STORAGE_ROOT=/app/agent_chat_files
       - AGENT_CODE_RUNS_DIR=/var/lib/iguide-code-runs
       - LOG_LEVEL=${LOG_LEVEL:-INFO}

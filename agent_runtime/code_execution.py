@@ -419,6 +419,32 @@ def user_egress_profile() -> Optional[Dict[str, Any]]:
         return None
 
 
+#: The container runtime for a code container that joins the egress network (plan step 5, stage
+#: 299), e.g. ``runsc`` for gVisor. Unset, such a container uses Docker's default, as before.
+EGRESS_RUNTIME_ENV = "AGENT_CODE_EXEC_EGRESS_RUNTIME"
+_RUNTIME_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_RUNTIME_WARNED: List[bool] = []
+
+
+def egress_runtime_args() -> List[str]:
+    """``--runtime`` for a container with network (a run, a kernel, an install or a user's package
+    build behind the egress proxy). Once a run has network, a container escape reaches the VM that
+    holds the agent's secrets, so the plan puts these containers under a stronger runtime. A name
+    that is not a runtime name raises, and ``egress_args`` then keeps the container offline rather
+    than give it network under a runtime nobody chose. Docker itself refuses a runtime it does not
+    have, and the run fails with Docker's message."""
+    name = (os.getenv(EGRESS_RUNTIME_ENV) or "").strip()
+    if not name:
+        if not _RUNTIME_WARNED:
+            _RUNTIME_WARNED.append(True)
+            _LOG.warning("code runs have network through the egress proxy but %s is unset: they run "
+                         "under Docker's default runtime, not gVisor", EGRESS_RUNTIME_ENV)
+        return []
+    if not _RUNTIME_NAME.fullmatch(name):
+        raise ValueError(f"{EGRESS_RUNTIME_ENV}={name!r} is not a container runtime name")
+    return ["--runtime", name]
+
+
 def egress_args(run_id: str, turn_id: Optional[str], profile: Optional[Dict[str, Any]] = None,
                 phase: str = "run") -> List[str]:
     """``docker run`` arguments that put a container behind the egress proxy, or [] when off.
@@ -470,7 +496,12 @@ def egress_args(run_id: str, turn_id: Optional[str], profile: Optional[Dict[str,
                 _LOG.warning("egress profile for %s not written; the run stays offline", run_id,
                              exc_info=True)
                 return []
-    args = ["--network", os.getenv(policy.NETWORK_ENV) or policy.DEFAULT_NETWORK]
+    try:
+        runtime = egress_runtime_args()
+    except ValueError as exc:
+        _LOG.warning("%s; the container stays offline", exc)
+        return []
+    args = ["--network", os.getenv(policy.NETWORK_ENV) or policy.DEFAULT_NETWORK, *runtime]
     env = policy.run_proxy_env(run_id, turn_id, secret,
                                os.getenv(policy.PROXY_ENV) or policy.DEFAULT_PROXY)
     for k, v in env.items():
