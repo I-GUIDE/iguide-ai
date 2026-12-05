@@ -77,6 +77,10 @@ class CreateTask:
     kind: str = "plugin"
     skill_name: str = ""
     skill_mentions: Sequence[str] = ()
+    #: "layer_rules" (stage 263): the plugin is only rules the map applies to a new layer (stage
+    #: 220). Nothing runs, so it is verified by what its rules do to probe layers: each probe is
+    #: (a layer's tool and label, the effects the rules must give it; {} for none).
+    rule_probes: Sequence[Tuple[Dict[str, str], Dict[str, Any]]] = ()
 
 
 TASKS: Sequence[CreateTask] = (
@@ -329,6 +333,23 @@ TASKS: Sequence[CreateTask] = (
         follow_up=("Using the depth-damage method of the paper damage_paper.txt, what is the mean "
                    "damage fraction of the buildings in buildings_40.csv? Give it to 3 decimals."),
         follow_up_attach=("damage_paper.txt", "buildings_40.csv"), follow_up_answer=(0.255, 0.0005)),
+    # A user's layer management (stage 263; plan, frontend level 2: "a user-made layer-management
+    # plugin groups new layers as they arrive"). Stage 220 left open whether the model writes valid
+    # rules from a plain request. The map applies them in the page, so there is no follow-up turn.
+    CreateTask(
+        "L1", "a description, as layer rules",
+        "Make me a plugin named tidy-osm that tidies my map: every OpenStreetMap result (layers "
+        "made by overpass_search) goes into one group called OpenStreetMap and only the newest of "
+        "them stays visible, and any layer whose name contains 'buffer' is drawn orange at 30% "
+        "opacity. Nothing else should change.",
+        kind="layer_rules", tool="tidy-osm", hidden=[],
+        rule_probes=(
+            ({"tool": "overpass_search", "label": "Schools"},
+             {"group": "OpenStreetMap", "hide_older": True}),
+            ({"tool": "buffer_layer", "label": "School buffer 1 km"},
+             {"color": "orange", "opacity": 0.3}),
+            ({"tool": "admin_boundary", "label": "Champaign County"}, {}),
+        )),
 )
 
 
@@ -472,6 +493,65 @@ def skill_check(task: CreateTask, files: Mapping[str, bytes], kind: Optional[str
     return out
 
 
+# "orange" in a user's words: the map's own orange, or the CSS one a model may write as hex.
+_ORANGES = ((234, 88, 12), (255, 165, 0))
+
+
+def _effects(rules: Sequence[Mapping[str, Any]], layer: Mapping[str, str]) -> Dict[str, Any]:
+    """What the rules do to one new layer: the page's matcher (``layerRules.matchesLayer``), and
+    a later rule's effect over an earlier one's."""
+    out: Dict[str, Any] = {}
+    for rule in rules:
+        when = rule.get("when") or {}
+        tools = when.get("tool")
+        tools = tools if isinstance(tools, list) else [tools] if tools else []
+        if tools and layer.get("tool", "") not in tools:
+            continue
+        if when.get("source") and layer.get("source") != when["source"]:
+            continue
+        if when.get("label") and str(when["label"]).lower() not in layer.get("label", "").lower():
+            continue
+        out.update({k: rule[k] for k in ("group", "color", "opacity", "hide_older") if k in rule})
+    return out
+
+
+def _same_effect(key: str, got: Any, want: Any) -> bool:
+    if key == "group":
+        return str(got or "").strip().lower() == str(want).lower()
+    if key == "color":
+        return isinstance(got, list) and tuple(got[:3]) in (_ORANGES if want == "orange" else ())
+    if key == "opacity":
+        return isinstance(got, (int, float)) and abs(float(got) - float(want)) <= 0.01
+    return got == want
+
+
+def rules_check(task: CreateTask, files: Mapping[str, bytes], kind: Optional[str]) -> Dict[str, Any]:
+    """A rules plugin passes when the host's own checker accepts its rules and they give each probe
+    layer exactly the effects the task asked for, and nothing else."""
+    from agent_runtime.sandboxed_plugins import _check_layer_rules
+
+    failed: List[Dict[str, Any]] = []
+    try:
+        manifest = json.loads(files.get("plugin.json", b"{}").decode("utf-8"))
+    except ValueError as exc:
+        manifest = {}
+        failed.append({"name": "plugin.json", "failed": f"not JSON: {exc}"[:200]})
+    errors: List[str] = []
+    rules = (_check_layer_rules(manifest.get("layer_rules"), errors.append)
+             if manifest.get("layer_rules") is not None else [])
+    if not rules:
+        failed.append({"name": "layer_rules", "failed": "; ".join(errors) or "no layer_rules"})
+    elif errors:
+        failed.append({"name": "layer_rules", "failed": "; ".join(errors)[:300]})
+    for layer, want in task.rule_probes if rules else ():
+        got = _effects(rules, layer)
+        wrong = sorted(k for k in set(got) | set(want)
+                       if k not in want or k not in got or not _same_effect(k, got[k], want[k]))
+        if wrong:
+            failed.append({"name": layer["label"], "failed": f"{wrong}: rules give {got}, want {want}"})
+    return {"passed": not failed, "cases": len(task.rule_probes), "failed": failed}
+
+
 def _is_child(usage: Mapping[str, Any]) -> bool:
     return str(usage.get("agent") or "").startswith("subagent_")
 
@@ -559,6 +639,7 @@ def run_trial(base_url: str, task: CreateTask, trial: int, out_dir: Path, *, pro
             package.write_bytes(_zip(files))
             sub["zip"] = str(package)
             hidden = (skill_check(task, files, sub.get("kind")) if task.kind == "skill"
+                      else rules_check(task, files, sub.get("kind")) if task.kind == "layer_rules"
                       else hidden_check(task, files))
         except Exception as exc:  # noqa: BLE001
             hidden = {"passed": None, "error": f"export: {type(exc).__name__}: {exc}"[:300]}

@@ -275,6 +275,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 260 | [A source path that names a file snapshots its directory](#stage-260) | 2026-12-05 | From the create run on 5d6cecc (C4–C11: 23/24 verified, 20/24 at grade 1; S1, S2: 6/6): C7 t3 named the file it meant to wrap, the path was read as a directory, and the snapshot held nothing. Records the run |
 | 261 | [Subagents on and off on the repository tasks: the model rarely delegates](#stage-261) | 2026-12-05 | Stage 256's comparison on the server: 1 subagent in 9 trials, cut short by the turn's fetch budget. The criterion "fewer tokens in the main context" is not met. No code change |
 | 262 | [In the single loop a markup fence is not unrun code](#stage-262) | 2026-12-05 | The in-loop code-not-run check bounced a correct HTML snippet into `execute_code` in 6 of 6 brand-guidelines trials. The single loop now requires a programming-language fence, as the analyze peer did; the frozen peers keep stage 98's rule |
+| 263 | [A create-mode task that ends in layer rules](#stage-263) | 2026-12-05 | `gis_harness.create_tasks` gains L1, a plain request for a layer-management plugin, verified by what the stored rules do to three probe layers through the host's checker and the page's matcher. Harness only; the server run is the measurement |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25331,3 +25332,37 @@ Full suite: 6430 passed, 40 skipped.
 
 **Not measured live yet.** The brand-guidelines task on an image with this stage is the check:
 the answer should be the snippet, with no run and no run report.
+
+## Stage 263 — A create-mode task that ends in layer rules {#stage-263}
+
+*2026-12-05. `gis_harness/create_tasks.py`, `tests/test_create_tasks.py`. Harness only.*
+
+**Why.** The plan's frontend level 2 asks that "a user-made layer-management plugin groups new
+layers as they arrive and survives a reload". Stage 220 checked the grouping and the reload in a
+browser, with a rules plugin written by hand. It left open whether deepseek-v4-flash writes valid
+`layer_rules` from a user's plain request. No harness task asked for one.
+
+**What changed.**
+- **The task.** L1 (`kind="layer_rules"`) asks for "a plugin named tidy-osm": OpenStreetMap
+  results grouped, with only the newest visible, and any layer named "buffer" orange at 30%
+  opacity. "Nothing else should change."
+- **How it is verified.** `rules_check` reads the stored `plugin.json` and normalises its rules
+  with the host's own `_check_layer_rules`; a rule the host refuses fails the trial. It then
+  applies them to three probe layers with a copy of the page's matcher (`layerRules.matchesLayer`,
+  later rules over earlier ones):
+  - a `overpass_search` layer named Schools must get the group OpenStreetMap and `hide_older`;
+  - a `buffer_layer` layer must get orange (the map's or CSS's) and opacity 0.3;
+  - an `admin_boundary` layer must get nothing.
+  An effect missing, wrong, or extra fails the probe and names it.
+- **No follow-up.** The page applies rules, so no turn can ask with the plugin installed;
+  `run_follow_up` already skips a task without one.
+
+**Tests** (`tests/test_create_tasks.py`, 7 new; each fails without the change, which has no
+`rules_check` and no L1):
+- the asked-for rules pass, and so does `#FFA500` with a label in another case;
+- five wrong sets fail at the right probe: a rule missing, `hide_older` false, red, opacity 30, and
+  a rule with no condition, which also groups the county;
+- a package with no rules fails.
+
+**Not measured yet.** The prototype server's create run with `--tasks L1`, 3 trials, is the
+measurement.

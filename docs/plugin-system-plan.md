@@ -912,7 +912,8 @@ private or link-shared until it does. No plugin restyles the app as a whole.
   stage 118. `src/plugins/index.ts` names `rs_embed` as a page plugin's backend, stage 158)
 - a user-made layer-management plugin groups new layers as they arrive and survives a reload;
   (partly: grouping in `layerRules.check.ts` and `test_layer_rules.py`; the reload only in a browser,
-  stage 220)
+  stage 220. Whether create mode writes such a plugin from a plain request is harness task L1,
+  [stage 263](agent-architecture-changes.md#stage-263))
 - "hide everything except the flood depth" works through `map_action`, and a chat-only turn binds
   no `map_action`;
   (holds: `test_map_control.py`, and the chat-only filter's map-only set)

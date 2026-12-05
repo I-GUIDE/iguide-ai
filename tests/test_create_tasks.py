@@ -128,7 +128,8 @@ def test_one_task_per_starting_point_and_three_repositories_with_their_fixtures(
                                                     "a repository", "a repository", "a paper",
                                                     "a paper", "a paper", "a paper",
                                                     "this conversation, as a skill",
-                                                    "this conversation, as a skill"]
+                                                    "this conversation, as a skill",
+                                                    "a description, as layer rules"]
     repos = {t.prompt.split("https://github.com/")[1].split()[0].split("/tree/")[0] for t in ct.TASKS
              if t.starting_point == "a repository"}
     assert repos == {"I-GUIDE/iguide-ai", "geopy/geopy", "chrisveness/geodesy"}
@@ -157,6 +158,9 @@ def test_a_right_answer_states_the_number_within_its_tolerance():
 
 def test_every_task_has_a_follow_up_its_tool_answers():
     for t in ct.TASKS:
+        if t.kind == "layer_rules":     # applied in the page: no turn can ask with it (stage 263)
+            assert t.tool in t.prompt and not t.follow_up and t.rule_probes, t.id
+            continue
         named = t.skill_name if t.kind == "skill" else t.tool
         assert t.tool and named and named in t.prompt and t.follow_up and t.follow_up_answer, t.id
         for name in t.follow_up_attach:
@@ -465,3 +469,38 @@ def test_a_switch_is_set_for_the_run_and_put_back(monkeypatch):
                      ("PUT", "http://x/agent/tool-switches/subagents", False), ("RUN",),
                      ("GET", "http://x/agent/tool-switches"),
                      ("PUT", "http://x/agent/tool-switches/subagents", True)]
+
+
+# --- layer rules (stage 263) -----------------------------------------------------------------------
+
+def _rules_pkg(rules):
+    return {"plugin.json": json.dumps({"name": "tidy-osm", "description": "d",
+                                       "layer_rules": rules}).encode()}
+
+
+GOOD_RULES = [{"when": {"tool": "overpass_search"}, "group": "OpenStreetMap", "hide_older": True},
+              {"when": {"label": "buffer"}, "color": "orange", "opacity": 0.3}]
+
+
+def test_rules_that_do_what_was_asked_are_verified_and_a_css_orange_counts():
+    l1 = TASK["L1"]
+    assert ct.rules_check(l1, _rules_pkg(GOOD_RULES), "plugin")["passed"] is True
+    css = [GOOD_RULES[0], {"when": {"label": "Buffer"}, "color": "#FFA500", "opacity": 0.3}]
+    assert ct.rules_check(l1, _rules_pkg(css), "plugin")["passed"] is True
+
+
+@pytest.mark.parametrize("rules, probe", [
+    ([GOOD_RULES[0]], "School buffer 1 km"),                                         # one rule missing
+    ([{**GOOD_RULES[0], "hide_older": False}, GOOD_RULES[1]], "Schools"),            # all stay visible
+    ([GOOD_RULES[0], {**GOOD_RULES[1], "color": "red"}], "School buffer 1 km"),      # wrong colour
+    ([GOOD_RULES[0], {**GOOD_RULES[1], "opacity": 30}], "layer_rules"),              # 30, not 0.3
+    ([{"group": "OpenStreetMap", "hide_older": True}, GOOD_RULES[1]], "Champaign County"),  # matches all
+])
+def test_rules_that_do_something_else_are_not_verified_and_say_where(rules, probe):
+    out = ct.rules_check(TASK["L1"], _rules_pkg(rules), "plugin")
+    assert out["passed"] is False and probe in [f["name"] for f in out["failed"]]
+
+
+def test_a_package_without_rules_is_not_verified():
+    out = ct.rules_check(TASK["L1"], {"plugin.json": b'{"name": "tidy-osm"}'}, "plugin")
+    assert out["passed"] is False and out["failed"][0]["name"] == "layer_rules"
