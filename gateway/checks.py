@@ -151,6 +151,8 @@ def _unnamed_fetch_hosts(text: str, rows: List[Dict[str, Any]]) -> List[str]:
     for row in rows:
         if not isinstance(row, dict) or row.get("refused") or row.get("status") != 200:
             continue
+        if row.get("kind", "public_data") != "public_data":   # a page read or a search (stage 290)
+            continue
         host = str(row.get("host") or "").lower()
         if not host or host in out:
             continue

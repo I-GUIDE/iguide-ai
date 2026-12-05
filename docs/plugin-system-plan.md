@@ -1325,8 +1325,9 @@ Routes 1 and 2 do not wait for stage 2: they work with one shared agent.
   (`gateway/code_exec/records.py`) and the relayed layers ([G3c](agent-architecture-changes.md#stage-g3c)),
   and the judges read the last two. `fetch_public_data`'s downloads go through the gateway's fetch proxy
   and are recorded per turn when `AGENT_PUBLIC_FETCH_SERVICE_URL` is set
-  ([stage 284](agent-architecture-changes.md#stage-284)). Web search still fetches from the agent's
-  process, so its URLs are the agent's account. Since [stage 286](agent-architecture-changes.md#stage-286) a judge reads
+  ([stage 284](agent-architecture-changes.md#stage-284)). Web searches and page reads go through the same
+  proxy with `AGENT_WEB_SERVICE_URL` and are recorded per turn ([stage 290](agent-architecture-changes.md#stage-290)),
+  so with both settings every URL a turn fetched is the gateway's record. Since [stage 286](agent-architecture-changes.md#stage-286) a judge reads
   the fetch record: an answer that names no source for a download that returned data is corrected, and a
   relayed turn's fetches are charged to the user the front signed in. A live download through the proxy was
   made and recorded, [stage 289](agent-architecture-changes.md#stage-289). Review 2026-12-05)

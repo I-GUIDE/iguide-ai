@@ -248,3 +248,13 @@ def test_a_relay_cut_at_the_cap_is_recorded_as_refused(env):
         list(relay)
     [row] = records.read_fetches()
     assert "over the" in row["refused"] and row["bytes"] > 100 * 1024
+
+
+def test_a_page_relay_stops_at_the_cap_instead_of_failing(env):
+    """Stage 290: a web page is truncated at AGENT_WEB_MAX_BYTES, as the agent's own read of one is."""
+    relay = server._relay(Resp(200, b"z" * (150 * 1024)), {"url": TIGER}, cap=100 * 1024,
+                          started=0.0, clock=lambda: 1.0, deadline_s=60, truncate=True)
+    body = b"".join(relay)
+    [row] = records.read_fetches()
+    assert len(body) == 100 * 1024 and row["bytes"] == 100 * 1024 and row["truncated"] is True
+    assert "refused" not in row

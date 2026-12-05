@@ -313,6 +313,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 287 | [The agent pool with real agents](#stage-287) | 2026-12-05 | The first measurement of an agent per user with real agents, on the VM with the dsh-677bb21 image at runc. 9 of 9 turns answered with no refusal or 5xx. An agent starts in 10 s and holds 553 MiB idle or about 640 MiB after a turn. A first turn that finds a ready warm agent gets its first byte in 0.02 s. `/health` counted a warm agent that was still booting as warm, so the probe's first turn measured that boot. The pool now reports `warm_ready` too, the probe waits for it and records the wait, and `--out`'s directory is created. 4 tests, failing first |
 | 288 | [The pool probe samples memory](#stage-288) | 2026-12-05 | Users per host under load is the one Phase 4 figure stage 287 left unmeasured. `agent_pool_probe --sample-every S` reads each pool agent's memory from `docker stats` and the host's MemAvailable while the turns run, and reports the peaks and how many agents of the peak size the host could hold at 80%. Queued on the scratch server at `--users 10`. 4 tests (3 failing first) |
 | 289 | [The fetch proxy live; its record before the last byte](#stage-289) | 2026-12-05 | The first live download through the fetch proxy, on the scratch server: a TIGERweb query answered 200 with 190 bytes, and the row had the right host, status, bytes and `attribution: header`. A read made at once returned nothing, though: the row was written after the last chunk, and a client with a Content-Length is done at the last byte. The relay now holds one chunk back and writes the row before passing on the last. 2 tests, failing first |
+| 290 | [Web search and page reads through the gateway](#stage-290) | 2026-12-05 | With `AGENT_WEB_SERVICE_URL` set, the fetch proxy runs each web search provider and reads each page, applying `web_fetch`'s guard from its own settings and the turn's caps, and records both. The agent keeps the budget, the citation allowlist, dedupe, extraction and the cache, and changes in two call sites (8 lines). With both settings, every URL a turn fetched is the gateway's record. 10 tests; 3 fail with the call sites reverted |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -27617,4 +27618,73 @@ The server's diagnosis was right.
 - `test_the_row_is_written_before_the_last_byte_leaves`: a two-chunk body, no row after the first
   chunk, the row present when the last chunk is out, and written once;
 - `test_a_relay_cut_at_the_cap_is_recorded_as_refused`.
+
+## Stage 290 — Web search and page reads through the gateway {#stage-290}
+
+**Why.** The plan's gateway criterion is that the gateway records a turn's fetched URLs and that
+the checks read that record rather than the agent's account. Stages 284 and 286 did this for
+`fetch_public_data`. `web_search` and `web_fetch` still reached the web from the agent's process:
+`ddgs` through its Rust client, the keyless providers over HTTP, and pages through `web_fetch`'s
+own session. So a turn's web URLs were known only from the agent's own trace.
+
+**What changed.**
+
+- **`rag_pipeline/search/web_service.py`** (new), off unless `AGENT_WEB_SERVICE_URL` is set:
+  - `search(provider, …)` asks the proxy to run one provider. A failure the provider reported
+    comes back as `ServiceError` with the provider's HTTP status, so the stage 273 chain rests a
+    provider that refused at the proxy, as it would have here.
+  - `get_page(url)` asks the proxy for one page and returns its streamed answer and final URL. A
+    403 from the proxy's guard becomes `BlockedURL`; any other refusal, such as a cap, is a failed
+    fetch.
+  - Attribution and the shared token are the fetch proxy's (`public_data_tools._ServiceSession`).
+- **Two call sites.**
+  - `web.run_web_search` uses `web_service.search` for the provider in hand (4 lines).
+  - `web_fetch._fetch_and_extract` uses `web_service.get_page` in place of `_http_get` (5 lines with
+    the import).
+  - Everything else stays in the agent: the agent's own URL check first, the turn's budget, the
+    citation allowlist (`record_urls`), dedupe and filtering, extraction, passage selection and the
+    cache.
+- **The proxy** (`gateway/fetch_proxy/server.py`) adds two routes:
+  - `POST /v1/web/search` runs the provider named, from `web._PROVIDERS` in its own process.
+  - `POST /v1/web/fetch` reads a page with `web_fetch.validate_url` and `_http_get`. Those resolve,
+    classify, re-check every redirect and check the connected peer, all from the proxy's own
+    environment.
+  - Both apply a per-turn cap with `AGENT_WEB_MAX_SEARCHES_PER_TURN` and
+    `AGENT_WEB_MAX_FETCHES_PER_TURN`, read on the proxy. That cap holds even if an agent's own budget
+    were bypassed.
+  - A page is passed on up to `AGENT_WEB_MAX_BYTES` and truncated there, as the agent's own read
+    truncates (`_relay(truncate=True)`). Public data still ends with an error at its cap.
+  - Rows carry `kind`: `public_data`, `web_page` (url, final, host, status, bytes, `truncated`) or
+    `web_search` (provider, query, result count and URLs, or the provider's refusal).
+- **The judge** (stage 286) reads only `public_data` rows. A page read or a search is not data the
+  turn downloaded, and whether an answer cites the pages it read is the web citation sanitizer's
+  job.
+- **Compose.** `docker-compose.gateway-secrets.yml` sets `AGENT_WEB_SERVICE_URL` on agent-api, beside
+  the public-fetch URL. The providers' settings (`AGENT_WEB_PROVIDER`) then belong on fetch-proxy,
+  which runs from the agent's image, so `rag_pipeline` and `ddgs` are there.
+
+**Tests** (`test_gateway_web_proxy.py`, 9; `test_gateway_fetch_proxy.py`, 1 more):
+
+- a page read through the proxy is extracted (title, the passage) and recorded as `web_page`;
+- the proxy's guard refuses a URL the agent's check passed, the agent reports it as blocked, and the
+  refusal is recorded;
+- a search runs at the proxy, never in the agent, keeps the agent's results shape, and is recorded
+  with its URLs;
+- a provider's 429 at the proxy reaches the agent with its status;
+- the proxy's per-turn caps for searches and reads;
+- the judge reads only `public_data` rows, and a public fetch row says its kind;
+- with the URL unset nothing goes to the proxy;
+- a page relay stops at the cap and says `truncated`.
+
+With the two call sites reverted, the page, refusal and search tests fail (3). That reverted run
+also showed the old path reaching the network, so the tests now replace the agent's own
+`_http_get` with a failure: a bypass fails the test instead of making a request.
+
+**Also found, not changed.** `test_web_fallback.py` run before `test_web_fetch.py` makes four of
+the latter's tests fail with `KeyError: 'blocked'`, without this change too. Each file passes alone,
+and the full suite passes in its order. That is a leak of state between test files, left for a
+separate change.
+
+**Not measured live.** A real search and page read through the proxy need a host with outbound
+network; queued for the scratch server.
 

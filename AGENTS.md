@@ -1441,7 +1441,11 @@ digest and turn (`GET /v1/fetches`). The agent still checks the URL first and sa
   `AGENT_PUBLIC_FETCH_SERVICE_URL` on the front, an answer that names neither the host nor the site
   (`census.gov`) of a download that returned data gets a correction. A refused fetch or an error
   status is not a source.
-- Web search still fetches from the agent's process.
+- **Web search and page reads go through it too, with `AGENT_WEB_SERVICE_URL`** (stage 290,
+  `rag_pipeline/search/web_service.py`). The proxy runs each provider and reads each page with
+  `web_fetch`'s guard from its own settings, under the turn's caps (`AGENT_WEB_MAX_*_PER_TURN`), and
+  records them as `kind: web_search` and `web_page`. The budget, the citation allowlist, dedupe,
+  extraction and the cache stay in the agent. The fetched-sources judge reads only `public_data` rows.
 
 **An agent per user** (`gateway/agent_pool.py`, stage 277, `AGENT_GATEWAY_AGENT_PER_USER=1`, needs
 `AGENT_GATEWAY_SIGNIN=1`). The front sends a signed-in user's turns and forwarded routes to that

@@ -604,7 +604,10 @@ def _fetch_and_extract(url: str, *, focus: Optional[str] = None) -> Dict[str, An
         return {"url": url, "error": denied, "budget": WU.budget_snapshot()}
 
     try:
-        response, final_url = _http_get(url, fetch_session())
+        from . import web_service
+
+        response, final_url = (web_service.get_page(url) if web_service.service_url()   # stage 290
+                               else _http_get(url, fetch_session()))
     except BlockedURL as exc:
         logger.warning("web fetch blocked mid-redirect: %s", exc)
         return {"url": url, "error": str(exc), "blocked": True, "budget": WU.budget_snapshot()}

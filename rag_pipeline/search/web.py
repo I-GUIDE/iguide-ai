@@ -14,6 +14,7 @@ so this needs no API-key procurement to run in every environment.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 from typing import Any, Callable, Dict, List, Optional, Sequence
@@ -114,6 +115,7 @@ def search_duckduckgo(query: str, *, limit: int = 6, recency_days: Optional[int]
 
 
 from . import web_keyless  # noqa: E402
+from . import web_service  # noqa: E402
 
 _PROVIDERS: Dict[str, Callable[..., List[WU.WebHit]]] = {"duckduckgo": search_duckduckgo,
                                                          **web_keyless.PROVIDERS}
@@ -211,6 +213,8 @@ def run_web_search(
                 skipped.append(f"{name}: resting {int(left)} s after a refusal")
                 continue
         search = _PROVIDERS.get(name, search_duckduckgo)
+        if web_service.service_url():          # the gateway runs the provider (stage 290)
+            search = functools.partial(web_service.search, name)
         try:
             raw_hits = search(engine_query, limit=capped, recency_days=recency_days) or []
         except Exception as exc:
