@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useStore } from '../shell/store';
 import { PluginSettings, openSettings, settingsStore } from './PluginSettings';
+import { builtinTexts, matches } from '../toolFilter';
 
 import type { AgentConfig, PluginList, PluginRow } from '../agentClient';
 import { PLACE_WORDS, drawable, panelPlace } from '../panels';
@@ -66,8 +67,9 @@ interface Props {
   onSkillTokenUsed?: () => void;
 }
 
-function Installed({ list, loading, openPanelIds, places, onTogglePanel, onPrompt, onRunTool, onRefresh, cfg, live }:
-  Pick<Props, 'list' | 'loading' | 'openPanelIds' | 'places' | 'onTogglePanel' | 'onPrompt' | 'onRunTool' | 'onRefresh' | 'cfg' | 'live'>) {
+function Installed({ list, loading, openPanelIds, places, onTogglePanel, onPrompt, onRunTool, onRefresh, cfg, live, query = '' }:
+  Pick<Props, 'list' | 'loading' | 'openPanelIds' | 'places' | 'onTogglePanel' | 'onPrompt' | 'onRunTool' | 'onRefresh' | 'cfg' | 'live'>
+  & { query?: string }) {
   const [switches, setSwitches] = useState<ToolSwitches | null>(null);
   const [switchError, setSwitchError] = useState('');
   const refreshSwitches = useCallback(() => {
@@ -94,7 +96,7 @@ function Installed({ list, loading, openPanelIds, places, onTogglePanel, onPromp
   }
   // A Market built-in shows here only once this user installed it (stage 182).
   const mine = new Set(switches?.installed ?? []);
-  const shown = [...list.plugins].filter((r) => r.offer !== 'install' || mine.has(r.id)).sort((a, b) =>
+  const shown = [...list.plugins].filter((r) => (r.offer !== 'install' || mine.has(r.id)) && matches(query, builtinTexts(r))).sort((a, b) =>
     STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state) || a.id.localeCompare(b.id));
   // The deployment's guards and checks go last, under their own heading (stage 185).
   const rows = shown.filter((r) => rowControl(r, switches).kind !== 'always');
@@ -172,7 +174,9 @@ function Installed({ list, loading, openPanelIds, places, onTogglePanel, onPromp
   };
   return (
     <>
-      <p className="plugintally">{tally}</p>
+      <p className="plugintally">{query.trim()
+        ? `${rows.length + policy.length === 1 ? '1 tool matches' : `${rows.length + policy.length} tools match`}: ${tally}`
+        : tally}</p>
       {switches && (
         <p className="plugin-when">
           {switches.canEdit
@@ -181,6 +185,7 @@ function Installed({ list, loading, openPanelIds, places, onTogglePanel, onPromp
         </p>
       )}
       {switchError && <p className="skill-error" role="alert">{switchError}</p>}
+      {query.trim() && !rows.length && !policy.length && <p className="pluginempty">No built-in tools match “{query.trim()}”.</p>}
       <ul className="plugin-rows">{rows.map(renderRow)}</ul>
       {policy.length > 0 && (
         <>
@@ -197,15 +202,16 @@ function Installed({ list, loading, openPanelIds, places, onTogglePanel, onPromp
 // The Market's admin-made built-ins (stage 182): offered by this deployment, run in the agent like
 // every built-in, and off until a user installs them. Their code is the deployment's, so there is
 // nothing to fork or export here, and no version to pin: the version is what the server runs.
-function MarketBuiltins({ list, cfg, live }: Pick<Props, 'list' | 'cfg' | 'live'>) {
+function MarketBuiltins({ list, cfg, live, query = '' }: Pick<Props, 'list' | 'cfg' | 'live'> & { query?: string }) {
   const [switches, setSwitches] = useState<ToolSwitches | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     if (live) void fetchToolSwitches(cfg).then(setSwitches); else setSwitches(null);
   }, [cfg, live]);
-  const offered = (list?.plugins ?? []).filter((r) => r.offer === 'install')
-    .sort((a, b) => a.id.localeCompare(b.id));
-  if (!offered.length) return <p className="pluginempty">This deployment offers no admin tools.</p>;
+  const all = (list?.plugins ?? []).filter((r) => r.offer === 'install');
+  const offered = all.filter((r) => matches(query, builtinTexts(r))).sort((a, b) => a.id.localeCompare(b.id));
+  if (!all.length) return <p className="pluginempty">This deployment offers no admin tools.</p>;
+  if (!offered.length) return <p className="pluginempty">No admin tools match “{query.trim()}”.</p>;
   const mine = new Set(switches?.installed ?? []);
   const set = async (id: string, on: boolean) => {
     setError('');
@@ -259,6 +265,9 @@ function MarketBuiltins({ list, cfg, live }: Pick<Props, 'list' | 'cfg' | 'live'
 
 export function PluginPanel(p: Props) {
   const [sub, setSub] = useState<SubTab>('installed');
+  // One filter over whichever list is shown (stage 193.13); it stays when switching lists.
+  const [query, setQuery] = useState('');
+  const filtering = query.trim() !== '';
   // Whether the Tools tab is working on the shared dev profile (stage 126): everyone holding this
   // deployment's key shares its skills, tools, rules and switches, and the tab says so.
   const [standIn, setStandIn] = useState<string | null>(null);
@@ -279,6 +288,10 @@ export function PluginPanel(p: Props) {
       <div className="pluginhead">
         <SegmentedControl className="sub" label="Tools" value={sub} onChange={setSub}
           items={[{ id: 'installed', label: 'Installed' }, { id: 'market', label: 'Market' }]} />
+        <input type="search" className="tool-filter" value={query} onChange={(e) => setQuery(e.target.value)}
+               placeholder={sub === 'installed' ? 'Filter installed tools' : 'Filter the Market'}
+               aria-label={sub === 'installed' ? 'Filter installed tools' : 'Filter the Market'}
+               onKeyDown={(e) => { if (e.key === 'Escape') setQuery(''); }} />
       </div>
       {standIn && (
         <p className="plugin-when skill-note standin-note" role="status">
@@ -290,22 +303,28 @@ export function PluginPanel(p: Props) {
         {sub === 'installed' ? (
           <>
             <h3 className="plugin-section">Your skills and tools</h3>
-            <SkillsSection cfg={p.cfg} live={p.live} where="installed"
+            <SkillsSection cfg={p.cfg} live={p.live} where="installed" query={query}
                            sharedToken={p.skillToken} onSharedTokenUsed={p.onSkillTokenUsed} />
-            <h3 className="plugin-section">Rules</h3>
-            <RulesSection cfg={p.cfg} live={p.live} />
-            <h3 className="plugin-section">Compute environment</h3>
-            <ComputeEnvSection cfg={p.cfg} live={p.live} />
+            {/* Rules and the compute environment are not plugins: out of the way while filtering. */}
+            {!filtering && (
+              <>
+                <h3 className="plugin-section">Rules</h3>
+                <RulesSection cfg={p.cfg} live={p.live} />
+                <h3 className="plugin-section">Compute environment</h3>
+                <ComputeEnvSection cfg={p.cfg} live={p.live} />
+              </>
+            )}
             <h3 className="plugin-section">Built-in tools</h3>
             <Installed list={p.list} loading={p.loading} openPanelIds={p.openPanelIds} places={p.places} cfg={p.cfg} live={p.live}
-                       onTogglePanel={p.onTogglePanel} onPrompt={p.onPrompt} onRunTool={p.onRunTool} onRefresh={p.onRefresh} />
+                       onTogglePanel={p.onTogglePanel} onPrompt={p.onPrompt} onRunTool={p.onRunTool} onRefresh={p.onRefresh}
+                       query={query} />
           </>
         ) : (
           <>
             <h3 className="plugin-section">Admin tools</h3>
-            <MarketBuiltins list={p.list} cfg={p.cfg} live={p.live} />
+            <MarketBuiltins list={p.list} cfg={p.cfg} live={p.live} query={query} />
             <h3 className="plugin-section">Skills and tools</h3>
-            <SkillsSection cfg={p.cfg} live={p.live} where="market" />
+            <SkillsSection cfg={p.cfg} live={p.live} where="market" query={query} />
           </>
         )}
       </div>

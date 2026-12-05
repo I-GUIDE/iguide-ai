@@ -5,6 +5,7 @@ import { host } from '../shell/host';
 import { useShell } from '../shell/ShellContext';
 import type { Shell } from '../shell/plugin';
 import { RUNNER_LABEL, openSettings } from './PluginSettings';
+import { matches, skillTexts } from '../toolFilter';
 import { SegmentedControl } from './SegmentedControl';
 import {
   type GithubPreview, type ReportItem, type SkillIssue, type SkillListing, type SkillView, REPORT_MAX_CHARS,
@@ -24,6 +25,8 @@ interface Props {
   cfg: AgentConfig;
   live: boolean;
   where: Where;
+  /** The Tools tab's filter (stage 193.13); empty shows everything. */
+  query?: string;
   /** A share token from the page's address, opened once. */
   sharedToken?: string | null;
   onSharedTokenUsed?: () => void;
@@ -548,7 +551,7 @@ function AddSkill({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string) 
   );
 }
 
-export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed }: Props) {
+export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed, query = '' }: Props) {
   const [listing, setListing] = useState<SkillListing | null | undefined>(undefined);
   const [openId, setOpenId] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -585,6 +588,8 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
               subagentsOff={listing.subagentsEnabled === false} canModerate={listing.canModerate}
               open={openId === s.id} onToggle={() => setOpenId(openId === s.id ? null : s.id)} />
   );
+  const keep = (list: SkillView[]) => list.filter((x) => matches(query, skillTexts(x)));
+  const market = keep(listing.market);
   if (where === 'market') {
     return (
       <>
@@ -596,7 +601,8 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
             <p className="plugintally">Listed</p>
           </>
         )}
-        {listing.market.length ? <ul className="plugin-rows">{listing.market.map(row)}</ul> : (
+        {listing.market.length && !market.length ? <p className="pluginempty">Nothing listed matches “{query.trim()}”.</p>
+          : listing.market.length ? <ul className="plugin-rows">{market.map(row)}</ul> : (
           <div className="pluginempty">
             <p><strong>No shared skills yet.</strong></p>
             <p>Skills people list publicly appear here, to read in full and install. Installing one
@@ -624,9 +630,11 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
       {listing.canCreate
         ? <AddSkill cfg={cfg} onAdded={(m) => refresh(m)} />
         : <p className="plugin-when">Sign in to keep your own skills.</p>}
-      {(listing.mine.length + listing.installed.length) > 0 && (
-        <ul className="plugin-rows">{[...listing.mine, ...listing.installed].map(row)}</ul>
-      )}
+      {(listing.mine.length + listing.installed.length) > 0 && (() => {
+        const shown = keep([...listing.mine, ...listing.installed]);
+        return shown.length ? <ul className="plugin-rows">{shown.map(row)}</ul>
+          : <p className="pluginempty">None of your skills or tools match “{query.trim()}”.</p>;
+      })()}
     </>
   );
 }

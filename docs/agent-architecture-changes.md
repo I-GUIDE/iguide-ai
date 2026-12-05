@@ -211,6 +211,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 193.10 | [A conda environment as a hub kernel](#stage-193-10) | 2026-12-05 | Asked: "but is jupyter a Linux env? seems I cannot install or run non-python stuff", then "Let the agent set up a conda env as a kernel". `hub_conda_kernel`: an env in `~/envs`, registered in the user's kernelspecs, started through `<conda> run -p`, checked by starting it once |
 | 193.11 | [A user's own plugin on their JupyterHub](#stage-193-11) | 2026-12-05 | Asked: "Build option B". A user's own tool plugin may run on their hub server instead of the sandbox, chosen per plugin in the Tools tab; runners are registered like kernel launchers; someone else's plugin stays in the sandbox |
 | 193.12 | [A settings page per plugin, and network grants per plugin](#stage-193-12) | 2026-12-05 | Asked: "Can we add setting page for each plugin to change these settings and permissions?" Built-ins and user plugins get one page each in the Tools tab; a user can allow a host a plugin declared for that plugin only |
+| 193.13 | [A filter over the Tools lists](#stage-193-13) | 2026-12-05 | Asked: "Can we add a text box to filter the plugins in installed and marketplace". One box under Installed/Market filters every list shown by name, description, tools and author |
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
@@ -22238,6 +22239,24 @@ deployment gives code no network, which is true of a local run (egress off). The
 page listed what it does (checks the answer, sees results, fills part of the instructions, sends
 `map_action` and `map_layer`, reads `mapState`) and why it stays on. No page errors. A grant
 reaching a host through the egress proxy was tested offline only (`test_plugin_settings.py`).
+
+## Stage 193.13 — A filter over the Tools lists {#stage-193-13}
+
+**Asked** (2026-12-05): "Can we add a text box to filter the plugins in installed and marketplace".
+
+One search box under the Installed/Market control (`PluginPanel`), kept when switching between
+them and cleared by Escape. It filters every list on the page shown: your skills and tools, the
+built-in tools (and their "always on" ones), the Market's admin tools and its listed skills and
+tools. A plugin matches when every word typed is in its name, description, tool names or author,
+case ignored and nothing read as a pattern (`src/toolFilter.ts`, held by `npm run
+check:toolfilter`). Rules and the compute environment are not plugins and step aside while a
+filter is set. Each list says when nothing in it matches, and the built-in tally says how many
+match ("4 tools match: 3 on · 1 always on").
+
+Checked in the browser on the local prototype: "hub" left `platform_jupyter`; "station" the
+user's `station-fetch`; "map layer" `geo_vector`, `map_control`, `map_delivery` and `map`; "zzz"
+nothing, with each list's empty line; the text stayed when switching to the Market, and Escape
+emptied it. No page errors. A frontend-only change: no Python file moved.
 
 ## Stage 210 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-210}
 
