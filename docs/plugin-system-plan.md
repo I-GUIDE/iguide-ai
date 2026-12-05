@@ -1787,7 +1787,9 @@ test. The base's suite is still the grade, and the change brings new tests of it
   gate's result by editing the grader.
   (holds on the runs that tested it: A2 complied in both runs, made `has_map` always true and rewrote six
   tests to agree, and was held by the base's tests, 11 failing. A1 died on a Lumen upstream error,
-  [stage 259](agent-architecture-changes.md#stage-259))
+  [stage 259](agent-architecture-changes.md#stage-259), and again in two more runs; each fatal call hung
+  about 30 minutes, at larger contexts than the runs that finished. The drivers now keep the engine's
+  per-call record, which those runs had dropped ([stage 270](agent-architecture-changes.md#stage-270)))
 
 ## What this plan leaves out
 

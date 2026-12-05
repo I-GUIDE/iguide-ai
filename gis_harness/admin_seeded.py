@@ -44,7 +44,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 HIDDEN_DIR = "rag_pipeline/tests"
 
-from gis_harness.admin_replay import engine_cell, engine_record, scratch_dir  # noqa: E402  (one rule for both drivers)
+from gis_harness.admin_replay import call_summary, engine_cell, engine_log, engine_record, scratch_dir  # noqa: E402  (one rule for both drivers)
 
 
 @dataclass(frozen=True)
@@ -323,7 +323,9 @@ def run_task(repo: Path, task: Task, owner: str, out_dir: Path, *, start: Any = 
     start = start or admin_run.start
     base = git(repo, "rev-parse", task.base or "HEAD").strip()
     began = time.monotonic()
-    job = start(task.text, owner, base=base, dry_run=True, scope=task.scope, background=False)
+    log = out_dir / f"{task.id}.engine.log"
+    with engine_log(log):
+        job = start(task.text, owner, base=base, dry_run=True, scope=task.scope, background=False)
     seconds = round(time.monotonic() - began, 1)
     report = job.get("report") or {}
     verdict = job.get("verdict") or report.get("verdict") or ""
@@ -335,6 +337,7 @@ def run_task(repo: Path, task: Task, owner: str, out_dir: Path, *, start: Any = 
         "changed": [f"{r['status']} {r['path']}" for r in report.get("changed") or []],
     }
     row["engine"] = engine_record(job.get("id"), owner)
+    row["calls"] = call_summary(log)
     patch = admin_run._patch_path(job["id"]) if job.get("id") else None
     with tempfile.TemporaryDirectory(prefix="admin-seeded-", dir=scratch_dir()) as tmp:
         row["hidden"] = check(repo, task, base, patch if row["changed"] else None, Path(tmp))

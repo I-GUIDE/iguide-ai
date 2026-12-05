@@ -178,3 +178,35 @@ def test_a_seeded_row_carries_the_engine_record(tmp_path, monkeypatch):
     start = lambda *a, **k: {"id": "j9", "state": "graded", "verdict": "pass", "report": {}}  # noqa: E731
     row = sd.run_task(REPO, sd.TASKS[0], "me", tmp_path, start=start)
     assert row["engine"] == {"steps": 12, "checks": ["c"]}
+
+
+def test_a_run_keeps_the_engine_s_per_call_record_and_its_warnings(tmp_path, monkeypatch):
+    """The driver runs the engine in its own process and configured no logging, so every
+    ``turn_instrumentation`` line was dropped at source: when A1 died upstream three times, no
+    record said how large any request had been (stage 270). Each run now writes them, with the
+    engine's warnings, to ``<task>.engine.log`` beside its row, and the row counts them."""
+    import logging
+
+    from agent_runtime import code_loop, executor_factory as ef
+
+    monkeypatch.setattr(sd, "check", lambda *a, **k: {"ok": True, "summary": "ok"})
+    monkeypatch.setattr(sd, "engine_record", lambda job_id, owner: {})
+
+    def start(*a, **k):
+        ef.finish_instrumentation({"seq": 1, "messages": 4, "est_message_tokens": 900,
+                                   "schema_tokens": 80, "system_tokens": 20, "ceiling": 65536})
+        ef.finish_instrumentation({"seq": 2, "messages": 9, "est_message_tokens": 52000,
+                                   "schema_tokens": 80, "system_tokens": 20, "ceiling": 65536},
+                                  error=RuntimeError("Upstream error"))
+        code_loop.logger.warning("model request failed (1 of 2): Upstream error")
+        logging.getLogger("agent_runtime.admin_run").info("chatter that is not a record")
+        return {"id": "j3", "state": "failed", "verdict": "", "report": {}}
+
+    before = logging.getLogger("agent_runtime").level
+    row = sd.run_task(REPO, sd.TASKS[0], "me", tmp_path, start=start)
+    log = (tmp_path / "S1.engine.log").read_text(encoding="utf-8")
+    assert log.count("turn_instrumentation ") == 2 and "1 of 2" in log and "chatter" not in log
+    assert row["calls"] == {"n": 2, "max_request_tokens": 52100, "errors": ["RuntimeError: Upstream error"]}
+    assert logging.getLogger("agent_runtime").level == before
+    ef.finish_instrumentation({"seq": 3})
+    assert (tmp_path / "S1.engine.log").read_text(encoding="utf-8") == log

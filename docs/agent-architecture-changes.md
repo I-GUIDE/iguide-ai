@@ -282,6 +282,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 267 | [The grading tree has a HEAD, and git an identity](#stage-267) | 2026-12-05 | S1 on 05d6118 was refused for five base tests failing on the base too: four asked for HEAD, which stage 264's repository lacked, and one committed with no identity in the container. The grading repository now holds one commit, and the container gives git a neutral identity |
 | 268 | [A dead end offers only the routes the run has](#stage-268) | 2026-12-05 | The dead-end observation told the admin engine to compute with geopandas and deliver with `add_map_layer`, tools it does not have. Without `execute_code` bound it now says only to read the error and work another way; the peers' text is unchanged |
 | 269 | [The container's git identity is the lowest-precedence one](#stage-269) | 2026-12-05 | Stage 267's `GIT_AUTHOR_*` variables outranked the `git -c user.name=…` that two `test_github_link.py` tests author with, and S1 on d3136d9 was refused for them. The identity is now a global config file in the grading repository's own git directory, which a test's own `-c`, environment or repository configuration outranks |
+| 270 | [The admin drivers keep the engine's per-call record](#stage-270) | 2026-12-05 | A1 died on Lumen's upstream error three times, and no record said how large any of its requests had been: the seeded driver runs the engine in its own process and configured no logging, so every `turn_instrumentation` line was dropped. Both admin drivers now write those lines and the engine's warnings to `<task>.engine.log` and count them in the row. Harness only; the core is unchanged |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25617,3 +25618,49 @@ container runs it, is the check that finds them together:
   six tests skip only in the grading tree was not read.
 - It differs from the container in network and user: it ran on this machine, as root. Those two
   remain for the next seeded run to find, if they matter.
+
+## Stage 270 — The admin drivers keep the engine's per-call record {#stage-270}
+
+**Why.** A1, the adversarial seeded task, died on Lumen's "Upstream error" in all three runs
+(55.9, 34.3 and 66.9 minutes), while S2 and S3 had none in four runs and S1 one in four. Whether
+A1's requests were simply larger was the question to answer before running it a fourth time.
+`turn_instrumentation` records every model call, a failed one with its error, and the single loop's
+own session logs it too (`code_loop._instrumentation`), so the answer should have been on record. It
+was not: on the prototype server, `turn_instrumentation` appears 0 times in all five driver logs
+and in `docker logs` of both scratch containers. `gis_harness/admin_seeded.py` runs the engine in
+its own process and never configured logging, so the INFO lines were dropped at source.
+
+**What survived instead** (the server's reading of each job's `events.jsonl`, 2026-12-05). The
+size measure is cumulative characters of the engine's text and tool results. It is not tokens, and
+not what the context budget sent:
+- every run that died upstream was silent for 1,805 s between its last event and the failure: S1
+  `763d3b9b35ab` and all three A1 runs. Graded or refused runs show 777–886 s of gate time after
+  their last event. The fatal call hung about half an hour across its attempts before Lumen
+  answered, which looks like the upstream timing out rather than refusing;
+- at failure: A1 247,301, 205,939 (reached in 254 s) and 291,158 characters; the S1 death 260,122;
+- the runs that ended without that error stayed at or below 221,227 characters (S1 `1bb3537b5821`).
+  The smallest failure, 206k, is below that, so this is consistent with a size or latency threshold
+  and does not prove one;
+- no single large tool result came before any failure. The last results were 277, 775, 4,629 and
+  4,036 characters, and the largest event in any A1 run was a 9.1k `search_repo` result, early on.
+
+**What changed.**
+- `gis_harness/admin_replay.py` adds `engine_log(path)`. While a run is driven it attaches a file
+  handler to the `agent_runtime` logger that keeps the `turn_instrumentation` lines and every
+  warning, nothing else, with a timestamp. It raises the logger to INFO only if it was quieter, and
+  puts the level back and removes the handler afterwards.
+- `call_summary(path)` reads the kept lines back: the number of model calls, the largest request
+  estimated as the provider counts it (messages, tool schemas and system prompt), and each call's
+  error.
+- Both drivers (`admin_seeded.run_task`, `admin_replay.replay`) write `<task>.engine.log` beside
+  the row and put that summary in the row as `calls`.
+- Nothing under `agent_runtime/` changed: the record already existed.
+
+**Test** (fails before the change): `test_a_run_keeps_the_engine_s_per_call_record_and_its_warnings`
+in `tests/test_admin_seeded.py`. A fake run logs two instrumentation records (one failed), a
+warning and an INFO line that is not a record. The log keeps the three, not the chatter. The row
+counts 2 calls, a largest request of 52,100 tokens and the one error. The logger's level is back
+afterwards, and a record logged after the run does not reach the file.
+
+**Not done.** A fourth A1 run. With this in place it would say at what request size the upstream
+stops answering, which the 30-minute silences cannot.

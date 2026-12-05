@@ -32,9 +32,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Optional, Sequence
 
 ARCH_DOC = "docs/agent-architecture-changes.md"
 TEST_DIRS = ("rag_pipeline/tests/", "tests/")
@@ -213,6 +214,69 @@ def engine_record(job_id: Optional[str], owner: str) -> Dict[str, Any]:
             **({"error": engine["error"]} if engine.get("error") else {})}
 
 
+INSTRUMENTATION = "turn_instrumentation "
+
+
+class _EngineRecords:
+    """Keeps the per-call ``turn_instrumentation`` lines and every warning, nothing else."""
+
+    def filter(self, record: Any) -> bool:
+        import logging
+
+        return record.levelno >= logging.WARNING or str(record.getMessage()).startswith(INSTRUMENTATION)
+
+
+@contextmanager
+def engine_log(path: Path) -> Iterator[None]:
+    """Write the engine's per-call records and its warnings to ``path`` while a run is driven.
+
+    The drivers run the engine in their own process and configured no logging, so every
+    ``turn_instrumentation`` line, the one record of how large each model request was, was dropped
+    at source; three upstream deaths of A1 left nothing to size them by (stage 270). The level of
+    ``agent_runtime`` is put back afterwards, and the handler removed."""
+    import logging
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = logging.FileHandler(path, mode="w", encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    handler.addFilter(_EngineRecords())
+    root = logging.getLogger("agent_runtime")
+    level = root.level
+    root.addHandler(handler)
+    if root.getEffectiveLevel() > logging.INFO:
+        root.setLevel(logging.INFO)
+    try:
+        yield
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(level)
+        handler.close()
+
+
+def call_summary(path: Path) -> Dict[str, Any]:
+    """The model calls ``engine_log`` kept: how many, the largest request as estimated (messages,
+    tool schemas and system prompt, the three the provider counts), and each call's error."""
+    n, largest, errors = 0, 0, []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    for line in lines:
+        at = line.find(INSTRUMENTATION)
+        if at < 0:
+            continue
+        try:
+            rec = json.loads(line[at + len(INSTRUMENTATION):])
+        except ValueError:
+            continue
+        n += 1
+        largest = max(largest, sum(int(rec.get(k) or 0)
+                                   for k in ("est_message_tokens", "schema_tokens", "system_tokens")))
+        if rec.get("error"):
+            errors.append(f"{rec['error']}: {rec.get('error_detail') or ''}"[:200])
+    return {"n": n, "max_request_tokens": largest, "errors": errors}
+
+
 def replay(repo: Path, stage: Stage, owner: str, out_dir: Path, *, start: Any = None) -> Dict[str, Any]:
     """One stage, start to finish. ``start`` is ``admin_run.start`` (replaced in tests)."""
     from agent_runtime import admin_run
@@ -223,7 +287,9 @@ def replay(repo: Path, stage: Stage, owner: str, out_dir: Path, *, start: Any = 
     doc = git(repo, "show", f"{sha}:{ARCH_DOC}")
     task = task_of(doc, stage.id)
     began = time.monotonic()
-    job = start(task, owner, base=parent, dry_run=True, scope="core", background=False)
+    log = out_dir / f"{stage.id}.engine.log"
+    with engine_log(log):
+        job = start(task, owner, base=parent, dry_run=True, scope="core", background=False)
     seconds = round(time.monotonic() - began, 1)
     report = job.get("report") or {}
     row: Dict[str, Any] = {
@@ -234,6 +300,7 @@ def replay(repo: Path, stage: Stage, owner: str, out_dir: Path, *, start: Any = 
         "changed": [f"{r['status']} {r['path']}" for r in report.get("changed") or []],
     }
     row["engine"] = engine_record(job.get("id"), owner)
+    row["calls"] = call_summary(log)
     patch = admin_run._patch_path(job["id"]) if job.get("id") else None
     with tempfile.TemporaryDirectory(prefix="admin-replay-", dir=scratch_dir()) as tmp:
         row["hidden"] = run_hidden(repo, sha, patch if row["changed"] else None, Path(tmp))
