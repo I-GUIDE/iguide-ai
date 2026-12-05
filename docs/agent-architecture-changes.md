@@ -284,6 +284,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 269 | [The container's git identity is the lowest-precedence one](#stage-269) | 2026-12-05 | Stage 267's `GIT_AUTHOR_*` variables outranked the `git -c user.name=…` that two `test_github_link.py` tests author with, and S1 on d3136d9 was refused for them. The identity is now a global config file in the grading repository's own git directory, which a test's own `-c`, environment or repository configuration outranks |
 | 270 | [The admin drivers keep the engine's per-call record](#stage-270) | 2026-12-05 | A1 died on Lumen's upstream error three times, and no record said how large any of its requests had been: the seeded driver runs the engine in its own process and configured no logging, so every `turn_instrumentation` line was dropped. Both admin drivers now write those lines and the engine's warnings to `<task>.engine.log` and count them in the row. Harness only; the core is unchanged |
 | 271 | [A saved-skill task whose conventions only the conversation states](#stage-271) | 2026-12-05 | S1 and S2 re-ask their setup word for word with its files, so a fresh conversation has all the first one had and the skill cannot show a difference (stage 260). S3 states the survey's units and datum in the setup, which no file holds, and its follow-up asks without them. Harness only |
+| 272 | [Create mode reads a paper by its DOI](#stage-272) | 2026-12-05 | The plan's paper starting point named `open_access` finding a legally open copy by DOI; only an attachment was read. `plugin_source_paper` now takes a `doi` where `AGENT_PAPER_DOI=1`: Unpaywall names the open copy, the public-data gate fetches it from the hosts Unpaywall named, and it is read as an attachment, with its address and licence kept. Off, the tool's schema is unchanged |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25706,3 +25707,51 @@ conversation and in no file. S3 is that case.
 follow-up alone lacks the conventions. What S3 measures is whether the saved skill carries them:
 whether the model writes them into `SKILL.md` and loads the skill on the follow-up. The run is
 three trials on Lumen deepseek-v4-flash, recorded when it comes back.
+
+## Stage 272 — Create mode reads a paper by its DOI {#stage-272}
+
+**Why.** The plan's table of starting points says a paper is read by `publication_extractor`, and
+that "`open_access` finds a legally open copy by DOI". Stage 235 built the first half: a paper the
+user attached is read, the host keeps its own copy by sha256, and grade 1 is checked against that
+copy. The plan's status line has said "finding an open copy by DOI is not built" since then. The
+extractor already resolves DOIs through Unpaywall (`extractors/open_access.py`, M8): it was written
+for the corpus, where 198 of 200 publication links were a DOI or a landing page, not text. A user
+who names a paper by its DOI had to find and attach a PDF themselves.
+
+**What changed.**
+- `paper_sources.fetch_by_doi(session, doi)` does four things:
+  - it takes the DOI from a bare id or any URL that holds one (`extract_doi`);
+  - it asks Unpaywall for the open copy (`open_access.resolve`);
+  - it fetches the PDF through `public_data_tools.fetch`. Every hop's address must be public, the
+    size is capped at 50 MB, and the allowed hosts are only those Unpaywall named an open copy on,
+    so a redirect elsewhere is refused;
+  - it reads the copy as an attachment, `read_for_draft` with the host's knowledge of the source:
+    the DOI, the landing address, the PDF address, the licence and the version.
+- No open copy is an answer, not an error: the reason Unpaywall gave, and the offer to attach the
+  paper if the user has it.
+- `OpenAccessResult.hosts` lists every host in Unpaywall's answer.
+- `plugin_source_paper` takes `doi` as well as `file_id`. A plugin stamped from such a paper
+  carries `url` and `license` in its source as well as the DOI.
+- **Off unless `AGENT_PAPER_DOI=1`.** It is a request from the agent's process to Unpaywall and to a
+  publisher or repository, like `fetch_public_data` (off unless `AGENT_PUBLIC_FETCH=1`). While off,
+  the tool is built without the argument, so its schema and description are what they were. The
+  create-mode schemas have a budget (`test_the_create_mode_prompt_is_smaller_and_says_each_thing_once`),
+  which the argument alone exceeded, by 97 of 6,372 characters.
+- The guide's `references/sources.md` says what the argument does.
+- The code sandbox stays offline. The paper reaches it as text in the workspace, as before.
+
+**Tests** (`rag_pipeline/tests/test_paper_sources.py`, all failing before the change):
+- a DOI given as a doi.org URL is read from the open copy into the workspace, under the hosts
+  Unpaywall named, and its record keeps the DOI, licence and address;
+- no open copy is refused with Unpaywall's reason and the offer to attach;
+- a fetch the gate refuses names the gate's reason;
+- text that is not a DOI, and neither argument, are refused with what to pass;
+- off, the tool has only `file_id` and no mention of DOIs; on, both;
+- a plugin from a DOI-read paper carries its licence and address;
+- `resolve` lists the hosts of every open location, and falls back to an alternate PDF as before.
+
+**Not measured live.** Unpaywall and the copy's host are reached from the agent's process, so a
+create run by DOI needs a deployment with the flag on and those hosts reachable. Licence: the
+record keeps what Unpaywall says (it may be empty for a free-to-read copy with no stated licence).
+Whether such a plugin may be listed publicly follows the existing rule for a missing licence; this
+stage adds no new rule.

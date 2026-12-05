@@ -373,3 +373,105 @@ def test_a_repository_read_here_is_named_with_its_commit_even_when_provenance_fo
     _draft(env, files)
     nxt = json.loads(_tools()["plugin_draft_test"].invoke({}))["next"]
     assert '"repo": "geopy/geopy"' in nxt and f'"commit": "{"a" * 40}"' in nxt and '"path"' in nxt, nxt
+
+
+# --- a paper by its DOI (stage 272) -----------------------------------------------------------
+# The plan's table: "A paper | ... | open_access finds a legally open copy by DOI". The agent's
+# process asks Unpaywall for the open copy and fetches it through the public-data gate, which
+# checks every hop's address; the code sandbox stays offline.
+
+from extractors import open_access as oa  # noqa: E402
+from agent_runtime import public_data_tools as pdt  # noqa: E402
+
+DOI = "10.1029/2020WR027000"
+
+
+@pytest.fixture
+def by_doi(monkeypatch, tmp_path):
+    monkeypatch.setenv(paper_sources.DOI_ENV, "1")
+    seen = {}
+
+    def resolve(doi, **kw):
+        seen["doi"] = doi
+        return oa.OpenAccessResult(doi=doi, pdf_url="https://repo.example.org/bitstream/paper.pdf",
+                                   landing_url="https://journal.example.com/article/1", is_oa=True,
+                                   licence="cc-by", version="publishedVersion", host_type="repository",
+                                   hosts=["repo.example.org", "journal.example.com"])
+
+    def fetch(url, *, filename=None, hosts=None, max_bytes=None, **kw):
+        seen.update(url=url, hosts=hosts, filename=filename)
+        src = tmp_path / "fetched.txt"
+        src.write_text(PAPER, encoding="utf-8")
+        return {"ok": True, "file_id": file_store.create_output_file_from_path(src, filename="fetched.txt")["file_id"]}
+
+    monkeypatch.setattr(oa, "resolve", resolve)
+    monkeypatch.setattr(pdt, "fetch", fetch)
+    return seen
+
+
+def test_a_doi_is_read_from_its_legally_open_copy(by_doi, env):
+    out = json.loads(read_tool().invoke({"doi": f"https://doi.org/{DOI}"}))
+    assert out["ok"], out
+    assert by_doi["doi"] == DOI and by_doi["url"] == "https://repo.example.org/bitstream/paper.pdf"
+    assert sorted(by_doi["hosts"]) == ["journal.example.com", "repo.example.org"]
+    assert (env / out["text_path"]).read_text(encoding="utf-8").strip() == PAPER.strip()
+    assert out["provenance"] == {"from": "paper", "sha256": out["sha256"], "doi": DOI,
+                                 "url": "https://journal.example.com/article/1"}
+    assert out["license"] == "cc-by" and out["version"] == "publishedVersion"
+    row = paper_sources.read_for("conv-1")[-1]
+    assert row["doi"] == DOI and row["license"] == "cc-by" and row["url"].startswith("https://journal")
+
+
+def test_a_doi_with_no_open_copy_is_refused_and_attaching_is_offered(by_doi, monkeypatch):
+    monkeypatch.setattr(oa, "resolve", lambda doi, **kw: oa.OpenAccessResult(doi=doi, reason="no open-access copy exists"))
+    out = json.loads(read_tool().invoke({"doi": DOI}))
+    assert out["ok"] is False and "no open-access copy exists" in out["error"] and "attach" in out["error"]
+    assert "url" not in by_doi
+
+
+def test_a_refused_fetch_names_the_gate_s_reason(by_doi, monkeypatch):
+    def refuse(url, **kw):
+        raise pdt.Refused("repo.example.org resolves to a non-public address, so it is not fetched")
+    monkeypatch.setattr(pdt, "fetch", refuse)
+    out = json.loads(read_tool().invoke({"doi": DOI}))
+    assert out["ok"] is False and "non-public address" in out["error"]
+
+
+def test_not_a_doi_and_neither_argument_are_refused(by_doi):
+    out = json.loads(read_tool().invoke({"doi": "flood depth paper"}))
+    assert out["ok"] is False and "not a DOI" in out["error"]
+    out = json.loads(read_tool().invoke({}))
+    assert out["ok"] is False and "file_id" in out["error"] and "doi" in out["error"]
+
+
+def test_by_doi_is_off_unless_the_deployment_turns_it_on(monkeypatch, by_doi):
+    monkeypatch.delenv(paper_sources.DOI_ENV)
+    off = read_tool()
+    assert "DOI" not in off.description and list(off.args) == ["file_id"]
+    out = json.loads(off.invoke({"file_id": "file_000000000000"}))
+    assert out["ok"] is False and "doi" not in by_doi
+    monkeypatch.setenv(paper_sources.DOI_ENV, "1")
+    assert "DOI" in read_tool().description and set(read_tool().args) == {"file_id", "doi"}
+
+
+def test_a_plugin_from_a_paper_read_by_doi_carries_its_licence_and_address(by_doi, env):
+    out = json.loads(read_tool().invoke({"doi": DOI}))
+    source = create_mode._stamped_paper("conv-1", {"from": "paper", "sha256": out["sha256"]}, {})
+    assert source["paper"]["doi"] == DOI and source["paper"]["license"] == "cc-by"
+    assert source["paper"]["url"] == "https://journal.example.com/article/1"
+
+
+def test_unpaywall_s_answer_names_every_host_an_open_copy_lives_on():
+    class Resp:
+        status_code = 200
+
+        def json(self):
+            return {"is_oa": True,
+                    "best_oa_location": {"url_for_pdf": None, "url_for_landing_page": "https://pub.example.com/a"},
+                    "oa_locations": [{"url_for_landing_page": "https://pub.example.com/a"},
+                                     {"url_for_pdf": "https://arxiv.org/pdf/1.pdf",
+                                      "url_for_landing_page": "https://arxiv.org/abs/1", "license": "cc-by"}]}
+
+    got = oa.resolve(DOI, session=SimpleNamespace(get=lambda *a, **k: Resp()))
+    assert got.pdf_url == "https://arxiv.org/pdf/1.pdf" and got.pdf_from == "alternate"
+    assert sorted(got.hosts) == ["arxiv.org", "pub.example.com"]

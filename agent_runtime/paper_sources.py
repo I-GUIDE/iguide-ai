@@ -113,8 +113,9 @@ def _headings(text: str) -> List[str]:
     return out
 
 
-def read_for_draft(session: str, file_id: str) -> Dict[str, Any]:
-    """Read an attached paper for a draft. Raises ``SourceRefused`` with the reason."""
+def read_for_draft(session: str, file_id: str, *, source: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Read an attached paper for a draft. Raises ``SourceRefused`` with the reason. ``source``
+    is what the host knows of where the copy came from (``fetch_by_doi``), kept with the record."""
     from agent_runtime import file_store
     from agent_runtime.code_execution import session_workspace_dir
     from extractors.open_access import extract_doi
@@ -143,10 +144,53 @@ def read_for_draft(session: str, file_id: str) -> Dict[str, Any]:
     target.write_text(text, encoding="utf-8")
     doi = extract_doi(text[:20000]) or ""
     doi = doi.rstrip(".,;)") if doi else ""
-    row = {"sha256": sha, "file_id": str(file_id), "filename": filename, "chars": len(text), "doi": doi}
+    row = {"sha256": sha, "file_id": str(file_id), "filename": filename, "chars": len(text), "doi": doi,
+           **(source or {})}
     _remember(session, row)
     return {**row, "text_path": rel, "truncated": truncated, "headings": _headings(text),
             "reader_note": reason or ""}
 
 
-__all__ = ["PAPER_DIR", "SourceRefused", "UNTRUSTED", "read_for", "read_for_draft", "text_for"]
+DOI_ENV = "AGENT_PAPER_DOI"
+MAX_PDF_BYTES = 50 * 1024 * 1024
+
+
+def doi_enabled() -> bool:
+    """Whether create mode may fetch a paper by its DOI. Off unless the deployment says so: it is
+    a request from the agent's process to Unpaywall and to wherever the open copy lives."""
+    return (os.getenv(DOI_ENV) or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def fetch_by_doi(session: str, doi: str) -> Dict[str, Any]:
+    """Find the legally open copy of ``doi`` (Unpaywall), fetch it through the public-data gate
+    and read it as an attached paper (stage 272). Raises ``SourceRefused`` with the reason.
+
+    The fetch may go only to the hosts Unpaywall names an open copy on, every hop's address is
+    checked as ``fetch_public_data`` checks it, and the copy becomes a conversation file, so the
+    host's record of the text, its sha256 and grade 1 work exactly as for an attachment."""
+    from urllib.parse import urlsplit
+
+    from agent_runtime import public_data_tools as pdt
+    from extractors import open_access as oa
+
+    clean = oa.extract_doi(doi)
+    if not clean:
+        raise SourceRefused(f"{doi!r} is not a DOI (10.<registrant>/<suffix>); pass the paper's DOI, "
+                            "or attach the paper and pass its file_id")
+    found = oa.resolve(clean)
+    if not found.pdf_url:
+        raise SourceRefused(f"no legally open copy of {clean} was found ({found.reason or 'no PDF'}). "
+                            "If the user has the paper and may use it, they can attach it")
+    hosts = list(dict.fromkeys([(urlsplit(found.pdf_url).hostname or "").lower(), *found.hosts]))
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", clean)[:60]
+    try:
+        got = pdt.fetch(found.pdf_url, filename=f"{stem}.pdf", hosts=[h for h in hosts if h],
+                        max_bytes=MAX_PDF_BYTES)
+    except pdt.Refused as exc:
+        raise SourceRefused(f"the open copy of {clean} at {found.pdf_url} could not be fetched: {exc}") from None
+    source = {"doi": clean, "url": found.landing_url or found.pdf_url, "pdf_url": found.pdf_url,
+              "license": found.licence or "", "version": found.version or ""}
+    return read_for_draft(session, str(got.get("file_id") or ""), source=source)
+
+
+__all__ = ["DOI_ENV", "PAPER_DIR", "doi_enabled", "fetch_by_doi", "SourceRefused", "UNTRUSTED", "read_for", "read_for_draft", "text_for"]

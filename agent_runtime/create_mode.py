@@ -396,6 +396,12 @@ def _stamped_source(session: Optional[str], files: Mapping[str, bytes]) -> Dict[
     return source
 
 
+def _paper_doi_on() -> bool:
+    from agent_runtime import paper_sources
+
+    return paper_sources.doi_enabled()
+
+
 def _stamped_paper(session: Optional[str], provenance: Any, source: Dict[str, Any]) -> Dict[str, Any]:
     """A plugin that says it derives from a paper names one this conversation read (stage 235), and
     the host's record of it is kept. A paper with its repository is not built: when a repository
@@ -412,7 +418,8 @@ def _stamped_paper(session: Optional[str], provenance: Any, source: Dict[str, An
         raise ValueError(f"provenance.sha256 {sha[:12]} is not a paper read in this conversation "
                          f"(read here: {names}). Read it with plugin_source_paper and use the sha256 "
                          "it gives.")
-    source.update(derived=True, paper={k: match.get(k) or "" for k in ("sha256", "filename", "doi")})
+    keys = ("sha256", "filename", "doi") + tuple(k for k in ("url", "license") if match.get(k))
+    source.update(derived=True, paper={k: match.get(k) or "" for k in keys})
     return source
 
 
@@ -858,16 +865,27 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                         f"provenance's path is {got['named_file']}." if got.get("named_file") else "")),
         }, ensure_ascii=True, default=str)
 
-    def plugin_source_paper(file_id: str) -> str:
+    def plugin_source_paper(file_id: Optional[str] = None, doi: Optional[str] = None) -> str:
         from agent_runtime import paper_sources
 
         try:
-            got = paper_sources.read_for_draft(session or "", file_id)
+            if file_id:
+                got = paper_sources.read_for_draft(session or "", file_id)
+            elif doi and paper_sources.doi_enabled():
+                got = paper_sources.fetch_by_doi(session or "", doi)
+            elif doi:
+                raise paper_sources.SourceRefused(
+                    "reading a paper by its DOI is off on this deployment; ask the user to attach "
+                    "the paper and pass its file_id")
+            else:
+                raise paper_sources.SourceRefused("pass the attached paper's file_id"
+                                                  + (", or its doi" if paper_sources.doi_enabled() else ""))
         except (paper_sources.SourceRefused, ValueError, OSError) as exc:
             return json.dumps({"ok": False, "error": str(exc)})
         return json.dumps({
             "ok": True, "notice": paper_sources.UNTRUSTED, **got,
-            "provenance": {"from": "paper", "sha256": got["sha256"], "url": "", "doi": got["doi"]},
+            "provenance": {"from": "paper", "sha256": got["sha256"], "url": got.get("url") or "",
+                           "doi": got["doi"]},
             "next": ("Read the text with read_workspace_file (text_path). A paper describes a method "
                      "and does not run: write tool.py yourself from it. Put the provenance above in "
                      "plugin.json (add a note naming the section you followed). If the paper reports "
@@ -876,8 +894,14 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                      "available, the plugin cannot reach grade 1: say so to the user."),
         }, ensure_ascii=True, default=str)
 
-    def make(fn: Any, desc: str) -> Any:
-        return StructuredTool.from_function(func=accept_null_defaults(fn), name=fn.__name__, description=desc)
+    def plugin_source_paper_by_file(file_id: str) -> str:
+        # The schema without ``doi`` while reading by DOI is off: a model shown the argument
+        # would try it, and the create-mode schemas have a budget (stage 272).
+        return plugin_source_paper(file_id=file_id)
+
+    def make(fn: Any, desc: str, name: Optional[str] = None) -> Any:
+        return StructuredTool.from_function(func=accept_null_defaults(fn), name=name or fn.__name__,
+                                            description=desc)
 
     return [
         make(plugin_gallery_search, "Search the tools and skills the user already has, and the "
@@ -889,8 +913,12 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
              "directory and a branch, tag or commit. Returns the pinned commit, the licence, its "
              "files (copied into the workspace to read) and which functions can be called on "
              "their own."),
-        make(plugin_source_paper, "Read an attached paper (PDF, HTML, text) by file_id, to "
-             "implement its method as a tool."),
+        (make(plugin_source_paper, "Read an attached paper (PDF, HTML, text) by file_id, to "
+              "implement its method as a tool. Or give its DOI instead: the host fetches the "
+              "paper's legally open copy, and says so when there is none.")
+         if _paper_doi_on() else
+         make(plugin_source_paper_by_file, "Read an attached paper (PDF, HTML, text) by file_id, "
+              "to implement its method as a tool.", name="plugin_source_paper")),
         make(plugin_draft_start, "Start the draft from a working package that already passes the "
              "host's tests, and get the guide. template: "
              + "; ".join(f"{k} ({v})" for k, v in TEMPLATES.items()) + ". replace=true discards "

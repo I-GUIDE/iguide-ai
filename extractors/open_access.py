@@ -20,8 +20,9 @@ from __future__ import annotations
 import os
 import re
 import time
-from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
 UNPAYWALL = "https://api.unpaywall.org/v2/{doi}"
 
@@ -43,6 +44,21 @@ class OpenAccessResult:
     # Which of Unpaywall's locations the pdf_url came from: "best" or "alternate". A repository
     # copy is a different artifact from the published version and provenance should say so.
     pdf_from: str = ""
+    # Every host Unpaywall names an open copy on, PDF or landing page: where a fetch of the copy
+    # may go, redirects included (create mode, stage 272).
+    hosts: List[str] = field(default_factory=list)
+
+
+def _hosts(data: Dict[str, Any]) -> List[str]:
+    out: List[str] = []
+    for location in [data.get("best_oa_location") or {}, *(data.get("oa_locations") or [])]:
+        if not isinstance(location, dict):
+            continue
+        for key in ("url_for_pdf", "url_for_landing_page", "url"):
+            host = (urlsplit(str(location.get(key) or "")).hostname or "").lower()
+            if host and host not in out:
+                out.append(host)
+    return out
 
 
 def extract_doi(text: Any) -> Optional[str]:
@@ -95,6 +111,7 @@ def resolve(doi: str, *, timeout: int = 30, session: Any = None) -> OpenAccessRe
         return result
 
     result.is_oa = bool(data.get("is_oa"))
+    result.hosts = _hosts(data)
     best = data.get("best_oa_location") or {}
     if not result.is_oa or not best:
         result.reason = "no open-access copy exists"
