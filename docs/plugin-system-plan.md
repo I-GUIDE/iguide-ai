@@ -452,7 +452,8 @@ written in create mode, or linked to a directory of a GitHub repository.
   it, because sign-in here is the platform's, not GitHub's. That is a later step, as is fetching
   from a private repository, which needs the same authorisation.
 - **The validator ships as a command.** An author runs the manifest check and the tests in their
-  repository's CI and sees the same result the server will give.
+  repository's CI and sees the same result the server will give. (Built,
+  `python -m agent_runtime.plugin_check`, [stage 228](agent-architecture-changes.md#stage-228).)
 - **A repository link is provenance, not proof of authorship.** On the platform the owner is the
   user who fetched it.
 - **The same route serves admin mode.** A plugin an admin's agent writes in Phase 3 is a pull

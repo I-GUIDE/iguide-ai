@@ -240,6 +240,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 225 | [An example names the plugins it needs, and opening it offers them](#stage-225) | 2026-12-05 | The gallery's "an example can name the plugins it needs; running it offers to install them". An example lists up to 8 store items its author can see; each viewer sees whether they have each installed and on, with Install, Switch on and Install all. One the viewer cannot see is only "not available", without its name. Naming installs nothing |
 | 226 | [A layer list and a legend as panel elements](#stage-226) | 2026-12-05 | The plan's last two panel parts. `layers` lists the map's layers its selector names, each with a show/hide switch and zoom; `legend` shows their classes or colour. Both name layers as a map button does and take no placeholders; the page draws them from its own layer state, nothing reaches the server. Terrain's panel lists its layers above "Only terrain" and "Hide terrain" |
 | 227 | [A panel on the map](#stage-227) | 2026-12-05 | The plan's "a control on the map". A panel's `slot` may be `map`: a card over the map's top right, opened from Tools like any panel, bringing the map to the front, and staying open across tabs. Where the page has no map it is drawn above the composer. One word on the server; the map declares `map.controls`, the tools plugin `panel.places` |
+| 228 | [The store's checks as a command](#stage-228) | 2026-12-05 | The plan's "the validator ships as a command". `python -m agent_runtime.plugin_check PATH...` reads a package directory or zip under the store's rules and gives the server's own verdict: `user_skills.check`, and for a plugin that runs code the submit's tests and grade (`_verify`). `--no-tests`, `--json`; exit 0, 1 or 2. No change to the store |
 | 229 | [A panel under an answer](#stage-229) | 2026-12-05 | The plan's last place for a panel. `slot: "answer"`: drawn under each answer whose turn ran one of its plugin's tools, its tables filled from that turn's results without a button, and saved with the message. A user's needs its own tool and its tables name only it. Never opened from Tools |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
@@ -23116,6 +23117,62 @@ panel, panel run, widget control, layer view and create mode guide tests: 117 pa
 
 **Open.** On a map narrower than about 560 px the card (260 px) overlaps the layer panel. "A block
 under an answer" is the last place in the plan's list and is not built.
+
+## Stage 228 — The store's checks as a command {#stage-228}
+
+*2026-12-05. `agent_runtime/plugin_check.py` (new), `skills/writing-tool-plugins/references/tests.md`.
+From the plan's gallery section: "The validator ships as a command. An author runs the manifest
+check and the tests in their repository's CI and sees the same result the server will give."*
+
+**Why.** Since stage 116 a skill or plugin can come from a GitHub repository, and since stage 128
+create mode can wrap one. An author working in a repository found out whether a package passed only
+by fetching it into the store, one fetch per fix. And a copy of the checks for CI would drift from
+the server's, so CI would pass a package the store refuses.
+
+**Change.** A command, `python -m agent_runtime.plugin_check PATH [PATH ...] [--no-tests] [--json]`,
+that calls the store rather than copying it.
+- **Reading.** A directory is read as an upload is: paths go through `user_skills._clean_path`, so
+  hidden files and directories (`.git`, `.env`) are not part of the package, and the store's file
+  count and size limits apply while reading. A `.zip` goes through `files_from_zip` itself.
+- **The verdict.** `user_skills.check`, which picks skill, subagent or plugin as the store does. For
+  a plugin that runs code, `user_skills._verify`: the tests in the sandbox, the grade, and grade 1's
+  reproduction check, with the messages a submit shows.
+- **`--no-tests`** runs the static checks only and says "tests not run (--no-tests); the server runs
+  them before it keeps a version", rather than calling the package good. A panel, layer rules or a
+  skill has nothing to run either way.
+- **Exit status** is 0 when every path passes, 1 when one fails, 2 for a path that cannot be read.
+  `--json` prints one object per path, with the issues as the store returns them.
+- The guide's `references/tests.md` tells a user how to run it.
+
+The store is unchanged. The command needs what the server's sandbox needs for the tests: Docker and
+`AGENT_CODE_EXEC_IMAGE`.
+
+**Tests** (`test_plugin_check_command.py`, 12, all failing before the change: the module did not
+exist).
+- A panel-only plugin passes, grade 2, "nothing runs".
+- A bad slot fails, and the printed issues equal `user_skills.check`'s.
+- Hidden files are left out.
+- Over the store's size limit is exit 2, and so is a missing path.
+- The tool template's tests run (stubbed at `sandboxed_plugins.run_tests`) and print each case and
+  the grade.
+- A failing test fails with the same issues `_verify` raises.
+- `--no-tests` runs no test and says so.
+- Every shipped template passes the static checks.
+- One failing path of two fails the run.
+- A zip is read as an upload, and a skill directory is checked as a skill.
+
+**Measured** (this container, the sandbox image `iguide-codeexec:latest`).
+- The four templates, `--no-tests`: all ok, 3.8 s.
+- The tool template with its tests: three cases passed, grade 2, 50 s. Most of that is the
+  executor's once-per-process image probe.
+- The guard template: three cases, grade 2, 2.4 s.
+- A copy of the tool template with one expected value changed from 3 to 4: exit 1 in 6.2 s, with
+  "test three points are counted and bounded: {"feature_count": {"expected": 4, "got": 3}}".
+- With no Docker daemon, the run fails, printing the executor's own reason ("Cannot connect to the
+  Docker daemon").
+
+**Open.** A GitHub Actions job needs the sandbox image, which is built from `sandbox/Dockerfile` and
+not published. Until it is, a repository's CI can run `--no-tests`.
 
 ## Stage 229 — A panel under an answer {#stage-229}
 
