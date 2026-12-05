@@ -429,3 +429,23 @@ def test_allowed_tools_naming_an_unbound_tool_changes_nothing_the_turn_binds():
     assert "launch_rockets" not in bob and not [n for n in bob if n.lower().startswith("bash")]
     loaded = [s for s in SkillRegistry.discover(roots_for(BOB)).list() if s.name == "flood-depth"]
     assert loaded and "launch_rockets" in loaded[0].allowed_tools, "kept as the skill's own text"
+
+
+def test_a_field_outside_the_format_is_a_warning_that_says_where_it_goes():
+    """The store accepted `tags:` silently, and its export then failed `skills-ref validate`
+    (stage 247). A warning, because the skill still works here."""
+    tagged = SKILL_MD.replace("license: Apache-2.0\n", "license: Apache-2.0\ntags: [a, b]\n")
+    result = user_skills.check({"SKILL.md": tagged.encode()})
+    assert result["ok"]
+    warned = [i["message"] for i in result["issues"] if i["level"] == "warning"]
+    assert any("(tags)" in m and "metadata" in m for m in warned), result["issues"]
+    clean = user_skills.check({"SKILL.md": SKILL_MD.encode()})
+    assert not [i for i in clean["issues"] if "does not define" in i["message"]]
+
+
+def test_an_exported_skill_s_directory_is_named_for_the_skill():
+    """The validator wants the directory to be the skill's name; the export's top folder is."""
+    alice = client_as(ALICE)
+    skill = made(alice, top="renamed-on-disk")
+    names = zipfile.ZipFile(io.BytesIO(alice.get(f"/agent/skills/{skill['id']}/export").data)).namelist()
+    assert {n.split("/")[0] for n in names} == {"flood-depth"}

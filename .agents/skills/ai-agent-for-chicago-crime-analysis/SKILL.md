@@ -1,16 +1,8 @@
 ---
 name: ai-agent-for-chicago-crime-analysis
 description: Run the AI Agent for Chicago Crime Analysis workflow extracted from cca9b545-8416-45a3-9267-122ce6ce9991.ipynb.
-allowed-tools: []
-tags:
-- AI Agent
-- LLM
-- geopandas
-- getpass
-- matplotlib
-- os
-- pandas
-- smolagents
+metadata:
+  tags: AI Agent, LLM, geopandas, getpass, matplotlib, os, pandas, smolagents
 ---
 
 # Ai Agent For Chicago Crime Analysis

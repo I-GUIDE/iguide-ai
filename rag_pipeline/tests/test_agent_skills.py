@@ -252,3 +252,73 @@ def test_extra_roots_from_the_environment_are_added_not_substituted(tmp_path, mo
     assert default_skill_roots() == [curated, generated, volume]
     names = [skill.name for skill in SkillRegistry.discover().list()]
     assert names == ["curated-skill", "generated-skill", "volume-skill"]
+
+
+# --- the Agent Skills format's reference validator (stage 247) ---------------------------------
+# `skills-ref validate` (agentskills, Apache-2.0) accepts exactly these front matter fields, wants
+# the name to match its directory, and parses with strictyaml, which refuses flow style (`[]`,
+# `{a: b}`). Mirrored here so the suite needs no new dependency; stage 247 records the real run.
+from pathlib import Path as _Path
+
+from agent_runtime import user_skills as _user_skills
+
+_REPO = _Path(__file__).resolve().parents[2]
+_SHIPPED = sorted([*(_REPO / "skills").glob("*/SKILL.md"),
+                   *(_REPO / ".agents" / "skills").glob("*/SKILL.md"),
+                   *(_REPO / "examples" / "plugins").glob("*/SKILL.md")])
+
+
+def _spec_problems(text: str, directory: str) -> list:
+    front, _body = parse_frontmatter(text, skill_file=_Path("SKILL.md"))
+    head = text.split("---", 2)[1]
+    problems = [f"field {k!r} is not in the format" for k in front
+                if k not in _user_skills.SPEC_FIELDS]
+    if front.get("name") != directory:
+        problems.append(f"name {front.get('name')!r} is not the directory {directory!r}")
+    if len(str(front.get("description") or "")) > 1024:
+        problems.append("description over 1024 characters")
+    meta = front.get("metadata")
+    if meta is not None and not (isinstance(meta, dict)
+                                 and all(isinstance(v, (str, int, float)) for v in meta.values())):
+        problems.append("metadata is not a map of plain values")
+    if any(line.rstrip().endswith(("[]", "{}")) or ": [" in line or ": {" in line
+           for line in head.splitlines()):
+        problems.append("flow style in the front matter (strictyaml refuses it)")
+    return problems
+
+
+def test_every_skill_this_repository_ships_keeps_to_the_format_s_fields():
+    """Each of the three shipped skills had a top-level `tags` list, which the reference
+    validator refuses, and the generated one also had `allowed-tools: []`."""
+    assert len(_SHIPPED) >= 5
+    for path in _SHIPPED:
+        assert _spec_problems(path.read_text(encoding="utf-8"), path.parent.name) == [], path
+
+
+def test_tags_kept_in_metadata_read_as_tags_and_the_catalog_line_is_unchanged():
+    registry = SkillRegistry.discover([_REPO / "skills"])
+    chicago = registry.get("chicago-crime-analysis")
+    assert chicago.tags == ("chicago", "crime", "geospatial", "analysis")
+    line = next(l for l in skills_module.skill_catalog_for_prompt(registry).splitlines()
+                if l.startswith("- chicago-crime-analysis:"))
+    assert line.endswith("; allowed tools: agent_kb_search, get_kb_block, execute_code; "
+                         "tags: chicago, crime, geospatial, analysis")
+
+
+def test_a_skill_with_top_level_tags_still_reads(tmp_path):
+    _write_skill(tmp_path, "old-style")
+    assert SkillRegistry.discover([tmp_path]).get("old-style").tags == ("test", "docs")
+
+
+def test_the_skill_emitter_writes_what_the_validator_accepts():
+    from extractors.emitters import skill_emitter
+
+    skill = {"name": "flood-steps", "description": "Steps.", "tags": ["AI Agent", "a,b"],
+             "ordered_steps": [], "methods": []}
+    md = skill_emitter._render(skill)
+    assert _spec_problems(md, "flood-steps") == [], md
+    front, _ = parse_frontmatter(md, skill_file=_Path("SKILL.md"))
+    assert front["allowed-tools"] == "agent_kb_search get_kb_block execute_code"
+    assert front["metadata"] == {"tags": "AI Agent, a b"}
+    bare = skill_emitter._render({**skill, "tags": []})
+    assert "metadata" not in bare and _spec_problems(bare, "flood-steps") == []

@@ -1,9 +1,8 @@
 ---
 name: writing-tool-plugins
 description: Use when the user asks for a new tool or a guard of their own for this agent, or how to write, test, fix or install one. A tool plugin is a small Python package the host tests and runs in the code sandbox.
-tags:
-  - tools
-  - create-mode
+metadata:
+  tags: tools, create-mode
 ---
 
 # Writing a tool plugin

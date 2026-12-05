@@ -285,10 +285,12 @@ def _load_skill_metadata(skill_file: Path, source_root: Path) -> SkillMetadata:
         raise SkillError(f"skill file is missing required 'description': {skill_file}")
 
     allowed_tools = _parse_tool_list(frontmatter.get("allowed-tools") or frontmatter.get("allowed_tools"))
-    tags = _parse_list(frontmatter.get("tags"))
     raw_metadata = frontmatter.get("metadata")
     metadata = ({str(k): str(v) for k, v in raw_metadata.items()}
                 if isinstance(raw_metadata, dict) else None)
+    # The format has no `tags` field, and its reference validator refuses one, so a skill keeps
+    # them in `metadata` as one comma-separated value. A top-level list still reads.
+    tags = _parse_list(frontmatter.get("tags") or (metadata or {}).get("tags"))
     return SkillMetadata(
         name=name,
         description=description,

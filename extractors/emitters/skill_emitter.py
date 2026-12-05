@@ -42,12 +42,17 @@ def _render(skill: Dict[str, Any]) -> str:
         # was correct when the only candidate was a fictional per-workflow executor; it is wrong
         # now that the procedure below names three real tools, because a skill that grants
         # nothing cannot be followed.
-        "allowed-tools": (list(skill.get("allowed_tools") or [])
-                          or (["kb_method_search", "get_method_contract", "execute_code"]
-                              if skill.get("methods") else
-                              ["agent_kb_search", "get_kb_block", "execute_code"])),
-        "tags": list(skill.get("tags") or []),
+        # Space-separated, as the Agent Skills format writes it.
+        "allowed-tools": " ".join(list(skill.get("allowed_tools") or [])
+                                  or (["kb_method_search", "get_method_contract", "execute_code"]
+                                      if skill.get("methods") else
+                                      ["agent_kb_search", "get_kb_block", "execute_code"])),
     }
+    # The format has no `tags` field and its reference validator refuses one; `metadata` holds
+    # plain values, so the tags go there as one comma-separated string (`skills.py` reads both).
+    tags = [" ".join(str(t).split()) for t in (skill.get("tags") or []) if str(t).strip()]
+    if tags:
+        front["metadata"] = {"tags": ", ".join(t.replace(",", " ") for t in tags)}
     # `width` prevents folding. `parse_frontmatter` is a "simple YAML-style" line parser and a
     # folded scalar — its continuation line carries no `key:` — makes it reject the entire
     # skill. A long line is ugly; an unreadable skill is absent.

@@ -5,11 +5,8 @@ allowed-tools:
   - agent_kb_search
   - get_kb_block
   - execute_code
-tags:
-  - chicago
-  - crime
-  - geospatial
-  - analysis
+metadata:
+  tags: chicago, crime, geospatial, analysis
 ---
 
 # Chicago Crime Analysis

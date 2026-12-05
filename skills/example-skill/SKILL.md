@@ -4,9 +4,8 @@ description: Use when verifying native skill loading in the I-GUIDE agent runtim
 allowed-tools:
   - keyword_search
   - semantic_search
-tags:
-  - test
-  - verification
+metadata:
+  tags: test, verification
 ---
 
 # Example Skill

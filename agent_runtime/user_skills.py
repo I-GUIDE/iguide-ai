@@ -453,6 +453,12 @@ def _check_agent(files: Mapping[str, bytes]) -> Dict[str, Any]:
     return result
 
 
+# The front matter fields the Agent Skills format defines (agentskills.io/specification), the set
+# its reference validator (`skills-ref validate`) accepts.
+SPEC_FIELDS = frozenset({"name", "description", "license", "allowed-tools", "metadata",
+                         "compatibility"})
+
+
 def _check_skill(files: Mapping[str, bytes]) -> Dict[str, Any]:
     """The checks on a skill: the Agent Skills format's rules, this store's limits, and what the
     agent can act on. Warnings are shown on the card and do not block."""
@@ -512,6 +518,11 @@ def _check_skill(files: Mapping[str, bytes]) -> Dict[str, Any]:
     if metadata is not None and not (isinstance(metadata, dict)
                                      and all(not isinstance(v, (dict, list)) for v in metadata.values())):
         error("metadata must be a map of names to plain values")
+    unknown = sorted(str(k) for k in front if str(k) not in SPEC_FIELDS)
+    if unknown:
+        warn(f"the front matter has fields the Agent Skills format does not define "
+             f"({', '.join(unknown)}); other agents refuse the exported skill. Put them under "
+             "metadata, as plain values (tags: a, b)")
     if len(body.splitlines()) > RECOMMENDED_BODY_LINES:
         warn(f"SKILL.md has {len(body.splitlines())} lines of instructions; the format recommends "
              f"under {RECOMMENDED_BODY_LINES}, with detail moved to files under references/")

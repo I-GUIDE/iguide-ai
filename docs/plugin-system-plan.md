@@ -633,7 +633,8 @@ a fourth top tab, because a skill is found, installed and shared the same way a 
   than without it (the with-and-without baseline);
   (not measured)
 - an exported skill passes the specification's reference validator (`skills-ref validate`);
-  (not tested: `skills-ref` is not run anywhere)
+  (holds, stage 247: `skills-ref validate` 0.1.1 passes the five shipped skills and a store export;
+  `test_agent_skills.py` mirrors its rules offline, and the store warns on a field outside the format)
 - a private skill's id answers 404 to another user;
   (holds: `test_user_skills.py::test_a_private_skill_is_a_404_to_everyone_else`)
 - `allowed-tools` naming a tool that is not bound changes nothing the turn binds.
