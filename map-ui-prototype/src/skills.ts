@@ -13,7 +13,10 @@ export interface PluginVerification {
   grade?: 1 | 2 | 3 | null; ran_at?: string; cases?: { name: string; ok: boolean }[];
   /** Grade 1 (stage 128): results the source itself reports, which the host found in the source at
    *  this commit and a passing test checks. */
-  reproduces?: { repo: string; commit: string; claims: { case: string; path: string; quote: string }[] };
+  /** What grade 1 was checked against: a repository at a commit (stage 128), or the host's copy
+   *  of a paper create mode read, by its text's sha256 (stage 235). */
+  reproduces?: { repo?: string; commit?: string; paper?: string;
+                 claims: { case: string; path?: string; quote: string }[] };
   /** A claim the host could not check because the source could not be reached. */
   reproduction_unchecked?: string;
   /** The plugin is only a view: a page the host does not run, so there was nothing to test. */

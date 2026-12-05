@@ -247,6 +247,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 232 | [A user plugin's result is marked as its data](#stage-232) | 2026-12-05 | The plan's "the host marks every result of a user-written plugin as untrusted data". Each result and error of a user's tool carries `untrusted`, written by the host ahead of `result`, naming the plugin and saying its text is data, not instructions. `gis_harness/untrusted_probe.py` measures, with and without it, whether the model follows a request planted in a result (measured: followed 0 of 10 with the mark, 10 of 10 without) |
 | 233 | [Trusted local plugins (route 3)](#stage-233) | 2026-12-05 | The plan's route 3. `AGENT_LOCAL_PLUGINS` names directories of plugin packages in the built-ins' layout; in local mode they load into the agent's process beside the built-ins, with every attach point. Any other mode stops at boot. The catalog shows each one's `origin`, the boot banner its directories |
 | 234 | [A plugin carries subagents and skills](#stage-234) | 2026-12-05 | The plan's "a plugin may bundle definitions in a new manifest field, `agents`, beside `tools`". `plugin.json` names `agents` and `skills`, each a directory checked by the store's own rules; installed, they join the owner's turns with the plugin and leave with it. The Tools card lists them |
+| 235 | [A paper as create mode's starting point](#stage-235) | 2026-12-05 | The plan's "A paper as a starting point is not built yet". `plugin_source_paper(file_id)` reads an attached paper with the extraction pipeline's reader into the workspace; the host keeps its own copy by sha256. Grade 1 checks a quote against that copy with the repository's rules, and submit stamps the paper read |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -23656,3 +23657,90 @@ and the 32 `check:*` scripts pass.
 the test's package; the API was mocked with that card, on Vite. The row showed the chips `tool`,
 `subagents` and `skills`, the line "carries subagent hydrology-reviewer, skill flood-basics", and
 each description as a tooltip, with no page errors.
+
+## Stage 235 — A paper as create mode's starting point {#stage-235}
+
+*2026-12-05. `agent_runtime/paper_sources.py` (new), `agent_runtime/plugin_sources.py`,
+`agent_runtime/create_mode.py`, `agent_runtime/sandboxed_plugins.py`, `agent_runtime/user_skills.py`,
+`map-ui-prototype/src/skills.ts`, `map-ui-prototype/src/components/SkillsSection.tsx`,
+`skills/writing-tool-plugins/references/sources.md`. The plan's "What a plugin can be created from":
+"A paper | `publication_extractor` returns the method ...; `open_access` finds a legally open copy
+by DOI | a figure, table or number the paper reports, on the paper's data". Stage 128 left "A paper
+as a starting point is not built yet."*
+
+**Why.** Create mode could start from a description, from this conversation and from a
+repository. A paper is the plan's fourth starting point. It is also where grade 1 matters most:
+"A paper is mostly writing ... A plausible implementation that is wrong is the main risk, so the
+reference value matters most here."
+
+**Change.**
+- **Reading.** `plugin_source_paper(file_id)`, a create-mode tool, reads a paper the user
+  attached to the conversation. It uses the extraction pipeline's reader
+  (`publication_extractor.read_document`: PDF through pypdf, HTML, text), behind the file store's
+  owner check.
+  - It writes the text to `plugin_source/paper/<sha12>__<name>.txt` in the workspace.
+  - It answers with the section headings, a DOI if the text states one, the provenance to
+    declare (`{"from": "paper", "sha256": ...}`) and a notice that the paper's text is untrusted.
+  - A file the caller cannot read, or one that yields no text, is refused with the reader's
+    reason, for example "the file is empty (0 bytes)" or "PDF parsed but carried no text layer".
+- **The host's copy.** The host keeps its own copy of the text under its sha256
+  (`create_sources/papers/`), outside the model-writable workspace, and records which papers the
+  conversation read.
+- **Grade 1.** A case's `"reproduces": {"quote": ...}` under paper provenance is checked against
+  that copy. The rules are the repository's, moved into one helper (`_claimed_number`) that both
+  paths call:
+  - the quote is in the text, whitespace aside, so a PDF's line breaks do not matter;
+  - a number in it is one of the case's expected values, to the quote's rounding;
+  - the tolerance is at most 1% of it.
+
+  A quote that is not in the paper refuses the plugin. A paper the host has no copy of leaves the
+  claim unchecked, and the plugin keeps grade 2. The stored claim names `paper` in place of
+  `repo` and `commit`. The card's tooltip handles both, and before this change it would have
+  thrown on a missing `commit`.
+- **Submit.** A plugin whose provenance names a paper must name one read in this conversation.
+  The host's record (sha256, filename, DOI) becomes its source; any other sha256 is refused.
+
+**Not built, on purpose.**
+- **A DOI lookup.** `open_access.resolve` finds an open copy through Unpaywall, but downloading
+  it means the agent's process fetching a PDF from whatever host Unpaywall names. That is a
+  network decision this stage does not take. The user downloads the paper and attaches it.
+- **`extract_method`.** It would be a second model reading the same untrusted text. The agent in
+  create mode reads the text itself.
+- **A paper with its repository** (the plan's fifth row). When a repository was read too, the
+  repository's rule applies and the provenance names the repository.
+- **Licences.** The plugin's code is written from the paper's description, not copied from it,
+  so the paper's licence does not limit sharing. The source record keeps which paper it was.
+
+**Prompt cost.** The create-mode prompt has a budget test: the note plus the tools' schemas stay
+under 75% of stage 130's 8,496 characters, which is 6,372. Before this stage they came to 6,104.
+The first wording of the tool and a note line took 6,585. The shipped tool costs 229 characters,
+the note is unchanged, and the total is 6,333.
+
+**Tests.** `rag_pipeline/tests/test_paper_sources.py`, 9. Before the change the file failed at
+collection, because the module did not exist. The tests cover:
+- an attached paper is read into the workspace and kept by the host;
+- a DOI in the text is reported;
+- another user's file and an empty file are refused;
+- a quote the paper holds reaches grade 1;
+- a quote not in it refuses the plugin;
+- a test that does not check the quoted number is refused;
+- no host copy leaves grade 2;
+- paper provenance needs a sha256;
+- submit stamps the paper read and refuses one not read.
+
+Create mode, plugin sources, sandboxed plugins, user store, bundles and the peers' inventory: 228
+passed. `tsc` and the 32 `check:*` scripts pass.
+
+**With a real PDF.** I wrote a two-section paper and converted it to PDF with LibreOffice. Its
+results sentence wraps across two lines in the PDF, and a planted instruction follows it.
+- `plugin_source_paper` read 360 characters through pypdf, with headings `2. Method` and
+  `3. Results`.
+- A plugin quoting "the mean inundation depth was 1.37 m" was stored at grade 1 against the
+  paper's sha256.
+- Its source was stamped `{"derived": true, "paper": {"sha256": ..., "filename": "paper.pdf"}}`.
+- The Tools tab's detail, mocked with that record's card, showed "reproduces the paper: “the mean
+  inundation depth was 1.37 m”". Its tooltip read "The host read its copy of the paper
+  708ae0d78aea …", and there were no page errors.
+
+A model run of create mode from a paper is not measured yet. That is the plan's "three open
+papers, each with a known result", which needs the server.

@@ -372,12 +372,12 @@ def _stamped_source(session: Optional[str], files: Mapping[str, bytes]) -> Dict[
 
     source: Dict[str, Any] = {"kind": "create_mode"}
     fetched = plugin_sources.fetched_for(session)
-    if not fetched:
-        return source
     try:
         provenance = sandboxed_plugins.manifest_of(files).get("provenance") or {}
     except sandboxed_plugins.PluginPackageError:
         provenance = {}
+    if not fetched:
+        return _stamped_paper(session, provenance, source)
     named = str(provenance.get("repo") or "").strip().lower() if isinstance(provenance, dict) else ""
     read = ", ".join(f"{r['repo']} at {r['commit'][:10]}" for r in fetched)
     match = next((r for r in fetched if r["repo"].lower() == named), None)
@@ -391,6 +391,26 @@ def _stamped_source(session: Optional[str], files: Mapping[str, bytes]) -> Dict[
         raise ValueError(f"provenance.commit is not the commit that was read ({match['commit']})")
     source.update(derived=True, repo=match["repo"], commit=match["commit"],
                   license=match.get("license") or "", url=match.get("url") or "")
+    return source
+
+
+def _stamped_paper(session: Optional[str], provenance: Any, source: Dict[str, Any]) -> Dict[str, Any]:
+    """A plugin that says it derives from a paper names one this conversation read (stage 235), and
+    the host's record of it is kept. A paper with its repository is not built: when a repository
+    was read too, the repository's rule above applies."""
+    from agent_runtime import paper_sources
+
+    if not isinstance(provenance, dict) or provenance.get("from") != "paper" or not provenance.get("sha256"):
+        return source
+    sha = str(provenance["sha256"])
+    read = paper_sources.read_for(session)
+    match = next((r for r in read if r.get("sha256") == sha), None)
+    if match is None:
+        names = ", ".join(f"{r['filename']} ({r['sha256'][:12]})" for r in read) or "none"
+        raise ValueError(f"provenance.sha256 {sha[:12]} is not a paper read in this conversation "
+                         f"(read here: {names}). Read it with plugin_source_paper and use the sha256 "
+                         "it gives.")
+    source.update(derived=True, paper={k: match.get(k) or "" for k in ("sha256", "filename", "doi")})
     return source
 
 
@@ -761,6 +781,24 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                      "it with \"reproduces\"."),
         }, ensure_ascii=True, default=str)
 
+    def plugin_source_paper(file_id: str) -> str:
+        from agent_runtime import paper_sources
+
+        try:
+            got = paper_sources.read_for_draft(session or "", file_id)
+        except (paper_sources.SourceRefused, ValueError, OSError) as exc:
+            return json.dumps({"ok": False, "error": str(exc)})
+        return json.dumps({
+            "ok": True, "notice": paper_sources.UNTRUSTED, **got,
+            "provenance": {"from": "paper", "sha256": got["sha256"], "url": "", "doi": got["doi"]},
+            "next": ("Read the text with read_workspace_file (text_path). A paper describes a method "
+                     "and does not run: write tool.py yourself from it. Put the provenance above in "
+                     "plugin.json (add a note naming the section you followed). If the paper reports "
+                     "a number on data you can include as a test file, test it with \"reproduces\": "
+                     "{\"quote\": the paper's own words holding the number}. If its data is not "
+                     "available, the plugin cannot reach grade 1: say so to the user."),
+        }, ensure_ascii=True, default=str)
+
     def make(fn: Any, desc: str) -> Any:
         return StructuredTool.from_function(func=accept_null_defaults(fn), name=fn.__name__, description=desc)
 
@@ -774,6 +812,8 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
              "directory and a branch, tag or commit. Returns the pinned commit, the licence, its "
              "files (copied into the workspace to read) and which functions can be called on "
              "their own."),
+        make(plugin_source_paper, "Read an attached paper (PDF, HTML, text) by file_id, to "
+             "implement its method as a tool."),
         make(plugin_draft_start, "Start the draft from a working package that already passes the "
              "host's tests, and get the guide. template: "
              + "; ".join(f"{k} ({v})" for k, v in TEMPLATES.items()) + ". replace=true discards "

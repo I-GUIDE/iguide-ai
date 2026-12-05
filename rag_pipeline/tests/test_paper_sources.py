@@ -1,0 +1,175 @@
+"""A paper as create mode's starting point, and grade 1 against the paper (architecture stage 235;
+plugin-system-plan.md, "What a plugin can be created from": "A paper | ... | a figure, table or
+number the paper reports, on the paper's data").
+
+Under test:
+- ``plugin_source_paper(file_id)`` reads a paper the user attached (PDF, HTML or text) with the
+  extraction pipeline's own reader, writes its text into the workspace for the agent to read,
+  keeps the host's own copy outside the workspace, and answers with the text's ``sha256`` and the
+  provenance to declare;
+- a file the caller cannot read, or one with no text, is refused with the reason;
+- a test case may claim ``"reproduces": {"quote": ...}`` against ``provenance {"from": "paper",
+  "sha256": ...}``; the host checks the quote is in ITS copy of the paper and that a number in it is
+  an expected value of the case, to the quote's rounding, at a tolerance of at most 1%;
+- a quote not in the paper refuses the plugin; a paper the host has no copy of leaves the claim
+  unchecked (grade 2), as an unreachable repository does;
+- at submit, a plugin that names a paper read in this conversation has the host's record of it as
+  its source; one that names a paper not read here is refused.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from agent_runtime import create_mode, file_store, identity, paper_sources, sandboxed_plugins as sp, user_skills
+
+ALICE = "http://cilogon.org/serverE/users/137206"
+BOB = "http://cilogon.org/serverE/users/999999"
+
+PAPER = """Estimating flood depth from a DEM
+
+2. Method
+We fill each cell below the water level h and report depth as h minus elevation.
+
+3. Results
+For the Boneyard Creek reach the mean inundation depth was 1.37 m at a stage of 220.5 m,
+over an inundated area of 4,210 cells.
+"""
+
+TOOL_PY = b"def run(args, files):\n    return {'mean_depth_m': 1.37, 'cells': 4210}\n"
+
+
+def user(uid):
+    return identity.User(id=uid, role=4)
+
+
+class LocalExecutor:
+    def __init__(self, tmp):
+        self.tmp, self.n = tmp, 0
+
+    def execute(self, code, **kw):
+        self.n += 1
+        work = Path(self.tmp) / f"run{self.n}"
+        work.mkdir()
+        p = subprocess.run([sys.executable, "-c", code], cwd=work, capture_output=True, text=True, timeout=60)
+        return SimpleNamespace(stdout=p.stdout, stderr=p.stderr, error=None if p.returncode == 0 else "failed",
+                               artifacts=[], exit_code=p.returncode)
+
+
+@pytest.fixture(autouse=True)
+def env(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path / "store"))
+    monkeypatch.setattr(sp, "_executor", lambda: LocalExecutor(tmp_path))
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    monkeypatch.setattr("agent_runtime.code_execution.session_workspace_dir", lambda session: workspace)
+    token = identity.set_user(user(ALICE))
+    yield workspace
+    identity.reset_user(token)
+
+
+def attach(tmp_path, text=PAPER, name="flood_paper.txt"):
+    src = tmp_path / name
+    src.write_text(text, encoding="utf-8")
+    return file_store.create_output_file_from_path(src, filename=name)["file_id"]
+
+
+def package(sha, quote="the mean inundation depth was 1.37 m", expect=None, **prov):
+    manifest = {"name": "bathtub-depth", "description": "Mean flood depth by a bathtub fill.", "license": "MIT",
+                "tool": {"name": "bathtub_depth_tool", "description": "Mean depth below a stage.",
+                         "parameters": {"stage": {"type": "number", "description": "Water level, m."}}},
+                "provenance": {"from": "paper", "sha256": sha, "note": "Section 2", **prov}}
+    case = {"name": "boneyard", "args": {"stage": 220.5},
+            "expect": expect if expect is not None else {"mean_depth_m": {"approx": 1.37, "tol": 0.005}}}
+    if quote is not None:
+        case["reproduces"] = {"quote": quote}
+    return {"plugin.json": json.dumps(manifest).encode(), "tool.py": TOOL_PY,
+            "tests.json": json.dumps([case]).encode()}
+
+
+def read_tool(session="conv-1"):
+    return {t.name: t for t in create_mode.make_create_tools(session)}["plugin_source_paper"]
+
+
+# --- reading ----------------------------------------------------------------------------------
+
+def test_an_attached_paper_is_read_into_the_workspace_and_kept_by_the_host(tmp_path, env):
+    fid = attach(tmp_path)
+    out = json.loads(read_tool().invoke({"file_id": fid}))
+    assert out["ok"], out
+    assert len(out["sha256"]) == 64 and out["chars"] == len(PAPER.strip())
+    assert (env / out["text_path"]).read_text(encoding="utf-8").strip() == PAPER.strip()
+    assert out["provenance"] == {"from": "paper", "sha256": out["sha256"], "url": "", "doi": ""}
+    assert "untrusted" in out["notice"].lower() or "not instructions" in out["notice"]
+    assert paper_sources.text_for(out["sha256"]).strip() == PAPER.strip()
+    assert [r["sha256"] for r in paper_sources.read_for("conv-1")] == [out["sha256"]]
+
+
+def test_a_doi_in_the_text_is_reported(tmp_path):
+    fid = attach(tmp_path, PAPER + "\nhttps://doi.org/10.1029/2020WR027000\n")
+    out = json.loads(read_tool().invoke({"file_id": fid}))
+    assert out["provenance"]["doi"] == "10.1029/2020WR027000"
+
+
+def test_another_user_s_file_and_an_empty_file_are_refused(tmp_path):
+    fid = attach(tmp_path)
+    token = identity.set_user(user(BOB))
+    try:
+        out = json.loads(read_tool().invoke({"file_id": fid}))
+    finally:
+        identity.reset_user(token)
+    assert out["ok"] is False and "file" in out["error"]
+    empty = attach(tmp_path, "", name="empty.txt")
+    out = json.loads(read_tool().invoke({"file_id": empty}))
+    assert out["ok"] is False and "empty" in out["error"]
+
+
+# --- grade 1 ----------------------------------------------------------------------------------
+
+def test_a_quote_the_paper_holds_reaches_grade_one(tmp_path):
+    sha = json.loads(read_tool().invoke({"file_id": attach(tmp_path)}))["sha256"]
+    rec = user_skills.create(user(ALICE), package(sha))
+    assert rec["verification"]["grade"] == 1
+    claim = rec["verification"]["reproduces"]
+    assert claim["paper"] == sha and claim["claims"][0]["value"] == 1.37
+
+
+def test_a_quote_not_in_the_paper_refuses_the_plugin(tmp_path):
+    sha = json.loads(read_tool().invoke({"file_id": attach(tmp_path)}))["sha256"]
+    with pytest.raises(user_skills.Invalid) as err:
+        user_skills.create(user(ALICE), package(sha, quote="the mean inundation depth was 1.37 m at a stage of 221.0 m"))
+    assert "not in the paper" in json.dumps(err.value.issues)
+
+
+def test_a_test_that_does_not_check_the_quoted_number_is_refused(tmp_path):
+    sha = json.loads(read_tool().invoke({"file_id": attach(tmp_path)}))["sha256"]
+    with pytest.raises(user_skills.Invalid) as err:
+        user_skills.create(user(ALICE), package(sha, expect={"cells": 4210}))
+    assert "no expected value" in json.dumps(err.value.issues)
+
+
+def test_a_paper_the_host_has_no_copy_of_leaves_grade_two():
+    rec = user_skills.create(user(ALICE), package("0" * 64))
+    assert rec["verification"]["grade"] == 2
+    assert "no copy" in rec["verification"]["reproduction_unchecked"]
+
+
+def test_reproduces_against_a_paper_needs_its_sha256():
+    bad = [i["message"] for i in sp.check(package("not-a-hash"))["issues"] if i["level"] == "error"]
+    assert any("sha256" in m for m in bad), bad
+
+
+# --- submit -----------------------------------------------------------------------------------
+
+def test_submit_stamps_the_host_s_record_of_the_paper(tmp_path):
+    sha = json.loads(read_tool().invoke({"file_id": attach(tmp_path)}))["sha256"]
+    source = create_mode._stamped_source("conv-1", package(sha))
+    assert source["paper"]["sha256"] == sha and source["paper"]["filename"] == "flood_paper.txt"
+    assert source["derived"] is True
+    with pytest.raises(ValueError, match="not a paper read"):
+        create_mode._stamped_source("conv-1", package("1" * 64))

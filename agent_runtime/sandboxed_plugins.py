@@ -474,7 +474,8 @@ def view_of(files: Mapping[str, bytes]) -> Optional[Dict[str, Any]]:
 # statement, not something the host verified; the grade is what the host verified.
 
 PROVENANCE_FROM = ("description", "conversation", "repository", "paper")
-_PROVENANCE_TEXT = {"note": 600, "repo": 200, "commit": 64, "path": 300, "doi": 200, "url": 300}
+_PROVENANCE_TEXT = {"note": 600, "repo": 200, "commit": 64, "path": 300, "doi": 200, "url": 300,
+                    "sha256": 64}
 
 
 def _check_provenance(value: Any, error: Any) -> Dict[str, str]:
@@ -507,6 +508,20 @@ def _check_reproduces(i: int, case: Mapping[str, Any], provenance: Any, error: A
     """The shape of a case's claim to reproduce a result its source reports (stage 128). Whether
     the claim is TRUE is checked against the source itself (``plugin_sources.verify_reproduction``)."""
     claim = case.get("reproduces")
+    prov = provenance if isinstance(provenance, dict) else {}
+    if prov.get("from") == "paper":
+        # Against a paper create mode read (stage 235): the host's copy of its text, by sha256.
+        if (not isinstance(claim, dict) or not isinstance(claim.get("quote"), str)
+                or not 0 < len(claim["quote"].strip()) <= 300):
+            error(f"test {i}: reproduces must be {{\"quote\": the paper's own words holding the "
+                  "result (at most 300 characters)}")
+            return
+        if not case.get("expect"):
+            error(f"test {i}: a case that reproduces a reported result needs expect, with that result")
+        if not re.match(r"^[0-9a-f]{64}$", str(prov.get("sha256") or "")):
+            error(f"test {i}: reproduces needs provenance with from \"paper\" and the sha256 "
+                  "plugin_source_paper gave for it, so the host can read its copy")
+        return
     if (not isinstance(claim, dict) or not isinstance(claim.get("path"), str)
             or not isinstance(claim.get("quote"), str) or not claim["path"].strip()
             or not 0 < len(claim["quote"].strip()) <= 300):
@@ -515,7 +530,6 @@ def _check_reproduces(i: int, case: Mapping[str, Any], provenance: Any, error: A
         return
     if not case.get("expect"):
         error(f"test {i}: a case that reproduces a reported result needs expect, with that result")
-    prov = provenance if isinstance(provenance, dict) else {}
     if (prov.get("from") != "repository" or not str(prov.get("repo") or "").count("/") == 1
             or not re.match(r"^[0-9a-f]{40}$", str(prov.get("commit") or ""))):
         error(f"test {i}: reproduces needs provenance with from \"repository\", repo "

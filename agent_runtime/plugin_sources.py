@@ -271,6 +271,8 @@ def verify_reproduction(files: Mapping[str, bytes], checked: Mapping[str, Any],
     if not claims:
         return {"status": "none"}
     provenance = checked.get("provenance") or {}
+    if provenance.get("from") == "paper":
+        return _verify_against_paper(claims, str(provenance.get("sha256") or ""))
     repo, commit = str(provenance.get("repo") or ""), str(provenance.get("commit") or "")
     verified = []
     for case in claims:
@@ -289,25 +291,55 @@ def verify_reproduction(files: Mapping[str, bytes], checked: Mapping[str, Any],
                     "reason": f"test {name!r}: the quoted result is not in {path} of {repo} at "
                               f"{commit[:10]}. Quote the file's own words exactly, or drop "
                               "\"reproduces\"."}
-        quoted, expected = _quoted_numbers(quote), _expected_numbers(case.get("expect") or {})
-        # The expected value has to BE the quoted number, to the quote's own rounding; the case's
-        # tolerance is not allowed to bridge the gap, or "250 ± 60" would reproduce "202.42".
-        hits = [(q, e_tol) for q, q_round in quoted for e, e_tol in expected
-                if abs(q - e) <= q_round + 1e-12]
-        if not hits:
-            return {"status": "refused",
-                    "reason": f"test {name!r}: no expected value of the case is a number in its "
-                              f"quote ({quote[:80]!r}), so the test does not check the result the "
-                              "source reports."}
-        value, tolerance = min(hits, key=lambda h: h[1])
-        if tolerance > max(MAX_RELATIVE_TOLERANCE * abs(value), 1e-9):
-            return {"status": "refused",
-                    "reason": f"test {name!r}: a tolerance of {tolerance:g} on {value:g} is too "
-                              f"loose to count as reproducing it (at most "
-                              f"{MAX_RELATIVE_TOLERANCE:.0%} of the value)."}
-        verified.append({"case": name, "path": path, "quote": _flat(quote)[:MAX_QUOTE],
-                         "value": value, "tolerance": tolerance})
+        found = _claimed_number(name, quote, case)
+        if "reason" in found:
+            return {"status": "refused", "reason": found["reason"]}
+        verified.append({"case": name, "path": path, **found})
     return {"status": "verified", "repo": repo, "commit": commit, "claims": verified}
+
+
+def _verify_against_paper(claims: List[Mapping[str, Any]], sha: str) -> Dict[str, Any]:
+    """Grade 1 against the host's copy of a paper create mode read (stage 235)."""
+    from agent_runtime import paper_sources
+
+    text = paper_sources.text_for(sha)
+    if text is None:
+        return {"status": "unchecked",
+                "reason": f"the host has no copy of the paper {sha[:12]}; read it with "
+                          "plugin_source_paper in create mode"}
+    haystack = _flat(text)
+    verified = []
+    for case in claims:
+        name = case.get("name") or "a case"
+        quote = str(case["reproduces"].get("quote") or "")
+        if _flat(quote) not in haystack:
+            return {"status": "refused",
+                    "reason": f"test {name!r}: the quoted result is not in the paper {sha[:12]}. "
+                              "Quote its own words exactly, or drop \"reproduces\"."}
+        found = _claimed_number(name, quote, case)
+        if "reason" in found:
+            return {"status": "refused", "reason": found["reason"]}
+        verified.append({"case": name, **found})
+    return {"status": "verified", "paper": sha, "claims": verified}
+
+
+def _claimed_number(name: str, quote: str, case: Mapping[str, Any]) -> Dict[str, Any]:
+    """The quoted number the case checks, ``{quote, value, tolerance}``, or ``{reason}``."""
+    quoted, expected = _quoted_numbers(quote), _expected_numbers(case.get("expect") or {})
+    # The expected value has to BE the quoted number, to the quote's own rounding; the case's
+    # tolerance is not allowed to bridge the gap, or "250 ± 60" would reproduce "202.42".
+    hits = [(q, e_tol) for q, q_round in quoted for e, e_tol in expected
+            if abs(q - e) <= q_round + 1e-12]
+    if not hits:
+        return {"reason": f"test {name!r}: no expected value of the case is a number in its "
+                          f"quote ({quote[:80]!r}), so the test does not check the result the "
+                          "source reports."}
+    value, tolerance = min(hits, key=lambda h: h[1])
+    if tolerance > max(MAX_RELATIVE_TOLERANCE * abs(value), 1e-9):
+        return {"reason": f"test {name!r}: a tolerance of {tolerance:g} on {value:g} is too "
+                          f"loose to count as reproducing it (at most "
+                          f"{MAX_RELATIVE_TOLERANCE:.0%} of the value)."}
+    return {"quote": _flat(quote)[:MAX_QUOTE], "value": value, "tolerance": tolerance}
 
 
 __all__ = ["MAX_QUOTE", "SOURCE_DIR", "SourceRefused", "UNTRUSTED", "fetch_for_draft", "fetched_for",

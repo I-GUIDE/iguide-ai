@@ -276,12 +276,17 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
                   ) : null}
                   {detail.verification?.reproduces?.claims?.length ? (
                     <ul className="skill-issues">
-                      {detail.verification.reproduces.claims.map((c) => (
-                        <li key={c.case} className="is-ok"
-                            title={`The host read ${c.path} of ${detail.verification!.reproduces!.repo} at ${detail.verification!.reproduces!.commit.slice(0, 10)} and found these words; the test "${c.case}" checks that number and passes.`}>
-                          reproduces {c.path}: “{c.quote}”
-                        </li>
-                      ))}
+                      {detail.verification.reproduces.claims.map((c) => {
+                        const r = detail.verification!.reproduces!;
+                        const where = r.paper ? `its copy of the paper ${r.paper.slice(0, 12)}`
+                          : `${c.path} of ${r.repo} at ${(r.commit || '').slice(0, 10)}`;
+                        return (
+                          <li key={c.case} className="is-ok"
+                              title={`The host read ${where} and found these words; the test "${c.case}" checks that number and passes.`}>
+                            reproduces {r.paper ? 'the paper' : c.path}: “{c.quote}”
+                          </li>
+                        );
+                      })}
                     </ul>
                   ) : null}
                   {detail.verification?.reproduction_unchecked ? (

@@ -303,8 +303,9 @@ workspace, the host's checks and tests, and a submitted plugin kept as a draft u
 installs it. Starting from this conversation, and searching the gallery first, are built too
 ([stage 127](agent-architecture-changes.md#stage-127)). So is a repository as a starting point,
 with grade 1 checked by the host against the source at its commit
-([stage 128](agent-architecture-changes.md#stage-128)). A paper as a starting point is not built
-yet.
+([stage 128](agent-architecture-changes.md#stage-128)). So is a paper the user attached, with grade 1
+checked against the host's own copy of its text
+([stage 235](agent-architecture-changes.md#stage-235)); finding an open copy by DOI is not built.
 
 **A sandboxed tool runs through `CodeExecutor.execute`,** called from Python as
 `claim_checker.run_checks` already does. It gets no network, a read-only root, the existing time

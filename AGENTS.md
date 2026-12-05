@@ -536,6 +536,8 @@ GitHub repository (`plugin_source_repository`, `agent_runtime/plugin_sources.py`
 host keeps its own record of what was read, outside the model-writable workspace, and stamps the
 repository and its licence at submit. Grade 1 means the host read the quoted result in the source
 at the declared commit and a passing test checks that number; never take the plugin's word for it.
+A paper the user attached is the other source (`plugin_source_paper`, `agent_runtime/paper_sources.py`,
+stage 235): the host keeps its own copy of the text by sha256, and a quote is checked against that.
 
 **Create mode's guide is a shipped skill, and its prompt holds only the core contract** (stage 132).
 `skills/writing-tool-plugins/` has the guide (`SKILL.md`), six reference files and three template

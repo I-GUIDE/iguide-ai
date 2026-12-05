@@ -899,7 +899,8 @@ def _verify(checked: Mapping[str, Any], files: Mapping[str, bytes]) -> Optional[
                       [{"level": "error", "message": found["reason"]}])
     if found["status"] == "verified":
         out["grade"] = 1
-        out["reproduces"] = {"repo": found["repo"], "commit": found["commit"], "claims": found["claims"]}
+        out["reproduces"] = {**{k: found[k] for k in ("repo", "commit", "paper") if k in found},
+                             "claims": found["claims"]}
     elif found["status"] == "unchecked":
         out["reproduction_unchecked"] = found["reason"][:300]
     return out
