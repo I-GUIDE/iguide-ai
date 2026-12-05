@@ -189,6 +189,29 @@ TASKS: Sequence[CreateTask] = (
                   "bearing of 300 degrees on the WGS-84 ellipsoid, at what latitude do you arrive? "
                   "Give it to 4 decimals.",
         follow_up_answer=(41.0973, 0.0001)),
+    # A follow-up that can tell a plugin from none (stage 239). C1 to C7's follow-ups are closed
+    # form, and the first run answered them as well and as fast without the plugin (236.1). Here
+    # the method's constants are in the paper alone and the follow-up is 40 rows, so without the
+    # plugin the model has to read the paper and run code. Both arms get the paper and the file:
+    # the plugin is the only difference, so correctness can be equal.
+    CreateTask(
+        "C8", "a paper",
+        "Implement the depth-damage method of the paper I attached (damage_paper.txt) as a tool "
+        "named depth_damage_tool. It takes one parameter, buildings (a file: a CSV with columns "
+        "class and depth_m), and returns {\"mean_damage\": the mean damage fraction over all the "
+        "buildings, rounded to 3 decimals, \"count\": the number of buildings}. Test it on the "
+        "paper's Table 2 so it reproduces the result the paper reports.",
+        tool="depth_damage_tool",
+        attach=("damage_paper.txt",),
+        hidden=[{"name": "five buildings, one capped at 1", "args": {},
+                 "files": {"buildings": "tests/hidden_buildings.csv"},
+                 "expect": {"count": 5, "mean_damage": {"approx": 0.405, "tol": 0.0005}}}],
+        hidden_files={"tests/hidden_buildings.csv": "damage_hidden.csv"},
+        reproduce=True,
+        follow_up="Using the depth-damage method of the paper damage_paper.txt, what is the mean "
+                  "damage fraction of the buildings in buildings_40.csv? Give it to 3 decimals.",
+        follow_up_attach=("damage_paper.txt", "buildings_40.csv"),
+        follow_up_answer=(0.255, 0.0005)),
 )
 
 

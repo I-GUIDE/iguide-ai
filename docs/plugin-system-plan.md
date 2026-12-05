@@ -393,7 +393,8 @@ conversation only.
 - a follow-up task is solved with the plugin in fewer model calls than without it, at equal
   correctness (the with-and-without baseline Anthropic's skill-creator uses);
   ([stage 236.1](agent-architecture-changes.md#stage-236-1): not met yet. 30 of 30 correct with and without
-  the plugin, in as few calls without it; the follow-ups are within the model's reach)
+  the plugin, in as few calls without it; the follow-ups are within the model's reach.
+  [Stage 239](agent-architecture-changes.md#stage-239) adds C8, whose method is in a paper alone)
 - a second user's request for a private plugin's id answers 404;
   (holds: `test_user_skills.py`, the store's 404 for any item the caller may not see)
 - a draft whose description carries an instruction is shown whole on the approval card.

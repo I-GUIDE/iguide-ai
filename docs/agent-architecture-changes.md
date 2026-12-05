@@ -251,6 +251,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 236 | [Create mode, measured: five designed tasks](#stage-236) | 2026-12-05 | The plan's create-mode "Done when: five designed create tasks × 3 trials each end in a verified plugin". `gis_harness/create_tasks.py` sends one create-mode conversation per starting point and checks each submitted plugin against hidden cases the agent never saw, run by the host's own test runner on the stored files. The follow-up asks a later question with each verified plugin installed and without it. The model run is the server's First server run ([236.1](#stage-236-1)): every trial submitted; rescored, all six distinct drafts pass their hidden cases, and the follow-up was correct 30 of 30 with and without the plugin, so it does not discriminate. The driver read 0 submits (a cut repr) and its trials shared one draft; both fixed |
 | 237 | [Three repositories, and a method in another language](#stage-237) | 2026-12-05 | The plan's "three repositories ... each with a known result". The create harness adds geopy's geodesic distance and geodesy's Vincenty destination point, each with the number its README reports. geodesy is JavaScript, and a repository's snapshot carried only Python and prose, so its method never reached the agent: source in twenty other suffixes now does |
 | 238 | [A source whose result no test reproduces is labelled](#stage-238) | 2026-12-05 | The plan's "a paper without available data is graded and labelled as such". A plugin made from a paper or a repository, none of whose tests claims a number the source reports, keeps its grade, and the record and the card say its expected values are the author's own |
+| 239 | [A follow-up that can tell a plugin from none](#stage-239) | 2026-12-05 | From 236.1: C1 to C5's follow-ups were answered as well and as fast without the plugin. C8 is a paper whose depth-damage coefficients exist only in it, and its follow-up is 40 buildings in a CSV. Both arms get the paper and the file, so the plugin is the only difference |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24003,3 +24004,43 @@ Paper sources, plugin sources, sandboxed plugins, the user store and create mode
 "No test reproduces a result the paper reports, so the expected values are the author's own."
 under "passed: boneyard". The author's note followed as "Made from a paper. Section 2; the paper's
 gauge data is not published". There were no page errors.
+
+## Stage 239 — A follow-up that can tell a plugin from none {#stage-239}
+
+*2026-12-05. `gis_harness/create_tasks.py`, `gis_harness/fixtures/create/damage_paper.txt`,
+`damage_hidden.csv`, `buildings_40.csv` (new), `tests/test_create_tasks.py`. The plan's create
+mode, "Done when: a follow-up task is solved with the plugin in fewer model calls than without
+it, at equal correctness".*
+
+**Why.** In stage 236.1's run every follow-up was correct with the plugin and without it, and
+without it the model needed as few model calls or fewer. Each question was closed form: a
+conversion, an area, a density, a five-cell mean, a haversine. A call to the plugin costs one
+model step more than mental arithmetic, so a plugin can only save calls when the method is not
+in the question.
+
+**Change.** A task, **C8**, from a paper written for the harness.
+- **The paper.** It fits power-law depth-damage curves, `D = min(1, a_k · d^b_k)`, with
+  coefficients for three building classes in its Table 1. It reports "For the six buildings of
+  Table 2 the mean damage fraction is 0.209".
+  - The coefficients are invented, and the paper says that it is a test fixture, so the model
+    cannot know them from training.
+  - The create turn makes `depth_damage_tool` over a CSV of `class, depth_m`.
+  - The hidden case is five buildings, one of which goes past the cap of 1 (masonry at 12 m).
+    The answer is 0.405. A plugin without the cap fails it.
+- **The follow-up.** "Using the depth-damage method of the paper damage_paper.txt, what is the
+  mean damage fraction of the buildings in buildings_40.csv?" The answer is 0.255; 33 of the 40
+  buildings are wet.
+  - **Both arms get the paper and the CSV**, so the plugin is the only difference and
+    correctness can be equal.
+  - Without the plugin, the model has to find the coefficients in the paper and run code over
+    40 rows. With it, one call answers.
+
+**Tests.** `tests/test_create_tasks.py`, 14:
+- `test_c8_s_numbers_follow_from_its_paper` reads Table 1 and Table 2 out of the paper's own
+  text. It recomputes 0.209, checks that the hidden file exercises the cap, and recomputes 0.405
+  and the follow-up's 0.255.
+- `test_a_right_c8_plugin_passes_its_hidden_case_and_a_wrong_one_does_not` runs a reference
+  plugin through the host's runner on the hidden file: it passes, and the same plugin without
+  the cap fails.
+
+**Not measured yet.** The run is the server's.

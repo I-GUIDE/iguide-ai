@@ -1,0 +1,46 @@
+Depth-damage curves for three building classes in a small Midwestern floodplain
+
+Abstract
+We fit power-law depth-damage curves to post-event surveys of 212 buildings and report the
+coefficients for three building classes. The curves are site-specific and are not the national
+defaults. This paper was written as a test fixture for the I-GUIDE agent's create-mode harness;
+its survey and coefficients are invented.
+
+1. Introduction
+A depth-damage curve gives the fraction of a building's replacement value lost at a given depth of
+water above its first floor.
+
+2. Method
+For a building of class k under water of depth d metres above the first floor, the damage fraction
+is
+
+    D = min(1, a_k * d ^ b_k)   for d > 0,
+    D = 0                       for d <= 0.
+
+Table 1. Fitted coefficients.
+
+    class   description                     a_k     b_k
+    R1      wood frame, one storey          0.28    0.62
+    R2      masonry, one storey             0.21    0.71
+    C1      commercial, one storey          0.17    0.83
+
+A survey area is summarised by the mean damage fraction over its buildings, dry buildings
+included.
+
+3. Results
+Table 2 lists a sample of six surveyed buildings.
+
+Table 2. Sample buildings.
+
+    class   depth_m
+    R1      0.5
+    R1      1.2
+    R2      0.8
+    R2      2.0
+    C1      1.5
+    C1      0.0
+
+For the six buildings of Table 2 the mean damage fraction is 0.209.
+
+4. Discussion
+The coefficients apply only to the classes and the area surveyed.

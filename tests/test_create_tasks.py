@@ -125,7 +125,7 @@ def test_the_summary_counts_each_task():
 def test_one_task_per_starting_point_and_three_repositories_with_their_fixtures():
     assert [t.starting_point for t in ct.TASKS] == ["description", "description with a file",
                                                     "this conversation", "a paper", "a repository",
-                                                    "a repository", "a repository"]
+                                                    "a repository", "a repository", "a paper"]
     repos = {t.prompt.split("https://github.com/")[1].split()[0].split("/tree/")[0] for t in ct.TASKS
              if t.starting_point == "a repository"}
     assert repos == {"I-GUIDE/iguide-ai", "geopy/geopy", "chrisveness/geodesy"}
@@ -245,3 +245,53 @@ def test_the_repositories_hidden_numbers_are_the_ellipsoid_s():
     assert ct.answer_correct(f"{lat:.4f}", tasks["C7"].follow_up_answer)
     miles = g.inv(-104.9903, 39.7392, -122.3321, 47.6062)[2] / 1609.344
     assert ct.answer_correct(f"{miles:.2f}", tasks["C6"].follow_up_answer)
+
+
+def test_c8_s_numbers_follow_from_its_paper():
+    """The paper's reported 0.209, the hidden file's 0.405 (one building capped at 1) and the
+    follow-up's 0.255 over 40 buildings, recomputed from Table 1's coefficients."""
+    import csv
+    import re as _re
+
+    paper = (ct.FIXTURES / "damage_paper.txt").read_text()
+    coef = {k: (float(a), float(b)) for k, a, b in
+            _re.findall(r"^\s+(R1|R2|C1)\s+.*?\s(0\.\d+)\s+(0\.\d+)\s*$", paper, _re.M)}
+    assert set(coef) == {"R1", "R2", "C1"}
+
+    def mean(rows):
+        d = [0.0 if x <= 0 else min(1.0, coef[c][0] * x ** coef[c][1]) for c, x in rows]
+        return sum(d) / len(d)
+
+    table2 = [(c, float(x)) for c, x in _re.findall(r"^\s+(R1|R2|C1)\s+(\d+\.\d)\s*$", paper, _re.M)]
+    assert len(table2) == 6 and round(mean(table2), 3) == 0.209
+    assert "the mean damage fraction is 0.209" in paper
+
+    def rows(name):
+        with open(ct.FIXTURES / name) as fh:
+            return [(r["class"], float(r["depth_m"])) for r in csv.DictReader(fh)]
+
+    c8 = {t.id: t for t in ct.TASKS}["C8"]
+    hidden = rows("damage_hidden.csv")
+    assert any(coef[c][0] * x ** coef[c][1] > 1 for c, x in hidden), "the cap is exercised"
+    expect = c8.hidden[0]["expect"]["mean_damage"]
+    assert abs(mean(hidden) - expect["approx"]) <= expect["tol"]
+    assert ct.answer_correct(f"{mean(rows('buildings_40.csv')):.3f}", c8.follow_up_answer)
+    assert len(rows("buildings_40.csv")) == 40
+
+
+def test_a_right_c8_plugin_passes_its_hidden_case_and_a_wrong_one_does_not(local):
+    right = """
+import csv
+K = {"R1": (0.28, 0.62), "R2": (0.21, 0.71), "C1": (0.17, 0.83)}
+def run(args, files):
+    with open(files["buildings"]) as fh:
+        rows = list(csv.DictReader(fh))
+    d = [0.0 if float(r["depth_m"]) <= 0 else min(1.0, K[r["class"]][0] * float(r["depth_m"]) ** K[r["class"]][1])
+         for r in rows]
+    return {"mean_damage": round(sum(d) / len(d), 3), "count": len(d)}
+"""
+    uncapped = right.replace("min(1.0, ", "(")
+    ok = ct.hidden_check(TASK["C8"], plugin("depth_damage_tool", {"buildings": "file"}, right), local)
+    bad = ct.hidden_check(TASK["C8"], plugin("depth_damage_tool", {"buildings": "file"}, uncapped), local)
+    assert ok["passed"] is True, ok
+    assert bad["passed"] is False
