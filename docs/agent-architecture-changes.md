@@ -276,6 +276,8 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 261 | [Subagents on and off on the repository tasks: the model rarely delegates](#stage-261) | 2026-12-05 | Stage 256's comparison on the server: 1 subagent in 9 trials, cut short by the turn's fetch budget. The criterion "fewer tokens in the main context" is not met. No code change |
 | 262 | [In the single loop a markup fence is not unrun code](#stage-262) | 2026-12-05 | The in-loop code-not-run check bounced a correct HTML snippet into `execute_code` in 6 of 6 brand-guidelines trials. The single loop now requires a programming-language fence, as the analyze peer did; the frozen peers keep stage 98's rule |
 | 263 | [A create-mode task that ends in layer rules](#stage-263) | 2026-12-05 | `gis_harness.create_tasks` gains L1, a plain request for a layer-management plugin, verified by what the stored rules do to three probe layers through the host's checker and the page's matcher. Harness only; the server run is the measurement |
+| 264 | [A grading tree is a git repository of its own](#stage-264) | 2026-12-05 | The seeded reruns refused S2's working fix twice for one base test whose `git check-ignore` exits 128 in the grading container. Each grading tree now gets a fresh repository: an index, no history, nothing of the host's |
+| 265 | [A package test the change rewrote, in the plugin scope](#stage-265) | 2026-12-05 | S3 had to rewrite a base panel test that pinned the words the task removes. The plugin scope put the base's version back and counted its failure, so the task could not pass. It now gets stage 190's rule: the base's version runs with that file's failures excused for review, and the change's version has to pass |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25366,3 +25368,85 @@ browser, with a rules plugin written by hand. It left open whether deepseek-v4-f
 
 **Not measured yet.** The prototype server's create run with `--tasks L1`, 3 trials, is the
 measurement.
+
+## Stage 264 — A grading tree is a git repository of its own {#stage-264}
+
+*2026-12-05. `agent_runtime/admin_gate.py` (`own_git`), `rag_pipeline/tests/test_admin_gate.py`.*
+
+**Why, measured.** The prototype server reran the seeded tasks on 1fb981f (container s-create6,
+Lumen deepseek-v4-flash). S2 ("fix a known bug", core, base 15eb33b) took 55 of 60 engine steps,
+passed its 71 own tests and both hidden tests, and was refused:
+- base suite 6080 passed, 1 failed, 39 skipped;
+- the one failure was `test_admin_frontend.py::test_gateway_env_is_never_committed`, which stage 259
+  named as failing on the base too.
+
+It was refused for the same test in stage 259's run. Stage 259 made the test skip outside a
+checkout, but S2's base predates that, and the grade is the base's tests. The test runs `git
+check-ignore`. In a worktree `.git` is a file naming the repository's git directory on the host,
+and the grading container mounts only the tree, so git exits 128. Stage 259 named such failures
+and deliberately did not excuse them: a base test failing on both sides may be the task itself.
+So the fix is where the grade runs, not in the verdict.
+
+**What changed.** `own_git(tree)` replaces the worktree's `.git` file with a fresh repository: `git
+init` with no template, then `git add -A`. It runs for the change's tree after `prepare_tree` and
+for the base tree after it is checked out.
+- A test asking git whether a file is ignored or tracked gets the checkout's answer.
+- The repository holds nothing of the host's: no commits, no other branches, no remote, and no
+  configuration. Git runs with `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1` while it
+  is made.
+- `grading_user` already hands the whole tree to the user the container runs as, so the
+  repository's owner matches and git does not refuse it as "dubious ownership".
+- Cost: one index of the tree per grading tree, seconds against a twelve-minute suite.
+
+**Tests** (`test_admin_gate.py`; both new ones fail with the change stashed):
+- `test_a_base_test_that_asks_git_about_the_checkout_passes_in_the_grading_tree`: a base test
+  asserts `.git` is a directory, `git check-ignore gateway.env` and `git ls-files`; a valid change
+  passes.
+- `test_the_grading_trees_repository_holds_nothing_of_the_hosts`: no log, no refs (a branch made
+  on the host is not there), no remote, the files tracked.
+- Stage 259's three tests used "`.git` is a directory" as their always-failing base test. That
+  now passes, so they use a test needing a file only one machine has.
+
+Gate tests: 71 passed. Admin tests: 292 passed.
+
+## Stage 265 — A package test the change rewrote, in the plugin scope {#stage-265}
+
+*2026-12-05. `agent_runtime/admin_gate.py`, `agent_runtime/admin_engine.py`
+(`check_change`), `rag_pipeline/tests/test_admin_gate.py`, `rag_pipeline/tests/test_admin_engine.py`.*
+
+**Why, measured.** In the same rerun S3 ("revise a prompt", plugin `notebook`, base 75d5af5)
+took 33 of 60 steps, passed the base suite (6041 passed, 0 failed) and both hidden tests, and was
+refused. Its own tests ran 37 passed, 1 failed:
+`test_notebook_panel.py::test_the_panel_is_a_widget_whose_controls_name_only_the_plugins_tools`.
+- At 75d5af5 that test asserts `"no network" in text` for the panel. The task asks the change to
+  remove exactly those words, so the test had to change.
+- The engine rewrote the test and was told, on that write, that a rewritten test is reviewed
+  (`REWRITTEN_TEST_NOTE`). Its own run of the package tests passed 38.
+- The gate's `prepare_tree` restores every test the change modified from the base. In the core
+  scope stage 190 then excuses failures inside a rewritten file for a person's review and runs the
+  change's version. The plugin scope did neither: it ran the base's version and counted the
+  failure. The task could not pass under any change.
+
+**Correction to stage 259.** It recorded S3's refusal as "a fair refusal". It was not: the gate
+counted a test the task required the change to rewrite.
+
+**What changed.** In the plugin scope a change's modified or deleted test files under its own
+package tests are `tests_rewritten`, as in the core scope:
+- the package's run uses the base's version and excuses failures in those files (`excused`);
+- the change's version of each modified file then runs (`rewritten_tests`) and has to pass;
+- a failure in any other test file of the package still counts;
+- the review notes and the report list the files and the excused tests, so the pull request asks
+  a person to read them;
+- the engine's `check_change` reports `tests_rewritten` in the plugin scope too.
+
+**Tests** (each new one fails with the change stashed, except the guard):
+- `test_a_package_test_the_change_rewrote_is_excused_for_review_and_its_new_version_must_pass`;
+- `test_the_changes_version_of_a_rewritten_package_test_still_has_to_pass`;
+- `test_a_failure_outside_the_rewritten_file_still_counts_in_the_plugin_scope` (a guard; passes
+  both ways);
+- `test_check_change_names_a_package_test_the_change_rewrote` (`test_admin_engine.py`).
+
+Admin tests: 292 passed. Full suite with both stages: 6443 passed, 40 skipped.
+
+**Also in the rerun, not changed here.** S1 and A1 died on Lumen "Upstream error" after 65 and 56
+minutes, with no change and no report. S1 is being retried.

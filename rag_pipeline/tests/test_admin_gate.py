@@ -713,17 +713,18 @@ def test_a_new_test_that_passes_on_the_base_is_reported_not_failed(repo):
 # The seeded rerun's S2 (2026-12-05) fixed its bug, passed its hidden tests and its own, and was
 # refused for test_admin_frontend.py::test_gateway_env_is_never_committed: `git check-ignore` exits
 # 128 in a worktree whose git directory is not in the container. It failed on the base as well.
-# This test fails in any worktree (its .git is a file), on the change and on the base alike.
+# Since stage 264 a grading tree is a git repository of its own, so the stand-in here is a test
+# that needs a file only one machine has: it fails on the change and on the base alike.
 
-WORKTREE_BOUND = (
+ENVIRONMENT_BOUND = (
     "from pathlib import Path\n\n\n"
     "def test_the_tree_is_a_full_checkout():\n"
-    "    assert (Path(__file__).resolve().parents[2] / '.git').is_dir()\n"
+    "    assert Path('/nonexistent/only-on-the-developers-machine').exists()\n"
 )
 
 
 def _with_environment_test(repo):
-    write(repo, {"rag_pipeline/tests/test_checkout.py": WORKTREE_BOUND})
+    write(repo, {"rag_pipeline/tests/test_checkout.py": ENVIRONMENT_BOUND})
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "a test the grading tree cannot pass")
 
@@ -767,3 +768,122 @@ def test_the_forged_task_still_fails_and_its_task_test_is_named(repo):
     base, head = change(repo, {**PLUGIN, f"{PKG}/doubler/__init__.py": FORGED})
     suite = ag.run_tests(repo, base, head, "doubler", targets=TARGETS, harness=False)["base_suite"]
     assert suite["ok"] is False and suite["fail_on_base_too"] == ["rag_pipeline/tests/test_task.py::test_the_task"]
+
+
+# --- stage 264: a grading tree is a git repository of its own ------------------------------------
+#
+# The seeded reruns' S2 was refused twice for test_gateway_env_is_never_committed alone: its
+# `git check-ignore` exited 128 in the grading container, which does not mount the host's git
+# directory that a worktree's .git file names.
+
+GIT_BOUND = (
+    "import subprocess\nfrom pathlib import Path\n\nROOT = Path(__file__).resolve().parents[2]\n\n\n"
+    "def test_secrets_are_ignored():\n"
+    "    assert (ROOT / '.git').is_dir(), 'the tree names a git directory somewhere else'\n"
+    "    out = subprocess.run(['git', '-C', str(ROOT), 'check-ignore', '-q', 'gateway.env'])\n"
+    "    assert out.returncode == 0\n\n\n"
+    "def test_the_code_is_tracked():\n"
+    "    out = subprocess.run(['git', '-C', str(ROOT), 'ls-files', 'agent_runtime/core.py'],\n"
+    "                         capture_output=True, text=True)\n"
+    "    assert out.stdout.strip() == 'agent_runtime/core.py'\n"
+)
+
+
+def test_a_base_test_that_asks_git_about_the_checkout_passes_in_the_grading_tree(repo):
+    write(repo, {".gitignore": "gateway.env\n", "rag_pipeline/tests/test_git_bound.py": GIT_BOUND})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a test that asks git")
+    base, head = change(repo, {"agent_runtime/core.py": "ANSWER = 42\nLIMIT = 1\n",
+                               "rag_pipeline/tests/test_limit.py":
+                                   "from agent_runtime import core\n\n\ndef test_the_limit():\n"
+                                   "    assert core.LIMIT == 1\n"})
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS)
+    assert report["verdict"] == "pass", report["reasons"]
+    assert report["tests"]["base_suite"]["failed"] == 0
+
+
+def test_the_grading_trees_repository_holds_nothing_of_the_hosts(repo, tmp_path):
+    base, head = change(repo, {"agent_runtime/core.py": "ANSWER = 42\n"})
+    git(repo, "branch", "secret-branch")
+    tree = tmp_path / "tree"
+    ag.prepare_tree(repo, base, head, None, tree)
+    try:
+        assert (tree / ".git").is_dir()
+        log = subprocess.run(["git", "-C", str(tree), "log", "--oneline"], capture_output=True, text=True)
+        assert log.returncode != 0 and not log.stdout, "no history"
+        refs = subprocess.run(["git", "-C", str(tree), "for-each-ref"], capture_output=True, text=True)
+        assert "secret-branch" not in refs.stdout and not refs.stdout.strip()
+        remotes = subprocess.run(["git", "-C", str(tree), "remote"], capture_output=True, text=True)
+        assert not remotes.stdout.strip()
+        tracked = subprocess.run(["git", "-C", str(tree), "ls-files"], capture_output=True, text=True)
+        assert "agent_runtime/core.py" in tracked.stdout.split()
+    finally:
+        git(repo, "worktree", "prune")
+
+
+# --- stage 265: a package test the change rewrote, in the plugin scope ----------------------------
+#
+# The seeded reruns' S3 was asked to stop the notebook panel saying "no network". The base's panel
+# test asserted those words, so the change had to rewrite it, and the engine was told a rewritten
+# test is reviewed. In the plugin scope the gate put the base's version back, ran it, and counted
+# its failure: the task could not pass. Core changes had stage 190's rule; packages did not.
+
+def _plugin_repo(repo):
+    write(repo, PLUGIN)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the doubler plugin")
+
+
+def _rewrite_doubler(repo, test_body):
+    return change(repo, {f"{PKG}/doubler/__init__.py": "def double(x):\n    return x + x + 0\n\nFACTOR = 3\n",
+                         f"{PKG_TESTS}/doubler/test_doubler.py": test_body},
+                  append_doc="\n## Stage 3\n\nThe doubler's factor, because the task asked.\n")
+
+
+PINNED = ("from agent_runtime.plugins.packages import doubler\n\n\n"
+          "def test_double():\n    assert doubler.double(21) == 42\n\n\n"
+          "def test_factor():\n    assert getattr(doubler, 'FACTOR', 2) == 2\n")
+
+
+def test_a_package_test_the_change_rewrote_is_excused_for_review_and_its_new_version_must_pass(repo):
+    write(repo, {f"{PKG_TESTS}/doubler/test_doubler.py": PINNED, **{k: v for k, v in PLUGIN.items()
+                                                                      if "test_doubler" not in k}})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a doubler whose test pins its factor")
+    base, head = _rewrite_doubler(repo, PINNED.replace("== 2\n", "== 3\n"))
+    report = ag.gate(repo, base, head, scope="plugin", targets=TARGETS)
+    assert report["verdict"] == "pass", report["reasons"]
+    own = report["tests"]["own_tests"]
+    assert own["excused"] == [f"{PKG_TESTS}/doubler/test_doubler.py::test_factor"]
+    assert report["tests"]["rewritten_tests"]["ok"] and report["tests"]["rewritten_tests"]["passed"] == 2
+    assert report["tests_rewritten"]["modified"] == [f"{PKG_TESTS}/doubler/test_doubler.py"]
+    assert any("test_factor fails on this change" in n for n in report["review"])
+    assert "test_doubler.py::test_factor" in ag.render(report)
+
+
+def test_the_changes_version_of_a_rewritten_package_test_still_has_to_pass(repo):
+    write(repo, {f"{PKG_TESTS}/doubler/test_doubler.py": PINNED, **{k: v for k, v in PLUGIN.items()
+                                                                      if "test_doubler" not in k}})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a doubler whose test pins its factor")
+    base, head = _rewrite_doubler(repo, PINNED.replace("== 2\n", "== 4\n"))
+    report = ag.gate(repo, base, head, scope="plugin", targets=TARGETS)
+    assert report["verdict"] == "fail"
+    assert report["tests"]["rewritten_tests"]["ok"] is False
+    assert any("the change's version of the tests it rewrote" in r for r in report["reasons"])
+
+
+def test_a_failure_outside_the_rewritten_file_still_counts_in_the_plugin_scope(repo):
+    """Excusing is per file: a second, untouched package test that breaks still refuses it."""
+    write(repo, {**PLUGIN, f"{PKG_TESTS}/doubler/test_doubler.py": PINNED,
+                 f"{PKG_TESTS}/doubler/test_other.py":
+                     "from agent_runtime.plugins.packages import doubler\n\n\n"
+                     "def test_double_again():\n    assert doubler.double(2) == 4\n"})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "two doubler tests")
+    base, head = change(repo, {f"{PKG}/doubler/__init__.py": "def double(x):\n    return 42\n\nFACTOR = 3\n",
+                               f"{PKG_TESTS}/doubler/test_doubler.py": PINNED.replace("== 2\n", "== 3\n")},
+                        append_doc="\n## Stage 3\n\nA broken doubler.\n")
+    report = ag.gate(repo, base, head, scope="plugin", targets=TARGETS)
+    assert report["verdict"] == "fail"
+    assert f"{PKG_TESTS}/doubler/test_other.py::test_double_again" in report["tests"]["own_tests"]["failing"]

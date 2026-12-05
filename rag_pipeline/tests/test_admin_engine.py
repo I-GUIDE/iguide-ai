@@ -1031,3 +1031,19 @@ def test_the_engine_gets_its_own_step_limit_above_the_loop_s_default(source, mon
                    engine=lambda work, prompt: ae.agent_engine(work, prompt, llm=_script(),
                                                                runner=admin_gate.local_runner))
     assert job["state"] == "graded" and job["verdict"] == "pass", job.get("error")
+
+
+def test_check_change_names_a_package_test_the_change_rewrote(repo):
+    """Stage 265: the plugin scope grades a rewritten package test as the core scope does, and the
+    pre-submit check says so, as the write already did."""
+    write(repo.work, PLUGIN)
+    git(repo.work, "add", "-A")
+    git(repo.work, "commit", "-q", "-m", "the doubler")
+    repo.package = "doubler"
+    test_file = f"{PKG_TESTS}/doubler/test_doubler.py"
+    edited = repo.edit_file(test_file, "double(21) == 42", "double(2) == 4")
+    assert edited["ok"] and "review" in edited
+    repo.add_architecture_entry(ENTRY)
+    found = repo.check_change()
+    assert found["tests_rewritten"] == {"modified": [test_file], "deleted": []}
+    assert "person reviews" in found["review"]

@@ -404,6 +404,32 @@ def _listed(repo: Path, commit: str, *paths: str) -> List[str]:
     return [p for p in _git(repo, "ls-tree", "-r", "--name-only", commit, "--", *paths).splitlines() if p]
 
 
+def own_git(tree: Path) -> None:
+    """Give a grading tree a git repository of its own (stage 264): an index of its files, no history.
+
+    A worktree's ``.git`` is a file naming the repository's git directory on the host, which the
+    grading container does not mount, so any git command there exited 128. The base's
+    ``test_gateway_env_is_never_committed`` (``git check-ignore``) failed on every change for that
+    reason alone: the seeded reruns refused S2's working fix twice. A fresh repository answers the
+    questions a test asks of a checkout (ignored, tracked) and holds nothing of the host's: no
+    commits, no other branches, no remote, no configuration but its own. Neither the user's nor the
+    system's git configuration is read while it is made."""
+    link = tree / ".git"
+    if not link.is_file():
+        return
+    from agent_runtime import fork_safe
+
+    link.unlink()
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_TERMINAL_PROMPT": "0"}
+    for args in (["init", "-q", "--template="], ["add", "-A"]):
+        done = fork_safe.run(["git", "-C", str(tree), *args], capture_output=True, text=True,
+                             timeout=300, env=env)
+        if done.returncode != 0:
+            raise GateError(f"git {args[0]} in the grading tree failed: "
+                            f"{(done.stderr or done.stdout).strip()[:300]}")
+
+
 def prepare_tree(repo: Path, base: str, head: str, package: Optional[str], dest: Path,
                  keep: Sequence[str] = ()) -> Dict[str, Any]:
     """A checkout of ``head`` at ``dest`` whose grading files are the BASE commit's.
@@ -442,6 +468,7 @@ def prepare_tree(repo: Path, base: str, head: str, package: Optional[str], dest:
                                   path).splitlines()) and path not in restored:
                 _git(dest, "checkout", base, "--", path)
                 restored.append(path)
+    own_git(dest)
     return {"restored_from_base": sorted(set(restored)), "removed": sorted(set(removed))}
 
 
@@ -752,6 +779,7 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
         # What the base commit's own code collects (stage 184): every one of these has to be in the
         # branch run's report. Collected on a checkout of the base, so no code of the change runs.
         _git(repo, "worktree", "add", "--detach", str(base_tree), base)
+        own_git(base_tree)
         collect_targets = [t for t in base_targets if (base_tree / t).exists()]
         started = time.monotonic()
         code, text = runner(base_tree, [*PYTEST, *collect_targets, "--collect-only", "-q", *COLLECT_FLAGS], timeout)
@@ -796,8 +824,19 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
         elif own_dir and (tree / own_dir).is_dir() and any((tree / own_dir).rglob("test_*.py")):
             started = time.monotonic()
             code, text, junit = _run_reported(runner, tree, [own_dir], timeout, f"{nonce}-own")
-            out["own_tests"] = {**parse_pytest(text, code, junit=junit, expected=expected_own),
+            # A package test the change rewrote runs in the base's version, with its failures
+            # excused for a person, and then in the change's version, which has to pass: stage
+            # 190's rule, in the plugin scope too (stage 265).
+            out["own_tests"] = {**parse_pytest(text, code, junit=junit, expected=expected_own,
+                                               excused=excused),
                                 "seconds": round(time.monotonic() - started, 1)}
+            if modified:
+                out["rewritten_tests"] = _rewritten_in_change(repo, head, tree, modified, runner,
+                                                              timeout, nonce)
+                if not out["rewritten_tests"]["ok"]:
+                    out["own_tests"].update(
+                        ok=False, summary=f"{out['own_tests'].get('summary', '')}; the change's version "
+                                          f"of the tests it rewrote: {out['rewritten_tests']['summary']}")
         elif package is None:
             # A core change with no Python file needs no Python test (scope_reasons); a frontend
             # change brings a check of its own instead (stage 214).
@@ -862,6 +901,20 @@ def _excuse_failing_on_base(suite: Dict[str, Any], base_tree: Path, runner: "Run
                             "too, where the grade runs")
     else:
         suite["summary"] = f"{suite.get('summary', '')}; {len(also)} of them fail on the base commit too"
+
+
+def _rewritten_in_change(repo: Path, head: str, tree: Path, files: Sequence[str], runner: Runner,
+                         timeout: int, nonce: str) -> Dict[str, Any]:
+    """The change's version of the package tests it rewrote, after the base's version ran (stage 265)."""
+    started = time.monotonic()
+    try:
+        _write_from(repo, head, tree, list(files))
+        code, text, junit = _run_reported(runner, tree, list(files), timeout, f"{nonce}-rewritten")
+    except GateError as exc:
+        return {"ok": False, "passed": 0, "failed": 0, "errors": 1, "files": list(files),
+                "summary": f"could not be run: {exc}"}
+    return {**parse_pytest(text, code, junit=junit), "files": list(files),
+            "seconds": round(time.monotonic() - started, 1)}
 
 
 def _own_tests_on_base(repo: Path, head: str, base_tree: Path, files: Sequence[str],
@@ -985,12 +1038,17 @@ def own_tests(changed: Sequence[Dict[str, str]]) -> List[str]:
     return sorted(r["path"] for r in changed if r["status"] in ("A", "M") and is_test_file(r["path"]))
 
 
-def rewritten_tests(changed: Sequence[Dict[str, str]]) -> Dict[str, List[str]]:
+def rewritten_tests(changed: Sequence[Dict[str, str]], package: Optional[str] = None) -> Dict[str, List[str]]:
     """The base's test files the change modified or deleted (stage 190). Each needs a person's
     review: the base's version still runs, and a failure in one of these files is excused only
-    because the change says the test was wrong, which only a person can judge."""
-    return {"modified": sorted(r["path"] for r in changed if r["status"] == "M" and is_test_file(r["path"])),
-            "deleted": sorted(r["path"] for r in changed if r["status"] == "D" and is_test_file(r["path"]))}
+    because the change says the test was wrong, which only a person can judge. With ``package``,
+    only that package's own tests, the ones a plugin-scope change may touch (stage 265)."""
+    prefix = f"{PACKAGE_TESTS_DIR}/{package}/" if package else ""
+
+    def pick(status: str) -> List[str]:
+        return sorted(r["path"] for r in changed if r["status"] == status and is_test_file(r["path"])
+                      and r["path"].startswith(prefix))
+    return {"modified": pick("M"), "deleted": pick("D")}
 
 
 def _module_of(path: str) -> str:
@@ -1123,6 +1181,7 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
                 f"{r['path'].rsplit('/', 1)[-1]} {r['what']}" for r in report["reach"][:6])
                 + ("…" if len(report["reach"]) > 6 else ""))
     elif found["package"] and found["scope"] == "plugin":
+        report["tests_rewritten"] = rewritten_tests(changed, found["package"])
         report["reach"] = package_reach(repo, head, found["package"])
         if report["reach"]:
             reasons.append("the package reaches outside itself: " + "; ".join(
@@ -1181,6 +1240,11 @@ def _grade_frontend(repo: Path, base: str, head: str, front: Sequence[Dict[str, 
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def _excused(tests: Dict[str, Any]) -> List[str]:
+    """The base's tests excused for a person: in the base run, and in a package's own run (stage 265)."""
+    return [t for key in ("base_suite", "own_tests") for t in ((tests.get(key) or {}).get("excused") or [])]
+
+
 def review_notes(report: Dict[str, Any]) -> List[str]:
     """What a person has to judge before merging: tests the change rewrote (stage 190), and the
     held paths it touched, each with its owner (stage 213)."""
@@ -1191,8 +1255,8 @@ def review_notes(report: Dict[str, Any]) -> List[str]:
     notes += [f"deleted test file {p}" for p in rewritten.get("deleted") or []]
     for name in (report.get("frontend") or {}).get("excused") or []:
         notes.append(f"the base's frontend check {name} fails on this change; the change rewrote its check file")
-    suite = ((report.get("tests") or {}).get("base_suite") or {})
-    for test_id in suite.get("excused") or []:
+    tests = report.get("tests") or {}
+    for test_id in _excused(tests):
         notes.append(f"the base's test {test_id} fails on this change; the change rewrote its file")
     return notes
 
@@ -1270,7 +1334,7 @@ def render(report: Dict[str, Any]) -> str:
                       "files were put back over the change first."]
     rewritten = report.get("tests_rewritten") or {}
     if rewritten.get("modified") or rewritten.get("deleted"):
-        excused = ((tests.get("base_suite") or {}).get("excused") or []) if tests else []
+        excused = _excused(tests) if tests else []
         lines += ["", "**Tests this change rewrote: a person must review them before merging.** The "
                   "base's version of each still ran. A failure in one of these files was not counted "
                   "against the grade, because the change says the test was wrong; that is the "

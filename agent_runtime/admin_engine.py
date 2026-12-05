@@ -744,6 +744,10 @@ class RepoTools:
                                "architecture_entry_lines": added}
         if self.scope == "plugin":
             out["package"] = found["package"]
+            rewritten = admin_gate.rewritten_tests(changed, found["package"]) if found["package"] else {}
+            if rewritten.get("modified") or rewritten.get("deleted"):
+                out["tests_rewritten"] = rewritten        # graded as in the core scope (stage 265)
+                out["review"] = "a person reviews these tests before the change is merged"
         else:
             out["core_footprint"] = self.core_footprint(changed)
             out["own_tests"] = admin_gate.own_tests(changed)
