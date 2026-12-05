@@ -227,3 +227,31 @@ def test_a_real_publication_reaches_grade_one(tmp_path):
                                            "tests.json": json.dumps([case]).encode()})
     assert rec["verification"]["grade"] == 1, rec["verification"]
     assert rec["verification"]["reproduces"]["claims"][0]["value"] == 2.81
+
+
+
+def test_a_rounded_quote_in_a_real_manual_reaches_grade_one(tmp_path):
+    """HEC-22 (FHWA, public domain), the harness's C10 fixture: the manual reports the spread to
+    one decimal ("T = 2.7 m") and the plugin returns two (2.73). The quoted number is the expected
+    value to the quote's own rounding, so the claim holds (stage 241)."""
+    src = Path(__file__).resolve().parents[2] / "gis_harness" / "fixtures" / "create" / "hec22_gutter_flow.pdf"
+    fid = file_store.create_output_file_from_path(src, filename="hec22_gutter_flow.pdf")["file_id"]
+    out = json.loads(read_tool().invoke({"file_id": fid}))
+    assert out["ok"], out
+    tool = (b"def run(args, files):\n"
+            b"    q, n = float(args['discharge_m3s']), float(args['manning_n'])\n"
+            b"    sx, sl = float(args['cross_slope']), float(args['longitudinal_slope'])\n"
+            b"    return {'spread_m': round((q * n / (0.376 * sx ** 1.67 * sl ** 0.5)) ** 0.375, 2)}\n")
+    params = {k: {"type": "number", "description": k} for k in
+              ("discharge_m3s", "manning_n", "cross_slope", "longitudinal_slope")}
+    manifest = {"name": "gutter-spread", "description": "HEC-22 gutter spread.", "license": "MIT",
+                "tool": {"name": "gutter_spread_tool", "description": "Spread T by Equation 4-2.",
+                         "parameters": params},
+                "provenance": {"from": "paper", "sha256": out["sha256"], "note": "Equation 4-2, Example 4-1"}}
+    case = {"name": "example 4-1", "args": {"discharge_m3s": 0.05, "manning_n": 0.016, "cross_slope": 0.02,
+                                            "longitudinal_slope": 0.01},
+            "expect": {"spread_m": {"approx": 2.73, "tol": 0.005}}, "reproduces": {"quote": "T = 2.7 m"}}
+    rec = user_skills.create(user(ALICE), {"plugin.json": json.dumps(manifest).encode(), "tool.py": tool,
+                                           "tests.json": json.dumps([case]).encode()})
+    assert rec["verification"]["grade"] == 1, rec["verification"]
+    assert rec["verification"]["reproduces"]["claims"][0]["value"] == 2.7

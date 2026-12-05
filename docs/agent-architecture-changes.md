@@ -253,6 +253,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 238 | [A source whose result no test reproduces is labelled](#stage-238) | 2026-12-05 | The plan's "a paper without available data is graded and labelled as such". A plugin made from a paper or a repository, none of whose tests claims a number the source reports, keeps its grade, and the record and the card say its expected values are the author's own |
 | 239 | [A follow-up that can tell a plugin from none](#stage-239) | 2026-12-05 | From 236.1: C1 to C5's follow-ups were answered as well and as fast without the plugin. C8 is a paper whose depth-damage coefficients exist only in it, and its follow-up is 40 buildings in a CSV. Both arms get the paper and the file, so the plugin is the only difference |
 | 240 | [A real publication in the create harness: TR-55 Chapter 2](#stage-240) | 2026-12-05 | The plan's "three open papers, each with a known result". USDA NRCS TR-55 (1986) is a US Government work in the public domain; its Chapter 2 is a 17-page PDF fixture. Example 2-1 reports 2.81 in of runoff, and the host's quote check reaches grade 1 on the real PDF |
+| 241 | [A second real publication: HEC-22's gutter spread](#stage-241) | 2026-12-05 | FHWA's Urban Drainage Design Manual (public domain), five pages with Equation 4-2 and Example 4-1, which reports a spread of 2.7 m. The plugin returns 2.73; the host accepts the quote to its own rounding |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24091,3 +24092,44 @@ Hydrology for Small Watersheds*, second edition, June 1986.
 
 **Still short of the plan.** Two of the three papers. Public-domain government publications with
 worked examples are the easiest kind to add: USGS techniques and NOAA technical memoranda.
+
+## Stage 241 — A second real publication: HEC-22's gutter spread {#stage-241}
+
+*2026-12-05. `gis_harness/fixtures/create/hec22_gutter_flow.pdf` (new), `gis_harness/create_tasks.py`,
+`tests/test_create_tasks.py`, `rag_pipeline/tests/test_paper_sources.py`. The plan's "three open
+papers".*
+
+**The publication.** FHWA, *Hydraulic Engineering Circular No. 22: Urban Drainage Design Manual*,
+third edition (FHWA-NHI-10-009, September 2009, revised August 2013). The PDF was taken from
+fhwa.dot.gov, and its pages are marked archived, superseded by the fourth edition of 2024.
+- **Why this one.** It is a US Government work in the public domain, and its method differs from
+  TR-55's.
+- **The fixture.** Its cover and pages 4-8 to 4-11 (section 4.3.2.1): Equation 4-2, `Q = (Ku/n)
+  Sx^1.67 SL^0.5 T^2.67` with Ku = 0.376 in SI units, and Example 4-1. That is 5 pages, 820 KB;
+  most of the size is the pages' figures and watermark.
+- **The result it reports.** Example 4-1 has SL = 0.010, Sx = 0.020, n = 0.016 and a flow of
+  0.05 m³/s, and gives a spread of "T = 2.7 m". The equation gives 2.735.
+- **A typo in the source.** Solution 2 writes "Qn = 0.22 ft3/s" where it means 0.022, which is
+  how real sources read.
+
+**Change.**
+- **The task.** C10 asks for `gutter_spread_tool` in SI units, tested so that it reproduces
+  Example 4-1.
+- **Hidden cases.** Twice the example's flow gives 3.55 m. Smooth asphalt (n = 0.013) with a
+  steeper cross slope (0.03), a gentler longitudinal slope (0.005) and 0.08 m³/s gives 2.67 m.
+- **The follow-up** is closed form: 2.83 m.
+- **Grade 1 on a rounded quote.** The manual reports one decimal and the task asks for two. The
+  host's rule takes the quoted number as the expected value to the quote's own rounding: 2.7 ±
+  0.05 holds 2.73. The case's tolerance has to be within 1% of the quoted 2.7.
+
+**Tests.**
+- `tests/test_create_tasks.py::test_c10_s_numbers_are_the_manual_s_own` reads the PDF through
+  the extraction pipeline's reader. It finds Equation 4-2's `Ku = 0.376` and Example 4-1's
+  `T = 2.7 m`, and recomputes the example, the hidden values and the follow-up.
+- `rag_pipeline/tests/test_paper_sources.py::test_a_rounded_quote_in_a_real_manual_reaches_grade_one`
+  takes a plugin returning 2.73, quoting "T = 2.7 m", to grade 1 against the host's copy of the
+  real PDF.
+- The create harness and paper sources together: 29 passed.
+
+**Where the plan's papers stand.** There are two real publications, TR-55 and HEC-22, and two
+written for the harness, C4 and C8. The plan asks for three open papers.

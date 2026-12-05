@@ -235,6 +235,32 @@ TASKS: Sequence[CreateTask] = (
         follow_up="By the TR-55 runoff equation, how many inches of runoff does 3.5 inches of 24-hour "
                   "rainfall produce on a curve number of 85? Give it to 2 decimals.",
         follow_up_answer=(2.02, 0.005)),
+    # A second real publication (stage 241): FHWA HEC-22, Urban Drainage Design Manual, 3rd edition
+    # (2009, revised 2013), a US Government work in the public domain: its cover and the four pages
+    # of section 4.3 with Equation 4-2 and Example 4-1, which reports a spread of 2.7 m for
+    # 0.05 m3/s in a uniform gutter. The worked text has its own typo (0.22 for 0.022), as sources do.
+    CreateTask(
+        "C10", "a paper",
+        "Implement the gutter spread of the HEC-22 pages I attached (hec22_gutter_flow.pdf), "
+        "Equation 4-2 in SI units, as a tool named gutter_spread_tool. Parameters: discharge_m3s, "
+        "manning_n, cross_slope and longitudinal_slope (numbers, slopes in m/m). It returns "
+        "{\"spread_m\": the spread T in metres, rounded to 2 decimals}. Test it so it reproduces "
+        "the spread of Example 4-1.",
+        tool="gutter_spread_tool",
+        attach=("hec22_gutter_flow.pdf",),
+        hidden=[{"name": "double the example's flow",
+                 "args": {"discharge_m3s": 0.1, "manning_n": 0.016, "cross_slope": 0.02,
+                          "longitudinal_slope": 0.01},
+                 "expect": {"spread_m": {"approx": 3.55, "tol": 0.005}}},
+                {"name": "smooth asphalt, steeper cross slope",
+                 "args": {"discharge_m3s": 0.08, "manning_n": 0.013, "cross_slope": 0.03,
+                          "longitudinal_slope": 0.005},
+                 "expect": {"spread_m": {"approx": 2.67, "tol": 0.005}}}],
+        reproduce=True,
+        follow_up="By HEC-22's Equation 4-2 in SI units, what is the spread of 0.12 m3/s in a uniform "
+                  "gutter with Manning's n of 0.015, a cross slope of 0.025 and a longitudinal slope "
+                  "of 0.02? Give it in metres to 2 decimals.",
+        follow_up_answer=(2.83, 0.005)),
 )
 
 

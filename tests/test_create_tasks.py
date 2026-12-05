@@ -126,7 +126,7 @@ def test_one_task_per_starting_point_and_three_repositories_with_their_fixtures(
     assert [t.starting_point for t in ct.TASKS] == ["description", "description with a file",
                                                     "this conversation", "a paper", "a repository",
                                                     "a repository", "a repository", "a paper",
-                                                    "a paper"]
+                                                    "a paper", "a paper"]
     repos = {t.prompt.split("https://github.com/")[1].split()[0].split("/tree/")[0] for t in ct.TASKS
              if t.starting_point == "a repository"}
     assert repos == {"I-GUIDE/iguide-ai", "geopy/geopy", "chrisveness/geodesy"}
@@ -321,3 +321,23 @@ def test_c9_s_numbers_are_the_chapter_s_own():
     s60 = 1000 / 60 - 10
     assert round((1.0 - 0.2 * s60) ** 2 / (1.0 + 0.8 * s60), 2) > 0.005, "the bare equation fails that case"
     assert ct.answer_correct(f"{runoff(3.5, 85):.2f}", c9.follow_up_answer)
+
+
+def test_c10_s_numbers_are_the_manual_s_own():
+    """HEC-22 section 4.3 as the extraction pipeline reads it: Equation 4-2 with Ku = 0.376 and
+    Example 4-1's spread of 2.7 m, recomputed, and the hidden values from the same equation."""
+    from extractors.publication_extractor import read_document
+
+    text = " ".join(read_document(str(ct.FIXTURES / "hec22_gutter_flow.pdf"))[0].split())
+    assert "Ku = 0.376" in text and "T = 2.7 m" in text and "Example 4-1" in text
+
+    def spread(q, n, sx, sl):
+        return (q * n / (0.376 * sx ** 1.67 * sl ** 0.5)) ** 0.375
+
+    assert round(spread(0.05, 0.016, 0.020, 0.010), 1) == 2.7
+    c10 = {t.id: t for t in ct.TASKS}["C10"]
+    for case in c10.hidden:
+        a, e = case["args"], case["expect"]["spread_m"]
+        got = spread(a["discharge_m3s"], a["manning_n"], a["cross_slope"], a["longitudinal_slope"])
+        assert abs(round(got, 2) - e["approx"]) <= e["tol"], case["name"]
+    assert ct.answer_correct(f"{spread(0.12, 0.015, 0.025, 0.02):.2f}", c10.follow_up_answer)
