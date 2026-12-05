@@ -403,7 +403,9 @@ conversation only.
   host's tests. On the server (create-lumen-2) 0 of 12 paper and repository trials claimed the result they
   tested; [stage 244](agent-architecture-changes.md#stage-244) tells a passing draft where the claim goes.
   On its rerun every submitted trial that could claim a result reached grade 1, and 10 of 24 were not
-  submitted; [stage 252](agent-architecture-changes.md#stage-252) fixes the four causes.
+  submitted; [stage 252](agent-architecture-changes.md#stage-252) fixes the four causes. On 5d6cecc, C4 to C11
+  submitted 23 of 24, all verified, and 20 reached grade 1
+  ([stage 260](agent-architecture-changes.md#stage-260)).
   [Stage 238](agent-architecture-changes.md#stage-238): the label)
 - a follow-up task is solved with the plugin in fewer model calls than without it, at equal
   correctness (the with-and-without baseline Anthropic's skill-creator uses);
@@ -411,7 +413,9 @@ conversation only.
   the plugin, in as few calls without it; the follow-ups are within the model's reach.
   [Stage 239](agent-architecture-changes.md#stage-239) adds C8, whose method is in a paper alone.
   [Stage 246](agent-architecture-changes.md#stage-246): C10 is the first to discriminate, 3/3 correct with
-  the plugin and 0/3 without at equal calls, because the plugin keeps the manual's printed exponents)
+  the plugin and 0/3 without at equal calls, because the plugin keeps the manual's printed exponents.
+  [Stage 260](agent-architecture-changes.md#stage-260) repeats it: C10 alone discriminates, by 0.01 m; the other
+  seven are 3/3 both ways at the same calls)
 - a second user's request for a private plugin's id answers 404;
   (holds: `test_user_skills.py`, the store's 404 for any item the caller may not see)
 - a draft whose description carries an instruction is shown whole on the approval card.
@@ -638,8 +642,9 @@ a fourth top tab, because a skill is found, installed and shared the same way a 
   answer with it also opened with the model's planning, a finding still to measure)
 - a skill saved from a conversation reproduces that conversation's answer in fewer model calls
   than without it (the with-and-without baseline);
-  (not measured; create mode saves a skill since [stage 250](agent-architecture-changes.md#stage-250), and the
-  create harness's S1 and S2 measure it, [stage 251](agent-architecture-changes.md#stage-251))
+  (not met, [stage 260](agent-architecture-changes.md#stage-260): S1 and S2 saved a verified skill in 6 of 6 trials;
+  the follow-up was 3 of 3 correct with the skill and 3 of 3 without, at 3 model calls each. The answer is
+  within the model's reach without it, as the plugin follow-ups were before C10)
 - an exported skill passes the specification's reference validator (`skills-ref validate`);
   (holds, stage 247: `skills-ref validate` 0.1.1 passes the five shipped skills and a store export;
   `test_agent_skills.py` mirrors its rules offline, and the store warns on a field outside the format)

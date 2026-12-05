@@ -151,7 +151,18 @@ def fetch_for_draft(session: str, url: str, *, path: str = "", ref: str = "",
     from agent_runtime.user_skills import _clean_path
 
     repo = skill_sources.parse_repo(url, path=path, ref=ref)
-    commit, licence, _names, files = (fetch or skill_sources.fetch_repository)(repo)
+    fetcher = fetch or skill_sources.fetch_repository
+    commit, licence, names, files = fetcher(repo)
+    named_file = ""
+    if repo.path and not files and repo.path.strip("/") in set(names):
+        # The path names a FILE, the one the model means to wrap (C7 t3 on the server, stage 260).
+        # Read as a directory it held nothing, and the snapshot was empty. Its directory is what is
+        # snapshot instead: the file, its neighbours and the README beside them.
+        import dataclasses
+
+        named_file = repo.path.strip("/")
+        repo = dataclasses.replace(repo, path=named_file.rpartition("/")[0], ref=repo.ref or commit)
+        commit, licence, names, files = fetcher(repo)
     workspace = session_workspace_dir(session)
     if workspace is None:
         raise SourceRefused("no code-execution workspace is available for this conversation")
@@ -185,7 +196,8 @@ def fetch_for_draft(session: str, url: str, *, path: str = "", ref: str = "",
            "url": repo.web_url(commit)}
     _remember(session, row)
     return {**row, "snapshot": f"{SOURCE_DIR}/{repo.repo}/", "files": kept[:MAX_LISTED],
-            "files_kept": len(kept), "files_skipped": skipped, "units": units[:MAX_UNITS]}
+            "files_kept": len(kept), "files_skipped": skipped, "units": units[:MAX_UNITS],
+            **({"named_file": named_file} if named_file else {})}
 
 
 # --- grade 1 -----------------------------------------------------------------------------------

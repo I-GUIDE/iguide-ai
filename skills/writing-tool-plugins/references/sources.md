@@ -13,7 +13,8 @@ already seen those values.
 ## A public GitHub repository
 
 Call `plugin_source_repository` with its address. It returns the pinned commit, the licence, the
-files, and which functions can be called on their own.
+files, and which functions can be called on their own. `path` may name a directory or the one
+file you mean to wrap; for a file, the snapshot is its directory, under `plugin_source/<repo>/`.
 
 - Copy the code you wrap into `tool.py`. The plugin has to be self-contained.
 - A method in another language (JavaScript, R, C, Julia, Fortran ...) arrives as its source:

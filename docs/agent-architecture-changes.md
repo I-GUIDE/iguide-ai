@@ -272,6 +272,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 257 | [A skill's own licence, and only an open one lets a copy be shared](#stage-257) | 2026-12-05 | From the server's run of stage 255: the preview reads each skill's licence file and front matter, and sharing a fetched skill needs a licence the host recognises as open. Also records the run and the clarify run of stage 249 |
 | 258 | [The answer is the model's last reply, never a tool's output or the user's words](#stage-258) | 2026-12-05 | `extract_final_answer` walked back to the first message with text, so a run ending on an empty reply sent the last tool's JSON, a check's observation or the question as the answer, and the single loop's writer never ran. Also: MG06 and PAN read from the per-run answers, and the clarify grader reads the marked cell first |
 | 259 | [The gate names a failure the base has too, and one test stops failing in its container](#stage-259) | 2026-12-05 | From the seeded rerun: S2's correct fix was refused for `test_gateway_env_is_never_committed`, whose `git check-ignore` exits 128 in the gate's container. The test skips there now, and the gate re-runs failing tests on the base and names those that fail there too. They still count. Records the rerun |
+| 260 | [A source path that names a file snapshots its directory](#stage-260) | 2026-12-05 | From the create run on 5d6cecc (C4–C11: 23/24 verified, 20/24 at grade 1; S1, S2: 6/6): C7 t3 named the file it meant to wrap, the path was read as a directory, and the snapshot held nothing. Records the run |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25167,4 +25168,74 @@ change.
 - The forged task: its task test is named and the suite still fails.
 
 The gate's 69 tests pass.
+
+## Stage 260 — A source path that names a file snapshots its directory {#stage-260}
+
+*2026-12-05. `agent_runtime/plugin_sources.py`, `agent_runtime/create_mode.py`,
+`skills/writing-tool-plugins/references/sources.md`, `rag_pipeline/tests/test_plugin_sources.py`,
+`docs/plugin-system-plan.md`.*
+
+**The create run on 5d6cecc** (prototype server; image `dsh-5d6cecc` on `s-create5`; Lumen
+deepseek-v4-flash; 3 trials; `--follow-up 3`). It tests stage 252's four fixes.
+
+| task | verified | grades | grade 1 | median s | median calls |
+|---|---|---|---|---|---|
+| C4 | 3/3 | 1, 1, 1 | 3/3 | 53 | 9 |
+| C5 | 3/3 | 1, 1, 1 | 3/3 | 49 | 11 |
+| C6 | 3/3 | 2, 1, 2 | 1/3 | 51 | 11 |
+| C7 | 2/3 | 1, 1, — | 2/3 | 60 | 13 |
+| C8 | 3/3 | 1, 1, 1 | 3/3 | 67 | 14 |
+| C9 | 3/3 | 1, 1, 1 | 3/3 | 72 | 17 |
+| C10 | 3/3 | 2, 1, 1 | 2/3 | 59 | 13 |
+| C11 | 3/3 | 1, 1, 1 | 3/3 | 88 | 18 |
+
+- **23 of 24 submitted and verified, 20 at grade 1, 0 errors.** Stage 244's run had 0 at grade 1, and
+  stage 252's rerun left 10 of 24 unsubmitted.
+- **The create-mode turn-end check fired in 0 of 24, and had no occasion to.** No trial ended on a
+  refused submit. Six trials (C7 t2, C9 t1 and t2, C11 t1 to t3) had one refused submit and
+  resubmitted in the same turn, all reaching grade 1. C7 t2's refusal was the claim; the model
+  fixed it from the refusal's text. The check itself is untested by this run.
+- **The three below grade 1 are the model's choices, not a host refusal.**
+  - C6 t1 and t3 cited geopy's README number in a `note` but never quoted it. t2 quoted it and
+    reached grade 1, after a miles-for-kilometres slip the test caught.
+  - C10 t1 set its own tolerance, `{approx: 2.7, tol: 0.01}`, tighter than the paper's "2.7 m"
+    rounding. Its test refused 2.73, and it submitted with no claim.
+- **C7 t3 never started a draft, and the cause is the host's.** It called
+  `plugin_source_repository` with the path `latlon-ellipsoidal-vincenty.js`, the file it meant to
+  wrap. The path was read as a directory (`skill_sources._members` keeps what lies under it), so
+  the snapshot held 0 files. Stage 252's `next` then said the snapshot's README was
+  `latlon-ellipsoidal-vincenty.js/README.md`.
+  - The model looked for the file in the workspace, walked `/work/plugin_source` (empty), fetched
+    the raw file from the web, and fetched that README (404).
+  - The progress rule ended the turn after two steps added nothing new.
+  - Its answer said the run stopped before completion, with no false "ready".
+
+**Follow-ups** (3 per arm). With the plugin, every trial used it.
+
+| task | with: correct | median calls | without: correct | median calls |
+|---|---|---|---|---|
+| C4 to C7, C9, C11 | 3/3 each | 2 | 3/3 each | 2 |
+| C8 | 3/3 | 4 | 3/3 | 3 |
+| C10 | 3/3 | 2 | 0/3 | 2 |
+
+- **Only C10 discriminates, again, and by 0.01 m.** The plugin gives 2.83 m with the paper's
+  printed exponents (1.67, 0.375); without it the model computes 2.82 m from 5/3 and 3/8.
+
+**S1 and S2** (label `create-251-skill`, the skill saved from the conversation): 6 of 6 submitted and
+verified. Medians 33.3 s and 33.9 s, 9 calls.
+- Follow-up: 3 of 3 correct with the skill (loaded in every trial) and 3 of 3 without, 3 calls each.
+- No difference: S1's answer (118.30 km² in EPSG:32616) is within the model's reach without it.
+- The plan's criterion "fewer model calls than without it" is not met.
+
+**The change.** When the path names a file (`files` is empty and the path is among the
+repository's paths), `fetch_for_draft` snapshots the file's directory instead, pinned to the commit
+it already resolved, and says which file was named (`named_file`).
+- `next` names that file as provenance's path, and the README is the directory's.
+- The guide's `sources.md` says a path may name a file.
+
+**Tests, failing first.** Both new tests in `test_plugin_sources.py` failed before the change, the
+first with an empty snapshot. They use a fake fetch that, like `_members`, returns only what lies
+under the path.
+- A file at the root and a nested file each snapshot their directory.
+- The tool's `next` names `src/README.md` and the file, not `geod.ts/README.md`.
 

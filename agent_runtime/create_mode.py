@@ -853,7 +853,9 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                      "file you wrapped, from the repository's root}. If the repository reports a "
                      "result for this method, test it with \"reproduces\"."
                      + (f" This snapshot is the repository's {got['path']}/, so its README.md is "
-                        f"{got['path']}/README.md from the root." if got.get("path") else "")),
+                        f"{got['path']}/README.md from the root." if got.get("path") else "")
+                     + (f" You named the file {got['named_file']}: the snapshot is its directory, and "
+                        f"provenance's path is {got['named_file']}." if got.get("named_file") else "")),
         }, ensure_ascii=True, default=str)
 
     def plugin_source_paper(file_id: str) -> str:

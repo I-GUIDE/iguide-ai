@@ -304,3 +304,40 @@ def test_a_missed_quote_is_answered_with_the_source_s_nearest_lines(env):
     text = "Results\nThe mean distance was 202.42 km (σ = 3.1).\nOther text here.\n"
     near = ps.nearest_lines(text, "the mean distance was 202.42 km (sigma = 3.1)")
     assert near[0] == "The mean distance was 202.42 km (σ = 3.1)."
+
+
+def _fetch_like_members(files):
+    """As skill_sources.fetch_repository does: every path, and the files UNDER repo.path only."""
+    def fetch(repo):
+        head = repo.path.rstrip("/") + "/" if repo.path else ""
+        return COMMIT, "MIT", sorted(files), {p[len(head):]: b for p, b in files.items() if p.startswith(head)}
+    return fetch
+
+
+def test_a_path_that_names_a_file_snapshots_its_directory():
+    """C7 t3 on the server (stage 260): the model named the file it meant to wrap,
+    latlon-ellipsoidal-vincenty.js. The path was read as a directory, nothing is under a file, and
+    the snapshot held 0 files; the next step then pointed it at latlon-ellipsoidal-vincenty.js/README.md."""
+    files = {"README.md": README.encode(), "latlon-ellipsoidal-vincenty.js": b"export function inverse() {}\n",
+             "src/geod.ts": b"export const a = 6378137;\n", "src/notes.md": b"# notes\n"}
+    got = ps.fetch_for_draft("conv::codeexec", "octo/geodesy", path="latlon-ellipsoidal-vincenty.js",
+                             fetch=_fetch_like_members(files))
+    paths = [f["path"] for f in got["files"]]
+    assert "plugin_source/geodesy/latlon-ellipsoidal-vincenty.js" in paths and "plugin_source/geodesy/README.md" in paths
+    assert got["named_file"] == "latlon-ellipsoidal-vincenty.js" and got["path"] == ""
+    nested = ps.fetch_for_draft("conv::codeexec", "octo/geodesy", path="src/geod.ts",
+                                fetch=_fetch_like_members(files))
+    assert sorted(f["path"] for f in nested["files"]) == ["plugin_source/geodesy/geod.ts", "plugin_source/geodesy/notes.md"]
+    assert nested["named_file"] == "src/geod.ts" and nested["path"] == "src"
+
+
+def test_the_next_step_names_the_readme_of_the_directory_not_of_the_file(monkeypatch):
+    from agent_runtime import create_mode
+
+    files = {"README.md": README.encode(), "src/geod.ts": b"export const a = 1;\n", "src/README.md": b"# src\n"}
+    monkeypatch.setattr(skill_sources, "fetch_repository", _fetch_like_members(files))
+    tools = {t.name: t for t in create_mode.make_create_tools("conv::codeexec", "conv")}
+    out = json.loads(tools["plugin_source_repository"].invoke({"url": "octo/geodesy", "path": "src/geod.ts"}))
+    assert out["ok"] and out["named_file"] == "src/geod.ts"
+    assert "src/README.md from the root" in out["next"] and "geod.ts/README.md" not in out["next"]
+    assert "src/geod.ts" in out["next"], "the file the model named is the one to wrap"
