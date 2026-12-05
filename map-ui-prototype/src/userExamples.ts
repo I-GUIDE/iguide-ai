@@ -13,6 +13,28 @@ export type Visibility = 'private' | 'link' | 'published';
 
 export interface UserExampleFile { name: string; bytes: number; url: string }
 
+/** A skill, tool or subagent from the store an example needs (stage 225), as the viewer sees it.
+ *  One the viewer cannot see is only its id and `available: false`. */
+export interface ExamplePlugin {
+  id: string;
+  available: boolean;
+  name?: string;
+  kind?: 'skill' | 'plugin' | 'agent';
+  author?: string;
+  installed?: boolean;
+  on?: boolean;
+}
+
+/** What opening an example offers for its plugins: those to install, those installed but
+ *  switched off, and those the viewer cannot have. */
+export function pluginsToOffer(plugins: ExamplePlugin[] = []): { install: ExamplePlugin[]; switchOn: ExamplePlugin[]; unavailable: ExamplePlugin[] } {
+  return {
+    install: plugins.filter((p) => p.available && !p.installed),
+    switchOn: plugins.filter((p) => p.available && p.installed && !p.on),
+    unavailable: plugins.filter((p) => !p.available),
+  };
+}
+
 /** A user example has the built-in case's shape, so the panel shows and runs both the same way. */
 export interface UserExample extends Omit<DemoCase, 'files'> {
   source: 'user';
@@ -25,6 +47,8 @@ export interface UserExample extends Omit<DemoCase, 'files'> {
   /** Set when the owner's edit took a published example back to unpublished. */
   unpublishedByEdit?: string;
   copiedFrom?: string;
+  /** The plugins it needs (stage 225); naming one installs nothing. Absent from an older agent. */
+  plugins?: ExamplePlugin[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -55,16 +79,19 @@ export interface ExampleDraft {
   steps: DemoStep[];
   /** Names of the example's current files to keep (an edit). */
   keepFiles: string[];
+  /** Ids of the store items it needs (stage 225). */
+  plugins: string[];
 }
 
 export function emptyDraft(category: string): ExampleDraft {
-  return { title: '', description: '', category, tags: '', steps: [{ label: '', prompt: '' }], keepFiles: [] };
+  return { title: '', description: '', category, tags: '', steps: [{ label: '', prompt: '' }], keepFiles: [], plugins: [] };
 }
 
 export function draftFrom(ex: UserExample): ExampleDraft {
   return {
     title: ex.title, description: ex.blurb, category: ex.category, tags: ex.tags.join(', '),
     steps: ex.steps.map((s) => ({ ...s })), keepFiles: ex.files.map((f) => f.name),
+    plugins: (ex.plugins || []).map((p) => p.id),
   };
 }
 
@@ -111,6 +138,7 @@ export function exampleForm(d: ExampleDraft, newFiles: File[], editing: boolean)
     tags: parseTags(d.tags),
     steps: d.steps.filter((s) => s.prompt.trim() || s.label.trim())
       .map((s) => ({ label: s.label.trim(), prompt: s.prompt.trim() })),
+    plugins: [...new Set(d.plugins)],
   };
   if (editing) body.keepFiles = d.keepFiles;
   fd.append('example', JSON.stringify(body));

@@ -3,9 +3,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentConfig } from '../agentClient';
 import { DEMOS, demoBytes, demosByCategory, formatBytes, nextStep, type DemoCase } from '../demos';
 import { type ExampleDraft, type ExampleListing, type UserExample, copyExample, createExample, deleteExample,
-  forgetSharedExample, isUserExample, listExamples, openSharedExample, setPublished, shareExample, shareLink,
+  forgetSharedExample, isUserExample, listExamples, openSharedExample, pluginsToOffer, setPublished, shareExample, shareLink,
   unshareExample, updateExample } from '../userExamples';
 import { ExampleEditor } from './ExampleEditor';
+import { installSkill, setSkillOn } from '../skills';
 
 /** Whether the server knows who this is. 'none': the deployment identifies nobody (dev, demo). */
 export type ExampleIdentity = 'unknown' | 'none' | 'signed-out' | 'signed-in';
@@ -178,7 +179,8 @@ export function DemoPanel(p: Props) {
 
   if (editor) {
     const editing = editor.mode === 'edit' ? listing?.mine.find((c) => c.id === editor.id) : undefined;
-    return <ExampleEditor editing={editing} limits={listing?.limits} onSave={save} onCancel={() => setEditor(null)} />;
+    return <ExampleEditor editing={editing} limits={listing?.limits} onSave={save} onCancel={() => setEditor(null)}
+                          cfg={listing?.canCreate ? p.cfg : undefined} />;
   }
 
   if (!open) {
@@ -349,6 +351,48 @@ export function DemoPanel(p: Props) {
           </ul>
         </section>
       )}
+
+      {user && (user.plugins?.length || 0) > 0 && (() => {
+        // What the example needs (stage 225). Opening it offers each missing one; installing stays
+        // the viewer's own act, one press each, and is for their own turns only.
+        const offer = pluginsToOffer(user.plugins);
+        const KIND: Record<string, string> = { skill: 'skill', plugin: 'tool', agent: 'subagent' };
+        const installAll = () => act(async () => {
+          for (const x of offer.install) await installSkill(p.cfg, x.id);
+          for (const x of offer.switchOn) await setSkillOn(p.cfg, x.id, true);
+          await refresh();
+          setNotice('Installed and on for your turns. The steps can use them from your next message.');
+        });
+        return (
+          <section className="demosection" aria-label="Tools it uses">
+            <div className="demosectionhead"><h3>Tools it uses</h3>
+              {offer.install.length + offer.switchOn.length > 1 && (
+                <button type="button" className="demoexplain" disabled={acting} onClick={installAll}>Install all</button>
+              )}
+            </div>
+            {offer.install.length + offer.switchOn.length > 0 && (
+              <p className="demohint">The steps rely on these. Without them the agent works with what it has.</p>
+            )}
+            <ul className="explugins">
+              {(user.plugins || []).map((x) => (
+                <li key={x.id}>
+                  {x.available ? <span className="exp-name"><code>{x.name}</code> {KIND[x.kind || ''] || ''}{x.author ? ` · by ${x.author}` : ''}</span>
+                    : <span className="exp-name muted">a tool not available to you</span>}
+                  {x.available && !x.installed && (
+                    <button type="button" className="demoexplain" disabled={acting}
+                            onClick={() => act(async () => { await installSkill(p.cfg, x.id); await refresh(); setNotice(`Installed ${x.name} for your turns.`); })}>Install</button>
+                  )}
+                  {x.available && x.installed && !x.on && (
+                    <button type="button" className="demoexplain" disabled={acting}
+                            onClick={() => act(async () => { await setSkillOn(p.cfg, x.id, true); await refresh(); setNotice(`${x.name} is on for your turns.`); })}>Switch on</button>
+                  )}
+                  {x.available && x.installed && x.on && <span className="demofsize">installed</span>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })()}
 
       {phase !== 'ready' && (
         <div className="demostart">

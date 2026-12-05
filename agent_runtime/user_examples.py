@@ -61,6 +61,9 @@ MAX_TITLE = 120
 MAX_DESCRIPTION = 2000
 MAX_CATEGORY = 60
 MAX_TAGS = 12
+# The store items an example names as the plugins it needs (stage 225).
+MAX_PLUGINS = 8
+_PLUGIN_ID_RE = re.compile(r"^sk_[0-9a-f]{12}$")
 MAX_TAG = 40
 MAX_LABEL = 120
 MAX_PROMPT = 4000
@@ -261,8 +264,50 @@ def validate_definition(data: Any) -> Dict[str, Any]:
         # A step with no label is labelled by its question, cut short, so the list stays readable.
         label = _text(step.get("label"), f"step {n}'s label", MAX_LABEL) or prompt[:60]
         steps.append({"label": label, "prompt": prompt})
+    raw_plugins = data.get("plugins") or []
+    if not isinstance(raw_plugins, list):
+        raise Invalid("plugins must be a list of plugin ids")
+    plugins: List[str] = []
+    for pid in raw_plugins:
+        if not isinstance(pid, str) or not _PLUGIN_ID_RE.match(pid):
+            raise Invalid(f"plugins: {pid!r} is not a plugin id")
+        if pid not in plugins:
+            plugins.append(pid)
+    if len(plugins) > MAX_PLUGINS:
+        raise Invalid(f"at most {MAX_PLUGINS} plugins")
     return {"title": title, "description": description, "category": category,
-            "tags": tags, "steps": steps}
+            "tags": tags, "steps": steps, "plugins": plugins}
+
+
+def _check_plugins(user: Any, plugins: Iterable[str]) -> None:
+    """An author names only skills, tools or subagents they can see. Anyone else's private item
+    would be a name the example cannot show, and an id that guesses at one would learn whether
+    it exists."""
+    from agent_runtime import user_skills
+
+    for pid in plugins:
+        try:
+            user_skills.get(user, pid)
+        except user_skills.NotFound:
+            raise Invalid(f"plugins: {pid} is not a skill or tool you can see") from None
+
+
+def _plugins_view(example: Dict[str, Any], user: Any) -> List[Dict[str, Any]]:
+    """Each named plugin as the viewer sees it. One the viewer cannot see (private, taken down,
+    deleted) is only its id and ``available: false``: its name stays its owner's."""
+    from agent_runtime import user_skills
+
+    out = []
+    for pid in example.get("plugins") or []:
+        try:
+            v = user_skills.view(user_skills.get(user, pid), user)
+        except user_skills.SkillStoreError:
+            out.append({"id": pid, "available": False})
+            continue
+        out.append({"id": pid, "available": True, "name": v.get("name"), "kind": v.get("kind"),
+                    "author": v.get("author") or "", "installed": bool(v.get("installed")),
+                    "on": bool(v.get("on"))})
+    return out
 
 
 def _safe_name(name: str) -> str:
@@ -338,6 +383,8 @@ def view(example: Dict[str, Any], user: Any) -> Dict[str, Any]:
         "category": example.get("category", ""),
         "tags": list(example.get("tags") or []),
         "steps": list(example.get("steps") or []),
+        # The plugins it needs (stage 225), resolved for this viewer. Naming one installs nothing.
+        "plugins": _plugins_view(example, user),
         "files": [{"name": f["name"], "bytes": int(f.get("bytes") or 0),
                    "url": f"/agent/examples/{eid}/files/{f['name']}"}
                   for f in example.get("files") or []],
@@ -444,6 +491,7 @@ def _require_user(user: Any) -> str:
 def create(user: Any, data: Any, uploads: Iterable[Tuple[str, BinaryIO]] = ()) -> Dict[str, Any]:
     uid = _require_user(user)
     clean = validate_definition(data)
+    _check_plugins(user, clean["plugins"])
     with _locked():
         count = sum(1 for e in _all_defs() if e.get("owner_id") == uid)
         if count >= max_examples_per_user():
@@ -473,6 +521,7 @@ def update(user: Any, example_id: str, data: Any, keep_files: Optional[Iterable[
     approval."""
     _require_user(user)
     clean = validate_definition(data)
+    _check_plugins(user, clean["plugins"])
     with _locked():
         example = _owned(example_id, user)
         current = list(example.get("files") or [])
@@ -576,6 +625,14 @@ def forget_shared(user: Any, example_id: str) -> None:
         _write_json(_shared_path(uid), kept)
 
 
+def _sees_plugin(user: Any, pid: str) -> bool:
+    try:
+        _check_plugins(user, [pid])
+        return True
+    except Invalid:
+        return False
+
+
 def copy(user: Any, example_id: str) -> Dict[str, Any]:
     """A private copy, owned by the caller, of an example they can see (files included)."""
     source = get(user, example_id)
@@ -585,6 +642,8 @@ def copy(user: Any, example_id: str) -> Dict[str, Any]:
         for f in source.get("files") or []:
             handles.append((f["name"], open(folder / f["name"], "rb")))
         data = {k: source.get(k) for k in ("title", "description", "category", "tags", "steps")}
+        # The plugins the copier can see; the others stay the source author's.
+        data["plugins"] = [p for p in source.get("plugins") or [] if _sees_plugin(user, p)]
         example = create(user, data, handles)
     except FileNotFoundError:
         raise NotFound("a file of this example is missing") from None

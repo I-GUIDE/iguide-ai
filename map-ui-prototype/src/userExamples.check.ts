@@ -3,7 +3,7 @@
 // rag_pipeline/tests/test_user_examples.py.
 import { DEMOS, demosByCategory, nextStep } from './demos';
 import { type ExampleDraft, type UserExample, draftFrom, draftProblem, emptyDraft, exampleForm, isUserExample,
-  moveStep, parseTags, shareLink, shareTokenFrom, withoutShareToken } from './userExamples';
+  moveStep, parseTags, pluginsToOffer, shareLink, shareTokenFrom, withoutShareToken } from './userExamples';
 
 let failed = 0;
 const ok = (cond: unknown, msg: string) => { if (!cond) { failed++; console.error('FAIL', msg); } };
@@ -60,6 +60,22 @@ ok(shareTokenFrom(link) === 'AbCdEf_123-xyz', 'the token is read back from the l
 ok(shareTokenFrom('https://h/?example=<script>') === null, 'a malformed token is ignored');
 ok(shareTokenFrom('https://h/') === null, 'no token, no example');
 ok(withoutShareToken('https://h/p?a=1&example=AbCdEf_123') === 'https://h/p?a=1', 'the token leaves the address once handled');
+
+// The plugins an example needs (stage 225).
+const pbody = JSON.parse(String(exampleForm({ ...draft, plugins: ['sk_aaaaaaaaaaaa', 'sk_aaaaaaaaaaaa', 'sk_bbbbbbbbbbbb'] }, [], false).get('example')));
+ok(pbody.plugins.join(',') === 'sk_aaaaaaaaaaaa,sk_bbbbbbbbbbbb', 'the body names each plugin once');
+ok(emptyDraft('x').plugins.length === 0, 'a new example needs no plugins');
+const withPlugins = { ...ex, plugins: [
+  { id: 'sk_a', available: true, name: 'a', installed: false, on: false },
+  { id: 'sk_b', available: true, name: 'b', installed: true, on: false },
+  { id: 'sk_c', available: true, name: 'c', installed: true, on: true },
+  { id: 'sk_d', available: false } ] } as UserExample;
+ok(draftFrom(withPlugins).plugins.join(',') === 'sk_a,sk_b,sk_c,sk_d', 'editing keeps every named plugin, the unavailable too');
+const offer = pluginsToOffer(withPlugins.plugins);
+ok(offer.install.map((p) => p.id).join() === 'sk_a', 'one not installed is offered to install');
+ok(offer.switchOn.map((p) => p.id).join() === 'sk_b', 'one installed but off is offered to switch on');
+ok(offer.unavailable.map((p) => p.id).join() === 'sk_d', 'one the viewer cannot see is unavailable');
+ok(pluginsToOffer(undefined).install.length === 0, 'an older agent sends no plugins');
 
 if (failed) { console.error(`${failed} user-example check(s) failed`); process.exit(1); }
 console.log('user examples: all checks passed');

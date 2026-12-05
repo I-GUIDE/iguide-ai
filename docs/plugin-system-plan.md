@@ -426,7 +426,8 @@ whenever the model picks it. So the gallery separates two things an example trea
 - **Any user can report a plugin.** Reports go to moderators.
 - **Create mode searches the gallery first,** so the agent offers an existing plugin before
   writing a duplicate.
-- **An example can name the plugins it needs.** Running it offers to install them.
+- **An example can name the plugins it needs.** Running it offers to install them. (Built for
+  store items, [stage 225](agent-architecture-changes.md#stage-225).)
 
 **GitHub repositories are a second way to edit and version a plugin** (decided 2026-11-30). The
 gallery itself stays in the server's store, as examples do. A plugin has one of two sources:

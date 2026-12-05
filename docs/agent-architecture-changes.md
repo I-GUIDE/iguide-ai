@@ -237,6 +237,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 222 | [A user's own plugin can declare a panel](#stage-222) | 2026-12-05 | Stage 187's open item. `plugin.json` may carry `panel`, checked by the built-ins' own validator, elements only, a tool button limited to the package's own tool and its parameters. A panel-only package runs nothing and is graded as checked data. The card serves the installed version's panel; a tool button runs through `panel_run` as a built-in's does, for the user who installed the plugin and has it on |
 | 223 | [A panel table of a tool button's result, and panels drawn in order](#stage-223) | 2026-12-05 | The plan's "table bound to a tool result's JSON". A `table` element shows the latest result of one of its panel's own tool buttons, as text, from a declared list path and columns. Terrain's panel shows the elevation "Elevation here" fetched. Elements are now drawn in their declared order, each run of buttons as one row; all buttons used to be gathered at the end |
 | 224 | [Reports, a moderators' queue and the Verified badge](#stage-224) | 2026-12-05 | The gallery's "any user can report a plugin; reports go to moderators" and "Verified". A signed-in user who can see someone else's skill, tool or subagent reports it with a reason, kept without their id. Moderators get a queue in the Market and dismiss or take down from it. A moderator's badge covers the version they verified while it is listed; an edit, unlisting or takedown ends it |
+| 225 | [An example names the plugins it needs, and opening it offers them](#stage-225) | 2026-12-05 | The gallery's "an example can name the plugins it needs; running it offers to install them". An example lists up to 8 store items its author can see; each viewer sees whether they have each installed and on, with Install, Switch on and Install all. One the viewer cannot see is only "not available", without its name. Naming installs nothing |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -22900,3 +22901,75 @@ JWT, tested here with locally signed tokens as in `test_user_skills.py`.
 **Open.** Nobody is told a report arrived: a moderator sees the queue when they open the Market.
 An owner is not told their item was reported or verified. "Unused plugins are reported to their
 owner" (the plan's gallery section) is a different report and is not built.
+
+## Stage 225 — An example names the plugins it needs, and opening it offers them {#stage-225}
+
+*2026-12-05. `agent_runtime/user_examples.py`, `map-ui-prototype/src/userExamples.ts`,
+`src/userExamples.check.ts`, `src/components/ExampleEditor.tsx`, `src/components/DemoPanel.tsx`,
+`src/styles.css`. From the plan's gallery rules: "An example can name the plugins it needs.
+Running it offers to install them."*
+
+**Why.** An example and the tools its steps rely on could not refer to each other. Alice's "Flood
+exposure of schools" asks for depth at 2 m and then the schools in water deeper than 0.5 m. Both
+steps lean on her flood-depth skill and a school-access skill from the Market. Bob, running it,
+had neither, and nothing on the example said so. The agent answered the steps with what it had,
+and nothing told Bob what was missing. The two stores (examples, stage 73; skills, stage 115)
+had no field linking them.
+
+**Change.**
+- **The definition** takes `plugins`: up to 8 store ids (`sk_` and 12 hex digits), each kept
+  once. Anything else is refused with the reason ("plugins must be a list of plugin ids",
+  "'not-an-id' is not a plugin id", "at most 8 plugins").
+- **The author names only what they can see.** `create` and `update` look each id up as the author
+  (`user_skills.get`). One they cannot see is refused: "plugins: sk_… is not a skill or tool you can
+  see". So an id guessed at someone else's private item learns nothing, and an example cannot carry
+  a name it cannot show.
+- **The view resolves each for the viewer** (`plugins`): name, kind, author, and whether the viewer
+  has it installed and on, read from the skill store's own `view`. One the viewer cannot see
+  (private, taken down, deleted) is only `{id, available: false}`. Its name stays its owner's.
+- **Naming installs nothing.** Installing stays the viewer's own act, one press per item, through
+  the store's existing install and switch routes.
+- **A copy keeps the ones the copier can see**; the rest stay the source author's.
+- **The page.**
+  - An example that names plugins shows "Tools it uses" above its start button. Each item says
+    Install, Switch on (installed but off for the viewer), or "installed". One the viewer cannot
+    have reads "a tool not available to you". "Install all" does every install and switch-on in one
+    press, and its note says the steps can use them from the next message.
+  - The editor lists the author's own and installed items as checkboxes. An item named earlier and
+    no longer in the author's list stays listed, so saving does not drop it unseen.
+  - `pluginsToOffer` (pure, in `userExamples.ts`) sorts what to offer.
+
+**Tests** (`test_example_plugins.py`, 12; 11 failed before the change. The 12th, that naming a
+plugin installs nothing, passes either way, and it guards the rule.)
+- the viewer sees each plugin's name and their own installed and on state, which follow an install
+  and a switch-off;
+- the author may name only what they can see;
+- a non-list, a malformed id, and nine ids are refused with the reason;
+- a repeated id is kept once;
+- a private item is `available: false` to anyone else, and its name appears nowhere in their view;
+- a taken-down or deleted item becomes unavailable;
+- an example with none says `[]`;
+- a copy keeps the visible ones;
+- the routes take the list and return it resolved, and refuse an unknown id with the id named.
+
+`test_user_examples.py` unchanged and passing (31). `npm run check:examples`, seven new cases
+(they did not build before): the body names each id once; a new draft needs none; editing keeps
+every named id, the unavailable too; `pluginsToOffer` sorts install, switch-on and unavailable; an
+older agent that sends no list offers nothing. `tsc` clean; all 32 `check:*` scripts pass. Skill, example, report, panel and sandboxed plugin tests: 132 passed.
+
+**In the browser** (Vite dev server, Chromium). The listings were the real `user_examples.view()`
+and `user_skills.view()` output from a store made by a script: Alice listed two skills, kept one
+private, and published an example naming all three; Bob had installed school-access and switched
+it off. The routes were answered by the drive script.
+- As Bob, "Tools it uses" read "flood-depth skill · by u-c5acb9 [Install]", "school-access skill
+  · by u-c5acb9 [Switch on]", "a tool not available to you", with "Install all" above them.
+- Install all sent `POST /agent/skills/<flood-depth>/install` and
+  `PUT /agent/skills/<school-access>/switch`, and the rows then read "installed".
+- As Alice, Edit listed her three skills checked. Unchecking school-access and saving sent
+  `"plugins": [<flood-depth>, <private-notes>]`.
+- No page errors.
+
+**Open.**
+- A built-in the Market offers (`offer="install"`, stage 182) cannot be named yet; only store
+  items can.
+- Starting the example does not wait for the installs; the offer sits above the start button.

@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
+import type { AgentConfig } from '../agentClient';
 import { DEMO_CATEGORIES, formatBytes } from '../demos';
+import { type SkillView, listSkills } from '../skills';
 import { type ExampleDraft, type ExampleLimits, type UserExample, draftFrom, draftProblem, emptyDraft,
   moveStep } from '../userExamples';
 
@@ -11,7 +13,11 @@ interface Props {
   /** Save the draft. Resolves to an error message, or null when saved. */
   onSave: (draft: ExampleDraft, newFiles: File[]) => Promise<string | null>;
   onCancel: () => void;
+  /** Where the skill store is, to offer the author's own and installed items (stage 225). */
+  cfg?: AgentConfig;
 }
+
+const KIND_LABEL: Record<string, string> = { skill: 'skill', plugin: 'tool', agent: 'subagent' };
 
 // The "New example" / "Edit example" form: what the example is, its data, and its steps in order.
 // A step is a question sent to the agent exactly as written, so the label is only what the list
@@ -22,6 +28,17 @@ export function ExampleEditor(p: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const set = (patch: Partial<ExampleDraft>) => setDraft((d) => ({ ...d, ...patch }));
+  // The author's own and installed items, offered as what the example needs (stage 225).
+  const [offered, setOffered] = useState<SkillView[] | null>(null);
+  useEffect(() => {
+    if (!p.cfg) return;
+    void listSkills(p.cfg).then((l) => setOffered(l ? [...l.mine, ...l.installed].filter((s) => !s.takenDown) : []));
+  }, [p.cfg]);
+  // A named item no longer in the author's list (uninstalled, or unavailable) stays listed, so
+  // saving does not drop it unseen.
+  const named = (p.editing?.plugins || []).filter((x) => !(offered || []).some((s) => s.id === x.id));
+  const togglePlugin = (id: string, on: boolean) =>
+    set({ plugins: on ? [...draft.plugins.filter((x) => x !== id), id] : draft.plugins.filter((x) => x !== id) });
   const setStep = (k: number, patch: Partial<{ label: string; prompt: string }>) =>
     set({ steps: draft.steps.map((s, i) => (i === k ? { ...s, ...patch } : s)) });
 
@@ -110,6 +127,34 @@ export function ExampleEditor(p: Props) {
           <span>+ Add files</span>
         </label>
       </section>
+
+      {p.cfg && (
+        <section className="demosection" aria-label="Tools it uses">
+          <div className="demosectionhead"><h3>Tools it uses</h3></div>
+          <p className="demohint">Optional. Skills, tools or subagents the steps rely on. Whoever opens the
+            example is offered to install them; nothing is installed for them unasked. Someone who cannot
+            see a private one of yours is told only that it is not available.</p>
+          {offered === null ? <p className="demohint">Loading your skills and tools…</p> : (
+            <ul className="explugins">
+              {offered.map((s) => (
+                <li key={s.id}><label className="tool-switch">
+                  <input type="checkbox" checked={draft.plugins.includes(s.id)}
+                         onChange={(e) => togglePlugin(s.id, e.target.checked)} />
+                  <span><code>{s.name}</code> {KIND_LABEL[s.kind] || s.kind}{s.mine ? ` · ${s.visibility}` : ` · by ${s.author}`}</span>
+                </label></li>
+              ))}
+              {named.map((x) => (
+                <li key={x.id}><label className="tool-switch">
+                  <input type="checkbox" checked={draft.plugins.includes(x.id)}
+                         onChange={(e) => togglePlugin(x.id, e.target.checked)} />
+                  <span>{x.available ? <code>{x.name}</code> : <code>{x.id}</code>} · {x.available ? 'not in your list' : 'not available'}</span>
+                </label></li>
+              ))}
+              {!offered.length && !named.length && <li className="demohint">You have no skills or tools yet.</li>}
+            </ul>
+          )}
+        </section>
+      )}
 
       <section className="demosection" aria-label="Steps">
         <div className="demosectionhead"><h3>Steps</h3></div>
