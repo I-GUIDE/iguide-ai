@@ -506,7 +506,10 @@ reaches every installer. The `skills` plugin puts installed roots BEFORE the dep
 discovery lets a later root win a name and a shipped skill must never be shadowed. The routes are
 a blueprint in `api/skill_routes.py`, not in `api/server.py`. A skill can also come from a public GitHub repository
 (`agent_runtime/skill_sources.py`, stage 116), fetched by the agent process, pinned to a commit, and
-private-only when neither the repository nor the skill names a licence.
+private-only when neither the repository nor the skill names a licence. Anyone who can see
+someone else's item may report it (stage 224). The report keeps the reporter only as a digest, and
+moderators get the reasons, never who sent them. A moderator's Verified badge covers one version
+while the item is listed: an edit, unlisting or a takedown ends it.
 
 **A user's tool plugin runs only in the sandbox** (`agent_runtime/sandboxed_plugins.py`, stage 121):
 `plugin.json`, `tool.py` with `run(args, files)`, and `tests.json`, which the host runs in the

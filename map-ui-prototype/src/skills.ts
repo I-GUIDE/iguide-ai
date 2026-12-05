@@ -73,6 +73,10 @@ export interface SkillView {
   /** Owner only. */
   shareToken?: string | null;
   takenDown?: boolean;
+  /** A moderator verified this version while it is listed (stage 224). An edit ends it. */
+  verified?: boolean;
+  /** The caller has an open report on it; absent for its owner and for nobody signed in. */
+  reportedByMe?: boolean;
   /** The SKILL.md text, on a single skill's view. */
   skillMd?: string;
   /** Where it came from: an upload, or a GitHub repository at a commit (stage 116). */
@@ -105,6 +109,8 @@ export interface SkillListing {
   installed: SkillView[];
   market: SkillView[];
   canCreate: boolean;
+  /** The caller is a moderator: the Market shows the reports queue and Verify (stage 224). */
+  canModerate?: boolean;
   limits?: Record<string, number>;
   /** Whether this deployment uses subagents at all; an installed definition is idle when not. */
   subagentsEnabled?: boolean;
@@ -251,4 +257,32 @@ export function withoutSkillToken(href: string = location.href): string {
   const u = new URL(href);
   u.searchParams.delete(SKILL_SHARE_PARAM);
   return u.toString();
+}
+
+// --- reports, the moderators' queue and the Verified badge (stage 224) ------------------------
+
+/** One item in the moderators' queue. A report is its reason and time; the server never says who. */
+export interface ReportItem {
+  skill: SkillView;
+  open: number;
+  reports: { reason: string; at: string }[];
+}
+
+export const REPORT_MAX_CHARS = 500;
+
+export async function reportSkill(cfg: AgentConfig, id: string, reason: string): Promise<SkillView> {
+  return call(cfg, `/agent/skills/${enc(id)}/report`, { method: 'POST', body: JSON.stringify({ reason }) }, true);
+}
+
+export async function listReports(cfg: AgentConfig): Promise<ReportItem[]> {
+  const body = await call(cfg, '/agent/skills/reports');
+  return Array.isArray(body?.items) ? body.items : [];
+}
+
+export async function resolveReports(cfg: AgentConfig, id: string, action: 'dismiss' | 'takedown'): Promise<{ closed: number; takenDown: boolean }> {
+  return call(cfg, `/agent/skills/${enc(id)}/reports/resolve`, { method: 'POST', body: JSON.stringify({ action }) }, true);
+}
+
+export async function setSkillVerified(cfg: AgentConfig, id: string, on: boolean): Promise<{ verified: boolean }> {
+  return call(cfg, `/agent/skills/${enc(id)}/verify`, { method: on ? 'POST' : 'DELETE' });
 }

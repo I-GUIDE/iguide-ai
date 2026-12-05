@@ -722,9 +722,12 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
         "issues": record.get("issues") or [], "source": record.get("source") or {"kind": "upload"},
         "createdAt": record.get("created_at"), "updatedAt": record.get("updated_at"),
     }
+    out["verified"] = is_verified(record)
     if mine:
         out["shareToken"] = record.get("share_token")
         out["takenDown"] = bool(record.get("taken_down"))
+    elif uid:
+        out["reportedByMe"] = reported_by(user, record["id"])
     if out["kind"] == "agent":
         out["agent"] = record.get("agent") or {}
         out["draft"] = bool(record.get("draft"))
@@ -972,6 +975,7 @@ def delete(user: Any, skill_id: str) -> None:
     with _locked():
         record = _owned(skill_id, user)
         _def_path(record["id"]).unlink(missing_ok=True)
+        _reports_path(record["id"]).unlink(missing_ok=True)
         shutil.rmtree(_root() / "versions" / record["id"], ignore_errors=True)
         uid = _uid(user)
         if uid:
@@ -1184,6 +1188,9 @@ def set_public(user: Any, skill_id: str, public: bool) -> Dict[str, Any]:
                 raise Invalid("a plugin whose tests check no value (grade 3) can be kept and used, "
                               "but not listed; add an expected value to a test")
         record["public"] = bool(public)
+        if not public:
+            # A badge vouches for what a moderator saw listed; relisting asks for it again.
+            record.pop("verified_version", None)
         _write_json(_def_path(skill_id), record)
     return record
 
@@ -1197,6 +1204,124 @@ def set_taken_down(user: Any, skill_id: str, taken_down: bool) -> Dict[str, Any]
         record["taken_down"] = bool(taken_down)
         if taken_down:
             record["public"] = False
+            record.pop("verified_version", None)
+        _write_json(_def_path(skill_id), record)
+    return record
+
+
+# --- reports, the moderators' queue and the Verified badge (stage 224) ----------------------
+
+REPORT_MAX_CHARS = 500
+RESOLUTIONS = ("dismiss", "takedown")
+
+
+def _reports_path(skill_id: str) -> Path:
+    _def_path(skill_id)  # the id's own check
+    return _dir("reports") / f"{skill_id}.json"
+
+
+def _reports(skill_id: str) -> List[Dict[str, Any]]:
+    value = _read_json(_reports_path(skill_id), [])
+    return [e for e in value if isinstance(e, dict)] if isinstance(value, list) else []
+
+
+def _open_reports(skill_id: str) -> List[Dict[str, Any]]:
+    return [e for e in _reports(skill_id) if not e.get("closed_at")]
+
+
+def reported_by(user: Any, skill_id: str) -> bool:
+    uid = _uid(user)
+    return bool(uid) and any(e.get("by") == _digest(uid) for e in _open_reports(skill_id))
+
+
+def report(user: Any, skill_id: str, reason: str) -> Dict[str, Any]:
+    """Anyone signed in who can see an item, and does not own it, reports it with a reason. One
+    open report per user per item: a second replaces the first. The reporter is kept as a digest,
+    only to find their own report again; no one is shown who reported."""
+    uid = _require_user(user)
+    reason = " ".join(str(reason or "").split())
+    if not reason:
+        raise Invalid("say why you are reporting it")
+    if len(reason) > REPORT_MAX_CHARS:
+        raise Invalid(f"a report is at most {REPORT_MAX_CHARS} characters")
+    with _locked():
+        record = _visible(skill_id, user)
+        if _is_owner(record, user):
+            raise Invalid("you cannot report your own; unlist or delete it instead")
+        by = _digest(uid)
+        entries = [e for e in _reports(skill_id) if e.get("closed_at") or e.get("by") != by]
+        entries.append({"by": by, "reason": reason, "at": _now(), "version": record.get("version")})
+        _write_json(_reports_path(skill_id), entries)
+    return record
+
+
+def _require_moderator(user: Any) -> None:
+    if not is_moderator(user):
+        raise NotFound("unknown skill")
+
+
+def reports_queue(user: Any) -> List[Dict[str, Any]]:
+    """For a moderator: every item with open reports, the most reported first, then the oldest.
+    Each report is its reason and time, never its reporter."""
+    _require_moderator(user)
+    items = []
+    for path in sorted(_dir("reports").glob("sk_*.json")):
+        skill_id = path.stem
+        open_ = _open_reports(skill_id)
+        if not open_:
+            continue
+        try:
+            record = _read_def(skill_id)
+        except NotFound:
+            continue
+        items.append({"skill": {**view(record, user), "takenDown": bool(record.get("taken_down"))},
+                      "open": len(open_),
+                      "reports": [{"reason": e.get("reason") or "", "at": e.get("at") or ""}
+                                  for e in sorted(open_, key=lambda e: str(e.get("at") or ""))]})
+    items.sort(key=lambda i: (-i["open"], i["reports"][0]["at"]))
+    return items
+
+
+def resolve_reports(user: Any, skill_id: str, action: str) -> Dict[str, Any]:
+    """A moderator closes an item's open reports: ``dismiss`` keeps it as it is, ``takedown``
+    takes it down from everyone but its owner. A later report opens the queue again."""
+    _require_moderator(user)
+    if action not in RESOLUTIONS:
+        raise Invalid(f"action must be one of {list(RESOLUTIONS)}")
+    _read_def(skill_id)
+    record = set_taken_down(user, skill_id, True) if action == "takedown" else None
+    with _locked():
+        entries = _reports(skill_id)
+        closed = 0
+        for e in entries:
+            if not e.get("closed_at"):
+                e["closed_at"], e["outcome"] = _now(), action
+                closed += 1
+        _write_json(_reports_path(skill_id), entries)
+    record = record or _read_def(skill_id)
+    return {"id": skill_id, "closed": closed, "takenDown": bool(record.get("taken_down"))}
+
+
+def is_verified(record: Mapping[str, Any]) -> bool:
+    """The badge holds for the version a moderator verified, while it is listed."""
+    return bool(record.get("public")) and not record.get("taken_down") \
+        and bool(record.get("verified_version")) and record.get("verified_version") == record.get("version")
+
+
+def set_verified(user: Any, skill_id: str, on: bool) -> Dict[str, Any]:
+    """A moderator verifies a public item at its current version, or removes the badge. An edit
+    makes a new version the badge does not cover."""
+    _require_moderator(user)
+    with _locked():
+        record = _read_def(skill_id)
+        if on:
+            if not record.get("public") or record.get("taken_down"):
+                raise Invalid("only a public item can be verified")
+            record["verified_version"] = record.get("version")
+            record["verified_at"] = _now()
+        else:
+            record.pop("verified_version", None)
+            record.pop("verified_at", None)
         _write_json(_def_path(skill_id), record)
     return record
 

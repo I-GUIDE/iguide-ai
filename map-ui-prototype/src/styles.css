@@ -773,6 +773,8 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .pluginpanel .skill-vis.is-public { color: var(--link); }
 .pluginpanel .skill-vis.is-link { color: #8a6d00; }
 .pluginpanel .plugin-state.skill-update { border-color: #c9a227; color: #8a6d00; }
+.pluginpanel .plugin-state.skill-verified { border-color: #15803d; color: #15803d; }
+.skill-report textarea { width: 100%; box-sizing: border-box; font: inherit; }
 .pluginpanel .skill-note { margin: 4px 0 8px; }
 .pluginpanel .skill-detail { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; min-width: 0; }
 .pluginpanel .skill-md { margin: 6px 0 0; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;

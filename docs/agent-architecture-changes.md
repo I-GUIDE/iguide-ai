@@ -236,6 +236,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 221 | [A panel button that changes layers on the map](#stage-221) | 2026-12-04 | Level 1's third kind of button, which waited for level 2's groups. A declared button with `action: "map"` names a layer change and the layers it applies to by what drew them (a tool or several), source, a part of the label or a group; the page applies it as it applies a press in the layer panel, and nothing reaches the server. Terrain's panel gets "Only terrain" and "Hide terrain" |
 | 222 | [A user's own plugin can declare a panel](#stage-222) | 2026-12-05 | Stage 187's open item. `plugin.json` may carry `panel`, checked by the built-ins' own validator, elements only, a tool button limited to the package's own tool and its parameters. A panel-only package runs nothing and is graded as checked data. The card serves the installed version's panel; a tool button runs through `panel_run` as a built-in's does, for the user who installed the plugin and has it on |
 | 223 | [A panel table of a tool button's result, and panels drawn in order](#stage-223) | 2026-12-05 | The plan's "table bound to a tool result's JSON". A `table` element shows the latest result of one of its panel's own tool buttons, as text, from a declared list path and columns. Terrain's panel shows the elevation "Elevation here" fetched. Elements are now drawn in their declared order, each run of buttons as one row; all buttons used to be gathered at the end |
+| 224 | [Reports, a moderators' queue and the Verified badge](#stage-224) | 2026-12-05 | The gallery's "any user can report a plugin; reports go to moderators" and "Verified". A signed-in user who can see someone else's skill, tool or subagent reports it with a reason, kept without their id. Moderators get a queue in the Market and dismiss or take down from it. A moderator's badge covers the version they verified while it is listed; an edit, unlisting or takedown ends it |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -22809,3 +22810,93 @@ no deployed server.
 
 **Open.** A layer list and a legend as panel elements, the rest of the plan's list. A table of a
 tool that returns a file (a CSV) shows the result's JSON, not the file's rows.
+
+## Stage 224 — Reports, a moderators' queue and the Verified badge {#stage-224}
+
+*2026-12-05. `agent_runtime/user_skills.py`, `api/skill_routes.py`, `map-ui-prototype/src/skills.ts`,
+`src/components/SkillsSection.tsx`, `src/styles.css`. From the plan's gallery rules: "Any user can
+report a plugin. Reports go to moderators", and the visibility row "Verified (a badge on a public
+plugin) ... a moderator: role 3, Content moderator, or lower". The plan's "Making, importing and
+sharing" listed "reports, a moderation UI" as not yet built.*
+
+**Why.** Since stage 115 a moderator could take an item down, but only through
+`POST /agent/skills/<id>/takedown` with its id, and nothing told a moderator which item to look
+at. A user who found a listed tool that did not do what it said had no way to say so except to
+the agent, which has no channel to the moderators. Nothing marked a listed item a moderator had
+read from one nobody had. The grade on a tool's card is the host's own finding (its tests
+passed); it says nothing about whether the tool is what its description claims.
+
+**Change.**
+- **A report** (`report`, `POST /agent/skills/<id>/report {reason}`): any signed-in user who can
+  see the item and does not own it. The reason is 1 to 500 characters, whitespace collapsed. One
+  open report per user per item: a second replaces the first. The owner is refused with "unlist
+  or delete it instead", and an item the caller cannot see is a 404, as everywhere in the store.
+- **The reporter is never stored.** A report keeps a digest of the reporter's id (the store's own
+  `_digest`), only to find their open report again, plus the reason, time and version reported.
+  The queue gives a moderator the reason and time, never the digest. The test reads every JSON
+  file in the store for the reporter's id.
+- **The card says the caller reported it** (`reportedByMe`), only to the caller; the owner's card
+  has no such field.
+- **The queue** (`reports_queue`, `GET /agent/skills/reports`): items with open reports, the most
+  reported first, then the oldest. The route is static, so it outranks `/agent/skills/<id>`.
+- **Resolving** (`resolve_reports`, `POST /agent/skills/<id>/reports/resolve {action}`):
+  `dismiss` closes the open reports and leaves the item as it is; `takedown` calls the existing
+  `set_taken_down` and closes them. Closed reports stay in the file with the outcome and time. A
+  report after a dismissal opens the queue again.
+- **Verified** (`set_verified`, `POST`/`DELETE /agent/skills/<id>/verify`): a moderator marks a
+  public item at its current version (`verified_version`). `view()` reports `verified` only while
+  the item is public, not taken down, and at that version. So an edit ends the badge, since an
+  edit makes a new version. Unlisting and a takedown clear it, so relisting asks a moderator
+  again. A badge must not vouch for code the moderator did not see.
+- Everything moderators do answers anyone else with a 404, as `set_taken_down` did. The listing
+  says `canModerate`, so the page knows whether to draw the queue.
+- Deleting an item deletes its reports.
+- **The page.** Each item someone else made has a Report button, which opens a reason box; it
+  reads "Reported · edit" once sent. For a moderator, the Market starts with "Reports to
+  moderate": each item with its open count, every reason with its date, Take down and Dismiss.
+  Each listed item has Verify, or Remove badge. A verified item shows a green "verified" chip
+  everywhere it is listed.
+
+**Tests** (`test_skill_reports.py`, 20; all 20 failed before the change):
+- a report reaches the queue with its reason;
+- the reporter's id is in no stored file, and a queued report has only a reason and a time;
+- a reason that is empty, or longer than 500 characters, is refused;
+- the owner cannot report their own, and a stranger cannot report a private item;
+- reporting needs a sign-in;
+- a second report from one user replaces the first;
+- `reportedByMe` is shown to the reporter only;
+- only a moderator reads the queue, and the listing says `canModerate`;
+- dismissing keeps the item listed, and a takedown removes it from the market; both empty the
+  queue;
+- a later report reopens the queue;
+- only a moderator resolves, and only with `dismiss` or `takedown`;
+- the most reported item comes first;
+- a moderator verifies, and others see the badge;
+- a private item cannot be verified;
+- an edit, an unlisting, or a takedown ends the badge;
+- a moderator removes the badge.
+
+`tsc` clean; all 32 `check:*` scripts pass. The whole `rag_pipeline/tests` suite: 6101 passed, 37 skipped, 0 failed.
+
+**In the browser** (Vite dev server, Chromium). The listings and the queue were the real
+`view()`, `list_for()` and `reports_queue()` output, from a store made by a script: Alice listed
+two skills, a moderator verified one, Bob reported the other. The routes were answered by the
+drive script.
+- As Bob, the Market showed "school-access" with its green "verified" chip and "flood-depth"
+  without one, each with Report.
+- Report opened the reason box. Sending posted `{reason: "It says flood depth but returns the DEM
+  unchanged."}`, and the note read "Reported flood-depth to the moderators. They see your reason,
+  not your name." The button then read "Reported · edit".
+- Bob's Market had no queue.
+- As the moderator, "Reports to moderate" listed flood-depth, public, "1 report", the reason with
+  its date, Take down and Dismiss. The listed items offered "Remove badge" and "Verify".
+- Take down posted `{action: "takedown"}`. The queue then read "No open reports", and the note said
+  installers lose the item on their next turn.
+- No page errors.
+
+**Not measured.** A moderator's real token on a deployment: the role comes from the platform's
+JWT, tested here with locally signed tokens as in `test_user_skills.py`.
+
+**Open.** Nobody is told a report arrived: a moderator sees the queue when they open the Market.
+An owner is not told their item was reported or verified. "Unused plugins are reported to their
+owner" (the plan's gallery section) is a different report and is not built.

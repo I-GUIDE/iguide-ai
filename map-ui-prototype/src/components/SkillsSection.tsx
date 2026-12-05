@@ -6,10 +6,10 @@ import { useShell } from '../shell/ShellContext';
 import type { Shell } from '../shell/plugin';
 import { SegmentedControl } from './SegmentedControl';
 import {
-  type GithubPreview, type SkillIssue, type SkillListing, type SkillView, SkillRefused, checkGithub,
-  createSkill, deleteSkill, getSkill, importGithub, installSkill, listSkills, openSharedSkill,
-  previewGithub, setSkillPublic, shareSkill, skillExportUrl, skillShareUrl, uninstallSkill, setSkillOn,
-  unshareSkill, updateFromGithub,
+  type GithubPreview, type ReportItem, type SkillIssue, type SkillListing, type SkillView, REPORT_MAX_CHARS,
+  SkillRefused, checkGithub, createSkill, deleteSkill, getSkill, importGithub, installSkill, listReports,
+  listSkills, openSharedSkill, previewGithub, reportSkill, resolveReports, setSkillPublic, setSkillVerified,
+  shareSkill, skillExportUrl, skillShareUrl, uninstallSkill, setSkillOn, unshareSkill, updateFromGithub,
 } from '../skills';
 
 // Skills in the Tools tab (architecture stage 115). Installed shows the user's own skills and
@@ -47,14 +47,51 @@ function GradeBadge({ v }: { v?: { grade?: number | null; view_only?: boolean } 
   return <span className={`plugin-kind grade-${g ?? 'none'}`} title="What the host found when it ran the plugin's own tests in the sandbox">{text}</span>;
 }
 
-function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff }: {
+function VerifiedBadge() {
+  return <span className="plugin-state skill-verified" title="A moderator read this version and verified it. An edit makes a new version the badge does not cover.">verified</span>;
+}
+
+/** Reporting an item someone else made (stage 224): a reason, sent to the moderators. */
+function ReportForm({ skill, cfg, onDone, onCancel }: {
+  skill: SkillView; cfg: AgentConfig; onDone: (note: string) => void; onCancel: () => void;
+}) {
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const send = async () => {
+    setBusy(true); setError('');
+    try {
+      await reportSkill(cfg, skill.id, reason);
+      onDone(`Reported ${skill.name} to the moderators. They see your reason, not your name.`);
+    } catch (e: any) { setError(String(e?.message || e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="skill-form skill-report">
+      <label className="declpanel-field">
+        {skill.reportedByMe ? 'You reported this. A new reason replaces your earlier one.' : `Why are you reporting ${skill.name}?`}
+        <textarea rows={3} maxLength={REPORT_MAX_CHARS} value={reason} onChange={(e) => setReason(e.target.value)}
+                  placeholder="What is wrong with it: it does not do what it says, it is unsafe, it copies someone else's work…" />
+      </label>
+      {error && <p className="skill-error" role="alert">{error}</p>}
+      <div className="skill-actions">
+        <button type="button" className="demoback" disabled={busy || !reason.trim()} onClick={send}>
+          {busy ? 'Sending…' : 'Send report'}</button>
+        <button type="button" className="demoback" onClick={onCancel}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, canModerate }: {
   skill: SkillView; cfg: AgentConfig; onChanged: (note?: string) => void;
-  open: boolean; onToggle: () => void; where: Where; subagentsOff?: boolean;
+  open: boolean; onToggle: () => void; where: Where; subagentsOff?: boolean; canModerate?: boolean;
 }) {
   const shell = useShell();
   const [detail, setDetail] = useState<SkillView | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [reporting, setReporting] = useState(false);
 
   useEffect(() => {
     if (!open || detail) return;
@@ -90,6 +127,7 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff }
         {skill.view && <span className="plugin-state skill-tool" title={`A page of its author's, shown in a frame that has no network and no access to this app. It may: ${skill.view.capabilities.map((c) => c.allows).join('; ') || 'only show what is written in it'}.`}>view</span>}
         {skill.draft && <span className="plugin-state skill-update" title="Submitted by create mode; read it, then install it">draft</span>}
         {skill.kind === 'plugin' && <GradeBadge v={skill.verification} />}
+        {skill.verified && <VerifiedBadge />}
         {skill.mine
           ? <span className={`plugin-kind skill-vis is-${skill.visibility}`}>{skill.visibility}</span>
           : <span className="plugin-kind">by {skill.author}</span>}
@@ -151,6 +189,18 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff }
                     }}>{label}</button>
           ) : null;
         })}
+        {!skill.mine && !reporting && (
+          <button type="button" className="demoback" disabled={busy}
+                  title="Tell the moderators what is wrong with it"
+                  onClick={() => { setReporting(true); setNote(''); }}>{skill.reportedByMe ? 'Reported · edit' : 'Report'}</button>
+        )}
+        {canModerate && skill.visibility === 'public' && (
+          <button type="button" className="demoback" disabled={busy}
+                  title={skill.verified ? 'Remove the badge from this version' : `Verify version ${short(skill.version)}: you read it and it does what it says`}
+                  onClick={() => act(() => setSkillVerified(cfg, skill.id, !skill.verified),
+                                     skill.verified ? `Removed the badge from ${skill.name}.` : `Verified ${skill.name} at ${short(skill.version)}.`)}>
+            {skill.verified ? 'Remove badge' : 'Verify'}</button>
+        )}
         {skill.mine && skill.source?.kind === 'github' && (
           <button type="button" className="demoback" disabled={busy} onClick={async () => {
             setBusy(true); setNote('');
@@ -191,6 +241,8 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff }
           </>
         )}
       </div>
+      {reporting && <ReportForm skill={skill} cfg={cfg} onCancel={() => setReporting(false)}
+                                onDone={(m) => { setReporting(false); onChanged(m); }} />}
       {note && <div className="plugin-when skill-note" role="status">{note}</div>}
       {open && (
         <div className="skill-detail">
@@ -265,6 +317,54 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff }
         </div>
       )}
     </li>
+  );
+}
+
+/** The moderators' queue (stage 224): items with open reports, the most reported first. A
+ *  moderator dismisses the reports or takes the item down; either closes them. */
+function ReportsQueue({ cfg, onChanged }: { cfg: AgentConfig; onChanged: (note?: string) => void }) {
+  const [items, setItems] = useState<ReportItem[] | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => {
+    listReports(cfg).then((i) => { setItems(i); setError(''); }).catch((e) => setError(String(e?.message || e)));
+  }, [cfg]);
+  useEffect(() => { load(); }, [load]);
+  const act = async (run: () => Promise<unknown>, done: string) => {
+    setBusy(true); setError('');
+    try { await run(); load(); onChanged(done); } catch (e: any) { setError(String(e?.message || e)); }
+    finally { setBusy(false); }
+  };
+  if (error) return <p className="skill-error" role="alert">{error}</p>;
+  if (!items) return <p className="pluginempty">Loading reports…</p>;
+  if (!items.length) return <p className="plugin-when">No open reports.</p>;
+  return (
+    <ul className="plugin-rows" aria-label="Reports">
+      {items.map(({ skill, open, reports }) => (
+        <li key={skill.id} className={`plugin-row skill-row${skill.takenDown ? ' is-off' : ''}`}>
+          <div className="plugin-head">
+            <code className="plugin-id">{skill.name}</code>
+            {skill.verified && <VerifiedBadge />}
+            <span className="plugin-kind">by {skill.author || 'unknown'}</span>
+            <span className={`plugin-kind skill-vis is-${skill.visibility}`}>{skill.takenDown ? 'taken down' : skill.visibility}</span>
+            <span className="plugin-state skill-update">{open} report{open === 1 ? '' : 's'}</span>
+          </div>
+          <div className="plugin-about">{skill.description}</div>
+          <ul className="skill-issues">
+            {reports.map((r, i) => <li key={i} className="is-warning">{r.reason} <span className="muted">· {r.at.slice(0, 10)}</span></li>)}
+          </ul>
+          <div className="skill-actions">
+            {!skill.takenDown && (
+              <button type="button" className="demoback danger" disabled={busy}
+                      onClick={() => act(() => resolveReports(cfg, skill.id, 'takedown'),
+                                         `Took ${skill.name} down. Only its owner sees it now; installers lose it on their next turn.`)}>Take down</button>
+            )}
+            <button type="button" className="demoback" disabled={busy}
+                    onClick={() => act(() => resolveReports(cfg, skill.id, 'dismiss'), `Dismissed the reports on ${skill.name}.`)}>Dismiss</button>
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -431,13 +531,20 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
   }
   const row = (s: SkillView) => (
     <SkillRow key={s.id} skill={s} cfg={cfg} where={where} onChanged={refresh}
-              subagentsOff={listing.subagentsEnabled === false}
+              subagentsOff={listing.subagentsEnabled === false} canModerate={listing.canModerate}
               open={openId === s.id} onToggle={() => setOpenId(openId === s.id ? null : s.id)} />
   );
   if (where === 'market') {
     return (
       <>
         {note && <p className="plugin-when skill-note" role="status">{note}</p>}
+        {listing.canModerate && (
+          <>
+            <p className="plugintally">Reports to moderate</p>
+            <ReportsQueue cfg={cfg} onChanged={refresh} />
+            <p className="plugintally">Listed</p>
+          </>
+        )}
         {listing.market.length ? <ul className="plugin-rows">{listing.market.map(row)}</ul> : (
           <div className="pluginempty">
             <p><strong>No shared skills yet.</strong></p>

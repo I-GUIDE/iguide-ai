@@ -542,8 +542,10 @@ decides what a turn binds, never a skill.
 **Built so far** ([stage 115](agent-architecture-changes.md#stage-115)): the store, the checks,
 upload of a zip or pasted `SKILL.md`, private/link/public visibility, pinned installs, export,
 moderator takedown, the Tools tab's Skills sections (the Plugins tab before stage 125) (Installed, Market, share links), and the
-GitHub source ([stage 116](agent-architecture-changes.md#stage-116)). Not yet: create mode,
-reports, a moderation UI.
+GitHub source ([stage 116](agent-architecture-changes.md#stage-116)). Create mode followed
+([stage 122](agent-architecture-changes.md#stage-122)), and reports, a moderators' queue and the
+Verified badge ([stage 224](agent-architecture-changes.md#stage-224)). Not yet: notifying a moderator
+or an owner.
 
 **Five ways to get a skill:**
 
