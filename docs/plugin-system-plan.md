@@ -1301,7 +1301,10 @@ not depend on the agent's honesty.
    gives each signed-in user their own agent container with a warm pool, a cap and idle reclaim, gVisor
    by default. Every agent still mounts the shared stores, so per-user volumes are not built. Run
    end to end against a real Docker daemon with a stand-in agent image ([stage 279.1](agent-architecture-changes.md#stage-2791)),
-   which found and fixed an eviction at the cap; the measurement on the VM with real agents is not made)
+   which found and fixed an eviction at the cap. Measured on the VM with real agents at runc,
+   [stage 287](agent-architecture-changes.md#stage-287): 9 of 9 turns answered, a cold start of 10 s, 553 MiB
+   per idle agent and about 640 MiB after a turn, so about 1.6 active users per GiB of host memory. Users per host under load, gVisor
+   (not on the VM) and per-user volumes are not measured)
 3. **Plugins in the user's own loop** (Phase 4). A user's own plugins run freely in their sandbox. A shared
    one acts as each installer within their sandbox: it can read their files, spend their quota
    and reach the hosts their level allows. So a shared in-loop plugin needs a moderator's review

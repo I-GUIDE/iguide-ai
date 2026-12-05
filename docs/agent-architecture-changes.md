@@ -310,6 +310,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 284 | [Public fetches through the gateway](#stage-284) | 2026-12-05 | The gateway criterion that a turn's fetched URLs are the gateway's record, not the agent's account, was partly held: `fetch_public_data` downloaded from the agent's process. `gateway/fetch_proxy/` makes each download with `public_data_tools`' own gate, read from its own settings, and records it by user digest and turn. The agent asks it when `AGENT_PUBLIC_FETCH_SERVICE_URL` is set, and nothing changes when it is not. The core change is one function extracted and one session class, in one file. 8 new tests, fail-first on the proxy's turn cap and on the final-URL header. Web search still fetches from the agent |
 | 285 | [A1's hang is temperature 0](#stage-285) | 2026-12-05 | The scratch server found the cause of A1's 600 s deaths. At temperature 0, which `executor_factory` sends to Lumen, deepseek-v4-flash writes visible deliberation at ~390 characters/s with no end, and Lumen cuts it at 600 s. The same saved request at the provider's default temperature answered with a tool call in 34 s (streamed) or 125 s. Greedy decoding repeats the loop on every retry, and the 240 s silence limit never fires. The saved request now records its temperature and the replay sends it (`--temperature` overrides). The engine is unchanged: the fix is the user's choice |
 | 286 | [The judges read the fetch record](#stage-286) | 2026-12-05 | The fetch proxy's record now has a reader. With `AGENT_GATEWAY_CHECKS=1` and `AGENT_PUBLIC_FETCH_SERVICE_URL` on the front, an answer that names neither the host nor the site of a download that returned data gets a correction in the agent's banner. The fetch proxy also charges a relayed turn's fetches to the user the front signed in, as the model proxy does. 3 tests, all failing first |
+| 287 | [The agent pool with real agents](#stage-287) | 2026-12-05 | The first measurement of an agent per user with real agents, on the VM with the dsh-677bb21 image at runc. 9 of 9 turns answered with no refusal or 5xx. An agent starts in 10 s and holds 553 MiB idle or about 640 MiB after a turn. A first turn that finds a ready warm agent gets its first byte in 0.02 s. `/health` counted a warm agent that was still booting as warm, so the probe's first turn measured that boot. The pool now reports `warm_ready` too, the probe waits for it and records the wait, and `--out`'s directory is created. 4 tests, failing first |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -27464,4 +27465,78 @@ tool bridge, and stage 253's `egress_sources` hands back such an answer inside t
 
 **Not done.** Web search still fetches from the agent's process, so its URLs are still the agent's
 account. A live download through the proxy is queued on the scratch server.
+
+## Stage 287 — The agent pool with real agents {#stage-287}
+
+**Why.** The plan asks for cold start, memory per active user and users per host to be measured on
+the VM before an agent per user can become the default. Stage 279.1 ran the pool against a real
+Docker daemon, but with a stand-in agent image.
+
+**Measured** (the scratch server, 2026-12-05). Setup:
+
+- the front from the dsh-677bb21 image, Docker socket mounted, published on loopback only;
+- token mode, with a throwaway JWT secret and gateway token passed by name;
+- `AGENT_GATEWAY_SIGNIN=1` and `AGENT_GATEWAY_AGENT_PER_USER=1`;
+- `AGENT_POOL_RUNTIME=runc`, because the VM has no gVisor (stage 276);
+- each agent a real `dsh-677bb21` agent on Lumen deepseek-v4-flash in the single loop, with no
+  OpenSearch, MCP or rs-embed on its network;
+- `python -m gis_harness.agent_pool_probe --users 3` (stage 279), on the second full run (the first
+  lost its report, below).
+
+Everything was removed afterwards.
+
+| | first byte | total | pool after (agents / assigned / warm) |
+|---|---|---|---|
+| user 1, turn 1 | 8.47 s | 21.9 s | 2 / 1 / 1 |
+| user 2, turn 1 | 0.02 s | 12.97 s | 3 / 2 / 1 |
+| user 3, turn 1 | 0.02 s | 14.31 s | 4 / 3 / 1 |
+| users 1–3, turn 2 | 0.01 s | 10.61–11.57 s | 4 / 3 / 1 |
+| burst, 3 at once | 0.01 s | 9.24–12.08 s | 4 / 3 / 1 |
+
+- **Turns.** 9 of 9 answered 200. No refusals, no 5xx, no evictions, and no idle reclaims: the run
+  took about 2 minutes, under the idle limit and far under the cap of 40.
+- **Cold start.** The front logged four starts at 9.9–10.1 s. The first run logged 11.0–11.3 s.
+- **Memory** (`docker stats` every ~7 s):
+  - 553–555 MiB for the unassigned warm agent;
+  - 638–641 MiB for an agent after its turns, against a 2 GiB limit;
+  - 300–422 MiB at 100–134% CPU for a few seconds during boot.
+
+  These are the same as Phase 4's single-agent figures, so about 1.6 active users per GiB of host
+  memory (1,024 / 640), before any load.
+- **Turn time.** A one-sentence turn with no tool took 9–14 s, with one model call each:
+  13,771 input tokens, 65–92 out, 46 tools bound, none called. In the burst the model calls ended
+  2.2–2.8 s after the agents received the turns, so the model accounts for about 3 s.
+  - The rest is not explained by the kept logs, which held only each agent's last 40 lines, so 6 of
+    the 9 turns are covered.
+  - Each turn also logged the missing conversation store, MCP and rs-embed. Whether the probes behind
+    those messages (`unreachable_services`, stage 143) fill the rest is not measured.
+
+**Two defects, fixed.**
+
+1. **"warm" was not "ready".**
+   - `Pool.stats()` counted every unassigned agent as warm, including one still booting. That count
+     is right for claiming, because a claim waits for a booting agent rather than starting another
+     (stage 279).
+   - But the server's wait before the probe read `"warm": 1` as ready. So user 1's 8.47 s first byte
+     is the rest of the boot-time agent's start, not the cost of a first turn. Users 2 and 3 show
+     that cost with a ready agent: 0.02 s.
+   - `stats()` now also reports `warm_ready`, the warm agents answering `/health`. `agent_pool_probe`
+     waits for it before the first turn and records the wait as `wait_for_warm`. A front older than
+     this has no `warm_ready` and is not waited on.
+2. **The probe lost a report.** `--out runs/agent_pool_probe/report.json` failed after the run,
+   because the directory did not exist. The probe now creates it.
+
+The server also started the front as `python -m gateway.front.server`, which has no `__main__` and
+exits 0 at once. The entry is `python -m gateway.front`; compose runs gunicorn.
+
+**Tests** (4, failing before the change):
+
+- `test_gateway_agent_pool.py::test_a_booting_warm_agent_is_warm_but_not_ready`: warm 1 and ready 0
+  while `/health` fails, then 1 and 1.
+- `test_a_warm_agent_is_claimed_without_a_start_and_is_replaced` now pins `warm_ready` in the counts.
+- `test_agent_pool_probe.py::test_the_probe_waits_for_a_ready_warm_agent_and_says_how_long`.
+- `test_the_report_goes_where_out_says_even_into_a_new_directory`.
+
+**Not measured.** Users per host under concurrent load, gVisor (not on the VM, and no install
+without the user), and per-user volumes, which are not built.
 

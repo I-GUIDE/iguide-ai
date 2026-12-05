@@ -197,7 +197,11 @@ class Pool:
         with self._lock:
             agents = list(self._agents.values())
         return {"agents": len(agents), "assigned": sum(1 for a in agents if a.user),
-                "warm": sum(1 for a in agents if not a.user), "busy": sum(1 for a in agents if a.inflight),
+                # "warm" counts an agent still booting (a claim waits for it, stage 279);
+                # "warm_ready" only those answering /health, which a caller can use at once (287).
+                "warm": sum(1 for a in agents if not a.user),
+                "warm_ready": sum(1 for a in agents if not a.user and a.ready.is_set() and not a.error),
+                "busy": sum(1 for a in agents if a.inflight),
                 "max": self.max_agents}
 
     def sweep(self) -> List[str]:

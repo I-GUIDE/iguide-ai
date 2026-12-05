@@ -10,6 +10,10 @@ the front's ``/health`` after it:
    it.
 2. **burst**: the same users send one turn each at once.
 
+Before the first turn it waits for the pool's warm agents to answer (``warm_ready``, stage 287) and
+records how long in ``wait_for_warm``, so a boot the front started does not land in user 1's first
+byte. ``--out``'s directory is created.
+
 It mints each user's sign-in cookie with ``JWT_ACCESS_TOKEN_SECRET``, so it is for a scratch
 deployment whose secret is a throwaway one, never the platform's. The users are
 ``probe-user-<n>``, and the question needs no tool.
@@ -72,6 +76,23 @@ def pool_stats(front: str, get: Optional[Callable[..., Any]] = None) -> Dict[str
         return {"error": type(exc).__name__}
 
 
+def wait_ready(front: str, *, stats=pool_stats, clock=time.monotonic, sleep=time.sleep,
+               timeout_s: float = 120) -> Dict[str, Any]:
+    """Wait until the pool's warm agents all answer /health, so the first turn does not measure a
+    boot the front started before the probe (stage 287). ``ready`` is None for a front that does
+    not report ``warm_ready`` (older than 287): nothing to wait on."""
+    began = clock()
+    while True:
+        s = stats(front)
+        if "warm_ready" not in s:
+            return {"waited_s": 0.0, "ready": None}
+        if s.get("warm_ready", 0) >= s.get("warm", 0):
+            return {"waited_s": round(clock() - began, 2), "ready": True}
+        if clock() - began >= timeout_s:
+            return {"waited_s": round(clock() - began, 2), "ready": False}
+        sleep(1.0)
+
+
 def run(front: str, users: int, secret: str, cookie_name: str, *, turn=one_turn, stats=pool_stats) -> Dict[str, Any]:
     tokens = {f"probe-user-{n}": mint(f"probe-user-{n}", secret) for n in range(1, users + 1)}
     report: Dict[str, Any] = {"front": front, "users": users, "before": stats(front), "sequential": [], "burst": []}
@@ -110,9 +131,12 @@ def main(argv: Optional[list] = None) -> int:
         return 2
     from agent_runtime.identity import cookie_name
 
-    report = run(args.front.rstrip("/"), max(1, args.users), secret, cookie_name())
+    front = args.front.rstrip("/")
+    waited = wait_ready(front)
+    report = {"wait_for_warm": waited, **run(front, max(1, args.users), secret, cookie_name())}
     text = json.dumps(report, indent=1)
     if args.out:
+        os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
         with open(args.out, "w", encoding="utf-8") as fh:
             fh.write(text)
     print(text)

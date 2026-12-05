@@ -86,7 +86,7 @@ def test_a_warm_agent_is_claimed_without_a_start_and_is_replaced():
     url = p.url_for("alice")
     assert url.endswith(p.launcher.started[0] + ":5002")
     assert len(p.launcher.started) == 2 and p.stats() == {"agents": 2, "assigned": 1, "warm": 1,
-                                                          "busy": 0, "max": AP.DEFAULT_MAX}
+                                                          "warm_ready": 1, "busy": 0, "max": AP.DEFAULT_MAX}
 
 
 def test_concurrent_first_requests_start_one_agent():
@@ -331,3 +331,20 @@ def test_the_boot_refuses_a_pool_it_could_not_route(monkeypatch):
     monkeypatch.setenv("AGENT_POOL_IMAGE", "img")
     monkeypatch.setenv("AGENT_POOL_NETWORK", "net")
     front_server.check_agent_pool()
+
+
+def test_a_booting_warm_agent_is_warm_but_not_ready():
+    """Stage 287: /health counted a warm agent still booting as warm, and the probe's wait trusted it."""
+    gate = threading.Event()
+    p = _pool(warm=1, healthy=lambda url: gate.is_set(), sleep=lambda s: time.sleep(0.01))
+    t = threading.Thread(target=p.fill)
+    t.start()
+    try:
+        deadline = time.time() + 5
+        while p.stats()["agents"] == 0 and time.time() < deadline:
+            time.sleep(0.01)
+        assert p.stats()["warm"] == 1 and p.stats()["warm_ready"] == 0
+    finally:
+        gate.set()
+        t.join(5)
+    assert p.stats()["warm"] == 1 and p.stats()["warm_ready"] == 1
