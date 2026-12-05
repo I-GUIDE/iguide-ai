@@ -467,6 +467,41 @@ def test_a_user_at_off_has_no_network_but_still_installs(per_user, tmp_path):
     assert "HAS outbound network" not in _as_user(ce.sandbox_capability_note)
 
 
+def test_two_users_back_to_back_each_run_carries_only_its_own_user_s_network(per_user, tmp_path):
+    """Plan, network: "one user's environment changes nothing in another user's runs" (stage 248).
+    Alice adds a host, Bob stays at packages; their runs alternate on one executor."""
+    from agent_runtime import compute_env, identity
+
+    alice = identity.User(id="http://cilogon.org/serverE/users/137206", role=4)
+    bob = identity.User(id="http://cilogon.org/serverE/users/999999", role=4)
+
+    def as_(who, fn):
+        tok = identity.set_user(who)
+        try:
+            return fn()
+        finally:
+            identity.reset_user(tok)
+
+    compute_env.save(alice, level="geodata", hosts=["data.alice-lab.org"])
+    compute_env.save(bob, level="packages")
+    ex = ce.DockerCodeExecutor(image="img")
+    runs = [(alice, "agentexec_a00000000001"), (bob, "agentexec_b00000000002"),
+            (alice, "agentexec_a00000000003"), (bob, "agentexec_b00000000004")]
+    for who, run_id in runs:
+        as_(who, lambda: ex.build_argv(tmp_path, run_id))
+    got = {run_id: policy.read_profile(str(per_user), run_id.replace("_", "")) for _, run_id in runs}
+    for run_id in ("agentexec_a00000000001", "agentexec_a00000000003"):
+        assert got[run_id] == {"level": "geodata", "hosts": ["data.alice-lab.org"]}, got
+    for run_id in ("agentexec_b00000000002", "agentexec_b00000000004"):
+        assert got[run_id] == {"level": "packages", "hosts": []}, got
+
+    compute_env.save(alice, hosts=[])          # Alice's later change reaches her next run only
+    as_(alice, lambda: ex.build_argv(tmp_path, "agentexec_a00000000005"))
+    assert policy.read_profile(str(per_user), "agentexeca00000000005")["hosts"] == []
+    assert policy.read_profile(str(per_user), "agentexeca00000000001")["hosts"] == ["data.alice-lab.org"]
+    assert policy.read_profile(str(per_user), "agentexecb00000000004") == {"level": "packages", "hosts": []}
+
+
 def test_the_service_takes_the_profile_from_the_request(per_user, tmp_path):
     ex = ce.DockerCodeExecutor(image="img")
     ex.build_argv(tmp_path, "agentexec_dddddddddddd",

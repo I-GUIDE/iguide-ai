@@ -499,11 +499,11 @@ pin, reports and takedown reduce that. They do not remove it. Two further measur
   and layer rules of the installed version)
 - a plugin fetched from a repository is pinned to its commit, and a later commit changes nothing
   until its owner approves it;
-  (partly: `test_skill_github.py` pins a fetched SKILL.md and offers a newer commit without applying it; no
-  test fetches a tool plugin)
+  (holds: `test_plugin_github.py::test_a_tool_plugin_from_a_repository_is_pinned_and_a_later_commit_waits_for_its_owner`,
+  [stage 248](agent-architecture-changes.md#stage-248); for a skill, `test_skill_github.py`)
 - a plugin exported from create mode and fetched back from a repository verifies unchanged;
-  (partly: a skill's export imports back unchanged, `test_user_skills.py`; a create-mode plugin's round trip
-  through a repository is not tested)
+  (holds: `test_plugin_github.py::test_a_create_mode_plugin_exported_and_fetched_back_verifies_unchanged`,
+  [stage 248](agent-architecture-changes.md#stage-248): same content version and grade)
 - a takedown removes the plugin from an installer's next turn;
   (holds: the same test as the first item, [stage 245](agent-architecture-changes.md#stage-245); for skills, `test_user_skills.py`)
 - a private plugin's id answers 404 to another user, and to the gallery listing.
@@ -1007,8 +1007,8 @@ both. Once the run phase has network, the run container should use a stronger ru
   host carry it;
   (not built: step 4)
 - one user's environment changes nothing in another user's runs;
-  (partly: `test_compute_env.py` keeps records per user, and each run carries its own profile; no test
-  runs two users back to back)
+  (holds: `test_gateway_egress.py::test_two_users_back_to_back_each_run_carries_only_its_own_user_s_network`,
+  [stage 248](agent-architecture-changes.md#stage-248), on the profile files the proxy reads; not measured live)
 - a plugin declaring a host outside its user's level gets no access to it until the user approves.
   (not built: a plugin declares no hosts, and a user's tool runs with no network)
 

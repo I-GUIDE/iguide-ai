@@ -260,6 +260,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 245 | [The plan's criteria against the tests](#stage-245) | 2026-12-05 | Each "Done when" item of Phases 1 and 2 now says what holds it, or that nothing does. Of 33 items, 12 held; six new tests hold six more (a deny and a memo answer inside a subagent, `allowed-tools` binding nothing, a public tool plugin and its takedown, a question across a restart) |
 | 246 | [A tolerance means what it says at any magnitude; the C8 to C11 baseline](#stage-246) | 2026-12-05 | C8 to C11 on `8ab4f65`: 12 of 12 verified, none claimed. C10's follow-up discriminates (3/3 with the plugin, 0/3 without). 4139145.7 against 4139145.6 ± 0.1 failed by float noise; the runner and the quote check now allow a few ulps |
 | 247 | [The shipped skills and the store's exports pass the format's reference validator](#stage-247) | 2026-12-05 | `skills-ref validate` 0.1.1 refused all three shipped skills and the generated one (a top-level `tags`; `allowed-tools: []`). Tags move to `metadata`, the emitter writes the format, and the store warns on a field outside it. Five of five shipped skills and a store export now pass |
+| 248 | [Three gallery and network claims that held untested now have tests](#stage-248) | 2026-12-05 | A tool plugin fetched from a repository is tested, pinned, and moves only on its owner's update; a create-mode export fetched back keeps its content version and grade; two users' runs back to back carry only their own network. Test-only: no code changed |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24489,3 +24490,52 @@ installed in a scratch virtualenv only.
   - `test_an_exported_skill_s_directory_is_named_for_the_skill`.
 
 Skills, skill store, emitter, notebook promotion and create-mode guide: 100 passed, 1 skipped.
+
+## Stage 248 — Three gallery and network claims that held untested now have tests {#stage-248}
+
+*2026-12-05. `rag_pipeline/tests/test_plugin_github.py` (new),
+`rag_pipeline/tests/test_gateway_egress.py`, `docs/plugin-system-plan.md`.*
+
+Stage 245 marked three of the plan's Done-when items as partly held. Each now has a test, and each
+test passed on the first run. No code changed: the behaviour was there, and nothing showed it.
+
+**A tool plugin fetched from a repository** (gallery: "pinned to its commit, and a later commit
+changes nothing until its owner approves it"). Until now only a fetched `SKILL.md` was tested.
+- `create_from_github` on a directory holding `plugin.json`:
+  - runs the plugin's own tests before keeping it (grade 2);
+  - records the repository and commit.
+- A new commit that changes `tool.py`:
+  - `github_check` reports it and changes nothing;
+  - `github_update` moves the owner to it;
+  - an installer keeps the `tool.py` they installed.
+- A repository plugin whose test fails is refused, with the failing case named.
+
+**A create-mode plugin's round trip through a repository** (gallery: "exported from create mode
+and fetched back from a repository verifies unchanged").
+- A draft is stored as create mode's submit stores it, installed, and exported.
+  - The zip's top folder is the plugin's name.
+- Its files, put in a repository and fetched by another user, give:
+  - the same content version;
+  - the same grade;
+  - the fetch's commit as source.
+
+**Two users' runs back to back** (network: "one user's environment changes nothing in another
+user's runs").
+- The setup:
+  - Alice is at `geodata` with an added host, and Bob is at `packages`;
+  - four runs alternate on one executor, with per-user profiles on.
+- What each run carries:
+  - each run's profile file holds only its own user's level and hosts;
+  - a later change by Alice reaches her next run only;
+  - the earlier runs' files are unchanged.
+
+**Tests.**
+- `test_plugin_github.py`:
+  - `test_a_tool_plugin_from_a_repository_is_pinned_and_a_later_commit_waits_for_its_owner`;
+  - `test_a_failing_plugin_in_a_repository_is_refused_with_the_case_that_failed`;
+  - `test_a_create_mode_plugin_exported_and_fetched_back_verifies_unchanged`.
+- `test_gateway_egress.py::test_two_users_back_to_back_each_run_carries_only_its_own_user_s_network`.
+- These reuse the fake GitHub from `test_skill_github.py`, and `LocalExecutor` from
+  `test_sandboxed_plugins.py`, which runs a plugin's tests in this interpreter.
+
+GitHub skills, sandboxed plugins, plugin round trip and egress: 95 passed.
