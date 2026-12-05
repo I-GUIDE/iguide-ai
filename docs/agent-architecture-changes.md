@@ -208,6 +208,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 193.7 | [The platform hub, as each signed-in user](#stage-193-7) | 2026-12-05 | Asked: use the platform's JWT sign-in to connect the agent to its JupyterHub. `AGENT_PLATFORM_JUPYTER_AUTH=jwt`: the caller's own platform token signs in at the hub and mints a one-hour hub token for that user only; no shared hub token |
 | 193.8 | [A hub project worked on in place, and a kernel selector](#stage-193-8) | 2026-12-05 | Asked: the terminal from the agent, commands on the hub, hub folders as the work directory for a multi-file project, and a kernel selector. `hub_read`, `hub_write`, `hub_edit` (restore point before each change), `hub_shell` over a kernel (every command asked), `hub_kernels` and the pane's dropdown |
 | 193.9 | [A conversation's code on the user's JupyterHub](#stage-193-9) | 2026-12-05 | Asked: "Build it" (the hub as where a conversation's code runs, chosen by the user, each run approved). A composer toggle sends `codeOnHub`; `execute_code` is left out and `hub_run_code` runs on the hub, its outputs copied back with file_ids. Compared with Open WebUI's separation of users |
+| 193.10 | [A conda environment as a hub kernel](#stage-193-10) | 2026-12-05 | Asked: "but is jupyter a Linux env? seems I cannot install or run non-python stuff", then "Let the agent set up a conda env as a kernel". `hub_conda_kernel`: an env in `~/envs`, registered in the user's kernelspecs, started through `<conda> run -p`, checked by starting it once |
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
@@ -21887,6 +21888,45 @@ Its per-user answer (Terminals) is a container per user that it orchestrates its
 already runs that orchestrator: JupyterHub's spawner gives each user their own server, with their
 home and their packages, signed in with the same JWT. So the per-user environment is the hub's,
 and the agent's job is only to reach it as the user and to ask before code runs there.
+
+## Stage 193.10 — A conda environment as a hub kernel {#stage-193-10}
+
+**Asked** (2026-12-05): "but is jupyter a Linux env? seems I cannot install or run non-python stuff",
+then "Let the agent set up a conda env as a kernel". The hub's server is Linux, but the user is not
+root there, so `apt-get` and `sudo` are refused and only the home folder survives a restart.
+conda-forge installs GDAL, PROJ, R and its packages, Node.js and compilers without root.
+
+**`hub_conda_kernel(name, packages, language, python)`** (`platform_jupyter/hub_conda.py`):
+
+- makes `~/envs/<name>` from conda-forge with the hub's `mamba`, `micromamba` or `conda`, the first
+  found; a hub with none gets micromamba (one static binary) in `~/.local/bin`, and the question
+  says so. An env that exists gets the packages added;
+- adds the kernel's own packages (`python=<v> ipykernel`, or `r-base r-irkernel`) and registers it
+  in the user's kernelspecs (`~/.local/share/jupyter/kernels`), so it survives restarts and shows
+  in JupyterLab and in the pane's dropdown (193.8);
+- checks every name and spec against a strict pattern and quotes it (a spec like `numpy>=2` would
+  otherwise be a shell redirect); asks the user first, with the package list.
+
+**Two corrections, both found by running it:**
+
+1. **A kernelspec runs its program directly, so the environment was not activated.** R's `sf` then
+   read a shapefile with *"GDAL Error 1: PROJ: proj_identify: Open of …/envs/rspatial/share/proj
+   failed"* and no CRS: conda sets `PROJ_DATA`, `GDAL_DATA` and the like only on activation
+   (`etc/conda/activate.d`). The kernelspec's `argv` now starts with `<conda> run -p <env>`
+   (`--no-capture-output` for conda), which activates it. After that the same notebook read 100
+   counties with EPSG 4267. A kernel already running keeps its old start until its session ends:
+   a restart reuses the launch command.
+2. **The agent checked the result again, which asked the user a second time.** The tool now starts
+   the new kernel once and runs a statement (for R, loads each `r-*` package and prints its
+   version), and puts that first in its result. Measured: `rspatial` (r-sf) started and loaded
+   `sf` 1.1.3 in 1.1 to 2.3 s. Lumen's deepseek-v4-flash still ran a check of its own in each of
+   three turns (`hub_shell`, once also the sandbox's `execute_code`), each asked; that is the
+   model's habit, and the result already carried the answer.
+
+**Measured** on the local hub (no conda installed): `geo` (python 3.12, gdal, geopandas) in 38 s,
+micromamba's download included; agent turns for `rspatial`, `rterra`, `rstars` and `rgeo` took 33
+to 39 s from Approve to the answer. The R notebook ran on the new kernel from the pane: GEOS 3.14.1,
+GDAL 3.13.3, PROJ 9.9.0. Not yet run on the platform's hub, whose image may already ship conda.
 
 ## Stage 210 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-210}
 

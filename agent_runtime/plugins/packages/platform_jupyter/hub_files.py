@@ -301,7 +301,12 @@ def _run(op: str, hub: Hub, session: str, **args: Any) -> str:
     from . import hub_project
 
     try:
-        if op == "hub_run_code":
+        if op == "hub_conda_kernel":
+            from . import hub_conda
+
+            got = hub_conda.make(hub, args.get("name"), args.get("packages"), args.get("language"),
+                                 args.get("python"))
+        elif op == "hub_run_code":
             from . import hub_run
 
             got = hub_run.run_code(hub, session, args.get("code"), args.get("timeout_seconds"))
@@ -368,8 +373,10 @@ def tools(session: str, hub_factory: Any = None) -> List[Any]:
     if live_kernels.chosen_backend() != HUB_KERNEL:
         # Which kernel a notebook starts matters only where notebooks run on the hub.
         project = [t for t in project if t.name != hub_project.KERNELS_TOOL]
-    from . import hub_run
+    from . import hub_conda, hub_run
 
+    # Software beyond pip, in the user's home, as a kernel (stage 193.10).
+    project.append(hub_conda.tool_def(lambda op, **args: run(op, session, **args)))
     if hub_run.on():
         # The user chose the hub for this conversation's code (stage 193.9).
         project.append(hub_run.tool(lambda op, **args: run(op, session, **args)))

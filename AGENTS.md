@@ -997,7 +997,9 @@ a restore point before each change, `hub_shell` runs a command over a kernel in 
 the user every time (no panel button runs one), and the hub kernel starts the kernel the notebook
 names (`hub_kernels`, the pane's dropdown). A user may choose, per conversation, that its code runs on their
 hub (stage 193.9, `hub_run.py`): the composer's toggle sends `codeOnHub`, `restrict` leaves
-`execute_code` out, and `hub_run_code` asks before every run and copies what it wrote back with file_ids.
+`execute_code` out, and `hub_run_code` asks before every run and copies what it wrote back with file_ids. The hub
+is Linux without root: `hub_conda_kernel` (stage 193.10) makes a conda env in `~/envs` and registers
+it as a kernel started through `<conda> run -p`, because a kernelspec does not activate an env.
 
 **A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
 `skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at

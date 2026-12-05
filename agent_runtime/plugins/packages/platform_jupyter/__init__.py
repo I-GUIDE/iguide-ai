@@ -500,9 +500,11 @@ def _before_tool(call: Dict[str, Any], ctx: Any) -> Any:
     if call.get("name") == TOOL:
         return Decision("ask", approval(call))
     from .hub_project import shell_question
+    from .hub_conda import question as conda_question
     from .hub_run import question as run_question
 
-    question = hub_write_question(call) or shell_question(call) or run_question(call)
+    question = (hub_write_question(call) or shell_question(call) or run_question(call)
+                or conda_question(call))
     return Decision("ask", question) if question else None
 
 
@@ -532,7 +534,9 @@ def prompt_sections(ctx: Any) -> Optional[List[str]]:
                  "A project whose files are on the hub is worked on in place: hub_read, hub_write and "
                  "hub_edit change its files there (each change keeps a restore point), and hub_shell "
                  "runs a command in its folder as the user, with the hub's packages (the user "
-                 "approves each command). Copy a result in with hub_fetch to show it or offer it.\n")
+                 "approves each command). Copy a result in with hub_fetch to show it or offer it. "
+                 "The hub is Linux without root: software pip cannot give (GDAL, R, Node.js) comes from "
+                 "hub_conda_kernel, a conda environment in the user's home registered as a kernel.\n")
         if hub_run.on():
             text += ("The user chose to run this conversation's code on their JupyterHub: hub_run_code "
                      "runs Python there, with their hub's packages and network, and its outputs come "
@@ -614,7 +618,8 @@ PLUGIN = Plugin(
            "hub_shell": ToolFlags(idempotent=False, executes_code=True),
            "hub_kernels": ToolFlags(idempotent=False),
            # The conversation's code on the hub, when the user chose it (stage 193.9).
-           "hub_run_code": ToolFlags(idempotent=False, executes_code=True)},
+           "hub_run_code": ToolFlags(idempotent=False, executes_code=True),
+           "hub_conda_kernel": ToolFlags(idempotent=False)},
     panel=PANEL,
     about="testing a notebook on the platform's JupyterHub as a dedicated test account; each run "
           "is approved by the user",
