@@ -113,12 +113,24 @@ def search_duckduckgo(query: str, *, limit: int = 6, recency_days: Optional[int]
     return hits
 
 
-_PROVIDERS: Dict[str, Callable[..., List[WU.WebHit]]] = {"duckduckgo": search_duckduckgo}
+from . import web_keyless  # noqa: E402
+
+_PROVIDERS: Dict[str, Callable[..., List[WU.WebHit]]] = {"duckduckgo": search_duckduckgo,
+                                                         **web_keyless.PROVIDERS}
+
+
+def provider_chain() -> List[str]:
+    """The providers to try, in order (stage 273). ``AGENT_WEB_PROVIDER`` is one name or a comma
+    list, e.g. ``tavily,exa,keenable,parallel,anysearch,duckduckgo``; names this module does not
+    know are dropped. Unset, it is ``duckduckgo`` alone, as before."""
+    raw = str(os.getenv("AGENT_WEB_PROVIDER", "duckduckgo"))
+    names = [n.strip().lower() for n in raw.split(",") if n.strip()]
+    chain = list(dict.fromkeys(n for n in names if n in _PROVIDERS))
+    return chain or ["duckduckgo"]
 
 
 def default_provider() -> str:
-    name = str(os.getenv("AGENT_WEB_PROVIDER", "duckduckgo")).strip().lower()
-    return name if name in _PROVIDERS else "duckduckgo"
+    return provider_chain()[0]
 
 
 # --- dedupe + relevance ---------------------------------------------------------
@@ -183,22 +195,52 @@ def run_web_search(
     if not engine_query:
         return {"query": query, "error": "empty query", "count": 0, "results": []}
 
-    name = (provider or default_provider()).lower()
-    search = _PROVIDERS.get(name, search_duckduckgo)
+    chain = [provider.lower()] if provider else provider_chain()
     capped = max(1, min(int(limit or 6), 10))
 
-    try:
-        raw_hits = search(engine_query, limit=capped, recency_days=recency_days)
-    except Exception as exc:
-        logger.warning("web search provider %s failed: %s", name, exc)
-        return {
-            "query": query,
-            "search_query": engine_query,
-            "provider": name,
-            "error": f"web search provider unavailable: {exc}",
-            "count": 0,
-            "results": [],
-        }
+    # Each provider in turn until one returns results (stage 273). A failure or an empty answer
+    # is the next provider's turn; a refusal of the anonymous tier (401/402/403/429) rests that
+    # provider for a while. With one provider this is the old behaviour exactly.
+    raw_hits: List[WU.WebHit] = []
+    name = chain[0]
+    skipped: List[str] = []
+    for name in chain:
+        if len(chain) > 1:
+            left = web_keyless.resting(name)
+            if left is not None:
+                skipped.append(f"{name}: resting {int(left)} s after a refusal")
+                continue
+        search = _PROVIDERS.get(name, search_duckduckgo)
+        try:
+            raw_hits = search(engine_query, limit=capped, recency_days=recency_days) or []
+        except Exception as exc:
+            logger.warning("web search provider %s failed: %s", name, exc)
+            if getattr(exc, "status", None) in web_keyless._REST_STATUSES:
+                web_keyless.rest(name)
+            skipped.append(f"{name}: {str(exc)[:160]}")
+            continue
+        if raw_hits:
+            break
+        skipped.append(f"{name}: no results")
+    if not raw_hits:
+        if len(chain) == 1 and skipped and not skipped[0].endswith(": no results"):
+            return {
+                "query": query,
+                "search_query": engine_query,
+                "provider": name,
+                "error": f"web search provider unavailable: {skipped[0].split(': ', 1)[-1]}",
+                "count": 0,
+                "results": [],
+            }
+        if len(chain) > 1:
+            return {
+                "query": query,
+                "search_query": engine_query,
+                "provider": ",".join(chain),
+                "error": "every web search provider failed: " + "; ".join(skipped),
+                "count": 0,
+                "results": [],
+            }
 
     found = len(raw_hits)
     unique = dedupe(raw_hits)
@@ -212,6 +254,7 @@ def run_web_search(
         "query": query,
         "search_query": engine_query,
         "provider": name,
+        **({"fallback": skipped} if skipped and len(chain) > 1 else {}),
         "terms": terms,
         "candidates_found": found,
         "duplicates_dropped": found - len(unique),

@@ -285,6 +285,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 270 | [The admin drivers keep the engine's per-call record](#stage-270) | 2026-12-05 | A1 died on Lumen's upstream error three times, and no record said how large any of its requests had been: the seeded driver runs the engine in its own process and configured no logging, so every `turn_instrumentation` line was dropped. Both admin drivers now write those lines and the engine's warnings to `<task>.engine.log` and count them in the row. Harness only; the core is unchanged |
 | 271 | [A saved-skill task whose conventions only the conversation states](#stage-271) | 2026-12-05 | S1 and S2 re-ask their setup word for word with its files, so a fresh conversation has all the first one had and the skill cannot show a difference (stage 260). S3 states the survey's units and datum in the setup, which no file holds, and its follow-up asks without them. Harness only |
 | 272 | [Create mode reads a paper by its DOI](#stage-272) | 2026-12-05 | The plan's paper starting point named `open_access` finding a legally open copy by DOI; only an attachment was read. `plugin_source_paper` now takes a `doi` where `AGENT_PAPER_DOI=1`: Unpaywall names the open copy, the public-data gate fetches it from the hosts Unpaywall named, and it is read as an attachment, with its address and licence kept. Off, the tool's schema is unchanged |
+| 273 | [Keyless search APIs and a fallback chain for web search](#stage-273) | 2026-12-05 | `ddgs` scrapes search pages and answered "No results found" from one network and "provider unavailable" in a VM turn. Five keyless APIs from dsh-free-search (MIT) answered from both networks: Tavily, Exa, Keenable, Parallel and AnySearch. They are ported as providers, and `AGENT_WEB_PROVIDER` takes an ordered list that falls back between them. Unset, it is `duckduckgo` alone, as before |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25755,3 +25756,89 @@ create run by DOI needs a deployment with the flag on and those hosts reachable.
 record keeps what Unpaywall says (it may be empty for a free-to-read copy with no stated licence).
 Whether such a plugin may be listed publicly follows the existing rule for a missing licence; this
 stage adds no new rule.
+
+## Stage 273 — Keyless search APIs and a fallback chain for web search {#stage-273}
+
+**Why.** The maintainer asked whether the free search methods of dsh-free-search
+(https://github.com/dddmuc/dsh-free-search, MIT) can serve this agent's web search. Ours has one
+provider, `ddgs`, which scrapes search pages (`rag_pipeline/search/web.py`). A scraped page answers
+"No results found" when the engine throttles or walls the caller, and the tool then reports the
+provider unavailable. Measured with one query ("NHDPlus HR documentation") on 2026-12-05:
+- from a cloud sandbox, `ddgs` returned nothing on both `auto` and `duckduckgo`; later the same
+  hour, `auto` returned six results there;
+- from the prototype VM, on the deployed agent's Docker network, `auto` returned five results and
+  `duckduckgo` none;
+- a brand-guidelines trial on that VM earlier the same day was told "the web search provider is
+  unavailable".
+
+dsh-free-search wires 44 engines into DeepSeek Harness, most needing a key. Seven have an anonymous
+tier. Five answered 200 from both networks, with relevant results (USGS's NHDPlus HR pages and
+user's guide):
+
+| Provider | How it is called | Sandbox | VM |
+|---|---|---|---|
+| Tavily | search API, `x-tavily-access-mode: keyless` | 1.8 s | 0.1 s |
+| Exa | hosted MCP, `tools/call web_search_exa` | 0.9 s | 5.6 s |
+| Keenable | hosted MCP, `tools/call search_web_pages` | 0.6 s | 0.4 s |
+| Parallel | hosted MCP, `tools/call web_search` | 0.9 s | 0.7 s |
+| AnySearch | search API, anonymous | 1.6 s | 1.4 s |
+
+**What changed.**
+- `rag_pipeline/search/web_keyless.py` holds the five providers. Each turns its service's answer
+  into this repository's `WebHit`: the URL, the title, and a snippet cut to the configured length on
+  one line. A hosted MCP server is called as plain JSON-RPC over HTTPS, reading either JSON or
+  server-sent events. Exa's and Keenable's text blocks (`Title:`, `URL:`, `Highlights:` or
+  `Snippets:`) are parsed into hits. No key and no `Authorization` header is sent.
+- `AGENT_WEB_PROVIDER` takes one name or an ordered comma list, for example
+  `duckduckgo,exa,keenable,anysearch,parallel,tavily`; unknown names are dropped.
+- `run_web_search` tries each provider in turn until one returns results. A failure or an empty
+  answer is the next provider's turn.
+  - When more than one provider is listed, the result names the one that answered and carries
+    `fallback`: why each before it did not.
+  - When all fail, the error lists every reason.
+- An anonymous tier that refuses rests that provider for ten minutes in this process: HTTP
+  401/402/403/429, or an MCP answer that says "rate limit", "quota" or "too many requests". A 5xx
+  is an outage, not a refusal, and does not rest it.
+- **Unset, nothing changes:** the chain is `duckduckgo` alone, with the same payload and the same
+  error text.
+- The conftest replaces every provider, the keyless ones included, so the suite reaches none of
+  them.
+
+**What the live check showed about quotas.** Right after the probes, from the same sandbox address:
+- Tavily's keyless tier answered 429 on the third call;
+- Parallel answered its free-tier rate-limit message once inside a 200, then answered the next
+  query a second later;
+- Exa, Keenable and AnySearch answered both queries.
+
+An anonymous tier's limits are not published, and on a deployment every user's searches share one
+address. A chain is therefore what makes these usable: one provider's limit moves the search to
+the next instead of failing the turn. `ddgs` first, then the APIs, keeps third-party quotas for
+when the scraper fails.
+
+**Not taken from dsh-free-search:**
+- the 39 keyed or paid engines;
+- the HTML-scraping engines for Chinese search sites;
+- multi-engine fan-out with merging. It multiplies quota use, and the model already reads ten
+  snippets;
+- the model-run reranking, and the `research` tool, which fetches and selects passages. Our
+  `web_fetch` with `focus` covers that.
+- Worth a later look: its `domain_search` direct sources for scholarly metadata (Crossref,
+  OpenAlex, Semantic Scholar, arXiv), close to what create mode reads.
+
+**Tests** (`rag_pipeline/tests/test_web_keyless.py`, 13; none can pass before the module exists):
+- each provider reads its recorded answer, trimmed from the live services, into hits;
+- each asks as its service expects: Tavily's keyless header, the MCP tool names and arguments, and
+  no `Authorization` header;
+- an MCP error and a non-200 are provider errors with their status;
+- unset, the chain is `duckduckgo` alone and the payload is unchanged;
+- a failing or empty provider hands over to the next, and the result says why;
+- a refusal rests the provider, and the next search skips it; a rate limit said inside an MCP
+  answer counts as one;
+- a 500 does not rest it, and everything failing names each reason;
+- the conftest's stubs cover every provider.
+
+The existing web tests pass unchanged (`test_web_search.py`, `test_web_fallback.py`,
+`test_web_fetch.py`).
+
+**Not decided here: the deployment's chain.** Turning it on sends users' search queries to these
+providers as well as to the engines `ddgs` already reaches, so the order is the maintainer's to set.

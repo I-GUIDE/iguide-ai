@@ -150,7 +150,8 @@ def _no_live_services(monkeypatch):
     async def _no_mcp_server(url):
         raise ConnectionError(f"rag_pipeline/tests reaches no MCP server ({url})")
 
-    monkeypatch.setitem(web._PROVIDERS, "duckduckgo", _no_search_engine)
+    for name in list(web._PROVIDERS):     # duckduckgo and the keyless APIs (stage 273)
+        monkeypatch.setitem(web._PROVIDERS, name, _no_search_engine)
     monkeypatch.setattr(graph, "_EMBED_MODELS_CACHE", frozenset())
     # The unreachable_services plugin probes rs-embed once a turn (stage 143). Answered "up"
     # here, with no request, so a turn binds the tools it always did; its own tests replace this.

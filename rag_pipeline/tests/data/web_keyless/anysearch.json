@@ -1,0 +1,27 @@
+{
+ "code": 0,
+ "message": "success",
+ "request_id": "4779a62106194ba187cb50150dc282e8",
+ "data": {
+  "results": [
+   {
+    "title": "User's guide for the National Hydrography Dataset Plus High Resolution (NHDPlus HR)",
+    "url": "https://www.usgs.gov/publications/users-guide-national-hydrography-dataset-plus-high-resolution-nhdplus-hr",
+    "snippet": "The NHDPlus HR provides a modeling and assessment framework at a local 1:24,000 scale, while nesting seamlessly into the national context.",
+    "content": "The NHDPlus HR provides a modeling and assessment framework at a local 1:24,000 scale, while nesting seamlessly into the national context. date: Sep 30, 2025",
+    "published_at": "2025-09-30"
+   },
+   {
+    "title": "User's guide for the National Hydrography Dataset Plus High Resolution (NHDPlus HR)",
+    "url": "https://pubs.usgs.gov/publication/sir20255031/full",
+    "snippet": "by RB Moore \u00b7 2025 \u00b7 Cited by 10 \u2014 The NHDPlus HR hydrography network includes convergent, divergent, and complex flow paths (fig. 6). A convergent junction is the simplest type ...",
+    "content": "by RB Moore \u00b7 2025 \u00b7 Cited by 10 \u2014 The NHDPlus HR hydrography network includes convergent, divergent, and complex flow paths (fig. 6). A convergent junction is the simplest type ...",
+    "published_at": ""
+   }
+  ],
+  "metadata": {
+   "total_results": 5,
+   "search_time_ms": 923
+  }
+ }
+}
