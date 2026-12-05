@@ -1005,7 +1005,10 @@ both. Once the run phase has network, the run container should use a stronger ru
 - an allowed host works, and a refused one returns a message naming the setting;
   (holds: `test_gateway_egress.py` for the note; the allowed host measured live, stage G2)
 - every URL a run fetched appears in the turn's record, and the Sources line names it;
-  (not yet: the proxy logs by run and turn, but the Sources line does not read that log, stage G2)
+  (built, [stage 253](agent-architecture-changes.md#stage-253): each run's result carries the proxy's
+  record of the hosts it reached, so the turn's log holds it, and the `egress_sources` plugin hands back an
+  answer that names none of them. The record is the host, not the URL, until step 4 decrypts. Not measured
+  live: it needs a deployment with egress on)
 - a user's key never appears in the container (environment, files, `/proc`), and requests to its
   host carry it;
   (not built: step 4)

@@ -265,6 +265,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 250 | [Create mode saves the steps that worked as a skill](#stage-250) | 2026-12-05 | A fifth template, `skill`: one SKILL.md, checked and not run, stored as a skill draft the user installs. Four existing descriptions were shortened to keep create mode's prompt inside its budget |
 | 251 | [The create harness measures a skill saved from a conversation](#stage-251) | 2026-12-05 | S1 (area in the fitting UTM zone) and S2 (the depth-damage paper): the setup's work, saved as a skill, then the setup's own request re-asked with the skill installed and without. Driver only |
 | 252 | [A true claim that was refused, and a refused submit reported as stored](#stage-252) | 2026-12-05 | From the server's rerun of stage 244: a claim path is read beside the wrapped file too, the tolerance may be as wide as the quote's rounding, a missed quote is answered with the nearest lines, and create mode hands back a turn whose last submit was refused |
+| 253 | [The answer names where networked code got its data](#stage-253) | 2026-12-05 | A built-in plugin package, `egress_sources`: when a run reached a host through the egress proxy and the answer names none of them, one observation lists them. No core change: the run's result already carried the proxy's record |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24744,4 +24745,55 @@ without; the others are equal, and the arm with the plugin sometimes takes more 
 The test file's fake repository now serves its tree to `repo_texts` as well as `file_at`.
 
 **The run.** C4 to C11 × 3 again on the server, and then S1 and S2 (stage 251).
+
+
+## Stage 253 — The answer names where networked code got its data {#stage-253}
+
+*2026-12-05. `agent_runtime/plugins/packages/egress_sources/`,
+`rag_pipeline/tests/plugin_packages/egress_sources/`, `rag_pipeline/tests/test_plugin_prefs.py`
+(the always-on set).*
+
+**Why.** The plan's network section has a done-when that was open: "every URL a run fetched appears
+in the turn's record, and the Sources line names it". [Stage 49](#stage-49) measured the gap. Code
+with network named the data it fetched in its Sources line 0 of 6 times, against 5 of 6 for the
+tool bridge, whose result carries the URL.
+
+**What was already there.** Since Stage G2, `execute_code` appends the proxy's log for each of the
+run's containers to the run's stderr, as `[egress] reached through the proxy: <hosts>`
+(`code_execution.egress_note`, `gateway/egress/log.note_for_run`). The line is in the tool's
+result. So it is already in the turn's log and in the conversation log, which covers the first
+half of the criterion. Nothing read the line when the answer was written.
+
+**Change.** One plugin package and no core change. That follows the maintainer's "the patch to
+agent core as minimum as possible".
+- `egress_sources` implements `turn_end_check` only.
+- When the answer is written, it reads the turn's `execute_code` results for the proxy's line,
+  with the package registries left out (pypi.org and files.pythonhosted.org, reached by the
+  install phase).
+- When a run reached a data host and the answer names none of them, it hands back one observation.
+  The observation lists the hosts and says to name the source, or to say what was fetched and why
+  it was not used.
+- A host counts as named by itself or by its last two labels. A source is usually cited by its
+  site ("arcgis.com"), not by its API's host ("services.arcgis.com").
+- **Single loop only**, read from `ctx.handles["single_loop"]` as the map's check reads it. The
+  peers are frozen, and their answer writer is a separate step.
+- It binds no tool, so the Tools tab lists it under "Always on" as the deployment's check
+  (`plugin_prefs.always_on()`, derived from its hooks).
+
+**What it cannot do yet.** The proxy does not decrypt HTTPS (the plan's step 4), so it records a
+host and not a URL. The criterion is met for hosts.
+
+**Tests.** `rag_pipeline/tests/plugin_packages/egress_sources/test_egress_sources.py`:
+- three tests. Each failed before the package existed, since there was nothing to import or
+  register;
+- the note in these tests is written by `gateway/egress/log.note_for_run` itself, so a change to
+  the proxy's wording fails here and not on a deployment. That is also how the first draft of the
+  test was caught: it expected the hosts in reached order, and the proxy sorts them.
+
+`test_plugin_prefs.py`'s two always-on sets gain the new id.
+
+**Not measured live.** It needs a deployment with `AGENT_CODE_EXEC_EGRESS` set. The prototype
+server's G2 measurements (stage G2.2) ran with egress at `geodata` and `all`. A run of Stage 49's
+six questions with egress on, counting answers that name their host with and without the plugin,
+is the measurement to ask for.
 

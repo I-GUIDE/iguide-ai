@@ -41,7 +41,7 @@ def test_what_only_changes_the_users_own_turns_is_theirs_to_switch():
     assert not ids & {"rules", "stand_in_answer", "user_hooks", "map"}, "guards and checks"
     assert "user_plugins" not in ids, "each of the user's own tools is switched on its own"
     assert set(pp.always_on()) == {"rules", "stand_in_answer", "user_hooks", "map",
-                                 "tool_availability"}
+                                 "tool_availability", "egress_sources"}
 
 
 def test_switching_off_removes_its_tools_for_that_user_only():
@@ -182,7 +182,7 @@ def test_the_view_lists_what_stays_on_and_why():
     got = app.test_client().get("/agent/tool-switches").get_json()
     assert "create_mode" in got["switchable"] and "repeated_failure" in got["switchable"]
     assert set(got["alwaysOn"]) == {"rules", "stand_in_answer", "user_hooks", "map",
-                                   "tool_availability"}
+                                   "tool_availability", "egress_sources"}
     assert all(isinstance(why, str) and why for why in got["alwaysOn"].values())
     r = app.test_client().put("/agent/tool-switches/create_mode", json={"on": False})
     assert r.status_code == 200 and "create_mode" in r.get_json()["disabled"]
