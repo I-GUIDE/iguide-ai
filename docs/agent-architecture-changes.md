@@ -287,6 +287,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 272 | [Create mode reads a paper by its DOI](#stage-272) | 2026-12-05 | The plan's paper starting point named `open_access` finding a legally open copy by DOI; only an attachment was read. `plugin_source_paper` now takes a `doi` where `AGENT_PAPER_DOI=1`: Unpaywall names the open copy, the public-data gate fetches it from the hosts Unpaywall named, and it is read as an attachment, with its address and licence kept. Off, the tool's schema is unchanged |
 | 272.1 | [A paper by DOI, measured live: every open copy is tried](#stage-272-1) | 2026-12-05 | Live, a Wiley PDF answered 403 "Enable JavaScript and cookies" while Unpaywall listed an arXiv copy, and a TLS failure reaching a copy escaped as a traceback. Each open PDF Unpaywall lists is now tried in turn, the record keeps the licence of the copy read, and any failure to reach one is a refusal that names it. Four DOIs measured |
 | 273 | [Keyless search APIs and a fallback chain for web search](#stage-273) | 2026-12-05 | `ddgs` scrapes search pages and answered "No results found" from one network and "provider unavailable" in a VM turn. Five keyless APIs from dsh-free-search (MIT) answered from both networks: Tavily, Exa, Keenable, Parallel and AnySearch. They are ported as providers, and `AGENT_WEB_PROVIDER` takes an ordered list that falls back between them. Unset, it is `duckduckgo` alone, as before; the deployment's compose file sets the maintainer's chain |
+| 274 | [S1 passes the gate: each seeded task has passed once](#stage-274) | 2026-12-05 | S1 on 15699fa (stage 269's identity fix) passed the gate and its three hidden tests in 47.1 minutes, with the base suite clean in the gate's container (6,447 passed, 0 failed). With S2 and S3 on 05d6118 (stage 266), each of the three seeded tasks has now produced a change the gate passes, in separate runs on different commits. Record only |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25894,3 +25895,34 @@ traceback, with the urllib3 retry text, instead of a refusal the model could act
 **Licence.** The arXiv copy's licence as Unpaywall reports it is `other-oa`, which the record keeps
 as it is. Whether a plugin built from it may be listed follows the existing rule; this stage adds
 none.
+
+## Stage 274 — S1 passes the gate: each seeded task has passed once {#stage-274}
+
+**What was run.** The server session ran the seeded task S1 (add a `unit_convert` tool plugin) as a
+dry run on 15699fa, which carries stage 269 (the container's git identity has the lowest precedence).
+Lumen deepseek-v4-flash drove the engine. Reported on 2026-12-05:
+
+| Field | Value |
+|---|---|
+| state, verdict | `graded`, pass, no reasons |
+| time | 47.1 minutes |
+| engine | 39 of 60 steps, ended on its own, no checks raised |
+| changed | `unit_convert/__init__.py`, its tests package and `test_unit_convert.py`; a doc entry |
+| review, protected, rewritten tests, held | none |
+| base suite in the gate's container | 6,447 passed, 0 failed, 40 skipped; nothing failed on the base too |
+| own tests | 10 passed |
+| hidden tests | 3 passed, 6.24 s |
+
+The base suite is clean in the gate's container for the first time in these runs. `test_github_link.py`'s
+two committing tests, refused on d3136d9 (stage 269), and `test_admin_seeded.py` both pass there.
+The engine's doc entry corrected itself about choosing `offer="always"`.
+
+**What it means for the plan.** The first Phase 3 criterion asks for three seeded tasks that each
+produce a pull request the gate passes. S2 and S3 passed on 05d6118 (stage 266), and S1 passes
+here. So each task has passed once, in separate runs on different commits, as dry runs, which stop
+at the grade with the pull request they would open (`pr_preview`). No single run has passed all
+three, and how often a task passes over repeated runs is not measured: S1 passed in one of five runs
+(two died on Lumen upstream errors, two were refused for base tests that failed in the container
+whatever the change, a defect stages 264 to 269 removed).
+
+**Changed.** The plan's note on the criterion. Nothing in the code.
