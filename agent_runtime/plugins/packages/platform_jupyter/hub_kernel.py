@@ -179,6 +179,16 @@ def remote_path(workspace: Path, path: str) -> str:
     return "/".join(p for p in (FOLDER, Path(workspace).name, rel) if p)
 
 
+def notebook_kernel(notebook: Path) -> str:
+    """The kernel a notebook names (its ``kernelspec``, which ``hub_kernels`` sets, stage 193.8),
+    else python3. A name the hub lacks is the hub's to refuse, with the ones it has."""
+    try:
+        meta = json.loads(Path(notebook).read_text(encoding="utf-8")).get("metadata") or {}
+        return str((meta.get("kernelspec") or {}).get("name") or "python3").strip() or "python3"
+    except (OSError, ValueError, AttributeError):
+        return "python3"
+
+
 def launch(workspace: Path, path: str, hub_factory: Any = None) -> HubChannel:
     """A channel to a new kernel on the hub for the notebook at ``path`` in ``workspace``, started
     where ``remote_path`` says."""
@@ -197,6 +207,6 @@ def launch(workspace: Path, path: str, hub_factory: Any = None) -> HubChannel:
     hub = hub_factory(url, user, token) if hub_factory else Hub(url, user, token)
     remote = remote_path(workspace, path)
     try:
-        return HubChannel(hub, remote)
+        return HubChannel(hub, remote, notebook_kernel(Path(workspace) / path))
     except HubError as exc:
         raise live_kernels.KernelUnavailable(f"the hub did not start a kernel: {exc}") from None

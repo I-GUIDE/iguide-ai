@@ -28,6 +28,8 @@ SENDABLE_TOOL = "hub_sendable"
 MANAGE_TOOL = "hub_manage"
 #: hub_manage's actions. Those that overwrite or remove (delete, restore) ask the user first
 #: (the plugin's before_tool), and so does hub_save with replace.
+#: Working on a project in place (stage 193.8, hub_project).
+PROJECT_TOOLS = ("hub_read", "hub_write", "hub_edit", "hub_shell", "hub_kernels")
 ACTIONS = ("mkdir", "rename", "duplicate", "delete", "new_notebook", "checkpoint", "checkpoints", "restore")
 _FILE_ID_RE = re.compile(r"file_[0-9a-f]{12}")
 LOCAL_ROOT = "hub"              # in the working directory: hub/<path on the hub>
@@ -296,8 +298,12 @@ def sendable(session: str, limit: int = 300) -> Dict[str, Any]:
 
 
 def _run(op: str, hub: Hub, session: str, **args: Any) -> str:
+    from . import hub_project
+
     try:
-        if op == LIST_TOOL:
+        if op in PROJECT_TOOLS:
+            got = hub_project.run(op, hub, session, **args)
+        elif op == LIST_TOOL:
             got = list_folder(hub, args.get("path"))
         elif op == FETCH_TOOL:
             got = fetch(hub, session, args.get("path"), bool(args.get("replace")))
@@ -349,7 +355,16 @@ def tools(session: str, hub_factory: Any = None) -> List[Any]:
     def hub_manage(action: str, path: str = "", to: str = "") -> str:
         return run(MANAGE_TOOL, session, action=action, path=path, to=to)
 
-    return [
+    from agent_runtime import live_kernels
+
+    from . import hub_project
+    from .hub_kernel import NAME as HUB_KERNEL
+
+    project = hub_project.tool_defs(lambda op, **args: run(op, session, **args))
+    if live_kernels.chosen_backend() != HUB_KERNEL:
+        # Which kernel a notebook starts matters only where notebooks run on the hub.
+        project = [t for t in project if t.name != hub_project.KERNELS_TOOL]
+    return project + [
         StructuredTool.from_function(
             func=accept_null_defaults(hub_files), name=LIST_TOOL,
             description=("List a folder of the user's JupyterHub home (`path` relative to it; empty "

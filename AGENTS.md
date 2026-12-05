@@ -991,7 +991,11 @@ are the hub's; the result and the pane say so. The hub home's files are read wit
 (stage 193.6): an overwrite, a delete and a revert ask first (`hub_write_question`), and no producer
 hard-codes `overwrite=True` on the downloads it offers. With `AGENT_PLATFORM_JUPYTER_AUTH=jwt` (stage 193.7) the hub is reached
 as each signed-in caller: their own platform JWT (`User.credential`, never logged) signs in at the
-hub and mints a one-hour hub token for them (`hub_auth.py`); no shared hub token is configured.
+hub and mints a one-hour hub token for them (`hub_auth.py`); no shared hub token is configured. A project on
+the hub is worked on in place (stage 193.8, `hub_project.py`): `hub_read`/`hub_write`/`hub_edit` keep
+a restore point before each change, `hub_shell` runs a command over a kernel in its folder and asks
+the user every time (no panel button runs one), and the hub kernel starts the kernel the notebook
+names (`hub_kernels`, the pane's dropdown).
 
 **A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
 `skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at

@@ -230,6 +230,19 @@ class Hub:
             return []
         return sorted((specs.get("kernelspecs") or {}).keys())
 
+    def kernel_specs(self) -> List[Dict[str, Any]]:
+        """The server's kernels (stage 193.8): ``name``, ``display_name``, ``language``, with
+        ``default`` on the server's own default."""
+        specs = self.request("GET", f"{self.server_url}api/kernelspecs") or {}
+        default = specs.get("default")
+        out = []
+        for name, spec in sorted((specs.get("kernelspecs") or {}).items()):
+            info = (spec or {}).get("spec") or {}
+            out.append({"name": name, "display_name": str(info.get("display_name") or name),
+                        "language": str(info.get("language") or ""),
+                        **({"default": True} if name == default else {})})
+        return out
+
     def restart(self, kernel_id: str) -> bool:
         try:
             self.request("POST", f"{self.server_url}api/kernels/{quote(kernel_id)}/restart", ok=(200,),

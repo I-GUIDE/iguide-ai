@@ -104,7 +104,7 @@ export function HubBrowser({ closable = true, compact = false }: { closable?: bo
         <span className="viewpane-from">{compact ? '' : hub.working || ''}</span>
         {hub.listing?.lab && (
           <a className="nb-ibtn" href={hub.listing.lab} target="_blank" rel="noopener noreferrer"
-             title="Open this folder in JupyterLab, in a new tab" aria-label="Open this folder in JupyterLab">
+             title="Open this folder in JupyterLab, in a new tab (a terminal is there: File, New, Terminal)" aria-label="Open this folder in JupyterLab">
             <Icon name="external" size={16} /></a>
         )}
         {closable && (

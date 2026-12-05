@@ -29,7 +29,13 @@ export interface Store extends NotebookState {
   /** The JupyterHub plugin's panel, when the hub browser is available (stage 193.4). */
   hubPanel: PanelDecl | null;
   hub: HubState;
+  /** The hub's kernels for the notebook in front, and the one it starts (stage 193.8), or null
+   *  where notebooks do not run on the hub. */
+  kernels: KernelChoice | null;
 }
+
+export interface KernelSpec { name: string; display_name: string; language: string; default?: boolean }
+export interface KernelChoice { path: string; kernels: KernelSpec[]; kernel: string; busy?: boolean; error?: string }
 
 /** The hub browser: shown or not, the folder listed, and what it is doing. */
 export interface HubState {
@@ -44,7 +50,7 @@ export interface HubState {
 const NO_HUB: HubState = { shown: false, listing: null, working: null, error: null, fetched: null };
 
 export const EMPTY: Store = { ...EMPTY_STATE, panel: null, working: null, error: null, selected: null, anchor: null,
-                               hubPanel: null, hub: NO_HUB };
+                               hubPanel: null, hub: NO_HUB, kernels: null };
 export const nbStore = createStore<Store>(EMPTY);
 
 /** A `notebook` event. Returns true when it is a notebook this conversation had not shown yet. */
@@ -205,5 +211,42 @@ export async function quietRead(shell: Shell, path: string | null): Promise<void
     nbStore.set((s) => ({ ...s, error: String(e?.message || e) }));
   } finally {
     nbStore.set((s) => ({ ...s, working: null }));
+  }
+}
+
+/** The hub's kernels and the one this notebook starts (stage 193.8). Quiet, like a listing. Where
+ *  notebooks do not run on the hub the tool is not bound, panel_run refuses, and there is no
+ *  selector. */
+export async function loadKernels(shell: Shell, path: string): Promise<void> {
+  const control = toolControl(nbStore.get().hubPanel, 'Kernels');
+  if (!control || !path) { nbStore.set((s) => ({ ...s, kernels: null })); return; }
+  try {
+    const res = await runPanelTool(shell.agentConfig(), HUB_BACKEND,
+      { tool: control.tool, args: argsFor(control, { path }), threadId: shell.threadId() });
+    const got = res.status === 'ran' ? JSON.parse(res.content) : null;
+    nbStore.set((s) => ({ ...s, kernels: got?.ok && Array.isArray(got.kernels)
+      ? { path, kernels: got.kernels, kernel: String(got.kernel || 'python3') } : null }));
+  } catch {
+    nbStore.set((s) => ({ ...s, kernels: null }));
+  }
+}
+
+/** Make the notebook start another of the hub's kernels: a line in the transcript says so, and
+ *  its running kernel is stopped by the tool. */
+export async function chooseKernel(shell: Shell, path: string, name: string): Promise<void> {
+  const control = toolControl(nbStore.get().hubPanel, 'Use kernel');
+  const have = nbStore.get().kernels;
+  if (!control || !have) return;
+  const label = have.kernels.find((k) => k.name === name)?.display_name || name;
+  nbStore.set((s) => ({ ...s, kernels: s.kernels && { ...s.kernels, busy: true, error: undefined } }));
+  try {
+    const res = await shell.runTool(HUB_BACKEND, control.tool, argsFor(control, { path, kernel: name }),
+                                    `Use the ${label} kernel for ${path}`);
+    const got = res && res.status === 'ran' ? JSON.parse(res.content) : null;
+    nbStore.set((s) => ({ ...s, kernels: s.kernels && (got?.ok
+      ? { ...s.kernels, kernel: String(got.kernel), busy: false }
+      : { ...s.kernels, busy: false, error: String(got?.error || 'Not changed.') }) }));
+  } catch (e: any) {
+    nbStore.set((s) => ({ ...s, kernels: s.kernels && { ...s.kernels, busy: false, error: String(e?.message || e) } }));
   }
 }

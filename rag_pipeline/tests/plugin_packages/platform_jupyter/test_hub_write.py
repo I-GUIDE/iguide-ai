@@ -205,7 +205,10 @@ def test_the_panel_pins_each_action():
     by = {c["label"]: c for c in pj.PLUGIN.panel["controls"] if c.get("type") == "button"}
     assert by["Delete"]["args"] == {"action": "delete", "path": "{path}"}
     assert by["Revert"]["args"]["action"] == "restore" and by["Replace on hub"]["args"]["replace"] is True
-    assert {c["tool"] for c in by.values()} == {"hub_files", "hub_fetch", "hub_save", "hub_manage", "hub_sendable"}
+    assert {c["tool"] for c in by.values()} == {"hub_files", "hub_fetch", "hub_save", "hub_manage", "hub_sendable",
+                                                 "hub_kernels"}
+    # A command or an in-place write is the agent's, asked or restore-pointed: no page button runs one.
+    assert not {"hub_shell", "hub_write", "hub_edit"} & {c["tool"] for c in by.values()}
 
 
 REAL = {k: os.environ.get(f"AGENT_TEST_JUPYTERHUB_{k}", "") for k in ("URL", "USER", "TOKEN")}

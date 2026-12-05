@@ -206,6 +206,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 193.5 | [The hub's files as a side panel; JupyterLab in a new tab](#stage-193-5) | 2026-12-05 | Asked: "Add the file management as a side panel … Would it be better if we just use jupyterlab itself as the panel?" A Hub section of the left panel; JupyterLab cannot be framed (the hub sends `frame-ancestors 'none'`), so it opens in a new tab |
 | 193.6 | [Writing to the hub home](#stage-193-6) | 2026-12-05 | Asked: save back, upload, make a folder, rename or move, delete, duplicate, "and other file operations supported by hub". `hub_save`, `hub_manage` (with new notebook and restore points), `hub_sendable`; overwrite, delete and revert ask first |
 | 193.7 | [The platform hub, as each signed-in user](#stage-193-7) | 2026-12-05 | Asked: use the platform's JWT sign-in to connect the agent to its JupyterHub. `AGENT_PLATFORM_JUPYTER_AUTH=jwt`: the caller's own platform token signs in at the hub and mints a one-hour hub token for that user only; no shared hub token |
+| 193.8 | [A hub project worked on in place, and a kernel selector](#stage-193-8) | 2026-12-05 | Asked: the terminal from the agent, commands on the hub, hub folders as the work directory for a multi-file project, and a kernel selector. `hub_read`, `hub_write`, `hub_edit` (restore point before each change), `hub_shell` over a kernel (every command asked), `hub_kernels` and the pane's dropdown |
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
@@ -21791,6 +21792,46 @@ folders). Nothing was written to the hub.
   is no credential to sign in with. The front would have to forward it, or mint the hub token
   itself.
 - `delete_to_trash` and terminals are as in 193.6.
+
+## Stage 193.8 — A hub project worked on in place, and a kernel selector {#stage-193-8}
+
+**Asked** (2026-12-05): "Can we allow user's to access the terminal from the agent? Can agent execute
+commands in the jupyterhub terminal? Can the agent use the jupyterhub folders as work directories to
+work on a project with multiple files?", then "Go head", and "Also kernel selecter".
+
+**Files in place** (`platform_jupyter/hub_project.py`). Until now the agent worked on copies
+(`hub_fetch` in, `hub_save` back). `hub_read` (numbered lines, a range), `hub_write` and
+`hub_edit` (one exact snippet, as `edit_workspace_file`) act on the hub through the contents API.
+None of them asks: before a file that exists changes, the server keeps a restore point
+(`hub_manage action='restore'` goes back), and an edit is refused when the file's `last_modified`
+moved between its read and its write, because the user may have it open in JupyterLab. Notebooks
+are left to the notebook tools on a copy, so they stay valid notebooks.
+
+**Commands, over a kernel rather than a terminal.** `hub_shell(command, cwd)` starts a kernel in
+that folder (a session whose path names it; the file is never written), runs the command in a
+process group of its own with stdin closed, kills the group at the time limit (default 120 s, at
+most 1800), and answers exit code, stdout and stderr (the last 20,000 characters of each). The
+terminal API reaches the same shell (measured in 193.6), but it answers a screen: prompts and
+colour codes in the output and no exit code without markers. Every command asks the user first,
+with the command and the folder, because it runs as the user with their files and network. No
+panel button runs one. Measured on the local hub (JupyterHub 6.2.0): 0.40 to 0.58 s a command
+(5 runs), and the integration test ran a two-file project (`python main.py` printed 42 after an
+edit), a timeout (`sleep 30` stopped at 2 s, `exit` null), and a failure (exit 3).
+
+**The terminal for the user.** JupyterLab has no URL that opens a terminal: its router registers
+only the tree route (read in the installed bundle), and `/terminals/<name>` is Notebook 7's, which
+the local hub does not have (404). So there is no terminal link; the JupyterLab link's title says
+where the terminal is (File, New, Terminal). A terminal pane relayed through the agent was not
+built.
+
+**The kernel selector.** The hub kernel (193.3) always started `python3`. It now starts the kernel
+the notebook names (`kernelspec.name`, `hub_kernel.notebook_kernel`). `hub_kernels` lists the
+server's kernelspecs and, with `path` and `name`, sets the notebook's kernelspec and stops its
+running kernel; it is bound only where notebooks run on the hub (`AGENT_NOTEBOOK_KERNEL=hub`). The
+pane shows a dropdown beside the kernel's state, through two panel buttons (Kernels, Use kernel).
+Driven in the browser against the local hub with a second kernelspec (`py-geo`): the notebook was
+opened from the Hub panel, Python (geo) chosen, Run all ran the cell, and the hub's session list
+showed `geo-project/explore.ipynb -> py-geo`.
 
 ## Stage 210 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-210}
 

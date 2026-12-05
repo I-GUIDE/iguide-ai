@@ -23,7 +23,8 @@ import { argsFor, cellValues, cellsPhrase, notes, runLine, toolControl, paneNote
 import { htmlFrame, htmlHeight, ipynbText, joined, markdownBlocks, shown, spans,
          type NbCell, type Shown } from './nb';
 import { savePlan } from './hub';
-import { BACKEND, KEY, clearSelection, clickCell, hubWrite, loadPanel, nbStore, openBook, quietRead, showHub } from './store';
+import { BACKEND, KEY, chooseKernel, clearSelection, clickCell, hubWrite, loadKernels, loadPanel, nbStore, openBook, quietRead,
+         showHub } from './store';
 
 function Inline({ text }: { text: string }) {
   return <>{spans(text).map((s, i) => s.code ? <code key={i}>{s.t}</code>
@@ -206,6 +207,11 @@ export function NotebookPane({ instance }: { instance?: string }) {
   useEffect(() => {
     void loadPanel(shell).then(() => { if (nbStore.get().list === null) void quietRead(shell, null); });
   }, [shell.live]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Which of the hub's kernels this notebook starts (stage 193.8), where notebooks run on the hub.
+  const kernels = useStore(nbStore, (s) => s.kernels);
+  useEffect(() => {
+    if (hubOn && open && shell.live) void loadKernels(shell, open);
+  }, [hubOn, open, shell.live]); // eslint-disable-line react-hooks/exhaustive-deps
   const book = open ? books[open] : undefined;
   const paths = Array.from(new Set([...Object.keys(books), ...(list || []).map((n) => n.path)]));
   // Choosing another notebook opens its tab (or brings it forward); the plugin's own tab, which
@@ -261,6 +267,16 @@ export function NotebookPane({ instance }: { instance?: string }) {
                 : 'No kernel yet: running a cell starts one.'}>
           <span className="nb-dot" aria-hidden="true" />{running !== null ? 'busy' : kernel === 'running' ? 'idle' : 'no kernel'}
         </span>
+        {kernels && kernels.path === path && (
+          <select className="nb-kpick" value={kernels.kernel} aria-label="Kernel on JupyterHub"
+                  title="The kernel this notebook starts on JupyterHub. Changing it stops the running one."
+                  disabled={!!kernels.busy || running !== null || shell.busy}
+                  onChange={(e) => void chooseKernel(shell, path, e.target.value)}>
+            {!kernels.kernels.some((k) => k.name === kernels.kernel) && (
+              <option value={kernels.kernel}>{kernels.kernel} (not on the hub)</option>)}
+            {kernels.kernels.map((k) => <option key={k.name} value={k.name}>{k.display_name}</option>)}
+          </select>
+        )}
         <span className="viewpane-from">{working || ''}</span>
         {has('Run all') && (
           <button type="button" className="nb-ibtn" disabled={running !== null}
@@ -307,6 +323,7 @@ export function NotebookPane({ instance }: { instance?: string }) {
         {status && <p className="nb-status bad" role="status">{status}</p>}
         {paneNotes(book.run?.notes).map((n) => <p key={n} className="nb-status" role="status">{n}</p>)}
         {error && <p className="nb-status bad" role="alert">{error}</p>}
+        {kernels?.path === path && kernels.error && <p className="nb-status bad" role="alert">{kernels.error}</p>}
         {book.notebook.cells.map((c, i) => (
           <Cell key={`${path}:${c.id ?? i}`} cell={c} index={i} path={path} shell={shell} />
         ))}

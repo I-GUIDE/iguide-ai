@@ -499,7 +499,9 @@ def _before_tool(call: Dict[str, Any], ctx: Any) -> Any:
 
     if call.get("name") == TOOL:
         return Decision("ask", approval(call))
-    question = hub_write_question(call)
+    from .hub_project import shell_question
+
+    question = hub_write_question(call) or shell_question(call)
     return Decision("ask", question) if question else None
 
 
@@ -513,7 +515,11 @@ def prompt_sections(ctx: Any) -> Optional[List[str]]:
         text += ("The user's JupyterHub home can be read and managed: hub_files lists a folder, "
                  "hub_fetch copies a file into the working directory (as hub/<its path>), hub_save "
                  "sends a file or notebook back, and hub_manage makes folders and notebooks, renames, "
-                 "duplicates, deletes and keeps restore points.\n")
+                 "duplicates, deletes and keeps restore points.\n"
+                 "A project whose files are on the hub is worked on in place: hub_read, hub_write and "
+                 "hub_edit change its files there (each change keeps a restore point), and hub_shell "
+                 "runs a command in its folder as the user, with the hub's packages (the user "
+                 "approves each command). Copy a result in with hub_fetch to show it or offer it.\n")
     return [text]
 
 
@@ -558,6 +564,12 @@ PANEL = {
          "args": {"action": "checkpoints", "path": "{path}"}},
         {"type": "button", "label": "Revert", "action": "tool", "tool": "hub_manage",
          "args": {"action": "restore", "path": "{path}"}},
+        # The kernel selector (stage 193.8): which of the hub's kernels a notebook starts.
+        {"type": "input", "id": "kernel", "label": "Kernel"},
+        {"type": "button", "label": "Kernels", "action": "tool", "tool": "hub_kernels",
+         "args": {"path": "{path}"}},
+        {"type": "button", "label": "Use kernel", "action": "tool", "tool": "hub_kernels",
+         "args": {"path": "{path}", "name": "{kernel}"}},
     ],
 }
 
@@ -575,7 +587,12 @@ PLUGIN = Plugin(
            # A copy writes the working directory, and the hub's file may have changed since.
            "hub_fetch": ToolFlags(idempotent=False),
            "hub_save": ToolFlags(idempotent=False),
-           "hub_manage": ToolFlags(idempotent=False)},
+           "hub_manage": ToolFlags(idempotent=False),
+           # Working on a project in place (stage 193.8).
+           "hub_write": ToolFlags(idempotent=False),
+           "hub_edit": ToolFlags(idempotent=False),
+           "hub_shell": ToolFlags(idempotent=False, executes_code=True),
+           "hub_kernels": ToolFlags(idempotent=False)},
     panel=PANEL,
     about="testing a notebook on the platform's JupyterHub as a dedicated test account; each run "
           "is approved by the user",

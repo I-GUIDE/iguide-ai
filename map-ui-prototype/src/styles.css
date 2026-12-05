@@ -1090,6 +1090,7 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .nbpane .viewpane-head { flex-wrap: wrap; row-gap: 6px; }
 .nbpane .viewpane-head button { font-size: 12.5px; padding: 3px 9px; }
 .nb-pick { max-width: 40%; font-size: 13px; }
+.nb-kpick { max-width: 9rem; font-size: 12px; padding: 2px 4px; border-radius: 6px; border: 1px solid var(--line, #d6d6d6); background: transparent; color: inherit; }
 .nb-kernel { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: #eef1f5; color: #4b5563; white-space: nowrap; }
 .nb-kernel.nb-k-running { background: #e7f4ec; color: #1d6b3a; }
 .nb-cells { flex: 1; overflow: auto; padding: 10px 14px 40px; min-height: 0; }

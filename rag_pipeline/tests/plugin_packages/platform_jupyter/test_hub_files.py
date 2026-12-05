@@ -153,8 +153,8 @@ def test_the_tools_are_local_and_dev_only_and_the_panel_declares_only_them(monke
     assert {t.name for t in pj.make_platform_jupyter_tools(SESSION)} == {pj.TOOL}
     validate_panel("platform_jupyter", pj.PLUGIN.panel)
     tools_used = {c["tool"] for c in pj.PLUGIN.panel["controls"] if c.get("action") == "tool"}
-    assert tools_used == {"hub_files", "hub_fetch", "hub_save", "hub_manage", "hub_sendable"}, \
-        "the browser's buttons are the plugin's own hub tools (writes since stage 193.6)"
+    assert tools_used == {"hub_files", "hub_fetch", "hub_save", "hub_manage", "hub_sendable", "hub_kernels"}, \
+        "the browser's buttons are the plugin's own hub tools (writes since 193.6, the kernel selector 193.8)"
     replace = [c for c in pj.PLUGIN.panel["controls"] if c.get("label") == "Copy again"][0]
     assert replace["args"]["replace"] is True
 
