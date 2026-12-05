@@ -209,6 +209,7 @@ class Pool:
             for a in idle:
                 self._forget(a)
         for a in idle:
+            logger.info("agent %s reclaimed after %d s idle", a.name, int(now - a.last_used))
             self.launcher.stop(a.name)
         return [a.name for a in idle]
 
@@ -241,7 +242,10 @@ class Pool:
         with self._lock:
             agent = self._agents.get(self._by_user.get(key, ""))
             if agent is None:
-                warm = next((a for a in self._agents.values() if not a.user and a.ready.is_set()), None)
+                # A ready warm agent first, then one still booting (stage 279): waiting for that
+                # boot beats starting another, and at the cap it beats evicting someone.
+                warm = (next((a for a in self._agents.values() if not a.user and a.ready.is_set()), None)
+                        or next((a for a in self._agents.values() if not a.user and not a.error), None))
                 if warm is not None:
                     agent, claimed_warm = warm, True
                 else:
@@ -250,6 +254,8 @@ class Pool:
                         if victim is None:
                             raise PoolFull("every agent is busy")
                         self._forget(victim)
+                        logger.info("agent %s stopped for a new user: the pool is at its cap of %d",
+                                    victim.name, self.max_agents)
                     # This request boots it; a second request for the same user, arriving while
                     # it boots, finds it here and waits instead of starting another.
                     agent, boot = self._reserve(user=None), True
@@ -282,6 +288,7 @@ class Pool:
     def _boot(self, agent: Agent) -> bool:
         """Start the container and wait for its health. Records the failure on the agent."""
         try:
+            began = self.clock()
             url = self.launcher.start(agent.name)
             deadline = self.clock() + self.start_timeout_s
             while not self.healthy(url):
@@ -290,6 +297,7 @@ class Pool:
                 self.sleep(0.5)
             agent.url = url
             agent.ready.set()
+            logger.info("agent %s started in %.1f s", agent.name, self.clock() - began)
             return True
         except StartFailed as exc:
             agent.error = str(exc)

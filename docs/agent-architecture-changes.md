@@ -293,6 +293,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 277 | [An agent per user, behind a flag: the gateway's agent pool](#stage-277) | 2026-12-05 | Phase 4 stage 2, first slice. With `AGENT_GATEWAY_AGENT_PER_USER=1` the front sends each signed-in user's turns and forwarded routes to their own agent container: a warm pool against the 10 s cold start, a cap, idle reclaim that spares a turn in flight, gVisor by default. Every agent still mounts the shared stores, so users are separate processes, not separate volumes. Gateway only; off, nothing changes |
 | 278 | [A1's hang is one request, and S3's skill carried its answer](#stage-278) | 2026-12-05 | Instrumented, A1's three upstream deaths are one 53-message request (~61k input tokens) hanging 600 s each, after calls of 60k that answered in 1.1 s. The drivers now save a request that raises, and `replay_request` sends it again timing each streamed line. S3 was 3 of 3 with its skill and 0 of 3 without, but every SKILL.md wrote the answer for the very file the follow-up asked about; its follow-up now asks about a second survey. Harness only |
 | 279 | [A driver for the agent pool, live](#stage-279) | 2026-12-05 | `gis_harness/agent_pool_probe.py` talks to a front running stage 277's pool as several scratch users: each user's first turn and second, then all at once, with the time to the first byte and to the end of each stream and the pool's counts from `/health` after each turn. It mints cookies with a scratch deployment's throwaway secret. Harness only; no measurement yet |
+| 279.1 | [The pool, run against a real Docker daemon](#stage-2791) | 2026-12-05 | Stage 279's driver, run in this sandbox against the real front, the real launcher and a real daemon (runc), with a stand-in agent image, found that at the cap a warm agent still booting was passed over and an idle user's agent was evicted to start a third. A booting warm agent is now claimed before anything is started or evicted, and starts, evictions and idle reclaims are logged by container name. Variables, principal and container flags checked as stage 277 meant them |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -26295,4 +26296,60 @@ would mint real sign-ins, so it is for a scratch front only, which its docstring
 - each user turns twice in order, then all at once.
 
 No measurement yet. The run is queued for the scratch server after S3 and A1.
+
+## Stage 279.1 — The pool, run against a real Docker daemon {#stage-2791}
+
+**Why.** Stage 277's tests use a fake launcher, and stage 279's driver waits on the scratch
+server's queue. This sandbox can run a Docker daemon, so the pool was run here end to end:
+- the real front (`python -m gateway.front`) in a container on a scratch network, with the Docker
+  socket, `AGENT_POOL_RUNTIME=runc` and `AGENT_POOL_MAX=3`;
+- the real `DockerLauncher`;
+- a stand-in agent image: about thirty lines that answer `/health`, a forwarded GET with whether
+  two variables reached it, and a turn naming its container, with whether the gateway token matched
+  and a principal arrived;
+- `gis_harness.agent_pool_probe` as three users.
+
+**What it found.** With three users and a cap of three, user 2 arrived while the refill after user
+1's claim was still booting.
+- `_agent_for` claimed only a warm agent that was already ready, so user 2 started a container of
+  its own. The pool then held user 1's agent, user 2's agent and the booting warm agent, which is
+  the cap.
+- User 3 then found no ready warm agent at the cap and evicted the least recent idle agent, which
+  was user 1's. `/health` after user 3's turn read `assigned: 2, warm: 1`.
+- User 1's second turn landed on a fresh container.
+
+The fakes never showed it, because their starts never overlap a turn. Nothing was logged either:
+the pool logged only failures.
+
+**What changed** (`gateway/agent_pool.py`):
+- When no warm agent is ready, a request claims one that is still booting and waits for it, before
+  starting another or evicting anyone. A booting agent that fails wakes its waiter with the error,
+  as before.
+- Starts (with seconds), evictions at the cap (naming the cap) and idle reclaims (with idle seconds)
+  are logged at info, by container name. The user is never in the log.
+
+**Measured again, same setup.**
+
+| | Before | After |
+|---|---|---|
+| Containers started for 3 users | 4 | 3 (the warm one and two refills) |
+| Evictions | 1 (user 1) | 0 |
+| First turns, time to first byte | 0.01, 0.74, 0.89 s | 0.17, 0.71, 0.71 s |
+| Second turns and the burst | 0.01 s each, all 200 | the same |
+| Pool at the end | 3 assigned | 3 assigned |
+
+The stand-in starts in 0.7–0.8 s, so these times say nothing about a real agent's 10 s cold start
+(stage 276).
+
+Also checked on a started container, as stage 277 meant it:
+- `AGENT_GATEWAY_TOKEN`, listed in `AGENT_POOL_ENV`, reached the agent, and `UNLISTED_SECRET`, set
+  on the front only, did not;
+- a forwarded route and a turn reached the user's own agent, with the gateway token matching and
+  the principal present;
+- the container ran under runc with `CapDrop [ALL]`, `no-new-privileges` and a 2 GiB memory limit.
+
+**Tests** (`rag_pipeline/tests/test_gateway_agent_pool.py`), both failing before the change:
+- a booting warm agent is claimed before anyone is evicted: a launcher whose second start blocks
+  holds the refill mid-boot at the cap, and a new user must wait for it with nothing stopped;
+- starts, evictions and reclaims are logged without the user's id.
 

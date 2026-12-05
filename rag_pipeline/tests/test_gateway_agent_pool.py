@@ -127,6 +127,51 @@ def test_at_the_cap_the_least_recent_idle_agent_goes_and_all_busy_is_refused():
             p.url_for("d")
 
 
+def test_a_booting_warm_agent_is_claimed_before_anyone_is_evicted(caplog):
+    """Stage 279, seen live: at the cap, a warm agent still booting was passed over and an idle
+    user's agent was stopped to make room for a third start."""
+    gate = threading.Event()
+
+    class Slow(FakeLauncher):
+        def start(self, name):
+            url = super().start(name)
+            if len(self.started) == 2:
+                gate.wait(5)
+            return url
+
+    p = _pool(Slow(), max_agents=2, warm=1)
+    a_url = p.url_for("a")
+    filler = threading.Thread(target=p.fill)
+    filler.start()
+    deadline = time.monotonic() + 5
+    while len(p.launcher.started) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    got = []
+    b = threading.Thread(target=lambda: got.append(p.url_for("b")))
+    b.start()
+    time.sleep(0.2)
+    assert p.launcher.stopped == [], "nobody is evicted while a warm agent boots"
+    gate.set()
+    b.join(5)
+    filler.join(5)
+    assert got == [f"http://{p.launcher.started[1]}:5002"] and len(p.launcher.started) == 2
+    assert p.url_for("a") == a_url and p.stats()["assigned"] == 2
+
+
+def test_starts_evictions_and_reclaims_are_logged_without_the_user(caplog):
+    clock = Clock()
+    p = _pool(max_agents=1, clock=clock)
+    with caplog.at_level("INFO", logger="gateway.agent_pool"):
+        p.url_for("alice@example.org")
+        clock.t += 1
+        p.url_for("bob@example.org")
+        clock.t += 10_000
+        p.sweep()
+    text = caplog.text
+    assert "started" in text and "at its cap of 1" in text and "idle" in text
+    assert "alice" not in text and "bob" not in text
+
+
 def test_a_failed_start_is_reported_and_forgotten():
     p = _pool(FakeLauncher(fail=True))
     with pytest.raises(AP.StartFailed, match="unknown runtime"):
