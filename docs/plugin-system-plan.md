@@ -1316,8 +1316,10 @@ not depend on the agent's honesty.
    end to end against a real Docker daemon with a stand-in agent image ([stage 279.1](agent-architecture-changes.md#stage-2791)),
    which found and fixed an eviction at the cap. Measured on the VM with real agents at runc,
    [stage 287](agent-architecture-changes.md#stage-287): 9 of 9 turns answered, a cold start of 10 s, 553 MiB
-   per idle agent and about 640 MiB after a turn, so about 1.6 active users per GiB of host memory. Users per host under load, gVisor
-   (not on the VM) and per-user volumes are not measured)
+   per idle agent and about 640 MiB after a turn, so about 1.6 active users per GiB of host memory. Ten users,
+   [stage 298](agent-architecture-changes.md#stage-298): 40 of 40 turns, a burst of all ten answered at once, a peak of
+   6.95 GiB for 11 agents, about 49 agents in 80% of the host; new users after the fourth waited about 3 s for the
+   next warm agent. gVisor (not on the VM) and per-user volumes are not measured)
 3. **Plugins in the user's own loop** (Phase 4). A user's own plugins run freely in their sandbox. A shared
    one acts as each installer within their sandbox: it can read their files, spend their quota
    and reach the hosts their level allows. So a shared in-loop plugin needs a moderator's review
@@ -1363,7 +1365,8 @@ Routes 1 and 2 do not wait for stage 2: they work with one shared agent.
   Two tiny turns and no CPU load, so an upper bound; gVisor is not installed on the VM, so its
   overhead is unmeasured. With stage 2 on (the pool at runc, real agents), [stage 287](agent-architecture-changes.md#stage-287)
   measured a 10 s cold start and 553 MiB idle, about 640 MiB per agent after a turn, over 9 turns for 3 users;
-  users per host under concurrent load is not measured)
+  with ten users ([stage 298](agent-architecture-changes.md#stage-298)), 40 of 40 turns including a burst of all
+  ten, a peak of 6.95 GiB for 11 agents, about 49 agents in 80% of the host. gVisor is still unmeasured)
 
 ## A small core, and everything else a plugin
 

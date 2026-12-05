@@ -321,6 +321,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 295 | [Each user's packages and setup script, built once into a cache every run mounts](#stage-295) | 2026-12-05 | Plan step 3. A user lists pip packages and a setup script in the compute environment panel. They are built once, in the install phase's posture, into a cache keyed by the image, its versions, the packages and the script. Every run of that user mounts the cache read-only, after the conversation's own packages. Measured live on the local Docker daemon: 3.5 s to build, the package imported from the cache with nothing reinstalled, and a write refused. 19 tests, 2 bugs found on the first run |
 | 296 | [A test that the gateway's judges fire with the agent's answer checks left out](#stage-296) | 2026-12-05 | The plan said the judges' independence held "by construction", and no test removed a check. One now leaves every plugin with an answer check out of the agent, and the front still corrects a map claim and a chat-only claim. A judge mutated to consult the agent's plugins fails it. Test only |
 | 297 | [A plugin with a view can be shared, and its view opens for others once a moderator reviews it](#stage-297) | 2026-12-05 | Until now a plugin with a view could not be shared or listed at all, which the plan tied to review. It can now. The page opens in another user's browser only at a version a moderator reviewed: verifying records the review, and removing the badge or a takedown withdraws it. A moderator opens a listed one's view to review it. Driven in Chromium as author, installer and moderator. 4 new tests replace the refusal's |
+| 298 | [The pool with ten users, and the web route through the gateway, measured on the scratch server](#stage-298) | 2026-12-05 | Server results for stages 287 and 290. Ten users on the pool at runc: 40 of 40 turns answered, a peak of 6.95 GiB for 11 agents, about 49 agents in 80% of the host. A burst of all ten answered first bytes in 0.02 to 0.04 s. Users after the fourth waited 2.8 to 3.6 s while the next warm agent booted. Through the fetch proxy, a DuckDuckGo search, a census.gov page read and a refused metadata address behaved as built. No code change |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -28088,4 +28089,51 @@ No page errors.
 The card test now expects `reviewed: false`. `npm run check:views` holds `viewAction`'s four cases.
 The views, layer-rules, skill-store and view-check suites pass (122 passed, 4 skipped), as do `tsc`
 and all 33 `check:*` scripts.
+
+## Stage 298 — The pool with ten users, and the web route through the gateway, measured on the scratch server {#stage-298}
+
+**Why.** Stage 287 measured the pool with three users and left "users per host under concurrent load"
+open. Stage 290 put web search and page reads behind the gateway's fetch proxy, with no live request,
+because neither needs a sandbox without outbound network. The server session ran both and reported
+what follows. No code changed.
+
+**Ten users on the pool** (dsh `eeedfe7`). The setup was stage 287's: runc, real agents on loopback,
+the front on 127.0.0.1:5080, Lumen deepseek-v4-flash, and a pool cap of 40. The run was
+`--users 10 --sample-every 5`, with about 40 GB available before it. The first warm agent was ready
+after 9.0 s.
+- **Turn 1, one user at a time:**
+  - u1, u2 and u4 found a ready warm agent: first byte 0.02 to 0.03 s, totals 8.2 to 10.8 s.
+  - From u5 on, each new user waited 2.8 to 3.6 s for the first byte, because the next warm agent was
+    still booting. Totals were 11.2 to 12.4 s.
+  - The pool keeps one warm agent, so a run of new users faster than one boot every ~10 s outruns it.
+- **Turn 2, one user at a time:** all answered, first byte 0.01 s, totals 6.5 to 7.7 s.
+- **Burst, all ten at once:** all answered, first byte 0.02 to 0.04 s, totals 10.5 to 12.0 s.
+- **Errors:** none, every row 200. The front logged only the CORS warning. The agents logged only the
+  expected local-sandbox warnings, with no tracebacks.
+- **Memory:** a peak of 6,953 MiB for 11 agents (10 assigned and 1 warm). At most 643 MiB per agent,
+  and 639 to 640 MiB each at the last sample. That leaves about 49 agents in 80% of the memory
+  available on the host. Stage 276's estimate was 57 to 70 from two tiny turns, so this is the
+  better number for this VM.
+- **Not measured:** gVisor, which is not installed on the VM, and per-user volumes, which are not
+  built.
+
+**The web route through the fetch proxy** (`cf1f607`). The proxy ran from a checkout on loopback 5059
+in local mode, and was stopped afterwards. The server ran the three requests twice; its first script
+read the headers case-sensitively.
+1. **`POST /v1/web/search`**, DuckDuckGo, "census tract definition", limit 3.
+   - The second run returned 200 with three hits: Wikipedia's Census tract page and two census.gov
+     glossary pages.
+   - The first returned 502 with `No results found.`, recorded as a refused `web_search` row, although
+     ddgs's fan-out got 200 from four engines.
+   - This matches the direct path. There ddgs raises the same exception, and the provider chain
+     (`rag_pipeline/search/web.py`) treats both the same: it moves on to the next provider and rests
+     none, because no status came with it. So the 502 stays.
+2. **`POST /v1/web/fetch`** of the census.gov glossary page: 200, the same final URL, 482,455 bytes in
+   both runs, in 497 and 597 ms.
+3. **`POST /v1/web/fetch`** of `http://192.0.2.1/latest/meta-data/`: 403 with `X-Fetch-Refused: 1`,
+   "it resolves to 192.0.2.1 (private)". It was refused before any connection, in 3 ms.
+
+`GET /v1/fetches` listed each as a row (`web_search` with its three URLs, `web_page` with host,
+status, bytes and time, and the refused one with its reason). No user or turn was set in these
+direct requests, so `attribution` read `header`.
 
