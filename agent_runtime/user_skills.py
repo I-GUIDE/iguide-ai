@@ -903,6 +903,13 @@ def _verify(checked: Mapping[str, Any], files: Mapping[str, bytes]) -> Optional[
                              "claims": found["claims"]}
     elif found["status"] == "unchecked":
         out["reproduction_unchecked"] = found["reason"][:300]
+    elif (checked.get("provenance") or {}).get("from") in ("paper", "repository"):
+        # Stage 238 (plan: "a paper without available data is graded and labelled as such"). The
+        # host cannot tell whether the source's data exists, but it knows no test checks a number
+        # the source reports, so the card says the expected values are the author's own.
+        source = checked["provenance"]["from"]
+        out["not_reproduced"] = (f"No test reproduces a result the {source} reports, so the "
+                                 "expected values are the author's own.")
     return out
 
 

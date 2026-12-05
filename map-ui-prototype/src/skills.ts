@@ -19,6 +19,8 @@ export interface PluginVerification {
                  claims: { case: string; path?: string; quote: string }[] };
   /** A claim the host could not check because the source could not be reached. */
   reproduction_unchecked?: string;
+  /** Made from a paper or repository, and no test reproduces a result it reports (stage 238). */
+  not_reproduced?: string;
   /** The plugin is only a view: a page the host does not run, so there was nothing to test. */
   view_only?: boolean;
 }

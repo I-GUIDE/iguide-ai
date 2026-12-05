@@ -289,6 +289,9 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
                       })}
                     </ul>
                   ) : null}
+                  {detail.verification?.not_reproduced ? (
+                    <div className="plugin-when" title="The host's label: it checked that no test claims a number the source reports.">{detail.verification.not_reproduced}</div>
+                  ) : null}
                   {detail.verification?.reproduction_unchecked ? (
                     <div className="plugin-when">A claim to reproduce its source was not checked: {detail.verification.reproduction_unchecked}</div>
                   ) : null}

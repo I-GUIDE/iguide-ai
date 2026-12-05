@@ -389,7 +389,7 @@ conversation only.
 - three repositories and three open papers, each with a known result, yield plugins that reproduce
   that result, and a paper without available data is graded and labelled as such;
   ([stage 237](agent-architecture-changes.md#stage-237): three repositories in the create harness;
-  the papers are not chosen)
+  the papers are not chosen. [Stage 238](agent-architecture-changes.md#stage-238): the label)
 - a follow-up task is solved with the plugin in fewer model calls than without it, at equal
   correctness (the with-and-without baseline Anthropic's skill-creator uses);
   ([stage 236](agent-architecture-changes.md#stage-236): `--follow-up`; the model run is

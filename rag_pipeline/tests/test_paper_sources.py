@@ -64,7 +64,8 @@ class LocalExecutor:
 @pytest.fixture(autouse=True)
 def env(monkeypatch, tmp_path):
     monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path / "store"))
-    monkeypatch.setattr(sp, "_executor", lambda: LocalExecutor(tmp_path))
+    ex = LocalExecutor(tmp_path)   # one instance, so its run directories never collide
+    monkeypatch.setattr(sp, "_executor", lambda: ex)
     workspace = tmp_path / "work"
     workspace.mkdir()
     monkeypatch.setattr("agent_runtime.code_execution.session_workspace_dir", lambda session: workspace)
@@ -173,3 +174,31 @@ def test_submit_stamps_the_host_s_record_of_the_paper(tmp_path):
     assert source["derived"] is True
     with pytest.raises(ValueError, match="not a paper read"):
         create_mode._stamped_source("conv-1", package("1" * 64))
+
+
+# --- a source whose result no test reproduces (stage 238) -------------------------------------
+
+def test_a_paper_plugin_that_reproduces_nothing_is_labelled_so(tmp_path):
+    """The plan: "a paper without available data is graded and labelled as such". The host cannot
+    know whether the data exists, but it knows no case checks a number the paper reports: the
+    plugin keeps its grade and the record says its expected values are the author's own."""
+    sha = json.loads(read_tool().invoke({"file_id": attach(tmp_path)}))["sha256"]
+    rec = user_skills.create(user(ALICE), package(sha, quote=None,
+                                                  note="the paper's gauge data is not published"))
+    v = rec["verification"]
+    assert v["grade"] == 2 and "reproduces" not in v
+    assert "paper" in v["not_reproduced"] and "author" in v["not_reproduced"]
+    files = package(sha)
+    manifest = json.loads(files["plugin.json"])
+    manifest["name"] = "bathtub-depth-reproduced"
+    files["plugin.json"] = json.dumps(manifest).encode()
+    reproducing = user_skills.create(user(ALICE), files)
+    assert "not_reproduced" not in reproducing["verification"]
+
+
+def test_a_plugin_made_from_a_description_carries_no_such_label():
+    files = package("0" * 64, quote=None)
+    manifest = json.loads(files["plugin.json"])
+    manifest["provenance"] = {"from": "description"}
+    files["plugin.json"] = json.dumps(manifest).encode()
+    assert "not_reproduced" not in user_skills.create(user(ALICE), files)["verification"]

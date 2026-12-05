@@ -250,6 +250,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 235 | [A paper as create mode's starting point](#stage-235) | 2026-12-05 | The plan's "A paper as a starting point is not built yet". `plugin_source_paper(file_id)` reads an attached paper with the extraction pipeline's reader into the workspace; the host keeps its own copy by sha256. Grade 1 checks a quote against that copy with the repository's rules, and submit stamps the paper read |
 | 236 | [Create mode, measured: five designed tasks](#stage-236) | 2026-12-05 | The plan's create-mode "Done when: five designed create tasks × 3 trials each end in a verified plugin". `gis_harness/create_tasks.py` sends one create-mode conversation per starting point and checks each submitted plugin against hidden cases the agent never saw, run by the host's own test runner on the stored files. The follow-up asks a later question with each verified plugin installed and without it. The model run is the server's |
 | 237 | [Three repositories, and a method in another language](#stage-237) | 2026-12-05 | The plan's "three repositories ... each with a known result". The create harness adds geopy's geodesic distance and geodesy's Vincenty destination point, each with the number its README reports. geodesy is JavaScript, and a repository's snapshot carried only Python and prose, so its method never reached the agent: source in twenty other suffixes now does |
+| 238 | [A source whose result no test reproduces is labelled](#stage-238) | 2026-12-05 | The plan's "a paper without available data is graded and labelled as such". A plugin made from a paper or a repository, none of whose tests claims a number the source reports, keeps its grade, and the record and the card say its expected values are the author's own |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -23888,3 +23889,45 @@ reads any file at the commit.
 **Still short of the plan.** Its three open papers. Stage 236's paper is one written for the
 harness. A real paper needs an open licence that allows a copy beside the harness, and a result
 reported on data the paper prints. I have not chosen one.
+
+## Stage 238 — A source whose result no test reproduces is labelled {#stage-238}
+
+*2026-12-05. `agent_runtime/user_skills.py`, `map-ui-prototype/src/skills.ts`,
+`map-ui-prototype/src/components/SkillsSection.tsx`,
+`skills/writing-tool-plugins/references/sources.md`. The plan's create mode, "Done when: ... and a
+paper without available data is graded and labelled as such".*
+
+**Why.** A plugin made from a paper whose data is not published cannot reach grade 1: there is
+no number to reproduce on data the test can hold. Before this stage it was stored at grade 2 and
+said nothing more. On the card it looked the same as a plugin made from a description, so a user
+could take its expected values for the paper's.
+
+**Change.**
+- **The record.** When a plugin's provenance says it came from a paper or a repository and none of
+  its tests claims a result the source reports (`verify_reproduction` answers `none`), the
+  verification record gains `not_reproduced`: "No test reproduces a result the paper reports, so
+  the expected values are the author's own."
+- **What the host can and cannot say.** It cannot tell whether the source's data exists, so the
+  label states only what the host checked. The author's reason belongs in `provenance.note`, and
+  the card shows that under "Made from a paper", as the author's statement.
+- **What carries no label.** A claim the host could not check keeps its own line
+  (`reproduction_unchecked`, stage 128), and a plugin made from a description or a conversation
+  carries neither.
+- **The card.** The detail shows the label under the test results. The guide tells the agent to
+  give the reason in `provenance.note` and to tell the user.
+
+**Tests.** In `rag_pipeline/tests/test_paper_sources.py`:
+- `test_a_paper_plugin_that_reproduces_nothing_is_labelled_so` failed before the change, with a
+  `KeyError` on `not_reproduced`. It checks that a reproducing plugin carries no label.
+- `test_a_plugin_made_from_a_description_carries_no_such_label`.
+
+The file's fixture built a new stand-in executor per call, so two stores in one test collided on
+`run1`. It now shares one instance.
+
+Paper sources, plugin sources, sandboxed plugins, the user store and create mode: 86 passed.
+`tsc` and the `check:*` scripts pass.
+
+**In the browser.** The Tools tab's detail, mocked with a grade 2 paper plugin's card, showed
+"No test reproduces a result the paper reports, so the expected values are the author's own."
+under "passed: boneyard". The author's note followed as "Made from a paper. Section 2; the paper's
+gauge data is not published". There were no page errors.
