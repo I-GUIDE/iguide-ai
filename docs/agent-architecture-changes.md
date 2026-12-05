@@ -257,6 +257,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 242 | [A third real publication: Snyder's Mercator, and a source's own rounding](#stage-242) | 2026-12-05 | USGS Professional Paper 1395 (public domain), four scanned pages. The manual prints y = 4,139,145.6 m from rounded intermediates; the formula gives 4,139,145.66. Only a test expecting the manual's number, with a tolerance, reproduces it; the guide says so |
 | 243 | [The plugin scope's edit learns what the core scope's did](#stage-243) | 2026-12-05 | S3 on the scratch server sent `edit_package_file` one snippet three times, was told "appears 0 times" with nothing to copy, and ended having written nothing. It now goes through the core scope's `_edit`: line numbers stripped, a miss answered with the file's nearest text |
 | 244 | [A passing draft is told where the reproduction claim goes](#stage-244) | 2026-12-05 | create-lumen-2: 21 of 21 verified, 0 of 12 paper and repository trials at grade 1. Every one tested the source's number and wrote it into provenance.note; none wrote the `reproduces` claim. The draft test and submit now say where it goes, with the host's sha256 or commit filled in |
+| 245 | [The plan's criteria against the tests](#stage-245) | 2026-12-05 | Each "Done when" item of Phases 1 and 2 now says what holds it, or that nothing does. Of 33 items, 12 held; six new tests hold six more (a deny and a memo answer inside a subagent, `allowed-tools` binding nothing, a public tool plugin and its takedown, a question across a restart) |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24303,3 +24304,62 @@ Paper sources, create mode, plugin sources and the create-mode guide: 64 passed.
 
 **Next.** C8 to C11 on the scratch server run on `8ab4f65`, without this. The next create run,
 on an image with it, measures whether grade 1 follows.
+
+## Stage 245 — The plan's criteria against the tests {#stage-245}
+
+*2026-12-05. `docs/plugin-system-plan.md`; tests in `rag_pipeline/tests/test_subagents.py`,
+`test_user_skills.py`, `test_sandboxed_plugins.py` and `test_conversation_log.py`.*
+
+**Why.** The create-mode list in the plan says, per item, what holds it. The other lists did not:
+Phase 1, the gallery, skills, subagents, the frontend and the network. With the plan near its end,
+"Done when" has to be read off evidence, not memory.
+
+**How it was done.** A read-only search matched each item to a test that asserts it, or to a
+measurement in this document. Each match was read before it counted.
+- **First pass.** Of 33 items, 12 held, 13 held in part and 8 had nothing.
+- **Recorded in the plan.** Each item now carries what holds it, what part is missing, or "not
+  measured" / "not built".
+
+**Six new tests, each a plan item that had none.**
+- **A `before_tool` deny inside a subagent** (`test_subagents.py`). The real registry plus one
+  guard denying `agent_kb_search`. The child's call comes back "NOT RUN: …" as its only result,
+  and the child still reports. A child's calls take `run_tool_with_memo`, so the guard needed no
+  change.
+- **A call the parent already made, made again by a child** (`test_subagents.py`). The parent and
+  the child share the turn's log, so the child's identical call is answered from the record
+  (`memo_of`), and the tool runs once.
+- **`allowed-tools` naming an unbound tool** (`test_user_skills.py`). One user installs a skill;
+  another installs the same skill with `allowed-tools: Bash(git:*) launch_rockets
+  dem_for_region`. Both turns bind the same 46 tools, `load_skill` among them. The field stays the
+  skill's own text.
+- **A public tool plugin, then its takedown** (`test_sandboxed_plugins.py`). Until now only skills
+  had these tests, and a tool plugin's code is what runs. Published:
+  - absent from a user who has not installed it;
+  - present once installed;
+  - absent again after a moderator's takedown, and gone from the market.
+- **A question across a restart** (`test_conversation_log.py`). With the conversation log on, a
+  question is asked, the process restarts, and the reply is still joined to the original request.
+  An approval asked before a restart and granted after it is bound to exactly its call, after a
+  second restart.
+
+These tests describe behaviour already built, so they did not fail first. Each was checked not to
+pass vacuously:
+- the deny's result is the guard's own "NOT RUN" text;
+- the tool lists are non-empty and include the skills tools.
+
+**What is still open, by kind.**
+- **Not measured:**
+  - Phase 1's gate tasks through `ask_user`;
+  - a skill saved from a conversation, with and without;
+  - subagents' token saving.
+- **Not built:**
+  - the proxy adding a user's key (network step 4);
+  - a plugin declaring hosts;
+  - the Sources line reading the egress log.
+- **Not tested:**
+  - `skills-ref validate`;
+  - a tool plugin fetched from a repository;
+  - a create-mode plugin's round trip through a repository;
+  - two users' runs back to back.
+
+**Tests.** The four files: 87 passed.

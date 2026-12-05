@@ -282,8 +282,14 @@ not be.
 **Done when:**
 - the gate's 14 tasks × 3 trials, run through the single loop with `ask_user`, score at least what
   the gate scored, with no question on the fully specified tasks;
+  (not measured: stage 108 ran no gate tasks through `ask_user`; the clarification gate's own run, stage 62,
+  was one trial)
 - a tool whose manifest demands approval does not run without it, whatever the model does;
+  (holds for a guard's *ask*: `test_ask_user.py`, the call is NOT RUN, and an approval is for the exact call
+  and used up by one run. No manifest field demands approval; a guard plugin does)
 - a turn stopped at a question resumes after a server restart.
+  (holds with `AGENT_CONVERSATION_LOG=1`: `test_conversation_log.py::test_a_turn_stopped_at_a_question_resumes_after_a_restart`,
+  [stage 245](agent-architecture-changes.md#stage-245))
 
 ## Phase 2: create mode
 
@@ -484,12 +490,23 @@ pin, reports and takedown reduce that. They do not remove it. Two further measur
 
 **Done when:**
 - a public plugin is absent from the turn of a user who has not installed it;
+  (holds: `test_sandboxed_plugins.py::test_a_public_tool_plugin_reaches_only_installers_and_a_takedown_removes_it`,
+  [stage 245](agent-architecture-changes.md#stage-245); for skills, `test_user_skills.py::test_listed_is_not_installed`)
 - an edited public plugin does not reach an installer until they approve the new version;
+  (holds: `test_user_skills.py::test_an_install_is_pinned_and_an_edit_waits_for_the_installer`, and the panel
+  and layer rules of the installed version)
 - a plugin fetched from a repository is pinned to its commit, and a later commit changes nothing
   until its owner approves it;
+  (partly: `test_skill_github.py` pins a fetched SKILL.md and offers a newer commit without applying it; no
+  test fetches a tool plugin)
 - a plugin exported from create mode and fetched back from a repository verifies unchanged;
+  (partly: a skill's export imports back unchanged, `test_user_skills.py`; a create-mode plugin's round trip
+  through a repository is not tested)
 - a takedown removes the plugin from an installer's next turn;
+  (holds: the same test as the first item, [stage 245](agent-architecture-changes.md#stage-245); for skills, `test_user_skills.py`)
 - a private plugin's id answers 404 to another user, and to the gallery listing.
+  (holds: `test_user_skills.py::test_a_private_skill_is_a_404_to_everyone_else` on every id route, and
+  `test_create_mode.py` for gallery search)
 
 ## Skills
 
@@ -606,13 +623,20 @@ a fourth top tab, because a skill is found, installed and shared the same way a 
 
 **Done when:**
 - the five specification shapes above load correctly;
+  (holds: `test_skill_format.py`)
 - a skill from a public repository of skills written for another agent installs and is used on a
   matching task;
+  (partly: import is tested against a fake GitHub; no real repository's skill has been installed and used)
 - a skill saved from a conversation reproduces that conversation's answer in fewer model calls
   than without it (the with-and-without baseline);
+  (not measured)
 - an exported skill passes the specification's reference validator (`skills-ref validate`);
+  (not tested: `skills-ref` is not run anywhere)
 - a private skill's id answers 404 to another user;
+  (holds: `test_user_skills.py::test_a_private_skill_is_a_404_to_everyone_else`)
 - `allowed-tools` naming a tool that is not bound changes nothing the turn binds.
+  (holds: `test_user_skills.py::test_allowed_tools_naming_an_unbound_tool_changes_nothing_the_turn_binds`,
+  [stage 245](agent-architecture-changes.md#stage-245))
 
 ## Subagents
 
@@ -720,11 +744,17 @@ compatibility is promised.
 **Done when:**
 - a subagent's tool calls appear in the turn's record and the conversation's ledger, and a call
   the parent already made is answered from the memo;
+  (holds in tests for the record and the memo: `test_subagents.py`, the child's call is in the turn's log, and
+  `::test_a_call_the_parent_already_made_is_answered_from_the_memo_in_a_child`, [stage 245](agent-architecture-changes.md#stage-245);
+  the ledger was seen live, stage 120)
 - a subagent never has `spawn_subagent` or `ask_user`, and a definition naming an unbound tool
   changes nothing bound;
+  (holds: `test_subagents.py`, `test_subagent_definitions.py`)
 - a `before_tool` deny holds inside a subagent;
+  (holds: `test_subagents.py::test_a_before_tool_deny_holds_inside_a_child`, [stage 245](agent-architecture-changes.md#stage-245))
 - create mode reading a repository uses fewer tokens in the main context, at equal correctness,
   than reading it directly;
+  (not measured: stage 120's one live run showed no benefit, and its fetches failed)
 - measured on the harness like single loop against peers, it is off by default until it helps.
 
 ## Frontend contributions
@@ -858,12 +888,20 @@ private or link-shared until it does. No plugin restyles the app as a whole.
 **Done when:**
 - the rs-embed panel is a declared panel with behaviour unchanged, and no plugin id appears in
   frontend code;
+  (partly: declared, `test_plugin_panels.py` and `panels.check.ts`; behaviour checked in a browser,
+  stage 118. `src/plugins/index.ts` names `rs_embed` as a page plugin's backend, stage 158)
 - a user-made layer-management plugin groups new layers as they arrive and survives a reload;
+  (partly: grouping in `layerRules.check.ts` and `test_layer_rules.py`; the reload only in a browser,
+  stage 220)
 - "hide everything except the flood depth" works through `map_action`, and a chat-only turn binds
   no `map_action`;
+  (holds: `test_map_control.py`, and the chat-only filter's map-only set)
 - a panel button's tool call appears in the ledger and passes the plugin's `before_tool` guard;
+  (holds: `test_panel_run.py`, `test_user_panels.py`)
 - a custom view cannot read the page's cookies or storage, and the host drops a message outside
   its declared capabilities.
+  (holds: `bridge.check.ts` and `test_plugin_views.py`; the cookie and storage block measured in a browser,
+  stage 139)
 
 ## Per-user compute environment
 
@@ -956,12 +994,20 @@ both. Once the run phase has network, the run container should use a stronger ru
 **Done when:**
 - a run container cannot reach the metadata address, the Docker gateway, `agent-api`, or a LAN
   address, at any level;
+  (holds: `test_gateway_egress.py`'s address rule at every level; measured live at `geodata` and `all`,
+  stages G2 and G2.2)
 - an allowed host works, and a refused one returns a message naming the setting;
+  (holds: `test_gateway_egress.py` for the note; the allowed host measured live, stage G2)
 - every URL a run fetched appears in the turn's record, and the Sources line names it;
+  (not yet: the proxy logs by run and turn, but the Sources line does not read that log, stage G2)
 - a user's key never appears in the container (environment, files, `/proc`), and requests to its
   host carry it;
+  (not built: step 4)
 - one user's environment changes nothing in another user's runs;
+  (partly: `test_compute_env.py` keeps records per user, and each run carries its own profile; no test
+  runs two users back to back)
 - a plugin declaring a host outside its user's level gets no access to it until the user approves.
+  (not built: a plugin declares no hosts, and a user's tool runs with no network)
 
 ## Plugins in the loop, an agent per user, and the gateway
 

@@ -397,3 +397,35 @@ def test_a_switched_off_item_is_left_out_of_every_reader(monkeypatch):
                    user_skills.installed_plugins):
         assert reader(user(ALICE)) == []
     assert user_skills.has_installed_plugins(user(ALICE)) is False
+
+
+# --- allowed-tools binds nothing (stage 245) -------------------------------------------------
+
+def _turn_tools(uid):
+    from agent_runtime import plugins
+
+    token = identity.set_user(user(uid))
+    try:
+        ctx = plugins.TurnContext(peer="analyze", thread_id="conv-allowed", unified=True)
+        return sorted(t.name for t in plugins.registry().resolve_tools(ctx))
+    finally:
+        identity.reset_user(token)
+
+
+def test_allowed_tools_naming_an_unbound_tool_changes_nothing_the_turn_binds():
+    """plugin-system-plan.md, Skills, "Done when": "`allowed-tools` naming a tool that is not bound
+    changes nothing the turn binds". The same skill with and without the field, both installed:
+    the turn's tool list is the same, and the field reaches the model only as text in what
+    load_skill returns."""
+    plain = {"SKILL.md": SKILL_MD.encode(), "scripts/depth.py": b"print(1)\n"}
+    asking = dict(plain)
+    asking["SKILL.md"] = SKILL_MD.replace(
+        "license: Apache-2.0\n",
+        "license: Apache-2.0\nallowed-tools: Bash(git:*) launch_rockets dem_for_region\n").encode()
+    user_skills.create(user(ALICE), plain)
+    user_skills.create(user(BOB), asking)
+    alice, bob = _turn_tools(ALICE), _turn_tools(BOB)
+    assert alice == bob, set(alice) ^ set(bob)
+    assert "launch_rockets" not in bob and not [n for n in bob if n.lower().startswith("bash")]
+    loaded = [s for s in SkillRegistry.discover(roots_for(BOB)).list() if s.name == "flood-depth"]
+    assert loaded and "launch_rockets" in loaded[0].allowed_tools, "kept as the skill's own text"

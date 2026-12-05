@@ -96,3 +96,60 @@ def test_a_childs_failure_is_a_result(on, monkeypatch):
     tool = subagents.make_subagent_tools(parent)[0]
     out = json.loads(tool.invoke({"agent": "reader", "task": "x"}))
     assert out["ok"] is False and "model down" in out["error"]
+
+
+def test_a_before_tool_deny_holds_inside_a_child(on, monkeypatch):
+    """plugin-system-plan.md, Subagents, "Done when": "a before_tool deny holds inside a subagent".
+    A child's calls take run_tool_with_memo like the parent's, so a deployment's guard refuses them
+    there too; the child gets the refusal as its result and the tool never runs (stage 245)."""
+    from agent_runtime.plugins.host import DENY, Decision
+
+    real = plugins.registry()
+    guard = plugins.Plugin(
+        id="no_kb_here", peers={"analyze", "code"}, order=2,
+        before_tool=lambda call, ctx: (Decision(DENY, "the knowledge base is closed for this test")
+                                       if call["name"] == "agent_kb_search" else None))
+    reg = plugins.PluginRegistry([*real._plugins.values(), guard])
+    monkeypatch.setattr(plugins, "registry", lambda: reg)
+    llm = ToolAwareFake(messages=iter([
+        AIMessage(content="", tool_calls=[{"name": "agent_kb_search", "args": {"query": "moran"},
+                                           "id": "c1"}]),
+        AIMessage(content="Report: the search was refused."),
+    ]))
+    parent = ctx()
+    parent.handles["llm"] = llm
+    log = turn_log.new_log()
+    with turn_log.bind(log, "analyze", "Task: q"):
+        out = subagents.run_child(parent, "reader", "Where is Moran's I implemented?")
+    assert out["ok"] and out["report"] == "Report: the search was refused."
+    results = [e for e in log.events if e["kind"] == "tool_result"]
+    assert len(results) == 1 and results[0]["tool"] == "agent_kb_search" and results[0]["ok"] is False
+    assert results[0]["content"].startswith("NOT RUN: the knowledge base is closed for this test")
+
+
+def test_a_call_the_parent_already_made_is_answered_from_the_memo_in_a_child(on, monkeypatch):
+    """plugin-system-plan.md, Subagents, "Done when": "... and a call the parent already made is
+    answered from the memo". The parent's call and the child's share the turn's log, so the child's
+    identical call is answered from the record and the tool runs once (stage 245)."""
+    import agent_runtime.executor_factory as ef
+
+    runs = []
+    parent = ctx()
+    tool = next(t for t in plugins.registry().resolve_tools(parent) if t.name == "agent_kb_search")
+    monkeypatch.setattr(tool, "func", lambda *a, **k: runs.append(k or a) or json.dumps({"ok": True, "count": 0}))
+    monkeypatch.setattr(subagents, "child_tools", lambda p, d: [tool])
+    log = turn_log.new_log()
+    with turn_log.bind(log, "analyze", "Task: q"):
+        ef.run_tool_with_memo("agent_kb_search", {"query": "moran"}, "p1",
+                              lambda: tool.invoke({"query": "moran"}))
+        assert len(runs) == 1
+        llm = ToolAwareFake(messages=iter([
+            AIMessage(content="", tool_calls=[{"name": "agent_kb_search", "args": {"query": "moran"},
+                                               "id": "c1"}]),
+            AIMessage(content="Report: nothing new."),
+        ]))
+        parent.handles["llm"] = llm
+        out = subagents.run_child(parent, "reader", "Where is Moran's I implemented?")
+    assert out["ok"] and len(runs) == 1, "the child's identical call did not run again"
+    results = [e for e in log.events if e["kind"] == "tool_result" and e.get("call_id") == "c1"]
+    assert results and results[0].get("memo_of"), results

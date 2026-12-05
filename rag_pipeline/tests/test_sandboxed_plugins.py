@@ -245,3 +245,32 @@ def test_contains_reads_text_as_text(local):
     multiline = sp.run_tests(package(**{"tool.py": tool.encode("utf-8"), "tests.json": json.dumps(
         [{"args": {}, "expect": {"card": {"contains": "Sample\n\n## Size"}}}]).encode()}))
     assert multiline["ok"], multiline
+
+
+# --- the gallery's turn rules, for a tool plugin (stage 245) --------------------------------
+
+def test_a_public_tool_plugin_reaches_only_installers_and_a_takedown_removes_it(local):
+    """plugin-system-plan.md, The plugin gallery, "Done when": "a public plugin is absent from the
+    turn of a user who has not installed it" and "a takedown removes the plugin from an installer's
+    next turn". Held for skills since stage 115; here for a tool plugin, whose code is what runs."""
+    reg = plugins.registry()
+
+    def tools_of(uid):
+        token = identity.set_user(user(uid))
+        try:
+            ctx = plugins.TurnContext(peer="analyze", thread_id="t", code_exec=True)
+            return [t.name for t in reg.resolve_tools(ctx)]
+        finally:
+            identity.reset_user(token)
+
+    item = user_skills.create(user(ALICE), package())
+    user_skills.set_public(user(ALICE), item["id"], True)
+    assert "count_words_tool" in tools_of(ALICE)
+    assert "count_words_tool" not in tools_of(BOB), "public is not installed"
+    user_skills.install(user(BOB), item["id"])
+    assert "count_words_tool" in tools_of(BOB)
+    user_skills.set_taken_down(identity.User(id="http://cilogon.org/serverE/users/3", role=3),
+                               item["id"], True)
+    assert "count_words_tool" not in tools_of(BOB), "a takedown reaches the installer's next turn"
+    assert user_skills.list_for(user(BOB))["market"] == []
+

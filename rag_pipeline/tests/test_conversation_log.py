@@ -366,3 +366,31 @@ def test_deleting_a_conversation_reports_the_thread_it_ran_under(monkeypatch):
     assert mm.delete_conversation("m1") == {"deleted": True, "traces": 2, "threadId": "thread-9"}
     monkeypatch.setattr(mm, "_raw_memory", lambda memory_id: None)
     assert mm.delete_conversation("m1") == {"deleted": False, "traces": 2}
+
+
+# --- a question and an approval across a restart (stage 245) -----------------------------------
+
+def test_a_turn_stopped_at_a_question_resumes_after_a_restart():
+    """plugin-system-plan.md, Phase 1, "Done when": "a turn stopped at a question resumes after a
+    server restart". The question is the turn's answer and a ledger row (ask_user.record_question);
+    both go through the log, so after a restart the reply is still joined to the request it
+    answers, and an approval granted then is still bound to exactly its call."""
+    from agent_runtime import ask_user
+
+    question = {"question": "Which Springfield?", "options": [{"label": "Illinois"}, {"label": "Missouri"}]}
+    session_memory.append_session_turn("c", "Population of Springfield", ask_user.render(question))
+    ask_user.record_question("c", question, "Population of Springfield")
+    _restart()
+    joined = ask_user.resolved_query("Illinois", "c")
+    assert joined is not None and joined.startswith("Population of Springfield")
+    assert 'You asked the user: "Which Springfield?" They answered: "Illinois"' in joined
+
+    approval = ask_user.approval_question({"name": "embed_zones", "args": {"max_tiles": 5000}},
+                                          "5000 tiles costs credits.", "embed_zones\x00{\"max_tiles\": 5000}")
+    session_memory.append_session_turn("c", "Embed every tract", ask_user.render(approval))
+    ask_user.record_question("c", approval, "Embed every tract")
+    _restart()
+    assert "They APPROVED it" in ask_user.resolved_query("yes", "c")
+    _restart()
+    assert ask_user.approved("c", "embed_zones\x00{\"max_tiles\": 5000}"), "the grant survives too"
+    assert not ask_user.approved("c", "embed_zones\x00{\"max_tiles\": 9000}")
