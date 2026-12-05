@@ -85,6 +85,34 @@ def test_start_can_begin_a_subagent_and_its_check_carries_next():
     assert f"at most {user_skills.MAX_AGENT_INSTRUCTIONS} characters" in limits
 
 
+def test_the_skill_template_passes_the_hosts_checks_with_no_issue():
+    """A skill saved from a conversation is a procedure: checked, not run (stage 250)."""
+    checked = user_skills.check(create_mode.template_files("skill"))
+    assert checked["ok"] and checked["kind"] == "skill" and not checked["issues"], checked["issues"]
+
+
+def test_a_skill_draft_is_started_checked_and_stored_as_a_skill():
+    t = tools()
+    out = call(t["plugin_draft_start"], template="skill")
+    assert out["ok"] and out["draft_files"] == ["SKILL.md"]
+    assert "plugin_draft_from_conversation" in out["next"] and "Write the steps that worked" in out["guide"]
+    tested = call(t["plugin_draft_test"])
+    assert tested["ok"] and tested["kind"] == "skill" and "plugin_draft_submit" in tested["next"]
+    write(t, "SKILL.md", "---\nname: Bad Name\ndescription: d\n---\n\nx\n")
+    broken = call(t["plugin_draft_test"])
+    assert broken["ok"] is False and 'plugin_guide("skills")' in broken["next"]
+    write(t, "SKILL.md", create_mode.template_files("skill")["SKILL.md"].decode()
+          .replace("county-tract-embeddings", "tract-embeddings-for-a-county"))
+    token = identity.set_user(identity.User(id=ALICE, role=4))
+    try:
+        stored = call(t["plugin_draft_submit"])
+        assert stored["ok"] and stored["name"] == "tract-embeddings-for-a-county", stored
+        [mine] = user_skills.list_for(identity.User(id=ALICE, role=4))["mine"]
+        assert mine["kind"] == "skill" and mine.get("draft"), mine
+    finally:
+        identity.reset_user(token)
+
+
 @pytest.mark.parametrize("kind", ["guard", "tool"])
 def test_a_shipped_template_passes_the_hosts_checks_and_tests(kind):
     files = create_mode.template_files(kind)
@@ -119,7 +147,7 @@ def test_start_never_overwrites_a_draft_unasked():
     replaced = call(t["plugin_draft_start"], template="guard", replace=True)
     assert replaced["ok"] and "tests/three_points.geojson" not in replaced["draft_files"]
     assert "before_tool" in call(t["plugin_draft_read"], path="tool.py")["content"]
-    assert "templates are: tool, guard, subagent" in call(t["plugin_draft_start"], template="nope", replace=True)["error"]
+    assert "templates are: tool, guard, subagent, view, skill" in call(t["plugin_draft_start"], template="nope", replace=True)["error"]
 
 
 def test_the_unchanged_template_is_not_submitted():

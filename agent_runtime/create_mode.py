@@ -82,14 +82,16 @@ GUIDE_SKILL = "writing-tool-plugins"
 TEMPLATES = {"tool": "one tool that reads a file and writes an output",
              "guard": "a check that runs before named tools (allow, ask or deny)",
              "subagent": "a helper with its own context, one AGENT.md, no code",
-             "view": "a panel of the plugin's own in the user's page, one view.html"}
-GUIDE_TOPICS = {"manifest": "plugin.json's fields and limits, and requirements",
+             "view": "a panel in the user's page, one view.html",
+             "skill": "steps that worked here, one SKILL.md, no code"}
+GUIDE_TOPICS = {"manifest": "plugin.json's fields, limits and requirements",
                 "tests": "writing cases, comparing values, and the grade",
-                "debugging": "what a failing test means and how to look closer",
+                "debugging": "what a failing test means",
                 "hooks": "a guard before a tool runs, or a check on the answer",
                 "sources": "making a tool from this conversation, a repository or a paper",
                 "subagents": "AGENT.md: a helper the main agent hands work to",
-                "views": "a panel of the plugin's own: what the page may do and how it reaches the app"}
+                "views": "a panel of the plugin's own, view.html",
+                "skills": "SKILL.md: saving steps as a skill"}
 
 NOTE = (
     "\nCREATE MODE IS ON: the user switched it on to have you write a tool plugin for them. First "
@@ -581,6 +583,18 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                                        "plugin_draft_submit." if found["ok"] else
                                        f"Fix AGENT.md ({errors[0] if errors else 'see issues'}); "
                                        "plugin_guide(\"subagents\") lists the rules."}, default=str)
+        if not sandboxed_plugins.is_package(files) and any(p.lower() == "skill.md" for p in files):
+            # A skill (stage 250): a procedure, checked and not run.
+            found = user_skills.check(files)
+            errors = [i["message"] for i in found["issues"] if i["level"] == "error"]
+            return json.dumps({"ok": found["ok"], "stage": "checks", "kind": "skill",
+                               "issues": found["issues"],
+                               "note": "A skill runs no code, so there is nothing to test; these "
+                                       "are the host's checks.",
+                               "next": "The skill passes the host's checks. Submit it with "
+                                       "plugin_draft_submit." if found["ok"] else
+                                       f"Fix SKILL.md ({errors[0] if errors else 'see issues'}); "
+                                       "plugin_guide(\"skills\") lists the rules."}, default=str)
         checked = sandboxed_plugins.check(files)
         if not checked["ok"]:
             out = {"ok": False, "stage": "checks", "issues": checked["issues"]}
@@ -766,6 +780,14 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
                             "capabilities) and view.html to the panel asked for. The host cannot "
                             "run a page, so read it through once for an element or a function it "
                             "uses and never defines, then plugin_draft_test and submit."},
+                    ensure_ascii=True)
+            if kind == "skill":
+                return json.dumps({
+                    "ok": True, "template": kind, "draft_files": sorted(wanted), "files": shown,
+                    "guide": guide_text("skills"),
+                    "next": "Call plugin_draft_from_conversation for the calls this conversation "
+                            "made, then rewrite SKILL.md's name, description and steps as the ones "
+                            "that worked here, check it with plugin_draft_test, and submit."},
                     ensure_ascii=True)
             if kind == "subagent":
                 return json.dumps({

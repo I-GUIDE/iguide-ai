@@ -262,6 +262,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 247 | [The shipped skills and the store's exports pass the format's reference validator](#stage-247) | 2026-12-05 | `skills-ref validate` 0.1.1 refused all three shipped skills and the generated one (a top-level `tags`; `allowed-tools: []`). Tags move to `metadata`, the emitter writes the format, and the store warns on a field outside it. Five of five shipped skills and a store export now pass |
 | 248 | [Three gallery and network claims that held untested now have tests](#stage-248) | 2026-12-05 | A tool plugin fetched from a repository is tested, pinned, and moves only on its owner's update; a create-mode export fetched back keeps its content version and grade; two users' runs back to back carry only their own network. Test-only: no code changed |
 | 249 | [The clarification harness gets an `ask_user` arm and repeated trials](#stage-249) | 2026-12-05 | `gis_harness.clarify --policies ask,ask_user --trials 3` measures the plan's ask_user criterion against stage 62's gate on its 14 tasks. Driver only; the run is sent to the server |
+| 250 | [Create mode saves the steps that worked as a skill](#stage-250) | 2026-12-05 | A fifth template, `skill`: one SKILL.md, checked and not run, stored as a skill draft the user installs. Four existing descriptions were shortened to keep create mode's prompt inside its budget |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24582,3 +24583,57 @@ Clarification harness: 15 passed.
   deepseek-v4-flash;
 - the task file is kept outside the repository with the benchmark items;
 - its results will be recorded here when they arrive.
+
+## Stage 250 — Create mode saves the steps that worked as a skill {#stage-250}
+
+*2026-12-05. `agent_runtime/create_mode.py`,
+`skills/writing-tool-plugins/templates/skill/SKILL.md` and `references/skills.md` (new),
+`skills/writing-tool-plugins/SKILL.md`, `rag_pipeline/tests/test_create_mode_guide.py`.*
+
+**Why.** The plan's skills table lists "this conversation ('save what we just did as a skill')" as
+the first way to get a skill. One of its Done-when items is that "a skill saved from a conversation
+reproduces that conversation's answer in fewer model calls than without it".
+- Create mode could make a tool plugin, a guard, a subagent and a view, but not a skill.
+- So the measurement had nothing to measure.
+
+**Change.** A skill draft follows stage 130's subagent draft, the other kind with no code.
+- **The template.** `plugin_draft_start("skill")` copies one `SKILL.md`: three steps naming the
+  tools and arguments, and a check against a number from the answer.
+  - It passes the store's checks with no issue, and `skills-ref validate` apart from its folder
+    name. The draft's folder is not the stored one; the store names that after the skill.
+  - Its result points at `plugin_draft_from_conversation`, whose `actions` are this conversation's
+    calls.
+- **The check.** `plugin_draft_test` on a draft with `SKILL.md` and no `plugin.json` runs the
+  store's checks and nothing else, as for `AGENT.md`.
+  - A failure names `plugin_guide("skills")`.
+- **Submit.** No change. The store already tells a skill from a plugin by its files, so the draft
+  is stored as a skill draft, and it is used only after the user installs it.
+- **The guide.** `references/skills.md`:
+  - when a skill fits rather than a tool plugin;
+  - the field rules, including stage 247's `metadata` form;
+  - write the steps that worked, not the failed calls and retries;
+  - placeholders for what a later request changes;
+  - one value to check a re-run against.
+
+**The prompt budget.** `test_the_create_mode_prompt_is_smaller_and_says_each_thing_once` holds the
+create-mode note plus the tools' schemas under 6,372 characters.
+- The tree was at about 6,370 before this stage. The two new entries in the template and topic
+  lists took it to 6,483.
+- A sentence about skills in `PACKAGE_SPEC` was dropped, because `plugin_draft_start`'s description
+  already lists each template.
+- Four existing descriptions were shortened:
+  - `view` template: "a panel in the user's page, one view.html";
+  - `debugging`: "what a failing test means";
+  - `views`: "a panel of the plugin's own, view.html";
+  - `manifest`: "plugin.json's fields, limits and requirements".
+- The guide files those topics open are unchanged.
+
+**Tests.** Both failed before the change:
+- `test_create_mode_guide.py::test_the_skill_template_passes_the_hosts_checks_with_no_issue`;
+- `test_create_mode_guide.py::test_a_skill_draft_is_started_checked_and_stored_as_a_skill`:
+  start, check, a broken name pointed at the guide, and submit stored as kind `skill`, marked draft.
+
+Create mode, its guide, skills, the skill store and the create harness: 124 passed.
+
+**Not done.** Whether a saved skill makes the re-run cheaper. That is the measurement this stage
+makes possible.

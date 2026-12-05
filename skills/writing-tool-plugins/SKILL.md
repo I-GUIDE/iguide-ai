@@ -21,6 +21,8 @@ do, and tell the user to switch Create on and ask again.
    file) or `guard` (a check before named tools run). Both pass the host's tests as they are.
    A third template, `subagent`, is a different kind of draft: see `references/subagents.md`.
    A fourth, `view`, is a panel of the plugin's own in the user's page: see `references/views.md`.
+   A fifth, `skill`, saves the steps that worked in this conversation as a procedure, with no
+   code: see `references/skills.md`.
 2. Change the template to the method the user asked for. Keep its shape.
 3. `plugin_draft_test` runs the host's checks and the package's cases in the sandbox. A failing
    result carries `next`, which says what to do about that failure.
@@ -69,6 +71,7 @@ A package is a folder:
 | A guard before a tool runs, or a check on the answer | `references/hooks.md` |
 | Turning this conversation's work, a repository or a paper into a tool | `references/sources.md` |
 | A helper with its own context that the main agent hands work to | `references/subagents.md` |
+| Saving the steps that worked here as a skill (a procedure, no code) | `references/skills.md` |
 
 In create mode, read them with `plugin_guide`. Otherwise, read them with `load_skill`.
 
