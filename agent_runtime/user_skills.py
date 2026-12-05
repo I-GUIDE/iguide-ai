@@ -712,6 +712,11 @@ def installed_panel(user: Any, skill_id: str) -> Tuple[Dict[str, Any], Dict[str,
     return record, install, _installed_panel(record, install)
 
 
+#: What the card says about a plugin's declared hosts (stage 254).
+NETWORK_CARD = ("Its code fetches from these hosts. Installing it allows none of them: it reaches "
+                "one only if your network settings already allow it, or after you approve it.")
+
+
 def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[str, Any]:
     """What a client is sent. The owner's id never leaves the server (a platform id is a CILogon
     URL, which names a person), and only the owner sees the share token."""
@@ -760,6 +765,9 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
             out["agents"] = record["agents"]
         if record.get("skills"):
             out["skills"] = record["skills"]
+        if record.get("network"):
+            out["network"] = {"hosts": list(record["network"].get("hosts") or []),
+                              "allows": NETWORK_CARD}
         if record.get("view"):
             from agent_runtime.sandboxed_plugins import VIEW_CAPABILITIES
 
@@ -855,6 +863,8 @@ def _apply(record: Dict[str, Any], checked: Mapping[str, Any], files: Mapping[st
         # version's files (`installed_agents`, `installed_roots`).
         record["agents"] = list(checked.get("agents") or [])
         record["skills"] = list(checked.get("skills") or [])
+        # The hosts its code fetches from (stage 254), for the card: declared, never granted.
+        record["network"] = dict(checked["network"]) if checked.get("network") else None
     if record["kind"] == "agent":
         spec = checked.get("agent") or {}
         record["agent"] = {"tools": spec.get("tools"), "max_steps": spec.get("max_steps")}

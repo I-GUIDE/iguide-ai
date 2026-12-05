@@ -266,6 +266,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 251 | [The create harness measures a skill saved from a conversation](#stage-251) | 2026-12-05 | S1 (area in the fitting UTM zone) and S2 (the depth-damage paper): the setup's work, saved as a skill, then the setup's own request re-asked with the skill installed and without. Driver only |
 | 252 | [A true claim that was refused, and a refused submit reported as stored](#stage-252) | 2026-12-05 | From the server's rerun of stage 244: a claim path is read beside the wrapped file too, the tolerance may be as wide as the quote's rounding, a missed quote is answered with the nearest lines, and create mode hands back a turn whose last submit was refused |
 | 253 | [The answer names where networked code got its data](#stage-253) | 2026-12-05 | A built-in plugin package, `egress_sources`: when a run reached a host through the egress proxy and the answer names none of them, one observation lists them. No core change: the run's result already carried the proxy's record |
+| 254 | [A user's tool reaches only the hosts it declares](#stage-254) | 2026-12-05 | `network.hosts` in a tool plugin's manifest; each call runs with the declared hosts its user already allows, offline otherwise, and its tests and hooks always offline. Until now a user's tool ran with its user's whole network wherever egress was on |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24796,4 +24797,65 @@ host and not a URL. The criterion is met for hosts.
 server's G2 measurements (stage G2.2) ran with egress at `geodata` and `all`. A run of Stage 49's
 six questions with egress on, counting answers that name their host with and without the plugin,
 is the measurement to ask for.
+
+
+## Stage 254 — A user's tool reaches only the hosts it declares {#stage-254}
+
+*2026-12-05. `agent_runtime/sandboxed_plugins.py`, `agent_runtime/code_execution.py` (one context
+variable), `gateway/code_exec/server.py` (one field), `agent_runtime/user_skills.py` (the card),
+`map-ui-prototype/src/skills.ts` and `src/components/SkillsSection.tsx`,
+`skills/writing-tool-plugins/` (SKILL.md and `references/manifest.md`),
+`rag_pipeline/tests/test_plugin_network.py`.*
+
+**Why.**
+- **The plan's open criterion.** "A plugin declaring a host outside its user's level gets no access
+  to it until the user approves", noted as not built: "a plugin declares no hosts, and a user's tool
+  runs with no network".
+- **The note was wrong.** A user's tool runs through the same `execute()` as `execute_code`. So
+  wherever egress was on (Stage G2), its run phase got its user's whole network: the user's level
+  and every host they had added.
+  - That is wider than the tool's code needs.
+  - A shared tool's code is someone else's, and it runs beside the user's staged files. That is the
+    lethal trifecta of [stage 49](#stage-49), opened by installing a tool.
+  - A plugin's hooks and its host-run tests got the same network.
+
+**Change.**
+- **The declaration.** `network: {"hosts": [...]}` in `plugin.json`:
+  - 1 to 10 host names, with no address, scheme, path or wildcard;
+  - checked by `sandboxed_plugins.check` and kept on the record;
+  - shown on the install card with the server's sentence (`user_skills.NETWORK_CARD`): installing
+    allows none of them.
+- **Each call** (`sandboxed_plugins.run_network`):
+  - the run's profile grants the declared hosts that the user's own allowlist already permits
+    (`policy.run_allowlist` and `host_permitted`, the proxy's own rules), and nothing else;
+  - a tool that declared none runs offline;
+  - a declared host outside the user's network is named in the result's `network` report, with
+    `request_network_host` as the way to approve it. Approval is the existing card, and an approved
+    host joins the user's list, so the next call reaches it. Installing adds nothing.
+- **Tests and hooks always run offline** (`OFFLINE`). A case that needs the network is not a check
+  the host can repeat, and a hook sees only its payload.
+- **The mechanism is one context variable** (`code_execution.plugin_run_network`).
+  - Inside it, `user_egress_profile()` is the plugin's profile, so the per-run profile file the
+    proxy reads carries only the plugin's hosts.
+  - `egress_args` keeps the run phase offline when that profile grants nothing, or when per-user
+    profiles are off. Without a profile the proxy reads, a run cannot be narrowed below the
+    deployment's list, so it gets no network rather than the wider one.
+  - The install phase keeps the package registries.
+  - Across the code execution service the variable travels as `plugin_run: true` beside
+    `egress_profile`. A request marked so with no profile is offline.
+- The guide's contract says "No network by default", and `references/manifest.md` gives the field
+  and its rules. The comment on `UNTRUSTED_RESULT` no longer says a tool cannot reach the network.
+
+**Tests.** `rag_pipeline/tests/test_plugin_network.py`: 8 tests. All 8 failed before the change.
+- the declaration's rules;
+- the card;
+- offline without a declaration, without egress and without profiles;
+- the narrowed profile file, with the user's own runs unchanged;
+- an offline plugin run that still installs;
+- no network without profiles even when a host is granted;
+- the service's marker;
+- the tool running inside its profile while its tests run offline, and the variable reset afterwards.
+
+**Not measured live.** It needs a deployment with egress and per-user profiles on
+(`AGENT_CODE_EXEC_EGRESS`, `AGENT_CODE_EXEC_EGRESS_PROFILES`), as in stage G2.1.
 

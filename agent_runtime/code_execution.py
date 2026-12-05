@@ -24,6 +24,8 @@ import hashlib
 import json
 import inspect
 import logging
+import contextlib
+import contextvars
 import os
 import re
 import shutil
@@ -370,13 +372,36 @@ def _egress_secret() -> str:
     return (os.getenv(policy.SECRET_ENV) or "").strip()
 
 
+#: A user's tool plugin runs with only the hosts it declared and its user allows (stage 254).
+#: Set around the plugin's run by ``sandboxed_plugins``; ``{"level": "off"}`` means no network.
+_PLUGIN_RUN: "contextvars.ContextVar[Optional[Dict[str, Any]]]" = contextvars.ContextVar(
+    "plugin_run_network", default=None)
+
+
+@contextlib.contextmanager
+def plugin_run_network(profile: Dict[str, Any]):
+    """Runs started inside get ``profile`` as their network instead of the user's, and none at all
+    in the run phase unless per-user profiles are on: only a profile the proxy reads per run can
+    narrow a run to a plugin's hosts, so without one the run stays offline rather than get the
+    deployment's wider list."""
+    token = _PLUGIN_RUN.set(dict(profile))
+    try:
+        yield
+    finally:
+        _PLUGIN_RUN.reset(token)
+
+
 def user_egress_profile() -> Optional[Dict[str, Any]]:
     """This turn's user's network (``compute_env.effective``), or None when runs do not carry one.
 
     Read from the caller's identity, so it must be called where the turn runs: the agent. The code
-    execution service receives it in the run's request instead."""
+    execution service receives it in the run's request instead. Inside a plugin's run it is the
+    plugin's narrowed profile (stage 254)."""
     if egress_level() == "off":
         return None
+    narrowed = _PLUGIN_RUN.get()
+    if narrowed is not None:
+        return {"level": narrowed.get("level") or "off", "hosts": list(narrowed.get("hosts") or [])}
     try:
         from agent_runtime import compute_env
 
@@ -403,6 +428,14 @@ def egress_args(run_id: str, turn_id: Optional[str], profile: Optional[Dict[str,
         return []
     from gateway.egress import policy
 
+    # A plugin's run (stage 254): its own narrowed profile, set here or sent by the agent to the
+    # service as ``plugin_run``. Offline unless it grants a host and the proxy reads profiles.
+    narrowed = _PLUGIN_RUN.get() or (profile if isinstance(profile, dict) and profile.get("plugin_run")
+                                     else None)
+    if narrowed is not None:
+        profile = {"level": narrowed.get("level") or "off", "hosts": list(narrowed.get("hosts") or [])}
+        if phase == "run" and (profile["level"] == "off" or not policy.per_user_enabled()):
+            return []
     secret = _egress_secret()
     if not secret:
         _LOG.warning("%s is on but %s is unset; the run stays --network none",
@@ -2256,7 +2289,8 @@ class ServiceCodeExecutor(DockerCodeExecutor):
         info.egress_runs = []
         turn = _current_turn_id()
         common = {"work": str(work), "deps_cache": str(deps_cache) if deps_cache else None,
-                  "turn": turn, "egress_profile": user_egress_profile()}
+                  "turn": turn, "egress_profile": user_egress_profile(),
+                  **({"plugin_run": True} if _PLUGIN_RUN.get() is not None else {})}
         if dependencies:
             piptmp = work / PIPTMP_DIRNAME
             piptmp.mkdir(parents=True, exist_ok=True)

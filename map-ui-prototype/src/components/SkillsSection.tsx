@@ -305,6 +305,14 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
                       {detail.provenance.note ? `. ${detail.provenance.note}` : ''}
                     </div>
                   ) : null}
+                  {detail.network?.hosts.length ? (
+                    <>
+                      <div className="plugin-when">{detail.network.allows}</div>
+                      <ul className="skill-issues">
+                        {detail.network.hosts.map((h) => <li key={h} className="is-warning"><code>{h}</code></li>)}
+                      </ul>
+                    </>
+                  ) : null}
                   {detail.view ? (
                     <>
                       <div className="plugin-when">

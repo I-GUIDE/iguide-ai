@@ -31,6 +31,7 @@
 | `entry` | Optional. The Python file, `tool.py` unless you name another |
 | `requirements` | pip names, only for packages the sandbox lacks |
 | `provenance` | Optional. See `references/sources.md` |
+| `network` | Optional. `{"hosts": [...]}`: 1 to 10 host names the tool's code fetches from |
 
 A structured value has no type of its own. Pass it as a `string` holding JSON and parse it in
 `run`, or split it into separate parameters.
@@ -38,6 +39,12 @@ A structured value has no type of its own. Pass it as a `string` holding JSON an
 The deployed sandbox image has numpy, pandas, scipy, geopandas, shapely, pyproj, rasterio and
 fiona, so a plugin that uses those lists no requirements. If an import fails in the test run, add
 that package. Each requirement is installed before the tests run, which makes the first run slower.
+
+A tool runs with no network unless it declares the hosts it fetches from in `network`. Even then
+it reaches a host only where the user's own network settings already allow it, or after the user
+approves it (`request_network_host`). Installing the tool grants nothing. The host's tests always
+run offline, so a case must not need the network: test the parsing on a file in `tests/`. Prefer
+a `file` parameter where the data can be fetched first, since that works on every deployment.
 
 ## Layer rules
 

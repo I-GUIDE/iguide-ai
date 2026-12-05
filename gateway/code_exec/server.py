@@ -125,13 +125,15 @@ def _profile(spec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     wins, and every address must still be public."""
     raw = spec.get("egress_profile")
     if raw is None:
-        return None
+        return {"level": "off", "hosts": [], "plugin_run": True} if spec.get("plugin_run") is True else None
     from gateway.egress import policy
 
     clean = policy.clean_profile(raw)
     if clean is None:
         raise Refused("egress_profile must be {level, hosts} with at most 20 host names")
-    return clean
+    # A user's tool plugin (stage 254): ``egress_args`` keeps the run offline unless this profile
+    # grants a host and runs carry per-user profiles. It can only narrow.
+    return {**clean, "plugin_run": True} if spec.get("plugin_run") is True else clean
 
 
 def _token_ok(request: Request) -> bool:

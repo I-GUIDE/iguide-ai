@@ -49,6 +49,9 @@ export interface SkillView {
   /** A view the plugin carries (stage 139): a page of its author's, shown in a sandboxed frame,
    *  and what it may ask the app to do. Only its author can open it. */
   view?: { title: string; entry: string; capabilities: { id: string; allows: string }[] };
+  /** The hosts a tool plugin's code fetches from (stage 254): declared, never granted by
+   *  installing; `allows` is the server's sentence for the card. */
+  network?: { hosts: string[]; allows: string };
   /** A plugin's layer rules (stage 220): the installed version's, checked by the host. */
   layerRules?: import('./plugins/map/layerRules').LayerRule[];
   /** Subagent definitions and skills a tool plugin carries (stage 234); they join the installer's

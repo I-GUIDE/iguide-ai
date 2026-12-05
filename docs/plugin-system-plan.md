@@ -1016,7 +1016,11 @@ both. Once the run phase has network, the run container should use a stronger ru
   (holds: `test_gateway_egress.py::test_two_users_back_to_back_each_run_carries_only_its_own_user_s_network`,
   [stage 248](agent-architecture-changes.md#stage-248), on the profile files the proxy reads; not measured live)
 - a plugin declaring a host outside its user's level gets no access to it until the user approves.
-  (not built: a plugin declares no hosts, and a user's tool runs with no network)
+  (built, [stage 254](agent-architecture-changes.md#stage-254): a tool plugin declares `network.hosts`; each call
+  runs with the declared hosts its user's network already allows and nothing else, and offline where per-user
+  profiles are off; a host outside is named in the result with `request_network_host` as the way to approve it.
+  Its tests and hooks run offline. Before this a user's tool ran with its user's whole network wherever egress
+  was on. Not measured live)
 
 ## Plugins in the loop, an agent per user, and the gateway
 

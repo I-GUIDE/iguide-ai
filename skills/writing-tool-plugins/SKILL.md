@@ -53,7 +53,8 @@ A package is a folder:
 - **Result.** Return a dict of JSON values. Report a refusal as `{"error": "..."}`, not an
   exception, so the caller reads the reason.
 - **Output files.** Write them under `out/`. A GeoJSON there is drawn on the user's map.
-- **No network.** A tool that needs public data takes it as a `file` parameter.
+- **No network by default.** A tool that needs public data takes it as a `file` parameter, or
+  declares the hosts it fetches from (`references/manifest.md`).
 - **Measurements.** Measure distances and areas in a metric (UTM) projection, never in degrees.
 - **Tests.** At least one case needs an expected value you know is right: a worked example, a hand
   calculation, a number the user gave, or a value this conversation already produced.
