@@ -21928,6 +21928,18 @@ micromamba's download included; agent turns for `rspatial`, `rterra`, `rstars` a
 to 39 s from Approve to the answer. The R notebook ran on the new kernel from the pane: GEOS 3.14.1,
 GDAL 3.13.3, PROJ 9.9.0. Not yet run on the platform's hub, whose image may already ship conda.
 
+**On the platform's own hub** (jupyter.i-guide.io, 2026-12-05, as the user `iguide-user-137206`
+with an access token from the platform's `POST /api/refresh-token`, at the user's request). Its
+server is Ubuntu 22.04 as `jovyan` (uid 1000), no sudo, 8 cores and 29 GB; `conda` and `mamba` are
+in `/opt/conda`, there is no R on the path, GDAL and Python come from CVMFS
+(`/cvmfs/cybergis.illinois.edu/software/conda/cybergisx/…`), and the home is an NFS share. The
+server offers 26 kernels (geoai, geoai-gpu, iguide, ir, rsembed, taudem and more). In a temporary
+folder, removed afterwards: `hub_write` 1.6 to 2.3 s, `hub_edit` with its restore point 2.8 s,
+`hub_shell` running a two-file project 3.5 s (printed 42), a `sleep 30` stopped at 3 s,
+`hub_run_code` 8.2 s with its output copied back, and the existing `geoai` kernel started by name
+and answered in 5.6 s. `hub_conda_kernel` was not run there: it would install into the user's real
+home, and the hub's conda would be used rather than micromamba.
+
 ## Stage 210 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-210}
 
 **Why.** The maintainer, 2026-12-04: "hold actual hub connection for later dev. Focus on making an
