@@ -148,14 +148,22 @@ def allowed() -> Optional[str]:
     """None when a hub kernel may be used here, else why not."""
     from agent_runtime.deployment_mode import DEV, LOCAL, current_mode
 
-    from . import settings
+    from agent_runtime import identity
 
-    if settings() is None:
-        return ("the hub is not configured (AGENT_PLATFORM_JUPYTER_URL, _USER and _TOKEN); "
-                "notebook_run still runs the notebook in the sandbox")
+    from . import configured, jwt_mode
+
+    if not configured():
+        return ("the hub is not configured (AGENT_PLATFORM_JUPYTER_URL, with _AUTH=jwt or _USER and "
+                "_TOKEN); notebook_run still runs the notebook in the sandbox")
+    if jwt_mode():
+        # Each user as themselves (stage 193.7): any mode, for a caller who signed in to the platform.
+        user = identity.current_user()
+        if not (user and getattr(user, "credential", "")):
+            return "the hub is reached as you, and this request carries no platform sign-in"
+        return None
     if current_mode() not in (LOCAL, DEV):
-        return ("a kernel on the hub is for local and dev mode only, until the platform says how "
-                "each user's hub token reaches the agent")
+        return ("one configured hub account is for local and dev mode only; AGENT_PLATFORM_JUPYTER_AUTH=jwt "
+                "reaches the hub as each signed-in user")
     return None
 
 
@@ -179,7 +187,13 @@ def launch(workspace: Path, path: str, hub_factory: Any = None) -> HubChannel:
     why = allowed()
     if why:
         raise live_kernels.KernelUnavailable(why)
-    url, user, token = settings()
+    try:
+        got = settings()
+    except HubError as exc:
+        raise live_kernels.KernelUnavailable(str(exc)) from None
+    if got is None:
+        raise live_kernels.KernelUnavailable("the hub is reached as you, and this request carries no platform sign-in")
+    url, user, token = got
     hub = hub_factory(url, user, token) if hub_factory else Hub(url, user, token)
     remote = remote_path(workspace, path)
     try:

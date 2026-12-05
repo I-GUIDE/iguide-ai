@@ -205,6 +205,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 193.4 | [The hub's files from the conversation](#stage-193-4) | 2026-12-05 | Asked: "Do we get the file system from jupyterhub" (only through the kernel), then "yes, build the first two". `hub_files` and `hub_fetch`, and a hub browser in the notebook pane and under Tools |
 | 193.5 | [The hub's files as a side panel; JupyterLab in a new tab](#stage-193-5) | 2026-12-05 | Asked: "Add the file management as a side panel … Would it be better if we just use jupyterlab itself as the panel?" A Hub section of the left panel; JupyterLab cannot be framed (the hub sends `frame-ancestors 'none'`), so it opens in a new tab |
 | 193.6 | [Writing to the hub home](#stage-193-6) | 2026-12-05 | Asked: save back, upload, make a folder, rename or move, delete, duplicate, "and other file operations supported by hub". `hub_save`, `hub_manage` (with new notebook and restore points), `hub_sendable`; overwrite, delete and revert ask first |
+| 193.7 | [The platform hub, as each signed-in user](#stage-193-7) | 2026-12-05 | Asked: use the platform's JWT sign-in to connect the agent to its JupyterHub. `AGENT_PLATFORM_JUPYTER_AUTH=jwt`: the caller's own platform token signs in at the hub and mints a one-hour hub token for that user only; no shared hub token |
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
@@ -21696,6 +21697,79 @@ the admin gate's reach check refuses in a plugin package (`test_this_repositorys
   - an admin service that mints them, which puts every user's account in the agent's hands.
 
   Which way is the platform's question.
+
+## Stage 193.7 — The platform hub, as each signed-in user {#stage-193-7}
+
+**Asked** (2026-12-05): "On I-GUIDE Platform, we use jupyterhub with jwt plugin to use the JWT
+token generated after CILogin to authenticate a user. Can we use this route to connect the i-guide
+agent with jupyter hub?" The user named the hub (`jupyter.i-guide.io`, https) and said the
+authenticator is likely `jwtauthenticator`.
+
+**What the platform's hub shows, unauthenticated** (only public endpoints were asked; no token was
+sent to it): JupyterHub 4.0.2; `/hub/login` with no token redirects to
+`https://platform.i-guide.io/docs/i-guide-jupyterhub-login`, the shape of
+`jupyterhub-jwtauthenticator-v2`'s `auth_url`; its CSP is `frame-ancestors 'self'`, so it cannot be
+framed (as found in 193.5).
+
+**Why this route works.** In token mode the agent already receives each caller's platform JWT (the
+`jwt-access-token` cookie on `.i-guide.io`, `identity.cookie_name()`). The JWT authenticator v2
+(2.0.3, read) takes a token from a header, from its `cookie_name`, or from `access_token`, verifies
+HS256 with its `secret`, and takes the hub user from `username_claim_field`. So the agent can sign
+in AS the caller, with the token the caller already presented, and needs no secret of its own.
+
+**What was built.**
+
+- `identity.User.credential`: the token the caller presented, kept out of `repr`, equality and
+  `to_dict`. `gateway/signin.py` sets it after `identify` and `authorize` succeed.
+- `platform_jupyter/hub_auth.py`, `for_caller(url)`. It returns `(hub user, hub token)`, or None
+  with no signed-in caller. It does three requests:
+  1. `GET /hub/login` with the JWT in the hub's cookie;
+  2. `GET /hub/api/user`;
+  3. `POST /hub/api/users/<name>/tokens` with the session's `_xsrf`, for at most an hour and never
+     past the JWT's own `exp`.
+
+  The hub token is kept in this process per hub and platform user, and renewed two minutes before
+  it expires. The JWT goes only to the configured hub, and never into a result, error or log.
+- `AGENT_PLATFORM_JUPYTER_AUTH=jwt` with `AGENT_PLATFORM_JUPYTER_URL`. `settings()` then asks
+  `hub_auth`, and USER and TOKEN are not read. `configured()` is the cheap check the gate, the tool
+  factory and the catalog use, because the catalog is built as nobody. The hub kernel and the hub
+  tools work in any mode for a caller who signed in, and say "this request carries no platform
+  sign-in" otherwise. One shared account (USER and TOKEN) stays local and dev only.
+- `AGENT_PLATFORM_JUPYTER_JWT_COOKIE` names the cookie the hub reads, when it is not the platform
+  tier's (`identity.cookie_name()`, which is `jwt-access-token-dev` on the dev tier).
+- `scripts/local_jupyterhub/jupyterhub_jwt_config.py`: a local hub with the JWT authenticator.
+
+**Measured** against that local hub (JupyterHub 6.2.0, `jupyterhub-jwtauthenticator-v2` 2.0.3, on
+127.0.0.1:8020), with a JWT shaped like the platform's (`id`, `role`, `exp`) plus `username`:
+
+| Request | Answer |
+|---|---|
+| `GET /hub/login`, JWT in `jwt-access-token` | 302 to `/hub/home`; cookies `_xsrf`, `jupyterhub-hub-login`, `jupyterhub-session-id` |
+| `GET /hub/api/user` with that session | 200, the user from the `username` claim |
+| `POST /hub/api/users/<name>/tokens` with `X-XSRFToken` | 201, a token with that user's scopes only |
+| the same login with no token, or a token signed with another secret | 302 to `auth_url` |
+| the JWT as `Authorization: Bearer` | refused (redirect to `auth_url`) |
+
+With the minted token the tools acted as that user: `hub_manage` made a folder, `hub_files` listed
+it, and a hub kernel started in it and answered (`test_a_real_jwt_hub_signs_the_caller_in_and_the_hub_tools_act_as_them`).
+A second platform user is given a token of their own, never the first one's.
+
+**First run of the tests: two failures, one cause.** The cookie was named from
+`identity.cookie_name()`, which in the test environment's tier is `jwt-access-token-dev`, while the
+local hub reads `jwt-access-token`; the hub answered with its `auth_url`. The hub's cookie name is
+the hub's own configuration, so it is a setting (`AGENT_PLATFORM_JUPYTER_JWT_COOKIE`), defaulting
+to the platform tier's.
+
+**Open, and the platform's to answer.**
+
+- The platform hub's `cookie_name` (or header), its `username_claim_field`, and whether its
+  `secret` is the platform's JWT secret. The platform's tokens seen by the agent carry `id` (a
+  CILogon URL), `role` and `exp`. If the hub's claim is `id`, the v2 authenticator cuts the name at
+  the first "@", and a URL becomes a long, odd user name.
+- With the gateway (G3) in front, the agent receives `X-Iguide-Principal`, not the token, so there
+  is no credential to sign in with. The front would have to forward it, or mint the hub token
+  itself.
+- `delete_to_trash` and terminals are as in 193.6.
 
 ## Stage 210 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-210}
 

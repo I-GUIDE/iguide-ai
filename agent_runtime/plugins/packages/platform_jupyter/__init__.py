@@ -63,21 +63,53 @@ START_SECONDS = 300            # the account's server becoming ready
 _FILE_ID = re.compile(r"file_[0-9a-f]{12}")
 
 
+def _hub_url() -> str:
+    url = os.environ.get("AGENT_PLATFORM_JUPYTER_URL", "").strip().rstrip("/")
+    if not url:
+        return ""
+    if urlsplit(url).scheme != "https" and urlsplit(url).hostname not in ("localhost", "127.0.0.1"):
+        return ""            # a token is never sent in clear to another host
+    return url
+
+
+def jwt_mode() -> bool:
+    """Whether the hub is reached as each signed-in user, with the platform's own sign-in
+    (``AGENT_PLATFORM_JUPYTER_AUTH=jwt``, stage 193.7), rather than as one configured account."""
+    return os.environ.get("AGENT_PLATFORM_JUPYTER_AUTH", "").strip().lower() == "jwt"
+
+
+def configured() -> bool:
+    """Whether this deployment reaches a hub at all. Cheap and the same for every caller, so the
+    gates and the catalog (built as nobody) ask this, never ``settings()``."""
+    if not _hub_url():
+        return False
+    if jwt_mode():
+        return True
+    return bool(os.environ.get("AGENT_PLATFORM_JUPYTER_USER", "").strip()
+                and os.environ.get("AGENT_PLATFORM_JUPYTER_TOKEN", "").strip())
+
+
 def settings() -> Optional[Tuple[str, str, str]]:
-    """``(url, user, token)`` when the deployment configured all three, else None."""
-    url = os.environ.get("AGENT_PLATFORM_JUPYTER_URL", "").strip()
+    """``(url, user, token)`` to act with, or None. One configured account; or, in JWT mode, the
+    signed-in caller's own hub account and a token minted for it (``hub_auth``). Raises HubError
+    when the hub refuses the caller's sign-in."""
+    url = _hub_url()
+    if not url:
+        return None
+    if jwt_mode():
+        from . import hub_auth
+
+        got = hub_auth.for_caller(url)
+        return (url, got[0], got[1]) if got else None
     user = os.environ.get("AGENT_PLATFORM_JUPYTER_USER", "").strip()
     token = os.environ.get("AGENT_PLATFORM_JUPYTER_TOKEN", "").strip()
-    if not (url and user and token):
+    if not (user and token):
         return None
-    if urlsplit(url).scheme != "https" and urlsplit(url).hostname not in ("localhost", "127.0.0.1"):
-        return None          # the token is never sent in clear to another host
     return url, user, token
 
 
 def hub_host() -> str:
-    got = settings()
-    return urlsplit(got[0]).hostname or "" if got else ""
+    return urlsplit(_hub_url()).hostname or ""
 
 
 # --- uploads ----------------------------------------------------------------------------------
@@ -327,7 +359,7 @@ def make_platform_jupyter_tools(session_id: Optional[str], input_file_ids: Optio
 
     from agent_runtime.tool_args import accept_null_defaults
 
-    if not session_id or settings() is None:
+    if not session_id or not configured():
         return []
 
     def _fail(message: str) -> str:
@@ -338,9 +370,14 @@ def make_platform_jupyter_tools(session_id: Optional[str], input_file_ids: Optio
         from agent_runtime.code_execution import resolve_workspace_file, session_workspace_dir
         from agent_runtime.file_store import create_output_file_from_path
 
-        got = settings()
+        try:
+            got = settings()
+        except HubError as exc:
+            return _fail(str(exc))
         if got is None:
-            return _fail("the platform's JupyterHub is not configured for this deployment")
+            return _fail("the platform's JupyterHub is reached as you, and this request carries no "
+                         "platform sign-in" if jwt_mode() else
+                         "the platform's JupyterHub is not configured for this deployment")
         try:
             ws = session_workspace_dir(session_id)
             if ws is None:
@@ -425,7 +462,7 @@ def _when(ctx: Any) -> bool:
     from agent_runtime.code_execution import is_code_exec_enabled
 
     on = ctx.code_exec if ctx.code_exec is not None else is_code_exec_enabled()
-    return bool(settings() and on and ctx.thread_id and ctx.handles.get("single_loop"))
+    return bool(configured() and on and ctx.thread_id and ctx.handles.get("single_loop"))
 
 
 def approval(call: Dict[str, Any]) -> str:
@@ -433,8 +470,8 @@ def approval(call: Dict[str, Any]) -> str:
     path = str(args.get("path") or "the notebook")[:200]
     upto = args.get("upto")
     which = "its code cells" if upto is None else f"its code cells up to cell {upto}"
-    got = settings()
-    where = f"{urlsplit(got[0]).hostname} as the test account {got[1]}" if got else "the platform"
+    where = (f"{hub_host()}, as you" if jwt_mode() else
+             f"{hub_host()} as the test account {os.environ.get('AGENT_PLATFORM_JUPYTER_USER', '').strip()}")
     return (f"Run {which} of {path} on the platform's JupyterHub ({where})? The cells run there with "
             "the hub's network, and the files they name are uploaded for the run and removed after.")
 

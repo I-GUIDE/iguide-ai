@@ -295,7 +295,7 @@ def sendable(session: str, limit: int = 300) -> Dict[str, Any]:
             **({"more": len(found) - limit} if len(found) > limit else {})}
 
 
-def run(op: str, hub: Hub, session: str, **args: Any) -> str:
+def _run(op: str, hub: Hub, session: str, **args: Any) -> str:
     try:
         if op == LIST_TOOL:
             got = list_folder(hub, args.get("path"))
@@ -320,23 +320,34 @@ def tools(session: str, hub_factory: Any = None) -> List[Any]:
     from . import settings
 
     def _hub() -> Hub:
-        url, user, token = settings()
+        got = settings()            # may raise HubError: the hub refused this caller's sign-in
+        if got is None:
+            raise HubFilesError("the hub is reached as you, and this request carries no platform "
+                                "sign-in; sign in to the platform and try again")
+        url, user, token = got
         return hub_factory(url, user, token) if hub_factory else Hub(url, user, token)
 
+    def run(op: str, session: str, **args: Any) -> str:     # the hub is made inside, so its errors are answers
+        try:
+            hub = _hub() if op != SENDABLE_TOOL else None
+        except (HubFilesError, HubError) as exc:
+            return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
+        return _run(op, hub, session, **args)
+
     def hub_files(path: str = "") -> str:
-        return run(LIST_TOOL, _hub(), session, path=path)
+        return run(LIST_TOOL, session, path=path)
 
     def hub_fetch(path: str, replace: bool = False) -> str:
-        return run(FETCH_TOOL, _hub(), session, path=path, replace=replace)
+        return run(FETCH_TOOL, session, path=path, replace=replace)
 
     def hub_sendable(limit: int = 300) -> str:
-        return run(SENDABLE_TOOL, None, session, limit=limit)  # type: ignore[arg-type] - no hub is asked
+        return run(SENDABLE_TOOL, session, limit=limit)
 
     def hub_save(source: str, to: str = "", replace: bool = False) -> str:
-        return run(SAVE_TOOL, _hub(), session, source=source, to=to, replace=replace)
+        return run(SAVE_TOOL, session, source=source, to=to, replace=replace)
 
     def hub_manage(action: str, path: str = "", to: str = "") -> str:
-        return run(MANAGE_TOOL, _hub(), session, action=action, path=path, to=to)
+        return run(MANAGE_TOOL, session, action=action, path=path, to=to)
 
     return [
         StructuredTool.from_function(

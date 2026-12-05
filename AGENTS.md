@@ -989,7 +989,9 @@ with `live_kernels.register_launcher`, and the notebook tools do not change. Its
 are the hub's; the result and the pane say so. The hub home's files are read with `hub_files` and
 `hub_fetch` (stage 193.4), which copy into the working directory as `hub/<path>`; such a copy's hub kernel starts beside its original. `hub_save` and `hub_manage` write to it
 (stage 193.6): an overwrite, a delete and a revert ask first (`hub_write_question`), and no producer
-hard-codes `overwrite=True` on the downloads it offers.
+hard-codes `overwrite=True` on the downloads it offers. With `AGENT_PLATFORM_JUPYTER_AUTH=jwt` (stage 193.7) the hub is reached
+as each signed-in caller: their own platform JWT (`User.credential`, never logged) signs in at the
+hub and mints a one-hour hub token for them (`hub_auth.py`); no shared hub token is configured.
 
 **A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
 `skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at
