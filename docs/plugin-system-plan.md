@@ -630,7 +630,8 @@ a fourth top tab, because a skill is found, installed and shared the same way a 
   (holds: `test_skill_format.py`)
 - a skill from a public repository of skills written for another agent installs and is used on a
   matching task;
-  (partly: import is tested against a fake GitHub; no real repository's skill has been installed and used)
+  (partly: import is tested against a fake GitHub; no real repository's skill has been installed and used.
+  [Stage 255](agent-architecture-changes.md#stage-255) is the driver, `gis_harness/public_skill.py`, run on the server)
 - a skill saved from a conversation reproduces that conversation's answer in fewer model calls
   than without it (the with-and-without baseline);
   (not measured; create mode saves a skill since [stage 250](agent-architecture-changes.md#stage-250), and the

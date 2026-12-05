@@ -267,6 +267,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 252 | [A true claim that was refused, and a refused submit reported as stored](#stage-252) | 2026-12-05 | From the server's rerun of stage 244: a claim path is read beside the wrapped file too, the tolerance may be as wide as the quote's rounding, a missed quote is answered with the nearest lines, and create mode hands back a turn whose last submit was refused |
 | 253 | [The answer names where networked code got its data](#stage-253) | 2026-12-05 | A built-in plugin package, `egress_sources`: when a run reached a host through the egress proxy and the answer names none of them, one observation lists them. No core change: the run's result already carried the proxy's record |
 | 254 | [A user's tool reaches only the hosts it declares](#stage-254) | 2026-12-05 | `network.hosts` in a tool plugin's manifest; each call runs with the declared hosts its user already allows, offline otherwise, and its tests and hooks always offline. Until now a user's tool ran with its user's whole network wherever egress was on |
+| 255 | [A skill from a public repository, installed and used](#stage-255) | 2026-12-05 | `gis_harness/public_skill.py`: fetch a real skill through the server's own route, pinned, then ask a matching task with it installed and without, counting `load_skill` and the answer's patterns. Driver only |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24858,4 +24859,40 @@ variable), `gateway/code_exec/server.py` (one field), `agent_runtime/user_skills
 
 **Not measured live.** It needs a deployment with egress and per-user profiles on
 (`AGENT_CODE_EXEC_EGRESS`, `AGENT_CODE_EXEC_EGRESS_PROFILES`), as in stage G2.1.
+
+
+## Stage 255 — A skill from a public repository, installed and used {#stage-255}
+
+*2026-12-05. `gis_harness/public_skill.py`, `tests/test_public_skill.py`.*
+
+**Why.** The plan's skills criterion "a skill from a public repository of skills written for
+another agent installs and is used on a matching task" stood at "partly". The import route
+(`POST /agent/skills/github`, stage 116) was tested only against a fake GitHub, and no real
+repository's skill had been installed and used.
+
+**Change.** A driver, run against a server:
+- `--preview` lists the skills a repository holds, through the server's preview route.
+- A run:
+  1. fetches one skill with `POST /agent/skills/github`, which stores it pinned to the commit it
+     read and installs it for the caller;
+  2. asks `--task` `--trials` times with the skill installed, each in a fresh conversation;
+  3. uninstalls it and asks the same number of times without;
+  4. deletes the skill, even when a turn raised.
+- Each row records whether the turn called `load_skill` with the skill's name, whether the answer
+  matched every `--expect` pattern, and the model calls, tool calls and seconds.
+- `result.json` keeps the skill's source (repository and commit), its licence and the store's
+  issues. A store warning, such as a front-matter field outside the format (stage 247), shows
+  there.
+
+This session's GitHub access covers only this repository. So the server fetches the real skill:
+the server's own fetch path is the one under test.
+
+**Tests.** `tests/test_public_skill.py`: 3 tests, offline:
+- `load_skill` is read by the skill's name;
+- a run asks with, then without, and deletes the skill;
+- the skill is deleted even when a turn raises.
+
+**The run.** On the server, after its queued runs. Preview a public repository of skills written
+for another agent. Pick a skill whose description matches a task this agent can do and whose answer
+a pattern can check. Run it × 3 with and without, on Lumen deepseek-v4-flash.
 
