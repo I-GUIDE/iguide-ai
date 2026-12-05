@@ -14,9 +14,9 @@ export interface AdminJob {
 export type AdminScope = 'plugin' | 'core';
 
 /** A run's states that will not change any more. */
-export const FINAL = new Set(['opened', 'graded', 'rejected', 'failed', 'stopped']);
+export const FINAL = new Set(['opened', 'graded', 'rejected', 'failed', 'stopped', 'needs_input']);
 /** The ended states a follow-up may continue (stage 175); an opened change is under review. */
-export const CONTINUABLE = new Set(['graded', 'rejected', 'failed', 'stopped']);
+export const CONTINUABLE = new Set(['graded', 'rejected', 'failed', 'stopped', 'needs_input']);
 /** The states in which the engine can be stopped. */
 export const STOPPABLE = new Set(['queued', 'cloning', 'working']);
 

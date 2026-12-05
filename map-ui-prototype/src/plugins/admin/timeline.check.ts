@@ -1,6 +1,8 @@
 // Admin mode's run pane, read from what the server recorded (stage 174). Run: npm run check:admin
 import { returnAddress, takeReturn } from './github';
-import { buildRows, callSummary, parseDiff, resultSummary, type AdminEvent } from './timeline';
+import { buildRows, callSummary, parseDiff, resultSummary, runawayText, type AdminEvent } from './timeline';
+import { CONTINUABLE, FINAL } from './api';
+import { STATE_TEXT } from './preview';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -99,6 +101,21 @@ eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]
   eq('once', takeReturn(), false);
   eq('the return address is the page without its query',
     returnAddress(new URL('https://agent.example.org/app/?x=1#h') as unknown as Location), 'https://agent.example.org/app/');
+}
+
+{
+  // Stage 305: a reply that ran away is a row of the timeline, and a run that needs input ends and
+  // takes a follow-up.
+  const first = { n: 1, t: 1, kind: 'runaway', reason: 'repeats', chars: 41234, attempt: 1, temperature: 0 } as AdminEvent;
+  const second = { n: 2, t: 2, kind: 'runaway', reason: 'length', chars: 80001, attempt: 2 } as AdminEvent;
+  const rows = buildRows([first, second]);
+  eq('each runaway is a note', rows.map((r) => r.type).join(','), 'note,note');
+  eq('the first says it is asked again', runawayText(first),
+    "The model's reply kept repeating itself without calling a tool (41,234 characters): stopped, asking once more at the provider's default temperature");
+  eq('the second says the run stops', runawayText(second).endsWith('the run stops for your input'), true);
+  eq('needs_input is an ended state', FINAL.has('needs_input'), true);
+  eq('that a follow-up continues', CONTINUABLE.has('needs_input'), true);
+  eq('and has words on the page', STATE_TEXT.needs_input, 'Needs your input: the engine got stuck');
 }
 
 if (failed) { console.error(`${failed} failed`); process.exit(1); }

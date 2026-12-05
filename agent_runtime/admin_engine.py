@@ -1002,6 +1002,18 @@ def engine_llm() -> Any:
     return llm
 
 
+def needs_input_text(exc: Any) -> str:
+    """What the admin is told when the engine's model ran away twice (stage 305)."""
+    first, second = exc.first, exc.second
+    why = {"repeats": "kept repeating itself", "length": "went on past the length limit"}
+    return (f"the engine's model {why.get(first.reason, first.reason)} without calling a tool "
+            f"({first.chars:,} characters), and again when asked once more at the provider's "
+            f"default temperature ({second.chars:,} characters, {why.get(second.reason, second.reason)}). "
+            "What it wrote so far is kept. A follow-up that names the file or the step it is stuck "
+            "on usually gets it going. Its last words: \u201c" + " ".join(second.excerpt.split())[-300:]
+            + "\u201d")
+
+
 def _request_error_turn() -> Any:
     """The turn the engine's failed model requests are asked about (stage 217): the plugins that
     answer ``on_request_error`` (a retry after an upstream blip, a compaction after a "too long")
@@ -1019,8 +1031,13 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
 
     if llm is None:
         llm = engine_llm()
-    from agent_runtime import admin_run
+    from agent_runtime import admin_run, runaway_reply
 
+    emit = admin_run.emitter()          # read here, in the run's thread
+    if runaway_reply.enabled():
+        # A reply that runs away is stopped, asked once more at the provider's default
+        # temperature, and then ends the run as needing input (stage 305).
+        llm = runaway_reply.GuardedChatModel(llm, on_event=emit)
     scope = admin_run.current_scope()
     repo = RepoTools(work, runner=runner, work_root=admin_run._work_root(), scope=scope)
     session = code_loop.open_session(
@@ -1032,23 +1049,36 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
         # ended the whole run after 688 s. Never asked for step context.
         request_errors=_request_error_turn())
     session.instrument_thread = f"admin-{Path(work).name}::admin_engine"
-    emit = admin_run.emitter()          # read here, in the run's thread
-    session.observer = timeline_observer(emit)
+    seen: List[Any] = []                # what ran, for the transcript of a run that is stopped
+    show = timeline_observer(emit)
+
+    def observe(message: Any) -> None:
+        seen.append(message)
+        show(message)
+
+    session.observer = observe
     session.own_checks = [(GATE_RULES_CHECK, gate_rules_check(repo))]
     from agent_runtime import turn_log
 
     # A run of its own, as a turn has: the repeat memo and the progress rule read this log.
+    stuck: Optional[runaway_reply.NeedsInput] = None
     with turn_log.bind(turn_log.new_log(), "admin", None):
-        run = session.run(prompt)
-    messages = (run.resp or {}).get("messages") or []
-    answer = (extract_final_answer({"messages": messages}) or "").strip()
+        try:
+            run = session.run(prompt)
+            messages = (run.resp or {}).get("messages") or []
+        except runaway_reply.NeedsInput as exc:
+            stuck = exc
+            messages = seen
+    answer = "" if stuck else (extract_final_answer({"messages": messages}) or "").strip()
     out: Dict[str, Any] = {"ok": bool(answer) and bool(repo.written), "steps": session.steps,
                            "package": repo.package, "written": list(repo.written),
                            "transcript": _transcript(messages, answer)}
     limit = max_steps()
-    if answer == code_loop.step_limit_text(limit):
+    if answer and answer == code_loop.step_limit_text(limit):
         out["ended"] = "step_limit"
-    if not repo.written:
+    if stuck is not None:
+        out["ended"], out["error"] = "needs_input", needs_input_text(stuck)
+    elif not repo.written:
         out["error"] = "the engine wrote nothing"
     elif not answer:
         out["error"] = "the engine ended without a report"

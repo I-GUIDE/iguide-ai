@@ -329,6 +329,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 302 | [Users' keys at the proxy, measured on the server; a GET-only refusal says why](#stage-302) | 2026-12-05 | Stage 294 run on the server against real hosts, on cc21f64: the key reached only httpbin.org, decrypted under the proxy's CA; two other hosts were spliced with their public certificates and carried no Authorization; GET only refused a POST; and the key was in no log, output or store. The one gap: the run's note said only "refused by the egress proxy" for the GET-only refusal. It now names the method and the switch, and every note names the panel the page shows (Tools, not Plugins). 2 tests |
 | 303 | [egress_sources measured: hosts named 5 of 5, but its retry cost three answers](#stage-303) | 2026-12-05 | Stage 253's plugin on the server, six questions with network, plugin on against off. On: the answer named a fetched host 5 of 5 times, against 0 of 5 off. But the model read the observation as a user's complaint ("You're right — …") and its note about sources replaced the answer: 3 of 5 fires lost the computed result, so on scored 3 of 6 correct against off's 5 of 6. The observation now says it is the host's, and asks for the whole answer again with the sources added. Plugin text only; not re-measured. 1 test |
 | 304 | [The Sources line names what the code fetched through the egress proxy](#stage-304) | 2026-12-05 | Egress A found that neither arm's Sources line named a host the code fetched from: the line (stage 45) read the tool bridge's record and not the proxy's note on stderr. `source_catalog.source_of` now reads that note for `execute_code`: a catalogued host reads as its entry, any other as the host, package registries not at all. Deterministic and no model call, so the plan's "the Sources line names it" no longer depends on the model or on egress_sources' retry. The plugin reads the note through the same function. 2 tests |
+| 305 | [The admin engine stops a runaway reply, retries once sampled, then asks for input](#stage-305) | 2026-12-05 | The user's choice for stage 285's A1 loop. While the engine's reply streams, a guard stops it when its newest 400 words mostly repeat what it already said, or when it passes 80,000 characters. The same request is then sent once with no temperature (the provider's default); if that runs away too, the run ends in a new state, `needs_input`, with what was written kept and a follow-up allowed. S1's loop text is stopped at under 12,000 characters, about 30 s, where it ran 600 s three times; 70,000 characters of this repository's prose are not stopped. Admin engine only. 7 tests, 6 checks |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -28443,4 +28444,84 @@ default once the line names the hosts is for the user to decide after that rerun
 - A run with no note adds no source, and another tool's result carrying the note adds none.
 
 **Not measured:** the line in a live turn with egress on.
+
+## Stage 305 — The admin engine stops a runaway reply, retries once sampled, then asks for input {#stage-305}
+
+**Why.** [Stage 285](#stage-285) found the admin engine's hang. At temperature 0, the setting every
+Lumen client is built with, one request made deepseek-v4-flash deliberate without end. Content came
+at about 390 characters a second with no tool call, until Lumen cut the stream at 600 s with
+"Upstream error". The client then sent the same request twice more, and greedy decoding loops the
+same way each time: A1 died after about 30 minutes, five runs of five. [Stage 300](#stage-300) saw
+the same loop in seeded run S1, 201,416 characters of one belief repeated. Neither limit the engine
+had could stop it. The model call's limit is on silence between chunks, and this reply is never
+silent. The step limit counts model calls, and the loop is one call.
+
+Stage 285 listed three remedies for the user. I recommended them as one sequence, and the user
+chose it on 2026-12-05 ("Ok go ahead with your recommendation"): interrupt on repetition, then one
+retry at the provider's default temperature, then stop the run as "needs input".
+
+**Change.**
+- `agent_runtime/runaway_reply.py` (new):
+  - `RunawayGuard` is a LangChain callback on the reply's streamed text (`on_llm_new_token`), with
+    `raise_error`, so raising from it ends the stream.
+  - It stops the reply as `repeats` when, past 1,200 words, at least 60% of the newest 400 words'
+    6-grams already appeared earlier in the reply. It checks every 200 words.
+  - It stops the reply as `length` past 80,000 characters (`AGENT_ADMIN_REPLY_MAX_CHARS`), about
+    20,000 tokens, which the A1 runaway passed at about 200 s.
+  - Only content is counted. Both clients call the callback for content and not for a tool call's
+    arguments, so a file written through a tool never counts. Reasoning a provider sends separately
+    is not watched; the loops measured so far were content.
+- `GuardedChatModel` wraps the engine's model.
+  - Each request carries a fresh guard.
+  - On the first runaway it sends the same request once more with the model copied at
+    `temperature=None`. Both clients then send no temperature, so the provider samples at its
+    default. It is never the same request at 0.
+  - On a second runaway it raises `NeedsInput`, a subclass of `LLMCallTimeout`, so
+    `request_errors.fatal` holds and no `on_request_error` plugin is asked to retry it.
+  - Each runaway is a timeline event (`runaway`: reason, characters, attempt, temperature, the
+    reply's last 600 characters).
+- `admin_engine.agent_engine` uses the wrapper unless `AGENT_ADMIN_RUNAWAY_GUARD=0`. On `NeedsInput`
+  it returns `ended: needs_input` with a message: what happened, that the work is kept, a hint that
+  naming the file or step it is stuck on usually helps, and the reply's last words. The transcript
+  is what the run did up to then, collected by the timeline's observer.
+- `admin_run` has a new ended state, `needs_input`. It is final and continuable. What was written is
+  committed as a partial change, as a stop and the step limit already did, so a follow-up continues
+  it.
+- The admin page (`plugins/admin/`): the state's words ("Needs your input: the engine got stuck"),
+  `needs_input` in `FINAL` and `CONTINUABLE`, and a timeline row for each runaway (`runawayText`).
+
+The chat loop is unchanged. The guard is the admin engine's only, the one place the loop was
+measured, and the user asked for the agent core to change as little as possible.
+
+**Measured** (locally, against a server that streams):
+- Both clients end the stream when the callback raises. Against ChatOpenAI, `invoke` raised 0.11 s
+  in, and the server saw the pipe close. The own client's generator aborts its connection lease in
+  its `finally`.
+- `temperature=None` sends no `temperature` key; the first request carried `0.0`.
+- S1's loop text, as stage 300 recorded it, is stopped as `repeats` at under 12,000 characters,
+  about 30 s at the measured rate, where Lumen let it run 600 s, three times.
+- The first 70,000 characters of `AGENTS.md`, streamed in 40-character pieces, are not stopped.
+
+**Tests (7)**, `rag_pipeline/tests/test_runaway_reply.py`:
+- The loop is stopped early and the prose is not.
+- The length limit stops prose too, and a bad setting falls back to the default.
+- The repeated share counts only text before the window.
+- Against the streaming server: a runaway, then a normal answer at the default temperature, is
+  answered with that answer. The second body has no temperature, one event is recorded, and the
+  stopped connection was closed.
+- A second runaway raises `NeedsInput` after two requests, and it is fatal.
+- The switch reads `AGENT_ADMIN_RUNAWAY_GUARD`.
+- End to end through `admin_run`: the engine writes a file, then loops at 0 and again sampled. The
+  run ends `needs_input`, with the reply's last words in its error, two `runaway` events and the file
+  committed as partial. A follow-up starts from that file, finishes the change and is graded `pass`.
+
+**Checks (6)**, `npm run check:admin`: both runaway rows and their words, and `needs_input` as an
+ended, continuable state with words on the page.
+
+The admin tests: 322 passed. `tsc` is clean.
+
+**Not measured:** the guard against Lumen. The thresholds are set from stage 285's and stage 300's
+records, not from a live loop. A loop that paraphrases itself instead of repeating can escape the
+`repeats` rule and is caught by the length limit, at about 200 s. The measure is A1 and S1 run again
+on this commit: a stopped reply, a sampled retry that calls a tool, and no run lost to the 600 s cut.
 

@@ -67,11 +67,13 @@ PR_DIFF_CHARS = 30_000
 ENGINE_STATE = ("opencode.json", ".local", ".cache", ".config", ".npm", ".opencode")
 
 STATES = ("queued", "cloning", "working", "grading", "opening", "opened", "graded", "failed",
-          "rejected", "stopped")
-FINAL_STATES = frozenset({"opened", "graded", "failed", "rejected", "stopped"})
+          "rejected", "stopped", "needs_input")
+# ``needs_input`` (stage 305): the engine's model ran away twice and the run stopped for the admin
+# to say more. What it wrote is kept, as a stop keeps it.
+FINAL_STATES = frozenset({"opened", "graded", "failed", "rejected", "stopped", "needs_input"})
 # What a follow-up may continue (stage 175). An opened change is a pull request: a person reviews
 # what is there, and a later round would move it under them.
-CONTINUABLE = frozenset({"graded", "rejected", "failed", "stopped"})
+CONTINUABLE = frozenset({"graded", "rejected", "failed", "stopped", "needs_input"})
 MAX_ROUNDS = 12
 PATCH_BYTES = 5_000_000
 
@@ -570,6 +572,9 @@ def run(job: Job, *, engine: Optional[Engine] = None, opener: Optional[Opener] =
                     # does, so a follow-up goes on from it. It is not graded.
                     _keep_change(job, work)
                     record_event(job, "committed", head=job.head, branch=job.branch, partial=True)
+                if result.get("ended") == "needs_input":
+                    job.state, job.error = "needs_input", str(result.get("error") or "")[:2000]
+                    return job
                 raise AdminRunError(f"the engine did not finish: {result.get('error') or 'no reason given'}")
         if not commit(job, work):
             raise AdminRunError("the engine changed nothing")

@@ -11,6 +11,7 @@ export interface AdminEvent {
   steps?: number; package?: string | null; written?: string[];
   verdict?: string; reasons?: string[]; head?: string; branch?: string; base?: string;
   round?: number; files?: string[]; partial?: boolean;
+  reason?: string; chars?: number; attempt?: number; temperature?: number | string | null;
 }
 
 export interface ToolRow {
@@ -59,6 +60,7 @@ export function buildRows(events: AdminEvent[]): Row[] {
       rows.push({ type: 'note', key, text: n ? `Carried the change so far into the clone: ${n} file${n === 1 ? '' : 's'}` : 'There was no change to carry; starting from the base', t: e.t });
     } else if (e.kind === 'promote') rows.push({ type: 'note', key, text: 'Opening the graded change as it stands: no engine and no grade run again', t: e.t });
     else if (e.kind === 'stop') rows.push({ type: 'note', key, text: 'Stop requested: the engine stops at its next step', t: e.t });
+    else if (e.kind === 'runaway') rows.push({ type: 'note', key, text: runawayText(e), t: e.t });
   }
   return rows;
 }
@@ -101,6 +103,16 @@ export function resultSummary(name: string, value: unknown): string {
     case 'run_package_tests': return r.summary || `${r.passed ?? 0} passed, ${r.failed ?? 0} failed`;
     default: return r.ok === false ? 'failed' : 'done';
   }
+}
+
+/** The engine's model ran away and the reply was stopped (stage 305): what happened, and what
+ *  the host does next. */
+export function runawayText(e: AdminEvent): string {
+  const why = e.reason === 'length' ? 'went on past the length limit' : 'kept repeating itself';
+  const size = `${(e.chars ?? 0).toLocaleString('en-US')} characters`;
+  return e.attempt === 2
+    ? `The model's reply ${why} again at the provider's default temperature (${size}): the run stops for your input`
+    : `The model's reply ${why} without calling a tool (${size}): stopped, asking once more at the provider's default temperature`;
 }
 
 function lineCount(text: string): number {

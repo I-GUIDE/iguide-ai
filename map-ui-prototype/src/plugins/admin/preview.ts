@@ -16,4 +16,5 @@ export const STATE_TEXT: Record<string, string> = {
   grading: 'The gate is grading it', opening: 'Opening the draft pull request',
   opened: 'Opened as a draft pull request', graded: 'Passed the gate (dry run, nothing opened)',
   rejected: 'Rejected by the gate', failed: 'Failed', stopped: 'Stopped',
+  needs_input: 'Needs your input: the engine got stuck',
 };
