@@ -6,3 +6,4 @@ dist
 # modified file on almost every commit and got swept into unrelated diffs.
 *.tsbuildinfo
 dist-replay
+dist-layerrules

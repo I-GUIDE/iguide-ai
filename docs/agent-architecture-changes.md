@@ -305,6 +305,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 279.1 | [The pool, run against a real Docker daemon](#stage-2791) | 2026-12-05 | Stage 279's driver, run in this sandbox against the real front, the real launcher and a real daemon (runc), with a stand-in agent image, found that at the cap a warm agent still booting was passed over and an idle user's agent was evicted to start a third. A booting warm agent is now claimed before anything is started or evicted, and starts, evictions and idle reclaims are logged by container name. Variables, principal and container flags checked as stage 277 meant them |
 | 280 | [S3's follow-up on a second survey: the skill carries the conventions](#stage-280) | 2026-12-05 | On 577667c, asked about `survey_ft_north.csv`, which no saved skill mentions, S3 was 3 of 3 correct with the skill (0.194) and 0 of 3 without (0.521, feet unconverted and `ffh` not subtracted). Every SKILL.md still wrote the setup file's 0.091, which no longer answers the question. The model calls were a median of 4 either way. Measurement only |
 | 281 | [A self-cleaning live check of the hub tools](#stage-281) | 2026-12-05 | The user asked that changes are tested on the platform's own JupyterHub too. `gis_harness/hub_live_check.py` signs in as a turn does (JWT mode, the user's platform token from the environment, never printed) and times each hub tool against a real hub in `~/agent-check-<hex>`: write, edit with its restore point, read, shell, kernels, a named kernel started, and `hub_run_code` with its output copied back. It then removes everything it made and reports anything left. dsh now carries the hub plugin's 193.7 to 193.10 (merge d336feb). The run on jupyter.i-guide.io is the hub testing session's, with a token from the user |
+| 282 | [The layer-rules reload as a kept browser check](#stage-282) | 2026-12-05 | The plan's criterion that a user's layer-management plugin "groups new layers as they arrive and survives a reload" was partly held: the reload had been checked once, in stage 220, by a script that was not kept. `npm run browser:layerrules` (`map-ui-prototype/scripts/layer-rules-reload.ts`) builds the page, serves it beside a fake agent API, and drives headless Chromium through one turn of three layers and a reload. Seven checks, 5.4 s in the browser; both halves fail when broken. Not a `check:*` script, because the admin gate runs those with no browser |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -27109,4 +27110,70 @@ approval questions a turn would ask are not part of the check.
 From here, a change that touches what runs on a hub is checked with this on jupyter.i-guide.io.
 The hub testing session holds the token from the user and runs it. Its first result is recorded
 when it reports.
+
+## Stage 282 — The layer-rules reload as a kept browser check {#stage-282}
+
+**Why.** Phase 4's frontend list has a criterion that "a user-made layer-management plugin groups new
+layers as they arrive and survives a reload". The grouping was held by `layerRules.check.ts` and
+`test_layer_rules.py`. The reload was checked once, in stage 220, in a browser by a script that
+was not kept. So nothing would notice if a later change to the session store, or to the map's
+restore, dropped what the rules set. Chromium and Playwright are installed here, so the check
+can be kept and run again.
+
+**What.** `map-ui-prototype/scripts/layer-rules-reload.ts`, run as `npm run browser:layerrules`
+(`-- --no-build` reuses the last build). It is modelled on `replay-shots.ts`:
+
+- It builds the page into `dist-layerrules/` (gitignored) and serves it with a fake of the agent
+  API. The fake has four answers:
+  - `/agent/skills` lists one installed plugin, `tidy-map`, with the two rules of
+    `layerRules.check.ts`: group `overpass_search` layers as OpenStreetMap and hide older ones;
+    make any layer named "buffer" orange at 30%.
+  - `/agent/chat/stream` sends one turn of three `map_layer` events: Schools, then Parks (both
+    from `overpass_search`), then "School buffer 1 km" (from `buffer_layer`), then the answer.
+  - `/agent/files/<id>/download` serves the three GeoJSON files.
+  - Anything else under `/agent/` is a 404, which the page already treats as a missing feature.
+- Headless Chromium sends the turn. It reads the layer panel as a user sees it: the group header,
+  each row's visibility, group membership and dot colour, and the buffer's fill opacity (read by
+  opening its row). It then reloads the page, opens the conversation again from the Chats list,
+  and reads the panel again.
+
+The checks:
+
+1. As the layers arrive:
+   - Schools and Parks are under OpenStreetMap (2 layers), with Schools hidden.
+   - Each OSM layer keeps its source's dot colour.
+   - The buffer is orange.
+2. As the layers arrive, the buffer is at 30% fill opacity.
+3. The trace says what the rules did, with at least four "your layer rules:" lines.
+4. After the reload, the panel rows are the same.
+5. After the reload, the buffer is still at 30%.
+6. Each layer was fetched again from its url: six file requests, three live and three restored.
+   So the reload test is the real restore path, not geometry kept inline.
+7. No page errors.
+
+It is not named `check:*`. The admin gate runs every `check:*` script in a container with no
+browser (stage 214), and this one needs one.
+
+**Measured.**
+
+- On dsh at this commit: 7 of 7, 5.4 s in the browser, 10 s for the build.
+- Fail-first, both halves:
+  - With `toStoredLayer` changed to drop `group`, `visible` and `color` from a stored layer,
+    checks 1 to 3 pass and check 4 fails. The rows come back ungrouped, all shown, and the buffer
+    in its source colour. Check 5 still passes, because fill opacity is a separate field. That
+    is right: the field was not dropped.
+  - With `ruleSetsOf` changed to return no rules, checks 1 to 5 fail.
+  - In both cases the source was restored and the check passed again.
+- The first draft waited for four rows in the panel. With the group dropped there are three, so
+  the persistence fault showed as a 30-second timeout instead of a diff. It now waits for the
+  three layer names, and the fault reads as the rows that came back.
+
+**What it does not cover.**
+
+- A rule's own installation, and the server listing the installed version's rules. Those are
+  `test_layer_rules.py`'s.
+- A conversation restored from the server in token mode. The check uses the browser's
+  IndexedDB copy, which is the dev and local path.
+- Running in CI. `verify.yml` runs no frontend script at all, so the `check:*` scripts are run by
+  hand and by the admin gate's frontend grader (stage 214), and this one by hand.
 

@@ -919,8 +919,9 @@ private or link-shared until it does. No plugin restyles the app as a whole.
   (partly: declared, `test_plugin_panels.py` and `panels.check.ts`; behaviour checked in a browser,
   stage 118. `src/plugins/index.ts` names `rs_embed` as a page plugin's backend, stage 158)
 - a user-made layer-management plugin groups new layers as they arrive and survives a reload;
-  (partly: grouping in `layerRules.check.ts` and `test_layer_rules.py`; the reload only in a browser,
-  stage 220. Create mode writes such a plugin from a plain request: harness task L1,
+  (holds: grouping in `layerRules.check.ts` and `test_layer_rules.py`; grouping and the reload in a
+  real browser with `npm run browser:layerrules`, [stage 282](agent-architecture-changes.md#stage-282),
+  which is kept and run by hand, since it needs a browser. Create mode writes such a plugin from a plain request: harness task L1,
   [stage 263](agent-architecture-changes.md#stage-263), 3 of 3 verified with the same two rules,
   [stage 266](agent-architecture-changes.md#stage-266))
 - "hide everything except the flood depth" works through `map_action`, and a chat-only turn binds
