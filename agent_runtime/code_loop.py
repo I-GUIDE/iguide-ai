@@ -956,7 +956,9 @@ class OwnPeerSession:
                                 "continuing the run")
             if (CHECK_CODE_NOT_RUN not in fired and "execute_code" in names
                     and not g._has_execution_record(turn)
-                    and g._ships_unrun_code(answer, any_fence=True)):
+                    # The single loop's deliverable is prose, layers or a snippet: a fence must
+                    # declare a programming language, as on the analyze peer (stage 262).
+                    and g._ships_unrun_code(answer, any_fence=not single)):
                 return failed(
                     CHECK_CODE_NOT_RUN, "code_not_executed",
                     g._CODE_NOT_RUN_BLOCKED_OBSERVATION if blocked else g._CODE_NOT_RUN_OBSERVATION,

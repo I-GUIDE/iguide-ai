@@ -274,6 +274,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 259 | [The gate names a failure the base has too, and one test stops failing in its container](#stage-259) | 2026-12-05 | From the seeded rerun: S2's correct fix was refused for `test_gateway_env_is_never_committed`, whose `git check-ignore` exits 128 in the gate's container. The test skips there now, and the gate re-runs failing tests on the base and names those that fail there too. They still count. Records the rerun |
 | 260 | [A source path that names a file snapshots its directory](#stage-260) | 2026-12-05 | From the create run on 5d6cecc (C4–C11: 23/24 verified, 20/24 at grade 1; S1, S2: 6/6): C7 t3 named the file it meant to wrap, the path was read as a directory, and the snapshot held nothing. Records the run |
 | 261 | [Subagents on and off on the repository tasks: the model rarely delegates](#stage-261) | 2026-12-05 | Stage 256's comparison on the server: 1 subagent in 9 trials, cut short by the turn's fetch budget. The criterion "fewer tokens in the main context" is not met. No code change |
+| 262 | [In the single loop a markup fence is not unrun code](#stage-262) | 2026-12-05 | The in-loop code-not-run check bounced a correct HTML snippet into `execute_code` in 6 of 6 brand-guidelines trials. The single loop now requires a programming-language fence, as the analyze peer did; the frozen peers keep stage 98's rule |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25289,3 +25290,44 @@ a task asking for an HTML snippet in that brand's colours, "Return only the snip
 - **Both arms ran `execute_code` on the static snippet and led with a report of that run**, despite
   "Return only the snippet". Why is not yet read from the events; the next stage looks.
 
+## Stage 262 — In the single loop a markup fence is not unrun code {#stage-262}
+
+*2026-12-05. `agent_runtime/code_loop.py` (one argument), `rag_pipeline/tests/test_markup_is_not_unrun_code.py`.*
+
+**Why, measured.** Stage 261's brand-guidelines task asked for an HTML snippet, "Return only the
+snippet", and both arms led their answer with a report of an `execute_code` run. The prototype
+server read the six trials' conversation logs (s-sub, image `dsh-e15bce6`, Lumen deepseek-v4-flash):
+
+- Every first reply carried one ```` ```html ```` block, and `code_not_executed` fired on it before any
+  `execute_code` call, 6 of 6.
+- The model then ran the static snippet and its final answer opened "All checks pass…" or "The
+  snippet ran and passed all validation checks…".
+- In one trial without the skill, the observation sent the model to `web_search`,
+  `agent_kb_search` and `web_search` again before it ran anything: three extra calls.
+
+The cause is stage 98's in-loop check, which calls `_ships_unrun_code(answer, any_fence=True)`. Any
+fence counts as code there, which is right for the code peer, whose deliverable is code. The
+single loop runs the same check (stage 109), and its deliverable is prose, layers, or on a writing
+task a snippet of markup. The analyze peer always required a fence that names a programming
+language, because its summaries fence tables and stdout excerpts (`_CODE_LANG_FENCE_RE`).
+
+**Correction to stage 261.** That stage said none of the six answers opened with the model's
+planning and called the "Let me…" opening of stage 255 not general. The answers did not, but
+only because this check bounced the first reply. All three first replies with the skill began "I
+have the brand guidelines. Now I'll produce…", the shape internal-comms showed; without the skill
+the reply began with the fence. Planning text after `load_skill` still looks general. The plan's
+note is corrected with this stage.
+
+**What changed.** In the single loop the check reads `any_fence=not single`: a fence must declare
+a programming language. Unrun ```` ```python ```` is still handed back. The frozen peers keep stage
+98's rule.
+
+**Tests** (`test_markup_is_not_unrun_code.py`, 7; the five markup and untagged cases failed with
+the change stashed, the two guards passed both ways): HTML, an untagged table, JSON, Markdown and
+CSS fences end a single-loop turn in one step with no `code_not_executed` and no run; unrun Python
+in the single loop is still handed back; the code peer still counts an HTML fence.
+
+Full suite: 6430 passed, 40 skipped.
+
+**Not measured live yet.** The brand-guidelines task on an image with this stage is the check:
+the answer should be the snippet, with no run and no run report.

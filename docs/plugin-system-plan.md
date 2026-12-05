@@ -639,7 +639,7 @@ a fourth top tab, because a skill is found, installed and shared the same way a 
   matching task;
   (holds, [stage 257](agent-architecture-changes.md#stage-257): anthropics/skills' internal-comms, fetched pinned on the
   server, was loaded in 3 of 3 trials and gave the skill's format, which 0 of 3 answers without it had; every
-  answer with it also opened with the model's planning; a second skill, brand-guidelines, gave 3 of 3 answers its colours against 0 of 3 and no planning opening, [stage 261](agent-architecture-changes.md#stage-261))
+  answer with it also opened with the model's planning; a second skill, brand-guidelines, gave 3 of 3 answers its colours against 0 of 3, [stage 261](agent-architecture-changes.md#stage-261); its first replies opened with planning too, hidden by the code-not-run check firing on an HTML fence, which no longer counts in the single loop, [stage 262](agent-architecture-changes.md#stage-262))
 - a skill saved from a conversation reproduces that conversation's answer in fewer model calls
   than without it (the with-and-without baseline);
   (not met, [stage 260](agent-architecture-changes.md#stage-260): S1 and S2 saved a verified skill in 6 of 6 trials;
