@@ -281,6 +281,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 266 | [The seeded tasks pass the gate, and create mode's clean runs](#stage-266) | 2026-12-05 | On 05d6118 S2 and S3 pass the gate with their hidden tests. C1 to C3 clean, 9 of 9 verified; L1, the layer-rules task, 3 of 3 with identical rules. A1 died upstream twice. No code change |
 | 267 | [The grading tree has a HEAD, and git an identity](#stage-267) | 2026-12-05 | S1 on 05d6118 was refused for five base tests failing on the base too: four asked for HEAD, which stage 264's repository lacked, and one committed with no identity in the container. The grading repository now holds one commit, and the container gives git a neutral identity |
 | 268 | [A dead end offers only the routes the run has](#stage-268) | 2026-12-05 | The dead-end observation told the admin engine to compute with geopandas and deliver with `add_map_layer`, tools it does not have. Without `execute_code` bound it now says only to read the error and work another way; the peers' text is unchanged |
+| 269 | [The container's git identity is the lowest-precedence one](#stage-269) | 2026-12-05 | Stage 267's `GIT_AUTHOR_*` variables outranked the `git -c user.name=…` that two `test_github_link.py` tests author with, and S1 on d3136d9 was refused for them. The identity is now a global config file in the grading repository's own git directory, which a test's own `-c`, environment or repository configuration outranks |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25565,3 +25566,54 @@ as before.
 **Test.** `test_a_dead_end_without_execute_code_offers_no_route_through_code` fails with the change
 stashed. The existing dead-end test, with `execute_code` bound, still compares against the old text.
 Full suite with stages 267 and 268: 6446 passed, 40 skipped.
+
+## Stage 269 — The container's git identity is the lowest-precedence one {#stage-269}
+
+*2026-12-05. `agent_runtime/admin_gate.py` (`GATE_GITCONFIG`, `own_git`, `container_argv`),
+`rag_pipeline/tests/test_admin_gate.py`.*
+
+**Why, measured.** S1 on d3136d9 (s-seed8, 18 of 60 engine steps) wrote a right package this time,
+with all three hidden tests passing, and was refused for one reason. The base suite had 6444 passed
+and 2 failed, both failing on the base too:
+- `test_github_link.py::test_a_connected_admins_change_is_theirs_and_opened_with_their_token`;
+- `test_github_link.py::test_an_admin_who_connected_nothing_commits_as_the_agent`.
+
+The four seeded-driver failures and the engine test were gone, so stage 267 fixed what it aimed
+at. But stage 267 gave the container `GIT_AUTHOR_*` and `GIT_COMMITTER_*`. Those outrank `git -c
+user.name=…`, which is how `admin_run` authors a commit and what these two tests assert, so every
+commit in the container was `admin-gate`'s. The server reproduced it in the image with no network
+and no git configuration: 23 passed without the variables, and those two failed with them. Its
+proposed fix is this one.
+
+**What changed.**
+- The variables are gone from the container.
+- `own_git` writes `.git/gate.gitconfig` with only `[user] name, email`, inside the grading
+  repository's own git directory, which the gate makes and a change cannot write.
+- The container's `GIT_CONFIG_GLOBAL` names that file. Global configuration is the lowest level git
+  reads (the system's is not in the image's path for a test), so a test's `-c`, its own environment,
+  or its repository's configuration wins. A test that only needs some identity still gets one.
+- The grading repository's own commit keeps the identity in its command's environment, where
+  nothing else is meant to win.
+
+**Checked in a grading tree.** `prepare_tree` on this commit, then these suites in it with no home
+directory, the gate's config as `GIT_CONFIG_GLOBAL` and no identity in the environment:
+`test_github_link.py`, `test_admin_seeded.py`, `test_admin_engine.py` and `test_admin_run.py`,
+110 passed, 1 skipped.
+
+**Tests** (both fail on stage 268's gate):
+- `test_the_grading_container_gives_git_an_identity_and_nothing_of_the_hosts`: the config file
+  is named, and no `GIT_AUTHOR_*` or `GIT_COMMITTER_*` is set;
+- `test_a_tests_own_identity_outranks_the_grading_trees`: under the gate's global config, a plain
+  commit is `admin-gate`'s and one made with `-c user.name=…` is the test's.
+
+**What three stages of this say.** Each fix to where the grade runs was found by the next seeded
+run, one environment difference at a time: the git directory (264), HEAD and the identity (267),
+the identity's precedence (269). The whole suite in a prepared grading tree, run the way the
+container runs it, is the check that finds them together:
+- `prepare_tree` on this commit, then `pytest rag_pipeline/tests tests` inside the tree;
+- with no home directory, the gate's config as `GIT_CONFIG_GLOBAL`, no system config, no identity
+  in the environment, and `PYTHONDONTWRITEBYTECODE=1`;
+- result: 6441 passed, 46 skipped, 0 failed. The checkout gives 6446 passed and 40 skipped; which
+  six tests skip only in the grading tree was not read.
+- It differs from the container in network and user: it ran on this machine, as root. Those two
+  remain for the next seeded run to find, if they matter.

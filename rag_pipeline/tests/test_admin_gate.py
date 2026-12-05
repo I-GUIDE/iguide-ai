@@ -920,7 +920,33 @@ def test_a_base_test_that_asks_for_head_passes_in_the_grading_tree(repo):
 def test_the_grading_container_gives_git_an_identity_and_nothing_of_the_hosts():
     argv = ag.container_argv("img", Path("/w/tree"), ["-m", "pytest"], "n", "1000:1000")
     env = [argv[i + 1] for i, a in enumerate(argv) if a == "--env"]
-    for var in ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"):
-        assert f"{var}=admin-gate" in env
-    for var in ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"):
-        assert f"{var}=admin-gate@localhost" in env
+    assert "GIT_CONFIG_GLOBAL=/work/.git/gate.gitconfig" in env
+    # Stage 269: an identity in the environment outranks a test's own `git -c user.name=…`.
+    assert not [e for e in env if e.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))]
+
+
+def test_a_tests_own_identity_outranks_the_grading_trees(repo, tmp_path):
+    """Stage 269: test_github_link's tests author with `git -c user.name=…` and assert the author.
+    Under stage 267's environment variables every commit in the container was admin-gate's."""
+    base, head = change(repo, {"agent_runtime/core.py": "ANSWER = 42\n"})
+    tree = tmp_path / "tree"
+    ag.prepare_tree(repo, base, head, None, tree)
+    try:
+        gitconfig = tree / ".git" / "gate.gitconfig"
+        assert "name = admin-gate" in gitconfig.read_text()
+        work = tmp_path / "w"
+        work.mkdir()
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))}
+        env.update(GIT_CONFIG_GLOBAL=str(gitconfig), GIT_CONFIG_NOSYSTEM="1", HOME=str(tmp_path))
+
+        def g(*args):
+            return subprocess.run(["git", "-C", str(work), *args], env=env, capture_output=True,
+                                  text=True, check=True).stdout.strip()
+        g("init", "-q")
+        g("commit", "-q", "--allow-empty", "-m", "anyone")
+        assert g("log", "-1", "--format=%an <%ae>") == "admin-gate <admin-gate@localhost>"
+        g("-c", "user.name=Admin", "-c", "user.email=admin@example.org", "commit", "-q", "--allow-empty",
+          "-m", "theirs")
+        assert g("log", "-1", "--format=%an <%ae>") == "Admin <admin@example.org>"
+    finally:
+        git(repo, "worktree", "prune")

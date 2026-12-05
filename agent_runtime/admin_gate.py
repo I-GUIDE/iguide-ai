@@ -408,6 +408,9 @@ def _listed(repo: Path, commit: str, *paths: str) -> List[str]:
 #: (stage 267). The container has no git configuration, so a base test that commits in a repository
 #: of its own failed there with "Author identity unknown" and on no developer's machine.
 GIT_IDENTITY = ("admin-gate", "admin-gate@localhost")
+#: Where the container's global git configuration is, relative to the tree (stage 269): inside the
+#: grading repository's own git directory, which the gate makes and no change can write.
+GATE_GITCONFIG = ".git/gate.gitconfig"
 
 
 def own_git(tree: Path) -> None:
@@ -423,7 +426,8 @@ def own_git(tree: Path) -> None:
 
     It holds one commit, the tree as graded (stage 267): a checkout has a HEAD, and the base's
     seeded-driver tests ask for it (``git rev-parse HEAD``, a worktree at HEAD). Without it S1 was
-    refused on 05d6118 for four base tests that fail on the base too."""
+    refused on 05d6118 for four base tests that fail on the base too. Beside it, the container's
+    global configuration: an identity and nothing else (stage 269)."""
     link = tree / ".git"
     if not link.is_file():
         return
@@ -444,6 +448,8 @@ def own_git(tree: Path) -> None:
         if done.returncode != 0:
             raise GateError(f"git {step} in the grading tree failed: "
                             f"{(done.stderr or done.stdout).strip()[:300]}")
+    (tree / GATE_GITCONFIG).write_text(
+        f"[user]\n\tname = {GIT_IDENTITY[0]}\n\temail = {GIT_IDENTITY[1]}\n", encoding="utf-8")
 
 
 def prepare_tree(repo: Path, base: str, head: str, package: Optional[str], dest: Path,
@@ -708,8 +714,9 @@ def container_argv(image: str, tree: Path, argv: List[str], name: str,
         "--cpus", os.getenv("AGENT_ADMIN_TEST_CPUS", "4"),
         "--env", "HOME=/tmp", "--env", "MPLCONFIGDIR=/tmp", "--env", "PYTHONPATH=/work",
         "--env", "PYTHONDONTWRITEBYTECODE=1",
-        *[x for var in ("GIT_AUTHOR", "GIT_COMMITTER")
-          for x in ("--env", f"{var}_NAME={GIT_IDENTITY[0]}", "--env", f"{var}_EMAIL={GIT_IDENTITY[1]}")],
+        # The lowest-precedence identity git has: a test's own -c, environment or repository
+        # configuration outranks it (stage 269; stage 267's environment variables outranked them).
+        "--env", f"GIT_CONFIG_GLOBAL=/work/{GATE_GITCONFIG}",
         "-v", f"{tree}:/work:rw", "--workdir", "/work",
         *(["--user", user] if user else []),
         "--entrypoint", "python", image, *argv,
