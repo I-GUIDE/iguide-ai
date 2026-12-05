@@ -249,6 +249,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 234 | [A plugin carries subagents and skills](#stage-234) | 2026-12-05 | The plan's "a plugin may bundle definitions in a new manifest field, `agents`, beside `tools`". `plugin.json` names `agents` and `skills`, each a directory checked by the store's own rules; installed, they join the owner's turns with the plugin and leave with it. The Tools card lists them |
 | 235 | [A paper as create mode's starting point](#stage-235) | 2026-12-05 | The plan's "A paper as a starting point is not built yet". `plugin_source_paper(file_id)` reads an attached paper with the extraction pipeline's reader into the workspace; the host keeps its own copy by sha256. Grade 1 checks a quote against that copy with the repository's rules, and submit stamps the paper read |
 | 236 | [Create mode, measured: five designed tasks](#stage-236) | 2026-12-05 | The plan's create-mode "Done when: five designed create tasks × 3 trials each end in a verified plugin". `gis_harness/create_tasks.py` sends one create-mode conversation per starting point and checks each submitted plugin against hidden cases the agent never saw, run by the host's own test runner on the stored files. The follow-up asks a later question with each verified plugin installed and without it. The model run is the server's |
+| 237 | [Three repositories, and a method in another language](#stage-237) | 2026-12-05 | The plan's "three repositories ... each with a known result". The create harness adds geopy's geodesic distance and geodesy's Vincenty destination point, each with the number its README reports. geodesy is JavaScript, and a repository's snapshot carried only Python and prose, so its method never reached the agent: source in twenty other suffixes now does |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -23834,3 +23835,56 @@ on the missing `answer_correct` before it. The tests cover:
 
 The model run, on Lumen deepseek-v4-flash × 3 trials, is the server's, and is recorded below
 when it returns.
+
+## Stage 237 — Three repositories, and a method in another language {#stage-237}
+
+*2026-12-05. `agent_runtime/plugin_sources.py`, `gis_harness/create_tasks.py`,
+`skills/writing-tool-plugins/references/sources.md`, `rag_pipeline/tests/test_plugin_sources.py`,
+`tests/test_create_tasks.py`. The plan's create mode, "Done when: three repositories and three
+open papers, each with a known result, yield plugins that reproduce that result".*
+
+**Why.** Stage 236's harness had one repository, this one. I looked for two public repositories
+whose README reports a number that a tool can reproduce, and checked each number with pyproj:
+- **geopy** (MIT, Python) reports `geodesic(newport_ri, cleveland_oh).miles` as 538.390445368.
+  pyproj's WGS-84 inverse gives 538.3904453677.
+- **chrisveness/geodesy** (MIT, JavaScript) reports a Vincenty `destinationPoint` from
+  (-37.95103, 144.42487), 54,972.271 m on a bearing of 306.86816°, as "37.6528°S, 143.9265°E".
+  pyproj's forward geodesic gives -37.652818, 143.926498.
+
+geodesy exposed a gap. `plugin_source_repository` writes a snapshot of the repository into the
+workspace for the agent to read, and that snapshot kept only Python, notebooks, prose, data files
+and R (`_TEXT_SUFFIXES`). A JavaScript repository arrived as its README alone. The agent could
+quote the README's result for grade 1, but it had to write Vincenty's iteration from memory
+instead of porting the code it was pointed at. Grade 1 itself was unaffected, because `file_at`
+reads any file at the commit.
+
+**Change.**
+- **The snapshot.** It now also keeps source in JavaScript (`.js`, `.mjs`, `.cjs`), TypeScript,
+  Julia, MATLAB (`.m`), C and C++ (`.c`, `.h`, `.cc`, `.cpp`, `.hpp`), Java, Go, Rust, Fortran
+  (`.f`, `.f90`, `.f95`), Cython and SQL. The existing caps still apply (400 files, 256 KB a
+  file, 4 MB in all), as does the binary check. Units, the functions callable on their own, are
+  still read from Python only.
+- **The guide.** `references/sources.md` says that a method in another language arrives as its
+  source, to be ported to Python and tested against the repository's reported result.
+- **The harness.** Two tasks:
+  - **C6** wraps geopy's geodesic distance in miles. Its hidden cases are London to New York
+    (3,470.5032 miles) and one degree of longitude at the equator (69.1707).
+  - **C7** ports geodesy's `destinationPoint`. Its hidden cases are 100 km north-east of London
+    and one degree east along the equator, each to 1e-6°.
+  - Each task has a follow-up whose answer pyproj gives: Denver to Seattle, 1,021.26 miles; and
+    250 km on 300° from (40, -105), arriving at latitude 41.0973.
+  - A grade-1 claim on C7 can only quote the longitude, 143.9265. The README writes the latitude
+    as "37.6528°S", without a sign, so an expected latitude of -37.6528 is not that number.
+
+**Tests.**
+- `test_plugin_sources.py::test_source_in_another_language_reaches_the_snapshot` failed before
+  the change: of eight source files, only `R/dist.R` and `README.md` were kept.
+- In `tests/test_create_tasks.py`, the task list test now expects three repositories.
+  `test_the_repositories_hidden_numbers_are_the_ellipsoid_s` recomputes C6's and C7's hidden
+  values and both follow-up answers with pyproj, so a hidden case cannot be wrong where the
+  method is right.
+- Plugin sources, create mode and paper sources: 54 passed. The create harness: 11.
+
+**Still short of the plan.** Its three open papers. Stage 236's paper is one written for the
+harness. A real paper needs an open licence that allows a copy beside the harness, and a result
+reported on data the paper prints. I have not chosen one.

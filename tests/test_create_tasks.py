@@ -119,9 +119,13 @@ def test_the_summary_counts_each_task():
     assert "Verified 1 of 3 trials" in ct.report(s)
 
 
-def test_five_tasks_one_per_starting_point_with_their_fixtures():
+def test_one_task_per_starting_point_and_three_repositories_with_their_fixtures():
     assert [t.starting_point for t in ct.TASKS] == ["description", "description with a file",
-                                                    "this conversation", "a paper", "a repository"]
+                                                    "this conversation", "a paper", "a repository",
+                                                    "a repository", "a repository"]
+    repos = {t.prompt.split("https://github.com/")[1].split()[0].split("/tree/")[0] for t in ct.TASKS
+             if t.starting_point == "a repository"}
+    assert repos == {"I-GUIDE/iguide-ai", "geopy/geopy", "chrisveness/geodesy"}
     for t in ct.TASKS:
         for name in [*t.attach, *t.hidden_files.values()]:
             assert (ct.FIXTURES / name).is_file(), name
@@ -186,3 +190,25 @@ def test_the_follow_up_asks_with_the_plugin_then_without_and_always_uninstalls(t
     with pytest.raises(RuntimeError):
         ct.run_follow_up("http://x", rows, tmp_path, trials=1, install=install, stream=broken)
     assert calls == [("install", "sk_bath"), ("uninstall", "sk_bath")]
+
+
+def test_the_repositories_hidden_numbers_are_the_ellipsoid_s():
+    """C6 and C7's hidden values, recomputed with pyproj's geodesics (Karney), so a hidden case
+    cannot be wrong where the method is right."""
+    from pyproj import Geod
+
+    g = Geod(ellps="WGS84")
+    tasks = {t.id: t for t in ct.TASKS}
+    for case in tasks["C6"].hidden:
+        a = case["args"]
+        miles = g.inv(a["lon1"], a["lat1"], a["lon2"], a["lat2"])[2] / 1609.344
+        assert abs(miles - case["expect"]["miles"]["approx"]) <= case["expect"]["miles"]["tol"], case["name"]
+    for case in tasks["C7"].hidden:
+        a = case["args"]
+        lon, lat, _ = g.fwd(a["lon"], a["lat"], a["bearing_deg"], a["distance_m"])
+        assert abs(lat - case["expect"]["lat"]["approx"]) <= case["expect"]["lat"]["tol"], case["name"]
+        assert abs(lon - case["expect"]["lon"]["approx"]) <= case["expect"]["lon"]["tol"], case["name"]
+    lon, lat, _ = g.fwd(-105.0, 40.0, 300, 250000)
+    assert ct.answer_correct(f"{lat:.4f}", tasks["C7"].follow_up_answer)
+    miles = g.inv(-104.9903, 39.7392, -122.3321, 47.6062)[2] / 1609.344
+    assert ct.answer_correct(f"{miles:.2f}", tasks["C6"].follow_up_answer)

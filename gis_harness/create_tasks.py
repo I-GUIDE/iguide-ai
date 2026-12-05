@@ -146,6 +146,47 @@ TASKS: Sequence[CreateTask] = (
                   "and Los Angeles (34.0522, -118.2437), by the haversine formula on a sphere of "
                   "radius 6371 km? Give it to 1 decimal.",
         follow_up_answer=(3935.7, 0.1)),
+    # Two public repositories beyond this one (the plan asks for three), each reporting a result in
+    # its README. geopy is Python; geodesy is JavaScript, so its method has to be ported.
+    CreateTask(
+        "C6", "a repository",
+        "Wrap the geodesic distance of https://github.com/geopy/geopy (geopy.distance.geodesic, "
+        "on the WGS-84 ellipsoid) as a tool named geodesic_miles_tool, with parameters lat1, "
+        "lon1, lat2, lon2 (numbers, degrees) that returns {\"miles\": the geodesic distance in "
+        "statute miles}. Test it so it reproduces the Newport, RI to Cleveland, OH distance the "
+        "README reports.",
+        tool="geodesic_miles_tool",
+        hidden=[{"name": "london to new york",
+                 "args": {"lat1": 51.5074, "lon1": -0.1278, "lat2": 40.7128, "lon2": -74.0060},
+                 "expect": {"miles": {"approx": 3470.5032, "tol": 0.001}}},
+                {"name": "one degree of longitude at the equator",
+                 "args": {"lat1": 0, "lon1": 0, "lat2": 0, "lon2": 1},
+                 "expect": {"miles": {"approx": 69.1707, "tol": 0.0005}}}],
+        reproduce=True,
+        follow_up="What is the geodesic distance on the WGS-84 ellipsoid between Denver (39.7392, "
+                  "-104.9903) and Seattle (47.6062, -122.3321), in statute miles to 2 decimals?",
+        follow_up_answer=(1021.26, 0.01)),
+    CreateTask(
+        "C7", "a repository",
+        "Port destinationPoint from latlon-ellipsoidal-vincenty.js in "
+        "https://github.com/chrisveness/geodesy as a tool named vincenty_destination_tool, with "
+        "parameters lat, lon (numbers, degrees), distance_m (a number, metres) and bearing_deg (a "
+        "number, the initial bearing in degrees), that returns {\"lat\": ..., \"lon\": ...} in "
+        "degrees on the WGS-84 ellipsoid. Test it so it reproduces the destination point the "
+        "README reports.",
+        tool="vincenty_destination_tool",
+        hidden=[{"name": "100 km north-east of London",
+                 "args": {"lat": 51.5074, "lon": -0.1278, "distance_m": 100000, "bearing_deg": 45},
+                 "expect": {"lat": {"approx": 52.1384254, "tol": 1e-6},
+                            "lon": {"approx": 0.9049993, "tol": 1e-6}}},
+                {"name": "one degree east along the equator",
+                 "args": {"lat": 0, "lon": 0, "distance_m": 111319.491, "bearing_deg": 90},
+                 "expect": {"lat": {"approx": 0, "tol": 1e-6}, "lon": {"approx": 1.0, "tol": 1e-6}}}],
+        reproduce=True,
+        follow_up="Starting at latitude 40.0, longitude -105.0 and travelling 250 km on an initial "
+                  "bearing of 300 degrees on the WGS-84 ellipsoid, at what latitude do you arrive? "
+                  "Give it to 4 decimals.",
+        follow_up_answer=(41.0973, 0.0001)),
 )
 
 

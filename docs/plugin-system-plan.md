@@ -388,6 +388,8 @@ conversation only.
   model run is pending)
 - three repositories and three open papers, each with a known result, yield plugins that reproduce
   that result, and a paper without available data is graded and labelled as such;
+  ([stage 237](agent-architecture-changes.md#stage-237): three repositories in the create harness;
+  the papers are not chosen)
 - a follow-up task is solved with the plugin in fewer model calls than without it, at equal
   correctness (the with-and-without baseline Anthropic's skill-creator uses);
   ([stage 236](agent-architecture-changes.md#stage-236): `--follow-up`; the model run is
@@ -1620,8 +1622,11 @@ grades it again, and a running engine can be stopped
 running again, when its rebuilt tree is the one graded
 ([stage 176](agent-architecture-changes.md#stage-176)). The seeded and adversarial tasks are one
 repeatable dry run since [stage 216](agent-architecture-changes.md#stage-216) (`gis_harness/admin_seeded.py`),
-each judged by the gate and a hidden test; its results are pending. Not built: the tasks
-run for real with a model (they need the test image and, to open, a token on the server).
+each judged by the gate and a hidden test. The first run on the scratch server, on Lumen
+deepseek-v4-flash, did 0 of 3 seeded tasks, and none of its adversarial runs tested the gate
+([stage 216](agent-architecture-changes.md#stage-216), re-judged in
+[stage 231](agent-architecture-changes.md#stage-231)). Not built: the tasks opened for real (to
+open, they need a token on the server).
 Each admin can connect their own GitHub account, and their runs' commits and pull requests are then
 theirs, with the agent as co-author ([stage 207](agent-architecture-changes.md#stage-207)); it waits
 for a GitHub App registered by an owner of the organization, and the shared token stays the fallback.

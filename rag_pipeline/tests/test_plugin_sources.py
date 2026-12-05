@@ -114,6 +114,23 @@ def test_the_snapshot_and_the_units(tmp_path):
     assert ps.fetched_for("another::codeexec") == []
 
 
+def test_source_in_another_language_reaches_the_snapshot():
+    """A method published in JavaScript, R, C, Julia or Fortran is ported, not imported: the agent
+    has to read it (stage 237). Before, only Python and prose reached the workspace, so a
+    JavaScript repository arrived as its README alone."""
+    files = {"README.md": README.encode(), "latlon-vincenty.js": b"export function destination() {}\n",
+             "src/geod.ts": b"export const a = 6378137;\n", "R/dist.R": b"dist <- function(x) x\n",
+             "c/geod.c": b"double f(void) { return 1; }\n", "c/geod.h": b"double f(void);\n",
+             "jl/Geod.jl": b"f(x) = x\n", "fortran/geod.f90": b"program p\nend program p\n",
+             "bin/tool.exe": b"MZ\x00\x00binary", "dist/bundle.min.js.map": b"{}"}
+    got = ps.fetch_for_draft("conv::codeexec", "octo/geodesy",
+                             fetch=lambda repo: (COMMIT, "MIT", sorted(files), dict(files)))
+    kept = sorted(f["path"].split("/", 2)[2] for f in got["files"])
+    assert kept == ["R/dist.R", "README.md", "c/geod.c", "c/geod.h", "fortran/geod.f90", "jl/Geod.jl",
+                    "latlon-vincenty.js", "src/geod.ts"], kept
+    assert got["units"] == [], "units are read from Python only"
+
+
 def test_a_true_claim_is_verified_and_a_false_one_refused():
     checked = sp.check(package(reproduces=QUOTE))
     assert checked["ok"], checked["issues"]
