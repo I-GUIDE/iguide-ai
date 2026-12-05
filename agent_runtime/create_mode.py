@@ -414,6 +414,52 @@ def _stamped_paper(session: Optional[str], provenance: Any, source: Dict[str, An
     return source
 
 
+def reproduction_hint(files: Mapping[str, bytes], session: Optional[str]) -> Optional[str]:
+    """What a passing draft needs to claim the result its source reports, or None (stage 244).
+
+    On the scratch server (create-lumen-2, 12 trials from a paper or a repository) every trial
+    tested the source's own number and wrote the source's words into ``provenance.note``, and none
+    wrote a ``reproduces`` claim, so none reached grade 1. The host knows which sources this
+    conversation read, so it says where the claim goes, with their sha256 or commit filled in."""
+    from agent_runtime import paper_sources, plugin_sources
+
+    try:
+        manifest = json.loads(files.get("plugin.json", b"{}") or b"{}")
+        cases = json.loads(files.get("tests.json", b"[]") or b"[]")
+    except ValueError:
+        return None
+    if not isinstance(manifest, dict) or not isinstance(cases, list):
+        return None
+    if any(isinstance(c, dict) and c.get("reproduces") for c in cases):
+        return None
+    provenance = manifest.get("provenance") if isinstance(manifest.get("provenance"), dict) else {}
+    said = provenance.get("from")
+    papers, repos = paper_sources.read_for(session), plugin_sources.fetched_for(session)
+    if said not in ("paper", "repository") and not papers and not repos:
+        return None
+    parts = ["No case claims to reproduce a result the source reports, so the plugin is graded 2 and "
+             "its card says the expected values are the author's own. If a case checks a number the "
+             "source reports, add to that case \"reproduces\": {\"quote\": \"<the source's exact "
+             "words holding the number>\"}; the number in the quote must be the case's expected value "
+             "to the quote's own rounding."]
+    if repos:
+        r = repos[-1]
+        parts.append(f"For the repository, the claim also names the file holding the quote "
+                     f"(\"path\": \"README.md\", say), and plugin.json's provenance is "
+                     f"{{\"from\": \"repository\", \"repo\": \"{r.get('repo')}\", "
+                     f"\"commit\": \"{r.get('commit')}\"}}.")
+    if papers:
+        r = papers[-1]
+        parts.append(f"For the paper ({r.get('filename')}), plugin.json's provenance is "
+                     f"{{\"from\": \"paper\", \"sha256\": \"{r.get('sha256')}\"}}.")
+    elif said == "paper":
+        parts.append("The host has not read the paper in this conversation: call plugin_source_paper "
+                     "with its file_id, and put the sha256 it returns in provenance.")
+    parts.append("Then test and submit again. If the source reports no number you can test, leave "
+                 "it and tell the user why.")
+    return " ".join(parts)
+
+
 MAX_RUNS_SHOWN = 8
 MAX_CODE_CHARS = 6000
 MAX_GALLERY_HITS = 8
@@ -595,6 +641,9 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
         # `next` goes FIRST, after the verdict. A case's result can be thousands of characters (a
         # whole generated document), and a sentence after five of those is a sentence not read.
         head = {"ok": out["ok"], "grade": out["grade"], "stage": "tests", "next": next_step(out, session)}
+        hint = reproduction_hint(files, session) if out["ok"] else None
+        if hint:
+            head["next"] = f"Every case passes. {hint}"
         if seen and seen.get("checked"):
             out["view_check"] = seen
             if not seen["ok"]:
@@ -671,10 +720,12 @@ def make_create_tools(session: Optional[str], thread_id: Optional[str] = None) -
         if src.get("derived") and not src.get("license"):
             extra["sharing"] = (f"{src.get('repo')} has no licence, so this can be kept and used "
                                 "privately but not shared or listed. Tell the user.")
+        stored = ("It is stored as a draft and is NOT active. The user reads it under "
+                  "Tools > Installed (marked draft) and installs it to use it.")
+        hint = reproduction_hint(files, session) if v.get("grade") == 2 else None
         return json.dumps({"ok": True, "submitted": record["id"], "name": record["name"], **extra,
                            "tool": record.get("tool"), "grade": v.get("grade"), "cases": v.get("cases"),
-                           "next": "It is stored as a draft and is NOT active. The user reads it under "
-                                   "Tools > Installed (marked draft) and installs it to use it."},
+                           "next": stored + (f" {hint} A second submit revises this draft." if hint else "")},
                           default=str)
 
     def plugin_draft_start(template: str = "tool", replace: bool = False, existing: str = "") -> str:

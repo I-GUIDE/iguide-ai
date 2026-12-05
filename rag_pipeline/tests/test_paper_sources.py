@@ -299,3 +299,77 @@ def test_a_source_s_own_rounding_is_reproduced_only_around_its_number(tmp_path):
     assert manual["verification"]["grade"] == 1, manual["verification"]
     assert manual["verification"]["reproduces"]["claims"][0]["value"] == 4139145.6
 
+
+
+# --- the host says where the claim goes (stage 244) -------------------------------------------
+
+def _draft(env, files):
+    root = env / create_mode.DRAFT_DIR
+    root.mkdir(exist_ok=True)
+    for name, data in files.items():
+        (root / name).write_bytes(data)
+
+
+def _tools():
+    return {t.name: t for t in create_mode.make_create_tools("conv-1")}
+
+
+def test_a_passing_draft_from_a_paper_with_no_claim_is_told_where_the_claim_goes(tmp_path, env):
+    """create-lumen-2 (scratch server, 2026-12-05): 12 trials from a paper or a repository tested
+    the source's number, wrote its words into provenance.note, and none claimed it, so none reached
+    grade 1. The test's and the submit's `next` now say what to add, with the paper's sha256."""
+    sha = json.loads(read_tool().invoke({"file_id": attach(tmp_path)}))["sha256"]
+    files = package("", quote=None)
+    manifest = json.loads(files["plugin.json"])
+    manifest["provenance"] = {"from": "paper", "note": "Results: mean depth 1.37 m"}   # no sha256
+    files["plugin.json"] = json.dumps(manifest).encode()
+    _draft(env, files)
+    tested = json.loads(_tools()["plugin_draft_test"].invoke({}))
+    assert tested["ok"] and tested["grade"] == 2, tested
+    assert '"reproduces": {"quote":' in tested["next"] and f'"sha256": "{sha}"' in tested["next"]
+    submitted = json.loads(_tools()["plugin_draft_submit"].invoke({}))
+    assert submitted["ok"] and submitted["grade"] == 2 and f'"sha256": "{sha}"' in submitted["next"]
+    assert "second submit revises" in submitted["next"]
+    # Following it: the claim and the provenance it names reach grade 1, and the hint is gone.
+    _draft(env, package(sha))
+    tested = json.loads(_tools()["plugin_draft_test"].invoke({}))
+    assert "reproduces" not in tested["next"], tested["next"]
+    again = json.loads(_tools()["plugin_draft_submit"].invoke({}))
+    assert again["grade"] == 1 and again["submitted"] == submitted["submitted"], again
+    assert "reproduces\": {\"quote" not in again["next"]
+
+
+def test_a_paper_named_but_never_read_is_sent_to_plugin_source_paper(env):
+    files = package("", quote=None)
+    manifest = json.loads(files["plugin.json"])
+    manifest["provenance"] = {"from": "paper"}
+    files["plugin.json"] = json.dumps(manifest).encode()
+    _draft(env, files)
+    tested = json.loads(_tools()["plugin_draft_test"].invoke({}))
+    assert "call plugin_source_paper" in tested["next"], tested["next"]
+
+
+def test_a_draft_from_a_description_with_no_source_read_gets_no_hint(env):
+    files = package("", quote=None)
+    manifest = json.loads(files["plugin.json"])
+    manifest["provenance"] = {"from": "description"}
+    files["plugin.json"] = json.dumps(manifest).encode()
+    _draft(env, files)
+    tested = json.loads(_tools()["plugin_draft_test"].invoke({}))
+    assert tested["next"] == "Every case passes. Submit it with plugin_draft_submit.", tested["next"]
+
+
+def test_a_repository_read_here_is_named_with_its_commit_even_when_provenance_forgets_it(env):
+    """create-lumen-2's C6 t1 wrapped geopy and declared provenance "description": the host's record
+    of the repository read is what the hint names."""
+    from agent_runtime import plugin_sources
+
+    plugin_sources._remember("conv-1", {"repo": "geopy/geopy", "commit": "a" * 40, "license": "MIT",
+                                        "path": "", "url": ""})
+    files = package("", quote=None)
+    manifest = json.loads(files["plugin.json"])
+    manifest["provenance"] = {"from": "description"}
+    files["plugin.json"] = json.dumps(manifest).encode()
+    _draft(env, files)
+    nxt = json.loads(_tools()["plugin_draft_test"].invoke({}))["next"]
+    assert '"repo": "geopy/geopy"' in nxt and f'"commit": "{"a" * 40}"' in nxt and '"path"' in nxt, nxt

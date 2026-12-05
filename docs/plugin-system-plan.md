@@ -391,7 +391,8 @@ conversation only.
   ([stage 237](agent-architecture-changes.md#stage-237): three repositories in the create harness;
   stages [240](agent-architecture-changes.md#stage-240) to [242](agent-architecture-changes.md#stage-242): three real
   papers, TR-55 Chapter 2, HEC-22 and Snyder's map projection manual, each reproduced at grade 1 in the
-  host's tests; the model's own runs are the server's to measure.
+  host's tests. On the server (create-lumen-2) 0 of 12 paper and repository trials claimed the result they
+  tested; [stage 244](agent-architecture-changes.md#stage-244) tells a passing draft where the claim goes.
   [Stage 238](agent-architecture-changes.md#stage-238): the label)
 - a follow-up task is solved with the plugin in fewer model calls than without it, at equal
   correctness (the with-and-without baseline Anthropic's skill-creator uses);

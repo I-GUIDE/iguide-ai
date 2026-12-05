@@ -256,6 +256,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 241 | [A second real publication: HEC-22's gutter spread](#stage-241) | 2026-12-05 | FHWA's Urban Drainage Design Manual (public domain), five pages with Equation 4-2 and Example 4-1, which reports a spread of 2.7 m. The plugin returns 2.73; the host accepts the quote to its own rounding |
 | 242 | [A third real publication: Snyder's Mercator, and a source's own rounding](#stage-242) | 2026-12-05 | USGS Professional Paper 1395 (public domain), four scanned pages. The manual prints y = 4,139,145.6 m from rounded intermediates; the formula gives 4,139,145.66. Only a test expecting the manual's number, with a tolerance, reproduces it; the guide says so |
 | 243 | [The plugin scope's edit learns what the core scope's did](#stage-243) | 2026-12-05 | S3 on the scratch server sent `edit_package_file` one snippet three times, was told "appears 0 times" with nothing to copy, and ended having written nothing. It now goes through the core scope's `_edit`: line numbers stripped, a miss answered with the file's nearest text |
+| 244 | [A passing draft is told where the reproduction claim goes](#stage-244) | 2026-12-05 | create-lumen-2: 21 of 21 verified, 0 of 12 paper and repository trials at grade 1. Every one tested the source's number and wrote it into provenance.note; none wrote the `reproduces` claim. The draft test and submit now say where it goes, with the host's sha256 or commit filled in |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24234,3 +24235,71 @@ failing before the change:
   line, with the em-dash named, and that text then edits.
 
 The admin engine and run tests: 74 passed.
+
+## Stage 244 — A passing draft is told where the reproduction claim goes {#stage-244}
+
+*2026-12-05. `agent_runtime/create_mode.py`, `rag_pipeline/tests/test_paper_sources.py`. From the
+server session's create-lumen-2 run.*
+
+**Why.** create-lumen-2 ran on the scratch server (agent image `5fe1a7d`, Lumen deepseek-v4-flash,
+C1 to C7 × 3). It verified 21 of 21 trials, and 0 of the 12 trials from a paper or a repository
+reached grade 1.
+- **The claim was never written.** The server session read every saved zip: no case carried
+  `reproduces`.
+- **The checking was done, in the wrong place.** Every one of the 12 tested the source's own
+  number and wrote the source's words into `provenance.note` instead:
+  - C5: "The expected value 202.42 km is the Chicago-to-Urbana distance the repository's README
+    reports";
+  - C6: geopy's "538.390445368" miles;
+  - C7: the README's "37.6528S, 143.9265E".
+- **The provenance shapes were incomplete.** C4's paper provenance had no `sha256`. One C6 trial
+  declared `from: "description"` for a plugin wrapped from geopy.
+- **Nothing told the model otherwise.** No refusal or `next` in any trial mentioned the claim.
+  The structured claim and the provenance it needs are in `references/sources.md`, which a model
+  reads only if it calls `plugin_guide("sources")`. The model had done the work and missed the
+  form.
+
+**Change.** `reproduction_hint(files, session)` returns a sentence, or None when a case already
+claims a reproduction. It speaks only when one of these holds:
+- the plugin says it is made from a paper or a repository;
+- this conversation read one: `paper_sources.read_for` or `plugin_sources.fetched_for`, the host's
+  own records.
+
+The sentence says to add `"reproduces": {"quote": ...}` to the case that checks the source's
+number, with the number to the quote's rounding. It also gives the provenance to declare, filled
+in from the host's record:
+- the paper's `sha256` and filename;
+- or the repository and full commit, and that the claim names the file holding the quote.
+
+Two more cases are covered:
+- **A paper named but never read.** The hint says to call `plugin_source_paper` first.
+- **No number to test.** The hint says to tell the user why.
+
+Where it is used:
+- **`plugin_draft_test`**, on a pass: `next` becomes "Every case passes. <hint>" instead of
+  "Submit it".
+- **`plugin_draft_submit`**, at grade 2: the hint follows "stored as a draft", and adds that a
+  second submit revises the same draft (stage 236.1's rule).
+
+It is a statement of what the grade is and what changes it, not a mandate. A draft with nothing
+to reproduce submits as before.
+
+**Why not refuse.** A plugin from a paper without available data is legitimate, and stage 238
+labels it. Refusing would force a claim that may not exist.
+
+**Tests.** In `rag_pipeline/tests/test_paper_sources.py`, four new; the first two fail without the
+change:
+- **The paper case end to end.** A paper read here, and a passing draft whose provenance lacks
+  `sha256` and whose case claims nothing:
+  - the test's and the submit's `next` carry the claim's shape and the real sha256;
+  - with the claim added as told, the hint is gone, and the second submit revises the same draft
+    to grade 1.
+- **A paper named but never read** is sent to `plugin_source_paper`.
+- **A repository read here** is named, with its commit, even when provenance says
+  `description` (C6 t1's case).
+- **A plugin from a description, with no source read,** gets the plain "Submit it" (a guard).
+
+Paper sources, create mode, plugin sources and the create-mode guide: 64 passed.
+
+**Next.** C8 to C11 on the scratch server run on `8ab4f65`, without this. The next create run,
+on an image with it, measures whether grade 1 follows.
