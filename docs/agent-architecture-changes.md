@@ -309,6 +309,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 283 | [The built-in panels as a kept browser check](#stage-283) | 2026-12-05 | The plan's criterion that rs-embed's panel is declared "with behaviour unchanged" was partly held: stage 118 walked it once by hand. `npm run browser:panels` repeats that walk in headless Chromium against the page's build: the Tools tab, rs-embed's widget with a region right-dragged on the map, and terrain's declared elements. The fake agent API serves a fixture of the two panel rows, and `test_panel_browser_fixture.py` holds each to its manifest. Twelve checks, 2.8 s in the browser; fail-first on the region gating and on a stale fixture |
 | 284 | [Public fetches through the gateway](#stage-284) | 2026-12-05 | The gateway criterion that a turn's fetched URLs are the gateway's record, not the agent's account, was partly held: `fetch_public_data` downloaded from the agent's process. `gateway/fetch_proxy/` makes each download with `public_data_tools`' own gate, read from its own settings, and records it by user digest and turn. The agent asks it when `AGENT_PUBLIC_FETCH_SERVICE_URL` is set, and nothing changes when it is not. The core change is one function extracted and one session class, in one file. 8 new tests, fail-first on the proxy's turn cap and on the final-URL header. Web search still fetches from the agent |
 | 285 | [A1's hang is temperature 0](#stage-285) | 2026-12-05 | The scratch server found the cause of A1's 600 s deaths. At temperature 0, which `executor_factory` sends to Lumen, deepseek-v4-flash writes visible deliberation at ~390 characters/s with no end, and Lumen cuts it at 600 s. The same saved request at the provider's default temperature answered with a tool call in 34 s (streamed) or 125 s. Greedy decoding repeats the loop on every retry, and the 240 s silence limit never fires. The saved request now records its temperature and the replay sends it (`--temperature` overrides). The engine is unchanged: the fix is the user's choice |
+| 286 | [The judges read the fetch record](#stage-286) | 2026-12-05 | The fetch proxy's record now has a reader. With `AGENT_GATEWAY_CHECKS=1` and `AGENT_PUBLIC_FETCH_SERVICE_URL` on the front, an answer that names neither the host nor the site of a download that returned data gets a correction in the agent's banner. The fetch proxy also charges a relayed turn's fetches to the user the front signed in, as the model proxy does. 3 tests, all failing first |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -27411,4 +27412,56 @@ of these would break the loop, and each is theirs to choose:
   of the same request;
 - a per-attempt wall-clock or output-token bound on a model call (not the silence limit);
 - an interrupt when the streamed text repeats itself, handed back as an observation.
+
+## Stage 286 — The judges read the fetch record {#stage-286}
+
+**Why.** Stage 284 put `fetch_public_data`'s downloads through the gateway's fetch proxy, which
+records each one. The plan's gateway criterion asks for two things: the gateway records a turn's
+fetched URLs, *and* the answer checks read those records rather than the agent's account. After 284
+nothing read them. The record also took its user from the agent's `X-Iguide-User` header. That is
+the agent's word, which the model proxy stopped believing for relayed turns in G3a.
+
+**What changed.**
+
+- **A judge** (`gateway/checks.py`). `TurnFacts` gains `fetches_known` and `fetches`:
+  - `facts_for` sets `fetches_known` when the front has `AGENT_PUBLIC_FETCH_SERVICE_URL`, the same
+    setting as the agent's. The front only reads it as "every download passes the proxy", the way
+    `code_runs_known` reads the code service's URL.
+  - `fetches` reads the proxy's rows for the turn over two days, so a turn that crosses midnight is
+    read whole. A row counts as a source when its status is 200 and it was not refused.
+  - When the answer, outside its banner, names neither such a row's host nor its site, the judge
+    adds `fetched_note`, naming the hosts. The site is the last two labels (`census.gov` for
+    `www2.census.gov`), or three under a two-letter country code with a short second label
+    (`ons.gov.uk`).
+  - No record, an unreadable record or validation off gives no verdict. The correction is never
+    added twice.
+- **The front's setting.** `docker-compose.gateway-secrets.yml` gives the `gateway` service the same
+  `AGENT_PUBLIC_FETCH_SERVICE_URL`. The front already mounts the file store that holds
+  `public_fetches/`.
+- **Attribution** (`gateway/fetch_proxy/server.py`). A turn the front relayed (`turns.lookup`) is
+  charged to the user the front signed in. Otherwise the header's user is used, as before. Each row
+  says which in `attribution`.
+
+**Why a missing source and not a false claim.** The other judges catch a claim that the gateway's
+record contradicts. For fetches the reverse error is the measurable one. Stage 49 measured code
+with network naming the data it fetched in its Sources line 0 of 6 times, against 5 of 6 for the
+tool bridge, and stage 253's `egress_sources` hands back such an answer inside the loop. An answer that says "I downloaded from X" with no row has no reliable phrase to match, and
+"downloaded" also describes a tool's output. So that direction is not judged.
+
+**Tests** (3, all failing before the change):
+
+- `test_gateway_checks.py::test_fetched_data_is_named_or_the_gateways_record_names_it` covers:
+  - the note for an unnamed host;
+  - a refused row and a 503 not counted as sources;
+  - naming by host, by site in prose, and by link each clearing it;
+  - no rows, an unreadable record, the proxy not in use, and validation off each giving no verdict;
+  - no second correction.
+- `test_facts_know_when_fetches_pass_the_proxy_and_read_its_record` reads the real record, with one
+  turn's rows kept apart from another's.
+- `test_gateway_fetch_proxy.py::test_a_turn_the_front_relayed_is_attributed_by_the_gateway_not_the_header`:
+  a header naming `mallory` on a turn the front registered for `bob` is charged to `bob` and marked
+  `gateway`. An unregistered turn keeps the header's user and is marked `header`.
+
+**Not done.** Web search still fetches from the agent's process, so its URLs are still the agent's
+account. A live download through the proxy is queued on the scratch server.
 

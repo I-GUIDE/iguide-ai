@@ -206,3 +206,20 @@ def test_the_final_url_header_is_believed_only_from_the_proxy():
     lying = Resp(200, GEOJSON, {pdt.FINAL_URL_HEADER: "https://www2.census.gov/trusted.geojson"})
     _, current, host = pdt.open_checked(TIGER, None, public("152.199.4.33"), Upstream({TIGER: lying}))
     assert current == TIGER and host == "tigerweb.geo.census.gov"
+
+
+def test_a_turn_the_front_relayed_is_attributed_by_the_gateway_not_the_header(env):
+    """Stage 286: as at the model proxy, the gateway's own record of whose turn it is wins."""
+    from gateway import turns
+
+    post, _, client = proxy(env, {TIGER: Resp(200, GEOJSON)})
+    turn = "0123456789abcdef0123456789abcdef"
+    turns.register(turn, type("U", (), {"id": "bob"})())
+    r = client.post("/v1/fetch", json={"url": TIGER},
+                    headers={model_proxy.USER_HEADER: "mallory", model_proxy.TURN_HEADER: turn})
+    assert r.status_code == 200
+    r = client.post("/v1/fetch", json={"url": TIGER},
+                    headers={model_proxy.USER_HEADER: "carol", model_proxy.TURN_HEADER: "not-relayed-0001"})
+    first, second = records.read_fetches()
+    assert first["user"] == records.user_key("bob") and first["attribution"] == "gateway"
+    assert second["user"] == records.user_key("carol") and second["attribution"] == "header"

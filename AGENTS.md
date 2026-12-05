@@ -1435,6 +1435,12 @@ digest and turn (`GET /v1/fetches`). The agent still checks the URL first and sa
   it to rename where its file came from.
 - **A change to the gate goes in `public_data_tools`,** which the proxy imports. Set the same
   `AGENT_PUBLIC_FETCH_*` on both; the stricter list wins.
+- **A relayed turn's fetches are charged to the user the front signed in** (`gateway/turns.py`), as
+  at the model proxy; each row's `attribution` says `gateway` or `header` (stage 286).
+- **The judges read its record** (stage 286): with `AGENT_GATEWAY_CHECKS=1` and the same
+  `AGENT_PUBLIC_FETCH_SERVICE_URL` on the front, an answer that names neither the host nor the site
+  (`census.gov`) of a download that returned data gets a correction. A refused fetch or an error
+  status is not a source.
 - Web search still fetches from the agent's process.
 
 **An agent per user** (`gateway/agent_pool.py`, stage 277, `AGENT_GATEWAY_AGENT_PER_USER=1`, needs

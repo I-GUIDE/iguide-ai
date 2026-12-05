@@ -14,8 +14,10 @@ Every fetch, refused or not, is a line in ``records`` (``<file store>/public_fet
 user's digest, the turn, the URL asked for and the one answered, the status and the bytes. That is
 the gateway's record of what a turn fetched, which the agent's own account of itself is not.
 
-Attribution is the agent's word, as at the model proxy until the front attributes the turn: the
-``X-Iguide-User`` and ``X-Iguide-Turn`` headers. So the service must have no published port, and
+Attribution: a turn the gateway's front relayed is charged to the user the front signed in
+(``gateway/turns.py``), as at the model proxy (stage 286). Only a turn it did not relay falls back
+to the agent's ``X-Iguide-User`` header; each row says which (``attribution``). The turn id is the
+agent's ``X-Iguide-Turn``. So the service must have no published port, and
 ``AGENT_PUBLIC_FETCH_SERVICE_TOKEN`` adds a shared token.
 
 Run it: ``python -m gateway.fetch_proxy`` (loopback, port 5059).
@@ -38,6 +40,7 @@ from starlette.routing import Route
 
 from agent_runtime import model_proxy
 from agent_runtime import public_data_tools as pdt
+from gateway import turns
 from gateway.fetch_proxy import records
 
 logger = logging.getLogger("gateway.fetch_proxy")
@@ -90,9 +93,11 @@ async def health(request: Request) -> JSONResponse:
 
 
 async def fetch(request: Request) -> Response:
-    user = request.headers.get(model_proxy.USER_HEADER) or None
     turn = request.headers.get(model_proxy.TURN_HEADER) or None
-    row: Dict[str, Any] = {"user": records.user_key(user), "turn": turn}
+    relayed = turns.lookup(turn)
+    user = relayed["user"] if relayed is not None else (request.headers.get(model_proxy.USER_HEADER) or None)
+    row: Dict[str, Any] = {"user": records.user_key(user), "turn": turn,
+                           "attribution": "gateway" if relayed is not None else "header"}
     if not _token_ok(request):
         return _refuse(403, "the fetch proxy refused the caller", row)
     try:

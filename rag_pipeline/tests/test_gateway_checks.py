@@ -36,7 +36,7 @@ def env(monkeypatch, tmp_path):
     for name in ("AGENT_MODE", "AGENT_CHAT_API_KEY", "AGENT_CHAT_ONLY_KEYS",
                  "AGENT_CHAT_ONLY_SOURCES", internal_routes.TOKEN_ENV, checks.ENV,
                  "AGENT_GATEWAY_STORAGE", "AGENT_VALIDATION", "AGENT_CODE_EXEC_SERVICE_URL",
-                 "AGENT_CODE_PEER", "AGENT_DAILY_CREDIT_LIMIT"):
+                 "AGENT_CODE_PEER", "AGENT_DAILY_CREDIT_LIMIT", "AGENT_PUBLIC_FETCH_SERVICE_URL"):
         monkeypatch.delenv(name, raising=False)
     return monkeypatch
 
@@ -98,6 +98,46 @@ def test_facts_know_when_code_runs_pass_the_service(env):
     assert checks.facts_for({}, {"codePeer": "claude"}).code_runs_known is True
     env.setenv("AGENT_CODE_PEER", "opencode")
     assert checks.facts_for({}, {}).code_runs_known is True
+
+
+def test_fetched_data_is_named_or_the_gateways_record_names_it():
+    """Stage 286: a turn that downloaded data through the fetch proxy names where it came from."""
+    got = [{"url": "https://tigerweb.geo.census.gov/q", "final": "https://tigerweb.geo.census.gov/q",
+            "host": "tigerweb.geo.census.gov", "status": 200, "bytes": 812},
+           {"url": "https://overpass-api.de/x", "refused": "not an approved source"},
+           {"url": "https://data.cityofchicago.org/y", "host": "data.cityofchicago.org", "status": 503}]
+
+    def facts(rows, known=True):
+        return checks.TurnFacts(turn_id=TURN, fetches_known=known, fetches=lambda t: rows)
+
+    text = "Champaign County's area is 2,582 km²."
+    fixed = checks.correct(text, facts(got))
+    assert checks.fetched_note(["tigerweb.geo.census.gov"]) in fixed
+    # Only what was answered with data: a refusal and an error status are not sources.
+    assert "overpass" not in fixed.split("---")[-1] and "chicago" not in fixed.split("---")[-1]
+    assert checks.correct(fixed, facts(got)) == fixed                  # never twice
+    for named in ("Source: tigerweb.geo.census.gov", "from the U.S. Census Bureau (census.gov)",
+                  "[TIGERweb](https://tigerweb.geo.census.gov/arcgis/rest)"):
+        assert checks.notes(f"{text} {named}", facts(got)) == []
+    assert checks.notes(text, facts([])) == []                        # nothing fetched
+    assert checks.notes(text, facts(None)) == []                      # the record cannot be read
+    assert checks.notes(text, facts(got, known=False)) == []          # fetches do not pass the proxy
+    assert checks.notes(text, checks.TurnFacts(fetches_known=True, fetches=lambda t: got,
+                                               validation=False)) == []
+
+
+def test_facts_know_when_fetches_pass_the_proxy_and_read_its_record(env, tmp_path):
+    from gateway.fetch_proxy import records
+
+    assert checks.facts_for({}, {}).fetches_known is False
+    env.setenv("AGENT_PUBLIC_FETCH_SERVICE_URL", "http://fetch-proxy:5059")
+    facts = checks.facts_for({}, {})
+    assert facts.fetches_known is True
+    records.append({"turn": TURN, "url": "https://www2.census.gov/a.zip", "host": "www2.census.gov",
+                    "status": 200, "bytes": 5})
+    records.append({"turn": "another-turn-id-0000", "url": "https://x.example/b", "status": 200})
+    assert [r["host"] for r in facts.fetches(TURN)] == ["www2.census.gov"]
+    assert facts.fetches(None) is None
 
 
 def test_a_correction_joins_the_agents_banner_instead_of_adding_one():

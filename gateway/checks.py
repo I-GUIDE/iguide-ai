@@ -14,6 +14,8 @@ on a chat-only turn
                              client said were already on the map (``mapState``)
 code was run                 the runs the code execution service started for the turn
                              (``gateway/code_exec/records.py``)
+(no source for data the      the downloads the fetch proxy made for the turn and answered with
+turn downloaded)             data (``gateway/fetch_proxy/records.py``, stage 286)
 ===========================  ====================================================================
 
 A judge only appends a marked correction, in the agent's own banner (``agent_runtime/verdict.py``),
@@ -55,6 +57,15 @@ CODE_NOT_RUN_NOTE = (
     "figure or file described above as the result of running code is not established."
 )
 
+
+
+def fetched_note(hosts: List[str]) -> str:
+    """The correction for data a turn downloaded and the answer does not attribute (stage 286)."""
+    them = "it" if len(hosts) == 1 else "them"
+    return (f"This turn downloaded data from {', '.join(hosts)} (the gateway's fetch record). The "
+            f"answer does not name {them} as a source; figures drawn from that data come from there.")
+
+
 # An answer that says code was executed. Narrow on purpose: "ran" alone also describes a tool
 # ("I ran the buffer"), which is not a code run and has no record here.
 _CLAIMS_CODE_RAN_RE = re.compile(
@@ -84,6 +95,8 @@ class TurnFacts:
     code_runs_known: bool = False     # code runs go through the gateway's service
     # Looked up when an answer is judged, not before: the runs happen during the turn.
     code_runs: Optional[Callable[[Optional[str]], Optional[List[Dict[str, Any]]]]] = None
+    fetches_known: bool = False       # fetch_public_data's downloads go through the fetch proxy
+    fetches: Optional[Callable[[Optional[str]], Optional[List[Dict[str, Any]]]]] = None
 
 
 def facts_for(body: Dict[str, Any], data: Dict[str, Any]) -> TurnFacts:
@@ -101,7 +114,50 @@ def facts_for(body: Dict[str, Any], data: Dict[str, Any]) -> TurnFacts:
         # Every code run goes through the service when it is set, so its record is complete.
         # (Until stage 171 a CLI code peer ran code the service never saw.)
         code_runs_known=bool((os.getenv("AGENT_CODE_EXEC_SERVICE_URL") or "").strip()),
-        code_runs=records.runs)
+        code_runs=records.runs,
+        # The agent's own setting, read on the front as code_runs_known reads the service's: when
+        # it is set, every fetch_public_data download passes the proxy and is in its record.
+        fetches_known=bool((os.getenv("AGENT_PUBLIC_FETCH_SERVICE_URL") or "").strip()),
+        fetches=_fetches_of)
+
+
+def _fetches_of(turn_id: Optional[str]) -> Optional[List[Dict[str, Any]]]:
+    """The fetch proxy's rows for a turn; None when there is no turn to look up. Two days, so a
+    turn that crosses midnight is read whole."""
+    if not turn_id:
+        return None
+    from gateway.fetch_proxy import records as fetch_records
+
+    try:
+        return fetch_records.read_fetches(turn=str(turn_id), days=2)
+    except Exception:  # noqa: BLE001 - an unreadable record gives no verdict, never an error
+        return None
+
+
+def _site(host: str) -> str:
+    """The name a reader would cite for a host: its last two labels (``census.gov`` for
+    ``www2.census.gov``), or three under a two-letter country code with a short second label
+    (``ons.gov.uk``)."""
+    parts = host.lower().strip(".").split(".")
+    if len(parts) >= 3 and len(parts[-1]) == 2 and len(parts[-2]) <= 3:
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:])
+
+
+def _unnamed_fetch_hosts(text: str, rows: List[Dict[str, Any]]) -> List[str]:
+    """Hosts that answered a fetch with data and that the answer names neither by host nor site."""
+    lowered = text.lower()
+    out: List[str] = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("refused") or row.get("status") != 200:
+            continue
+        host = str(row.get("host") or "").lower()
+        if not host or host in out:
+            continue
+        if host in lowered or _site(host) in lowered:
+            continue
+        out.append(host)
+    return out
 
 
 def notes(answer: str, facts: TurnFacts) -> List[str]:
@@ -123,6 +179,11 @@ def notes(answer: str, facts: TurnFacts) -> List[str]:
         ran = facts.code_runs(facts.turn_id)
         if ran is not None and not ran:        # None: the record cannot be read, so no verdict
             out.append(CODE_NOT_RUN_NOTE)
+    if facts.fetches_known and facts.fetches is not None:
+        rows = facts.fetches(facts.turn_id)
+        hosts = _unnamed_fetch_hosts(_body_of(text), rows) if rows else []
+        if hosts:
+            out.append(fetched_note(hosts))
     return [n for n in out if n not in text]
 
 
@@ -233,4 +294,4 @@ class StreamJudge:
 
 
 __all__ = ["ENV", "enabled", "TurnFacts", "facts_for", "notes", "correct", "StreamJudge",
-           "MAP_ALREADY_NOTE", "CODE_NOT_RUN_NOTE"]
+           "MAP_ALREADY_NOTE", "CODE_NOT_RUN_NOTE", "fetched_note"]
