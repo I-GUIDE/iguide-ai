@@ -248,7 +248,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 233 | [Trusted local plugins (route 3)](#stage-233) | 2026-12-05 | The plan's route 3. `AGENT_LOCAL_PLUGINS` names directories of plugin packages in the built-ins' layout; in local mode they load into the agent's process beside the built-ins, with every attach point. Any other mode stops at boot. The catalog shows each one's `origin`, the boot banner its directories |
 | 234 | [A plugin carries subagents and skills](#stage-234) | 2026-12-05 | The plan's "a plugin may bundle definitions in a new manifest field, `agents`, beside `tools`". `plugin.json` names `agents` and `skills`, each a directory checked by the store's own rules; installed, they join the owner's turns with the plugin and leave with it. The Tools card lists them |
 | 235 | [A paper as create mode's starting point](#stage-235) | 2026-12-05 | The plan's "A paper as a starting point is not built yet". `plugin_source_paper(file_id)` reads an attached paper with the extraction pipeline's reader into the workspace; the host keeps its own copy by sha256. Grade 1 checks a quote against that copy with the repository's rules, and submit stamps the paper read |
-| 236 | [Create mode, measured: five designed tasks](#stage-236) | 2026-12-05 | The plan's create-mode "Done when: five designed create tasks × 3 trials each end in a verified plugin". `gis_harness/create_tasks.py` sends one create-mode conversation per starting point and checks each submitted plugin against hidden cases the agent never saw, run by the host's own test runner on the stored files. The follow-up asks a later question with each verified plugin installed and without it. The model run is the server's |
+| 236 | [Create mode, measured: five designed tasks](#stage-236) | 2026-12-05 | The plan's create-mode "Done when: five designed create tasks × 3 trials each end in a verified plugin". `gis_harness/create_tasks.py` sends one create-mode conversation per starting point and checks each submitted plugin against hidden cases the agent never saw, run by the host's own test runner on the stored files. The follow-up asks a later question with each verified plugin installed and without it. The model run is the server's First server run ([236.1](#stage-236-1)): every trial submitted; rescored, all six distinct drafts pass their hidden cases, and the follow-up was correct 30 of 30 with and without the plugin, so it does not discriminate. The driver read 0 submits (a cut repr) and its trials shared one draft; both fixed |
 | 237 | [Three repositories, and a method in another language](#stage-237) | 2026-12-05 | The plan's "three repositories ... each with a known result". The create harness adds geopy's geodesic distance and geodesy's Vincenty destination point, each with the number its README reports. geodesy is JavaScript, and a repository's snapshot carried only Python and prose, so its method never reached the agent: source in twenty other suffixes now does |
 | 238 | [A source whose result no test reproduces is labelled](#stage-238) | 2026-12-05 | The plan's "a paper without available data is graded and labelled as such". A plugin made from a paper or a repository, none of whose tests claims a number the source reports, keeps its grade, and the record and the card say its expected values are the author's own |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
@@ -23836,6 +23836,78 @@ on the missing `answer_correct` before it. The tests cover:
 
 The model run, on Lumen deepseek-v4-flash × 3 trials, is the server's, and is recorded below
 when it returns.
+
+### Stage 236.1 — The first server run, and two driver bugs it found {#stage-236-1}
+
+*2026-12-05. `gis_harness/create_tasks.py`, `tests/test_create_tasks.py`. Run by the server
+session on a scratch instance (s-create on the prototype VM, the agent at 929271b, whose server
+code is 4f61584's): local mode, `AGENT_DEV_USER`, code execution on (`iguide-codeexec:30d0480`),
+single loop, Lumen deepseek-v4-flash, 3 trials of C1 to C5.*
+
+**What the driver said, and why it was wrong.** It reported 0 of 15 submitted, but every trial
+had submitted.
+- **Bug 1, the submit was never read.** The stream carries a tool result as the trace sends it:
+  a ToolMessage repr (`content='{...}' name=... tool_call_id=...`), with whitespace collapsed and
+  cut at `AGENT_TRACE_TEXT_LIMIT` (1,200 characters). `submitted()` ran `json.loads` on that and
+  failed silently. A long submit result is not JSON on the wire at all, which is why even
+  unwrapping the repr left `name` null for four trials. The map UI, `facts.py` and
+  `reference_checks.py` already unwrap the repr, so the wire shape stays as it is.
+- **Bug 2, the trials were not independent.** The owner (`team`) and the tool's name are the
+  same in every trial, so trials of one task shared a draft id, and a later submit revised the
+  earlier draft in place. Each draft had exactly one version directory. For example, C1's three
+  trials were all `sk_0a8f372403c3`, and C4's were `sk_7cf0538e12d0` twice and `sk_6d6f72ad054f`
+  once. A later trial could also have read the earlier draft.
+
+**The rescored result.** The server session replayed each `events.jsonl` through the client,
+unwrapped the content, and ran the driver's own export, hidden check and score. Hidden checks
+ran in the code-execution image, so none was left unchecked.
+
+| Task | Submitted | Hidden cases pass | Grade 1 | Median s | Median model calls |
+|---|---|---|---|---|---|
+| C1 a description | 3/3 | 3/3 | — | 23.8 | 7 |
+| C2 a description with a file | 3/3 | 3/3 | — | 51.1 | 12 |
+| C3 this conversation | 3/3 | 3/3 | — | 22.0 | 8 |
+| C4 a paper | 3/3 | 3/3 | 1/3 | 44.4 | 8 |
+| C5 a repository | 3/3 | 3/3 | 0/3 | 38.5 | 10 |
+
+Read honestly, these are six distinct drafts, each passing its hidden cases, checked after the
+run ended. They are not fifteen independent ones.
+
+On C5, trial 1's answer says its test returned 202.4236 km against the README's 202.42 and that
+the host graded it 2. Why the host did not grant grade 1 is not known from this run: the reason
+(`reproduction_unchecked`, or no claim at all) was in the part of the result the cut removed.
+
+**The follow-up does not discriminate.** On the rescored rows, the follow-up was correct 30 of
+30 times: 15 with the plugin installed and 15 without.
+- With the plugin installed, the model called it in 15 of 15 turns, so an installed plugin is
+  picked up.
+- Without it, the model reached the same number by arithmetic or one `execute_code`, in as few
+  model calls or fewer. The median with the plugin against without was C1 2 against 1, C2 4
+  against 3, C3 2 against 2, C4 2 against 1, C5 2 against 2.
+- The plan's third criterion, "solved with the plugin in fewer model calls than without it, at
+  equal correctness", is therefore **not met** by these tasks. Each of C1 to C5's questions is
+  closed-form and within the model's own reach.
+- A follow-up that can discriminate needs a method the model cannot redo in its head or in one
+  run, such as an iterative procedure, constants that are not public, or a long pipeline. C7's
+  Vincenty iteration is closer, but pyproj sits in the sandbox.
+
+**Change.**
+- **The id only from the stream.** `submitted()` reads only the draft's id, by
+  `"ok": true, "submitted": "sk_…"`, which sits at the start of the result and survives the cut.
+- **Everything else from the host.** A new `record()` reads the name, the tool, the grade, and
+  `reproduces`, `reproduction_unchecked` or `not_reproduced` from `GET /agent/skills/<id>`.
+- **Each trial starts from nothing.** After its hidden check, a trial's files are saved as
+  `<task>.t<n>.plugin.zip` beside the run, and the draft is deleted from the store.
+  `--keep-drafts` leaves the drafts.
+- **The follow-up restores from the zip.** It stores a saved plugin anew through
+  `POST /agent/skills`, which installs it, and deletes it after the with-plugin arm. An older
+  run's row without a zip still installs and uninstalls by id.
+
+**Tests.** `tests/test_create_tasks.py`, 12. Three fail on the previous driver:
+- the submit's id is read from a cut repr;
+- the follow-up stores and removes the zip;
+- a trial reads the host's record, saves the draft and deletes it, and leaves it with
+  `--keep-drafts`.
 
 ## Stage 237 — Three repositories, and a method in another language {#stage-237}
 

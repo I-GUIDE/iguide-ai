@@ -23,8 +23,10 @@ Run it where create mode works: code execution on, a signed-in or stand-in user
         --model lumen:deepseek-v4-flash --label create-lumen
 
 The API key, when the server wants one, is read from ``AGENT_CHAT_API_KEY`` and sent as
-``X-API-KEY``; it is never written to the run's files. Each submitted draft is left in the store
-as a draft (not installed), as a user's would be.
+``X-API-KEY``; it is never written to the run's files. Each submitted draft is checked, saved
+beside the run as ``<task>.t<n>.plugin.zip`` and deleted from the store, so the next trial starts
+from nothing (``--keep-drafts`` leaves them). The follow-up stores a saved plugin anew while it asks
+with it, and deletes it after.
 """
 from __future__ import annotations
 
@@ -225,21 +227,54 @@ def _stream(base_url: str, body: Dict[str, Any], raw_log: Path, timeout_s: float
     return turn
 
 
+_SUBMITTED = re.compile(r'"ok":\s*true,\s*"submitted":\s*"(sk_[0-9a-f]+)"')
+
+
 def submitted(turn: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
-    """The last successful ``plugin_draft_submit`` of the turn: ``{id, name, grade, ...}``."""
+    """The id of the last successful ``plugin_draft_submit`` of the turn, ``{id}``.
+
+    Only the id is read from the stream. The trace sends a tool result as a ToolMessage repr
+    (``content='{...}' name=... tool_call_id=...``) cut at ``AGENT_TRACE_TEXT_LIMIT`` (1,200
+    characters), so a long submit result is not JSON on the wire (stage 236.1: the first server
+    run read 0 of 15 submits for that reason). The grade and the verification come from the host's
+    record, through ``record()``."""
     found = None
     for result in turn.get("tool_results") or []:
         if result.get("name") != "plugin_draft_submit":
             continue
-        try:
-            body = json.loads(result.get("content") or "")
-        except (TypeError, ValueError):
-            continue
-        if isinstance(body, dict) and body.get("ok") and body.get("submitted"):
-            found = {"id": body["submitted"], "name": body.get("name"), "grade": body.get("grade"),
-                     "reproduces": body.get("reproduces"),
-                     "reproduction_unchecked": body.get("reproduction_unchecked")}
+        hits = _SUBMITTED.findall(str(result.get("content") or ""))
+        if hits:
+            found = {"id": hits[-1]}
     return found
+
+
+def record(base_url: str, skill_id: str) -> Dict[str, Any]:
+    """What the host stored for a submitted draft: name, tool, grade and the verification."""
+    import requests
+
+    r = requests.get(f"{base_url}/agent/skills/{skill_id}", headers=_headers(), timeout=60)
+    r.raise_for_status()
+    body = r.json()
+    v = body.get("verification") or {}
+    out = {"id": skill_id, "name": body.get("name"), "tool": body.get("tool"), "grade": v.get("grade")}
+    for key in ("reproduces", "reproduction_unchecked", "not_reproduced"):
+        if v.get(key):
+            out[key] = v[key]
+    return out
+
+
+def _delete(base_url: str, skill_id: str) -> None:
+    import requests
+
+    requests.delete(f"{base_url}/agent/skills/{skill_id}", headers=_headers(), timeout=60).raise_for_status()
+
+
+def _zip(files: Mapping[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in sorted(files.items()):
+            archive.writestr(name, data)
+    return buf.getvalue()
 
 
 def _export(base_url: str, skill_id: str) -> Dict[str, bytes]:
@@ -296,6 +331,9 @@ def score(task: CreateTask, turns: Sequence[Mapping[str, Any]], sub: Optional[Ma
     }
     if task.reproduce:
         row["reproduced"] = (sub or {}).get("grade") == 1
+        for key in ("reproduction_unchecked", "not_reproduced"):
+            if (sub or {}).get(key):
+                row[key] = sub[key]
     if hidden and hidden.get("failed"):
         row["hidden_failed"] = hidden["failed"]
     if hidden and hidden.get("error"):
@@ -304,7 +342,7 @@ def score(task: CreateTask, turns: Sequence[Mapping[str, Any]], sub: Optional[Ma
 
 
 def run_trial(base_url: str, task: CreateTask, trial: int, out_dir: Path, *, provider: str = "",
-              model: str = "", timeout_s: float = 1500.0) -> Dict[str, Any]:
+              model: str = "", timeout_s: float = 1500.0, keep_drafts: bool = False) -> Dict[str, Any]:
     from gis_harness.client import upload
 
     thread = f"create-{task.id.lower()}-{uuid.uuid4().hex[:10]}"
@@ -323,10 +361,24 @@ def run_trial(base_url: str, task: CreateTask, trial: int, out_dir: Path, *, pro
     sub = submitted(turns[-1])
     hidden = None
     if sub:
+        # Each trial starts from nothing: the owner and the tool's name are the same in every
+        # trial, so a draft left in the store would be the next trial's draft, revised in place
+        # (stage 236.1). The submitted files are kept beside the run, and the follow-up restores
+        # them from there.
         try:
-            hidden = hidden_check(task, _export(base_url, sub["id"]))
+            sub = {**sub, **record(base_url, sub["id"])}
+            files = _export(base_url, sub["id"])
+            package = out_dir / f"{task.id}.t{trial}.plugin.zip"
+            package.write_bytes(_zip(files))
+            sub["zip"] = str(package)
+            hidden = hidden_check(task, files)
         except Exception as exc:  # noqa: BLE001
             hidden = {"passed": None, "error": f"export: {type(exc).__name__}: {exc}"[:300]}
+        if not keep_drafts:
+            try:
+                _delete(base_url, sub["id"])
+            except Exception as exc:  # noqa: BLE001
+                sub["delete_error"] = f"{type(exc).__name__}: {exc}"[:200]
     row = {**score(task, turns, sub, hidden), "trial": trial, "thread": thread,
            "answer": (turns[-1].get("answer") or "")[:1500]}
     if sub:
@@ -360,21 +412,35 @@ def follow_up_row(task: CreateTask, arm: str, tool: str, turn: Mapping[str, Any]
             "error": turn.get("error"), "answer": (turn.get("answer") or "")[:800]}
 
 
-def _install(base_url: str, skill_id: str, on: bool) -> None:
+def _install(base_url: str, plugin: Mapping[str, Any], on: bool, installed: str = "") -> str:
+    """Put a trial's plugin in front of the agent, or take it away again. A plugin kept as a zip
+    (each trial's draft is deleted after it is checked) is stored anew from it, installed, and
+    deleted afterwards; an older run's plugin still in the store is installed and uninstalled.
+    Returns the id that is installed."""
     import requests
 
+    if plugin.get("zip"):
+        if on:
+            with open(plugin["zip"], "rb") as fh:
+                r = requests.post(f"{base_url}/agent/skills", headers=_headers(), timeout=300,
+                                  files={"file": (Path(plugin["zip"]).name, fh, "application/zip")})
+            r.raise_for_status()
+            return r.json()["id"]
+        _delete(base_url, installed)
+        return ""
     method = requests.post if on else requests.delete
-    r = method(f"{base_url}/agent/skills/{skill_id}/install", json={}, headers=_headers(), timeout=60)
+    r = method(f"{base_url}/agent/skills/{plugin['id']}/install", json={}, headers=_headers(), timeout=60)
     r.raise_for_status()
+    return plugin["id"] if on else ""
 
 
 def run_follow_up(base_url: str, rows: Sequence[Mapping[str, Any]], out_dir: Path, *, trials: int,
                   provider: str = "", model: str = "", timeout_s: float = 1500.0,
-                  install: Callable[[str, str, bool], None] = _install,
+                  install: Callable[..., str] = _install,
                   stream: Optional[Callable[..., Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """For each task with a verified plugin, ask its follow-up *trials* times with the plugin
     installed and *trials* times without it, each in a fresh conversation with create mode off.
-    The plugin is uninstalled again whatever happens, so the store is left as the run found it."""
+    The plugin is taken away again whatever happens, so the store is left as the run found it."""
     from gis_harness.client import upload
 
     stream = stream or _stream
@@ -385,7 +451,7 @@ def run_follow_up(base_url: str, rows: Sequence[Mapping[str, Any]], out_dir: Pat
         mine = next((r for r in rows if r.get("task") == task.id and r.get("verified") and r.get("plugin")), None)
         if not mine:
             continue
-        sid, tool = mine["plugin"]["id"], task.tool
+        plugin, tool = mine["plugin"], task.tool
         raw = out_dir / f"{task.id}.follow_up.events.jsonl"
 
         def ask(arm: str) -> Dict[str, Any]:
@@ -397,11 +463,11 @@ def run_follow_up(base_url: str, rows: Sequence[Mapping[str, Any]], out_dir: Pat
                 body["fileIds"] = upload(base_url, thread, {n: FIXTURES / n for n in task.follow_up_attach})
             return follow_up_row(task, arm, tool, stream(base_url, body, raw, timeout_s))
 
-        install(base_url, sid, True)
+        sid = install(base_url, plugin, True)
         try:
             out += [ask("with") for _ in range(trials)]
         finally:
-            install(base_url, sid, False)
+            install(base_url, plugin, False, sid)
         out += [ask("without") for _ in range(trials)]
     return out
 
@@ -485,6 +551,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--follow-up", type=int, default=0, metavar="N",
                     help="after the trials, ask each task's follow-up N times with its verified "
                          "plugin installed and N times without it")
+    ap.add_argument("--keep-drafts", action="store_true",
+                    help="leave each trial's draft in the store (trials of a task then share it)")
     ap.add_argument("--follow-up-from", default="", metavar="DIR",
                     help="skip the create trials and take the verified plugins from DIR/rows.json")
     args = ap.parse_args(argv)
@@ -499,7 +567,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for trial in range(1, args.trials + 1):
         for task in (t for t in TASKS if t.id in wanted):
             row = run_trial(args.base_url, task, trial, out_dir, provider=provider, model=model,
-                            timeout_s=args.timeout)
+                            timeout_s=args.timeout, keep_drafts=args.keep_drafts)
             rows.append(row)
             print(json.dumps({k: row.get(k) for k in ("task", "trial", "submitted", "grade",
                                                        "hidden_passed", "verified", "reproduced",

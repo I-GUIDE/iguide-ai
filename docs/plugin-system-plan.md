@@ -384,16 +384,16 @@ conversation only.
 
 **Done when:**
 - five designed create tasks × 3 trials each end in a verified plugin;
-  ([stage 236](agent-architecture-changes.md#stage-236): the driver and its hidden cases; the
-  model run is pending)
+  ([stage 236.1](agent-architecture-changes.md#stage-236-1): on Lumen deepseek-v4-flash every trial of
+  C1 to C5 submitted a plugin that passes its hidden cases; the trials shared a draft, so a clean rerun is due)
 - three repositories and three open papers, each with a known result, yield plugins that reproduce
   that result, and a paper without available data is graded and labelled as such;
   ([stage 237](agent-architecture-changes.md#stage-237): three repositories in the create harness;
   the papers are not chosen. [Stage 238](agent-architecture-changes.md#stage-238): the label)
 - a follow-up task is solved with the plugin in fewer model calls than without it, at equal
   correctness (the with-and-without baseline Anthropic's skill-creator uses);
-  ([stage 236](agent-architecture-changes.md#stage-236): `--follow-up`; the model run is
-  pending)
+  ([stage 236.1](agent-architecture-changes.md#stage-236-1): not met yet. 30 of 30 correct with and without
+  the plugin, in as few calls without it; the follow-ups are within the model's reach)
 - a second user's request for a private plugin's id answers 404;
   (holds: `test_user_skills.py`, the store's 404 for any item the caller may not see)
 - a draft whose description carries an instruction is shown whole on the approval card.

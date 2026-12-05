@@ -18,16 +18,19 @@ TASK = {t.id: t for t in ct.TASKS}
 
 
 def submit_result(**body):
-    return {"name": "plugin_draft_submit", "content": json.dumps(body)}
+    """As the stream carries it: a ToolMessage repr, cut at the trace's 1,200 characters."""
+    text = "content='" + json.dumps(body) + "' name='plugin_draft_submit' tool_call_id='call_1'"
+    return {"name": "plugin_draft_submit", "content": " ".join(text.split())[:1200] + "..."}
 
 
-def test_the_last_successful_submit_is_the_one_read():
-    turn = {"tool_results": [submit_result(ok=True, submitted="sk_a", name="x", grade=2),
+def test_the_last_successful_submit_s_id_is_read_from_a_cut_repr():
+    long_next = "x" * 2000   # the submit result's own text runs past the trace's limit
+    turn = {"tool_results": [submit_result(ok=True, submitted="sk_0a8f372403c3", name="x", grade=2, next=long_next),
                              submit_result(ok=False, error="duplicate"),
-                             submit_result(ok=True, submitted="sk_b", name="x", grade=1,
-                                           reproduces=[{"value": 0.95}])]}
-    assert ct.submitted(turn)["id"] == "sk_b" and ct.submitted(turn)["grade"] == 1
-    assert ct.submitted({"tool_results": [submit_result(ok=False, error="no")]}) is None
+                             submit_result(ok=True, submitted="sk_6d6f72ad054f", name="x", grade=1,
+                                           reproduces=[{"value": 0.95}], next=long_next)]}
+    assert ct.submitted(turn) == {"id": "sk_6d6f72ad054f"}
+    assert ct.submitted({"tool_results": [submit_result(ok=False, error="no", submitted="sk_000000000000")]}) is None
 
 
 @pytest.fixture
@@ -156,13 +159,14 @@ def test_every_task_has_a_follow_up_its_tool_answers():
             assert (ct.FIXTURES / name).is_file(), name
 
 
-def test_the_follow_up_asks_with_the_plugin_then_without_and_always_uninstalls(tmp_path, monkeypatch):
+def test_the_follow_up_asks_with_the_plugin_then_without_and_always_takes_it_away(tmp_path, monkeypatch):
     calls, state = [], {"on": False}
     monkeypatch.setattr("gis_harness.client.upload", lambda *a, **k: ["file_000000000001"])
 
-    def install(base, sid, on):
+    def install(base, plugin, on, installed=""):
         state["on"] = on
-        calls.append(("install" if on else "uninstall", sid))
+        calls.append(("install", plugin["zip"]) if on else ("remove", installed))
+        return "sk_restored" if on else ""
 
     def stream(base, body, raw, timeout):
         installed = state["on"]
@@ -171,10 +175,11 @@ def test_the_follow_up_asks_with_the_plugin_then_without_and_always_uninstalls(t
             return {"answer": "It is 1.20 m.", "tool_calls": [{"name": "bathtub_depth_tool"}], "usage": [{}, {}]}
         return {"answer": "Roughly 1.2 m.", "tool_calls": [{"name": "execute_code"}] * 2, "usage": [{}] * 5}
 
-    rows = [{"task": "C4", "verified": True, "plugin": {"id": "sk_bath"}},
-            {"task": "C1", "verified": False, "plugin": {"id": "sk_miles"}}]
+    rows = [{"task": "C4", "verified": True, "plugin": {"id": "sk_bath", "zip": "C4.t1.plugin.zip"}},
+            {"task": "C1", "verified": False, "plugin": {"id": "sk_miles", "zip": "C1.t1.plugin.zip"}}]
     out = ct.run_follow_up("http://x", rows, tmp_path, trials=2, install=install, stream=stream)
-    assert [c[0] for c in calls] == ["install", "ask", "ask", "uninstall", "ask", "ask"]
+    assert [c[0] for c in calls] == ["install", "ask", "ask", "remove", "ask", "ask"]
+    assert calls[0] == ("install", "C4.t1.plugin.zip") and calls[3] == ("remove", "sk_restored")
     assert [r["arm"] for r in out] == ["with", "with", "without", "without"]
     assert out[0]["used_tool"] and out[0]["model_calls"] == 2 and not out[2]["used_tool"]
     s = ct.summarise_follow_up(out)["C4"]
@@ -189,7 +194,35 @@ def test_the_follow_up_asks_with_the_plugin_then_without_and_always_uninstalls(t
 
     with pytest.raises(RuntimeError):
         ct.run_follow_up("http://x", rows, tmp_path, trials=1, install=install, stream=broken)
-    assert calls == [("install", "sk_bath"), ("uninstall", "sk_bath")]
+    assert calls == [("install", "C4.t1.plugin.zip"), ("remove", "sk_restored")]
+
+
+def test_each_trial_reads_the_host_s_record_saves_the_draft_and_deletes_it(tmp_path, monkeypatch):
+    """Stage 236.1: trials share an owner and a tool name, so a draft left in the store is the next
+    trial's draft. The trial reads grade and verification from the host's record, keeps the files
+    as a zip, checks them, and deletes the draft."""
+    order = []
+    monkeypatch.setattr(ct, "_stream", lambda *a, **k: {
+        "tool_results": [submit_result(ok=True, submitted="sk_7cf0538e12d0", next="y" * 1500)],
+        "tool_calls": [], "usage": [{}], "seconds": 3.0, "answer": "done"})
+    monkeypatch.setattr("gis_harness.client.upload", lambda *a, **k: ["file_000000000001"])
+    monkeypatch.setattr(ct, "record", lambda base, sid: order.append(("record", sid)) or {
+        "id": sid, "name": "bathtub-depth", "tool": "bathtub_depth_tool", "grade": 1,
+        "reproduces": {"paper": "ab", "claims": []}})
+    files = {"plugin.json": b"{}", "tool.py": b"def run(a, f): return {}\n", "tests.json": b"[]"}
+    monkeypatch.setattr(ct, "_export", lambda base, sid: order.append(("export", sid)) or files)
+    monkeypatch.setattr(ct, "hidden_check", lambda task, f, run_tests=None: order.append(("hidden",)) or {"passed": True})
+    monkeypatch.setattr(ct, "_delete", lambda base, sid: order.append(("delete", sid)))
+    row = ct.run_trial("http://x", TASK["C4"], 1, tmp_path)
+    assert order == [("record", "sk_7cf0538e12d0"), ("export", "sk_7cf0538e12d0"), ("hidden",),
+                     ("delete", "sk_7cf0538e12d0")]
+    assert row["verified"] and row["reproduced"] and row["grade"] == 1
+    import zipfile
+    with zipfile.ZipFile(row["plugin"]["zip"]) as z:
+        assert sorted(z.namelist()) == ["plugin.json", "tests.json", "tool.py"]
+    order.clear()
+    ct.run_trial("http://x", TASK["C4"], 2, tmp_path, keep_drafts=True)
+    assert ("delete", "sk_7cf0538e12d0") not in order
 
 
 def test_the_repositories_hidden_numbers_are_the_ellipsoid_s():
