@@ -761,7 +761,9 @@ compatibility is promised.
   (holds: `test_subagents.py::test_a_before_tool_deny_holds_inside_a_child`, [stage 245](agent-architecture-changes.md#stage-245))
 - create mode reading a repository uses fewer tokens in the main context, at equal correctness,
   than reading it directly;
-  (not measured: stage 120's one live run showed no benefit, and its fetches failed)
+  (not measured: stage 120's one live run showed no benefit, and its fetches failed.
+  [Stage 256](agent-architecture-changes.md#stage-256) labels a child's model calls and gives the create harness
+  the two arms, `--switch subagents=on|off`, on the repository tasks)
 - measured on the harness like single loop against peers, it is off by default until it helps.
 
 ## Frontend contributions

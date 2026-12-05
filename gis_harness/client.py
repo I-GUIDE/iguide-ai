@@ -115,7 +115,7 @@ def _reduce(turn: Dict[str, Any], name: str, data: Dict[str, Any]) -> None:
     elif name == "agent_trace" and kind == "llm_usage":
         turn["usage"].append({k: detail.get(k) for k in
                               ("model", "input_tokens", "output_tokens", "cached_input_tokens",
-                               "reasoning_tokens", "usage")})
+                               "reasoning_tokens", "usage", "agent")})
     elif name == "map_layer":
         turn["map_layers"] += 1
     elif name == "result":

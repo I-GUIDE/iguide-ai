@@ -428,3 +428,40 @@ def test_a_skill_trial_attaches_its_files_to_the_setup_and_checks_the_skill(tmp_
     assert bodies[0]["fileIds"] == ["file_000000000001"], "the setup's work needs the file"
     assert row["verified"] and row["plugin"]["kind"] == "skill"
 
+
+
+def test_main_context_tokens_are_told_from_a_subagent_s_by_the_usage_label():
+    """Stage 256: the plan's "fewer tokens in the main context" is read from each call's agent
+    label; a child's calls are labelled ``subagent_<name>``."""
+    turns = [{"tool_calls": [{"name": "spawn_subagent"}, {"name": "plugin_draft_submit"}], "seconds": 5,
+              "usage": [{"input_tokens": 1000, "agent": "agent"}, {"input_tokens": 300, "agent": "subagent_reader"},
+                        {"input_tokens": 400, "agent": "subagent_reader"}, {"input_tokens": 1200}]}]
+    row = ct.score(TASK["C4"], turns, None, None)
+    assert row["main_input_tokens"] == 2200 and row["child_input_tokens"] == 700 and row["subagents"] == 1
+    s = ct.summarise([row])
+    assert s["tasks"]["C4"]["median_main_input_tokens"] == 2200 and "| 2200 | 1 |" in ct.report(s)
+
+
+def test_a_switch_is_set_for_the_run_and_put_back(monkeypatch):
+    import requests
+
+    calls = []
+
+    class R:
+        def __init__(self, body=None):
+            self.body = body or {}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.body
+
+    monkeypatch.setattr(requests, "get", lambda url, **kw: calls.append(("GET", url)) or R({"disabled": []}))
+    monkeypatch.setattr(requests, "put", lambda url, json, **kw: calls.append(("PUT", url, json["on"])) or R())
+    monkeypatch.setattr(ct, "_main", lambda args: calls.append(("RUN",)) or 0)
+    assert ct.main(["--base-url", "http://x", "--switch", "subagents=off"]) == 0
+    assert calls == [("GET", "http://x/agent/tool-switches"),
+                     ("PUT", "http://x/agent/tool-switches/subagents", False), ("RUN",),
+                     ("GET", "http://x/agent/tool-switches"),
+                     ("PUT", "http://x/agent/tool-switches/subagents", True)]

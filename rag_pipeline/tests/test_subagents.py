@@ -153,3 +153,26 @@ def test_a_call_the_parent_already_made_is_answered_from_the_memo_in_a_child(on,
     assert out["ok"] and len(runs) == 1, "the child's identical call did not run again"
     results = [e for e in log.events if e["kind"] == "tool_result" and e.get("call_id") == "c1"]
     assert results and results[0].get("memo_of"), results
+
+
+def test_a_childs_events_carry_its_own_agent_label(on, monkeypatch):
+    """Stage 256: the child runs under the trace label ``subagent_<name>``, so its model calls'
+    usage events can be told from the parent's ("fewer tokens in the main context")."""
+    from types import SimpleNamespace
+
+    from agent_runtime import code_loop, streaming_trace
+
+    seen = []
+
+    class FakeSession:
+        steps = 1
+
+        def run(self, brief):
+            seen.append(streaming_trace.current_agent_role())
+            return SimpleNamespace(resp={"messages": [AIMessage(content="Report: done.")]},
+                                   artifacts={"tool_calls": []})
+
+    monkeypatch.setattr(code_loop, "open_session", lambda **kw: FakeSession())
+    out = subagents.run_child(ctx(), "reader", "Read it.")
+    assert out["ok"] and seen == ["subagent_reader"]
+    assert streaming_trace.current_agent_role() == "agent", "the label ends with the child"

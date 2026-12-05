@@ -472,6 +472,26 @@ def skill_check(task: CreateTask, files: Mapping[str, bytes], kind: Optional[str
     return out
 
 
+def _is_child(usage: Mapping[str, Any]) -> bool:
+    return str(usage.get("agent") or "").startswith("subagent_")
+
+
+def set_switches(base_url: str, wanted: Mapping[str, bool]) -> Dict[str, bool]:
+    """Switch plugins on or off for the caller's turns (``/agent/tool-switches``, stage 185), and
+    return what each was before, to put back afterwards. An arm of a comparison, e.g. subagents
+    off, without restarting the server with another environment."""
+    import requests
+
+    r = requests.get(f"{base_url}/agent/tool-switches", headers=_headers(), timeout=60)
+    r.raise_for_status()
+    disabled = set(r.json().get("disabled") or [])
+    before = {pid: pid not in disabled for pid in wanted}
+    for pid, on in wanted.items():
+        requests.put(f"{base_url}/agent/tool-switches/{pid}", json={"on": on}, headers=_headers(),
+                     timeout=60).raise_for_status()
+    return before
+
+
 def score(task: CreateTask, turns: Sequence[Mapping[str, Any]], sub: Optional[Mapping[str, Any]],
           hidden: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
     calls = [c.get("name") for t in turns for c in t.get("tool_calls") or []]
@@ -483,6 +503,13 @@ def score(task: CreateTask, turns: Sequence[Mapping[str, Any]], sub: Optional[Ma
         "model_calls": sum(len(t.get("usage") or []) for t in turns),
         "tool_calls": len(calls),
         "draft_tests": calls.count("plugin_draft_test"),
+        # Input tokens of the main loop's model calls and of subagents' (stage 256), told apart by
+        # the agent label each call's usage event carries.
+        "main_input_tokens": sum(int(u.get("input_tokens") or 0) for t in turns
+                                 for u in t.get("usage") or [] if not _is_child(u)),
+        "child_input_tokens": sum(int(u.get("input_tokens") or 0) for t in turns
+                                  for u in t.get("usage") or [] if _is_child(u)),
+        "subagents": calls.count("spawn_subagent"),
         "seconds": round(sum(t.get("seconds") or 0 for t in turns), 1),
         "errors": [t.get("error") for t in turns if t.get("error")],
     }
@@ -675,6 +702,8 @@ def summarise(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
             "hidden_unchecked": sum(r["submitted"] and r.get("hidden_passed") is None for r in mine),
             "median_seconds": sorted(r["seconds"] for r in mine)[len(mine) // 2],
             "median_model_calls": sorted(r["model_calls"] for r in mine)[len(mine) // 2],
+            "median_main_input_tokens": sorted(r.get("main_input_tokens") or 0 for r in mine)[len(mine) // 2],
+            "subagents": sum(int(r.get("subagents") or 0) for r in mine),
         }
         if task.reproduce:
             entry["reproduced"] = sum(bool(r.get("reproduced")) for r in mine)
@@ -688,12 +717,14 @@ def summarise(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
 def report(summary: Mapping[str, Any]) -> str:
     lines = [f"Verified {summary['verified']} of {summary['trials']} trials "
              f"({summary['submitted']} submitted).", "",
-             "| Task | Starting point | Submitted | Verified | Reproduced | Median s | Median model calls |",
-             "|---|---|---|---|---|---|---|"]
+             "| Task | Starting point | Submitted | Verified | Reproduced | Median s | Median model calls "
+             "| Median main input tokens | Subagents |",
+             "|---|---|---|---|---|---|---|---|---|"]
     for tid, e in summary["tasks"].items():
         rep = f"{e['reproduced']}/{e['trials']}" if "reproduced" in e else "—"
         lines.append(f"| {tid} | {e['starting_point']} | {e['submitted']}/{e['trials']} | "
-                     f"{e['verified']}/{e['trials']} | {rep} | {e['median_seconds']} | {e['median_model_calls']} |")
+                     f"{e['verified']}/{e['trials']} | {rep} | {e['median_seconds']} | {e['median_model_calls']} "
+                     f"| {e.get('median_main_input_tokens', '—')} | {e.get('subagents', 0)} |")
     unchecked = sum(e["hidden_unchecked"] for e in summary["tasks"].values())
     if unchecked:
         lines += ["", f"{unchecked} submitted plugin(s) could not be checked (no sandbox where the "
@@ -716,7 +747,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     help="leave each trial's draft in the store (trials of a task then share it)")
     ap.add_argument("--follow-up-from", default="", metavar="DIR",
                     help="skip the create trials and take the verified plugins from DIR/rows.json")
+    ap.add_argument("--switch", action="append", default=[], metavar="ID=on|off",
+                    help="switch a plugin on or off for the run's turns, restored afterwards "
+                         "(e.g. subagents=off for the arm without subagents)")
     args = ap.parse_args(argv)
+    wanted = {}
+    for item in args.switch:
+        pid, _, state = item.partition("=")
+        if state not in ("on", "off") or not pid:
+            ap.error(f"--switch takes ID=on or ID=off, not {item!r}")
+        wanted[pid] = state == "on"
+    before = set_switches(args.base_url, wanted) if wanted else {}
+    try:
+        return _main(args)
+    finally:
+        if before:
+            set_switches(args.base_url, before)
+
+
+def _main(args: argparse.Namespace) -> int:
     provider, _, model = args.model.partition(":")
     wanted = {t.strip() for t in args.tasks.split(",") if t.strip()}
     out_dir = RUNS / args.label

@@ -192,7 +192,13 @@ def run_child(parent: Any, agent: str, task: str, files: Optional[List[str]] = N
         task=task, agent_name=f"subagent_{agent}",
         # A definition may ask for fewer steps than the deployment allows, never more.
         step_limit=min(int(definition.get("max_steps") or step_limit()), step_limit()))
-    run = session.run(brief)
+    # The child's events, its model calls among them, carry its own agent label (stage 256), so a
+    # turn's record tells the parent's context from the child's: "fewer tokens in the main
+    # context" is measured from those labels.
+    from agent_runtime.streaming_trace import trace_agent
+
+    with trace_agent(f"subagent_{agent}"):
+        run = session.run(brief)
     report = (extract_final_answer(run.resp) or "").strip()
     calls = run.artifacts.get("tool_calls") or []
     out: Dict[str, Any] = {

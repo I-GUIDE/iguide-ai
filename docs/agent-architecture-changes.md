@@ -268,6 +268,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 253 | [The answer names where networked code got its data](#stage-253) | 2026-12-05 | A built-in plugin package, `egress_sources`: when a run reached a host through the egress proxy and the answer names none of them, one observation lists them. No core change: the run's result already carried the proxy's record |
 | 254 | [A user's tool reaches only the hosts it declares](#stage-254) | 2026-12-05 | `network.hosts` in a tool plugin's manifest; each call runs with the declared hosts its user already allows, offline otherwise, and its tests and hooks always offline. Until now a user's tool ran with its user's whole network wherever egress was on |
 | 255 | [A skill from a public repository, installed and used](#stage-255) | 2026-12-05 | `gis_harness/public_skill.py`: fetch a real skill through the server's own route, pinned, then ask a matching task with it installed and without, counting `load_skill` and the answer's patterns. Driver only |
+| 256 | [A subagent's model calls are told from the main loop's](#stage-256) | 2026-12-05 | A child runs under the trace label `subagent_<name>`, so its usage events can be counted apart. The create harness splits input tokens by that label and takes `--switch ID=on|off`, so the two arms run on one server |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24895,4 +24896,45 @@ the server's own fetch path is the one under test.
 **The run.** On the server, after its queued runs. Preview a public repository of skills written
 for another agent. Pick a skill whose description matches a task this agent can do and whose answer
 a pattern can check. Run it × 3 with and without, on Lumen deepseek-v4-flash.
+
+
+## Stage 256 — A subagent's model calls are told from the main loop's {#stage-256}
+
+*2026-12-05. `agent_runtime/subagents.py` (one `with`), `gis_harness/client.py`,
+`gis_harness/create_tasks.py`, `rag_pipeline/tests/test_subagents.py`, `tests/test_create_tasks.py`.*
+
+**Why.** The plan's subagents criterion: "create mode reading a repository uses fewer tokens in the
+main context, at equal correctness, than reading it directly". It could not be measured, because
+nothing told a child's model calls from the parent's.
+- A child ran under the stream's own agent label.
+- Every `llm_usage` event looked the same.
+- A turn's token total mixed the two contexts the criterion compares.
+
+**Change.**
+- **The label.** `subagents.run_child` runs the child under `streaming_trace.trace_agent(f"subagent_{name}")`.
+  - The trace already labels each event with the current agent (`_emit_with_state`), so the child's
+    model calls and tool events now carry `agent: subagent_reader`.
+  - It is one `with` around `session.run`, and the label ends with the child.
+- **The harness.**
+  - `gis_harness/client._reduce` keeps the label on each usage row.
+  - The create harness's `score` adds `main_input_tokens`, `child_input_tokens` and the number of
+    `spawn_subagent` calls. The summary and report add the median main-context input tokens.
+- **The arms on one server.** `--switch ID=on|off` sets a plugin's per-user switch
+  (`/agent/tool-switches`, stage 185) for the run's turns, and puts back what it found afterwards.
+  - With `AGENT_SUBAGENTS=1` on the server, `--switch subagents=off` is the arm without subagents.
+  - No restart and no second environment is needed.
+
+**Tests.** Each failed before the change:
+- `test_subagents.py::test_a_childs_events_carry_its_own_agent_label`;
+- `test_create_tasks.py::test_main_context_tokens_are_told_from_a_subagent_s_by_the_usage_label`;
+- `test_create_tasks.py::test_a_switch_is_set_for_the_run_and_put_back`.
+
+**The run.** On a scratch server with `AGENT_SUBAGENTS=1`, run the repository tasks (C5, C6, C7) × 3,
+once with `--switch subagents=on` and once with `--switch subagents=off`. Compare:
+- verified;
+- median main-context input tokens;
+- how often a subagent was started.
+
+The criterion holds if the arm with subagents uses fewer main-context tokens at the same verified
+count.
 
