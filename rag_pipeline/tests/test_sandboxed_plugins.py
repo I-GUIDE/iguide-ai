@@ -274,3 +274,21 @@ def test_a_public_tool_plugin_reaches_only_installers_and_a_takedown_removes_it(
     assert "count_words_tool" not in tools_of(BOB), "a takedown reaches the installer's next turn"
     assert user_skills.list_for(user(BOB))["market"] == []
 
+
+# --- a tolerance means what it says on decimals (stage 246) -----------------------------------
+
+BIG_TOOL = b"def run(args, files):\n    return {'y_m': 4139145.7}\n"
+
+
+def test_a_tolerance_equal_to_the_difference_passes_at_any_magnitude(local):
+    """C11 on the scratch server (create-lumen-c8-11): a tool rounding to 0.1 m returned
+    4139145.7 against {"approx": 4139145.6, "tol": 0.1}, and the case failed, because in binary the
+    difference is 0.1000000000931. The author wrote 0.1 and meant it; a tighter tolerance still
+    fails."""
+    def run(tol):
+        files = package(**{"tool.py": BIG_TOOL, "tests.json": json.dumps([
+            {"name": "y", "args": {}, "expect": {"y_m": {"approx": 4139145.6, "tol": tol}}}]).encode()})
+        return sp.run_tests(files)["results"][0]["ok"]
+    assert run(0.1) is True
+    assert run(0.09) is False
+    assert run(0.0999) is False

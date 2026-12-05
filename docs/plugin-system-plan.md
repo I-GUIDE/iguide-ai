@@ -404,7 +404,9 @@ conversation only.
   correctness (the with-and-without baseline Anthropic's skill-creator uses);
   ([stage 236.1](agent-architecture-changes.md#stage-236-1): not met yet. 30 of 30 correct with and without
   the plugin, in as few calls without it; the follow-ups are within the model's reach.
-  [Stage 239](agent-architecture-changes.md#stage-239) adds C8, whose method is in a paper alone)
+  [Stage 239](agent-architecture-changes.md#stage-239) adds C8, whose method is in a paper alone.
+  [Stage 246](agent-architecture-changes.md#stage-246): C10 is the first to discriminate, 3/3 correct with
+  the plugin and 0/3 without at equal calls, because the plugin keeps the manual's printed exponents)
 - a second user's request for a private plugin's id answers 404;
   (holds: `test_user_skills.py`, the store's 404 for any item the caller may not see)
 - a draft whose description carries an instruction is shown whole on the approval card.

@@ -34,6 +34,7 @@ import json
 import logging
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
@@ -333,7 +334,7 @@ def _claimed_number(name: str, quote: str, case: Mapping[str, Any]) -> Dict[str,
     # The expected value has to BE the quoted number, to the quote's own rounding; the case's
     # tolerance is not allowed to bridge the gap, or "250 ± 60" would reproduce "202.42".
     hits = [(q, e_tol) for q, q_round in quoted for e, e_tol in expected
-            if abs(q - e) <= q_round + 1e-12]
+            if abs(q - e) <= q_round + 4 * sys.float_info.epsilon * max(abs(q), abs(e), 1.0)]
     if not hits:
         return {"reason": f"test {name!r}: no expected value of the case is a number in its "
                           f"quote ({quote[:80]!r}), so the test does not check the result the "

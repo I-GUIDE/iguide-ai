@@ -235,3 +235,16 @@ def test_a_licensed_source_can_be_listed(monkeypatch):
     assert done["ok"] and "sharing" not in done
     user_skills.install(ALICE, done["submitted"])
     assert user_skills.set_public(ALICE, done["submitted"], True)["public"] is True
+
+
+def test_a_quote_s_rounding_holds_at_its_boundary_at_any_magnitude():
+    """The grade-1 rule's own boundary (stage 246): "4,139,145.6" covers 4139145.65 to the
+    quote's rounding exactly, as "2.7" covers 2.75."""
+    from agent_runtime import plugin_sources
+
+    for quote, value in (("4,139,145.6 m", 4139145.65), ("4,139,145.6 m", 4139145.55), ("T = 2.7 m", 2.75),
+                         ("T = 2.7 m", 2.65)):
+        got = plugin_sources._claimed_number("c", quote, {"expect": {"v": {"approx": value, "tol": 0.001}}})
+        assert "value" in got, (quote, got)
+    got = plugin_sources._claimed_number("c", "4,139,145.6 m", {"expect": {"v": 4139145.66}})
+    assert "reason" in got

@@ -616,7 +616,11 @@ def _get(d, path):
 def _check(got, exp):
     if isinstance(exp, dict) and "approx" in exp:
         try:
-            return math.isclose(float(got), float(exp["approx"]), rel_tol=0, abs_tol=float(exp.get("tol", 1e-6)))
+            # A few float ulps at the value's size: 4139145.7 against 4139145.6 is 0.1000000000931
+            # in binary, and a tol of 0.1 means 0.1 on the decimals written (stage 246).
+            _g, _e = float(got), float(exp["approx"])
+            _slack = 4 * sys.float_info.epsilon * max(abs(_g), abs(_e))
+            return abs(_g - _e) <= float(exp.get("tol", 1e-6)) + _slack
         except Exception:
             return False
     if isinstance(exp, dict) and "contains" in exp:

@@ -258,6 +258,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 243 | [The plugin scope's edit learns what the core scope's did](#stage-243) | 2026-12-05 | S3 on the scratch server sent `edit_package_file` one snippet three times, was told "appears 0 times" with nothing to copy, and ended having written nothing. It now goes through the core scope's `_edit`: line numbers stripped, a miss answered with the file's nearest text |
 | 244 | [A passing draft is told where the reproduction claim goes](#stage-244) | 2026-12-05 | create-lumen-2: 21 of 21 verified, 0 of 12 paper and repository trials at grade 1. Every one tested the source's number and wrote it into provenance.note; none wrote the `reproduces` claim. The draft test and submit now say where it goes, with the host's sha256 or commit filled in |
 | 245 | [The plan's criteria against the tests](#stage-245) | 2026-12-05 | Each "Done when" item of Phases 1 and 2 now says what holds it, or that nothing does. Of 33 items, 12 held; six new tests hold six more (a deny and a memo answer inside a subagent, `allowed-tools` binding nothing, a public tool plugin and its takedown, a question across a restart) |
+| 246 | [A tolerance means what it says at any magnitude; the C8 to C11 baseline](#stage-246) | 2026-12-05 | C8 to C11 on `8ab4f65`: 12 of 12 verified, none claimed. C10's follow-up discriminates (3/3 with the plugin, 0/3 without). 4139145.7 against 4139145.6 ± 0.1 failed by float noise; the runner and the quote check now allow a few ulps |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24363,3 +24364,68 @@ pass vacuously:
   - two users' runs back to back.
 
 **Tests.** The four files: 87 passed.
+
+## Stage 246 — A tolerance means what it says at any magnitude; the C8 to C11 baseline {#stage-246}
+
+*2026-12-05. `agent_runtime/sandboxed_plugins.py`, `agent_runtime/plugin_sources.py`,
+`rag_pipeline/tests/test_sandboxed_plugins.py`, `rag_pipeline/tests/test_plugin_sources.py`. From
+the server session's run create-lumen-c8-11.*
+
+**The run.** Scratch server, agent image and driver `8ab4f65`, which has stage 242's guide note
+but not stage 244. Lumen deepseek-v4-flash, C8 to C11 × 3, with the follow-up. Per-task files are
+under `create-8ab4f65/gis_harness/runs/create-lumen-c8-11/` on the prototype VM.
+
+| Task | Verified | Reproduced (grade 1) | Median s | Median calls | Follow-up, with plugin | Follow-up, without |
+|---|---|---|---|---|---|---|
+| C8 damage curve (written paper) | 3/3 | 0/3 | 62.2 | 11 | 3/3 correct, 4 calls | 3/3 correct, 3 calls |
+| C9 TR-55 runoff | 3/3 | 0/3 | 54.8 | 12 | 3/3, 2 | 3/3, 2 |
+| C10 HEC-22 spread | 3/3 | 0/3 | 47.8 | 11 | **3/3, 2** | **0/3, 2** |
+| C11 Snyder Mercator | 3/3 | 0/3 | 84.3 | 14 | 3/3, 2 | 3/3, 2 |
+
+- **No trial wrote a `reproduces` claim.** All 12 tested the source's number and cited it in
+  `provenance.note`, as create-lumen-2 did. That is what stage 244 addresses; the run on
+  `bcb02e9` measures it.
+- **C9's third hidden case passed in all three.** 1.0 in on CN 60 gives 0, below the initial
+  abstraction.
+- **C11 split on the guide note.**
+  - t2 and t3 expected the manual's 4139145.6.
+  - t1 chose the exact value, and wrote that the formula gives 4139145.6552 "so the test expects
+    the exact value". That is the opposite of the note.
+  - With no claim written, the host never refused either choice.
+- **C10's follow-up is the first to discriminate.** With the plugin, 2.83 m in all three. Without
+  it, the model used the theoretical exponents 5/3 and 3/8 instead of the printed 1.67 and 0.375,
+  and answered 2.82.
+  - The question names "HEC-22's Equation 4-2", whose form is the printed one, so the plugin's
+    answer is the source's.
+  - The margin is 0.01 m against a tolerance of 0.005. With ±0.02 both would pass.
+  - It is a difference in correctness at equal calls, not the plan's "fewer calls at equal
+    correctness".
+- **C8 does not discriminate.** With the paper and the CSV in both arms, the model applies the
+  coefficients itself.
+
+**The defect.** C11 t1 and t3 each had one `plugin_draft_test` failure first: "y_m is 4139145.7,
+expected {"approx": 4139145.6, "tol": 0.1}".
+- **Why it failed.** The tool rounds to 0.1 m, and the runner compared
+  `|got − approx| <= tol` in binary floating point. 4139145.7 − 4139145.6 is 0.1000000000931
+  there.
+- **Why it is a bug.** The author wrote a tolerance of 0.1 on decimals, and it was read as 0.1
+  minus float noise. The noise grows with the value, so the bug only shows on large numbers such
+  as a northing in metres.
+- **The same boundary in the grade-1 rule.** The quote check (`_claimed_number`) had the same
+  edge, with a fixed slack of 1e-12. "4,139,145.6" did not cover 4139145.55, which it rounds from.
+
+**Change.**
+- **The runner.** An `approx` case passes when `|got − approx| <= tol + 4 ε max(|got|, |approx|)`,
+  with ε the double's machine epsilon.
+- **The quote check.** It takes the same slack, at least 4 ε.
+- **What the slack covers.** A few units in the last place at the value's size: 3.7 × 10⁻⁹ at
+  4 × 10⁶, 4.4 × 10⁻¹⁶ at 1. Nothing a person could write as a tolerance is loosened by it.
+
+**Tests.** Both new tests failed before the change:
+- `test_sandboxed_plugins.py::test_a_tolerance_equal_to_the_difference_passes_at_any_magnitude`:
+  4139145.7 against 4139145.6 passes at tol 0.1 and fails at 0.09 and 0.0999;
+- `test_plugin_sources.py::test_a_quote_s_rounding_holds_at_its_boundary_at_any_magnitude`:
+  "4,139,145.6" covers 4139145.55 and 4139145.65, and "2.7" covers 2.65 and 2.75. 4139145.66 is
+  still refused.
+
+Plugin sandbox, sources, paper sources, create mode and the create harness: 83 passed.
