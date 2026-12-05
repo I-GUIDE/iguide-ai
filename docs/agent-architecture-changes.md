@@ -273,6 +273,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 258 | [The answer is the model's last reply, never a tool's output or the user's words](#stage-258) | 2026-12-05 | `extract_final_answer` walked back to the first message with text, so a run ending on an empty reply sent the last tool's JSON, a check's observation or the question as the answer, and the single loop's writer never ran. Also: MG06 and PAN read from the per-run answers, and the clarify grader reads the marked cell first |
 | 259 | [The gate names a failure the base has too, and one test stops failing in its container](#stage-259) | 2026-12-05 | From the seeded rerun: S2's correct fix was refused for `test_gateway_env_is_never_committed`, whose `git check-ignore` exits 128 in the gate's container. The test skips there now, and the gate re-runs failing tests on the base and names those that fail there too. They still count. Records the rerun |
 | 260 | [A source path that names a file snapshots its directory](#stage-260) | 2026-12-05 | From the create run on 5d6cecc (C4–C11: 23/24 verified, 20/24 at grade 1; S1, S2: 6/6): C7 t3 named the file it meant to wrap, the path was read as a directory, and the snapshot held nothing. Records the run |
+| 261 | [Subagents on and off on the repository tasks: the model rarely delegates](#stage-261) | 2026-12-05 | Stage 256's comparison on the server: 1 subagent in 9 trials, cut short by the turn's fetch budget. The criterion "fewer tokens in the main context" is not met. No code change |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25238,4 +25239,53 @@ first with an empty snapshot. They use a fake fetch that, like `_members`, retur
 under the path.
 - A file at the root and a nested file each snapshot their directory.
 - The tool's `next` names `src/README.md` and the file, not `geod.ts/README.md`.
+
+## Stage 261 — Subagents on and off on the repository tasks: the model rarely delegates {#stage-261}
+
+*2026-12-05. `docs/plugin-system-plan.md`. No code change.*
+
+**The run** (prototype server; image `dsh-e15bce6` on scratch container `s-sub` with
+`AGENT_SUBAGENTS=1`; Lumen deepseek-v4-flash; 3 trials). `gis_harness.create_tasks --switch
+subagents=on|off` on C5, C6 and C7, the repository tasks. The switch took: `spawn_subagent` is in
+the on arm's events and never in the off arm's.
+
+| task | on: verified, grade 1, median main input tokens, subagents, calls, s | off: the same |
+|---|---|---|
+| C5 | 3/3, 3/3, 329,133, 0, 11, 60.1 | 3/3, 3/3, 244,207, 0, 9, 45.9 |
+| C6 | 3/3, 1/3, 397,362, 0, 13, 57.4 | 3/3, 2/3, 429,915, 0, 14, 72.3 |
+| C7 | 3/3, 3/3, 551,635, 1, 16, 81.6 | 3/3, 3/3, 606,215, 0, 17, 106.1 |
+
+- **One subagent in nine trials.** C7 t3 asked the built-in `reader` to fetch geodesy's
+  `latlon-ellipsoidal-vincenty.js` and return the `direct` method verbatim.
+  - The reader came back `ok: true`. Its report opened "I've exhausted my fetch budget for this
+    turn", then said the loop's middle was missing, and ended mid-deliberation ("Actually, let me
+    reconsider…") without the method.
+  - A child's calls count against the turn's caps (stage 120), and the parent had spent the fetches.
+  - The parent did the work itself: 25 calls, 739,473 main input tokens plus the child's 60,712, and
+    142.7 s, the costliest trial in either arm. It still reached grade 1.
+- **No effect can be read.** The medians move in both directions (C5 up with subagents, C6 and C7
+  down), and one arm's spread (C6 on: 260,983 to 745,301) is wider than the gap between arms.
+- **The plan's criterion is not met.** "Create mode reading a repository uses fewer tokens in the
+  main context" needs the model to delegate, and on these tasks it does not choose to.
+
+**Not changed, and why.**
+- Refusing a spawn when the fetch budget is spent would be wrong: the reader has the knowledge base
+  and the conversation's files too.
+- Telling the child the budget it has left is a prompt change, and one spawn cannot measure it.
+- The report's planning-text shape is the one stage 255 found after `load_skill`. A check for it
+  would rest on phrasing.
+- So the finding is recorded, and subagents stay off by default (`AGENT_SUBAGENTS`).
+
+The image predates stages 258 to 260, none of which touches subagents.
+
+**A second public skill, for the planning-text finding** (same server, image and model; 3 trials
+per arm). Anthropic's `brand-guidelines` skill (Apache-2.0) installed through `public_skill`, and
+a task asking for an HTML snippet in that brand's colours, "Return only the snippet".
+- **None of the six answers opened with the model's planning.** The "Let me…" opening stage 255
+  saw after `load_skill` is not general.
+- **With the skill, 3 of 3 answers used three of the brand's four colours** (each missed only
+  `#d97757`); without it, 0 of 3. The driver's own pattern, which wants all four, scored both arms
+  0 of 3, so the gap is read from the answers, not from the driver.
+- **Both arms ran `execute_code` on the static snippet and led with a report of that run**, despite
+  "Return only the snippet". Why is not yet read from the events; the next stage looks.
 

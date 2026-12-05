@@ -639,7 +639,7 @@ a fourth top tab, because a skill is found, installed and shared the same way a 
   matching task;
   (holds, [stage 257](agent-architecture-changes.md#stage-257): anthropics/skills' internal-comms, fetched pinned on the
   server, was loaded in 3 of 3 trials and gave the skill's format, which 0 of 3 answers without it had; every
-  answer with it also opened with the model's planning, a finding still to measure)
+  answer with it also opened with the model's planning; a second skill, brand-guidelines, gave 3 of 3 answers its colours against 0 of 3 and no planning opening, [stage 261](agent-architecture-changes.md#stage-261))
 - a skill saved from a conversation reproduces that conversation's answer in fewer model calls
   than without it (the with-and-without baseline);
   (not met, [stage 260](agent-architecture-changes.md#stage-260): S1 and S2 saved a verified skill in 6 of 6 trials;
@@ -770,9 +770,11 @@ compatibility is promised.
   (holds: `test_subagents.py::test_a_before_tool_deny_holds_inside_a_child`, [stage 245](agent-architecture-changes.md#stage-245))
 - create mode reading a repository uses fewer tokens in the main context, at equal correctness,
   than reading it directly;
-  (not measured: stage 120's one live run showed no benefit, and its fetches failed.
-  [Stage 256](agent-architecture-changes.md#stage-256) labels a child's model calls and gives the create harness
-  the two arms, `--switch subagents=on|off`, on the repository tasks)
+  (not met, [stage 261](agent-architecture-changes.md#stage-261): with subagents on, the model started 1 subagent in 9
+  trials of C5 to C7. The one reader ran out of the turn's fetch budget and returned its deliberation, and that
+  trial cost the most of either arm. The arm medians move both ways by less than one arm's spread. Stage 120's
+  one live run showed no benefit either. [Stage 256](agent-architecture-changes.md#stage-256) labels a child's
+  model calls and gives the harness the two arms)
 - measured on the harness like single loop against peers, it is off by default until it helps.
 
 ## Frontend contributions
