@@ -207,6 +207,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 193.6 | [Writing to the hub home](#stage-193-6) | 2026-12-05 | Asked: save back, upload, make a folder, rename or move, delete, duplicate, "and other file operations supported by hub". `hub_save`, `hub_manage` (with new notebook and restore points), `hub_sendable`; overwrite, delete and revert ask first |
 | 193.7 | [The platform hub, as each signed-in user](#stage-193-7) | 2026-12-05 | Asked: use the platform's JWT sign-in to connect the agent to its JupyterHub. `AGENT_PLATFORM_JUPYTER_AUTH=jwt`: the caller's own platform token signs in at the hub and mints a one-hour hub token for that user only; no shared hub token |
 | 193.8 | [A hub project worked on in place, and a kernel selector](#stage-193-8) | 2026-12-05 | Asked: the terminal from the agent, commands on the hub, hub folders as the work directory for a multi-file project, and a kernel selector. `hub_read`, `hub_write`, `hub_edit` (restore point before each change), `hub_shell` over a kernel (every command asked), `hub_kernels` and the pane's dropdown |
+| 193.9 | [A conversation's code on the user's JupyterHub](#stage-193-9) | 2026-12-05 | Asked: "Build it" (the hub as where a conversation's code runs, chosen by the user, each run approved). A composer toggle sends `codeOnHub`; `execute_code` is left out and `hub_run_code` runs on the hub, its outputs copied back with file_ids. Compared with Open WebUI's separation of users |
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
@@ -21832,6 +21833,60 @@ pane shows a dropdown beside the kernel's state, through two panel buttons (Kern
 Driven in the browser against the local hub with a second kernelspec (`py-geo`): the notebook was
 opened from the Hub panel, Python (geo) chosen, Run all ran the cell, and the hub's session list
 showed `geo-project/explore.ipynb -> py-geo`.
+
+## Stage 193.9 — A conversation's code on the user's JupyterHub {#stage-193-9}
+
+**Asked** (2026-12-05): "Can we use jupyterhub as computation environment for the code peer or even
+execute the user's own agent env", then "Build it. Meanwhile Check how openwebui seperate different
+user agent envs. Evaluate which is better for our case." The code peer is frozen (AGENTS.md), so this
+is for the single loop.
+
+**The user chooses it, per conversation.** A button on the composer (the Hub page plugin) sends
+`codeOnHub: true` with each turn of that conversation, and a banner says what it means. It is a
+declared request field of `platform_jupyter` (`hub_run.read_request`, only the boolean `true`), so
+the server and the gateway front name nothing. The agent cannot turn it on.
+
+**While it is on**, the plugin's `restrict` leaves `execute_code` out of the turn, so a run cannot
+land in the sandbox by the model's choice, and `hub_run_code` is bound. A run:
+
+1. puts the files the code names (working-directory and conversation files, `inputs_for`, as
+   `notebook_test_on_platform` stages them) in `iguide-agent/<conversation>/` on the hub, the
+   folder a notebook's hub kernel starts in;
+2. writes the code there as `agent_run.py` and runs `python agent_run.py` with `hub_shell`'s
+   runner (a kernel in that folder, a process group, the time limit, default 300 s);
+3. lists the folder before and after, copies what was made or changed back into the working
+   directory (at most 50 MB a run), and offers each as a download with a file_id, so the map tools
+   read it as they read a sandbox output.
+
+Every run asks the user first, with the code (the first 12 lines, as a code block): the code was
+written by a model that may have read untrusted text, and on the hub it reaches the user's files and
+network, where the sandbox has neither. The question first showed the code as prose, which lost
+its indentation; it is a fenced block now, and so is `hub_shell`'s.
+
+**Measured**, driven in the browser with Lumen's deepseek-v4-flash against the local hub (a hub
+account with a token, local mode): the toggle on, "Run Python that prints the Python executable
+path and the hostname, and writes squares.csv …" gave one `hub_run_code` call that asked; on
+Approve, it ran with the hub's Python (`…/localhub/hubenv/bin/python`) and `squares.csv` came back
+with a file_id and a download. The log shows `execute_code` left out on both turns, one model call
+before the question and two after it, 27 s from Approve to the answer. The integration test ran a
+script that read a sent CSV and wrote `out/sum.txt` (back in the working directory, "4"), and a
+`sleep 30` stopped at 5 s.
+
+**How Open WebUI separates users, and why this differs** (its source at commit `926f826`, 0.13.5,
+and its docs at `4368d45`, read 2026-12-05):
+
+| | Open WebUI | Here |
+|---|---|---|
+| Code by the model | Pyodide in the user's browser, or ONE shared Jupyter server for every user ("all users share the same Python runtime and filesystem"; "not recommended" for multi-user). A kernel per run, deleted after | The sandbox (a container per run, no network), or the user's OWN hub server, as them, when they choose it |
+| Plugins (Tools, Functions) | `exec` in the server's own process, `pip install` into it; "root-equivalent" | A user's plugin runs only in the sandbox (stage 121) |
+| Per-user environments | Open Terminal: one container with a Linux user per user ("not a security boundary"), or Terminals: a container per user or chat, Enterprise licence for production | The platform's JupyterHub already spawns one server per user |
+| Identity to a tool server | the user's own token, SSO token or OAuth token, or signed user headers | the user's platform JWT signs in at the hub (193.7) |
+
+Open WebUI's shared Jupyter is the arrangement to avoid: one user's code can read another's files.
+Its per-user answer (Terminals) is a container per user that it orchestrates itself. The platform
+already runs that orchestrator: JupyterHub's spawner gives each user their own server, with their
+home and their packages, signed in with the same JWT. So the per-user environment is the hub's,
+and the agent's job is only to reach it as the user and to ask before code runs there.
 
 ## Stage 210 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-210}
 

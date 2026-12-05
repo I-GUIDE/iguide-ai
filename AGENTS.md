@@ -995,7 +995,9 @@ hub and mints a one-hour hub token for them (`hub_auth.py`); no shared hub token
 the hub is worked on in place (stage 193.8, `hub_project.py`): `hub_read`/`hub_write`/`hub_edit` keep
 a restore point before each change, `hub_shell` runs a command over a kernel in its folder and asks
 the user every time (no panel button runs one), and the hub kernel starts the kernel the notebook
-names (`hub_kernels`, the pane's dropdown).
+names (`hub_kernels`, the pane's dropdown). A user may choose, per conversation, that its code runs on their
+hub (stage 193.9, `hub_run.py`): the composer's toggle sends `codeOnHub`, `restrict` leaves
+`execute_code` out, and `hub_run_code` asks before every run and copies what it wrote back with file_ids.
 
 **A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
 `skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at

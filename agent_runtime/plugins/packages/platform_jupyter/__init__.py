@@ -500,12 +500,25 @@ def _before_tool(call: Dict[str, Any], ctx: Any) -> Any:
     if call.get("name") == TOOL:
         return Decision("ask", approval(call))
     from .hub_project import shell_question
+    from .hub_run import question as run_question
 
-    question = hub_write_question(call) or shell_question(call)
+    question = hub_write_question(call) or shell_question(call) or run_question(call)
     return Decision("ask", question) if question else None
 
 
+def restrict(ctx: Any, names: Any) -> Optional[List[str]]:
+    """While the user has this conversation's code on the hub (stage 193.9), the sandbox's
+    execute_code is left out, so a run cannot land in the other place by the model's choice."""
+    from . import hub_run
+    from .hub_kernel import allowed
+
+    if hub_run.on() and allowed() is None and hub_run.TOOL in set(names or ()):
+        return ["execute_code"]
+    return None
+
+
 def prompt_sections(ctx: Any) -> Optional[List[str]]:
+    from . import hub_run
     from .hub_kernel import allowed
 
     text = ("\nA notebook meant for the platform can be tested where it will run: "
@@ -520,6 +533,11 @@ def prompt_sections(ctx: Any) -> Optional[List[str]]:
                  "hub_edit change its files there (each change keeps a restore point), and hub_shell "
                  "runs a command in its folder as the user, with the hub's packages (the user "
                  "approves each command). Copy a result in with hub_fetch to show it or offer it.\n")
+        if hub_run.on():
+            text += ("The user chose to run this conversation's code on their JupyterHub: hub_run_code "
+                     "runs Python there, with their hub's packages and network, and its outputs come "
+                     "back into the working directory with file_ids, as a sandbox run's do. The sandbox's "
+                     "execute_code is not available while this is chosen.\n")
     return [text]
 
 
@@ -577,12 +595,14 @@ PANEL = {
 # A live notebook kernel on the hub, for notebook_execute and the pane (stage 193.3).
 from agent_runtime import live_kernels as _live_kernels  # noqa: E402
 from . import hub_kernel as _hub_kernel  # noqa: E402
+from . import hub_run as _hub_run  # noqa: E402
 
 _live_kernels.register_launcher(_hub_kernel.NAME, _hub_kernel.launch)
 
 PLUGIN = Plugin(
     id="platform_jupyter", peers=ANALYZE, order=206, tools=_tools, when=_when,
-    before_tool=_before_tool, prompt_sections=prompt_sections,
+    before_tool=_before_tool, prompt_sections=prompt_sections, restrict=restrict,
+    request_fields=_hub_run.FIELDS, read_request=_hub_run.read_request, bind_request=_hub_run.bind_request,
     flags={TOOL: ToolFlags(idempotent=False, executes_code=True),
            # A copy writes the working directory, and the hub's file may have changed since.
            "hub_fetch": ToolFlags(idempotent=False),
@@ -592,7 +612,9 @@ PLUGIN = Plugin(
            "hub_write": ToolFlags(idempotent=False),
            "hub_edit": ToolFlags(idempotent=False),
            "hub_shell": ToolFlags(idempotent=False, executes_code=True),
-           "hub_kernels": ToolFlags(idempotent=False)},
+           "hub_kernels": ToolFlags(idempotent=False),
+           # The conversation's code on the hub, when the user chose it (stage 193.9).
+           "hub_run_code": ToolFlags(idempotent=False, executes_code=True)},
     panel=PANEL,
     about="testing a notebook on the platform's JupyterHub as a dedicated test account; each run "
           "is approved by the user",

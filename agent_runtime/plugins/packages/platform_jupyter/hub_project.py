@@ -271,7 +271,7 @@ def shell_question(call: Dict[str, Any]) -> Optional[str]:
     cmd = str(args.get("command") or "").strip()
     folder = str(args.get("cwd") or "").strip().strip("/") or "your home folder"
     shown = cmd if len(cmd) <= 600 else cmd[:600] + " …"
-    return (f"Run this command on your JupyterHub, as you, in {folder}?\n\n{shown}\n\n"
+    return (f"Run this command on your JupyterHub, as you, in {folder}?\n\n```sh\n{shown}\n```\n\n"
             "It can change any of your hub files and use the hub's network.")
 
 

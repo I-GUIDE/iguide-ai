@@ -301,7 +301,11 @@ def _run(op: str, hub: Hub, session: str, **args: Any) -> str:
     from . import hub_project
 
     try:
-        if op in PROJECT_TOOLS:
+        if op == "hub_run_code":
+            from . import hub_run
+
+            got = hub_run.run_code(hub, session, args.get("code"), args.get("timeout_seconds"))
+        elif op in PROJECT_TOOLS:
             got = hub_project.run(op, hub, session, **args)
         elif op == LIST_TOOL:
             got = list_folder(hub, args.get("path"))
@@ -364,6 +368,11 @@ def tools(session: str, hub_factory: Any = None) -> List[Any]:
     if live_kernels.chosen_backend() != HUB_KERNEL:
         # Which kernel a notebook starts matters only where notebooks run on the hub.
         project = [t for t in project if t.name != hub_project.KERNELS_TOOL]
+    from . import hub_run
+
+    if hub_run.on():
+        # The user chose the hub for this conversation's code (stage 193.9).
+        project.append(hub_run.tool(lambda op, **args: run(op, session, **args)))
     return project + [
         StructuredTool.from_function(
             func=accept_null_defaults(hub_files), name=LIST_TOOL,
