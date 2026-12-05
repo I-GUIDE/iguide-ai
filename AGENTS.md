@@ -515,7 +515,8 @@ while the item is listed: an edit, unlisting or a takedown ends it.
 `plugin.json`, `tool.py` with `run(args, files)`, and `tests.json`, which the host runs in the
 sandbox before any version is kept (grade 2: passes a checked value; 3: only runs, not listable). It
 is stored, shared and installed through `user_skills` (kind `plugin`), and `user_plugins` binds the
-installed ones for their owner. Its code never runs in the agent's process.
+installed ones for their owner. Its code never runs in the agent's process. Its result reaches
+the model with the host's `untrusted` field beside it, never inside it (stage 232).
 
 **Create mode is the user's to enter** (`agent_runtime/create_mode.py`, stage 122). The request's
 `createMode`, set by a toggle the user presses, binds four draft tools (write, read, test, submit) on

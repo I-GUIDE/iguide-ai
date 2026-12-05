@@ -463,7 +463,8 @@ written in create mode, or linked to a directory of a GitHub repository.
 anywhere. Its description is the weak point: text that steers the model could make it misuse a
 tool that CAN reach the network (`web_fetch`, `fetch_public_data`). The install card, the hash
 pin, reports and takedown reduce that. They do not remove it. Two further measures:
-- the host marks every result of a user-written plugin as untrusted data in the turn;
+- the host marks every result of a user-written plugin as untrusted data in the turn (built,
+  [stage 232](agent-architecture-changes.md#stage-232));
 - a plugin's description is length-capped and passed as a tool description only, never as system
   text.
 
