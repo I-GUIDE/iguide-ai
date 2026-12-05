@@ -6,9 +6,9 @@ import { useShell } from '../shell/ShellContext';
 import type { Shell } from '../shell/plugin';
 import { SegmentedControl } from './SegmentedControl';
 import {
-  type GithubPreview, type ReportItem, type SkillIssue, type SkillListing, type SkillView, REPORT_MAX_CHARS,
+  type GithubPreview, type ReportItem, type SkillIssue, type SkillListing, type SkillNotice, type SkillView, REPORT_MAX_CHARS,
   SkillRefused, checkGithub, createSkill, deleteSkill, getSkill, importGithub, installSkill, listReports,
-  listSkills, openSharedSkill, previewGithub, reportSkill, resolveReports, setSkillPublic, setSkillVerified,
+  listSkills, markNoticesRead, openSharedSkill, previewGithub, reportSkill, resolveReports, setSkillPublic, setSkillVerified,
   shareSkill, skillExportUrl, skillShareUrl, uninstallSkill, setSkillOn, unshareSkill, updateFromGithub,
 } from '../skills';
 
@@ -393,6 +393,35 @@ function ReportsQueue({ cfg, onChanged }: { cfg: AgentConfig; onChanged: (note?:
   );
 }
 
+/** An owner's notices (stage 291): what a moderator did to their items. Read with the listing. */
+function Notices({ cfg, notices, onChanged }: { cfg: AgentConfig; notices: SkillNotice[]; onChanged: (note?: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  if (!notices.length) return null;
+  const read = async (ids?: string[]) => {
+    setBusy(true); setError('');
+    try { await markNoticesRead(cfg, ids); onChanged(); } catch (e: any) { setError(String(e?.message || e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="skill-notices" role="status" aria-label="Notices">
+      <p className="plugintally">
+        {notices.length} notice{notices.length === 1 ? '' : 's'}
+        {notices.length > 1 && <button type="button" className="demoback" disabled={busy} onClick={() => read()}>Mark all read</button>}
+      </p>
+      <ul className="skill-issues">
+        {notices.map((n) => (
+          <li key={n.id} className={n.kind === 'taken_down' ? 'is-warning' : ''}>
+            {n.text} <span className="muted">· {n.at.slice(0, 10)}</span>{' '}
+            <button type="button" className="demoback" disabled={busy} onClick={() => read([n.id])}>Got it</button>
+          </li>
+        ))}
+      </ul>
+      {error && <p className="skill-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
 function FromGithub({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string) => void }) {
   const [url, setUrl] = useState('');
   const [ref, setRef] = useState('');
@@ -570,7 +599,8 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
         {note && <p className="plugin-when skill-note" role="status">{note}</p>}
         {listing.canModerate && (
           <>
-            <p className="plugintally">Reports to moderate</p>
+            <p className="plugintally">Reports to moderate
+              {(listing.moderation?.new || 0) > 0 && <span className="plugin-state skill-update"> {listing.moderation!.new} new</span>}</p>
             <ReportsQueue cfg={cfg} onChanged={refresh} />
             <p className="plugintally">Listed</p>
           </>
@@ -591,6 +621,7 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
   return (
     <>
       {note && <p className="plugin-when skill-note" role="status">{note}</p>}
+      <Notices cfg={cfg} notices={listing.notices || []} onChanged={refresh} />
       {linked && (
         <>
           <p className="plugintally">Shared with you by link</p>

@@ -314,6 +314,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 288 | [The pool probe samples memory](#stage-288) | 2026-12-05 | Users per host under load is the one Phase 4 figure stage 287 left unmeasured. `agent_pool_probe --sample-every S` reads each pool agent's memory from `docker stats` and the host's MemAvailable while the turns run, and reports the peaks and how many agents of the peak size the host could hold at 80%. Queued on the scratch server at `--users 10`. 4 tests (3 failing first) |
 | 289 | [The fetch proxy live; its record before the last byte](#stage-289) | 2026-12-05 | The first live download through the fetch proxy, on the scratch server: a TIGERweb query answered 200 with 190 bytes, and the row had the right host, status, bytes and `attribution: header`. A read made at once returned nothing, though: the row was written after the last chunk, and a client with a Content-Length is done at the last byte. The relay now holds one chunk back and writes the row before passing on the last. 2 tests, failing first |
 | 290 | [Web search and page reads through the gateway](#stage-290) | 2026-12-05 | With `AGENT_WEB_SERVICE_URL` set, the fetch proxy runs each web search provider and reads each page, applying `web_fetch`'s guard from its own settings and the turn's caps, and records both. The agent keeps the budget, the citation allowlist, dedupe, extraction and the cache, and changes in two call sites (8 lines). With both settings, every URL a turn fetched is the gateway's record. 10 tests; 3 fail with the call sites reverted |
+| 291 | [Notices to an owner and to moderators](#stage-291) | 2026-12-05 | An owner is told when a moderator takes their skill or tool down, restores it, verifies it or removes its badge, once per change; the notice never carries who reported it or why. A moderator's listing counts the reports filed since they last read the queue. Both come with `GET /agent/skills`; `POST /agent/skills/notices/read` marks them read. Driven in the browser as owner and moderator. 11 tests, all failing before; one passed vacuously at first and was fixed |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -27687,4 +27688,67 @@ separate change.
 
 **Not measured live.** A real search and page read through the proxy need a host with outbound
 network; queued for the scratch server.
+
+## Stage 291 — Notices to an owner and to moderators {#stage-291}
+
+**Why.** The plan's skills section ended its list of what was built with "Not yet: notifying a
+moderator or an owner." Since [stage 224](#stage-224) a moderator could take an item down, restore
+it, verify it or remove its badge, and the owner found out only by noticing a changed label on their
+own row. A takedown is the case that matters: those who installed the item lose it on their next
+turn, and the owner was not told. A moderator, for their part, had to open the Market to learn
+whether anything had been reported.
+
+**What.** In `agent_runtime/user_skills.py`:
+
+- **The owner's notice.** `_notify_owner` is called by the change it reports, under the store's lock:
+  `set_taken_down` (`taken_down`, `restored`) and `set_verified` (`verified`, `badge_removed`). A call
+  that changes nothing (a takedown of an item already down, a second verify) sends nothing.
+  `resolve_reports(..., "takedown")` passes `after_reports=True`, and the notice then says "after
+  reports from other users". A dismissal tells the owner nothing.
+- **What a notice holds.** The item's id and name, the kind, the time and a sentence. It never holds
+  the reporter or the reasons. The reasons stay with the moderators, as stage 224 decided, because a
+  reason can name the person who wrote it. Notices are stored per owner under a digest of their id
+  (`skills/notices/<digest>.json`), never the id itself, and the newest 50 are kept (`NOTICES_KEPT`).
+  Nothing leaves the agent: no mail, no push. A notice waits until its owner reads it.
+- **The moderator's count.** `notices(user)` adds `moderation: {open, new}` for a moderator: `open` is
+  the number of items with open reports, and `new` is the number of open reports filed after the
+  moderator last read the queue. `reports_queue` records that time per moderator
+  (`skills/moderators/<digest>.json`), so one moderator reading the queue does not clear another's
+  count.
+- **Routes** (`api/skill_routes.py`). `GET /agent/skills` carries `notices`, `unread` and (for a
+  moderator) `moderation`, so the page needs no second request. `POST /agent/skills/notices/read`
+  takes `{ids?}` and marks the caller's own notices read: the ids named, or all of them. A user
+  cannot mark another user's notices, because notices are looked up by the caller's own id.
+
+The page (`SkillsSection.tsx`): the Installed view lists unread notices above the caller's own items,
+with "Got it" on each and "Mark all read". A takedown notice is drawn as a warning. The Market's
+"Reports to moderate" heading shows "N new". `skills.ts` gains `SkillNotice`, the listing fields and
+`markNoticesRead`.
+
+**The wording of the verify notice was changed after it was seen.** The first text said "verified
+flood-depth at version 137aa2554d61deca". The version is a content hash, and on the page it read as
+noise. It now says the badge "holds until it is edited, unlisted or taken down", which is the rule
+`is_verified` applies.
+
+**Tests.** `rag_pipeline/tests/test_skill_notices.py` has 11 tests, and all 11 failed before the
+change. One of them passed vacuously at first: the privacy test read `<store>/notices/*.json`, but the
+store keeps notices under `skills/notices/`, so it compared the empty string. The seeded browser run
+showed the real path. The test now asserts that it read exactly one file and that the file contains
+the item's name before it checks for the reason, the reporter and the owner. `npm run check:skills`
+checks that `markNoticesRead` sends the named ids, or `{}` for all of them. `test_skill_reports.py`
+and `test_user_skills.py` are unchanged and pass (64 with the new file).
+
+**Verified in the browser.** The agent ran in token mode on a scratch store, with Vite in front. The
+store was seeded with two public skills owned by one user: one verified, then reported and taken
+down from the queue; the other verified and reported twice.
+
+- *As the owner:* three notices, newest first, with the takedown drawn as a warning. "Got it" left 2,
+  and "Mark all read" left none.
+- *As a moderator:* "Reports to moderate 2 new". After a reload the count was gone, because showing
+  the queue counts as reading it.
+- No page errors.
+
+**Not built.** Delivery outside the page (e-mail or the platform's own notifications), a moderator's
+note to the owner on a takedown, and a notice when someone reports an item; the owner is told only
+what a moderator did.
 

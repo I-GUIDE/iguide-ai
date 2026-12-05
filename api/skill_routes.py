@@ -85,7 +85,9 @@ def make_blueprint(caller: Caller) -> Blueprint:
                             # Whether the Reports queue and the Verify button are this caller's.
                             "canModerate": user_skills.is_moderator(user),
                             # Whether an installed subagent definition is used at all here.
-                            "subagentsEnabled": subagents.enabled()})
+                            "subagentsEnabled": subagents.enabled(),
+                            # Unread notices, and for a moderator the reports waiting (stage 291).
+                            **user_skills.notices(user)})
         record = user_skills.create(user, submitted_files())
         logger.info("Skill %s created (%s)", record["id"], record.get("name"))
         return jsonify(user_skills.view(record, user, full=True)), 201
@@ -258,6 +260,15 @@ def make_blueprint(caller: Caller) -> Blueprint:
     def resolve_reports(user, skill_id):
         """POST ``{action: dismiss|takedown}``: a moderator closes the item's open reports."""
         return jsonify(user_skills.resolve_reports(user, skill_id, str(body().get("action") or "")))
+
+    @bp.route("/agent/skills/notices/read", methods=["POST"])
+    @guarded
+    def notices_read(user):
+        """POST ``{ids?}``: mark the caller's own notices read, those named or all (stage 291)."""
+        user_skills._require_user(user)
+        ids = body().get("ids")
+        ids = [str(i) for i in ids] if isinstance(ids, list) else None
+        return jsonify({"read": user_skills.mark_notices_read(user, ids)})
 
     @bp.route("/agent/skills/<skill_id>/verify", methods=["POST", "DELETE"])
     @guarded

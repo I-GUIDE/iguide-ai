@@ -1240,17 +1240,22 @@ def set_public(user: Any, skill_id: str, public: bool) -> Dict[str, Any]:
     return record
 
 
-def set_taken_down(user: Any, skill_id: str, taken_down: bool) -> Dict[str, Any]:
+def set_taken_down(user: Any, skill_id: str, taken_down: bool, *,
+                   after_reports: bool = False) -> Dict[str, Any]:
     """A moderator removes a skill from everyone but its owner, installers included."""
     if not is_moderator(user):
         raise NotFound("unknown skill")
     with _locked():
         record = _read_def(skill_id)
+        changed = bool(record.get("taken_down")) != bool(taken_down)
         record["taken_down"] = bool(taken_down)
         if taken_down:
             record["public"] = False
             record.pop("verified_version", None)
         _write_json(_def_path(skill_id), record)
+        if changed:
+            _notify_owner(record, "taken_down" if taken_down else "restored",
+                          after_reports=after_reports)
     return record
 
 
@@ -1324,6 +1329,8 @@ def reports_queue(user: Any) -> List[Dict[str, Any]]:
                       "reports": [{"reason": e.get("reason") or "", "at": e.get("at") or ""}
                                   for e in sorted(open_, key=lambda e: str(e.get("at") or ""))]})
     items.sort(key=lambda i: (-i["open"], i["reports"][0]["at"]))
+    with _locked():
+        _write_json(_moderator_path(user), {"seen_at": _now()})
     return items
 
 
@@ -1334,7 +1341,8 @@ def resolve_reports(user: Any, skill_id: str, action: str) -> Dict[str, Any]:
     if action not in RESOLUTIONS:
         raise Invalid(f"action must be one of {list(RESOLUTIONS)}")
     _read_def(skill_id)
-    record = set_taken_down(user, skill_id, True) if action == "takedown" else None
+    record = (set_taken_down(user, skill_id, True, after_reports=True)
+              if action == "takedown" else None)
     with _locked():
         entries = _reports(skill_id)
         closed = 0
@@ -1359,6 +1367,7 @@ def set_verified(user: Any, skill_id: str, on: bool) -> Dict[str, Any]:
     _require_moderator(user)
     with _locked():
         record = _read_def(skill_id)
+        was = is_verified(record)
         if on:
             if not record.get("public") or record.get("taken_down"):
                 raise Invalid("only a public item can be verified")
@@ -1368,7 +1377,98 @@ def set_verified(user: Any, skill_id: str, on: bool) -> Dict[str, Any]:
             record.pop("verified_version", None)
             record.pop("verified_at", None)
         _write_json(_def_path(skill_id), record)
+        if was != is_verified(record):
+            _notify_owner(record, "verified" if on else "badge_removed")
     return record
+
+
+# --- notices to an owner and to moderators (stage 291) -------------------------------------
+#
+# An owner is told when a moderator changes what others see of their item: a takedown, a
+# restore, the Verified badge given or removed. The notice names the item and what happened,
+# never who reported it or why: reasons are the moderators' (stage 224), and a reason can name
+# its writer. A moderator is told how many reports came in since they last read the queue.
+# Both are read with the listing, so the page needs no second request. Nothing is sent outside
+# the agent: a notice waits in the store until its owner reads it.
+
+NOTICES_KEPT = 50
+
+_NOTICE_TEXT = {
+    "taken_down": "A moderator took down {name}{why}. Only you see it now: it left the market, and "
+                  "those who installed it lose it on their next turn.",
+    "restored": "A moderator restored {name}. It is not listed; list it again to put it back in "
+                "the market.",
+    "verified": "A moderator verified {name}. The badge holds until it is edited, unlisted or "
+                "taken down.",
+    "badge_removed": "A moderator removed the Verified badge from {name}.",
+}
+
+
+def _notices_path(user_id: str) -> Path:
+    return _dir("notices") / f"{_digest(user_id)}.json"
+
+
+def _moderator_path(user: Any) -> Path:
+    return _dir("moderators") / f"{_digest(_require_user(user))}.json"
+
+
+def _notices_of(user_id: str) -> List[Dict[str, Any]]:
+    value = _read_json(_notices_path(user_id), [])
+    return [n for n in value if isinstance(n, dict)] if isinstance(value, list) else []
+
+
+def _notify_owner(record: Mapping[str, Any], kind: str, *, after_reports: bool = False) -> None:
+    """Called under the store's lock, by the change it reports."""
+    owner = record.get("owner_id")
+    if not owner:
+        return
+    name = str(record.get("name") or record.get("id"))
+    text = _NOTICE_TEXT[kind].format(name=name,
+                                     why=" after reports from other users" if after_reports else "")
+    entries = _notices_of(owner)
+    entries.append({"id": f"nt_{secrets.token_hex(6)}", "at": _now(), "kind": kind,
+                    "skill": {"id": record.get("id"), "name": name}, "text": text})
+    _write_json(_notices_path(owner), entries[-NOTICES_KEPT:])
+
+
+def _moderation(user: Any) -> Dict[str, int]:
+    seen = str((_read_json(_moderator_path(user), {}) or {}).get("seen_at") or "")
+    open_items = new = 0
+    for path in _dir("reports").glob("sk_*.json"):
+        open_ = _open_reports(path.stem)
+        open_items += bool(open_)
+        new += sum(1 for e in open_ if str(e.get("at") or "") > seen)
+    return {"open": open_items, "new": new}
+
+
+def notices(user: Any) -> Dict[str, Any]:
+    """The caller's unread notices, newest first, and for a moderator the reports waiting."""
+    uid = _uid(user)
+    if not uid:
+        return {"notices": [], "unread": 0}
+    unread = [n for n in reversed(_notices_of(uid)) if not n.get("read_at")]
+    out: Dict[str, Any] = {"notices": unread, "unread": len(unread)}
+    if is_moderator(user):
+        out["moderation"] = _moderation(user)
+    return out
+
+
+def mark_notices_read(user: Any, ids: Optional[List[str]] = None) -> int:
+    """Mark the caller's own notices read: those named, or all. Returns how many changed."""
+    uid = _uid(user)
+    if not uid:
+        return 0
+    wanted = None if ids is None else {str(i) for i in ids}
+    with _locked():
+        entries = _notices_of(uid)
+        changed = 0
+        for n in entries:
+            if not n.get("read_at") and (wanted is None or n.get("id") in wanted):
+                n["read_at"] = _now()
+                changed += 1
+        if changed:
+            _write_json(_notices_path(uid), entries)
+    return changed
 
 
 # --- a GitHub repository as the source (stage 116) ------------------------------------------

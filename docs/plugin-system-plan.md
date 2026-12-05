@@ -590,8 +590,11 @@ upload of a zip or pasted `SKILL.md`, private/link/public visibility, pinned ins
 moderator takedown, the Tools tab's Skills sections (the Plugins tab before stage 125) (Installed, Market, share links), and the
 GitHub source ([stage 116](agent-architecture-changes.md#stage-116)). Create mode followed
 ([stage 122](agent-architecture-changes.md#stage-122)), and reports, a moderators' queue and the
-Verified badge ([stage 224](agent-architecture-changes.md#stage-224)). Not yet: notifying a moderator
-or an owner.
+Verified badge ([stage 224](agent-architecture-changes.md#stage-224)), and notices
+([stage 291](agent-architecture-changes.md#stage-291)): an owner is told when a moderator takes their item
+down, restores it, verifies it or removes its badge (never who reported it or why), and a moderator sees
+how many reports came in since they last read the queue. Both are shown in the page only; nothing is
+sent by mail.
 
 **Five ways to get a skill:**
 

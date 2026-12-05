@@ -129,6 +129,20 @@ export interface SkillListing {
   limits?: Record<string, number>;
   /** Whether this deployment uses subagents at all; an installed definition is idle when not. */
   subagentsEnabled?: boolean;
+  /** The caller's unread notices, newest first (stage 291). */
+  notices?: SkillNotice[];
+  unread?: number;
+  /** For a moderator: items with open reports, and reports since they last read the queue. */
+  moderation?: { open: number; new: number };
+}
+
+/** What a moderator did to one of the caller's items. Never who reported it, or why. */
+export interface SkillNotice {
+  id: string;
+  at: string;
+  kind: 'taken_down' | 'restored' | 'verified' | 'badge_removed';
+  skill: { id: string; name: string };
+  text: string;
 }
 
 /** A refusal that carries the checks' reasons, so the panel can list them. */
@@ -300,4 +314,9 @@ export async function resolveReports(cfg: AgentConfig, id: string, action: 'dism
 
 export async function setSkillVerified(cfg: AgentConfig, id: string, on: boolean): Promise<{ verified: boolean }> {
   return call(cfg, `/agent/skills/${enc(id)}/verify`, { method: on ? 'POST' : 'DELETE' });
+}
+
+/** Mark the caller's notices read: those named, or all (stage 291). */
+export async function markNoticesRead(cfg: AgentConfig, ids?: string[]): Promise<{ read: number }> {
+  return call(cfg, '/agent/skills/notices/read', { method: 'POST', body: JSON.stringify(ids ? { ids } : {}) }, true);
 }

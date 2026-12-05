@@ -1,5 +1,5 @@
 // The skill share link, as the UI builds and reads it. Run: npm run check:skills
-import { skillShareUrl, skillTokenFrom, withoutSkillToken } from './skills';
+import { markNoticesRead, skillShareUrl, skillTokenFrom, withoutSkillToken } from './skills';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -19,5 +19,20 @@ eq('a too-short value is ignored', skillTokenFrom('https://a.example/?skill=abc'
 eq('removing the token keeps the other parameters',
   withoutSkillToken(`https://a.example/?skill=${token}&tab=x`), 'https://a.example/?tab=x');
 
-if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
-console.log('all skill link checks passed');
+// Marking notices read (stage 291): named ids are sent as such, and no ids means all of them.
+const sent: { url: string; method?: string; body?: unknown }[] = [];
+(globalThis as any).fetch = async (url: string, init: RequestInit = {}) => {
+  sent.push({ url: String(url), method: init.method, body: init.body ? JSON.parse(String(init.body)) : undefined });
+  return new Response(JSON.stringify({ read: 1 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+};
+const cfg = { endpoint: 'http://agent.example/agent/chat/stream', apiKey: '' } as any;
+
+(async () => {
+  eq('one notice read', await markNoticesRead(cfg, ['nt_0a1b2c3d4e5f']), { read: 1 });
+  eq('the named id is sent', [sent[0].method, sent[0].url.endsWith('/agent/skills/notices/read'), sent[0].body],
+    ['POST', true, { ids: ['nt_0a1b2c3d4e5f'] }]);
+  await markNoticesRead(cfg);
+  eq('no ids marks all', sent[1].body, {});
+  if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
+  console.log('all skill link checks passed');
+})();
