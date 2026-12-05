@@ -649,7 +649,10 @@ a fourth top tab, because a skill is found, installed and shared the same way a 
   [Stage 271](agent-architecture-changes.md#stage-271) adds S3, whose survey conventions are said only in
   the conversation. S3 was 3 of 3 with the skill and 0 of 3 without (0.137, feet converted, `ffh` not
   subtracted), but every saved skill wrote the follow-up file's answer, so its follow-up now asks about a
-  second survey, [stage 278](agent-architecture-changes.md#stage-278))
+  second survey, [stage 278](agent-architecture-changes.md#stage-278). Asked about the second survey, S3 was
+  3 of 3 correct with the skill (0.194) and 0 of 3 without (0.521, both conventions dropped),
+  [stage 280](agent-architecture-changes.md#stage-280). The answer is reproduced only with the skill. The
+  model calls are not fewer: a median of 4 with it and 4 without)
 - an exported skill passes the specification's reference validator (`skills-ref validate`);
   (holds, stage 247: `skills-ref validate` 0.1.1 passes the five shipped skills and a store export;
   `test_agent_skills.py` mirrors its rules offline, and the store warns on a field outside the format)

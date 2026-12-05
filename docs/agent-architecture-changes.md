@@ -303,6 +303,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 278 | [A1's hang is one request, and S3's skill carried its answer](#stage-278) | 2026-12-05 | Instrumented, A1's three upstream deaths are one 53-message request (~61k input tokens) hanging 600 s each, after calls of 60k that answered in 1.1 s. The drivers now save a request that raises, and `replay_request` sends it again timing each streamed line. S3 was 3 of 3 with its skill and 0 of 3 without, but every SKILL.md wrote the answer for the very file the follow-up asked about; its follow-up now asks about a second survey. Harness only |
 | 279 | [A driver for the agent pool, live](#stage-279) | 2026-12-05 | `gis_harness/agent_pool_probe.py` talks to a front running stage 277's pool as several scratch users: each user's first turn and second, then all at once, with the time to the first byte and to the end of each stream and the pool's counts from `/health` after each turn. It mints cookies with a scratch deployment's throwaway secret. Harness only; no measurement yet |
 | 279.1 | [The pool, run against a real Docker daemon](#stage-2791) | 2026-12-05 | Stage 279's driver, run in this sandbox against the real front, the real launcher and a real daemon (runc), with a stand-in agent image, found that at the cap a warm agent still booting was passed over and an idle user's agent was evicted to start a third. A booting warm agent is now claimed before anything is started or evicted, and starts, evictions and idle reclaims are logged by container name. Variables, principal and container flags checked as stage 277 meant them |
+| 280 | [S3's follow-up on a second survey: the skill carries the conventions](#stage-280) | 2026-12-05 | On 577667c, asked about `survey_ft_north.csv`, which no saved skill mentions, S3 was 3 of 3 correct with the skill (0.194) and 0 of 3 without (0.521, feet unconverted and `ffh` not subtracted). Every SKILL.md still wrote the setup file's 0.091, which no longer answers the question. The model calls were a median of 4 either way. Measurement only |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -27014,4 +27015,51 @@ Also checked on a started container, as stage 277 meant it:
 - a booting warm agent is claimed before anyone is evicted: a launcher whose second start blocks
   holds the refill mid-boot at the cap, and a new user must wait for it with nothing stopped;
 - starts, evictions and reclaims are logged without the user's id.
+
+## Stage 280 — S3's follow-up on a second survey: the skill carries the conventions {#stage-280}
+
+**Why.** Stage 278 found that every skill S3 saved wrote down the answer for the very file its
+follow-up asked about, so the with-and-without comparison could not separate applying the survey's
+conventions from echoing a number. The follow-up now asks about a second survey,
+`survey_ft_north.csv`, whose answer no skill could have written.
+
+**Run** (scratch server, image from 577667c, Lumen deepseek-v4-flash, the web search chain on,
+no admin token):
+- `gis_harness.create_tasks --tasks S3 --trials 3 --follow-up 3`;
+- each trial's follow-up asked 3 times with its saved skill installed and 3 times without.
+
+**The setup trials.** All three submitted and verified a skill, and passed the hidden test.
+
+| Trial | Model calls | Time |
+|---|---|---|
+| t1 | 9 | 48.7 s |
+| t2 | 10 | 39.2 s |
+| t3 | 9 | 40.1 s |
+
+The median main input was 290,019 tokens. Every SKILL.md names both conventions: depths in feet,
+converted to metres, and the first-floor height `ffh` subtracted. Every one still writes the setup
+file's number, for example "**0.091** (to 3 decimals). A re-run on that file must reproduce 0.091".
+t3 also quotes the paper's six-building example, 0.209. None contains 0.194.
+
+**The follow-up on the second survey.**
+
+| | Correct | Answer | `load_skill` called | Model calls | Time |
+|---|---|---|---|---|---|
+| With the skill | 3 of 3 | 0.194 each | 3 of 3 | 4, 4, 3 | 14.6, 15.3, 16.3 s |
+| Without | 0 of 3 | 0.521 each | — | 3, 4, 5 | 14.4, 22.3, 24.4 s |
+
+- 0.521 is the reading that drops both conventions: depth taken in feet as if metres, `ffh` not
+  subtracted. That is one of the wrong readings stage 278 put outside the tolerance.
+- Two of the answers without the skill first checked their formula against the paper's Table 2
+  example (0.209, 0.2094) and reported the match as confirmation. That check cannot see either
+  convention, because the example has neither.
+- One answer with the skill noted that the inspection preview showed only 19 of the file's 30 rows,
+  and computed over all 30.
+
+**What it means for the criterion.** "A skill saved from a conversation reproduces that
+conversation's answer in fewer model calls than without it." With the skill the answer is right;
+without it, it is wrong at any number of calls. The calls themselves are a median of 4 with it and
+4 without, so "fewer calls" does not hold in the literal sense. The plan's note says both.
+
+No code changed.
 
