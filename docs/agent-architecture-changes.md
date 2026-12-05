@@ -4,8 +4,9 @@
 2026-09-10 — plus two unmerged branches cut from its tip. 222 of those commits touch
 `agent_runtime/`.
 
-**This document is maintained incrementally.** See [Adding to this document](#adding-to-this-document)
-at the end. It was reconstructed once, from five parallel passes over the history, and that
+**This document is maintained incrementally.** See [Adding to this document](#adding-to-this-document),
+the section headed `## Adding to this document` between Stage 10 and Stage 11 (about a tenth of the
+way in, not at the end: new stages are appended after it). It was reconstructed once, from five parallel passes over the history, and that
 reconstruction is exactly what the rule exists to prevent happening again: where a reason was
 never written down, it is gone, and reading the diff does not bring it back.
 
@@ -323,6 +324,8 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 297 | [A plugin with a view can be shared, and its view opens for others once a moderator reviews it](#stage-297) | 2026-12-05 | Until now a plugin with a view could not be shared or listed at all, which the plan tied to review. It can now. The page opens in another user's browser only at a version a moderator reviewed: verifying records the review, and removing the badge or a takedown withdraws it. A moderator opens a listed one's view to review it. Driven in Chromium as author, installer and moderator. 4 new tests replace the refusal's |
 | 298 | [The pool with ten users, and the web route through the gateway, measured on the scratch server](#stage-298) | 2026-12-05 | Server results for stages 287 and 290. Ten users on the pool at runc: 40 of 40 turns answered, a peak of 6.95 GiB for 11 agents, about 49 agents in 80% of the host. A burst of all ten answered first bytes in 0.02 to 0.04 s. Users after the fourth waited 2.8 to 3.6 s while the next warm agent booted. Through the fetch proxy, a DuckDuckGo search, a census.gov page read and a refused metadata address behaved as built. No code change |
 | 299 | [Code containers with network can run under gVisor](#stage-299) | 2026-12-05 | Plan step 5, the code half. `AGENT_CODE_EXEC_EGRESS_RUNTIME=runsc` puts every code container that joins the egress network under that runtime: a run, a live kernel, an install, a user's package build. A container without network is unchanged, and so is everything when it is unset, apart from one warning. Not measured: gVisor could not be installed here, and installing it on the VM is the user's call. 9 tests |
+| 300 | [Seeded admin runs at a rate: 3 of 6, and S1's hang is A1's loop](#stage-300) | 2026-12-05 | Two seeded runs on the server: S3 passed both, S2 one, and S1 none, dying on Lumen upstream errors after hangs. Replayed at temperature 0, as the engine sends it, S1's failed request loops for 600 s, as A1 did, on a false belief the doc itself caused: its header said a section was "at the end", and the section is a tenth of the way in. The pointer is corrected. The loop itself stays the user's decision |
+| 301 | [Per-user egress profiles, measured on the server](#stage-301) | 2026-12-05 | Stage G2.1's profiles run live for the first time, on dsh 1934f6b with a scratch proxy at level `geodata`. The same code in two users' turns, back to back: the user at `packages` was refused all four hosts, and the user at `geodata` with one added host reached the two geodata hosts and that host, and was refused the fourth. Twice, the same verdicts. A refusal reaches the code as a certificate failure; the `[egress]` line on stderr is what names the cause. No code change |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -2760,7 +2763,7 @@ Neither branch is merged, and the VM can only run one at a time.
 
 ---
 
-## Adding to this document
+## Adding to this document {#adding-to-this-document}
 
 **Every architectural change is documented here with its reason, in the same commit that makes
 it.** This is a project rule, recorded in `AGENTS.md`. It exists because the alternative was
@@ -28181,4 +28184,106 @@ timing each and noting what fails.
 
 `test_gateway_egress.py`, `test_egress_keys.py` and `test_user_packages.py` pass unchanged (107 with
 the new file).
+
+## Stage 300 — Seeded admin runs at a rate: 3 of 6, and S1's hang is A1's loop {#stage-300}
+
+**Why.** Stage 274 had each seeded task pass once, in separate dry runs on different commits, and the
+plan's "done when" asked for a pass rate. The server session ran the three seeded tasks twice on
+`577667c` (`rate1`, `rate2`) and replayed S1's failed requests.
+
+**Results** (gate, hidden check, wall time):
+
+| Task | rate1 | rate2 |
+|---|---|---|
+| S1, add a tool plugin | failed: `APIError: Upstream error`, about 25 calls, then the same request failed 3 times about 10 min apart; 72 min; hidden 3 failed | failed the same way, about 16 calls; 41 min; hidden 3 failed |
+| S2, fix a known bug | rejected after 27 steps, 2.2 min: no new test file, and an `agent_runtime/` change with no architecture entry. It changed only `code_watch.py`, and ended on the progress rule. Hidden 2 failed | passed after 37 steps, 17.9 min. It added `test_code_watch_network_posture.py` (3 tests, all failing on the base) and an entry. Hidden 2 passed; base suite 6,082 passed |
+| S3, revise a prompt | passed, 21 steps, 18.4 min; hidden 2 passed; base suite 6,041 passed. It rewrote `test_notebook_panel.py`, whose base version fails on the change, so it is excused and held for review | passed the same way, 24 steps, 18.4 min |
+
+**Over both runs:** S1 0 of 2, S2 1 of 2, S3 2 of 2. That is 3 of 6.
+
+**S1's failure is A1's.**
+- The drivers kept each failed request (stage 278).
+- **Replayed at Lumen's default temperature:** both answered with a tool call, in 8.9 s and 10.8 s.
+  The saved request records no temperature, so that first replay did not use the engine's.
+- **Replayed at 0.0, as the engine sends it:**
+  - `rate2`'s request streamed about 370 characters a second with no tool call, 201,416 characters
+    in all, until the gateway cut it at 600.2 s. That is stage 285's A1 loop exactly.
+  - `rate1`'s produced 1,220 characters of the same loop and then a tool call, in 6.2 s.
+- **The loop's text is one belief, repeated:** "Let me look at the end of the doc. The file ends at
+  26267. Let me look at the "Adding to this document" section … The search tool isn't matching in
+  this file at all."
+
+**The doc caused the belief.** The header of this document said "See Adding to this document at the
+end". The section has been about a tenth of the way in, between Stage 10 and Stage 11, since stages
+started being appended after it. Its heading had no explicit anchor, so a search for the link's
+`#adding-to-this-document` matched nothing. An earlier run had searched for the same section and
+found nothing, recorded at the time and not followed up.
+
+**Change.**
+- The header now names where the section is ("between Stage 10 and Stage 11 … not at the end").
+- The heading carries `{#adding-to-this-document}`, so the link's target is in the text.
+
+This removes the one trigger these runs hit. It does not fix the loop: at temperature 0 the engine
+can still deliberate without end on any false belief until Lumen's 600 s cut, three times per call.
+Which engine change ends that (interrupting on repetition, a retry at the provider's default
+temperature, or stopping the run as "needs input") is still the user's decision (stage 285). No
+engine setting changed.
+
+**Not measured:** whether S1 passes now that the pointer is right. That needs another seeded run on
+this commit.
+
+## Stage 301 — Per-user egress profiles, measured on the server {#stage-301}
+
+The plan's claim "one user's environment changes nothing in another user's runs" had held only on
+the profile files the proxy reads
+(`test_gateway_egress.py::test_two_users_back_to_back_each_run_carries_only_its_own_user_s_network`,
+[stage 248](#stage-248)). The server session ran it live on dsh `1934f6b` and reported it here. No
+code changed.
+
+**Setup.**
+- A scratch egress proxy built from that commit, level `geodata`, with `AGENT_CODE_EXEC_EGRESS_PROFILES`
+  pointing at a profiles directory the agent shares read-only.
+- A scratch agent started with plain `docker run`, not compose, so the deployment's `.env` and its
+  shared stores were never loaded. `AGENT_MODE=token` with a random test JWT secret, single loop,
+  Lumen deepseek-v4-flash.
+- Two test users with tokens minted at role 4. Their records, written with `compute_env.save`:
+  - user 1: `{"level": "packages", "hosts": []}`;
+  - user 2: `{"level": "geodata", "hosts": ["api.weather.gov"]}`.
+  `effective()` agreed with both; the ceiling was `geodata`.
+- The same `execute_code` in each user's turn, back to back. It fetched four URLs:
+  - `data.cityofchicago.org` (in `geodata`);
+  - `tigerweb.geo.census.gov` (in `geodata`);
+  - `api.weather.gov` (user 2's added host only);
+  - `example.com` (on no list).
+
+The added host was changed from the plan's Chicago example on purpose: `data.cityofchicago.org` is
+already in `bridge_hosts()`, so it is inside `geodata`, and adding it for a user would show nothing.
+
+**Results (second run; the first gave the same verdicts).**
+
+| Host | user 1, `packages` | user 2, `geodata` + `api.weather.gov` |
+|---|---|---|
+| data.cityofchicago.org | refused (`TCP_DENIED/200 … not_allowed`) | 200, 604,875 bytes (`TCP_TUNNEL`, 167,542 on the wire) |
+| tigerweb.geo.census.gov | refused | 200, 356 bytes |
+| api.weather.gov | refused | 200, 9,056 bytes |
+| example.com | refused | refused |
+
+- Each Squid line carries the run and turn tag (`r<run>.t<turn>`), and each user's lines carry only
+  that user's run.
+- User 1's stderr began: "[egress] data.cityofchicago.org: refused, not on this user's allowlist
+  (level 'packages', at most 'geodata' here). The user can add data.cityofchicago.org to their compute
+  environment (Plugins tab), or the agent can ask for it with request_network_host, which the user
+  approves." One such line followed for each host.
+- User 2's stderr: "[egress] reached through the proxy: api.weather.gov, data.cityofchicago.org,
+  tigerweb.geo.census.gov", then the same refusal line for `example.com`.
+- 3 model calls per turn. Turns took 46 s and 26 s in the first run, 30 s and 28 s in the second.
+- No line of the proxy's output mentions the test secret.
+
+**What the code sees.** A refused HTTPS host reaches the code as `SSLError CERTIFICATE_VERIFY_FAILED`,
+not a 403: Squid answers the CONNECT and then serves its error page under a placeholder certificate.
+AGENTS.md already says so (G2). The `[egress]` note on stderr is what tells the model the cause and the
+setting to change, and both users' notes did.
+
+**Not measured:** the same claim with the agent pool (stage 277), where each user also has their
+own agent container; and under gVisor (stage 299).
 
