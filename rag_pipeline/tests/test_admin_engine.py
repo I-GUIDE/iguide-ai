@@ -881,6 +881,35 @@ def test_a_snippet_that_is_not_in_the_file_gets_the_file_s_own_nearest_text(core
     assert core_repo.edit_file("agent_runtime/prompts_x.py", got["nearest"]["text"], "    \"x\"")["ok"]
 
 
+# --- stage 243: the plugin scope's edit, the same as the core scope's ----------------------------
+# On the scratch server, S3 (revise a prompt, plugin scope) sent edit_package_file the same snippet
+# three times, was told "appears 0 times" each time with nothing to copy from, and ended on the
+# progress rule having written nothing. Stage 190.2 had taught edit_file both answers; the
+# package's edit was a copy of the old code and learnt neither.
+
+NOTES_INIT = "agent_runtime/plugins/packages/notes/__init__.py"
+
+
+def test_a_package_edit_copied_with_read_repo_file_s_line_numbers_still_lands(repo):
+    repo.write_package_file(NOTES_INIT, PROMPTS)
+    shown = repo.read_repo_file(NOTES_INIT)["text"].split("\n")
+    old = shown[2]
+    assert old.lstrip().startswith("3  ")
+    got = repo.edit_package_file(NOTES_INIT, old, old.replace("total_tools", "available_to_you"))
+    assert got["ok"] and "line numbers" in got["note"] and got["package"] == "notes", got
+    text = (repo.work / NOTES_INIT).read_text()
+    assert '    "Quote available_to_you when asked how many.\\n"\n' in text and "    3  " not in text
+
+
+def test_a_package_snippet_that_is_not_in_the_file_gets_the_file_s_own_nearest_text(repo):
+    repo.write_package_file(NOTES_INIT, PROMPTS)
+    wrong = '      "You answer questions about the agent\'s tools - what it can do.\\n"'
+    got = repo.edit_package_file(NOTES_INIT, wrong, "x")
+    assert not got["ok"] and got["nearest"]["line"] == 2, got
+    assert got["nearest"]["non_ascii"] == ["— U+2014"]
+    assert repo.edit_package_file(NOTES_INIT, got["nearest"]["text"], '    "x"')["ok"]
+
+
 # --- stage 194: a named run cannot skip the tests of a module the change touched ----------------
 
 def test_a_named_run_also_runs_the_base_s_tests_of_a_changed_module(core_repo):

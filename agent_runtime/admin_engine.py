@@ -611,23 +611,13 @@ class RepoTools:
         """Replace one exact snippet of a package file with another."""
         rel = self._rel(path)
         package = self._writable(rel)
-        target = self._abs(rel)
-        if not target.is_file():
-            return {"ok": False, "error": f"no file {rel}; create it with write_package_file"}
-        text = target.read_text(encoding="utf-8")
-        found = text.count(str(old or "")) if old else 0
-        if found != 1:
-            return {"ok": False, "error": (f"the snippet appears {found} times in {rel}; give one that "
-                                           "appears exactly once, with enough surrounding lines")}
-        line = text[:text.index(old)].count("\n") + 1
-        after = text.replace(old, str(new or ""), 1)
-        target.write_text(after, encoding="utf-8")
-        self.package = package
-        if rel not in self.written:
-            self.written.append(rel)
-        # Where the edit landed and what the file is now. Four edits of one file once answered with
-        # identical bytes, and the progress rule ended the run as if it were repeating (stage 180).
-        return {"ok": True, "path": rel, "package": package, "line": line, **_file_now(after)}
+        # The core scope's edit (stage 243): read_repo_file's line numbers are stripped and a miss
+        # answers with the file's nearest text, as stage 190.2 made them for edit_file.
+        out = self._edit(rel, old, new, "write_package_file")
+        if out.get("ok"):
+            self.package = package
+            out = {**out, "package": package}
+        return out
 
     def add_architecture_entry(self, text: str) -> Dict[str, Any]:
         """Append a section to the architecture doc: what changed, why, and any measurement."""
