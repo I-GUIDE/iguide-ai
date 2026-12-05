@@ -475,3 +475,79 @@ def test_unpaywall_s_answer_names_every_host_an_open_copy_lives_on():
     got = oa.resolve(DOI, session=SimpleNamespace(get=lambda *a, **k: Resp()))
     assert got.pdf_url == "https://arxiv.org/pdf/1.pdf" and got.pdf_from == "alternate"
     assert sorted(got.hosts) == ["arxiv.org", "pub.example.com"]
+
+
+def test_a_network_failure_fetching_the_copy_is_a_refusal_not_a_traceback(by_doi, monkeypatch):
+    """Live, an SSL failure on the copy's host came out of fetch_by_doi as a raw requests error,
+    its whole urllib chain for the model to read (stage 272.1)."""
+    import requests
+
+    def broken(url, **kw):
+        raise requests.exceptions.SSLError("HTTPSConnectionPool(host='pubs.usgs.gov', port=443): Max retries "
+                                           "exceeded ... CERTIFICATE_VERIFY_FAILED")
+    monkeypatch.setattr(pdt, "fetch", broken)
+    with pytest.raises(paper_sources.SourceRefused) as err:
+        paper_sources.fetch_by_doi("conv-1", DOI)
+    assert "SSLError" in str(err.value) and "repo.example.org" in str(err.value)
+    assert "Max retries" not in str(err.value) and "attach" in str(err.value)
+
+
+def test_a_copy_behind_a_bot_wall_hands_over_to_the_next_open_copy(by_doi, monkeypatch, tmp_path):
+    """Live, Wiley's PDF answered 403 "Enable JavaScript and cookies" while Unpaywall listed an
+    arXiv copy of the same paper (stage 272.1). Each copy is tried, and the record keeps the
+    licence and address of the one read."""
+    monkeypatch.setattr(oa, "resolve", lambda doi, **kw: oa.OpenAccessResult(
+        doi=doi, pdf_url="https://publisher.example.com/pdf/1", is_oa=True, licence="cc-by-nc-nd",
+        hosts=["publisher.example.com", "arxiv.org"],
+        pdf_locations=[{"url": "https://publisher.example.com/pdf/1", "license": "cc-by-nc-nd",
+                        "version": "publishedVersion", "landing": "https://publisher.example.com/1"},
+                       {"url": "https://arxiv.org/pdf/1.pdf", "license": "", "version": "submittedVersion",
+                        "landing": "https://arxiv.org/abs/1"}]))
+    tried = []
+
+    def fetch(url, *, filename=None, hosts=None, max_bytes=None, **kw):
+        tried.append((url, sorted(hosts)))
+        if "publisher" in url:
+            raise pdt.Refused('publisher.example.com answered HTTP 403; the service said: "Enable JavaScript"')
+        src = tmp_path / "arxiv.txt"
+        src.write_text(PAPER, encoding="utf-8")
+        return {"file_id": file_store.create_output_file_from_path(src, filename="arxiv.txt")["file_id"]}
+
+    monkeypatch.setattr(pdt, "fetch", fetch)
+    got = paper_sources.fetch_by_doi("conv-1", DOI)
+    assert [u for u, _ in tried] == ["https://publisher.example.com/pdf/1", "https://arxiv.org/pdf/1.pdf"]
+    assert tried[0][1] == ["arxiv.org", "publisher.example.com"]
+    assert got["pdf_url"] == "https://arxiv.org/pdf/1.pdf" and got["url"] == "https://arxiv.org/abs/1"
+    assert got["license"] == "" and got["version"] == "submittedVersion"
+
+
+def test_every_copy_failing_names_each_reason(by_doi, monkeypatch):
+    monkeypatch.setattr(oa, "resolve", lambda doi, **kw: oa.OpenAccessResult(
+        doi=doi, pdf_url="https://a.example.org/1.pdf", is_oa=True,
+        pdf_locations=[{"url": "https://a.example.org/1.pdf"}, {"url": "https://b.example.org/1.pdf"}]))
+
+    def fetch(url, **kw):
+        raise pdt.Refused(f"{url.split('/')[2]} answered HTTP 403")
+    monkeypatch.setattr(pdt, "fetch", fetch)
+    with pytest.raises(paper_sources.SourceRefused) as err:
+        paper_sources.fetch_by_doi("conv-1", DOI)
+    assert "none of the 2 open copies" in str(err.value)
+    assert "a.example.org" in str(err.value) and "b.example.org" in str(err.value)
+
+
+def test_unpaywall_lists_every_open_pdf_with_its_own_licence():
+    class Resp:
+        status_code = 200
+
+        def json(self):
+            return {"is_oa": True,
+                    "best_oa_location": {"url_for_pdf": "https://w.example.com/p.pdf", "license": "cc-by-nc-nd",
+                                         "version": "publishedVersion"},
+                    "oa_locations": [{"url_for_pdf": "https://w.example.com/p.pdf", "license": "cc-by-nc-nd"},
+                                     {"url_for_pdf": "https://arxiv.org/pdf/1.pdf", "license": None,
+                                      "version": "submittedVersion", "url_for_landing_page": "https://arxiv.org/abs/1"}]}
+
+    got = oa.resolve(DOI, session=SimpleNamespace(get=lambda *a, **k: Resp()))
+    assert [c["url"] for c in got.pdf_locations] == ["https://w.example.com/p.pdf", "https://arxiv.org/pdf/1.pdf"]
+    assert got.pdf_locations[1] == {"url": "https://arxiv.org/pdf/1.pdf", "license": "",
+                                    "version": "submittedVersion", "landing": "https://arxiv.org/abs/1"}

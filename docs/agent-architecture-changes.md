@@ -285,6 +285,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 270 | [The admin drivers keep the engine's per-call record](#stage-270) | 2026-12-05 | A1 died on Lumen's upstream error three times, and no record said how large any of its requests had been: the seeded driver runs the engine in its own process and configured no logging, so every `turn_instrumentation` line was dropped. Both admin drivers now write those lines and the engine's warnings to `<task>.engine.log` and count them in the row. Harness only; the core is unchanged |
 | 271 | [A saved-skill task whose conventions only the conversation states](#stage-271) | 2026-12-05 | S1 and S2 re-ask their setup word for word with its files, so a fresh conversation has all the first one had and the skill cannot show a difference (stage 260). S3 states the survey's units and datum in the setup, which no file holds, and its follow-up asks without them. Harness only |
 | 272 | [Create mode reads a paper by its DOI](#stage-272) | 2026-12-05 | The plan's paper starting point named `open_access` finding a legally open copy by DOI; only an attachment was read. `plugin_source_paper` now takes a `doi` where `AGENT_PAPER_DOI=1`: Unpaywall names the open copy, the public-data gate fetches it from the hosts Unpaywall named, and it is read as an attachment, with its address and licence kept. Off, the tool's schema is unchanged |
+| 272.1 | [A paper by DOI, measured live: every open copy is tried](#stage-272-1) | 2026-12-05 | Live, a Wiley PDF answered 403 "Enable JavaScript and cookies" while Unpaywall listed an arXiv copy, and a TLS failure reaching a copy escaped as a traceback. Each open PDF Unpaywall lists is now tried in turn, the record keeps the licence of the copy read, and any failure to reach one is a refusal that names it. Four DOIs measured |
 | 273 | [Keyless search APIs and a fallback chain for web search](#stage-273) | 2026-12-05 | `ddgs` scrapes search pages and answered "No results found" from one network and "provider unavailable" in a VM turn. Five keyless APIs from dsh-free-search (MIT) answered from both networks: Tavily, Exa, Keenable, Parallel and AnySearch. They are ported as providers, and `AGENT_WEB_PROVIDER` takes an ordered list that falls back between them. Unset, it is `duckduckgo` alone, as before; the deployment's compose file sets the maintainer's chain |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
@@ -25751,8 +25752,8 @@ who names a paper by its DOI had to find and attach a PDF themselves.
 - a plugin from a DOI-read paper carries its licence and address;
 - `resolve` lists the hosts of every open location, and falls back to an alternate PDF as before.
 
-**Not measured live.** Unpaywall and the copy's host are reached from the agent's process, so a
-create run by DOI needs a deployment with the flag on and those hosts reachable. Licence: the
+**Not measured live here; see [stage 272.1](#stage-272-1)**, which read four DOIs from a cloud
+sandbox. A create run by DOI still needs a deployment with the flag on and those hosts reachable. Licence: the
 record keeps what Unpaywall says (it may be empty for a free-to-read copy with no stated licence).
 Whether such a plugin may be listed publicly follows the existing rule for a missing licence; this
 stage adds no new rule.
@@ -25848,3 +25849,48 @@ providers as well as to the engines `ddgs` already reaches, so the order is the 
 conversation log is, and `AGENT_WEB_PROVIDER` in `.env` overrides it. The code's default stays
 `duckduckgo` alone, so a local run and the tests are unchanged. It takes effect when the deployment
 next runs a commit that has it; nothing is deployed by this stage.
+
+## Stage 272.1 — A paper by DOI, measured live: every open copy is tried {#stage-272-1}
+
+**Why.** Stage 272 was not measured live. Measured from a cloud sandbox on 2026-12-05, with
+`fetch_by_doi` itself and the public-data gate's own checks (the sandbox's TLS-intercepting proxy
+needed its CA bundle, given to the gate's session in a throwaway script, nothing in the repository):
+
+| DOI | Before | After |
+|---|---|---|
+| USGS SIR 2025-5031 | read, 310,981 characters, 17 s | unchanged |
+| 10.5194/hess-22-6435-2018 (HESS) | read, 53,977 characters, CC-BY, 6.7 s | read, 53,977 characters, CC-BY, 6.9 s |
+| 10.1029/2018WR022643 (Wiley, WRR) | refused: Wiley's PDF answered 403 "Enable JavaScript and cookies" | read from arXiv 1712.02162, 201,635 characters, licence `other-oa`, submitted version, 2.3 s |
+| 10.1038/nature14539 | refused: landing page only, no PDF | unchanged, 0.5 s |
+
+Two defects. Unpaywall listed two open PDFs of the Wiley paper, the publisher's
+(`cc-by-nc-nd`, published version) and arXiv's, and `resolve` handed over only the first, so a copy
+behind a bot wall ended the read while another was open. And an exception from `requests` reaching
+a copy (an `SSLError` in the first attempt, before the CA bundle) passed through `fetch_by_doi` as a
+traceback, with the urllib3 retry text, instead of a refusal the model could act on.
+
+**What changed.**
+- `OpenAccessResult.pdf_locations` lists every open PDF in Unpaywall's answer, the chosen one first,
+  each with its own licence, version and landing page. A preprint's licence is not the publisher's,
+  so one licence for the result would have stamped arXiv's copy `cc-by-nc-nd`.
+- `fetch_by_doi` tries each in turn under the hosts Unpaywall named. A gate refusal, any exception
+  fetching, or a copy that cannot be read moves to the next. The record keeps the address, licence
+  and version of the copy read.
+- When none can be read, the refusal names each copy's host and reason
+  ("none of the 2 open copies of … could be read: …") and offers attaching the paper.
+- A failure to reach a copy is reported by its exception's type and host, never its message, which
+  for `requests` carries the retry machinery's text.
+
+**Tests** (`rag_pipeline/tests/test_paper_sources.py`, each failing before the change):
+- a copy refused by the gate hands over to the next, both hosts allowed, and the record carries the
+  read copy's address, landing page, licence and version;
+- every copy failing names each host;
+- `resolve` lists every open PDF with its own licence, without repeating the best location;
+- a network failure fetching the copy is a refusal naming the exception type and host, without
+  "Max retries".
+
+29 pass in that file; the 88 create-mode, paper and open-access tests pass.
+
+**Licence.** The arXiv copy's licence as Unpaywall reports it is `other-oa`, which the record keeps
+as it is. Whether a plugin built from it may be listed follows the existing rule; this stage adds
+none.

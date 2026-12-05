@@ -181,16 +181,32 @@ def fetch_by_doi(session: str, doi: str) -> Dict[str, Any]:
     if not found.pdf_url:
         raise SourceRefused(f"no legally open copy of {clean} was found ({found.reason or 'no PDF'}). "
                             "If the user has the paper and may use it, they can attach it")
-    hosts = list(dict.fromkeys([(urlsplit(found.pdf_url).hostname or "").lower(), *found.hosts]))
+    candidates = found.pdf_locations or [{"url": found.pdf_url, "license": found.licence or "",
+                                          "version": found.version or "", "landing": found.landing_url or ""}]
+    hosts = list(dict.fromkeys([*((urlsplit(c["url"]).hostname or "").lower() for c in candidates),
+                                *found.hosts]))
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", clean)[:60]
-    try:
-        got = pdt.fetch(found.pdf_url, filename=f"{stem}.pdf", hosts=[h for h in hosts if h],
-                        max_bytes=MAX_PDF_BYTES)
-    except pdt.Refused as exc:
-        raise SourceRefused(f"the open copy of {clean} at {found.pdf_url} could not be fetched: {exc}") from None
-    source = {"doi": clean, "url": found.landing_url or found.pdf_url, "pdf_url": found.pdf_url,
-              "license": found.licence or "", "version": found.version or ""}
-    return read_for_draft(session, str(got.get("file_id") or ""), source=source)
+    failures: List[str] = []
+    for copy in candidates:
+        pdf_url = copy["url"]
+        host = (urlsplit(pdf_url).hostname or "").lower()
+        try:
+            got = pdt.fetch(pdf_url, filename=f"{stem}.pdf", hosts=[h for h in hosts if h],
+                            max_bytes=MAX_PDF_BYTES)
+        except pdt.Refused as exc:
+            failures.append(f"{host}: {exc}")
+            continue
+        except Exception as exc:  # noqa: BLE001 - a network failure is an answer, as fetch_public_data says
+            failures.append(f"{host}: could not be reached ({type(exc).__name__})")
+            continue
+        source = {"doi": clean, "url": copy.get("landing") or pdf_url, "pdf_url": pdf_url,
+                  "license": copy.get("license") or "", "version": copy.get("version") or ""}
+        try:
+            return read_for_draft(session, str(got.get("file_id") or ""), source=source)
+        except SourceRefused as exc:      # a copy with no text (a scanned PDF): the next copy
+            failures.append(f"{host}: {exc}")
+    raise SourceRefused(f"none of the {len(candidates)} open copies of {clean} could be read: "
+                        + "; ".join(failures)[:600] + ". If the user has the paper, they can attach it")
 
 
 __all__ = ["DOI_ENV", "PAPER_DIR", "doi_enabled", "fetch_by_doi", "SourceRefused", "UNTRUSTED", "read_for", "read_for_draft", "text_for"]

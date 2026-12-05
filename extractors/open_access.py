@@ -47,6 +47,22 @@ class OpenAccessResult:
     # Every host Unpaywall names an open copy on, PDF or landing page: where a fetch of the copy
     # may go, redirects included (create mode, stage 272).
     hosts: List[str] = field(default_factory=list)
+    # Every open PDF Unpaywall lists, ``pdf_url``'s first, each with its own licence and version:
+    # a publisher's copy behind a bot wall (Wiley answered 403 "Enable JavaScript and cookies")
+    # can have an arXiv copy beside it, under another licence (create mode, stage 272.1).
+    pdf_locations: List[Dict[str, str]] = field(default_factory=list)
+
+
+def _pdf_locations(data: Dict[str, Any], first: Optional[str]) -> List[Dict[str, str]]:
+    found: List[Dict[str, str]] = []
+    for location in [data.get("best_oa_location") or {}, *(data.get("oa_locations") or [])]:
+        url = location.get("url_for_pdf") if isinstance(location, dict) else None
+        if url and all(f["url"] != url for f in found):
+            found.append({"url": url, "license": location.get("license") or "",
+                          "version": location.get("version") or "",
+                          "landing": location.get("url_for_landing_page") or ""})
+    found.sort(key=lambda f: f["url"] != first)
+    return found
 
 
 def _hosts(data: Dict[str, Any]) -> List[str]:
@@ -124,6 +140,7 @@ def resolve(doi: str, *, timeout: int = 30, session: Any = None) -> OpenAccessRe
     result.host_type = best.get("host_type")
     if result.pdf_url:
         result.pdf_from = "best"
+        result.pdf_locations = _pdf_locations(data, result.pdf_url)
         return result
 
     # `best_oa_location` is Unpaywall's own ranking, which prefers the PUBLISHED version -- and a
@@ -145,6 +162,7 @@ def resolve(doi: str, *, timeout: int = 30, session: Any = None) -> OpenAccessRe
             result.host_type = location.get("host_type") or result.host_type
             result.landing_url = (location.get("url_for_landing_page")
                                   or result.landing_url)
+            result.pdf_locations = _pdf_locations(data, candidate)
             return result
 
     # Still nothing directly downloadable. The landing URL remains, and the reader added in M8.10
