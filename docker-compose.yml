@@ -134,6 +134,10 @@ services:
       # log goes with its conversation's delete, or after this many days without a write.
       - AGENT_CONVERSATION_LOG=${AGENT_CONVERSATION_LOG:-1}
       - AGENT_CONVERSATION_LOG_TTL_DAYS=${AGENT_CONVERSATION_LOG_TTL_DAYS:-30}
+      # Web search tries these in order until one answers (stage 273): ddgs's scraper first, then
+      # the keyless APIs, so their unpublished anonymous quotas are spent only when it fails.
+      # The maintainer's choice of 2026-12-05. AGENT_WEB_PROVIDER=duckduckgo in .env restores one.
+      - AGENT_WEB_PROVIDER=${AGENT_WEB_PROVIDER:-duckduckgo,exa,keenable,anysearch,parallel,tavily}
       # Search feature flags (defaults; override in .env if desired)
       - SPATIAL_BACKEND_ENABLED=${SPATIAL_BACKEND_ENABLED:-1}
       - SEMANTIC_BACKEND_ENABLED=${SEMANTIC_BACKEND_ENABLED:-1}

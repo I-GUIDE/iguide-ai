@@ -183,3 +183,16 @@ def test_a_rate_limit_said_inside_an_mcp_answer_rests_the_provider(posted, monke
     monkeypatch.setitem(W._PROVIDERS, "parallel", K.search_parallel)
     W.run_web_search("dam safety")
     assert K.resting("parallel") is not None and calls == ["exa"]
+
+
+def test_the_deployment_s_chain_names_only_known_providers():
+    """docker-compose.yml sets the maintainer's chain (2026-12-05). A misspelt name would be dropped
+    without a word by ``provider_chain``, so the file is held to the providers that exist."""
+    import re
+
+    text = (Path(__file__).resolve().parents[2] / "docker-compose.yml").read_text(encoding="utf-8")
+    m = re.search(r"AGENT_WEB_PROVIDER=\$\{AGENT_WEB_PROVIDER:-([^}]+)\}", text)
+    assert m, "docker-compose.yml no longer sets the web search chain"
+    names = m.group(1).split(",")
+    assert names == ["duckduckgo", "exa", "keenable", "anysearch", "parallel", "tavily"]
+    assert set(names) <= set(W._PROVIDERS)
