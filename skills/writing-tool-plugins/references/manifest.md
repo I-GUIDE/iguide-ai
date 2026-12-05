@@ -101,6 +101,7 @@ shape as the agent's built-in panels. A plugin made only of a panel has no `tool
 | `choice` | 1 to 12 `options` of `{value, label}`, optional `default` |
 | `button`, `action: "prompt"` | Puts `template` in the message box, with each `{id}` filled from the fields; the user reads it and sends it |
 | `button`, `action: "tool"` | Runs this plugin's own tool now, without a model step. `args` maps the tool's parameters to values or `{id}` text. Only this plugin's tool, and only its parameters |
+| `table` | The latest result of this panel's own tool button, as a table: `tool` (the tool a button of the panel runs), optional `rows` (the result's list of objects, dotted for a nested one; without it the result is one row), `columns` (1 to 8 of `{key, label}`, a key dotted for a nested field), optional `label` |
 | `button`, `action: "map"` | Changes layers already on the map. `map.action` is one of show, hide, show_only, remove, bring_to_front, send_to_back, zoom_to, group (with `label`), ungroup, opacity (with `value`, 0 to 1), color (with `#rrggbb`). `map.layers` names the layers by `tool` (a name or a list), `source`, `label` (a part of it) or `group` |
 
 `title` is up to 60 characters, a panel has 1 to 30 elements, and a field's `id` must come before

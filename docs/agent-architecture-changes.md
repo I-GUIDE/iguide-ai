@@ -235,6 +235,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 220 | [A user's layer management as a plugin](#stage-220) | 2026-12-04 | Level 2's last item. A plugin may declare `layer_rules` in `plugin.json`: data the host checks and normalises, never code. The map applies an installed plugin's rules to each layer as it arrives (group it, colour it, set its opacity, hide older matching layers), matching on the tool that made the layer, its source or a part of its label. A rules-only package runs nothing, so it is graded and listable |
 | 221 | [A panel button that changes layers on the map](#stage-221) | 2026-12-04 | Level 1's third kind of button, which waited for level 2's groups. A declared button with `action: "map"` names a layer change and the layers it applies to by what drew them (a tool or several), source, a part of the label or a group; the page applies it as it applies a press in the layer panel, and nothing reaches the server. Terrain's panel gets "Only terrain" and "Hide terrain" |
 | 222 | [A user's own plugin can declare a panel](#stage-222) | 2026-12-05 | Stage 187's open item. `plugin.json` may carry `panel`, checked by the built-ins' own validator, elements only, a tool button limited to the package's own tool and its parameters. A panel-only package runs nothing and is graded as checked data. The card serves the installed version's panel; a tool button runs through `panel_run` as a built-in's does, for the user who installed the plugin and has it on |
+| 223 | [A panel table of a tool button's result, and panels drawn in order](#stage-223) | 2026-12-05 | The plan's "table bound to a tool result's JSON". A `table` element shows the latest result of one of its panel's own tool buttons, as text, from a declared list path and columns. Terrain's panel shows the elevation "Elevation here" fetched. Elements are now drawn in their declared order, each run of buttons as one row; all buttons used to be gathered at the end |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -22733,3 +22734,78 @@ no sandbox image and cannot reach the server.
 built-in's row in the plugin list, and a user's row is in a different section. A panel cannot yet
 show a tool result as a table (the plan's "table bound to a tool result's JSON"), for built-ins
 either.
+
+## Stage 223 — A panel table of a tool button's result, and panels drawn in order {#stage-223}
+
+*2026-12-05. `agent_runtime/plugins/manifest.py`, `agent_runtime/plugins/builtin.py` (terrain's
+panel), `map-ui-prototype/src/panels.ts`, `src/components/DeclaredPanel.tsx`,
+`src/components/PluginPanel.tsx`, `src/plugins/tools/index.tsx`, `src/styles.css`,
+`skills/writing-tool-plugins/references/manifest.md`. From the plan's level 1 list of what a panel
+is made of: "a table bound to a tool result's JSON".*
+
+**Why.** A tool button's result reached the user only as one line in the chat: "Ran
+`dem_for_region` from the panel button ... The agent will see the result in your next message."
+The numbers it fetched (lowest, highest, mean elevation) were in the result and nowhere on screen,
+so a user who pressed "Elevation here" to learn the elevation had to ask the agent, a model turn,
+for a value the page already held.
+
+While checking the table in the browser, a fault from stage 221 showed. `DeclaredPanel` drew all
+the text and fields first and gathered every button into one row at the end, so "Terrain layers
+already on the map:" stood above all five buttons, and "Or straight from a point" was separated
+from its button. Terrain's panel had one text before its buttons until stage 221 added a second.
+
+**Change.**
+- **The declaration** (`_validate_table`): `{"type": "table", "tool": ..., "rows": ...,
+  "columns": [{"key", "label"}], "label": ...}`.
+  - `tool` must be one a tool button of the same panel runs. A table shows only what this panel
+    fetched;
+  - `rows` names the result's list of objects, dotted for a nested one (up to six parts); without
+    it the result is one row;
+  - 1 to 8 columns, each a dotted field of a row and a label of up to 40 characters;
+  - an unknown key stops the boot (`html` among them).
+  
+  A user's panel (stage 222) takes tables too: the same validator, so the table can show only the
+  package's own tool.
+- **The page.**
+  - `tableOf(el, content)` (pure, in `panels.ts`) turns the result text into header and cells, all
+    text: a number grouped, two decimals at most; an object or list as short JSON; a missing value
+    as a dash. At most 50 rows, the rest counted. A result that is not JSON, or lacks the list,
+    says so in a line.
+  - `DeclaredPanel` keeps the latest result of each tool its buttons ran. `onRunTool` now resolves
+    to the run's result (`shell.runTool` already returned it; the tools plugin dropped it with
+    `void`). Before a press the table says "Press Elevation here to fill this table."
+  - Cells are React text nodes: a value from a tool is never drawn as markup.
+  - `panelRows` (pure) gives the panel's rows in declared order, each run of consecutive buttons as
+    one row. `DeclaredPanel` draws those.
+- **Terrain's panel** shows "Elevation fetched" under "Elevation here": lowest, highest, mean, and
+  the pixel size, keys `dem_for_region`'s result carries (`_stats` and its own
+  `ground_resolution_m`).
+
+**Tests** (each failed before the change):
+- `test_plugin_panels.py`: a good table, anywhere in the panel and without `rows`; seven bad
+  tables, each with its reason; terrain's table names only keys `dem_for_region` returns. The
+  layout pin moves on purpose (one element more).
+- `test_user_panels.py`: a user's panel shows its own tool's result, and a table of another tool
+  is refused.
+- On the old code the 10 table tests failed.
+- `npm run check:panels`, seven new cases: one row from a result; rows from a nested list with a
+  nested column and a dash for a missing value; a markup string stays text; past 50 rows the rest
+  are counted; a result without the list, and one that is not JSON, each say so; elements keep
+  their order with consecutive buttons in one row.
+- `tsc` clean; all 32 `check:*` scripts pass. Map, plugin, panel, sandboxed, skills, create mode,
+  persona, single loop, layer, view, user, terrain and catalog tests: 1378 passed, 13 skipped.
+
+**In the browser** (Vite dev server, Chromium; `/agent/plugins` from the real `catalog.describe()`,
+the run route answered by the script with a DEM result). Terrain's panel, opened, showed "Elevation
+fetched" with "Press Elevation here to fill this table." Latitude 40.11 and longitude -88.21, then
+"Elevation here": the request was `dem_for_region {lat: "40.11", lon: "-88.21"}`, and the table
+read Lowest 203.46, Highest 241.9, Mean 221.37, Pixel 9.8. The panel read top to bottom: the two
+prompt buttons under the Show choice, "Or straight from a point" above the fields and "Elevation
+here", the table, then "Terrain layers already on the map:" above "Only terrain" and "Hide
+terrain". Stage 221's and 222's drives ran again unchanged. No page errors.
+
+**Not measured.** A real DEM fetch from the button: this container has no route to USGS 3DEP and
+no deployed server.
+
+**Open.** A layer list and a legend as panel elements, the rest of the plan's list. A table of a
+tool that returns a file (a CSV) shows the result's JSON, not the file's rows.

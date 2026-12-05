@@ -91,7 +91,7 @@ function ToolsSidebar() {
         shell.foldSidebarIfNarrow();
       }}
       onPrompt={(t) => shell.ask(t, false)}
-      onRunTool={(pluginId, tool, args, label) => { void shell.runTool(pluginId, tool, args, label); }}
+      onRunTool={(pluginId, tool, args, label) => shell.runTool(pluginId, tool, args, label)}
       onRefresh={refresh}
       cfg={cfg} live={live} skillToken={skillToken}
       onSkillTokenUsed={() => {
@@ -115,7 +115,7 @@ function OpenPanel({ composer }: { composer: ComposerApi }) {
         <DeclaredPanel panel={open.panel} busy={composer.busy}
                        onClose={() => store.set((s) => ({ ...s, openPanel: null }))}
                        onPrompt={(t) => { composer.stage(t); composer.focus(); }}
-                       onRunTool={(tool, args, label) => { void shell.runTool(open.id, tool, args, label); }} />
+                       onRunTool={(tool, args, label) => shell.runTool(open.id, tool, args, label)} />
       )}
       {widget && <widget.Component composer={composer} />}
     </>

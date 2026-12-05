@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { type PanelDecl, fillMapButton, fillTemplate, initialValues, missingArgFields, missingFields, missingMapFields, toolArgs } from '../panels';
+import { type PanelDecl, type PanelElement, type TableElement, type ToolButton, panelRows, fillMapButton, tableOf, fillTemplate, initialValues, missingArgFields, missingFields, missingMapFields, toolArgs } from '../panels';
 import { host } from '../shell/host';
 
 // A panel a plugin declared as elements (stage 118), drawn with the page's own controls. A
@@ -15,8 +15,9 @@ export function DeclaredPanel({ panel, onPrompt, onRunTool, onClose, busy }: {
   /** Closes the panel; drawn as a button beside its title when given. */
   onClose?: () => void;
   onPrompt: (text: string) => void;
-  /** Runs a tool button's call; a page without it draws tool buttons disabled. */
-  onRunTool?: (tool: string, args: Record<string, unknown>, label: string) => void;
+  /** Runs a tool button's call; a page without it draws tool buttons disabled. What it resolves
+   *  to fills the panel's tables of that tool (stage 223). */
+  onRunTool?: (tool: string, args: Record<string, unknown>, label: string) => Promise<{ status: string; content?: string } | null> | void;
   busy?: boolean;
 }) {
   const elements = panel.elements || [];
@@ -24,9 +25,86 @@ export function DeclaredPanel({ panel, onPrompt, onRunTool, onClose, busy }: {
   useEffect(() => { setValues(initialValues(panel.elements || [])); }, [panel]);
   const set = (id: string, v: string) => setValues((prev) => ({ ...prev, [id]: v }));
   const [said, setSaid] = useState('');
+  // The latest result of each tool this panel ran, for its tables (stage 223).
+  const [results, setResults] = useState<Record<string, string>>({});
+  useEffect(() => { setResults({}); }, [panel]);
+  const runTool = async (tool: string, args: Record<string, unknown>, label: string) => {
+    const res = await onRunTool?.(tool, args, label);
+    if (res && res.status === 'ran' && typeof res.content === 'string') {
+      setResults((prev) => ({ ...prev, [tool]: res.content as string }));
+    }
+  };
   const labelOf = (id: string) => {
     const el = elements.find((e) => (e.type === 'input' || e.type === 'choice' || e.type === 'source') && e.id === id);
-    return el && 'label' in el ? el.label.toLowerCase() : id;
+    return el && 'label' in el && el.label ? el.label.toLowerCase() : id;
+  };
+  const field = (el: PanelElement, i: number) => {
+    if (el.type === 'text') return <p key={i} className="declpanel-text">{el.text}</p>;
+    if (el.type === 'input') {
+      return (
+        <label key={el.id} className="declpanel-field">{el.label}
+          <input type="text" value={values[el.id] || ''} placeholder={el.placeholder}
+                 onChange={(e) => set(el.id, e.target.value)} />
+        </label>
+      );
+    }
+    if (el.type === 'source') {
+      return (
+        <label key={el.id} className="declpanel-field">{el.label}
+          <textarea value={values[el.id] || ''} rows={5} spellCheck={false} className="declpanel-source"
+                    onChange={(e) => set(el.id, e.target.value)} />
+        </label>
+      );
+    }
+    if (el.type === 'choice') {
+      return (
+        <div key={el.id} className="declpanel-field" role="radiogroup" aria-label={el.label}>
+          <span>{el.label}</span>
+          <div className="declpanel-chips">
+            {el.options.map((o) => (
+              <button key={o.value} type="button" role="radio" aria-checked={values[el.id] === o.value}
+                      className={`rschip ${values[el.id] === o.value ? 'on' : ''}`}
+                      onClick={() => set(el.id, o.value)}>{o.label}</button>
+            ))}
+          </div>
+        </div>
+      );
+    }
+    if (el.type === 'table') {
+      return <ResultTable key={`t${i}`} el={el} content={results[el.tool]}
+                          button={(elements.find((b) => b.type === 'button' && b.action === 'tool' && b.tool === el.tool) as ToolButton | undefined)?.label} />;
+    }
+    return null;
+  };
+  const button = (el: Extract<PanelElement, { type: 'button' }>, i: number) => {
+    if (el.action === 'tool') {
+      const need = missingArgFields(el, values);
+      return (
+        <button key={i} type="button" className="rsbtn" disabled={busy || !onRunTool || need.length > 0}
+                title={need.length ? `Fill in ${need.map(labelOf).join(' and ')} first`
+                                   : `Runs ${el.tool} now, without asking the agent`}
+                onClick={() => { void runTool(el.tool, toolArgs(el, values), el.label); }}>{el.label}</button>
+      );
+    }
+    if (el.action === 'map') {
+      const handler = host.keyed('panel.actions', 'map');
+      const need = missingMapFields(el, values);
+      return (
+        <button key={i} type="button" className="rsbtn" disabled={!handler || need.length > 0}
+                title={!handler ? 'This page has no map'
+                  : need.length ? `Fill in ${need.map(labelOf).join(' and ')} first`
+                  : 'Changes the layers on the map now, without asking the agent'}
+                onClick={() => handler && setSaid(handler.run({ ...el, map: fillMapButton(el, values) }, values, host.shell()))}>
+          {el.label}</button>
+      );
+    }
+    const missing = missingFields(el.template, values);
+    return (
+      <button key={i} type="button" className="rsbtn" disabled={busy || missing.length > 0}
+              title={missing.length ? `Fill in ${missing.map(labelOf).join(' and ')} first`
+                                    : fillTemplate(el.template, values)}
+              onClick={() => onPrompt(fillTemplate(el.template, values))}>{el.label}</button>
+    );
   };
   return (
     <div className="declpanel" aria-label={panel.title}>
@@ -34,74 +112,31 @@ export function DeclaredPanel({ panel, onPrompt, onRunTool, onClose, busy }: {
         {onClose && <button type="button" className="declpanel-close" aria-label={`Close ${panel.title}`}
                             title="Close this panel" onClick={onClose}>×</button>}
       </div>
-      {elements.map((el, i) => {
-        if (el.type === 'text') return <p key={i} className="declpanel-text">{el.text}</p>;
-        if (el.type === 'input') {
-          return (
-            <label key={el.id} className="declpanel-field">{el.label}
-              <input type="text" value={values[el.id] || ''} placeholder={el.placeholder}
-                     onChange={(e) => set(el.id, e.target.value)} />
-            </label>
-          );
-        }
-        if (el.type === 'source') {
-          return (
-            <label key={el.id} className="declpanel-field">{el.label}
-              <textarea value={values[el.id] || ''} rows={5} spellCheck={false} className="declpanel-source"
-                        onChange={(e) => set(el.id, e.target.value)} />
-            </label>
-          );
-        }
-        if (el.type === 'choice') {
-          return (
-            <div key={el.id} className="declpanel-field" role="radiogroup" aria-label={el.label}>
-              <span>{el.label}</span>
-              <div className="declpanel-chips">
-                {el.options.map((o) => (
-                  <button key={o.value} type="button" role="radio" aria-checked={values[el.id] === o.value}
-                          className={`rschip ${values[el.id] === o.value ? 'on' : ''}`}
-                          onClick={() => set(el.id, o.value)}>{o.label}</button>
-                ))}
-              </div>
-            </div>
-          );
-        }
-        return null;
-      })}
-      <div className="declpanel-actions">
-        {elements.map((el, i) => {
-          if (el.type !== 'button') return null;
-          if (el.action === 'tool') {
-            const need = missingArgFields(el, values);
-            return (
-              <button key={i} type="button" className="rsbtn" disabled={busy || !onRunTool || need.length > 0}
-                      title={need.length ? `Fill in ${need.map(labelOf).join(' and ')} first`
-                                         : `Runs ${el.tool} now, without asking the agent`}
-                      onClick={() => onRunTool?.(el.tool, toolArgs(el, values), el.label)}>{el.label}</button>
-            );
-          }
-          if (el.action === 'map') {
-            const handler = host.keyed('panel.actions', 'map');
-            const need = missingMapFields(el, values);
-            return (
-              <button key={i} type="button" className="rsbtn" disabled={!handler || need.length > 0}
-                      title={!handler ? 'This page has no map'
-                        : need.length ? `Fill in ${need.map(labelOf).join(' and ')} first`
-                        : 'Changes the layers on the map now, without asking the agent'}
-                      onClick={() => handler && setSaid(handler.run({ ...el, map: fillMapButton(el, values) }, values, host.shell()))}>
-                {el.label}</button>
-            );
-          }
-          const missing = missingFields(el.template, values);
-          return (
-            <button key={i} type="button" className="rsbtn" disabled={busy || missing.length > 0}
-                    title={missing.length ? `Fill in ${missing.map(labelOf).join(' and ')} first`
-                                          : fillTemplate(el.template, values)}
-                    onClick={() => onPrompt(fillTemplate(el.template, values))}>{el.label}</button>
-          );
-        })}
-      </div>
+      {panelRows(elements).map((r) => (r.row === 'buttons'
+        ? <div key={`b${r.items[0].i}`} className="declpanel-actions">{r.items.map(({ el, i }) => button(el, i))}</div>
+        : field(r.el, r.i)))}
       {said && <p className="declpanel-said" role="status">{said}</p>}
+    </div>
+  );
+}
+
+/** A table of a tool button's latest result (stage 223). Cells are text: a value from a tool is
+ *  never drawn as markup. */
+function ResultTable({ el, content, button }: { el: TableElement; content?: string; button?: string }) {
+  const title = el.label ? <div className="declpanel-tabletitle">{el.label}</div> : null;
+  if (content === undefined) {
+    return <div className="declpanel-table">{title}<p className="declpanel-text muted">Press {button || 'its button'} to fill this table.</p></div>;
+  }
+  const t = tableOf(el, content);
+  if ('problem' in t) return <div className="declpanel-table">{title}<p className="declpanel-text muted">{t.problem}</p></div>;
+  return (
+    <div className="declpanel-table">
+      {title}
+      <table>
+        <thead><tr>{t.head.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
+        <tbody>{t.rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
+      </table>
+      {t.more > 0 && <p className="declpanel-text muted">and {t.more} more</p>}
     </div>
   );
 }

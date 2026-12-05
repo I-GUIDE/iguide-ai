@@ -209,3 +209,11 @@ def test_create_mode_tests_a_panel_as_data():
         assert tested["ok"] and tested["kind"] == "panel" and tested["panel"]["title"] == "Buffer", tested
     finally:
         identity.reset_user(token)
+
+
+def test_a_user_s_panel_may_show_its_own_tool_s_result_as_a_table():
+    table = {"type": "table", "tool": "ring_buffer", "columns": [{"key": "distance_m", "label": "Distance"}]}
+    assert sp.check(package({**PANEL, "elements": [*PANEL["elements"], table]}))["ok"]
+    other = {**table, "tool": "dem_for_region"}
+    assert any("no tool button of this panel runs" in e
+               for e in errors(package({**PANEL, "elements": [*PANEL["elements"], other]})))

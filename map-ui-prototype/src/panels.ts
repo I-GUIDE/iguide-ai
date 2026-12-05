@@ -16,7 +16,41 @@ export type PanelElement =
   | { type: 'source'; id: string; label: string; language?: 'python' | 'markdown' | 'text' }
   | { type: 'button'; label: string; action: 'prompt'; template: string }
   | { type: 'button'; label: string; action: 'tool'; tool: string; args: Record<string, string | number | boolean> }
-  | MapButton;
+  | MapButton
+  | TableElement;
+
+/** The latest result of one of the panel's tool buttons, as a table (stage 223). `rows` names
+ *  the result's list of objects, dotted for a nested one; without it the result is one row. */
+export interface TableElement {
+  type: 'table'; tool: string; label?: string; rows?: string;
+  columns: { key: string; label: string }[];
+}
+
+/** At most this many rows are drawn; the rest are counted. */
+export const TABLE_ROWS = 50;
+
+const at = (v: any, path: string) => path.split('.').reduce((o, k) => (o != null && typeof o === 'object' ? o[k] : undefined), v);
+
+function cell(v: unknown): string {
+  if (v === null || v === undefined || v === '') return '—';
+  if (typeof v === 'number') return Number.isInteger(v) ? v.toLocaleString('en-US') : v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  if (typeof v === 'object') { const t = JSON.stringify(v); return t.length > 80 ? `${t.slice(0, 79)}…` : t; }
+  return String(v);
+}
+
+/** A table's cells from a tool's result text, as text (never markup), or why there are none. */
+export function tableOf(el: TableElement, content: string):
+    { head: string[]; rows: string[][]; more: number } | { problem: string } {
+  let data: any;
+  try { data = JSON.parse(content); } catch { return { problem: 'The result is not JSON, so there is no table to draw.' }; }
+  const picked = el.rows ? at(data, el.rows) : data;
+  const list = Array.isArray(picked) ? picked : picked && typeof picked === 'object' ? [picked] : null;
+  if (!list) return { problem: el.rows ? `The result has no ${el.rows}.` : 'The result has no rows.' };
+  const objs = list.filter((r) => r && typeof r === 'object');
+  return { head: el.columns.map((c) => c.label),
+           rows: objs.slice(0, TABLE_ROWS).map((r) => el.columns.map((c) => cell(at(r, c.key)))),
+           more: Math.max(0, objs.length - TABLE_ROWS) };
+}
 
 export type ToolButton = Extract<PanelElement, { action: 'tool' }>;
 
@@ -108,4 +142,22 @@ export function toolArgs(button: ToolButton, values: Record<string, string>): Re
     if (filled !== '') out[k] = filled;
   }
   return out;
+}
+
+/** The panel's elements in their declared order, each run of consecutive buttons as one row
+ *  (stage 223). Until then every button was gathered into one row at the end, so a line of text
+ *  that introduces two buttons stood above all of them. */
+export type PanelRow =
+  | { row: 'buttons'; items: { el: Extract<PanelElement, { type: 'button' }>; i: number }[] }
+  | { row: 'one'; el: Exclude<PanelElement, { type: 'button' }>; i: number };
+
+export function panelRows(elements: PanelElement[]): PanelRow[] {
+  const rows: PanelRow[] = [];
+  elements.forEach((el, i) => {
+    if (el.type !== 'button') { rows.push({ row: 'one', el, i }); return; }
+    const last = rows[rows.length - 1];
+    if (last && last.row === 'buttons') last.items.push({ el, i });
+    else rows.push({ row: 'buttons', items: [{ el, i }] });
+  });
+  return rows;
 }

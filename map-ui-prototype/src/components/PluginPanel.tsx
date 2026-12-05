@@ -51,7 +51,7 @@ interface Props {
   /** A declared panel's button: put its question in the composer. */
   onPrompt: (text: string) => void;
   /** A declared panel's tool button (stage 187): run the plugin's tool for this conversation. */
-  onRunTool?: (pluginId: string, tool: string, args: Record<string, unknown>, label: string) => void;
+  onRunTool?: (pluginId: string, tool: string, args: Record<string, unknown>, label: string) => Promise<{ status: string; content?: string } | null> | void;
   onRefresh: () => void;
   cfg: AgentConfig;
   /** Whether a live agent is connected (skills live on the agent). */

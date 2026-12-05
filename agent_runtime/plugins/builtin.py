@@ -647,6 +647,12 @@ def builtin_plugins() -> List[Plugin]:
                    {"type": "input", "id": "lon", "label": "Longitude", "placeholder": "-88.21"},
                    {"type": "button", "label": "Elevation here", "action": "tool",
                     "tool": "dem_for_region", "args": {"lat": "{lat}", "lon": "{lon}"}},
+                   # What that press fetched, in the panel as well as on the map (stage 223).
+                   {"type": "table", "tool": "dem_for_region", "label": "Elevation fetched",
+                    "columns": [{"key": "min_m", "label": "Lowest (m)"},
+                                {"key": "max_m", "label": "Highest (m)"},
+                                {"key": "mean_m", "label": "Mean (m)"},
+                                {"key": "ground_resolution_m", "label": "Pixel (m)"}]},
                    # Buttons that change layers already on the map (stage 221). The page applies
                    # them as it applies a press in the layer panel; nothing reaches the server.
                    {"type": "text", "text": "Terrain layers already on the map:"},

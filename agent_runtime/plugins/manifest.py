@@ -125,7 +125,9 @@ def _always(ctx: Any) -> bool:
 # input's one line.
 
 PANEL_SLOTS = frozenset({"composer", "sidebar"})
-PANEL_ELEMENTS = frozenset({"text", "input", "choice", "source", "button"})
+PANEL_ELEMENTS = frozenset({"text", "input", "choice", "source", "button", "table"})
+#: A field of a tool's JSON result, dotted for a nested one (a table's rows and columns, stage 223).
+_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}(\.[A-Za-z_][A-Za-z0-9_]{0,63}){0,5}$")
 PANEL_ACTIONS = frozenset({"prompt", "tool", "map"})
 #: What a ``map`` button may do to layers already on the map (stage 221): the page's own layer
 #: changes, which the agent's ``map_action`` also has (a test holds the two together). A press
@@ -178,13 +180,43 @@ def validate_panel(plugin_id: str, panel: Any) -> None:
     _validate_elements(bad, elements, "elements")
 
 
+def _validate_table(bad: Callable[[str], PluginError], el: Mapping[str, Any], where: str,
+                    runs: set) -> None:
+    """A table of the latest result of one of the panel's own tool buttons (stage 223): ``rows``
+    names the result's list of objects (dotted; absent, the result itself is one row), and each
+    column a field of a row. The page draws the values as text."""
+    unknown = sorted(set(el) - {"type", "tool", "rows", "columns", "label"})
+    if unknown:
+        raise bad(f"{where}: unknown key {unknown[0]}")
+    if el.get("tool") not in runs:
+        raise bad(f"{where}: table names {el.get('tool')}, which no tool button of this panel runs")
+    if el.get("rows") is not None and not (isinstance(el["rows"], str) and _PATH_RE.match(el["rows"])):
+        raise bad(f"{where}: rows must be a field name of the result, dotted for a nested one")
+    if el.get("label") is not None and not _text(el["label"], 60):
+        raise bad(f"{where}: label needs 1 to 60 characters")
+    columns = el.get("columns")
+    if not isinstance(columns, list) or not 0 < len(columns) <= 8:
+        raise bad(f"{where}: columns must be 1 to 8 entries of {{key, label}}")
+    for c in columns:
+        if not isinstance(c, Mapping) or not isinstance(c.get("key"), str) or not _PATH_RE.match(c["key"]):
+            raise bad(f"{where}: a column's key must be a field name of a row, dotted for a nested one")
+        if not _text(c.get("label"), 40):
+            raise bad(f"{where}: a column's label needs 1 to 40 characters")
+
+
 def _validate_elements(bad: Callable[[str], PluginError], elements: List[Any], name: str) -> None:
     fields: Dict[str, Any] = {}
+    # The tools this panel's buttons run, which a table may show the result of (stage 223).
+    runs = {el.get("tool") for el in elements if isinstance(el, Mapping)
+            and el.get("type") == "button" and el.get("action") == "tool"}
     for i, el in enumerate(elements):
         where = f"{name}[{i}]"
         if not isinstance(el, Mapping) or el.get("type") not in PANEL_ELEMENTS:
             raise bad(f"{where}: type must be one of {sorted(PANEL_ELEMENTS)}")
         kind = el["type"]
+        if kind == "table":
+            _validate_table(bad, el, where, runs)
+            continue
         if kind == "text":
             if not _text(el.get("text"), 500):
                 raise bad(f"{where}: text needs 1 to 500 characters")

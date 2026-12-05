@@ -740,7 +740,10 @@ layers already on the map, naming them by what drew them, their source, label or
 the page with nothing sent to the server ([stage 221](agent-architecture-changes.md#stage-221)).
 A user's own plugin declares a panel the same way, elements only, its tool buttons limited to its
 own tool, opened from its row in Tools > Installed
-([stage 222](agent-architecture-changes.md#stage-222)).
+([stage 222](agent-architecture-changes.md#stage-222)). A table of the latest result of a panel's
+own tool button, and elements drawn in their declared order
+([stage 223](agent-architecture-changes.md#stage-223)). Not yet: a layer list or a legend as
+panel elements.
 
 - **Where a panel goes:**
   - a section in the Plugins sidebar;
