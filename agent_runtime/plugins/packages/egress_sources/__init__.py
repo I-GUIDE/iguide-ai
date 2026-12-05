@@ -22,19 +22,14 @@ the URL.
 from __future__ import annotations
 
 import json
-import re
 from typing import Any, Iterable, List, Mapping, Optional
 
 from agent_runtime.plugins.manifest import BOTH, Plugin
 
-#: The proxy's line in a run's stderr (``gateway/egress/log.note_for_run``).
-REACHED_RE = re.compile(r"^\[egress\] reached through the proxy: (.+)$", re.MULTILINE)
-
-#: The install phase reaches these; they are not a source of the answer's data.
-PACKAGE_HOSTS = frozenset({"pypi.org", "files.pythonhosted.org"})
-
-#: The tools whose results carry a run's egress note.
-RUN_TOOLS = frozenset({"execute_code"})
+#: One reading of the proxy's line, shared with the Sources line (stage 304).
+from agent_runtime.source_catalog import (EGRESS_REACHED_RE as REACHED_RE,  # noqa: F401
+                                          EGRESS_RUN_TOOLS as RUN_TOOLS, PACKAGE_HOSTS,
+                                          egress_hosts)
 
 #: Stage 303: the first wording ("name where it came from in its sources") read as a user's
 #: complaint. On the server the model answered "You're right — …" with a note about sources, which
@@ -68,10 +63,9 @@ def reached_hosts(results: Iterable[Any]) -> List[str]:
     for result in results or ():
         if not isinstance(result, Mapping) or result.get("name") not in RUN_TOOLS:
             continue
-        for line in REACHED_RE.findall(_stderr(result.get("content"))):
-            for host in (h.strip().lower().rstrip(".") for h in line.split(",")):
-                if host and host not in PACKAGE_HOSTS and host not in hosts:
-                    hosts.append(host)
+        for host in egress_hosts(_stderr(result.get("content"))):
+            if host not in hosts:
+                hosts.append(host)
     return hosts
 
 

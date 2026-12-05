@@ -405,3 +405,43 @@ def test_bridge_calls_record_their_lineage_within_the_run(tmp_path, monkeypatch)
     assert ("call:run1", lineage.READ, f"artifact:{fid}") in g.edges
     hosts = [s.get("names", [None])[0] for s in g.sources_upstream(["run1"])]
     assert any("planetarycomputer" in str(h) or "Planetary Computer" in str(h) for h in hosts)
+
+
+def _egress_run(hosts, exit_code=0):
+    """A run's result as `execute_code` returns it, with the proxy's own note on stderr."""
+    from gateway.egress import log
+
+    note = log.note_for_run([{"host": h, "allowed": True, "code": 200, "run": "r1"} for h in hosts])
+    return {"exit_code": exit_code, "stdout": "110.02", "stderr": "warning\n" + note}
+
+
+def test_the_sources_line_names_what_the_code_fetched_through_the_egress_proxy():
+    """Stage 304: on the server (egress A) neither arm's Sources line named a host the code
+    fetched from, because the line read only the tool bridge's record; the proxy's note was on
+    stderr. Catalogued hosts read as their entry, others as the host, registries not at all."""
+    from agent_runtime import source_catalog
+
+    run = _egress_run(["pypi.org", "api.census.gov", "api.censusreporter.org",
+                       "planetarycomputer.microsoft.com", "sentinel2l2a01.blob.core.windows.net",
+                       "api.weather.gov", "files.pythonhosted.org"])
+    got = source_catalog.source_of("execute_code", {"code": ""}, json.dumps(run))
+    statements = [s for s, _ in got]
+    census = next(s for s in source_catalog.CATALOG if s.id == "census_data")
+    pc = next(s for s in source_catalog.CATALOG if s.id == "planetary_computer")
+    assert source_catalog._statement(census) in statements
+    assert statements.count(source_catalog._statement(pc)) == 1, "two hosts of one source, named once"
+    assert "api.weather.gov (fetched by the code)" in statements
+    assert not any("pypi" in s or "pythonhosted" in s for s in statements)
+    line = source_catalog.sources_line("I = 0.597.", source_catalog.sources_of(
+        [({"args": {"code": ""}}, {"name": "execute_code", "tool_call_id": "c1",
+                                   "content": json.dumps(run)})]))
+    assert "api.weather.gov (fetched by the code)" in line and census.name in line
+
+
+def test_a_run_with_no_egress_note_adds_no_source_and_other_tools_ignore_the_note():
+    from agent_runtime import source_catalog
+
+    assert source_catalog.source_of("execute_code", {"code": ""},
+                                    json.dumps({"exit_code": 0, "stdout": "", "stderr": ""})) == []
+    assert not any("weather" in s for s, _ in source_catalog.source_of(
+        "web_search", {}, json.dumps(_egress_run(["api.weather.gov"]))))

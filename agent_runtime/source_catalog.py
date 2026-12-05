@@ -328,7 +328,44 @@ def source_of(tool: str, args: Any, content: Any) -> List[Tuple[str, List[str]]]
             for item in source_of(str(bc["name"]), bc.get("args"), res):
                 if item not in out:
                     out.append(item)
+    # Data the code fetched itself through the egress proxy (stage 304): the run's result carries
+    # the proxy's record of the hosts it reached (`gateway/egress/log.note_for_run`, appended to
+    # stderr). HTTPS hides the path, so the record, and the source, is the host.
+    if tool in EGRESS_RUN_TOOLS:
+        for host in egress_hosts(payload.get("stderr")):
+            hs = by_host(host)
+            item = ((_statement(hs), [hs.name, *hs.aliases, host]) if hs is not None
+                    else (f"{host} (fetched by the code)", [host, _site(host)]))
+            if all(item[0] != stated for stated, _ in out):
+                out.append(item)
     return out
+
+
+#: The egress proxy's line in a run's stderr (``gateway/egress/log.note_for_run``).
+EGRESS_REACHED_RE = re.compile(r"^\[egress\] reached through the proxy: (.+)$", re.MULTILINE)
+
+#: The install phase reaches these; they are not a source of the answer's data.
+PACKAGE_HOSTS = frozenset({"pypi.org", "files.pythonhosted.org"})
+
+#: The tools whose results carry a run's egress note.
+EGRESS_RUN_TOOLS = frozenset({"execute_code"})
+
+
+def egress_hosts(stderr: Any) -> List[str]:
+    """The hosts a run reached through the egress proxy, package registries left out, in the order
+    first reached."""
+    hosts: List[str] = []
+    for line in EGRESS_REACHED_RE.findall(str(stderr or "")):
+        for host in (h.strip().lower().rstrip(".") for h in line.split(",")):
+            if host and host not in PACKAGE_HOSTS and host not in hosts:
+                hosts.append(host)
+    return hosts
+
+
+def _site(host: str) -> str:
+    """The site a host is usually cited by: its last two labels ("arcgis.com")."""
+    labels = host.split(".")
+    return ".".join(labels[-2:]) if len(labels) > 2 else host
 
 
 def sources_of(pairs: Iterable[Tuple[Dict[str, Any], Dict[str, Any]]],

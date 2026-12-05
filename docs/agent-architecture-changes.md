@@ -328,6 +328,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 301 | [Per-user egress profiles, measured on the server](#stage-301) | 2026-12-05 | Stage G2.1's profiles run live for the first time, on dsh 1934f6b with a scratch proxy at level `geodata`. The same code in two users' turns, back to back: the user at `packages` was refused all four hosts, and the user at `geodata` with one added host reached the two geodata hosts and that host, and was refused the fourth. Twice, the same verdicts. A refusal reaches the code as a certificate failure; the `[egress]` line on stderr is what names the cause. No code change |
 | 302 | [Users' keys at the proxy, measured on the server; a GET-only refusal says why](#stage-302) | 2026-12-05 | Stage 294 run on the server against real hosts, on cc21f64: the key reached only httpbin.org, decrypted under the proxy's CA; two other hosts were spliced with their public certificates and carried no Authorization; GET only refused a POST; and the key was in no log, output or store. The one gap: the run's note said only "refused by the egress proxy" for the GET-only refusal. It now names the method and the switch, and every note names the panel the page shows (Tools, not Plugins). 2 tests |
 | 303 | [egress_sources measured: hosts named 5 of 5, but its retry cost three answers](#stage-303) | 2026-12-05 | Stage 253's plugin on the server, six questions with network, plugin on against off. On: the answer named a fetched host 5 of 5 times, against 0 of 5 off. But the model read the observation as a user's complaint ("You're right — …") and its note about sources replaced the answer: 3 of 5 fires lost the computed result, so on scored 3 of 6 correct against off's 5 of 6. The observation now says it is the host's, and asks for the whole answer again with the sources added. Plugin text only; not re-measured. 1 test |
+| 304 | [The Sources line names what the code fetched through the egress proxy](#stage-304) | 2026-12-05 | Egress A found that neither arm's Sources line named a host the code fetched from: the line (stage 45) read the tool bridge's record and not the proxy's note on stderr. `source_catalog.source_of` now reads that note for `execute_code`: a catalogued host reads as its entry, any other as the host, package registries not at all. Deterministic and no model call, so the plan's "the Sources line names it" no longer depends on the model or on egress_sources' retry. The plugin reads the note through the same function. 2 tests |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -28398,4 +28399,48 @@ is unused.
 
 **Not measured:** the reworded observation. It needs egress A's plugin-on arm again on this
 commit; the measure is correct answers back at the off arm's rate with the hosts still named.
+
+## Stage 304 — The Sources line names what the code fetched through the egress proxy {#stage-304}
+
+The plan's line for network access reads "every URL a run fetched appears in the turn's record, and
+the Sources line names it". [Stage 253](#stage-253) met the first half, since the proxy's note is in
+each run's result. For the second half it added a check, `egress_sources`, that asks the model to
+name the hosts. Egress A ([stage 303](#stage-303)) measured both halves. With the plugin, the answer
+named a host in its body 5 of 5 times. In both arms the generated **Sources:** line named none:
+it carried only catalogue entries (TIGERweb, OSM, 3DEP). And the plugin's retry cost three
+answers.
+
+**Why the line missed them.** The Sources line is rendered from the record (stage 45,
+`source_catalog.sources_of`, appended after the answer by `supervisor/graph.py`). For a code run
+it read the files the run was given and the tool bridge's calls (`bridge_calls`). It did not read
+the egress proxy's note, which `execute_code` appends to the run's stderr as "[egress] reached
+through the proxy: <hosts>". Most hosts those runs reached are catalogued already: Census,
+Census Reporter, Planetary Computer and its blob host, OSRM. They were never looked up.
+
+**Change** (`agent_runtime/source_catalog.py`, about thirty lines):
+- `source_of` reads the note for `execute_code` (`egress_hosts`).
+- A host in the catalogue reads as its entry, with what it leaves out and its licence. A host
+  outside it reads as "<host> (fetched by the code)". Package registries (`pypi.org`,
+  `files.pythonhosted.org`) are left out: they are the install phase.
+- Two hosts of one source (`planetarycomputer.microsoft.com` and its blob host) are named once.
+- The note's pattern, the registries and the run tools live in `source_catalog` now. The
+  `egress_sources` plugin imports them, so one function reads the proxy's line for both.
+
+As with every source, a host is named only when the answer's figures trace to that run, or when
+no figure traces to any result. That is `sources_of`'s existing rule.
+
+**What this means for `egress_sources`.** Its check still runs on the model's answer, which does
+not yet carry the Sources line, so it still fires whenever the body names no host. Its retry is
+now a second route to a result the record already gives, at a model call per fetching turn and,
+as measured, a risk to the answer. The observation is left as [stage 303](#stage-303) worded it,
+because the server is re-measuring that wording on `17a82aa`. Whether the plugin stays on by
+default once the line names the hosts is for the user to decide after that rerun.
+
+**Tests (2)** in `test_code_bridge.py`:
+- A run whose note lists registries, Census, Census Reporter, both Planetary Computer hosts and an
+  uncatalogued host. The Sources line names the catalogued ones by entry and the other by host,
+  names Planetary Computer once, and names no registry.
+- A run with no note adds no source, and another tool's result carrying the note adds none.
+
+**Not measured:** the line in a live turn with egress on.
 
