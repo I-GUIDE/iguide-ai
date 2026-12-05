@@ -167,12 +167,21 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
     started = time.monotonic()
     executor = executor if executor is not None else ce.get_code_executor()
     code = "\n".join(source_of(nb["cells"][i]) for i in picked)
-    installed, install_error = _install(executor, session, code, list(dependencies or []))
+    kernel = live_kernels.get(ws, rel)
+    notes: List[str] = []
+    # A kernel outside the sandbox (stage 193.3, the hub) has its own packages: the sandbox's
+    # install step would install where that kernel cannot import from.
+    elsewhere = (kernel.backend if kernel is not None else live_kernels.chosen_backend()) != live_kernels.SANDBOX
+    if elsewhere:
+        installed, install_error = [], None
+        if dependencies:
+            notes.append(f"not installed: {', '.join(dependencies)}. This kernel runs on the hub, with the "
+                         "hub's packages; a cell with %pip install adds one there")
+    else:
+        installed, install_error = _install(executor, session, code, list(dependencies or []))
     if install_error:
         return {"ok": False, "path": rel, "error": install_error}
-    kernel = live_kernels.get(ws, rel)
     new_kernel = kernel is None
-    notes: List[str] = []
     if kernel is None:
         try:
             kernel, evicted = live_kernels.start(ws, rel, executor=executor,
@@ -267,6 +276,11 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
         notes.append("the cell was interrupted (KeyboardInterrupt); the kernel kept its other state")
     if installed:
         out["installed"] = installed
+    live = live_kernels.get(ws, rel)
+    if live is not None and live.backend != live_kernels.SANDBOX:
+        where = getattr(live.channel, "where", "")
+        notes.append(f"this kernel runs on the {live.backend}, with its packages and network; a file a "
+                     f"cell writes is there{f' (in {where})' if where else ''}, not in the working directory")
     if stale:
         out["not_written"] = {"cells": stale, "why": "the cell was edited while it ran"}
     if files:

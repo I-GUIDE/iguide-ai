@@ -18,7 +18,7 @@ import type { Shell } from '../../shell/plugin';
 import { useStore } from '../../shell/store';
 import { tabKey } from '../../shell/tabs';
 import { Icon } from './icons';
-import { argsFor, cellValues, cellsPhrase, notes, runLine, toolControl } from './model';
+import { argsFor, cellValues, cellsPhrase, notes, runLine, toolControl, whereLine } from './model';
 import { htmlFrame, htmlHeight, ipynbText, joined, markdownBlocks, shown, spans,
          type NbCell, type Shown } from './nb';
 import { BACKEND, KEY, clearSelection, clickCell, loadPanel, nbStore, openBook, quietRead } from './store';
@@ -271,6 +271,7 @@ export function NotebookPane({ instance }: { instance?: string }) {
       </div>
       <div className="nb-cells">
         {notes(panel).map((t) => <p key={t} className="nb-honest">{t}</p>)}
+        {whereLine(book.kernel) && <p className="nb-honest">{whereLine(book.kernel)}</p>}
         {selection && selection.path === path ? (
           <p className="nb-honest" role="status">
             Selected: {cellsPhrase(selection.cells)}. Your messages are about {selection.cells.length === 1 ? 'it' : 'them'} until you clear it.

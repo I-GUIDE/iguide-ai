@@ -201,6 +201,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 193 | [Test a notebook on the platform's JupyterHub, as a dedicated test account](#stage-193) | 2026-12-04 | The maintainer's ask. A built-in plugin package, `platform_jupyter`, binds `notebook_test_on_platform` in the single loop when the deployment sets the hub's URL, a test account and its token. It uploads the notebook and the files its cells name, runs the code cells in a fresh kernel over the Jupyter kernel websocket, writes the outputs back, and removes the run's directory. The user approves every run. One core line: the token's name joins `SECRET_NAMES`. Not yet run against a real hub |
 | 193.1 | [platform_jupyter checked against a real Jupyter server](#stage-193-1) | 2026-12-04 | `hub.py` checked against JupyterHub 6.2 and jupyter_server 2.21 and run against a real jupyter_server: cleanup runs inside the kernel (the contents API's DELETE sends files to the trash and cannot remove hidden files), the base path is no longer doubled, a failed spawn is reported at once, display updates and binary frames are read. Found only on the real server: a 404 has a body, and the request after an interrupt is answered "aborted". 5 tests against a real server |
 | 193.2 | [Design: a gateway home for the hub token (not built)](#stage-193-2) | 2026-12-04 | For `AGENT_GATEWAY_NO_SECRETS=1` deployments: a hub proxy beside the search proxy holds the hub's URL, account and token, allows only the test account's run root and the kernels it started, and keeps a record of runs a judge could read. Design only |
+| 193.3 | [The live notebook kernel on a local JupyterHub](#stage-193-3) | 2026-12-05 | Asked: "try connecting to a local jupyterhub env … investigate how they may work together". A hub kernel behind `notebook_execute` and the pane (`AGENT_NOTEBOOK_KERNEL=hub`, local and dev mode), measured against JupyterHub 6.2.0; `scripts/local_jupyterhub/` |
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
@@ -21319,6 +21320,120 @@ every gateway service.
 that a non-gateway deployment keeps the direct path (the default here)? (2) Is the 2-hour id
 lifetime right, given the 1,800 s run cap? (3) Should the record of runs feed a judge in the
 first slice, or later?
+
+## Stage 193.3 — The live notebook kernel on a local JupyterHub {#stage-193-3}
+
+**Why.** The user, after stage 210.5: "The current notebook execution env is great. Can we make a
+branch and try connecting to a local jupyterhub env? I do not have info about the one used on the
+platform yet but I want to investigate how they may work together." Branch `dsh-jupyterhub-local`.
+Stage 193's hub plugin had only been checked against a bare `jupyter_server` with the hub's user API
+stubbed (193.1). Its live run on the platform (step 2) is still on hold.
+
+**A real hub, locally** (`scripts/local_jupyterhub/`: `start.sh` and `jupyterhub_config.py`).
+
+- It runs JupyterHub 6.2.0 with configurable-http-proxy, a dummy login, and
+  `SimpleLocalProcessSpawner`, so each user's server is a local process. Users get JupyterLab.
+- A service with `admin:users`, `admin:servers` and `tokens` mints a user's 24-hour token. That
+  stands in for however the platform will hand one over, which is not known yet. The minted
+  token carried the hub's default user scopes (`servers!user=alice`,
+  `access:servers!user=alice`, …).
+- Everything stays on loopback (ports 8010, 8091 and 8092) under `$LOCAL_HUB_DIR`.
+- From a cold directory the script installed and started the hub. Once the hub was installed, a
+  restart took 2 s. Its first version never returned: the backgrounded subshell kept the script's
+  output open. The hub is now started with every descriptor redirected.
+
+**1. Stage 193's tool, unchanged, against the real hub.** `notebook_test_on_platform` ran a
+five-cell notebook in 6.2 s, including starting alice's server (4.8 s, from the hub's log). It
+uploaded the notebook, opened a kernel over the websocket, and cleaned up through the kernel. Cell
+4 failed with `ModuleNotFoundError: numpy`, because the local hub's environment has only JupyterLab
+and ipykernel. That is the difference the tool exists to report: a notebook that runs in the
+sandbox can fail on the hub.
+
+**2. The live kernel on the hub** (new). `live_kernels` drives any `KernelChannel`: one kernel
+message sent, the next received, and the three operations interrupt, restart and shutdown.
+`notebook.protocol` already reads both the bridge's messages and a hub websocket's frames. So the
+hub needed a channel (`platform_jupyter/hub_kernel.py`, `HubChannel`), not a second notebook tool.
+
+- The server is started if needed. A session opens in `iguide-agent/<the conversation's workspace
+  name>/<the notebook's folder>` in the account's home, one folder per conversation.
+- The kernel's websocket carries the messages. Interrupt and restart are the server's REST calls,
+  and shutdown ends the session.
+- `live_kernels.register_launcher` lets a plugin add a backend, and `AGENT_NOTEBOOK_KERNEL` chooses
+  one: unset is the sandbox, as before. An unknown name is refused, and the refusal names the
+  known ones. The plugin registers `hub`.
+- **Local and dev mode only** (`hub_kernel.allowed`). The hub tool of stage 193 asks the user
+  before each run, because the platform's account is shared. A kernel behind `notebook_execute`
+  would not ask. How each user's own token reaches the agent is the open question that decides
+  this.
+
+**Measured** (the notebook tools unchanged, Lumen deepseek-v4-flash for the turn):
+
+- **Calls.** A warm call took 0.06 s. The first call of a kernel took 3.95 s. 3.0 s of that was the
+  sandbox's package probe (`preinstalled`), which a hub kernel does not need and now skips. The
+  first such probe in a fresh process took most of a 32 s first call.
+- **State.** It was kept across calls. A cell past its 10 s limit was interrupted, and the kernel
+  kept `x`.
+- **Restart, first version: 1 run in 5 waited 90 s, then reported the kernel dead.**
+  - The REST restart took 123 ms. The silent request the host sends after it arrived while the
+    new kernel was starting, and jupyter_server dropped it.
+  - A probe that waited 5 s before sending was answered in 0.02 s.
+  - Asking `kernel_info` until the shell answered fixed 4 runs in 5. The fifth lost the iopub
+    idle: shell answers before iopub is subscribed again. That is the slow-joiner case the
+    sandbox bridge's `nudge` covers (stage 210).
+  - `HubChannel._answers` now waits for the nudge's iopub message: 12 of 12 restarts answered, in
+    0.4 to 1.3 s.
+- **Shutdown.** It left 0 sessions on the hub.
+- **A turn in the browser** ("create growth.ipynb … run each cell in the live kernel") took 44 s.
+  - The pane's kernel pill read "A live kernel (hub) … 3 cell(s) run in it".
+  - `os.getcwd()` printed the hub account's folder, and `rates.csv` was there, in alice's home on
+    the hub.
+
+**What is different on the hub, and is said where it is seen.**
+
+- **Packages.** The kernel has the hub's packages, so `notebook_execute`'s `dependencies` are not
+  installed into the sandbox, where that kernel cannot import from. The result says so and points
+  at `%pip install` in a cell.
+- **Files.** A file a cell writes is on the hub, not in the conversation's working directory. The
+  run's notes say where, and nothing is offered as a download.
+- **The pane.** The panel's declared text no longer says "in the sandbox, with no network", which
+  was false on the hub (seen in the screenshot). The pane says where the kernel runs from the
+  kernel's own state (`whereLine`):
+  - JupyterHub, with the hub's packages and network;
+  - the sandbox, with no network;
+  - a local process (local mode), not a sandbox.
+- **The notebook file.** It stays in the working directory, so the pane and the agent's tools read
+  it as before. Only the kernel is on the hub.
+
+**How the two can work together** (findings, for a decision once the platform's hub is known):
+
+1. **The hub tests what the sandbox built** (stage 193, works). The sandbox is where a notebook is
+   worked on, and the hub is the check that it runs where readers run it.
+2. **The hub is the kernel** (this stage, opt-in). The user's packages, data and network on the
+   hub, driven from the same pane and tools. Its gap is that it uses two filesystems: the notebook
+   is in the conversation, while files the cells read and write are on the hub.
+3. **The hub is the notebook's home** (not built). Write the `.ipynb` through the contents API
+   too, so JupyterLab and the pane show the same file and the user can carry on in JupyterLab.
+   It needs a rule for concurrent edits: JupyterLab saves the whole file, and so do the tools.
+4. **Questions only the platform can answer:**
+   - how the agent gets each user's hub token (a hub OAuth service, or an exchange from the
+     platform's JWT);
+   - whether the agent can reach the hub's network;
+   - the hub's image and kernels;
+   - its idle culler;
+   - whether a run there should ask first.
+
+**Tests.** `rag_pipeline/tests/plugin_packages/platform_jupyter/test_hub_kernel.py` holds:
+
+- the channel's contract against a fake hub and websocket: ready, a cell, interrupt and restart
+  as REST calls, the restart waiting for iopub and not only shell, and a closed websocket;
+- the backend switch and its refusal;
+- the mode gate, and the per-conversation folder;
+- `notebook_execute` on a backend other than the sandbox (no sandbox install; notes on packages
+  and files);
+- with `AGENT_TEST_JUPYTERHUB_URL`, `_USER` and `_TOKEN`, the tools on a real hub: 3 of 3 passed
+  in about 11 s each, 10 s of it the deliberate time-out cell.
+
+`notebook.check.ts` holds the pane's `whereLine`.
 
 ## Stage 210 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-210}
 

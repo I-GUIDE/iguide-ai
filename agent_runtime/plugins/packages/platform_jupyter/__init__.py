@@ -446,6 +446,12 @@ def prompt_sections(ctx: Any) -> Optional[List[str]]:
             "notebook_run in the sandbox first; test it there once it runs.\n"]
 
 
+# A live notebook kernel on the hub, for notebook_execute and the pane (stage 193.3).
+from agent_runtime import live_kernels as _live_kernels  # noqa: E402
+from . import hub_kernel as _hub_kernel  # noqa: E402
+
+_live_kernels.register_launcher(_hub_kernel.NAME, _hub_kernel.launch)
+
 PLUGIN = Plugin(
     id="platform_jupyter", peers=ANALYZE, order=206, tools=_tools, when=_when,
     before_tool=_before_tool, prompt_sections=prompt_sections,

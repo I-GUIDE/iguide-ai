@@ -5,7 +5,7 @@ import type { PanelDecl } from '../../panels';
 import { describeRun } from '../../panelRun';
 import type { NbCell, NotebookEvent } from './nb';
 import { EMPTY_STATE, type TabMarks, applyEvent, argsFor, cellValues, cellsPhrase, chipText, keepSelection, notes,
-         placeholderFor, runLine, selectCells, selectionRequest, tabMove, toolControl } from './model';
+         placeholderFor, runLine, selectCells, selectionRequest, tabMove, toolControl, whereLine } from './model';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -18,7 +18,7 @@ const eq = (name: string, got: unknown, want: unknown) => {
 const panel: PanelDecl = {
   title: 'Notebook', slot: 'composer', widget: 'notebook',
   controls: [
-    { type: 'text', text: 'Cells run in a live kernel in the sandbox, with no network.' },
+    { type: 'text', text: 'Cells run in a live kernel that keeps its variables between runs.' },
     { type: 'input', id: 'path', label: 'Notebook' },
     { type: 'input', id: 'index', label: 'Cell' },
     { type: 'source', id: 'source', label: 'Cell source', language: 'python' },
@@ -36,7 +36,7 @@ const broken = code('print(totl)\n', [{ output_type: 'error', ename: 'NameError'
                                         traceback: ['\u001b[0;31mNameError\u001b[0m: name \'totl\' is not defined'] }]);
 const book = (path: string, cells: NbCell[]): NotebookEvent => ({ path, notebook: { cells }, kernel: { state: 'none' } });
 
-eq('the declared text is shown as it is', notes(panel), ['Cells run in a live kernel in the sandbox, with no network.']);
+eq('the declared text is shown as it is', notes(panel), ['Cells run in a live kernel that keeps its variables between runs.']);
 eq('a declared control is found by its label', toolControl(panel, 'Save cell')?.tool, 'notebook_edit');
 eq('an undeclared one is not', toolControl(panel, 'Delete cell'), null);
 eq('no declaration, no buttons', toolControl(null, 'Run all'), null);
@@ -113,6 +113,12 @@ eq('a run that failed in a cell says so in words, not [object Object], and ends 
   eq('a listing touches no tab', tabMove({ notebooks: [{ path: 'a.ipynb', where: 'working directory' }] }, marks), null);
   eq('nothing to show touches no tab', tabMove({ ...book('', []), tool: 'notebook_edit' }, marks), null);
 }
+
+eq('the pane says where the kernel runs, from its state (stage 193.3)',
+   [whereLine({ state: 'running', backend: 'hub' })?.startsWith('This kernel runs on JupyterHub'),
+    whereLine({ state: 'running', backend: 'docker' })?.includes('no network'),
+    whereLine({ state: 'running', backend: 'local-unsafe' })?.includes('not in a sandbox'),
+    whereLine({ state: 'none' }), whereLine(undefined)], [true, true, true, null, null]);
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all notebook checks pass');

@@ -43,13 +43,19 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 from agent_runtime import fork_safe
 
 logger = logging.getLogger(__name__)
 
 IDLE_ENV = "AGENT_NOTEBOOK_KERNEL_IDLE_S"
+#: Where a new kernel runs: unset or "sandbox" for the code-execution sandbox; any other value
+#: names a launcher a plugin registered (stage 193.3: "hub", platform_jupyter's JupyterHub).
+BACKEND_ENV = "AGENT_NOTEBOOK_KERNEL"
+SANDBOX = "sandbox"
+#: name -> launch(workspace, path) -> KernelChannel, for kernels outside the sandbox.
+LAUNCHERS: Dict[str, Callable[..., Any]] = {}
 MAX_ENV = "AGENT_NOTEBOOK_KERNELS_MAX"
 START_SECONDS = 120            # from launch to the bridge's "ready"
 STDERR_KEEP = 4000             # characters of the bridge's stderr kept for an error message
@@ -62,6 +68,17 @@ class KernelUnavailable(RuntimeError):
 def bridge_source() -> str:
     """The bridge's text, passed to the sandbox's Python as ``-c``. It is never run here."""
     return (Path(__file__).with_name("kernel_bridge.py")).read_text(encoding="utf-8")
+
+
+def register_launcher(name: str, launch: Callable[..., Any]) -> None:
+    """A plugin's way to run kernels elsewhere than the sandbox: ``launch(workspace, path)``
+    returns a ``KernelChannel`` whose first message is ``{"bridge": "ready"}``."""
+    LAUNCHERS[name] = launch
+
+
+def chosen_backend() -> str:
+    """The backend new kernels start on (``BACKEND_ENV``): "sandbox", or a launcher's name."""
+    return (os.environ.get(BACKEND_ENV) or SANDBOX).strip().lower() or SANDBOX
 
 
 def idle_seconds() -> float:
@@ -386,7 +403,14 @@ def start(workspace: Path, path: str, *, executor: Any = None,
     evicted = _make_room()
     parent = Path(path).parent.as_posix()
     cwd = "" if parent in (".", "") else parent.strip("/")
-    channel = _launch(executor, Path(workspace), cwd, deps_cache)
+    backend = chosen_backend()
+    if backend == SANDBOX:
+        channel = _launch(executor, Path(workspace), cwd, deps_cache)
+    elif backend in LAUNCHERS:
+        channel = LAUNCHERS[backend](Path(workspace), str(path))
+    else:
+        raise KernelUnavailable(f"{BACKEND_ENV}={backend!r} names no kernel backend; known: "
+                                f"{', '.join([SANDBOX, *sorted(LAUNCHERS)])}")
     _wait_ready(channel, START_SECONDS)
     kernel = LiveKernel(key=_key(workspace, path), channel=channel)
     with _LOCK:

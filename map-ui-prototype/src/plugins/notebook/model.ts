@@ -170,6 +170,20 @@ export function argsFor(button: ToolButton, values: Record<string, string>): Rec
   return out;
 }
 
+/** Where this notebook's kernel runs, from its state (stage 193.3): the sandbox has no network
+ *  and keeps files in the conversation; a hub kernel has the hub's packages and keeps files there. */
+export function whereLine(kernel: { state?: string; backend?: string } | undefined): string | null {
+  const backend = kernel?.state === 'running' ? kernel.backend : undefined;
+  if (!backend) return null;
+  if (backend === 'hub') {
+    return 'This kernel runs on JupyterHub, with the hub\'s packages and network. Files its cells write are on the hub, not in this conversation.';
+  }
+  if (backend === 'local-unsafe') {
+    return 'This kernel runs as a process on the agent\'s own machine (local mode), not in a sandbox. Files its cells write are in this conversation.';
+  }
+  return 'This kernel runs in the sandbox, with no network. Files its cells write are in this conversation.';
+}
+
 /** One line about the last run, or null. Cells are counted from 1 here, as a reader counts. */
 export function runLine(run: NbRun | null | undefined): string | null {
   if (!run) return null;

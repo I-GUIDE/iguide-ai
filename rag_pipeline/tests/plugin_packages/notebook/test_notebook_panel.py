@@ -88,7 +88,8 @@ def test_the_panel_is_a_widget_whose_controls_name_only_the_plugins_tools():
     assert not [c for c in panel["controls"] if c.get("action") == "prompt"], \
         "asking about a cell is a selection and a message, not a button (stage 210.4)"
     text = " ".join(c.get("text", "") for c in panel["controls"])
-    assert "live kernel" in text and "no network" in text
+    assert "live kernel" in text and "sandbox" not in text, \
+        "where the kernel runs is said by the pane, from its state (stage 193.3)"
     assert live.EVENT in nbp.PLUGIN.events
 
 
