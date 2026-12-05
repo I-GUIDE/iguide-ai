@@ -270,6 +270,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 255 | [A skill from a public repository, installed and used](#stage-255) | 2026-12-05 | `gis_harness/public_skill.py`: fetch a real skill through the server's own route, pinned, then ask a matching task with it installed and without, counting `load_skill` and the answer's patterns. Driver only |
 | 256 | [A subagent's model calls are told from the main loop's](#stage-256) | 2026-12-05 | A child runs under the trace label `subagent_<name>`, so its usage events can be counted apart. The create harness splits input tokens by that label and takes `--switch ID=on|off`, so the two arms run on one server |
 | 257 | [A skill's own licence, and only an open one lets a copy be shared](#stage-257) | 2026-12-05 | From the server's run of stage 255: the preview reads each skill's licence file and front matter, and sharing a fetched skill needs a licence the host recognises as open. Also records the run and the clarify run of stage 249 |
+| 258 | [The answer is the model's last reply, never a tool's output or the user's words](#stage-258) | 2026-12-05 | `extract_final_answer` walked back to the first message with text, so a run ending on an empty reply sent the last tool's JSON, a check's observation or the question as the answer, and the single loop's writer never ran. Also: MG06 and PAN read from the per-run answers, and the clarify grader reads the marked cell first |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25040,4 +25041,73 @@ count.
 - `test_a_licence_that_is_not_open_keeps_the_copy_private`.
 
 The existing "names its own licence" test, with `CC-BY-4.0` in the front matter, still shares.
+
+## Stage 258 — The answer is the model's last reply, never a tool's output or the user's words {#stage-258}
+
+*2026-12-05. `agent_runtime/runtime_utils.py`, `gis_harness/clarify.py`,
+`rag_pipeline/tests/test_final_answer_source.py` (new), `rag_pipeline/tests/test_clarify_harness.py`,
+`docs/plugin-system-plan.md`.*
+
+**Found while reading where stage 255's planning text came from.** That text is in the model's own
+last reply; nothing joins it on. But the function that reads the reply, `extract_final_answer`,
+walked back over every message for the first one with any text, of any kind:
+
+- Given `[question, call, tool result {"rows": 48, …}, empty reply]` it returned
+  `{"rows": 48, …}`.
+- Given `[question, empty reply]` it returned the question.
+- After an in-loop check's observation and an empty reply, it returned the observation.
+
+**The run does end on an empty reply.** `code_loop._ask` re-asks an empty completion twice
+(`AGENT_CODE_LOOP_EMPTY_RETRIES`), and after that the empty reply ends the run. A `length` finish
+with no text, a reasoning model's cut-off, is not re-asked at all. The single loop's answer writer
+takes over exactly when the loop's answer is empty (`single_loop.py`, `if summary.strip() …`), and
+writes from the tool records. With the walk-back the answer was never empty, so the writer never
+ran, and the user got the tool's JSON or their own question back. `run.resp` is the thread's whole
+history, so a simple "skip the non-assistant messages" would have been worse: an empty ending
+would have handed back the previous turn's answer.
+
+**The rule now.** The answer is the last assistant message's text, and only when that message
+calls no tool. A tool-calling step's text is the model's plan ("Let me compute the zonal mean
+first."), not an answer, and a thread cut off by Stop after a call ends on one. Human, user,
+tool, system, function and developer messages are skipped; a message of no known kind still
+counts, as the fakes in the tests pass bare objects. `final_answer` still wins. One function, 35
+callers, no caller changed.
+
+**Tests, failing first.** `test_final_answer_source.py`: 9 tests, 6 failed before the change.
+They cover the tool result, the question, the observation, the plan on a calling step, the earlier
+turn's answer, and dict messages.
+
+**MG06 and PAN, read from the per-run answers.** The server read them from the stage 249 run
+(`clarify-askuser-3`), offline. It checked the cells with its own geohash code and s2sphere
+0.2.5, and made no model calls.
+- **The agent's encoding is right for the point it geocoded.**
+  - MG06: all 6 answers say `d4fvt9`, from Nominatim's 16.442124, −85.887016. The gold
+    `d4fvty` is the cell of a point 3.5 km NNE, on the same island, which is about 18 km long.
+  - PAN: all 6 say `4528056140742787072`, from Nominatim's district point. The gold level-15 cell
+    is 4.6 km away, inside a district about 90 km across.
+- **So the task, not the agent or the grader, decides the result.** "Guanaja's location" has no
+  single point. Stage 62 already said so ("the benchmark represents the place by a different
+  point than Nominatim's"). The specified bucket's 6 of 12 under both policies is T02 and T03 at
+  3 of 3, and these two at 0. It is not a clarification result. The task file lives on the
+  server, so the task is left as it is and the reading is recorded here.
+- **The grader had a real fragility, fixed.** "The first stated cell" was the first token that
+  fitted the format:
+  - ask_user t1's first geohash-shaped token was "better" ("a better chance to finish"). Words
+    like "center" fit the geohash alphabet too.
+  - ask t3's first S2-shaped number was a printed face/quad path, `331223130120203`.
+  - Neither changed a score here, because the gold appeared nowhere. But a correct answer with
+    such a word ahead of the hash would have failed strict.
+  - Now the cells the answer marks as code or bold come first, and a run of digits 0 to 3 is not
+    read as an S2 id. Two tests in `test_clarify_harness.py` failed before the fix.
+
+**A leak from stage 249, found by the whole-suite run.** `test_file_store_sweep`'s
+`test_public_base_url_absolutizes_emission_not_persistence` failed in a full run and passed
+alone. `clarify.run_policy` sets `AGENT_MODE=local` for its own process, which is right for a
+harness, and its test left it set. Every later test then ran in local mode, where
+`AGENT_PUBLIC_BASE_URL` is ignored on purpose. The test now lets monkeypatch own the name first,
+so it is put back. The two files together failed before and pass now. The rest of the suite, from
+that file on, passed: 4,395 passed, 23 skipped. The part before it passed in the first run.
+
+**Planning text after `load_skill`, still open.** The server will run `gis_harness.public_skill`
+on one more format-style skill, to see whether the opening follows `load_skill` generally.
 

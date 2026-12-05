@@ -92,12 +92,29 @@ def _s2_cells(text: str) -> List[int]:
     out = []
     for m in re.findall(r"\b\d{15,20}\b", text):
         v = int(m)
+        if re.fullmatch(r"[0-3]+", m):      # a face/quad path the answer printed, not an id
+            continue
         if v < 2 ** 64 and (v >> 59) & 0xF != 1:
             out.append(v)
     for m in re.findall(r"\b(?:0x)?([0-9a-f]{1,16})\b", text):
         if len(m) >= 3 and re.search(r"[a-f]", m) and not m.startswith("8"):
             out.append(int(m.ljust(16, "0"), 16))    # an S2 token is the id without trailing 0s
     return out
+
+
+_MARKED = re.compile(r"`([^`]+)`|\*\*([^*]+)\*\*")
+
+
+def _marked(text: str) -> str:
+    """What the answer set as code or bold: where it states its result, when it marks one."""
+    return " ".join(a or b for a, b in _MARKED.findall(text))
+
+
+def _first_stated(found_in, text: str) -> list:
+    """The cells in *text*, the marked ones first (stage 258): an answer's own words matched the
+    geohash alphabet ("better", "center") ahead of the hash it gave in bold."""
+    marked = found_in(_marked(text))
+    return marked + [c for c in found_in(text) if c not in marked]
 
 
 def _grid_match(cells: List[int], gold: int, parent, level_of) -> Tuple[bool, bool]:
@@ -122,15 +139,17 @@ def score_answer(task: Dict[str, Any], answer: str) -> Dict[str, Any]:
     low = text.lower()
     gold, check = task.get("gold") or {}, task.get("check")
     if check == "h3":
-        s, l = _grid_match(_h3_cells(low), int(gold["h3"]), _h3_parent, _h3_res)
+        s, l = _grid_match(_first_stated(_h3_cells, low), int(gold["h3"]), _h3_parent, _h3_res)
     elif check == "s2":
-        s, l = _grid_match(_s2_cells(low), int(gold["s2"]), _s2_parent, _s2_level)
+        s, l = _grid_match(_first_stated(_s2_cells, low), int(gold["s2"]), _s2_parent, _s2_level)
     elif check == "h3s2":
-        hs, hl = _grid_match(_h3_cells(low), int(gold["h3"]), _h3_parent, _h3_res)
-        ss, sl = _grid_match(_s2_cells(low), int(gold["s2"]), _s2_parent, _s2_level)
+        hs, hl = _grid_match(_first_stated(_h3_cells, low), int(gold["h3"]), _h3_parent, _h3_res)
+        ss, sl = _grid_match(_first_stated(_s2_cells, low), int(gold["s2"]), _s2_parent,
+                             _s2_level)
         s, l = hs and ss, hl and sl
     elif check == "geohash":
-        found = re.findall(r"\b[0-9bcdefghjkmnpqrstuvwxyz]{6}\b", low)
+        found = _first_stated(
+            lambda t: re.findall(r"\b[0-9bcdefghjkmnpqrstuvwxyz]{6}\b", t), low)
         s, l = bool(found) and found[0] == gold["geohash"], gold["geohash"] in found
     elif check == "distance_km":
         vals = [float(v.replace(",", "")) for v in _KM.findall(text)]

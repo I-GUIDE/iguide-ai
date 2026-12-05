@@ -284,7 +284,9 @@ not be.
   the gate scored, with no question on the fully specified tasks;
   (not met, [stage 249](agent-architecture-changes.md#stage-249): over 42 conversations each, the gate 27 correct with 20
   questions, `ask_user` 14 correct with 8; neither asked needlessly nor on a specified task. The tool asks too
-  rarely on Lumen deepseek-v4-flash, so it stays off and the gate stays the mechanism)
+  rarely on Lumen deepseek-v4-flash, so it stays off and the gate stays the mechanism. The two specified
+  tasks lost under both, MG06 and PAN, are encoded right for Nominatim's point; the gold uses a point 3.5
+  and 4.6 km away, [stage 258](agent-architecture-changes.md#stage-258))
 - a tool whose manifest demands approval does not run without it, whatever the model does;
   (holds for a guard's *ask*: `test_ask_user.py`, the call is NOT RUN, and an approval is for the exact call
   and used up by one run. No manifest field demands approval; a guard plugin does)

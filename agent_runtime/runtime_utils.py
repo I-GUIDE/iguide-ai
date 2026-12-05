@@ -228,17 +228,33 @@ def extract_final_answer(result: Any) -> Optional[str]:
             if isinstance(answer, str) and answer.strip():
                 return answer.strip()
 
+    # The model's LAST reply, and only a reply that ends: never a tool's result, a check's
+    # observation or the user's own words, and never a step that calls a tool (its text is the
+    # plan). Walking back to the first message with any text turned an empty ending into the last
+    # tool's JSON, or the question, sent as the answer, and the single loop's writer, which takes
+    # over from an empty answer, never ran. It also stops at that reply, so a thread's whole
+    # history cannot hand back an earlier turn's answer (stage 258). A message of no known kind
+    # still counts, as it always did.
     messages = result.get("messages")
     if isinstance(messages, list):
         for msg in reversed(messages):
-            content = getattr(msg, "content", None)
+            if isinstance(msg, dict):
+                kind = str(msg.get("role") or msg.get("type") or "").lower()
+                content, calls = msg.get("content"), msg.get("tool_calls")
+            else:
+                kind = str(getattr(msg, "type", "") or "").lower()
+                content, calls = getattr(msg, "content", None), getattr(msg, "tool_calls", None)
+            if kind in _NOT_A_REPLY:
+                continue
+            if calls:
+                return None
             if isinstance(content, str) and content.strip():
                 return content.strip()
-            if isinstance(msg, dict):
-                c = msg.get("content")
-                if isinstance(c, str) and c.strip():
-                    return c.strip()
+            return None
     return None
+
+
+_NOT_A_REPLY = frozenset({"human", "user", "tool", "system", "function", "developer"})
 
 
 # ---------------------------------------------------------------------------

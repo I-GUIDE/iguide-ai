@@ -133,6 +133,10 @@ def test_a_turn_ending_on_the_model_s_question_is_recorded_as_tool_asked(tmp_pat
 
 
 def test_trials_write_one_directory_each_and_rescore_reads_them(tmp_path, monkeypatch):
+    # run_policy sets AGENT_MODE=local for its own process; monkeypatch owns the name first, so it
+    # is put back. Left set, every later test ran in local mode, where AGENT_PUBLIC_BASE_URL is
+    # ignored, and test_file_store_sweep failed in a whole-suite run only (stage 258).
+    monkeypatch.setenv("AGENT_MODE", "dev")
     monkeypatch.setattr(C, "REPO", tmp_path)
     monkeypatch.setattr(C, "start_server", lambda *a, **k: type("P", (), {"terminate": lambda self: None})())
     import agent_runtime.executor_factory as ef
@@ -154,3 +158,21 @@ def test_an_unknown_policy_is_refused_before_a_server_starts():
     with pytest.raises(SystemExit):
         C.run_policy("ask-user", [], label="L", port=1, provider="p", model="m",
                      parallel=1, max_followups=0)
+
+
+# Stage 258: the first STATED cell is the first one set as code or bold, when the answer marks
+# one. An answer's own words matched the geohash alphabet ("better", "center"), and a printed
+# face/quad path read as an S2 id, ahead of the cell the answer gave (clarify-askuser-3).
+
+def test_geohash_strict_reads_the_marked_hash_before_a_word_that_fits_the_alphabet():
+    task = {"check": "geohash", "gold": {"geohash": "d4fvt9"}}
+    answer = "With a better chance to finish, the 6-character geohash is **`d4fvt9`**."
+    assert C.score_answer(task, answer) == {"correct": True, "lenient": True}
+    unmarked = "With a better chance to finish, the 6-character geohash is d4fvt9."
+    assert C.score_answer(task, unmarked) == {"correct": False, "lenient": True}
+
+
+def test_a_quad_path_is_not_read_as_an_s2_id():
+    task = {"check": "s2", "gold": {"s2": str(S2_LVL6)}}
+    answer = f"Face 1, path 331223130120203, so the level-6 cell is {S2_LVL6}."
+    assert C.score_answer(task, answer) == {"correct": True, "lenient": True}
