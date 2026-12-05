@@ -288,6 +288,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 272.1 | [A paper by DOI, measured live: every open copy is tried](#stage-272-1) | 2026-12-05 | Live, a Wiley PDF answered 403 "Enable JavaScript and cookies" while Unpaywall listed an arXiv copy, and a TLS failure reaching a copy escaped as a traceback. Each open PDF Unpaywall lists is now tried in turn, the record keeps the licence of the copy read, and any failure to reach one is a refusal that names it. Four DOIs measured |
 | 273 | [Keyless search APIs and a fallback chain for web search](#stage-273) | 2026-12-05 | `ddgs` scrapes search pages and answered "No results found" from one network and "provider unavailable" in a VM turn. Five keyless APIs from dsh-free-search (MIT) answered from both networks: Tavily, Exa, Keenable, Parallel and AnySearch. They are ported as providers, and `AGENT_WEB_PROVIDER` takes an ordered list that falls back between them. Unset, it is `duckduckgo` alone, as before; the deployment's compose file sets the maintainer's chain |
 | 274 | [S1 passes the gate: each seeded task has passed once](#stage-274) | 2026-12-05 | S1 on 15699fa (stage 269's identity fix) passed the gate and its three hidden tests in 47.1 minutes, with the base suite clean in the gate's container (6,447 passed, 0 failed). With S2 and S3 on 05d6118 (stage 266), each of the three seeded tasks has now produced a change the gate passes, in separate runs on different commits. Record only |
+| 275 | [Find a paper by its title: `paper_search`, a Market plugin](#stage-275) | 2026-12-05 | Create mode reads a paper by DOI (stage 272), and users know titles. A plugin package binds `paper_search`: OpenAlex, then Crossref, both keyless, each paper with its DOI, year, authors, venue, citations and open-copy status. Three live queries put the named paper first in 0.6 to 0.7 s. In the Tools tab's Market where `AGENT_PAPER_DOI=1`, in nobody's turn until installed; off, every prompt is as it was. The core is unchanged |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25926,3 +25927,75 @@ three, and how often a task passes over repeated runs is not measured: S1 passed
 whatever the change, a defect stages 264 to 269 removed).
 
 **Changed.** The plan's note on the criterion. Nothing in the code.
+
+## Stage 275 — Find a paper by its title: `paper_search`, a Market plugin {#stage-275}
+
+*2026-12-05. `agent_runtime/plugins/packages/paper_search/`, its tests, one sentence in the guide's
+`references/sources.md`. No core file changed.*
+
+**Why.** Stage 272 lets create mode read a paper by its DOI, and a user usually names a paper by its
+title. The web search returns pages, and a page about a paper is seldom its record, so the model
+had no direct route from a title to the DOI that `plugin_source_paper(doi=…)` reads. dsh-free-search
+(MIT), the source of stage 273's providers, also asks scholarly indexes (`lib/domain_engines.js`:
+Crossref, OpenAlex, Semantic Scholar, arXiv, PubMed). The repository called none of them.
+
+**Measured live** (cloud sandbox, 2026-12-05), first for the choice of index. One topic query,
+"evaluation of deep learning rainfall-runoff model ungauged basins", three results each:
+
+| index | time | results |
+|---|---|---|
+| OpenAlex | 0.6 s | Kratzert et al. 2019 (WRR), Klotz et al. 2022 (HESS), the PUB decade review |
+| Crossref | 2.6 s | two versions of one 2025 preprint, then a 2012 book chapter |
+
+Then the tool itself:
+
+| query | time | first result |
+|---|---|---|
+| the exact title of Kratzert et al. 2019 | 0.7 s | that paper, 10.1029/2019wr026065; second, its EarthArXiv preprint |
+| "Rainfall-runoff modelling using Long Short-Term Memory (LSTM) networks" | 0.7 s | Kratzert et al. 2018, 10.5194/hess-22-6005-2018 |
+| "flood inundation mapping HAND height above nearest drainage" | 0.6 s | a 2024 HAND suitability study, then HAND-FIM on HydroShare |
+
+Each answer was 1,436 to 2,402 characters for three papers, abstracts cut at 300 characters.
+
+**What changed.**
+- A plugin package, `paper_search`, binds one tool, `paper_search(query, limit=5)`, limit 1 to 10.
+- OpenAlex answers first. Each paper carries its bare lower-case DOI, year, up to three authors,
+  venue, citation count, whether an open copy is known, the open copy's address and licence, and an
+  abstract, rebuilt from OpenAlex's word-to-positions index.
+- Crossref answers when OpenAlex fails or matches nothing. The result says so (`fallback`).
+- When neither finds a work, the refusal says why each did not, and suggests fewer words or the
+  exact title.
+- Requests carry a generic User-Agent and no contact address. OpenAlex's "polite pool" asks for a
+  `mailto`; AGENTS.md keeps a user's details out of requests to outside services, and the anonymous
+  tier answered.
+- `offer="install"`: the plugin is listed in the Tools tab's Market and is in nobody's turn until
+  they install it (stage 182).
+- **Offered only where `AGENT_PAPER_DOI=1`**, the route it serves. The first version had no gate,
+  and the full suite failed six tests: a Market built-in whose gate is open adds a line to every
+  turn's prompt saying it can be installed. So an ungated `paper_search` changed the single loop's
+  prompt for every default turn (`test_the_single_loops_prompt_is_the_bytes_it_was`, four cases;
+  `test_a_turn_with_no_section_gets_the_prompt_unchanged`;
+  `test_the_loop_is_told_it_can_be_installed_where_its_gate_is_open`). Behind the flag, a
+  deployment without it has the prompt it had. The atlas lists no Market built-ins, so it is
+  unchanged.
+- The create-mode guide says, in `references/sources.md`, that `paper_search`, when present, finds
+  the DOI of a paper named by title. It also says to confirm the match with the user when several
+  works share a title: the live title query returned the paper and its preprint.
+
+**Tests** (`rag_pipeline/tests/plugin_packages/paper_search/`, 9, against the live answers trimmed;
+new code, so none could pass before it):
+- OpenAlex's papers carry their DOIs, open-copy status, licence, venue and authors;
+- a request names no one;
+- OpenAlex failing or matching nothing hands over to Crossref, and the result says why;
+- nothing found names each index's reason;
+- an empty query is refused without a request, and the limit is bounded;
+- the abstract is rebuilt in order and cut;
+- a DOI comes back bare and lower-case;
+- the plugin is a Market built-in with one tool, `query` and `limit`;
+- it is offered only where `AGENT_PAPER_DOI=1`, and off, no turn's prompt names it (failed
+  before the gate).
+
+**Not built.**
+- Semantic Scholar, arXiv and PubMed. OpenAlex indexes arXiv and PubMed works, and Semantic
+  Scholar's anonymous tier is rate-limited per address.
+- A model has not run the tool in a turn. A create run by title is a server measurement for later.

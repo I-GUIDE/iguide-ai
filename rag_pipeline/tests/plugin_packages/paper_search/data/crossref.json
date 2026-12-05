@@ -1,0 +1,53 @@
+{
+ "status": "ok",
+ "message": {
+  "items": [
+   {
+    "DOI": "10.22541/au.173801002.25089607/v1",
+    "title": [
+     "From Gauged to Ungauged: Large-Scale Deep Learning Rainfall-Runoff Modelling for Reliable Streamflow Estimation in India's Diverse Basins"
+    ],
+    "issued": {
+     "date-parts": [
+      [
+       2025,
+       1,
+       27
+      ]
+     ]
+    },
+    "author": [
+     {
+      "given": "Siddik",
+      "family": "Barbhuiya"
+     },
+     {
+      "given": "Vivek",
+      "family": "Gupta"
+     }
+    ],
+    "is-referenced-by-count": 0
+   },
+   {
+    "DOI": "10.1002/9781119951001.ch10",
+    "title": [
+     "Beyond the Primer: Predictions in Ungauged Basins"
+    ],
+    "issued": {
+     "date-parts": [
+      [
+       2012,
+       1,
+       13
+      ]
+     ]
+    },
+    "container-title": [
+     "Rainfall\u2010Runoff Modelling"
+    ],
+    "is-referenced-by-count": 1,
+    "author": []
+   }
+  ]
+ }
+}

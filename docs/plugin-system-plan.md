@@ -314,7 +314,7 @@ installs it. Starting from this conversation, and searching the gallery first, a
 with grade 1 checked by the host against the source at its commit
 ([stage 128](agent-architecture-changes.md#stage-128)). So is a paper the user attached, with grade 1
 checked against the host's own copy of its text
-([stage 235](agent-architecture-changes.md#stage-235)). So is a paper named by its DOI, read from its legally open copy where `AGENT_PAPER_DOI=1` ([stage 272](agent-architecture-changes.md#stage-272)).
+([stage 235](agent-architecture-changes.md#stage-235)). So is a paper named by its DOI, read from its legally open copy where `AGENT_PAPER_DOI=1` ([stage 272](agent-architecture-changes.md#stage-272)). Where that flag is set, a user who knows only the title can install `paper_search`, which finds the DOI in OpenAlex or Crossref ([stage 275](agent-architecture-changes.md#stage-275)).
 
 **A sandboxed tool runs through `CodeExecutor.execute`,** called from Python as
 `claim_checker.run_checks` already does. It gets no network, a read-only root, the existing time

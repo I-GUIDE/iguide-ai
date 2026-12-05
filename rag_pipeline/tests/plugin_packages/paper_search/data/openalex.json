@@ -1,0 +1,117 @@
+{
+ "meta": {
+  "count": 4113
+ },
+ "results": [
+  {
+   "id": "https://openalex.org/W2989857225",
+   "doi": "https://doi.org/10.1029/2019wr026065",
+   "title": "Toward Improved Predictions in Ungauged Basins: Exploiting the Power of Machine Learning",
+   "publication_year": 2019,
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Frederik Kratzert"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Daniel Klotz"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Mathew Herrnegger"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Alden Keefe Sampson"
+     }
+    }
+   ],
+   "primary_location": {
+    "is_oa": true,
+    "landing_page_url": "https://doi.org/10.1029/2019wr026065",
+    "pdf_url": "https://onlinelibrary.wiley.com/doi/pdfdirect/10.1029/2019WR026065",
+    "license": "cc-by",
+    "version": "publishedVersion",
+    "source": {
+     "display_name": "Water Resources Research"
+    }
+   },
+   "open_access": {
+    "is_oa": true,
+    "oa_status": "hybrid",
+    "oa_url": "https://onlinelibrary.wiley.com/doi/pdfdirect/10.1029/2019WR026065",
+    "any_repository_has_fulltext": false
+   },
+   "cited_by_count": 1207,
+   "best_oa_location": {
+    "is_oa": true,
+    "landing_page_url": "https://doi.org/10.1029/2019wr026065",
+    "pdf_url": "https://onlinelibrary.wiley.com/doi/pdfdirect/10.1029/2019WR026065",
+    "license": "cc-by",
+    "version": "publishedVersion",
+    "source": {
+     "display_name": "Water Resources Research"
+    }
+   }
+  },
+  {
+   "id": "https://openalex.org/W4220683755",
+   "doi": "https://doi.org/10.5194/hess-26-1673-2022",
+   "title": "Uncertainty estimation with deep learning for rainfall\u2013runoff modeling",
+   "publication_year": 2022,
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Daniel Klotz"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Frederik Kratzert"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Martin Gauch"
+     }
+    },
+    {
+     "author": {
+      "display_name": "Alden Keefe Sampson"
+     }
+    }
+   ],
+   "primary_location": {
+    "is_oa": true,
+    "landing_page_url": "https://doi.org/10.5194/hess-26-1673-2022",
+    "pdf_url": null,
+    "license": "cc-by",
+    "version": "publishedVersion",
+    "source": {
+     "display_name": "Hydrology and earth system sciences"
+    }
+   },
+   "open_access": {
+    "is_oa": true,
+    "oa_status": "gold",
+    "oa_url": "https://doi.org/10.5194/hess-26-1673-2022",
+    "any_repository_has_fulltext": true
+   },
+   "cited_by_count": 381,
+   "best_oa_location": {
+    "is_oa": true,
+    "landing_page_url": "https://doi.org/10.5194/hess-26-1673-2022",
+    "pdf_url": null,
+    "license": "cc-by",
+    "version": "publishedVersion",
+    "source": {
+     "display_name": "Hydrology and earth system sciences"
+    }
+   }
+  }
+ ]
+}
