@@ -270,3 +270,33 @@ def test_the_stored_answer_is_the_corrected_one(env, monkeypatch):
     client.post("/agent/chat/stream", json={"userQuery": "q"}).get_data()
     assert checks.MAP_ALREADY_NOTE in writes["memory"]["answer"]
     assert checks.MAP_ALREADY_NOTE in writes["trace"]["answer"]
+
+
+def test_the_judges_fire_with_every_answer_check_in_the_agent_left_out(env):
+    """The plan's "a plugin that removes a check inside the loop does not stop the gateway's check
+    from firing": with every plugin that carries an answer check left out of the agent's registry,
+    so no check inside the loop could run, the front still corrects both claims."""
+    from agent_runtime import plugins
+    from agent_runtime.plugins.host import reset_registry
+
+    reset_registry()
+    try:
+        checking = sorted(p.id for p in plugins.registry().plugins() if p.turn_end_check)
+        assert checking, "some plugin carries an answer check to leave out"
+        env.setenv("AGENT_PLUGINS_DISABLED", ",".join(checking))
+        reset_registry()
+        assert not [p.id for p in plugins.registry().plugins() if p.turn_end_check]
+        env.setenv(checks.ENV, "1")
+        env.setenv("AGENT_CHAT_ONLY_KEYS", "platform-key")
+        client, _ = _front(env, DENIES)
+        text = client.post("/agent/chat/stream", json={"userQuery": "q"}).get_data(as_text=True)
+        assert checks.MAP_ALREADY_NOTE in json.loads(
+            text.strip().split("\n\n")[-1].split("data: ", 1)[1])["answer"]
+        client, _ = _front(env, "The result is shown on the map.")
+        text = client.post("/agent/chat/stream", json={"userQuery": "q"},
+                           headers={"X-API-KEY": "platform-key"}).get_data(as_text=True)
+        assert CHAT_ONLY_CORRECTION in json.loads(
+            text.strip().split("\n\n")[-1].split("data: ", 1)[1])["answer"]
+    finally:
+        env.delenv("AGENT_PLUGINS_DISABLED", raising=False)
+        reset_registry()

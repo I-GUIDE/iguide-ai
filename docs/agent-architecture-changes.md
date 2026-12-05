@@ -319,6 +319,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 293 | [The chat-only correction runs with validation off](#stage-293) | 2026-12-05 | The plan's last deferred decision, made by the user: yes. With `AGENT_VALIDATION=0` (production's setting) a chat-only answer that says "shown on the map" now still gets "There is no map in this view", from the agent and from the gateway's judge. Every other check stays off. 4 tests, 2 failing before; 5 lines in the core |
 | 294 | [Users' keys added by the egress proxy, and GET-only runs](#stage-294) | 2026-12-05 | Plan step 4. A key a user saves for one host is sealed to the proxy at once and added to their code's HTTPS requests to that host by Squid, so it never enters the container. Only a run with a key for the host, or a GET-only run, is decrypted. Measured live with Squid 6.14 and the image's Squid 5.7. 41 tests, 1 Squid leak found and closed |
 | 295 | [Each user's packages and setup script, built once into a cache every run mounts](#stage-295) | 2026-12-05 | Plan step 3. A user lists pip packages and a setup script in the compute environment panel. They are built once, in the install phase's posture, into a cache keyed by the image, its versions, the packages and the script. Every run of that user mounts the cache read-only, after the conversation's own packages. Measured live on the local Docker daemon: 3.5 s to build, the package imported from the cache with nothing reinstalled, and a write refused. 19 tests, 2 bugs found on the first run |
+| 296 | [A test that the gateway's judges fire with the agent's answer checks left out](#stage-296) | 2026-12-05 | The plan said the judges' independence held "by construction", and no test removed a check. One now leaves every plugin with an answer check out of the agent, and the front still corrects a map claim and a chat-only claim. A judge mutated to consult the agent's plugins fails it. Test only |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -28002,4 +28003,27 @@ Two bugs failed on the first run:
 
 `npm run check:computeenv` covers parsing the packages box, the status words, when the panel asks
 again, and the two requests. The full suite at stage 294 was 6,659 passed and 42 skipped.
+
+## Stage 296 — A test that the gateway's judges fire with the agent's answer checks left out {#stage-296}
+
+**Why.** One of the plan's "done when" lines for the gateway reads: "a plugin that removes a check
+inside the loop does not stop the gateway's check from firing". It was marked as holding by
+construction, because the judges run in the front's process over the stream it relays. The note
+itself said "No test removes a check through a plugin". A property held only by construction stays
+true only until someone wires a judge through the plugin registry, and nothing would say so.
+
+**Change.** Test only:
+`test_gateway_checks.py::test_the_judges_fire_with_every_answer_check_in_the_agent_left_out`.
+1. It finds every plugin with a `turn_end_check` and leaves them all out through
+   `AGENT_PLUGINS_DISABLED`.
+2. It checks that the rebuilt registry has no answer check left.
+3. It relays two answers through the front with `AGENT_GATEWAY_CHECKS=1`: "add the layer" beside a
+   relayed layer, and "shown on the map" on a chat-only turn. Both are corrected.
+
+The stand-in agent and the front share one process in the test, so a judge that consulted the
+registry would see the plugins gone.
+
+**Measured.** With a mutation in `gateway/checks.notes` that returns no corrections when the registry
+has no answer check, the new test fails and the other 15 pass. Without the mutation, all 16 pass. No
+production code changed.
 

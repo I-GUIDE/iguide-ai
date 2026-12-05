@@ -1347,7 +1347,8 @@ Routes 1 and 2 do not wait for stage 2: they work with one shared agent.
 - a plugin that removes a check inside the loop does not stop the gateway's check from firing;
   (holds by construction: the judges run in the front's process over the stream it relays, whatever the
   agent ran. `test_front_corrects_the_answer_from_the_layer_it_relayed` corrects an answer that no check
-  inside its stand-in agent touched. No test removes a check through a plugin)
+  inside its stand-in agent touched. Since [stage 296](agent-architecture-changes.md#stage-296) a test leaves every
+  plugin with an answer check out of the agent, and the front still corrects both claims)
 - one user's sandbox cannot reach another's volume, the Docker socket or the gateway's secrets;
   (holds for the code runs of the shared agent: only the run's own workspace under the work root is
   mounted (`test_service_refuses_paths_and_callers_it_should`), no run mounts the Docker socket, and a run's
