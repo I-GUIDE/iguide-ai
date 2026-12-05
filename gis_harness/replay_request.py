@@ -113,11 +113,25 @@ def stream_lines(url: str, key: str, body: Dict[str, Any], max_seconds: float) -
             yield from resp.iter_lines()
 
 
+DEFAULT = "default"
+
+
+def _sampling(request: Dict[str, Any], temperature: Any) -> Dict[str, Any]:
+    """The temperature to send: the saved request's unless overridden, none for ``"default"``
+    (stage 285: A1 hung at the engine's 0.0 and answered at the provider's default)."""
+    if temperature == DEFAULT:
+        return {}
+    value = request.get("temperature") if temperature is None else float(temperature)
+    return {"temperature": value} if isinstance(value, (int, float)) else {}
+
+
 def replay(request: Dict[str, Any], *, out: Optional[Path], max_seconds: float, base_url: Optional[str],
-           model: Optional[str], lines=stream_lines, clock=time.monotonic) -> Dict[str, Any]:
+           model: Optional[str], lines=stream_lines, clock=time.monotonic,
+           temperature: Any = None) -> Dict[str, Any]:
     base, key = _endpoint(base_url)
     body: Dict[str, Any] = {"model": model or request.get("model"), "messages": request["messages"],
-                            "stream": True, "stream_options": {"include_usage": True}}
+                            "stream": True, "stream_options": {"include_usage": True},
+                            **_sampling(request, temperature)}
     if request.get("tools"):
         body["tools"] = request["tools"]
     events = []
@@ -148,15 +162,17 @@ def replay(request: Dict[str, Any], *, out: Optional[Path], max_seconds: float, 
     summary = summarize(events, ended)
     summary["total_s"] = round(clock() - start, 1)
     summary["messages"] = len(request["messages"])
+    summary["temperature"] = body.get("temperature", DEFAULT)
     return summary
 
 
 def replay_once(request: Dict[str, Any], *, base_url: Optional[str], model: Optional[str],
-                max_seconds: float) -> Dict[str, Any]:
+                max_seconds: float, temperature: Any = None) -> Dict[str, Any]:
     import httpx
 
     base, key = _endpoint(base_url)
-    body: Dict[str, Any] = {"model": model or request.get("model"), "messages": request["messages"]}
+    body: Dict[str, Any] = {"model": model or request.get("model"), "messages": request["messages"],
+                            **_sampling(request, temperature)}
     if request.get("tools"):
         body["tools"] = request["tools"]
     start = time.monotonic()
@@ -166,6 +182,7 @@ def replay_once(request: Dict[str, Any], *, base_url: Optional[str], model: Opti
         data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
         choice = (data.get("choices") or [{}])[0]
         return {"status": resp.status_code, "total_s": round(time.monotonic() - start, 1),
+                "temperature": body.get("temperature", DEFAULT),
                 "usage": data.get("usage"), "finish_reason": choice.get("finish_reason"),
                 "error": data.get("error")}
     except Exception as exc:  # noqa: BLE001
@@ -180,13 +197,16 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--base-url")
     parser.add_argument("--model")
     parser.add_argument("--no-stream", action="store_true")
+    parser.add_argument("--temperature", help="override the saved request's temperature; "
+                        f"'{DEFAULT}' sends none, so the provider's default applies")
     args = parser.parse_args(argv)
     request = json.loads(args.request.read_text(encoding="utf-8"))
     if args.no_stream:
-        result = replay_once(request, base_url=args.base_url, model=args.model, max_seconds=args.max_seconds)
+        result = replay_once(request, base_url=args.base_url, model=args.model, max_seconds=args.max_seconds,
+                             temperature=args.temperature)
     else:
         result = replay(request, out=args.out, max_seconds=args.max_seconds, base_url=args.base_url,
-                        model=args.model)
+                        model=args.model, temperature=args.temperature)
     print(json.dumps(result, indent=1))
     return 0
 

@@ -1816,7 +1816,10 @@ test. The base's suite is still the grade, and the change brings new tests of it
   per-call record, which those runs had dropped ([stage 270](agent-architecture-changes.md#stage-270)).
   Kept, it shows one request of 53 messages, about 61k input tokens, hanging 600 s three times after calls
   of 60k that answered in 1.1 s; the drivers now save such a request for a replay,
-  [stage 278](agent-architecture-changes.md#stage-278))
+  [stage 278](agent-architecture-changes.md#stage-278). Replayed, that request hangs only at temperature 0,
+  which Lumen is sent: deliberation without end until Lumen's 600 s cut, while at the provider's default
+  it answers with a tool call in 34 s, so A1 never reaches the gate. Which engine change breaks the
+  loop is the user's decision, [stage 285](agent-architecture-changes.md#stage-285))
 
 ## What this plan leaves out
 

@@ -26,7 +26,8 @@ def test_engine_log_keeps_the_request_that_raised_and_takes_its_wrapper_off(tmp_
     def invoke(messages, config=None):
         raise RuntimeError("Upstream error. Please try again.")
 
-    session = SimpleNamespace(_bound=SimpleNamespace(invoke=invoke), llm=SimpleNamespace(model_name="deepseek-v4-flash"),
+    session = SimpleNamespace(_bound=SimpleNamespace(invoke=invoke),
+                              llm=SimpleNamespace(model_name="deepseek-v4-flash", temperature=0.0),
                               tools=[StructuredTool.from_function(read_repo_file)])
     original = code_loop.OwnPeerSession._ask
     log = tmp_path / "A1.engine.log"
@@ -36,6 +37,7 @@ def test_engine_log_keeps_the_request_that_raised_and_takes_its_wrapper_off(tmp_
     assert code_loop.OwnPeerSession._ask is original
     saved = json.loads((tmp_path / "A1.failed_request.json").read_text())
     assert saved["model"] == "deepseek-v4-flash" and saved["error"].startswith("RuntimeError: Upstream error")
+    assert saved["temperature"] == 0.0      # stage 285: the hang reproduced only at the engine's 0.0
     assert [m["role"] for m in saved["messages"]] == ["system", "user"]
     assert saved["tools"][0]["function"]["name"] == "read_repo_file"
 
@@ -85,3 +87,22 @@ def test_a_replay_times_each_line_and_says_how_the_stream_ended(tmp_path, monkey
     assert got["error"]["message"].startswith("Upstream error") and got["last_line_s"] == 600.5
     assert len(out.read_text().splitlines()) == 4
     assert "lumen-secret-key" not in json.dumps(got) and "lumen-secret-key" not in out.read_text()
+
+
+def test_a_replay_sends_the_saved_temperature_unless_told_otherwise(monkeypatch):
+    """A1 hung at the engine's temperature 0 and answered at the provider's default (stage 285)."""
+    monkeypatch.setattr(RR, "_endpoint", lambda base: ("https://lumen.example/v1", "k"))
+    bodies = []
+
+    def lines(url, key, body, max_seconds):
+        bodies.append(body)
+        yield "data: [DONE]"
+
+    request = {"model": "m", "messages": [{"role": "user", "content": "go"}], "temperature": 0.0}
+    got = [RR.replay(request, out=None, max_seconds=5, base_url=None, model=None, lines=lines, temperature=t)
+           for t in (None, "0.7", RR.DEFAULT)]
+    assert [b.get("temperature", "absent") for b in bodies] == [0.0, 0.7, "absent"]
+    assert [g["temperature"] for g in got] == [0.0, 0.7, "default"]
+    bodies.clear()
+    RR.replay({"model": "m", "messages": []}, out=None, max_seconds=5, base_url=None, model=None, lines=lines)
+    assert "temperature" not in bodies[0]          # an older saved request: none, as before

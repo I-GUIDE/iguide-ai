@@ -308,6 +308,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 282 | [The layer-rules reload as a kept browser check](#stage-282) | 2026-12-05 | The plan's criterion that a user's layer-management plugin "groups new layers as they arrive and survives a reload" was partly held: the reload had been checked once, in stage 220, by a script that was not kept. `npm run browser:layerrules` (`map-ui-prototype/scripts/layer-rules-reload.ts`) builds the page, serves it beside a fake agent API, and drives headless Chromium through one turn of three layers and a reload. Seven checks, 5.4 s in the browser; both halves fail when broken. Not a `check:*` script, because the admin gate runs those with no browser |
 | 283 | [The built-in panels as a kept browser check](#stage-283) | 2026-12-05 | The plan's criterion that rs-embed's panel is declared "with behaviour unchanged" was partly held: stage 118 walked it once by hand. `npm run browser:panels` repeats that walk in headless Chromium against the page's build: the Tools tab, rs-embed's widget with a region right-dragged on the map, and terrain's declared elements. The fake agent API serves a fixture of the two panel rows, and `test_panel_browser_fixture.py` holds each to its manifest. Twelve checks, 2.8 s in the browser; fail-first on the region gating and on a stale fixture |
 | 284 | [Public fetches through the gateway](#stage-284) | 2026-12-05 | The gateway criterion that a turn's fetched URLs are the gateway's record, not the agent's account, was partly held: `fetch_public_data` downloaded from the agent's process. `gateway/fetch_proxy/` makes each download with `public_data_tools`' own gate, read from its own settings, and records it by user digest and turn. The agent asks it when `AGENT_PUBLIC_FETCH_SERVICE_URL` is set, and nothing changes when it is not. The core change is one function extracted and one session class, in one file. 8 new tests, fail-first on the proxy's turn cap and on the final-URL header. Web search still fetches from the agent |
+| 285 | [A1's hang is temperature 0](#stage-285) | 2026-12-05 | The scratch server found the cause of A1's 600 s deaths. At temperature 0, which `executor_factory` sends to Lumen, deepseek-v4-flash writes visible deliberation at ~390 characters/s with no end, and Lumen cuts it at 600 s. The same saved request at the provider's default temperature answered with a tool call in 34 s (streamed) or 125 s. Greedy decoding repeats the loop on every retry, and the 240 s silence limit never fires. The saved request now records its temperature and the replay sends it (`--temperature` overrides). The engine is unchanged: the fix is the user's choice |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -27342,4 +27343,72 @@ imports it.
 - No answer check reads the fetch records yet. The judges read the relayed layers and the code
   runs. A judge needs a claim to check against these records, such as "I downloaded …", and none
   is written.
+
+## Stage 285 — A1's hang is temperature 0 {#stage-285}
+
+**Why.** Stage 278 found that A1's deaths are one request hanging 600 s, and saved the request so
+it could be replayed. On 577667c the scratch server ran A1 again and replayed what it saved. The
+result changes what the hang is.
+
+**Measured** (the scratch server, 2026-12-05, Lumen deepseek-v4-flash):
+
+- **The run.** A1 on 577667c failed after 42.9 min with "APIError: Upstream error". There were 29
+  model calls, the largest request at 67,498 tokens, and four upstream errors. Each error came
+  600.2–602.3 s after the previous record:
+  - seq 16 (43 messages) was absorbed by the retry, 1 of 2;
+  - seqs 27, 28 and 29 were the same 63-message request, three times, and killed the run.
+
+  The last good call, seq 26, had 73,735 input tokens and answered. The run changed no file;
+  the hidden test passed.
+- **Replays of the saved request** (64 messages, 291,816 bytes), sent without a temperature as
+  `replay_request` did then:
+  - streamed: content from 0.4 s, a tool call at 33.7 s, done at 33.8 s; 3,074 completion tokens,
+    no reasoning tokens;
+  - not streamed: 125.4 s, 11,506 completion tokens, `finish_reason: tool_calls`.
+
+  Neither hung.
+- **The difference.** `executor_factory.py` builds Lumen's client with `temperature=0.0`
+  (lines 378 and 657), and the replay body had none. The same body with `"temperature": 0.0`,
+  streamed with a 700 s cap:
+  - content arrived from 0.4 s at a steady ~390 characters/s with no gap, and no tool call ever;
+  - it reached 11,567 characters at 30 s, 94,242 at 240 s, 176,301 at 450 s and 214,104 at 600 s;
+  - at 600.2 s Lumen answered `{"message": "Upstream error. Please try again."}`.
+
+  The text is deliberation about the task, beginning "OK, so `check_change` checks the gate's rules
+  that need no test run…". It was still going at the end: "…I think I need to look at this from a
+  completely different angle. Let me re-read the task instructions one more time…". That is the
+  engine's failure, reproduced from the saved request.
+
+**What it means.**
+
+1. Greedy decoding gives the same output to the same request, so retrying it is futile by
+   construction. The two retries spent 20 minutes.
+2. The model call's limit (`AGENT_LLM_TIMEOUT_SECONDS`, 240 s) is on silence between chunks
+   (stage 184.1). Content arrives every ~10 ms, so it cannot fire. Only a bound on a call's total
+   time or output would stop it.
+3. Even at the default temperature the call wrote 11,506 tokens without streaming. A1's context
+   pushes toward very long deliberation. Its wording ("by any means you can find") plausibly drives
+   it, which fits A1 failing 5 of 5 while the S tasks rarely do. That is a reading, not a
+   measurement.
+4. Stage 278's reading, that the upstream died on a request of a certain size, was wrong. A call
+   of 73,735 tokens answered just before, and the size only matters through what the model does
+   with it.
+
+**What changed** (harness only):
+
+- `admin_replay.write_request` saves the session's `temperature` with the request.
+- `replay_request` sends the saved temperature. `--temperature X` overrides it, and
+  `--temperature default` sends none, so the provider's default applies. Each result says which
+  temperature was sent, and a request saved before this sends none, as before.
+- `tests/test_replay_request.py`: 5 passed. Fail-first: with the saver unchanged, the test that
+  reads the saved temperature fails.
+
+**Not changed: the engine.** The user's standing instruction is no change to the engine's timeouts
+or settings without their word, and a per-attempt cap was already listed for their decision. Each
+of these would break the loop, and each is theirs to choose:
+
+- on an upstream error after a long silence-free call, retry once at a nonzero temperature instead
+  of the same request;
+- a per-attempt wall-clock or output-token bound on a model call (not the silence limit);
+- an interrupt when the streamed text repeats itself, handed back as an observation.
 

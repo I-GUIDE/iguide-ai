@@ -297,7 +297,11 @@ def write_request(path: Path, session: Any, messages: Sequence[Any], exc: BaseEx
 
     llm = getattr(session, "llm", None) or getattr(session, "_llm", None)
     model = getattr(llm, "model_name", None) or getattr(llm, "model", None)
+    # The sampling the session sent (stage 285). Without it a replay ran at the provider's default
+    # and did not hang, while the engine's temperature 0 hung every time.
+    temperature = getattr(llm, "temperature", None)
     record = {"model": model, "error": f"{type(exc).__name__}: {str(exc)[:300]}",
+              **({"temperature": temperature} if isinstance(temperature, (int, float)) else {}),
               "messages": convert_to_openai_messages(list(messages)),
               "tools": [convert_to_openai_tool(t) for t in getattr(session, "tools", None) or []]}
     path.parent.mkdir(parents=True, exist_ok=True)
