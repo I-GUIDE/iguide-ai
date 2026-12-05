@@ -4622,8 +4622,17 @@ def _repeatedly_failed_tools(artifacts: Dict[str, Any]) -> Dict[str, str]:
     return out
 
 
-def _tool_stuck_observation(failures: Dict[str, str]) -> str:
+def _tool_stuck_observation(failures: Dict[str, str], bound: Optional[Sequence[str]] = None) -> str:
+    """``bound``: the tools the run has. Without ``execute_code`` among them (the admin engine,
+    stage 268) the route through code is not offered, since the model cannot take it."""
     listed = "; ".join(f"{n}: {e or 'repeated failure'}" for n, e in failures.items())
+    if bound is not None and "execute_code" not in bound:
+        return (
+            f"These tools failed repeatedly this turn with the same error — {listed}. Calling them "
+            "again the same way will not help. Read the error, change what it points at, or do the "
+            "work another way with the tools you have. In your answer, state plainly which tool "
+            "failed and quote its error; do not describe a failed tool as having worked."
+        )
     return (
         f"These tools failed repeatedly this turn with the same error — {listed}. Calling them "
         "again will not help: the fault is inside the tool, not in your arguments. Do the work "

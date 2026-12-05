@@ -698,6 +698,20 @@ def test_a_tool_at_a_dead_end_continues_the_run_once_and_the_outside_rule_stands
     assert session.checks_handled == {code_loop.CHECK_DEAD_END}
 
 
+def test_a_dead_end_without_execute_code_offers_no_route_through_code(events):
+    """Stage 268: the admin engine has no execute_code or add_map_layer. The seeded S1 run was
+    told to compute with geopandas and deliver with add_map_layer after run_package_tests failed."""
+    replies = [AIMessage(content="", tool_calls=[_call("regionalize", {"method": "maxp"}, 1)]),
+               AIMessage(content="", tool_calls=[_call("regionalize", {"method": "skater"}, 2)]),
+               AIMessage(content="regionalize is broken."),
+               AIMessage(content="It failed both times: the tool is broken.")]
+    session = _session(replies, tools=[geocode, regionalize])
+    run, _, _ = _in_turn(lambda: session.run("regionalize the tracts"))
+    told = _humans(run)[1]
+    assert [n for n, _ in events] == ["tool_dead_end"] and "regionalize" in told
+    assert "execute_code" not in told and "add_map_layer" not in told and "geopandas" not in told
+
+
 # ------------------------------------------------------------------ ported from DeepSeek Harness
 
 def test_an_empty_completion_is_re_asked_and_never_becomes_the_answer():

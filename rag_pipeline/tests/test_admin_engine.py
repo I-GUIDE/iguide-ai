@@ -1038,7 +1038,9 @@ def test_check_change_names_a_package_test_the_change_rewrote(repo):
     pre-submit check says so, as the write already did."""
     write(repo.work, PLUGIN)
     git(repo.work, "add", "-A")
-    git(repo.work, "commit", "-q", "-m", "the doubler")
+    # Its own identity: a clone does not carry the source's, and the grading container has no
+    # global one (stage 267).
+    git(repo.work, "-c", "user.email=t@example.org", "-c", "user.name=T", "commit", "-q", "-m", "the doubler")
     repo.package = "doubler"
     test_file = f"{PKG_TESTS}/doubler/test_doubler.py"
     edited = repo.edit_file(test_file, "double(21) == 42", "double(2) == 4")

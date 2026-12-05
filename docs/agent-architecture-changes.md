@@ -279,6 +279,8 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 264 | [A grading tree is a git repository of its own](#stage-264) | 2026-12-05 | The seeded reruns refused S2's working fix twice for one base test whose `git check-ignore` exits 128 in the grading container. Each grading tree now gets a fresh repository: an index, no history, nothing of the host's |
 | 265 | [A package test the change rewrote, in the plugin scope](#stage-265) | 2026-12-05 | S3 had to rewrite a base panel test that pinned the words the task removes. The plugin scope put the base's version back and counted its failure, so the task could not pass. It now gets stage 190's rule: the base's version runs with that file's failures excused for review, and the change's version has to pass |
 | 266 | [The seeded tasks pass the gate, and create mode's clean runs](#stage-266) | 2026-12-05 | On 05d6118 S2 and S3 pass the gate with their hidden tests. C1 to C3 clean, 9 of 9 verified; L1, the layer-rules task, 3 of 3 with identical rules. A1 died upstream twice. No code change |
+| 267 | [The grading tree has a HEAD, and git an identity](#stage-267) | 2026-12-05 | S1 on 05d6118 was refused for five base tests failing on the base too: four asked for HEAD, which stage 264's repository lacked, and one committed with no identity in the container. The grading repository now holds one commit, and the container gives git a neutral identity |
+| 268 | [A dead end offers only the routes the run has](#stage-268) | 2026-12-05 | The dead-end observation told the admin engine to compute with geopandas and deliver with `add_map_layer`, tools it does not have. Without `execute_code` bound it now says only to read the error and work another way; the peers' text is unchanged |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25502,3 +25504,64 @@ verified, 0 errors, no subagents:
   a rules-only package, named a `before_tool` hook the plugin does not declare, and the agent
   emptied it after the repeated-failure note. A rules-only template would save those two calls; not
   changed on one trial.
+
+## Stage 267 — The grading tree has a HEAD, and git an identity {#stage-267}
+
+*2026-12-05. `agent_runtime/admin_gate.py` (`own_git`, `GIT_IDENTITY`, `container_argv`),
+`rag_pipeline/tests/test_admin_gate.py`, `rag_pipeline/tests/test_admin_engine.py`.*
+
+**Why, measured.** The prototype server ran S1 ("add a tool plugin") on 05d6118, whose base is
+the grading image's own commit. It took 43 of 60 engine steps and was refused for one reason: the
+base suite had 6438 passed and 5 failed, every failure failing on the base too.
+- Four were seeded-driver tests (`tests/test_admin_seeded.py`). They ask for `git rev-parse HEAD`
+  and add a worktree at HEAD. Stage 264's fresh repository had no commit, so there was no HEAD.
+  S2's and S3's bases predate these tests, which is why they passed.
+- One was this branch's own `test_check_change_names_a_package_test_the_change_rewrote`
+  (stage 265). It committed in a clone, which does not carry the source's identity. With no global
+  git configuration in the container, git said "Author identity unknown". The engine named the
+  cause itself in its own test run. The test would have failed on CI too.
+
+**What changed.**
+- `own_git` commits the indexed tree once ("the tree as graded"), as `admin-gate
+  <admin-gate@localhost>`. The identity is set in the command's environment as well, because an
+  identity in the gate's own environment would otherwise outrank it.
+- The grading container sets `GIT_AUTHOR_*` and `GIT_COMMITTER_*` to the same identity, so a
+  base test that commits in a repository of its own has one, as on a developer's machine.
+- The stage 265 test passes its own identity, like the other tests that commit.
+
+**Checked in a grading tree.** `prepare_tree` on this commit, with `GIT_AUTHOR_NAME` set to another
+name in the gate's environment, made a repository whose one commit names `admin-gate` as author
+and committer. Then `tests/test_admin_seeded.py` and `test_admin_engine.py` ran there with no home
+directory, `GIT_CONFIG_GLOBAL=/dev/null` and the container's identity: 68 passed, 1 skipped.
+
+**Tests** (`test_admin_gate.py`; the three below fail on stage 264's gate):
+- `test_a_base_test_that_asks_for_head_passes_in_the_grading_tree`;
+- `test_the_grading_container_gives_git_an_identity_and_nothing_of_the_hosts`;
+- `test_the_grading_trees_repository_holds_nothing_of_the_hosts`: now one commit by
+  `admin-gate`, one ref, no host branch.
+
+**S1's change was also wrong, which the gate never reached.** Its package declared
+`offer="install"`, so the tool is not bound until a user installs it, and all three hidden tests
+failed. The run on 1fb981f had made the same choice, seen it break the persona byte tests, and
+switched to `offer="always"`, which passed. That is the model's error, and a refusal for it would
+be fair.
+
+## Stage 268 — A dead end offers only the routes the run has {#stage-268}
+
+*2026-12-05. `agent_runtime/supervisor/graph.py` (`_tool_stuck_observation`), `agent_runtime/code_loop.py`
+(one argument), `rag_pipeline/tests/test_code_loop.py`.*
+
+**Why.** In the same S1 run `run_package_tests` failed the same way twice, and the loop's dead-end
+check handed the engine: "execute_code has geopandas, shapely, libpysal … write it, then deliver
+the result with add_map_layer". The admin engine has neither tool. The observation was written
+for the analysis peers (stage 98 ported it into the loop), and the loop runs it for every session.
+
+**What changed.** The loop passes the run's bound tools. Without `execute_code` among them, the
+observation names the failing tool and its error, says to change what the error points at or work
+another way with the tools at hand, and asks the answer to report the failure. With `execute_code`
+bound, as in the code peer and the single loop, the text is unchanged, and the frozen peers call it
+as before.
+
+**Test.** `test_a_dead_end_without_execute_code_offers_no_route_through_code` fails with the change
+stashed. The existing dead-end test, with `execute_code` bound, still compares against the old text.
+Full suite with stages 267 and 268: 6446 passed, 40 skipped.

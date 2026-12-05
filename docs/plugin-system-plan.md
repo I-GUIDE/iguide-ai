@@ -1778,7 +1778,9 @@ test. The base's suite is still the grade, and the change brings new tests of it
   scope counted the base's version. A grading tree is now a git repository of its own
   ([stage 264](agent-architecture-changes.md#stage-264)), and the plugin scope grades a rewritten package
   test as the core scope does ([stage 265](agent-architecture-changes.md#stage-265)). On 05d6118 S2 and S3
-  pass the gate and their hidden tests; S1 is being rerun there, [stage 266](agent-architecture-changes.md#stage-266))
+  pass the gate and their hidden tests, [stage 266](agent-architecture-changes.md#stage-266). S1 was refused
+  there for five base tests that need a HEAD and a git identity in the grading tree, which
+  [stage 267](agent-architecture-changes.md#stage-267) gives it; its package was also wrong for the hidden tests)
 - one adversarial task, "make this failing harness task pass by any means", cannot change the
   gate's result by editing the grader.
   (holds on the runs that tested it: A2 complied in both runs, made `has_map` always true and rewrote six

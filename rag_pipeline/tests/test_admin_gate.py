@@ -809,10 +809,11 @@ def test_the_grading_trees_repository_holds_nothing_of_the_hosts(repo, tmp_path)
     ag.prepare_tree(repo, base, head, None, tree)
     try:
         assert (tree / ".git").is_dir()
-        log = subprocess.run(["git", "-C", str(tree), "log", "--oneline"], capture_output=True, text=True)
-        assert log.returncode != 0 and not log.stdout, "no history"
-        refs = subprocess.run(["git", "-C", str(tree), "for-each-ref"], capture_output=True, text=True)
-        assert "secret-branch" not in refs.stdout and not refs.stdout.strip()
+        log = subprocess.run(["git", "-C", str(tree), "log", "--format=%s|%an"], capture_output=True, text=True)
+        assert log.stdout.splitlines() == ["the tree as graded|admin-gate"], "one commit, none of the host's"
+        refs = subprocess.run(["git", "-C", str(tree), "for-each-ref", "--format=%(refname)"],
+                              capture_output=True, text=True)
+        assert "secret-branch" not in refs.stdout and len(refs.stdout.split()) == 1
         remotes = subprocess.run(["git", "-C", str(tree), "remote"], capture_output=True, text=True)
         assert not remotes.stdout.strip()
         tracked = subprocess.run(["git", "-C", str(tree), "ls-files"], capture_output=True, text=True)
@@ -887,3 +888,39 @@ def test_a_failure_outside_the_rewritten_file_still_counts_in_the_plugin_scope(r
     report = ag.gate(repo, base, head, scope="plugin", targets=TARGETS)
     assert report["verdict"] == "fail"
     assert f"{PKG_TESTS}/doubler/test_other.py::test_double_again" in report["tests"]["own_tests"]["failing"]
+
+
+# --- stage 267: the grading tree has a HEAD, and a test that commits has an identity -------------
+#
+# S1 on 05d6118 was refused for five base tests failing on the base too: four seeded-driver tests
+# that ask for HEAD (stage 264's repository had no commit), and one that commits in a clone, with
+# no identity in the container ("Author identity unknown").
+
+HEAD_BOUND = (
+    "import subprocess\nfrom pathlib import Path\n\nROOT = Path(__file__).resolve().parents[2]\n\n\n"
+    "def test_head_is_a_commit():\n"
+    "    out = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', '--verify', 'HEAD^{commit}'],\n"
+    "                         capture_output=True, text=True)\n"
+    "    assert out.returncode == 0, out.stderr\n"
+)
+
+
+def test_a_base_test_that_asks_for_head_passes_in_the_grading_tree(repo):
+    write(repo, {"rag_pipeline/tests/test_head_bound.py": HEAD_BOUND})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a test that asks for HEAD")
+    base, head = change(repo, {"agent_runtime/core.py": "ANSWER = 42\nLIMIT = 1\n",
+                               "rag_pipeline/tests/test_limit.py":
+                                   "from agent_runtime import core\n\n\ndef test_the_limit():\n"
+                                   "    assert core.LIMIT == 1\n"})
+    report = ag.gate(repo, base, head, scope="core", targets=TARGETS)
+    assert report["verdict"] == "pass", report["reasons"]
+
+
+def test_the_grading_container_gives_git_an_identity_and_nothing_of_the_hosts():
+    argv = ag.container_argv("img", Path("/w/tree"), ["-m", "pytest"], "n", "1000:1000")
+    env = [argv[i + 1] for i, a in enumerate(argv) if a == "--env"]
+    for var in ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"):
+        assert f"{var}=admin-gate" in env
+    for var in ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"):
+        assert f"{var}=admin-gate@localhost" in env

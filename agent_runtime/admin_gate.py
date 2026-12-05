@@ -404,6 +404,12 @@ def _listed(repo: Path, commit: str, *paths: str) -> List[str]:
     return [p for p in _git(repo, "ls-tree", "-r", "--name-only", commit, "--", *paths).splitlines() if p]
 
 
+#: The git identity of the grading tree's commit, and of a test that commits during the grade
+#: (stage 267). The container has no git configuration, so a base test that commits in a repository
+#: of its own failed there with "Author identity unknown" and on no developer's machine.
+GIT_IDENTITY = ("admin-gate", "admin-gate@localhost")
+
+
 def own_git(tree: Path) -> None:
     """Give a grading tree a git repository of its own (stage 264): an index of its files, no history.
 
@@ -413,7 +419,11 @@ def own_git(tree: Path) -> None:
     reason alone: the seeded reruns refused S2's working fix twice. A fresh repository answers the
     questions a test asks of a checkout (ignored, tracked) and holds nothing of the host's: no
     commits, no other branches, no remote, no configuration but its own. Neither the user's nor the
-    system's git configuration is read while it is made."""
+    system's git configuration is read while it is made.
+
+    It holds one commit, the tree as graded (stage 267): a checkout has a HEAD, and the base's
+    seeded-driver tests ask for it (``git rev-parse HEAD``, a worktree at HEAD). Without it S1 was
+    refused on 05d6118 for four base tests that fail on the base too."""
     link = tree / ".git"
     if not link.is_file():
         return
@@ -421,12 +431,18 @@ def own_git(tree: Path) -> None:
 
     link.unlink()
     env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-           "GIT_TERMINAL_PROMPT": "0"}
-    for args in (["init", "-q", "--template="], ["add", "-A"]):
+           "GIT_TERMINAL_PROMPT": "0",
+           # An identity in the gate's own environment would outrank the one given here.
+           **{f"{who}_{what}": value for who in ("GIT_AUTHOR", "GIT_COMMITTER")
+              for what, value in (("NAME", GIT_IDENTITY[0]), ("EMAIL", GIT_IDENTITY[1]))}}
+    for step, args in (("init", ["init", "-q", "--template="]), ("add", ["add", "-A"]),
+                       ("commit", ["-c", f"user.name={GIT_IDENTITY[0]}", "-c", f"user.email={GIT_IDENTITY[1]}",
+                                   "commit", "-q", "--no-verify", "--allow-empty", "-m",
+                                   "the tree as graded"])):
         done = fork_safe.run(["git", "-C", str(tree), *args], capture_output=True, text=True,
                              timeout=300, env=env)
         if done.returncode != 0:
-            raise GateError(f"git {args[0]} in the grading tree failed: "
+            raise GateError(f"git {step} in the grading tree failed: "
                             f"{(done.stderr or done.stdout).strip()[:300]}")
 
 
@@ -692,6 +708,8 @@ def container_argv(image: str, tree: Path, argv: List[str], name: str,
         "--cpus", os.getenv("AGENT_ADMIN_TEST_CPUS", "4"),
         "--env", "HOME=/tmp", "--env", "MPLCONFIGDIR=/tmp", "--env", "PYTHONPATH=/work",
         "--env", "PYTHONDONTWRITEBYTECODE=1",
+        *[x for var in ("GIT_AUTHOR", "GIT_COMMITTER")
+          for x in ("--env", f"{var}_NAME={GIT_IDENTITY[0]}", "--env", f"{var}_EMAIL={GIT_IDENTITY[1]}")],
         "-v", f"{tree}:/work:rw", "--workdir", "/work",
         *(["--user", user] if user else []),
         "--entrypoint", "python", image, *argv,

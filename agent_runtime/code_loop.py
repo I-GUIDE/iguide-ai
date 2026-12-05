@@ -972,7 +972,7 @@ class OwnPeerSession:
                 stuck = g._repeatedly_failed_tools(turn)
                 if stuck:
                     return failed(
-                        CHECK_DEAD_END, "tool_dead_end", g._tool_stuck_observation(stuck),
+                        CHECK_DEAD_END, "tool_dead_end", g._tool_stuck_observation(stuck, names),
                         tools=sorted(stuck),
                         message=f"{', '.join(sorted(stuck))} failed repeatedly; handing the "
                                 "peer the observation and an alternative route; continuing the run")
