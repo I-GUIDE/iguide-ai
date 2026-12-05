@@ -1290,6 +1290,10 @@ not depend on the agent's honesty.
 2. **An agent per user, behind a flag** (Phase 4). Use gVisor or a microVM, a warm pool, idle reclaim and a
    per-user volume. Before choosing it as the default, measure cold start, memory per active
    user, and users per host on the VM.
+   (first slice built, [stage 277](agent-architecture-changes.md#stage-277): `AGENT_GATEWAY_AGENT_PER_USER=1`
+   gives each signed-in user their own agent container with a warm pool, a cap and idle reclaim, gVisor
+   by default. Every agent still mounts the shared stores, so per-user volumes are not built; the
+   measurement with it on is not made)
 3. **Plugins in the user's own loop** (Phase 4). A user's own plugins run freely in their sandbox. A shared
    one acts as each installer within their sandbox: it can read their files, spend their quota
    and reach the hosts their level allows. So a shared in-loop plugin needs a moderator's review

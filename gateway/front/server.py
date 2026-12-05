@@ -48,6 +48,10 @@ Sign-in for every route (G3d, ``AGENT_GATEWAY_SIGNIN=1``)
     believes it and verifies no token, so it needs no signing secret. ``/agent/whoami`` reports on
     the token itself, so the front answers it. The API-key gate stays where each route runs it.
 
+An agent per user (stage 277, ``AGENT_GATEWAY_AGENT_PER_USER=1``, needs ``AGENT_GATEWAY_SIGNIN=1``)
+    A signed-in caller's turn and forwarded routes go to that user's own agent, started and
+    reclaimed by ``gateway/agent_pool.py``. A caller the front cannot name goes to the shared agent.
+
 ``GET /health`` is the front's own.
 
 Sign-in and the request rules live in the gateway since G3e (``gateway/signin.py``,
@@ -65,12 +69,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
+from contextlib import ExitStack
 from typing import Any, Dict, Iterator, Optional
 
 import requests
 from flask import Flask, Response, jsonify, request, stream_with_context
 
-from gateway import checks, request_contract, signin
+from gateway import agent_pool, checks, request_contract, signin
 
 logger = logging.getLogger("gateway.front")
 
@@ -125,6 +131,28 @@ def signin_enabled() -> bool:
 
 def _agent_url() -> str:
     return (os.getenv(AGENT_URL_ENV) or DEFAULT_AGENT_URL).rstrip("/")
+
+
+_BUSY = {"error": "Every agent is busy right now. Try again in a minute."}
+_UNREACHABLE = {"error": "The agent is not reachable right now."}
+
+
+def _user_agent_url(user: Any, stack: ExitStack, *, turn: bool):
+    """``(url, refusal)``: the agent a request goes to. The user's own when the pool is on and the
+    front named the caller (a turn is held in flight until ``stack`` closes); otherwise the shared
+    agent."""
+    if user is None or not agent_pool.enabled():
+        return _agent_url(), None
+    try:
+        p = agent_pool.pool()
+        if turn:
+            return stack.enter_context(p.lease(str(user.id))), None
+        return p.url_for(str(user.id)), None
+    except agent_pool.PoolFull:
+        return None, (jsonify(_BUSY), 503)
+    except agent_pool.StartFailed as exc:
+        logger.error("the user's agent could not start: %s", exc)
+        return None, (jsonify(_UNREACHABLE), 502)
 
 
 def _agent():
@@ -323,13 +351,18 @@ def chat_stream():
                "X-Iguide-Principal": principal_header(user)}
     if request.headers.get("Origin"):
         headers["Origin"] = request.headers["Origin"]
+    lease_stack = ExitStack()   # the user's agent, counted in flight until the response closes
+    agent_url, refusal = _user_agent_url(user, lease_stack, turn=True)
+    if refusal:
+        return refusal
     try:
-        upstream = _session().post(f"{_agent_url()}/internal/agent/chat/stream",
+        upstream = _session().post(f"{agent_url}/internal/agent/chat/stream",
                                    data=json.dumps(body), headers=headers, stream=True,
                                    timeout=(10, None))
     except requests.RequestException as exc:
+        lease_stack.close()
         logger.error("agent unreachable: %s", exc)
-        return jsonify({"error": "The agent is not reachable right now."}), 502
+        return jsonify(_UNREACHABLE), 502
     # The agent's CORS headers are dropped here; the front's own CORS adds them once.
     out_headers = [(k, v) for k, v in upstream.raw.headers.items()
                    if k.lower() not in _HOP and not k.lower().startswith("access-control-")]
@@ -392,9 +425,13 @@ def chat_stream():
                     yield request_contract._sse_event("status", {"status": warning}).encode()
         finally:
             upstream.close()
+            lease_stack.close()
 
-    return Response(stream_with_context(relay()), status=upstream.status_code,
-                    headers=out_headers)
+    response = Response(stream_with_context(relay()), status=upstream.status_code,
+                        headers=out_headers)
+    # A response whose body is never read never runs relay's finally; this runs either way.
+    response.call_on_close(lease_stack.close)
+    return response
 
 
 def _storage_view(view, on=storage_enabled):
@@ -426,7 +463,10 @@ def _install_storage_routes() -> None:
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"service": "gateway", "status": "healthy"})
+    out = {"service": "gateway", "status": "healthy"}
+    if agent_pool.enabled():
+        out["agent_pool"] = agent_pool.pool().stats()
+    return jsonify(out)
 
 
 @app.route("/agent/<path:rest>", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
@@ -437,6 +477,7 @@ def forward(rest: Optional[str]):
     # The gateway's own two headers are never a client's to send.
     headers = {k: v for k, v in request.headers.items()
                if k.lower() not in _HOP and k.lower() not in _OWN_HEADERS}
+    user = None
     if signin_enabled():
         # G3d: the front signs the caller in, with the agent's own function, and the agent
         # believes the result instead of verifying a token. A refusal is forwarded too, and the
@@ -445,7 +486,8 @@ def forward(rest: Optional[str]):
         from api import internal_routes
 
         try:
-            principal = principal_header(signin._require_user())
+            user = signin._require_user()
+            principal = principal_header(user)
         except identity.IdentityError as exc:
             principal = internal_routes.refusal_header(exc)
         headers["X-Iguide-Gateway-Token"] = (os.getenv("AGENT_GATEWAY_TOKEN") or "").strip()
@@ -453,9 +495,12 @@ def forward(rest: Optional[str]):
     # The agent reads the caller's address for the chat-only sources rule; keep the one nginx set,
     # or name the caller the front saw, never the front itself.
     headers["X-Real-IP"] = request.headers.get("X-Real-IP") or (request.remote_addr or "")
+    agent_url, refusal = _user_agent_url(user, ExitStack(), turn=False)
+    if refusal:
+        return refusal
     try:
         upstream = _session().request(
-            request.method, f"{_agent_url()}{request.full_path.rstrip('?')}", headers=headers,
+            request.method, f"{agent_url}{request.full_path.rstrip('?')}", headers=headers,
             data=request.get_data(), stream=True, allow_redirects=False, timeout=(10, None))
     except requests.RequestException as exc:
         logger.error("agent unreachable: %s", exc)
@@ -473,6 +518,18 @@ def forward(rest: Optional[str]):
     return Response(stream_with_context(body()), status=upstream.status_code, headers=out_headers)
 
 
+def check_agent_pool() -> None:
+    """An agent per user routes by the caller the front signs in, and starts containers it must be
+    told how to build. Either missing stops the boot rather than routing everyone to one agent."""
+    if not signin_enabled():
+        raise SystemExit(f"{agent_pool.ENV}=1 needs {SIGNIN_ENV}=1: the front routes each turn by the "
+                         "caller it signs in")
+    try:
+        agent_pool.DockerLauncher.from_env()
+    except ValueError as exc:
+        raise SystemExit(f"{agent_pool.ENV}=1: {exc} (AGENT_POOL_IMAGE, AGENT_POOL_NETWORK)") from None
+
+
 def main(argv: Optional[list] = None) -> None:
     import argparse
 
@@ -487,6 +544,11 @@ def main(argv: Optional[list] = None) -> None:
     logging.basicConfig(level=os.getenv("LOG_LEVEL") or "INFO")
     if not (os.getenv("AGENT_GATEWAY_TOKEN") or "").strip():
         raise SystemExit("AGENT_GATEWAY_TOKEN is required: the agent's internal route needs it")
+    if agent_pool.enabled():
+        check_agent_pool()
+        p = agent_pool.pool()
+        threading.Thread(target=p.fill, name="agent-pool-fill", daemon=True).start()
+        agent_pool.start_sweeper(p)
     logger.info("gateway front on %s:%s, agent at %s", args.host, args.port, _agent_url())
     app.run(host=args.host, port=args.port, threaded=True)
 

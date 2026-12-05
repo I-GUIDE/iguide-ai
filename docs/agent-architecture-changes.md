@@ -290,6 +290,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 274 | [S1 passes the gate: each seeded task has passed once](#stage-274) | 2026-12-05 | S1 on 15699fa (stage 269's identity fix) passed the gate and its three hidden tests in 47.1 minutes, with the base suite clean in the gate's container (6,447 passed, 0 failed). With S2 and S3 on 05d6118 (stage 266), each of the three seeded tasks has now produced a change the gate passes, in separate runs on different commits. Record only |
 | 275 | [Find a paper by its title: `paper_search`, a Market plugin](#stage-275) | 2026-12-05 | Create mode reads a paper by DOI (stage 272), and users know titles. A plugin package binds `paper_search`: OpenAlex, then Crossref, both keyless, each paper with its DOI, year, authors, venue, citations and open-copy status. Three live queries put the named paper first in 0.6 to 0.7 s. In the Tools tab's Market where `AGENT_PAPER_DOI=1`, in nobody's turn until installed; off, every prompt is as it was. The core is unchanged |
 | 276 | [An agent per container, measured on the VM: cold start, memory, agents per host](#stage-276) | 2026-12-05 | The plan asks for cold start, memory per active user and users per host on the VM before an agent per user is chosen. With runc (gVisor is not installed): cold start median 10.19 s, an agent ~640 MiB after a code turn, so about 70 agents fit in 80% of the RAM the deployed services leave, 57 with a sandbox each. Two tiny turns and no CPU load: an upper bound. Record only |
+| 277 | [An agent per user, behind a flag: the gateway's agent pool](#stage-277) | 2026-12-05 | Phase 4 stage 2, first slice. With `AGENT_GATEWAY_AGENT_PER_USER=1` the front sends each signed-in user's turns and forwarded routes to their own agent container: a warm pool against the 10 s cold start, a cap, idle reclaim that spares a turn in flight, gVisor by default. Every agent still mounts the shared stores, so users are separate processes, not separate volumes. Gateway only; off, nothing changes |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -26074,3 +26075,88 @@ baseline that stage 2's runtime would add to.
 - About 640 MiB per agent puts the plan's "fifty concurrent users need 30 GB or more for idle
   agents" at 31 GiB, which fits this host's 56 GiB with room. Seventy is the RAM ceiling before
   heavier turns and CPU are counted.
+
+## Stage 277 — An agent per user, behind a flag: the gateway's agent pool {#stage-277}
+
+*2026-12-05. `gateway/agent_pool.py` (new), `gateway/front/server.py`,
+`rag_pipeline/tests/test_gateway_agent_pool.py` (new), AGENTS.md. No file under `agent_runtime/` or
+`api/` changed.*
+
+**Why.** The plan's Phase 4 needs G3, the durable event log and a measurement on the VM. All three
+are in place (G3a to G3e; stage 135; stage 276). Its stage 2 is "an agent per user, behind a flag",
+with a warm pool, idle reclaim and a per-user volume, using gVisor or a microVM. The gateway's table
+gives the work to a **sandbox manager**: it "starts, assigns, warms and reclaims each user's agent
+sandbox, mounts the user's volume, keeps `thread_id` stable". Until now the front sent every turn to
+one agent URL.
+
+**What changed.**
+- `gateway/agent_pool.py`: a pool of agent containers and a docker launcher.
+- **One agent per signed-in user.** The user's id maps to a container in the gateway's memory only.
+  Container names are random (`iguide-agent-u-` and 12 hex digits), never derived from the user.
+- **A warm pool**, `AGENT_POOL_WARM`, default 1. Stage 276 measured a median 10.19 s cold start, so
+  a user's first request takes a started, unassigned agent when one is ready, and a replacement is
+  started in the background.
+- **One start per user.** The request that reserves the agent starts it, and a concurrent request
+  for the same user waits on that start instead of starting a second container.
+- **Idle reclaim.** `AGENT_POOL_IDLE_S`, default 900 s. An agent with no turn in flight and no
+  request for that long is stopped. The sweep runs on every request and once a minute.
+- **A cap.** `AGENT_POOL_MAX`, default 40, below the 57 to 72 that stage 276's two tiny turns fit
+  in the VM's RAM. At the cap, the least recently used idle agent is stopped. When every agent has a
+  turn in flight, the request is refused with HTTP 503 and "Every agent is busy right now. Try again
+  in a minute."
+- **Start failures.** A failed `docker run` names the runtime and docker's last line. An agent that
+  does not answer `/health` within `AGENT_POOL_START_TIMEOUT_S` (default 90 s) is stopped and
+  forgotten. The request gets HTTP 502 and the front's existing "The agent is not reachable right
+  now."
+- **The launcher builds every `docker run` itself**, as the code execution service does:
+  - `--network AGENT_POOL_NETWORK`, `--runtime AGENT_POOL_RUNTIME` (default `runsc`);
+  - memory and CPU limits, `no-new-privileges`, `--cap-drop ALL`;
+  - the operator's mounts (`AGENT_POOL_MOUNTS`), and the image `AGENT_POOL_IMAGE`;
+  - the variables named in `AGENT_POOL_ENV`, passed as `-e NAME` with their values in the docker
+    CLI's environment, so no secret appears in a process listing. Nothing else of the gateway's
+    environment reaches an agent.
+- **The front.** `chat_stream` leases the user's agent for the turn and releases it when the stream
+  ends, or when the response closes unread (`call_on_close`). `forward` sends a signed-in caller's
+  other routes to the same agent. A caller the front cannot name (a service key, nobody in dev
+  mode, a refused token) goes to the shared agent at `AGENT_GATEWAY_AGENT_URL`, so its answer is
+  today's.
+- `/health` reports the pool's counts while it is on.
+- **The boot refuses a pool it could not route.** Without `AGENT_GATEWAY_SIGNIN=1` the front knows
+  no caller to route by, and without an image and a network it cannot start one.
+
+**Not built, and why.**
+- **Per-user volumes.** Every agent gets the same mounts the shared agent has today: the file
+  store, the conversation log and the code workspaces stay on shared volumes. The users get separate
+  processes, which is what a plugin in the user's own loop needs (Phase 4 stage 3). They do not get
+  separate storage. Docker cannot add a mount to a running container, so a warm agent cannot be
+  given its user's volume when it is claimed. Per-user volumes need the stores the agent writes to
+  behind the gateway's storage API first. So the plan's criterion "one user's sandbox cannot reach
+  another's volume" is still not met for the agents.
+- **gVisor on the VM.** `runsc` is the default and is not installed (stage 276), and installing it
+  is a host change outside this work. A trial on the VM would name `runc`, which isolates no more
+  than the container.
+- **Compose wiring.** Nothing in the compose files turns the pool on. The front needs the Docker
+  socket and an internal network for it, which belongs with the measurement that turns it on.
+
+**Tests** (`rag_pipeline/tests/test_gateway_agent_pool.py`, 15, no container started):
+- the pool:
+  - off by default;
+  - one agent per user, the same one each time, with names that do not carry the user;
+  - a warm agent claimed with no start, and replaced;
+  - five concurrent first requests start one agent;
+  - idle reclaim spares a turn in flight;
+  - at the cap the least recent idle agent goes, and all busy is refused;
+  - a failed start, and an agent that never answers `/health`, are reported and forgotten;
+- the launcher:
+  - variables pass by name only, with no value in the argv;
+  - `runsc` by default, capabilities dropped;
+  - a failed `docker run` names the runtime;
+- the front:
+  - two users' turns reach two agents, and a turn is released when its stream ends;
+  - nobody goes to the shared agent;
+  - a forwarded route follows the user;
+  - all busy is a 503 with its message;
+  - the boot refuses without sign-in or an image.
+
+The front-routing tests fail without the front change: every user's turn reached the shared agent.
+The 54 existing gateway tests pass unchanged.

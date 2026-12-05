@@ -1408,6 +1408,19 @@ ownership check, the daily limit refusal, CORS origins, the SSE writer) moved ou
 - **The route functions did not move.** The front still answers storage and `/agent/whoami` with
   the agent's own view functions, taken from its URL map.
 
+**An agent per user** (`gateway/agent_pool.py`, stage 277, `AGENT_GATEWAY_AGENT_PER_USER=1`, needs
+`AGENT_GATEWAY_SIGNIN=1`). The front sends a signed-in user's turns and forwarded routes to that
+user's own agent container, which the pool starts (warm pool, cap, idle reclaim). A caller the front
+cannot name still goes to `AGENT_GATEWAY_AGENT_URL`.
+
+- **Every agent gets the same mounts,** so files, the conversation log and the workspaces are still
+  shared volumes. Per-user volumes are not built: Docker cannot add a mount to a running container,
+  so they need the stores to move first.
+- **The runtime defaults to `runsc`.** The VM has no gVisor (stage 276). A deployment that names
+  `runc` gets no isolation beyond the container.
+- **A variable passes to an agent by name only** (`AGENT_POOL_ENV`, `-e NAME`), with its value in
+  the docker CLI's environment, never in the argv. Container names are random, never the user's.
+
 ## Admin mode
 
 Admin mode (`docs/plugin-system-plan.md`, Phase 3) lets an agent propose a change to this
