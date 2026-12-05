@@ -1167,3 +1167,21 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .hubfiles-note { margin: 0; font-size: 12.5px; color: var(--muted); }
 .nb-hub.compact .nb-hub-row { grid-template-columns: 18px 1fr auto; }
 .nb-hub.compact .nb-hub-list { max-height: none; }
+/* The hub browser's writes (stage 193.6). */
+.nb-hub-tools { display: flex; align-items: center; gap: 2px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.nb-hub-item { position: relative; display: flex; align-items: center; }
+.nb-hub-item > .nb-hub-row { flex: 1; min-width: 0; }
+.nb-hub-more { width: 26px !important; height: 26px !important; opacity: 0; }
+.nb-hub-item:hover .nb-hub-more, .nb-hub-more:focus-visible, .nb-hub-more[aria-expanded="true"] { opacity: 1; }
+@media (hover: none) { .nb-hub-more { opacity: 1; } }
+.nb-hub-menu { position: absolute; right: 4px; top: 100%; z-index: 20; list-style: none; margin: 2px 0 0; padding: 4px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); min-width: 210px; }
+.nb-hub-menu button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 10px; border-radius: 6px;
+  font: inherit; font-size: 13px; color: var(--ink); cursor: pointer; }
+.nb-hub-menu button:hover, .nb-hub-menu button:focus-visible { background: var(--soft); }
+.nb-hub-menu button.danger { color: #b42318; }
+.nb-hub-row.editing { display: flex; gap: 10px; cursor: default; flex: 1; }
+.nb-hub-input { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.nb-hub-input input { font: inherit; font-size: 13px; padding: 2px 6px; border: 1px solid var(--brand); border-radius: 5px; min-width: 0; }
+.nb-hub-why { font-size: 11.5px; color: var(--muted); }
+.nb-hub-pick { list-style: none; margin: 0; padding: 4px; border-bottom: 1px solid var(--line); max-height: 180px; overflow: auto; background: var(--soft); }

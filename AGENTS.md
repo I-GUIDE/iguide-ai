@@ -987,8 +987,9 @@ counts from 0 (stage 210.3). A kernel can also run on a JupyterHub instead (`AGE
 `platform_jupyter/hub_kernel.py`, stage 193.3; local and dev mode only): a plugin adds a backend
 with `live_kernels.register_launcher`, and the notebook tools do not change. Its files and packages
 are the hub's; the result and the pane say so. The hub home's files are read with `hub_files` and
-`hub_fetch` (stage 193.4), which copy into the working directory as `hub/<path>`, never write the
-hub; such a copy's hub kernel starts beside its original.
+`hub_fetch` (stage 193.4), which copy into the working directory as `hub/<path>`; such a copy's hub kernel starts beside its original. `hub_save` and `hub_manage` write to it
+(stage 193.6): an overwrite, a delete and a revert ask first (`hub_write_question`), and no producer
+hard-codes `overwrite=True` on the downloads it offers.
 
 **A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
 `skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at

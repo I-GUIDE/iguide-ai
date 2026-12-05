@@ -159,6 +159,35 @@ class Hub:
             raise HubError(f"{path!r} did not come back as a file")
         return base64.b64decode(got["content"])
 
+    # --- writes (stage 193.6): each is one call of the server's contents API ----------------------
+
+    def rename(self, path: str, new_path: str) -> Dict[str, Any]:
+        """Rename or move: jupyter_server answers 409 when ``new_path`` exists, so nothing is
+        overwritten this way."""
+        return self.request("PATCH", self._contents(path), body={"path": new_path}, ok=(200,)) or {}
+
+    def remove(self, path: str) -> None:
+        """Delete, to the server's trash where it keeps one (``delete_to_trash``, its default)."""
+        status, _ = self.call("DELETE", self._contents(path), ok=(204, 404))
+        if status == 404:
+            raise HubError(f"there is no {path!r} on the hub")
+
+    def copy(self, path: str, to_folder: str) -> Dict[str, Any]:
+        """A copy of ``path`` in ``to_folder``, named by the server (``name-Copy1.ext``)."""
+        return self.request("POST", self._contents(to_folder), body={"copy_from": path}, ok=(201,)) or {}
+
+    def new_untitled(self, folder: str, kind: str = "notebook") -> Dict[str, Any]:
+        return self.request("POST", self._contents(folder), body={"type": kind}, ok=(201,)) or {}
+
+    def checkpoints(self, path: str) -> List[Dict[str, Any]]:
+        return self.request("GET", self._contents(path) + "/checkpoints") or []
+
+    def create_checkpoint(self, path: str) -> Dict[str, Any]:
+        return self.request("POST", self._contents(path) + "/checkpoints", ok=(201,)) or {}
+
+    def restore_checkpoint(self, path: str, checkpoint_id: str) -> None:
+        self.request("POST", self._contents(path) + f"/checkpoints/{quote(checkpoint_id)}", ok=(204,))
+
     def make_dir(self, path: str) -> None:
         self.request("PUT", self._contents(path), body={"type": "directory"}, ok=(200, 201))
 

@@ -54,3 +54,53 @@ export function sizeText(n?: number): string {
 export function hubAvailable(panel: PanelDecl | null | undefined): boolean {
   return !!panel?.controls?.some((c) => c.type === 'button' && c.action === 'tool' && c.tool === 'hub_files');
 }
+
+// --- writes (stage 193.6) --------------------------------------------------------------------
+
+export const joinPath = (folder: string, name: string): string => (folder ? `${folder}/${name}` : name);
+export const baseName = (path: string): string => path.split('/').pop() || path;
+export const folderOf = (path: string): string => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+
+/** Why a name typed for a new folder or a rename cannot be used, or null. */
+export function badName(name: string): string | null {
+  const n = name.trim();
+  if (!n) return 'Type a name.';
+  if (n.includes('/') || n.includes('\\')) return 'A name has no slashes; open the folder to put it there.';
+  if (n === '.' || n === '..') return 'That name is taken by the folder itself.';
+  if (n.startsWith('.')) return 'The hub hides names that start with a dot.';
+  return null;
+}
+
+/** How a notebook in the conversation goes to the hub: a copy taken from the hub (hub/<path>)
+ *  goes back over its original, which asks first ("Replace on hub"); any other goes into the
+ *  folder the browser shows, under its own name. */
+export function savePlan(nbPath: string, folder: string): { label: string; values: Record<string, string>; to: string } {
+  if (nbPath.startsWith('hub/')) {
+    const to = nbPath.slice(4);
+    return { label: 'Replace on hub', values: { source: nbPath, to }, to };
+  }
+  const to = joinPath(folder, baseName(nbPath));
+  return { label: 'Save to hub', values: { source: nbPath, to }, to };
+}
+
+export type RowAction = 'open' | 'rename' | 'duplicate' | 'delete' | 'checkpoint' | 'restore';
+
+/** What a row's menu offers. Restore points are a file's or a notebook's, not a folder's. */
+export function rowActions(e: HubEntry): { key: RowAction; label: string }[] {
+  const out: { key: RowAction; label: string }[] = [
+    { key: 'open', label: e.type === 'directory' ? 'Open folder' : 'Copy into this conversation' },
+    { key: 'rename', label: 'Rename or move…' },
+  ];
+  if (e.type !== 'directory') out.push({ key: 'duplicate', label: 'Duplicate' });
+  if (e.type !== 'directory') {
+    out.push({ key: 'checkpoint', label: 'Save a restore point' }, { key: 'restore', label: 'Revert to the restore point…' });
+  }
+  out.push({ key: 'delete', label: 'Delete…' });
+  return out;
+}
+
+/** The panel button a row action presses, and the values it fills. */
+export function actionControl(a: Exclude<RowAction, 'open'>, e: HubEntry, to?: string): { label: string; values: Record<string, string> } {
+  const label = { rename: 'Rename', duplicate: 'Duplicate', delete: 'Delete', checkpoint: 'Save restore point', restore: 'Revert' }[a];
+  return { label, values: { path: e.path, ...(to !== undefined ? { to } : {}) } };
+}

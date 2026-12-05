@@ -204,6 +204,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 193.3 | [The live notebook kernel on a local JupyterHub](#stage-193-3) | 2026-12-05 | Asked: "try connecting to a local jupyterhub env … investigate how they may work together". A hub kernel behind `notebook_execute` and the pane (`AGENT_NOTEBOOK_KERNEL=hub`, local and dev mode), measured against JupyterHub 6.2.0; `scripts/local_jupyterhub/` |
 | 193.4 | [The hub's files from the conversation](#stage-193-4) | 2026-12-05 | Asked: "Do we get the file system from jupyterhub" (only through the kernel), then "yes, build the first two". `hub_files` and `hub_fetch`, and a hub browser in the notebook pane and under Tools |
 | 193.5 | [The hub's files as a side panel; JupyterLab in a new tab](#stage-193-5) | 2026-12-05 | Asked: "Add the file management as a side panel … Would it be better if we just use jupyterlab itself as the panel?" A Hub section of the left panel; JupyterLab cannot be framed (the hub sends `frame-ancestors 'none'`), so it opens in a new tab |
+| 193.6 | [Writing to the hub home](#stage-193-6) | 2026-12-05 | Asked: save back, upload, make a folder, rename or move, delete, duplicate, "and other file operations supported by hub". `hub_save`, `hub_manage` (with new notebook and restore points), `hub_sendable`; overwrite, delete and revert ask first |
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
@@ -21585,6 +21586,116 @@ copy taken again is now a new download.
 **Layout.** With five sections the left panel's segmented control no longer fits its width:
 "Chats" and "Admin" are cut at the edges (seen in the screenshot). "Admin" was already cut with
 four.
+
+## Stage 193.6 — Writing to the hub home {#stage-193-6}
+
+**Why.** The user, after 193.5:
+
+- "Add save a notebook from the conversation back to the hub; upload a conversation file to the
+  hub; make a folder; rename or move; delete (to the hub's trash); duplicate. And other file
+  operations supported by hub. What else is supported by api?"
+- Then, while it was being built: "Does api allow access to jupyterhub terminal" and "Can we run
+  per user agent sessions or execute code in jupyter env?"
+
+**Every file operation of the contents API, as three tools of the platform_jupyter plugin.**
+
+- **`hub_save(source, to, replace)`** sends a working-directory file or a conversation file (by
+  file_id, owner-checked) to the hub.
+  - A copy taken with `hub_fetch` (`hub/<path>`) goes back to `<path>`. Anything else goes to the
+    home under its name, unless `to` says where; missing folders are made.
+  - A notebook is sent as a notebook, after a load check. An existing file is overwritten only
+    with `replace`.
+- **`hub_manage(action, path, to)`** takes these actions:
+  - `mkdir`;
+  - `rename` (another folder moves it; jupyter_server answers 409 rather than overwrite, and the
+    tool checks first);
+  - `duplicate` (the server names the copy `name-Copy1.ext`);
+  - `delete`;
+  - `new_notebook` (`Untitled.ipynb` in a folder);
+  - restore points: `checkpoint` saves one (the server's checkpoints, what JupyterLab's
+    "Save and Create Checkpoint" makes), `checkpoints` lists them, and `restore` reverts to the
+    latest.
+- **`hub_sendable(limit)`** lists the working directory's files newest first, for the browser's
+  "send a file here".
+  - The page's own list of conversation files holds only what answers reported. In the browser it
+    held a run's script twice and not the CSV the run wrote.
+  - The tool reads the working directory instead, where code outputs, hub copies and staged files
+    are. A panel button must send at least one argument, hence `limit`.
+- **Asked first** (the plugin's `before_tool`, `hub_write_question`): a save with `replace`, a
+  delete and a revert. Making a folder, a copy, a notebook or a restore point, a rename (it never
+  overwrites) and a save to a free path are not asked: each only adds. A panel button's question
+  is answered on the page; an agent's ends its turn with the question (stage 108).
+- **Trash, measured.** On the local hub, deletes are permanent, and a folder with files in it is
+  refused ("Directory … not empty"), so jupyter_server's `delete_to_trash` is off there. Whether a
+  platform hub keeps a trash is its configuration. The question no longer promises one: "Unless
+  the hub keeps a trash, it cannot be brought back". A non-empty folder gets "delete what is
+  inside first".
+- The panel declares every write as a button with its action pinned (17 controls), so the page
+  can do only what the controls say.
+
+**The page.**
+
+- **The browser's header:** a new folder (its name typed in place, checked as typed: no slash, no
+  leading dot), a new notebook, and "send a file of this conversation here".
+- **Each row's ⋯ menu:** copy in or open, rename or move (in place), duplicate, save a restore
+  point, revert, and delete. A folder's menu has no duplicate or restore point.
+- **The notebook pane's header:** "Save to JupyterHub". A copy from the hub goes back over its
+  original (the overwrite question); any other notebook goes to the folder the browser shows.
+- Each write is a transcript line, and the folder on screen is listed again after it.
+
+**Measured** in Chromium against the local hub:
+
+- **From the Hub section,** in order:
+  1. made `drive-test`;
+  2. a new notebook (`Untitled.ipynb`);
+  3. renamed it to `renamed.ipynb`;
+  4. duplicated it (`renamed-Copy1.ipynb`);
+  5. saved a restore point and reverted;
+  6. deleted the copy.
+- **From the pane,** saved the notebook back.
+- **Questions:** 3, for the revert, the delete and the overwrite, each with the text above.
+- **Sending a run's CSV:** a turn wrote `summary.csv` with `execute_code`. "Send a file of this
+  conversation here" listed it, and it landed in `drive-test` with its two rows.
+- **Against a real hub, opted in:** every write, the 409 on a rename onto an existing file, a
+  revert that brought a cleared notebook's cell back, and a non-empty folder refused (1 passed).
+  Its cleanup deletes deepest first: the first version left a folder behind for exactly that
+  reason.
+
+**Two guards the suite held.** As first written, `hub_files.py` called `__import__("re")`, which
+the admin gate's reach check refuses in a plugin package (`test_this_repositorys_packages_reach_nothing`;
+6070 passed, 1 failed). It is a plain import now.
+
+**What else the server's API supports** (jupyter_server and JupyterHub; not built here):
+
+- **Terminals** (`/api/terminals`, and a websocket at `/terminals/websocket/<name>`). Measured:
+  the same user token opened one, `echo …; whoami; pwd` answered with the server process's user
+  (`root` on this local hub, which runs everything as one user) and the home folder, and `DELETE`
+  closed it.
+  - A terminal is a shell as the user's server, far more than a file operation. Whether the agent
+    may have one is a decision of its own.
+  - It exists only where the hub's image installs terminal support (JupyterLab's normally does).
+- **Sessions and kernels:** list the running ones, interrupt, restart and shut down. The hub
+  kernel (193.3) uses them.
+- **Kernel specs:** which kernels the server has.
+- **The hub's API:** start and stop the user's server (and named servers where the hub allows
+  them), the user's tokens, activity, and shares of a server with other users (the minted token
+  carried `users:shares!user=alice`).
+- Files are also served raw at `/files/<path>`. Not part of the API are listing or restoring the
+  trash, and chunked uploads past the 50 MB this plugin allows.
+
+**Per-user sessions and code in the Jupyter environment.**
+
+- **Code already runs in the Jupyter environment:** `notebook_execute` on a hub kernel (193.3).
+  `execute_code` still runs in the sandbox.
+- **Each user acting as themselves** needs each user's own hub token. Here one configured token
+  (`AGENT_PLATFORM_JUPYTER_*`) is used for every turn. The local hub's admin service minted a user
+  token with the default user scopes, so per-user tokens are technically available. These are the
+  ways a deployment could get them:
+  - the agent registered as a JupyterHub OAuth service, where each user authorizes it once;
+  - the platform exchanging its sign-in for a hub token;
+  - an admin service that mints them, which puts every user's account in the agent's hands.
+
+  Which way is the platform's question.
 
 ## Stage 210 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-210}
 

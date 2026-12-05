@@ -439,12 +439,31 @@ def approval(call: Dict[str, Any]) -> str:
             "the hub's network, and the files they name are uploaded for the run and removed after.")
 
 
+def hub_write_question(call: Dict[str, Any]) -> Optional[str]:
+    """The question for a hub write that overwrites or removes, or None (stage 193.6). Making a
+    folder, a copy, a new notebook or a restore point, a rename (it never overwrites) and a save to
+    a free path are not asked: each adds, and can be undone from the same browser."""
+    name, args = call.get("name"), call.get("args") or {}
+    path = str(args.get("path") or "")[:200]
+    if name == "hub_save" and args.get("replace"):
+        to = str(args.get("to") or "") or "its place"
+        return (f"Overwrite {to[:200]} on your JupyterHub with {str(args.get('source') or '')[:200]} "
+                "from this conversation? The hub's current version is replaced.")
+    if name == "hub_manage" and str(args.get("action") or "").lower() == "delete":
+        return (f"Delete {path} from your JupyterHub? Unless the hub keeps a trash, it cannot be "
+                "brought back.")
+    if name == "hub_manage" and str(args.get("action") or "").lower() == "restore":
+        return f"Revert {path} on your JupyterHub to its last restore point? Changes made since are lost."
+    return None
+
+
 def _before_tool(call: Dict[str, Any], ctx: Any) -> Any:
-    if call.get("name") != TOOL:
-        return None
     from agent_runtime.plugins.host import Decision
 
-    return Decision("ask", approval(call))
+    if call.get("name") == TOOL:
+        return Decision("ask", approval(call))
+    question = hub_write_question(call)
+    return Decision("ask", question) if question else None
 
 
 def prompt_sections(ctx: Any) -> Optional[List[str]]:
@@ -454,14 +473,16 @@ def prompt_sections(ctx: Any) -> Optional[List[str]]:
             f"{TOOL} runs it on the platform's JupyterHub, after the user approves. Work on it with "
             "notebook_run in the sandbox first; test it there once it runs.\n")
     if allowed() is None:
-        text += ("The user's JupyterHub home can be read: hub_files lists a folder there, and "
-                 "hub_fetch copies a file into the working directory (as hub/<its path>).\n")
+        text += ("The user's JupyterHub home can be read and managed: hub_files lists a folder, "
+                 "hub_fetch copies a file into the working directory (as hub/<its path>), hub_save "
+                 "sends a file or notebook back, and hub_manage makes folders and notebooks, renames, "
+                 "duplicates, deletes and keeps restore points.\n")
     return [text]
 
 
-#: The hub browser (stage 193.4). The page's ``hub-files`` widget draws the account's folders; these
-#: controls are all its buttons may do: list a folder, copy a file in, or copy it in again over an
-#: earlier copy ("replace", pinned).
+#: The hub browser (stages 193.4 and 193.6). The page's ``hub-files`` widget draws the account's
+#: folders; these controls are all its buttons may do: list a folder, copy a file in (or again,
+#: "replace" pinned), send one back, and each hub_manage action with its action pinned.
 PANEL = {
     "title": "JupyterHub", "slot": "composer", "widget": "hub-files",
     "controls": [
@@ -475,6 +496,31 @@ PANEL = {
          "args": {"path": "{path}"}},
         {"type": "button", "label": "Copy again", "action": "tool", "tool": "hub_fetch",
          "args": {"path": "{path}", "replace": True}},
+        # Writes (stage 193.6). Overwrite, delete and revert ask first (before_tool).
+        {"type": "input", "id": "to", "label": "New path on the hub"},
+        {"type": "input", "id": "source", "label": "File in this conversation"},
+        {"type": "button", "label": "Files to send", "action": "tool", "tool": "hub_sendable",
+         "args": {"limit": 300}},
+        {"type": "button", "label": "Save to hub", "action": "tool", "tool": "hub_save",
+         "args": {"source": "{source}", "to": "{to}"}},
+        {"type": "button", "label": "Replace on hub", "action": "tool", "tool": "hub_save",
+         "args": {"source": "{source}", "to": "{to}", "replace": True}},
+        {"type": "button", "label": "New folder", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "mkdir", "path": "{path}"}},
+        {"type": "button", "label": "New notebook", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "new_notebook", "path": "{path}"}},
+        {"type": "button", "label": "Rename", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "rename", "path": "{path}", "to": "{to}"}},
+        {"type": "button", "label": "Duplicate", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "duplicate", "path": "{path}"}},
+        {"type": "button", "label": "Delete", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "delete", "path": "{path}"}},
+        {"type": "button", "label": "Save restore point", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "checkpoint", "path": "{path}"}},
+        {"type": "button", "label": "Restore points", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "checkpoints", "path": "{path}"}},
+        {"type": "button", "label": "Revert", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "restore", "path": "{path}"}},
     ],
 }
 
@@ -490,7 +536,9 @@ PLUGIN = Plugin(
     before_tool=_before_tool, prompt_sections=prompt_sections,
     flags={TOOL: ToolFlags(idempotent=False, executes_code=True),
            # A copy writes the working directory, and the hub's file may have changed since.
-           "hub_fetch": ToolFlags(idempotent=False)},
+           "hub_fetch": ToolFlags(idempotent=False),
+           "hub_save": ToolFlags(idempotent=False),
+           "hub_manage": ToolFlags(idempotent=False)},
     panel=PANEL,
     about="testing a notebook on the platform's JupyterHub as a dedicated test account; each run "
           "is approved by the user",

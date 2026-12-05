@@ -14,6 +14,7 @@ how each user's token reaches the agent.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import PurePosixPath
 from urllib.parse import quote
 from typing import Any, Dict, List, Optional
@@ -22,6 +23,13 @@ from .hub import Hub, HubError
 
 LIST_TOOL = "hub_files"
 FETCH_TOOL = "hub_fetch"
+SAVE_TOOL = "hub_save"
+SENDABLE_TOOL = "hub_sendable"
+MANAGE_TOOL = "hub_manage"
+#: hub_manage's actions. Those that overwrite or remove (delete, restore) ask the user first
+#: (the plugin's before_tool), and so does hub_save with replace.
+ACTIONS = ("mkdir", "rename", "duplicate", "delete", "new_notebook", "checkpoint", "checkpoints", "restore")
+_FILE_ID_RE = re.compile(r"file_[0-9a-f]{12}")
 LOCAL_ROOT = "hub"              # in the working directory: hub/<path on the hub>
 LIST_LIMIT = 300
 FETCH_MB = 50
@@ -126,10 +134,179 @@ def _offer(out: Dict[str, Any], dest: Any) -> Dict[str, Any]:
     return out
 
 
+def _lab(hub: Hub, path: str) -> str:
+    return f"{hub.url}/hub/user-redirect/lab/tree/{quote(path)}"
+
+
+def _exists(hub: Hub, path: str) -> bool:
+    try:
+        hub.stat(path)
+        return True
+    except HubError as exc:
+        if "there is no" in str(exc):
+            return False
+        raise
+
+
+def _parents(hub: Hub, path: str) -> None:
+    """Make the folders above ``path`` that are missing."""
+    parts = path.split("/")[:-1]
+    for i in range(1, len(parts) + 1):
+        folder = "/".join(parts[:i])
+        if not _exists(hub, folder):
+            hub.make_dir(folder)
+
+
+def _source(session: str, source: str):
+    """``(path on disk, name)`` of a working-directory file or a conversation file (by file_id,
+    with the owner check every file_id read gets)."""
+    from agent_runtime.code_execution import resolve_workspace_file
+
+    raw = str(source or "").strip()
+    if not raw:
+        raise HubFilesError("name the file to send: a path in the working directory, or a file_id")
+    if _FILE_ID_RE.fullmatch(raw):
+        from agent_runtime import langchain_exec_tools as lex
+        from agent_runtime.file_store import get_file_record, resolve_file_id
+
+        ok, _refused = lex._readable_ids([raw])
+        record = get_file_record(raw) if ok else None
+        if record is None:
+            raise HubFilesError(f"no file {raw} in this conversation")
+        return resolve_file_id(raw), str(record.get("filename") or raw)
+    target = resolve_workspace_file(session, raw)
+    if not target.is_file():
+        raise HubFilesError(f"no file {raw!r} in the working directory")
+    return target, target.name
+
+
+def save(hub: Hub, session: str, source: Optional[str], to: Optional[str], replace: bool = False) -> Dict[str, Any]:
+    """Send a working-directory or conversation file to the hub. A copy taken from the hub
+    (``hub/<path>``) goes back to ``<path>`` unless ``to`` says otherwise; anything else goes to
+    the home folder under its own name. An existing file there is replaced only with ``replace``,
+    which the user is asked about first."""
+    from agent_runtime.plugins.packages.notebook import NotebookError, load
+
+    src, name = _source(session, str(source or ""))
+    raw = str(source or "").strip().strip("/")
+    default = raw[len(LOCAL_ROOT) + 1:] if raw.startswith(LOCAL_ROOT + "/") else name
+    dest = clean_path(to) or clean_path(default)
+    if not dest:
+        raise HubFilesError("name where on the hub it goes, like 'work/analysis.ipynb'")
+    size = src.stat().st_size
+    if size > FETCH_MB * 2 ** 20:
+        raise HubFilesError(f"{name} is {size / 2 ** 20:.0f} MB, over the {FETCH_MB} MB a transfer may be")
+    hub.ensure_server()
+    there = _exists(hub, dest)
+    if there and not replace:
+        raise HubFilesError(f"{dest!r} is already on the hub; hub_save with replace=true overwrites it "
+                            "(the user is asked first), or name another place with `to`")
+    _parents(hub, dest)
+    if dest.lower().endswith(".ipynb"):
+        try:
+            nb = load(src)
+        except NotebookError as exc:
+            raise HubFilesError(str(exc)) from None
+        hub.put_notebook(dest, nb)
+    else:
+        hub.put_file(dest, src.read_bytes())
+    return {"ok": True, "hub_path": dest, "size": size, "replaced": there, "lab": _lab(hub, dest),
+            "note": f"{'Replaced' if there else 'Saved'} {dest} on the hub."}
+
+
+def manage(hub: Hub, action: str, path: Optional[str], to: Optional[str] = None) -> Dict[str, Any]:
+    action = str(action or "").strip().lower()
+    if action not in ACTIONS:
+        raise HubFilesError(f"action is one of {', '.join(ACTIONS)}")
+    target = clean_path(path)
+    if not target and action != "new_notebook":
+        raise HubFilesError("name a path in the hub home; the home folder itself cannot be "
+                            f"{'deleted' if action == 'delete' else 'used here'}")
+    hub.ensure_server()
+    out: Dict[str, Any] = {"ok": True, "action": action, "path": target}
+    if action == "mkdir":
+        if _exists(hub, target):
+            raise HubFilesError(f"{target!r} is already on the hub")
+        _parents(hub, target)
+        hub.make_dir(target)
+    elif action == "rename":
+        dest = clean_path(to)
+        if not dest:
+            raise HubFilesError("rename needs `to`, the new path (another folder moves it)")
+        if _exists(hub, dest):
+            raise HubFilesError(f"{dest!r} is already on the hub; nothing is overwritten by a rename")
+        _parents(hub, dest)
+        out["to"] = hub.rename(target, dest).get("path", dest)
+    elif action == "duplicate":
+        folder = target.rsplit("/", 1)[0] if "/" in target else ""
+        out["to"] = hub.copy(target, folder).get("path")
+    elif action == "delete":
+        try:
+            hub.remove(target)
+        except HubError as exc:
+            if "not empty" in str(exc):
+                # jupyter_server deletes permanently unless its delete_to_trash is on, and then
+                # refuses a folder with anything in it (measured on the local hub, 193.6).
+                raise HubFilesError(f"{target!r} is a folder with files in it, and this hub does not "
+                                    "delete those; delete what is inside first") from None
+            raise
+        out["note"] = ("Deleted. Whether it can be recovered is the hub's setting: with its trash "
+                       "on it is in the trash, otherwise it is gone.")
+    elif action == "new_notebook":
+        out["to"] = hub.new_untitled(target, "notebook").get("path")
+    elif action == "checkpoint":
+        cp = hub.create_checkpoint(target)
+        out["checkpoint"] = {"id": cp.get("id"), "saved": str(cp.get("last_modified") or "")[:19]}
+    elif action == "checkpoints":
+        out["checkpoints"] = [{"id": c.get("id"), "saved": str(c.get("last_modified") or "")[:19]}
+                              for c in hub.checkpoints(target)]
+    elif action == "restore":
+        cps = hub.checkpoints(target)
+        if not cps:
+            raise HubFilesError(f"{target!r} has no restore point; hub_manage action='checkpoint' makes one")
+        latest = max(cps, key=lambda c: str(c.get("last_modified") or ""))
+        hub.restore_checkpoint(target, str(latest.get("id")))
+        out["restored_to"] = str(latest.get("last_modified") or "")[:19]
+    if out.get("to"):
+        out["lab"] = _lab(hub, out["to"])
+    return out
+
+
+def sendable(session: str, limit: int = 300) -> Dict[str, Any]:
+    """The working directory's files that hub_save can send, newest first: what code runs wrote,
+    copies from the hub, attachments staged there. The page's own list of conversation files holds
+    only what answers reported, which missed a run's CSV (measured, stage 193.6)."""
+    from agent_runtime.code_execution import RESERVED_DIRS, session_workspace_dir
+
+    ws = session_workspace_dir(session)
+    if ws is None:
+        return {"ok": True, "files": []}
+    root = ws.resolve()
+    found = []
+    for p in root.rglob("*"):
+        rel = p.relative_to(root)
+        if not p.is_file() or any(part.startswith(".") for part in rel.parts) \
+                or rel.parts[0].lower() in RESERVED_DIRS:
+            continue
+        st = p.stat()
+        found.append((st.st_mtime, rel.as_posix(), st.st_size))
+    found.sort(reverse=True)
+    return {"ok": True, "files": [{"path": r, "size": n} for _, r, n in found[:limit]],
+            **({"more": len(found) - limit} if len(found) > limit else {})}
+
+
 def run(op: str, hub: Hub, session: str, **args: Any) -> str:
     try:
-        got = list_folder(hub, args.get("path")) if op == LIST_TOOL else \
-            fetch(hub, session, args.get("path"), bool(args.get("replace")))
+        if op == LIST_TOOL:
+            got = list_folder(hub, args.get("path"))
+        elif op == FETCH_TOOL:
+            got = fetch(hub, session, args.get("path"), bool(args.get("replace")))
+        elif op == SENDABLE_TOOL:
+            got = sendable(session, max(1, min(1000, int(args.get("limit") or 300))))
+        elif op == SAVE_TOOL:
+            got = save(hub, session, args.get("source"), args.get("to"), bool(args.get("replace")))
+        else:
+            got = manage(hub, args.get("action"), args.get("path"), args.get("to"))
     except (HubFilesError, HubError, ValueError, OSError) as exc:
         got = {"ok": False, "error": str(exc)}
     return json.dumps(got, ensure_ascii=False, default=str)
@@ -152,6 +329,15 @@ def tools(session: str, hub_factory: Any = None) -> List[Any]:
     def hub_fetch(path: str, replace: bool = False) -> str:
         return run(FETCH_TOOL, _hub(), session, path=path, replace=replace)
 
+    def hub_sendable(limit: int = 300) -> str:
+        return run(SENDABLE_TOOL, None, session, limit=limit)  # type: ignore[arg-type] - no hub is asked
+
+    def hub_save(source: str, to: str = "", replace: bool = False) -> str:
+        return run(SAVE_TOOL, _hub(), session, source=source, to=to, replace=replace)
+
+    def hub_manage(action: str, path: str = "", to: str = "") -> str:
+        return run(MANAGE_TOOL, _hub(), session, action=action, path=path, to=to)
+
     return [
         StructuredTool.from_function(
             func=accept_null_defaults(hub_files), name=LIST_TOOL,
@@ -165,4 +351,23 @@ def tools(session: str, hub_factory: Any = None) -> List[Any]:
                          "notebook_execute and code runs use it, and is offered as a download. "
                          "Nothing on the hub changes. A copy made before is kept unless "
                          "`replace` is true.")),
+        StructuredTool.from_function(
+            func=accept_null_defaults(hub_sendable), name=SENDABLE_TOOL,
+            description=("The working directory's files that hub_save can send to the user's "
+                         "JupyterHub, newest first, with their sizes (at most `limit`). Reads nothing on the hub.")),
+        StructuredTool.from_function(
+            func=accept_null_defaults(hub_save), name=SAVE_TOOL,
+            description=("Send a file to the user's JupyterHub home: `source` is a path in the "
+                         "working directory or a conversation file_id. A copy taken with hub_fetch "
+                         "(hub/<path>) goes back to <path>; anything else to the home folder under "
+                         "its name, unless `to` names the place (missing folders are made). An "
+                         "existing file is overwritten only with `replace`, which asks the user.")),
+        StructuredTool.from_function(
+            func=accept_null_defaults(hub_manage), name=MANAGE_TOOL,
+            description=("Manage files in the user's JupyterHub home. `action`: mkdir (make folder "
+                         "`path`), rename (`path` to `to`; another folder moves it; never "
+                         "overwrites), duplicate (a copy beside it), delete (to the hub's trash; asks "
+                         "the user), new_notebook (an untitled notebook in folder `path`), "
+                         "checkpoint (save a restore point of `path`), checkpoints (list them), "
+                         "restore (revert `path` to its latest restore point; asks the user).")),
     ]

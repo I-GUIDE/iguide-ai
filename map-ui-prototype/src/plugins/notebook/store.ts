@@ -114,6 +114,48 @@ export async function listHub(shell: Shell, path: string): Promise<void> {
   }
 }
 
+/** The working directory's files hub_save can send (stage 193.6), newest first. Quiet, like a
+ *  folder listing: looking is not an action. */
+export async function sendableFiles(shell: Shell): Promise<{ path: string; size: number }[]> {
+  const control = toolControl(nbStore.get().hubPanel, 'Files to send');
+  if (!control) return [];
+  try {
+    const res = await runPanelTool(shell.agentConfig(), HUB_BACKEND,
+      { tool: control.tool, args: argsFor(control, {}), threadId: shell.threadId() });
+    if (res.status !== 'ran') return [];
+    const got = JSON.parse(res.content);
+    return Array.isArray(got?.files) ? got.files : [];
+  } catch {
+    return [];
+  }
+}
+
+/** One of the hub panel's write buttons (stage 193.6), through the shell's panel run: a line in the
+ *  transcript says what was done, and an overwrite, a delete or a revert asks first (the plugin's
+ *  guard; the page asks with a confirm). The folder on screen is listed again after. Returns the
+ *  tool's answer, or null when nothing ran. */
+export async function hubWrite(shell: Shell, label: string, values: Record<string, string>, line: string): Promise<any | null> {
+  const control = toolControl(nbStore.get().hubPanel, label);
+  if (!control) { setHub({ error: `The agent declares no "${label}" for the hub here.` }); return null; }
+  setHub({ working: `${line}…`, error: null });
+  try {
+    const res = await shell.runTool(HUB_BACKEND, control.tool, argsFor(control, values), line);
+    if (!res || res.status !== 'ran') {
+      setHub({ error: !res ? 'Not done.' : res.status === 'refused' ? res.reason : 'Not done: you did not approve it.' });
+      return null;
+    }
+    let got: any = null;
+    try { got = JSON.parse(res.content); } catch { /* */ }
+    if (!got || got.ok === false) { setHub({ error: String(got?.error || 'The hub did not do it.') }); return got; }
+    setHub({ fetched: null });
+    return got;
+  } finally {
+    setHub({ working: null });
+    const here = nbStore.get().hub.listing?.path;
+    if (here !== undefined) await listHub(shell, here);
+  }
+}
+
 /** Copy a hub file into the conversation. Not quiet: a line in the transcript says what came in,
  *  and where. A notebook then opens in its own tab. */
 export async function openFromHub(shell: Shell, path: string, again = false): Promise<Fetched | null> {

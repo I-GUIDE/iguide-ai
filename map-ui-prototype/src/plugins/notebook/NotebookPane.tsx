@@ -22,7 +22,8 @@ import { Icon } from './icons';
 import { argsFor, cellValues, cellsPhrase, notes, runLine, toolControl, paneNotes, whereLine } from './model';
 import { htmlFrame, htmlHeight, ipynbText, joined, markdownBlocks, shown, spans,
          type NbCell, type Shown } from './nb';
-import { BACKEND, KEY, clearSelection, clickCell, loadPanel, nbStore, openBook, quietRead, showHub } from './store';
+import { savePlan } from './hub';
+import { BACKEND, KEY, clearSelection, clickCell, hubWrite, loadPanel, nbStore, openBook, quietRead, showHub } from './store';
 
 function Inline({ text }: { text: string }) {
   return <>{spans(text).map((s, i) => s.code ? <code key={i}>{s.t}</code>
@@ -277,6 +278,17 @@ export function NotebookPane({ instance }: { instance?: string }) {
                   onClick={() => void press(shell, 'Restart', { path }, `Restart the kernel of ${path}`, null)}><Icon name="restart" /></button>
         )}
         <span className="nb-divider" aria-hidden="true" />
+        {hubOn && (() => {
+          // Save to the hub (stage 193.6): a copy taken from the hub goes back over its original,
+          // after asking; any other notebook goes into the folder the hub browser shows.
+          const plan = savePlan(path, nbStore.get().hub.listing?.path ?? '');
+          return (
+            <button type="button" className="nb-ibtn" disabled={running !== null || shell.busy}
+                    title={`Save to JupyterHub as ${plan.to}`} aria-label={`Save to JupyterHub as ${plan.to}`}
+                    onClick={() => { showHub(true); void hubWrite(shell, plan.label, plan.values, `Save ${path} to ${plan.to} on JupyterHub`); }}>
+              <Icon name="cloudUp" /></button>
+          );
+        })()}
         {hubButton}
         <button type="button" className="nb-ibtn" title="Download the notebook with its outputs"
                 aria-label="Download the notebook with its outputs" onClick={download}><Icon name="download" /></button>

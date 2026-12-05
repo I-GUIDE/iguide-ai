@@ -1,7 +1,7 @@
 // The notebook panel's rules (model.ts) and drawing helpers (nb.ts, through nb.check.ts).
 // Run: npm run check:notebook
 import './nb.check';
-import { crumbs, hubAvailable, parseFetched, parseListing, sizeText } from './hub';
+import { actionControl, badName, crumbs, hubAvailable, joinPath, parseFetched, parseListing, rowActions, savePlan, sizeText } from './hub';
 import type { PanelDecl } from '../../panels';
 import { describeRun } from '../../panelRun';
 import type { NbCell, NotebookEvent } from './nb';
@@ -143,6 +143,23 @@ eq('the browser shows only where the hub plugin declares its List button',
    [hubAvailable({ title: 'JupyterHub', slot: 'composer', widget: 'hub-files',
                    controls: [{ type: 'button', label: 'List', action: 'tool', tool: 'hub_files', args: { path: '{path}' } }] } as any),
     hubAvailable(null), hubAvailable(panel)], [true, false, false]);
+
+// Writing to the hub (stage 193.6).
+eq('names a person can type', [badName(''), badName('a/b'), badName('..'), badName('.secret'), badName(' ok ')],
+   ['Type a name.', 'A name has no slashes; open the folder to put it there.', 'That name is taken by the folder itself.',
+    'The hub hides names that start with a dot.', null]);
+eq('paths join at the home and below', [joinPath('', 'a.ipynb'), joinPath('work', 'a.ipynb')], ['a.ipynb', 'work/a.ipynb']);
+eq('a copy from the hub goes back over its original, which asks', savePlan('hub/work/a.ipynb', 'elsewhere'),
+   { label: 'Replace on hub', values: { source: 'hub/work/a.ipynb', to: 'work/a.ipynb' }, to: 'work/a.ipynb' });
+eq('another notebook goes into the folder on screen', savePlan('analysis.ipynb', 'work').values,
+   { source: 'analysis.ipynb', to: 'work/analysis.ipynb' });
+eq('a folder has no duplicate or restore point; delete is last',
+   [rowActions({ name: 'd', path: 'd', type: 'directory' }).map((a) => a.key),
+    rowActions({ name: 'a', path: 'a', type: 'notebook' }).map((a) => a.key)],
+   [['open', 'rename', 'delete'], ['open', 'rename', 'duplicate', 'checkpoint', 'restore', 'delete']]);
+eq('a row action presses its declared button with the row path',
+   [actionControl('delete', { name: 'a', path: 'w/a', type: 'file' }), actionControl('restore', { name: 'a', path: 'w/a', type: 'notebook' })],
+   [{ label: 'Delete', values: { path: 'w/a' } }, { label: 'Revert', values: { path: 'w/a' } }]);
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all notebook checks pass');
