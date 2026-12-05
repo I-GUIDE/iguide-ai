@@ -9,8 +9,11 @@ import {
   type GithubPreview, type ReportItem, type SkillIssue, type SkillListing, type SkillView, REPORT_MAX_CHARS,
   SkillRefused, checkGithub, createSkill, deleteSkill, getSkill, importGithub, installSkill, listReports,
   listSkills, openSharedSkill, previewGithub, reportSkill, resolveReports, setSkillPublic, setSkillVerified,
-  shareSkill, skillExportUrl, skillShareUrl, uninstallSkill, setSkillOn, unshareSkill, updateFromGithub,
+  shareSkill, skillExportUrl, skillShareUrl, uninstallSkill, setSkillOn, setSkillRunsOn, unshareSkill, updateFromGithub,
 } from '../skills';
+
+/** How a place a plugin may run is named to its user (stage 193.11). */
+const RUNNER_LABEL: Record<string, string> = { hub: 'my JupyterHub' };
 
 // Skills in the Tools tab (architecture stage 115). Installed shows the user's own skills and
 // the ones they installed; Market shows public skills of others. Listed is not installed: a skill
@@ -121,7 +124,9 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
         <code className="plugin-id">{skill.name}</code>
         {skill.kind === 'agent' && <span className="plugin-state skill-tool" title={`A subagent definition: a helper the agent can hand reading or searching to. It may use ${skill.agent?.tools ? skill.agent.tools.join(', ') || 'no tools' : 'every tool the turn has'}, within the turn's own tools.`}>subagent</span>}
         {skill.kind === 'agent' && subagentsOff && <span className="plugin-state is-off" title="This deployment has subagents switched off (AGENT_SUBAGENTS), so the definition is kept but not used">not in use here</span>}
-        {skill.kind === 'plugin' && skill.tool && <span className="plugin-state skill-tool" title={`Tool ${skill.tool}; its code runs only in the sandbox`}>tool</span>}
+        {skill.kind === 'plugin' && skill.tool && <span className="plugin-state skill-tool" title={skill.runsOn && skill.runsOn !== 'sandbox'
+          ? `Tool ${skill.tool}; you chose to run it on ${RUNNER_LABEL[skill.runsOn] || skill.runsOn}, as you, with that server's files and network`
+          : `Tool ${skill.tool}; its code runs only in the sandbox`}>tool</span>}
         {skill.hooks?.before_tool && <span className="plugin-state skill-tool" title={`Asked before every call to ${skill.hooks.before_tool.tools?.join(', ')}; it can allow, ask you, or refuse. It runs only in the sandbox`}>guard</span>}
         {skill.hooks?.answer_check && <span className="plugin-state skill-tool" title="Reads each finished answer and can send it back once for a fix. It runs only in the sandbox">check</span>}
         {skill.agents?.length ? <span className="plugin-state skill-tool" title={`Carries ${skill.agents.length} subagent definition${skill.agents.length > 1 ? 's' : ''}, used in your turns while it is installed and on`}>subagents</span> : null}
@@ -179,6 +184,20 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
             <span>{skill.on === false ? 'Off for me' : 'On for me'}</span>
           </label>
         )}
+        {/* Where the user's own tool plugin runs (stage 193.11): the sandbox, or a place the agent
+            offers for them now, such as their JupyterHub server. Someone else's stays in the sandbox. */}
+        {skill.installed && where === 'installed' && skill.tool && (skill.runsOnChoices || [])
+          .filter((r) => r !== 'sandbox').map((r) => (
+          <label key={r} className="tool-switch"
+                 title={`On: its calls run on ${RUNNER_LABEL[r] || r}, as you, with that server's packages, files and network. Off: in the sandbox, with only the network it declared.`}>
+            <input type="checkbox" role="switch" checked={skill.runsOn === r} disabled={busy}
+                   aria-label={`Run ${skill.name} on ${RUNNER_LABEL[r] || r}`}
+                   onChange={(e) => { const to = e.target.checked ? r : 'sandbox';
+                     void act(() => setSkillRunsOn(cfg, skill.id, to),
+                              `${skill.name} runs ${to === 'sandbox' ? 'in the sandbox' : `on ${RUNNER_LABEL[r] || r}`}.`); }} />
+            <span>{`Runs on ${RUNNER_LABEL[r] || r}`}</span>
+          </label>
+        ))}
         {skill.installed && where === 'installed' && (
           <button type="button" className="demoback" disabled={busy}
                   onClick={() => act(() => uninstallSkill(cfg, skill.id), `Uninstalled ${skill.name}.`)}>Uninstall</button>

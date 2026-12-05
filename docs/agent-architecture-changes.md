@@ -209,6 +209,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 193.8 | [A hub project worked on in place, and a kernel selector](#stage-193-8) | 2026-12-05 | Asked: the terminal from the agent, commands on the hub, hub folders as the work directory for a multi-file project, and a kernel selector. `hub_read`, `hub_write`, `hub_edit` (restore point before each change), `hub_shell` over a kernel (every command asked), `hub_kernels` and the pane's dropdown |
 | 193.9 | [A conversation's code on the user's JupyterHub](#stage-193-9) | 2026-12-05 | Asked: "Build it" (the hub as where a conversation's code runs, chosen by the user, each run approved). A composer toggle sends `codeOnHub`; `execute_code` is left out and `hub_run_code` runs on the hub, its outputs copied back with file_ids. Compared with Open WebUI's separation of users |
 | 193.10 | [A conda environment as a hub kernel](#stage-193-10) | 2026-12-05 | Asked: "but is jupyter a Linux env? seems I cannot install or run non-python stuff", then "Let the agent set up a conda env as a kernel". `hub_conda_kernel`: an env in `~/envs`, registered in the user's kernelspecs, started through `<conda> run -p`, checked by starting it once |
+| 193.11 | [A user's own plugin on their JupyterHub](#stage-193-11) | 2026-12-05 | Asked: "Build option B". A user's own tool plugin may run on their hub server instead of the sandbox, chosen per plugin in the Tools tab; runners are registered like kernel launchers; someone else's plugin stays in the sandbox |
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
@@ -22153,6 +22154,46 @@ folder, removed afterwards: `hub_write` 1.6 to 2.3 s, `hub_edit` with its restor
 `hub_run_code` 8.2 s with its output copied back, and the existing `geoai` kernel started by name
 and answered in 5.6 s. `hub_conda_kernel` was not run there: it would install into the user's real
 home, and the hub's conda would be used rather than micromamba.
+
+## Stage 193.11 — A user's own plugin on their JupyterHub {#stage-193-11}
+
+**Asked** (2026-12-05): "Can we run per-user agent session in jupyterhub env so that the plugins can
+be isolated?", then, after the options were set out, "Build option B": the agent, its checks, the
+model proxy and the conversation store stay central, and the code that runs for a user runs in
+that user's hub server. Option A, a whole agent per user, was not built: the agent's checks would
+then run where the user's plugins run, and a check is only worth having outside what it checks.
+
+**Where a call runs is a registry** (`sandboxed_plugins.register_runner`, like
+`live_kernels.register_launcher`). The sandbox is the default and the only place for the host's
+tests (the grade) and for guards and checks. A runner is `run(code, input_files, requirements,
+session, label, timeout) -> ExecResult` and `available()`; `make_tool` hands it the same harness
+the sandbox runs, so the result, the artifacts and the map layers are built the same way.
+`platform_jupyter` registers `hub` (`hub_plugins.py`), available where the caller reaches a hub.
+
+**The user chooses, per installed plugin, only for their own** (`user_skills.set_runs_on`, `PUT
+/agent/skills/<id>/runs-on`, the install record's `runs_on`; a switch "Runs on my JupyterHub" in
+Tools > Installed). The hub is not the sandbox: since stage 254 a sandboxed plugin reaches only
+the hosts it declared and its user allows, and on the hub it has that server's whole network and
+the user's files. So someone else's plugin stays in the sandbox (`set_runs_on` refuses, the view
+offers only `sandbox`, and `installed_plugins` asks again at every turn). Choosing the hub is the
+user's consent; a call does not ask again. Its result says `ran_on: hub` beside the untrusted mark.
+
+**The hub runner:** a folder per call, `iguide-agent/<conversation>/plugin-runs/<tool>-<hex>`, gets
+the call's inputs under the names the harness opens; requirements are installed once into
+`~/.iguide-agent/plugin-deps/<hash of the set>` (`pip install --target`, a marker file says the set
+is complete, exit 97 names a failed install) and put on `PYTHONPATH`; `python plugin_run.py` runs
+with `hub_shell`'s runner; every file the call made or changed comes back into the working
+directory and the downloads; the folder is removed, and its parents while they are empty.
+
+**Measured on jupyter.i-guide.io** (as the user, with a token from the platform's refresh, local
+mode with the user's minted hub token, Lumen deepseek-v4-flash). A plugin of the user's own,
+`where-words` (counts words, writes `out/words.txt`, reports its host and Python), graded 2 in the
+sandbox, was switched to "Runs on my JupyterHub" in the Tools tab. "Use the where_count_words tool
+on …" made one call; it reported host `jupyter-iguide-2duser-2d137206` and the hub's Python
+(`/cvmfs/…/cybergisx/python3-0.9.4/bin/python`), and `words.txt` came back as a download; 36 to 38 s
+for the turn. **First run, a correction:** the call's folder was removed but its empty parents
+(`iguide-agent/<conversation>/`, `iguide-agent/`) stayed; the cleanup now removes them while
+empty, and the second run left nothing.
 
 ## Stage 210 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-210}
 

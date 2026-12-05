@@ -1016,7 +1016,10 @@ names (`hub_kernels`, the pane's dropdown). A user may choose, per conversation,
 hub (stage 193.9, `hub_run.py`): the composer's toggle sends `codeOnHub`, `restrict` leaves
 `execute_code` out, and `hub_run_code` asks before every run and copies what it wrote back with file_ids. The hub
 is Linux without root: `hub_conda_kernel` (stage 193.10) makes a conda env in `~/envs` and registers
-it as a kernel started through `<conda> run -p`, because a kernelspec does not activate an env.
+it as a kernel started through `<conda> run -p`, because a kernelspec does not activate an env. A user's
+own tool plugin may run on their hub instead of the sandbox (stage 193.11): runners are registered
+(`sandboxed_plugins.register_runner`), the user chooses per plugin (`user_skills.set_runs_on`), and
+someone else's plugin stays in the sandbox, where its declared network is all it reaches.
 
 **A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
 `skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at

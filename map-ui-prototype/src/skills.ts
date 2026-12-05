@@ -77,6 +77,11 @@ export interface SkillView {
   /** The version this user installed, which an edit does not move. */
   installedVersion?: string | null;
   updateAvailable: boolean;
+  /** Where a tool plugin's calls run for this user: `sandbox`, or a runner such as `hub`, their
+   *  own JupyterHub server (stage 193.11). Elsewhere than the sandbox only for their own plugin. */
+  runsOn?: string;
+  /** Where it could run for this user now; just `sandbox` for someone else's plugin. */
+  runsOnChoices?: string[];
   files: { path: string; bytes: number }[];
   bytes: number;
   license?: string;
@@ -225,6 +230,12 @@ export async function uninstallSkill(cfg: AgentConfig, id: string): Promise<void
  *  install (stage 185). */
 export async function setSkillOn(cfg: AgentConfig, id: string, on: boolean): Promise<SkillView> {
   return call(cfg, `/agent/skills/${enc(id)}/switch`, { method: 'PUT', body: JSON.stringify({ on }) }, true);
+}
+
+/** Where the user's own installed tool plugin runs: the sandbox, or e.g. their JupyterHub
+ *  (stage 193.11). */
+export async function setSkillRunsOn(cfg: AgentConfig, id: string, where: string): Promise<SkillView> {
+  return call(cfg, `/agent/skills/${enc(id)}/runs-on`, { method: 'PUT', body: JSON.stringify({ where }) }, true);
 }
 
 export async function setSkillPublic(cfg: AgentConfig, id: string, on: boolean): Promise<SkillView> {
