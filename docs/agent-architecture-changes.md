@@ -269,6 +269,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 254 | [A user's tool reaches only the hosts it declares](#stage-254) | 2026-12-05 | `network.hosts` in a tool plugin's manifest; each call runs with the declared hosts its user already allows, offline otherwise, and its tests and hooks always offline. Until now a user's tool ran with its user's whole network wherever egress was on |
 | 255 | [A skill from a public repository, installed and used](#stage-255) | 2026-12-05 | `gis_harness/public_skill.py`: fetch a real skill through the server's own route, pinned, then ask a matching task with it installed and without, counting `load_skill` and the answer's patterns. Driver only |
 | 256 | [A subagent's model calls are told from the main loop's](#stage-256) | 2026-12-05 | A child runs under the trace label `subagent_<name>`, so its usage events can be counted apart. The create harness splits input tokens by that label and takes `--switch ID=on|off`, so the two arms run on one server |
+| 257 | [A skill's own licence, and only an open one lets a copy be shared](#stage-257) | 2026-12-05 | From the server's run of stage 255: the preview reads each skill's licence file and front matter, and sharing a fetched skill needs a licence the host recognises as open. Also records the run and the clarify run of stage 249 |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -24590,6 +24591,32 @@ Clarification harness: 15 passed.
 - the task file is kept outside the repository with the benchmark items;
 - its results will be recorded here when they arrive.
 
+**The result** (server session, 2026-12-05, on 39ba77a, 14 tasks × 3 trials × 2 policies, 42
+conversations per policy).
+
+| | ask (the gate) | ask_user (the model's tool) |
+|---|---|---|
+| correct | 27 of 42 (28 lenient) | 14 of 42 (23 lenient) |
+| asked | 20 | 8 (of them through the tool: 3) |
+| needless asks | 0 | 0 |
+| mean turns, seconds | 1.40, 43.7 s | 1.12, 41.4 s |
+
+- **Specified tasks** (MG06, PAN, T02, T03; 12 conversations): 6 of 12 correct under both, 0 asked
+  under both. Neither policy asked a needless question.
+- **Open tasks:**
+  - ask got 21 correct with 20 questions.
+  - ask_user got 8 correct (17 lenient) with 8 questions.
+  - The difference is in KAM, MG04 and IRE, which the gate got 3 of 3 by asking. The model answered
+    them without asking. On KAM and MG04 the lenient grader still passed it: a reasonable reading,
+    not the gold one.
+- **MG06 and PAN** failed every trial under both policies, with no question asked. That is a task or
+  grader problem, not a clarification one, and it is still to be read from the per-run answers.
+- **U02** errored at setup in all 6 conversations (turns 0, "CRSError: The EPSG code is unknown"),
+  from the scratch container's PROJ database. It is not a wrong answer.
+- **Reading.** The criterion "score at least what the gate scored" is not met: 14 against 27.
+  `ask_user` stays off by default (`AGENT_ASK_USER`), and the gate stays the clarification mechanism.
+  The tool asks too rarely on this model; it does not ask wrongly.
+
 ## Stage 250 — Create mode saves the steps that worked as a skill {#stage-250}
 
 *2026-12-05. `agent_runtime/create_mode.py`,
@@ -24937,4 +24964,80 @@ once with `--switch subagents=on` and once with `--switch subagents=off`. Compar
 
 The criterion holds if the arm with subagents uses fewer main-context tokens at the same verified
 count.
+
+
+## Stage 257 — A skill's own licence, and only an open one lets a copy be shared {#stage-257}
+
+*2026-12-05. `agent_runtime/skill_sources.py`, `agent_runtime/user_skills.py`,
+`map-ui-prototype/src/skills.ts`, `src/components/SkillsSection.tsx`, `gis_harness/public_skill.py`,
+`rag_pipeline/tests/test_skill_github.py`.*
+
+**The run of stage 255** (server session, image and driver 5d6cecc, Lumen deepseek-v4-flash).
+- **Preview of anthropics/skills** at c82f95bc: 19 skills. Every one passed except claude-api (a
+  description of 1,068 characters, over the format's 1,024, and a warning for 631 lines). The
+  preview's licence was empty for the repository and for every skill.
+- **The skill.** skills/internal-comms, Apache-2.0 by its own LICENSE.txt. Its front matter says
+  "license: Complete terms in LICENSE.txt".
+  - It was stored pinned to the commit with no store issues, and deleted at the end.
+- **The task.** A 3P update (Progress, Plans, Problems) for a flood-mapping team. The patterns came
+  from the skill's own example file.
+
+| | loaded | correct (strict) | correct (bold labels allowed) | median model calls | seconds |
+|---|---|---|---|---|---|
+| with the skill | 3 of 3 | 0 of 3 | 3 of 3 | 3 | 22.7, 11.7, 12.7 |
+| without | 0 of 3 | 0 of 3 | 0 of 3 | 1 | 5.4, 5.7, 8.3 |
+
+- **With the skill,** every answer had the skill's structure: an emoji line with the team and the
+  dates, then the three labels. Every answer also bolded the labels, which the skill's "never use
+  any formatting other than this" forbids. Without the skill, every answer was a markdown report
+  with headings, unlike the skill's format. So the criterion "installs and is used on a matching
+  task" holds: loaded 3 of 3, and the answer changed to the skill's format.
+- **A finding, not fixed here.** Every answer with the skill began with the model's own planning
+  ("I have the format. … Let me draft the 3P update following the strict format: …"), then the
+  draft, then a remark on it ("That's the deliverable."). The answer without the skill had a
+  one-line preface. For a format skill this defeats the point. It is the loop's final message
+  passed through as the answer.
+  - A deterministic check for planning text in an answer would rest on phrasing, which AGENTS.md
+    warns against.
+  - It is recorded as the next thing to measure: whether it follows `load_skill` on other skills
+    and models.
+- **The driver.** Answers were stored cut at 1,200 characters, so two of the three looked cut
+  mid-sentence. The patterns had matched the whole answer all along; only the stored copy was
+  short. It now keeps 6,000.
+
+**Why the licence change.**
+- **The preview was blind to per-skill licences.** anthropics/skills has no licence at its top and
+  one LICENSE.txt per skill, and some skills have none. The preview showed the repository's
+  licence, so it said nothing true about any skill.
+- **The sharing rule took any words as a licence.**
+  - A fetched copy was shareable when the repository had a licence or the front matter named one.
+  - That repository's document skills say "Proprietary. LICENSE.txt has complete terms" in their
+    front matter, which counted as a licence.
+  - GitHub reports a licence file it cannot identify as `NOASSERTION`, and that counted too.
+
+**Change.**
+- **A skill's own licence file** (`skill_sources.skill_license`):
+  - the top level of the skill's directory holds `LICENSE`, `LICENSE.txt`, `LICENSE.md` or
+    `COPYING`;
+  - it is read as an SPDX id when its text is one of the common open licences (Apache-2.0, MIT,
+    BSD, GPL-3.0, CC-BY-4.0, CC0);
+  - a file the host cannot identify gives no id, because it may say "all rights reserved".
+- **On a fetch,** the stored `source.license` is the skill's own id first, then the repository's.
+- **On a preview,** each skill gets three fields:
+  - `license`: its file's id, else its front matter's words, else the repository's;
+  - `license_file`: the file's name, when there is one;
+  - `shareable`.
+
+  The Tools tab shows each skill's licence, and says when it is not one the host recognises as
+  open.
+- **Sharing** (`user_skills._unlicensed_repo_copy`) needs an open licence (`OPEN_LICENSES`, SPDX ids)
+  from the repository, the skill's file or its front matter. Proprietary wording, a pointer to a
+  file and `NOASSERTION` keep a copy private to its owner. A copy of create mode's own (`derived`)
+  is unchanged.
+
+**Tests.** `test_skill_github.py`. Both failed before the change:
+- `test_a_skill_s_own_licence_file_is_read_when_the_repository_has_none`;
+- `test_a_licence_that_is_not_open_keeps_the_copy_private`.
+
+The existing "names its own licence" test, with `CC-BY-4.0` in the front matter, still shares.
 

@@ -78,7 +78,7 @@ def row(arm: str, name: str, expect: Sequence[str], turn: Mapping[str, Any]) -> 
     return {"arm": arm, "loaded": loaded(turn, name), "correct": bool(expect) and all(matched),
             "matched": matched, "model_calls": len(turn.get("usage") or []), "tool_calls": len(names),
             "tools": names, "seconds": round(float(turn.get("seconds") or 0), 1),
-            "error": turn.get("error"), "answer": answer[:1200]}
+            "error": turn.get("error"), "answer": answer[:6000]}
 
 
 def run(base_url: str, url: str, path: str, task: str, expect: Sequence[str], out_dir: Path, *,

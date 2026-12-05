@@ -430,7 +430,7 @@ function FromGithub({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string
       {found && (
         <>
           <p className="plugin-when">
-            {found.repo} @ {short(found.commit)} · {found.license || 'no licence: usable privately, not shareable'}
+            {found.repo} @ {short(found.commit)} · {found.license || 'no licence for the whole repository'}
             {' · '}{found.skills.length} skill{found.skills.length === 1 ? '' : 's'} found
           </p>
           <ul className="plugin-rows">
@@ -439,6 +439,11 @@ function FromGithub({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string
                 <div className="plugin-head"><code className="plugin-id">{s.name || s.path}</code>
                   <span className="plugin-kind">{s.path}</span></div>
                 {s.description && <div className="plugin-about">{s.description}</div>}
+                <div className="plugin-when">
+                  {s.shareable
+                    ? `Licence: ${s.license}`
+                    : `${s.license ? `Licence: ${s.license}${s.license_file ? ` (${s.license_file})` : ''}. ` : 'No licence. '}Not one the host recognises as open: usable privately, not shareable.`}
+                </div>
                 <Issues issues={s.issues} />
                 {s.ok && (
                   <div className="skill-actions">

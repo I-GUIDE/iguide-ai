@@ -111,7 +111,10 @@ export interface GithubPreview {
   path: string;
   commit: string;
   license: string;
-  skills: { path: string; name: string; description: string; ok: boolean; issues: SkillIssue[]; url: string }[];
+  /** Each skill's own licence (stage 257): its licence file, its front matter, or the repository's;
+   *  `shareable` only for a licence the host recognises as open. */
+  skills: { path: string; name: string; description: string; ok: boolean; issues: SkillIssue[]; url: string;
+            license?: string; license_file?: string; shareable?: boolean }[];
 }
 
 export interface GithubCheck { current: string; latest: string; changed: boolean; version?: string; note?: string; url?: string }

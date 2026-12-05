@@ -31,7 +31,7 @@ import re
 import tarfile
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import urlparse
 
 API = "https://api.github.com"
@@ -293,6 +293,60 @@ def _members(archive: bytes, prefix: str) -> Tuple[List[str], Dict[str, bytes]]:
     return names, out
 
 
+#: Licence files a skill's own directory may hold (stage 257). anthropics/skills has no licence
+#: at its top level and one per skill, so the repository's licence said nothing about any of them.
+LICENSE_FILES = ("license", "license.txt", "license.md", "copying", "copying.txt")
+
+_LICENSE_SIGNS = (
+    ("Apache-2.0", ("apache license", "version 2.0")),
+    ("MIT", ("permission is hereby granted, free of charge",)),
+    ("BSD-3-Clause", ("redistribution and use in source and binary forms", "neither the name")),
+    ("BSD-2-Clause", ("redistribution and use in source and binary forms",)),
+    ("GPL-3.0", ("gnu general public license", "version 3")),
+    ("CC-BY-4.0", ("creative commons attribution 4.0",)),
+    ("CC0-1.0", ("cc0 1.0 universal",)),
+)
+
+
+#: Licences that let a copy be shared and listed (stage 257), by SPDX id, lower case. A
+#: licence outside this set, or words that name none ("Complete terms in LICENSE.txt",
+#: "Proprietary"), keep a fetched skill private to its owner.
+OPEN_LICENSES = frozenset({
+    "apache-2.0", "mit", "bsd-2-clause", "bsd-3-clause", "isc", "mpl-2.0", "gpl-2.0", "gpl-3.0",
+    "lgpl-2.1", "lgpl-3.0", "agpl-3.0", "cc-by-4.0", "cc-by-sa-4.0", "cc0-1.0", "unlicense",
+    "0bsd", "zlib", "bsl-1.0"})
+
+
+def is_open_license(value: Any) -> bool:
+    """Whether a licence string is one of ``OPEN_LICENSES`` (an ``-only``/``-or-later`` suffix
+    allowed). GitHub's ``NOASSERTION`` (a licence file it could not identify) is not."""
+    v = str(value or "").strip().lower()
+    for suffix in ("-only", "-or-later"):
+        if v.endswith(suffix):
+            v = v[: -len(suffix)]
+    return v in OPEN_LICENSES
+
+
+def license_file(files: Mapping[str, bytes]) -> str:
+    """The licence file at the top of a skill's directory, or "". A licence deeper in belongs to
+    what it sits beside."""
+    return next((n for n in sorted(files) if "/" not in n and n.lower() in LICENSE_FILES), "")
+
+
+def skill_license(files: Mapping[str, bytes]) -> str:
+    """The licence a skill's own licence file states, as an SPDX id, when its text is one of the
+    common open licences; "" otherwise, also for a file the host cannot identify, which may say
+    "all rights reserved"."""
+    name = license_file(files)
+    if not name:
+        return ""
+    text = " ".join(files[name][:20000].decode("utf-8", "replace").lower().split())
+    for spdx, signs in _LICENSE_SIGNS:
+        if all(s in text for s in signs):
+            return spdx
+    return ""
+
+
 @dataclass
 class Fetched:
     repo: RepoRef
@@ -346,8 +400,9 @@ def fetch_skill(repo: RepoRef) -> Fetched:
         raise NotFound(f"no SKILL.md or plugin.json in {repo.full_name}{where} at {commit[:7]}")
     if found != [repo.path]:
         raise SourceError("that directory holds several skills; choose one: " + ", ".join(found[:20]))
-    return Fetched(RepoRef(repo.owner, repo.repo, repo.path, repo.ref), commit, license_,
-                   _under(files, repo.path))
+    own = _under(files, repo.path)
+    return Fetched(RepoRef(repo.owner, repo.repo, repo.path, repo.ref), commit,
+                   skill_license(own) or license_, own)
 
 
 Preview = Callable[[RepoRef], Dict[str, Any]]
@@ -361,10 +416,17 @@ def preview(repo: RepoRef) -> Dict[str, Any]:
     commit, license_, names, files = fetch_repository(repo)
     rows = []
     for directory in candidates(names, repo.path):
-        result = check(_under(files, directory))
+        own = _under(files, directory)
+        result = check(own)
         rows.append({"path": directory, "name": result.get("name") or "",
                      "description": result.get("description") or "", "ok": result["ok"],
                      "issues": result["issues"],
+                     # The skill's own licence file, else its front matter's words, else the
+                     # repository's (stage 257): the first that says anything.
+                     "license": skill_license(own) or result.get("license") or license_,
+                     **({"license_file": license_file(own)} if license_file(own) else {}),
+                     "shareable": is_open_license(skill_license(own) or license_)
+                                  or is_open_license(result.get("license")),
                      "url": RepoRef(repo.owner, repo.repo, directory).web_url(commit)})
     return {"repo": repo.full_name, "ref": repo.ref, "path": repo.path, "commit": commit,
             "license": license_, "skills": rows}

@@ -305,3 +305,44 @@ def test_the_routes_preview_import_check_and_update(github):
     assert several.status_code == 400 and "choose one" in several.get_json()["error"]
     bad = alice.post("/agent/skills/github", json={"url": "https://gitlab.com/a/b"})
     assert bad.status_code == 400 and bad.get_json()["reason"] == "github"
+
+
+APACHE = "                                 Apache License\n                           Version 2.0, January 2004\n"
+PROPRIETARY = "© 2025 Acme. All rights reserved. Use is limited to the Acme service.\n"
+
+
+def test_a_skill_s_own_licence_file_is_read_when_the_repository_has_none(github):
+    """Stage 257: anthropics/skills has no licence at its top and one LICENSE.txt per skill; the
+    preview's licence was empty for every skill, and a fetched copy stayed private."""
+    github.license = ""
+    github.trees[SHA1]["skills/flood-depth/LICENSE.txt"] = APACHE
+    p = skill_sources.preview(skill_sources.parse_repo("acme/skills", path="skills"))
+    rows = {r["name"]: r for r in p["skills"]}
+    assert rows["flood-depth"]["license"] == "Apache-2.0" and rows["flood-depth"]["shareable"]
+    assert rows["flood-depth"]["license_file"] == "LICENSE.txt"
+    assert rows["other"]["license"] == "" and not rows["other"]["shareable"]
+    alice = identity.User(id=ALICE, role=4)
+    record = user_skills.create_from_github(alice, "acme/skills", path="skills/flood-depth")
+    assert record["source"]["license"] == "Apache-2.0"
+    assert user_skills.share(alice, record["id"])
+
+
+def test_a_licence_that_is_not_open_keeps_the_copy_private(github):
+    """Words in the front matter and an unrecognised licence file used to make a copy shareable;
+    the document skills of anthropics/skills say "Proprietary. LICENSE.txt has complete terms"."""
+    github.license = ""
+    github.trees[SHA1]["skills/flood-depth/LICENSE.txt"] = PROPRIETARY
+    github.trees[SHA1]["skills/flood-depth/SKILL.md"] = FLOOD.format(n=1).replace(
+        "description:", "license: Proprietary. LICENSE.txt has complete terms\ndescription:")
+    p = skill_sources.preview(skill_sources.parse_repo("acme/skills", path="skills/flood-depth"))
+    assert not p["skills"][0]["shareable"] and p["skills"][0]["license_file"] == "LICENSE.txt"
+    alice = identity.User(id=ALICE, role=4)
+    record = user_skills.create_from_github(alice, "acme/skills", path="skills/flood-depth")
+    assert record["source"]["license"] == ""
+    with pytest.raises(user_skills.Invalid, match="no licence"):
+        user_skills.share(alice, record["id"])
+    github.license = "NOASSERTION"
+    bob = identity.User(id=BOB, role=4)
+    record = user_skills.create_from_github(bob, "acme/skills", path="skills/flood-depth")
+    with pytest.raises(user_skills.Invalid, match="no licence"):
+        user_skills.share(bob, record["id"])

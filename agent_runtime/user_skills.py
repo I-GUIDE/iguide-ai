@@ -1160,12 +1160,20 @@ def _unlicensed_repo_copy(record: Mapping[str, Any]) -> bool:
         # Written from a repository's code (create mode, stage 128). The licence that matters is the
         # repository's, as the host read it, whatever the plugin's own manifest says.
         return not source.get("license")
-    return (source.get("kind") == "github" and not source.get("license")
-            and not record.get("license"))
+    if source.get("kind") != "github":
+        return False
+    # An open licence, from the repository, the skill's own licence file, or its front matter
+    # (stage 257). Before, any words counted: anthropics/skills' document skills say
+    # "Proprietary. LICENSE.txt has complete terms" in their front matter, and GitHub reports a
+    # licence file it cannot identify as NOASSERTION; either made a copy shareable.
+    from agent_runtime.skill_sources import is_open_license
+
+    return not (is_open_license(source.get("license")) or is_open_license(record.get("license")))
 
 
-UNLICENSED = ("this came from a repository with no licence (and, for a skill, its SKILL.md names "
-              "none), so it can be kept and used privately but not shared or listed")
+UNLICENSED = ("this came from a repository with no licence the host recognises as open (and, for "
+              "a skill, neither its own licence file nor its SKILL.md names one), so it can be kept "
+              "and used privately but not shared or listed")
 
 
 def share(user: Any, skill_id: str, *, rotate: bool = False) -> str:

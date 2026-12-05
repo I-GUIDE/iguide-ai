@@ -282,8 +282,9 @@ not be.
 **Done when:**
 - the gate's 14 tasks × 3 trials, run through the single loop with `ask_user`, score at least what
   the gate scored, with no question on the fully specified tasks;
-  (not measured yet: the harness arm is [stage 249](agent-architecture-changes.md#stage-249), `clarify --policies
-  ask,ask_user --trials 3`; the gate's own run, stage 62, was one trial)
+  (not met, [stage 249](agent-architecture-changes.md#stage-249): over 42 conversations each, the gate 27 correct with 20
+  questions, `ask_user` 14 correct with 8; neither asked needlessly nor on a specified task. The tool asks too
+  rarely on Lumen deepseek-v4-flash, so it stays off and the gate stays the mechanism)
 - a tool whose manifest demands approval does not run without it, whatever the model does;
   (holds for a guard's *ask*: `test_ask_user.py`, the call is NOT RUN, and an approval is for the exact call
   and used up by one run. No manifest field demands approval; a guard plugin does)
@@ -630,8 +631,9 @@ a fourth top tab, because a skill is found, installed and shared the same way a 
   (holds: `test_skill_format.py`)
 - a skill from a public repository of skills written for another agent installs and is used on a
   matching task;
-  (partly: import is tested against a fake GitHub; no real repository's skill has been installed and used.
-  [Stage 255](agent-architecture-changes.md#stage-255) is the driver, `gis_harness/public_skill.py`, run on the server)
+  (holds, [stage 257](agent-architecture-changes.md#stage-257): anthropics/skills' internal-comms, fetched pinned on the
+  server, was loaded in 3 of 3 trials and gave the skill's format, which 0 of 3 answers without it had; every
+  answer with it also opened with the model's planning, a finding still to measure)
 - a skill saved from a conversation reproduces that conversation's answer in fewer model calls
   than without it (the with-and-without baseline);
   (not measured; create mode saves a skill since [stage 250](agent-architecture-changes.md#stage-250), and the
