@@ -1848,7 +1848,7 @@ test. The base's suite is still the grade, and the change brings new tests of it
 
 ## Decisions
 
-**Made** (2026-11-30):
+**Made** (2026-11-30, and later where dated):
 - Everyone who may chat can use create mode.
 - Users share plugins publicly in a gallery, kept in the server's store as examples are.
 - A plugin can be fetched from, and exported to, a GitHub repository, as a second way to edit and
@@ -1856,6 +1856,7 @@ test. The base's suite is still the grade, and the change brings new tests of it
 - The registry serves the current peers and the single loop.
 - Admin mode starts with plugin-only pull requests.
 - Hook dispatch starts on `pluggy`.
+- On a chat-only turn with answer validation off, the "no map in this view" correction still runs (2026-12-05): it is a text check that costs no model call, and production runs with validation off. Built in [stage 293](agent-architecture-changes.md#stage-293), in the agent and in the gateway's judge.
 
 **Open:**
 
@@ -1867,7 +1868,6 @@ test. The base's suite is still the grade, and the change brings new tests of it
 | Is an agent per user the long-term architecture? | Build the gateway (G1 to G3, beside Phase 2) regardless, since it removes shared secrets from the agent. Decide on an agent per user after measuring it on the VM. See [Plugins in the loop](#plugins-in-the-loop-an-agent-per-user-and-the-gateway). |
 | What is the default network level for a user's code? | Public geodata (the Stage 49 host list plus package registries). All domains only where the deployment allows it. See [Per-user compute environment](#per-user-compute-environment). |
 | Which frontend levels are in Phase 2? | Declared panels and host actions. Custom views wait for gallery review. See [Frontend contributions](#frontend-contributions). |
-| On a chat-only turn with answer validation off, does the "no map in this view" correction still run? | Found on the prototype VM (2026-11-30). With `AGENT_VALIDATION=0` (production's setting) every check after the answer is skipped, `_correct_artifact_claims` among them, so a chat-only answer that says "shown on the map" ships uncorrected. Stage 112 tells the single loop there is no map, which removes the usual cause. The correction is a deterministic text check costing no model call, so the recommendation is to run it whatever validation says. **Deferred to the end of the plan, by the user (2026-12-01).** |
 | When does the code sandbox get internet access on the deployment, and does `overpass_search` then take osmnx's behaviour? | Raised 2026-12-04 on the localhost scratch server, with `AGENT_CODE_EXEC_EGRESS=all` (stages G2.2 to G2.4). osmnx in a notebook pulled a road network more reliably than `overpass_search`. Both reach the same public mirrors, but osmnx waits for a free slot (`/api/status`), asks the server for up to 180 s per query, splits a large area and caches on disk. `overpass_search` (`rag_pipeline/search/overpass.py`) gives each mirror 30 s and moves on. Inside the sandbox, a city-scale osmnx pull runs into a run's 180 s and the proxy's per-run caps (30 requests, 20 a minute, 500 MB). Two options were put to the user: (1) give `overpass_search` osmnx's behaviour, or call osmnx in the agent process for road networks, a change to the agent core; (2) raise the per-run proxy limits where osmnx runs in the sandbox. The prototype has no sandbox network. **Deferred by the user (2026-12-04) until it is decided when the container gets internet access; decide both together then.** |
 | Which questions may the agent ask, and when must it ask? | One question per turn at most, chosen by the model; approvals are declared by tools and enforced by the host. See [Asking the user](#asking-the-user). |
 

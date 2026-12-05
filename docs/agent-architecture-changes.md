@@ -316,6 +316,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 290 | [Web search and page reads through the gateway](#stage-290) | 2026-12-05 | With `AGENT_WEB_SERVICE_URL` set, the fetch proxy runs each web search provider and reads each page, applying `web_fetch`'s guard from its own settings and the turn's caps, and records both. The agent keeps the budget, the citation allowlist, dedupe, extraction and the cache, and changes in two call sites (8 lines). With both settings, every URL a turn fetched is the gateway's record. 10 tests; 3 fail with the call sites reverted |
 | 291 | [Notices to an owner and to moderators](#stage-291) | 2026-12-05 | An owner is told when a moderator takes their skill or tool down, restores it, verifies it or removes its badge, once per change; the notice never carries who reported it or why. A moderator's listing counts the reports filed since they last read the queue. Both come with `GET /agent/skills`; `POST /agent/skills/notices/read` marks them read. Driven in the browser as owner and moderator. 11 tests, all failing before; one passed vacuously at first and was fixed |
 | 292 | [A skill's card names each script's language](#stage-292) | 2026-12-05 | The plan's card lists "each script's language", and the card listed file names only. Each file under `scripts/` now carries a language, read from its extension or its `#!` line, or "not recognised"; a record stored earlier gets it from the name. 10 tests, all failing before |
+| 293 | [The chat-only correction runs with validation off](#stage-293) | 2026-12-05 | The plan's last deferred decision, made by the user: yes. With `AGENT_VALIDATION=0` (production's setting) a chat-only answer that says "shown on the map" now still gets "There is no map in this view", from the agent and from the gateway's judge. Every other check stays off. 4 tests, 2 failing before; 5 lines in the core |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -27776,4 +27777,32 @@ the card, a script shows as `scripts/depth.py (Python)`.
 **Tests.** `rag_pipeline/tests/test_skill_script_languages.py`: eight shapes of path and first
 line, the card for a stored skill, and a record without the field. All 10 tests failed before the
 change.
+
+## Stage 293 — The chat-only correction runs with validation off {#stage-293}
+
+**Why.** This was the plan's one decision deferred to its end (open since 2026-11-30, deferred by the
+user 2026-12-01). With answer validation off (`AGENT_VALIDATION=0`, production's setting), every
+check after the answer is skipped, `_correct_artifact_claims` among them. So a chat-only answer
+saying "shown on the map" shipped uncorrected, to a client that has no map. [Stage 112](#stage-112)
+tells the single loop there is no map, which removes the usual cause, but nothing caught an answer
+that said it anyway. The user decided on 2026-12-05: the correction runs whatever validation says.
+It is a deterministic text check that costs no model call.
+
+**Change.**
+- `supervisor/graph.py`, in the synthesize step's validation-off branch (5 lines): when the turn has
+  no map (`has_map()`) and the answer claims one (`_claims_map_in_text`), the correction is a
+  finding, as it is with validation on. The verdict still carries the "validation" finding, so the
+  answer is still reported as unchecked. Nothing else runs.
+- `gateway/checks.py`: the chat-only judge runs before the validation switch is read; every other
+  judge still follows it.
+
+**Tests.**
+- `test_validation_switch.py`, three tests:
+  - with validation off, a chat-only map claim is corrected, and the findings are `validation` then
+    `correction`;
+  - an answer with no claim is left alone;
+  - with validation on, the correction is made exactly once.
+- `test_gateway_checks.py`: the judge corrects with validation off.
+- Before the change the first and the last failed (2 failed, 37 passed); after, 50 passed with
+  `test_gateway_front.py`.
 

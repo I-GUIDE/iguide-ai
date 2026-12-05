@@ -151,3 +151,48 @@ def test_nothing_is_printed_for_an_unchecked_answer():
     findings = [V.Finding("validation", V.UNVERIFIABLE, cp.VALIDATION_OFF_FINDING)]
     assert V.render("Answer.", findings) == "Answer."
     assert V.status(findings) == "unverified"
+
+
+# --- the chat-only correction runs whatever validation says (stage 293) -----------------------
+#
+# Decided by the user, 2026-12-05 (the plan's open decision, deferred to its end): "On a chat-only
+# turn with answer validation off, does the 'no map in this view' correction still run?" Yes. It
+# is a deterministic text check that costs no model call, and production runs with validation off.
+
+MAP_CLAIM = "The tracts are shown on the interactive map; zoom in to see Fuller Park."
+
+
+def _chat_only_turn(monkeypatch, answer):
+    from agent_runtime.supervisor import graph as g
+
+    monkeypatch.setattr(g, "audit_answer_grounding",
+                        lambda *a, **k: {"severity": "none", "issues": []})
+    token = cp.set_chat_only(True)
+    try:
+        graph = g.build_supervisor_graph(
+            search_fn=lambda q, s: [], analyze_fn=lambda *a, **k: ANALYSIS,
+            synthesize_fn=lambda *a: answer,
+            decide_fn=lambda state, _p: "analyze" if not state.get("actions") else "done",
+            do_rerank=False)
+        return graph.invoke({"query": "rate per 1,000 by community area", "thread_id": "t-chat",
+                             "actions": [], "evidence": []})
+    finally:
+        cp.reset_chat_only(token)
+
+
+def test_off_a_chat_only_answer_that_claims_a_map_is_still_corrected(monkeypatch, validation_off):
+    out = _chat_only_turn(monkeypatch, MAP_CLAIM)
+    assert cp.CHAT_ONLY_CORRECTION in out["final_answer"]
+    checks = [f["check"] for f in out["verdict"]["findings"]]
+    assert checks == ["validation", "correction"], "the answer is still unchecked otherwise"
+
+
+def test_off_a_chat_only_answer_without_a_map_claim_is_left_alone(monkeypatch, validation_off):
+    out = _chat_only_turn(monkeypatch, ANSWER)
+    assert cp.CHAT_ONLY_CORRECTION not in out["final_answer"]
+    assert [f["check"] for f in out["verdict"]["findings"]] == ["validation"]
+
+
+def test_on_the_correction_is_made_once(monkeypatch):
+    out = _chat_only_turn(monkeypatch, MAP_CLAIM)
+    assert out["final_answer"].count(cp.CHAT_ONLY_CORRECTION) == 1

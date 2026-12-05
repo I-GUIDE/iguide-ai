@@ -1395,7 +1395,8 @@ G3c). The relayed answer is checked against the gateway's own records: its chat-
   back) and `CHAT_ONLY_CORRECTION` in `client_profile.py`.
 - **A new judge needs a record the gateway holds itself.** The agent's word, relayed, is not one.
   That is why there is no embedding-model judge.
-- **The judges follow the turn's validation setting,** like the agent's own checks.
+- **The judges follow the turn's validation setting,** like the agent's own checks, except the
+  chat-only correction, which runs whatever validation says in both places (stage 293).
 
 **G3d, the agent's secrets out** (Stage G3d). With `AGENT_GATEWAY_SIGNIN=1` the front signs callers
 in on every forwarded route and the agent believes `X-Iguide-Principal` on any route that carries

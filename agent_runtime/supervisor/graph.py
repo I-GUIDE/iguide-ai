@@ -6315,7 +6315,10 @@ def make_nodes(
         if validation_enabled():
             final, corrections = _artifact_corrections(final, ar, cr, prior_rows=_rows)
         else:
-            corrections = []
+            # The chat-only correction runs whatever validation says (stage 293, the user's
+            # decision of 2026-12-05): a text check, no model call, and production runs off.
+            corrections = ([CHAT_ONLY_CORRECTION]
+                           if not has_map() and _claims_map_in_text(final) else [])
             verdict_findings = [*verdict_findings, turn_verdict.Finding(
                 "validation", turn_verdict.UNVERIFIABLE, VALIDATION_OFF_FINDING)]
         verdict_findings = [*verdict_findings,

@@ -165,16 +165,20 @@ def _unnamed_fetch_hosts(text: str, rows: List[Dict[str, Any]]) -> List[str]:
 def notes(answer: str, facts: TurnFacts) -> List[str]:
     """The corrections this answer needs, each a sentence. Empty when it needs none."""
     text = str(answer or "")
-    if not text.strip() or not facts.validation:
+    if not text.strip():
         return []
     from agent_runtime import answer_checks
     from agent_runtime.client_profile import CHAT_ONLY_CORRECTION
 
     out: List[str] = []
     if facts.chat_only:
+        # Runs whatever validation says (stage 293): a text check that costs no model call.
         if answer_checks._claims_map_in_text(_body_of(text)):
             out.append(CHAT_ONLY_CORRECTION)
-    elif answer_checks._DENIES_MAP_RE.search(text) and (facts.map_delivered or facts.map_before):
+    if not facts.validation:
+        return [n for n in out if n not in text]
+    if not facts.chat_only and answer_checks._DENIES_MAP_RE.search(text) \
+            and (facts.map_delivered or facts.map_before):
         out.append(MAP_ALREADY_NOTE)
     if facts.code_runs_known and facts.code_runs is not None \
             and _CLAIMS_CODE_RAN_RE.search(_body_of(text)):

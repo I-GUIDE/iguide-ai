@@ -69,6 +69,9 @@ def test_chat_only_map_claim_uses_the_gateways_decision():
 
 def test_validation_off_turns_the_judges_off(env):
     assert checks.notes(DENIES, checks.TurnFacts(map_delivered=True, validation=False)) == []
+    # Except the chat-only correction, which runs whatever validation says (stage 293).
+    claim = "The tracts are shown on the map; zoom in to see them."
+    assert checks.notes(claim, checks.TurnFacts(chat_only=True, validation=False)) == [CHAT_ONLY_CORRECTION]
     env.setenv("AGENT_VALIDATION", "0")
     assert checks.facts_for({}, {}).validation is False
     assert checks.facts_for({}, {"validation": True}).validation is True
