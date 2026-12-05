@@ -68,3 +68,48 @@ def test_the_report_goes_where_out_says_even_into_a_new_directory(tmp_path, monk
     out = tmp_path / "runs" / "agent_pool_probe" / "report.json"
     assert P.main(["--users", "1", "--out", str(out)]) == 0
     assert json.loads(out.read_text())["users"] == 1
+
+
+DOCKER_STATS = "\n".join([
+    '{"Name":"iguide-agent-u-71f09adb66ab","MemUsage":"637.6MiB / 2GiB","CPUPerc":"0.40%"}',
+    '{"Name":"iguide-agent-w-1","MemUsage":"552.9MiB / 2GiB","CPUPerc":"0.10%"}',
+    '{"Name":"g-front","MemUsage":"180MiB / 7.7GiB","CPUPerc":"0.20%"}',
+    '{"Name":"iguide-agent-u-c8efa5711ca8","MemUsage":"1.1GiB / 2GiB","CPUPerc":"130.0%"}',
+])
+
+
+def test_one_sample_reads_the_agents_memory_and_the_hosts_free_memory():
+    """Stage 288: users per host needs memory under load, sampled while the probe runs."""
+    meminfo = "MemTotal: 16000000 kB\nMemAvailable:    8192000 kB\n"
+    s = P.sample(docker=lambda: DOCKER_STATS, meminfo=lambda: meminfo, clock=lambda: 12.5)
+    assert s["t"] == 12.5 and s["available_mib"] == 8000
+    assert s["agents"] == {"iguide-agent-u-71f09adb66ab": 637.6, "iguide-agent-w-1": 552.9,
+                           "iguide-agent-u-c8efa5711ca8": 1126.4}          # g-front is not an agent
+
+
+def test_samples_summarise_to_the_peaks_and_an_estimate_per_host():
+    samples = [{"t": 0, "available_mib": 8000, "agents": {"a": 550.0}},
+               {"t": 7, "available_mib": 6500, "agents": {"a": 640.0, "b": 900.0}},
+               {"t": 14, "available_mib": 7000, "agents": {"a": 640.0, "b": 700.0}}]
+    out = P.summarise(samples)
+    assert out == {"samples": 3, "peak_agents": 2, "peak_agent_mib": 900.0, "peak_total_mib": 1540.0,
+                   "min_available_mib": 6500,
+                   # What the host had before the agents plus what they held, per peak agent, at 80%.
+                   "agents_per_host_at_80pct": int((6500 + 1540.0) * 0.8 // 900.0)}
+    assert P.summarise([]) == {"samples": 0}
+
+
+def test_a_sample_that_cannot_reach_docker_is_recorded_not_raised():
+    def broken():
+        raise FileNotFoundError("docker")
+    s = P.sample(docker=broken, meminfo=lambda: "MemAvailable: 1024 kB\n", clock=lambda: 1.0)
+    assert s["agents"] == {} and s["error"] == "FileNotFoundError" and s["available_mib"] == 1
+
+
+def test_the_sampler_reads_from_start_to_stop_and_once_more_at_the_end():
+    n = iter(range(100))
+    with P.Sampler(0.01, take=lambda: {"t": next(n), "agents": {}}) as sampler:
+        import time
+        time.sleep(0.05)
+    ts = [s["t"] for s in sampler.samples]
+    assert len(ts) >= 3 and ts == sorted(ts) and ts[0] == 0

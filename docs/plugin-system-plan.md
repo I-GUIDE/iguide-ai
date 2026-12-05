@@ -1345,7 +1345,9 @@ Routes 1 and 2 do not wait for stage 2: they work with one shared agent.
   one agent per runc container on the VM starts in a median 10.19 s and holds about 640 MiB after a
   code turn, so about 70 fit in 80% of the RAM the deployed services leave, or 57 with a sandbox each.
   Two tiny turns and no CPU load, so an upper bound; gVisor is not installed on the VM, so its
-  overhead is unmeasured)
+  overhead is unmeasured. With stage 2 on (the pool at runc, real agents), [stage 287](agent-architecture-changes.md#stage-287)
+  measured a 10 s cold start and 553 MiB idle, about 640 MiB per agent after a turn, over 9 turns for 3 users;
+  users per host under concurrent load is not measured)
 
 ## A small core, and everything else a plugin
 
