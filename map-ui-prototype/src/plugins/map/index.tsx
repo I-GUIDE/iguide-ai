@@ -6,6 +6,7 @@
 // preview of an uploaded GeoJSON, and the offline demo. The shell imports none of it. With this
 // plugin left out the page is a chat page, tells the agent so (`chatOnly`), and never fetches
 // MapLibre or deck.gl.
+import type { ComponentType } from 'react';
 import type { ChatMessage } from '../../components/ChatPanel';
 import { useShell } from '../../shell/ShellContext';
 import type { FrontendPlugin } from '../../shell/plugin';
@@ -14,6 +15,14 @@ import { runOffline } from './offline';
 import { mapSession, mapUpload } from './session';
 import { onSeamReleased, setRegion, useMap } from './store';
 import { mapTurn } from './turn';
+
+declare module '../../shell/plugin' {
+  interface SlotTypes {
+    /** Cards over the map, at its top right: a panel a plugin declares for the map (stage 227,
+     *  filled by `../map-buttons`). Each entry draws itself, or nothing. */
+    'map.controls': { Component: ComponentType };
+  }
+}
 
 /** Map lives with the composer controls, left of Attach: it is a thing you reach for while
  *  composing, and selecting a region needs the map open first. */
@@ -74,6 +83,7 @@ function MapWarnings({ m }: { m: ChatMessage }) {
 export const plugin: FrontendPlugin = {
   id: 'map',
   setup(host) {
+    host.declare('map.controls', { kind: 'list', about: 'Cards over the map, at its top right (a panel declared for the map).' });
     host.add('main', {
       Component: MapPane, label: 'Map', onResizeEnd: onSeamReleased, onShown: onSeamReleased,
       greeting: 'Explore spatial data and analysis with I-GUIDE AI by asking questions and interacting directly with maps. The map opens automatically when you share location-related information, or select Map to open it yourself. Then, right-click or right-drag to select an area.',

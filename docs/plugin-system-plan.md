@@ -747,7 +747,10 @@ own tool, opened from its row in Tools > Installed
 own tool button, and elements drawn in their declared order
 ([stage 223](agent-architecture-changes.md#stage-223)). A layer list, each layer with a switch,
 and a legend, both naming their layers as a map button does
-([stage 226](agent-architecture-changes.md#stage-226)).
+([stage 226](agent-architecture-changes.md#stage-226)). A panel on the map, a card at its top
+right that stays open across tabs ([stage 227](agent-architecture-changes.md#stage-227)). A
+panel under each answer whose turn ran its plugin's tool, its tables filled from that turn
+([stage 229](agent-architecture-changes.md#stage-229)).
 
 - **Where a panel goes:**
   - a section in the Plugins sidebar;

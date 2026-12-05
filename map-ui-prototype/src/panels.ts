@@ -94,12 +94,64 @@ export function fillMapButton(button: MapButton, values: Record<string, string>)
 
 export interface PanelDecl {
   title: string;
-  slot: 'composer' | 'sidebar';
+  slot: 'composer' | 'sidebar' | 'map' | 'answer';
   widget?: string;
   elements?: PanelElement[];
   /** A widget's declared controls (stage NB1): what its buttons may run or stage, in the shapes
    *  of `elements`. The widget draws them its own way; the server runs only what they declare. */
   controls?: PanelElement[];
+}
+
+/** Where an open panel is drawn (stage 227). A `map` panel is a card over the map where the page
+ *  has a map to put it on (`places`, the keys of the tools plugin's `panel.places` slot), and above
+ *  the composer where it has not. A user's own plugin draws a `sidebar` panel above the composer
+ *  too, as since stage 222: its row in Installed has no room for one. */
+export type PanelPlace = 'composer' | 'sidebar' | 'map' | 'answer';
+export function panelPlace(panel: Pick<PanelDecl, 'slot'>, places: ReadonlySet<string>,
+                           user = false): PanelPlace {
+  if (panel.slot === 'answer') return 'answer';
+  if (panel.slot === 'map') return places.has('map') ? 'map' : 'composer';
+  if (panel.slot === 'sidebar' && !user) return 'sidebar';
+  return 'composer';
+}
+
+/** What an Open button's tooltip says about where the panel goes. */
+export const PLACE_WORDS: Record<PanelPlace, string> = {
+  composer: 'shown above the message box', sidebar: 'shown here', map: 'shown on the map',
+  answer: 'shown under each answer that used it',
+};
+
+/** A panel under an answer (stage 229): one per plugin whose tool returned a result in the turn,
+ *  with the latest result of each of its tools for the panel's tables. Saved with the message, so
+ *  a reopened conversation draws it again. */
+export interface AnswerBlock { id: string; panel: PanelDecl; results: Record<string, string> }
+
+/** The most of one result kept on a message: a table draws at most TABLE_ROWS rows, and a saved
+ *  conversation should not carry a tool's whole output twice. */
+export const ANSWER_RESULT_CHARS = 20000;
+
+/** The turn's blocks after a tool result: the owner of `tool` among the plugins with an answer
+ *  panel, given as tool -> {id, panel}, gets the result; a tool no such plugin owns changes
+ *  nothing. A result that is not a string is kept as JSON. */
+export function addAnswerResult(blocks: AnswerBlock[], owners: ReadonlyMap<string, { id: string; panel: PanelDecl }>,
+                                tool: string, result: unknown): AnswerBlock[] {
+  const owner = owners.get(tool);
+  if (!owner || owner.panel.slot !== 'answer') return blocks;
+  let text = typeof result === 'string' ? result : JSON.stringify(result ?? null);
+  if (text.length > ANSWER_RESULT_CHARS) text = text.slice(0, ANSWER_RESULT_CHARS);
+  const i = blocks.findIndex((b) => b.id === owner.id);
+  const block = i >= 0 ? blocks[i] : { id: owner.id, panel: owner.panel, results: {} };
+  const next = { ...block, results: { ...block.results, [tool]: text } };
+  return i >= 0 ? blocks.map((b, j) => (j === i ? next : b)) : [...blocks, next];
+}
+
+/** The answer blocks a message carries, or none (a message from before stage 229, or a field
+ *  that is not a list of blocks). */
+export function answerBlocksOf(m: unknown): AnswerBlock[] {
+  const raw = (m as { panelBlocks?: unknown } | null)?.panelBlocks;
+  return Array.isArray(raw) ? raw.filter((b): b is AnswerBlock =>
+    !!b && typeof b === 'object' && typeof (b as AnswerBlock).id === 'string'
+    && !!(b as AnswerBlock).panel && typeof (b as AnswerBlock).results === 'object') : [];
 }
 
 /** The widgets this repository ships as frontend plugins. A panel naming any other is not

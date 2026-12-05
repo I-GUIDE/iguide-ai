@@ -1,6 +1,8 @@
 // A panel's map button, applied to the map (architecture stage 221). The tools plugin draws
 // declared panels and owns the `panel.actions` slot; the map owns the layers. This plugin joins
 // the two, so neither imports the other, and with either left out the button is drawn disabled.
+// It also puts a panel declared for the map on the map (stage 227): the tools plugin holds the open
+// panel and draws it (`PlacedPanel`), the map gives it a place (`map.controls`).
 import type { FrontendPlugin } from '../../shell/plugin';
 import { createElement } from 'react';
 
@@ -8,6 +10,7 @@ import type { LayerView, MapButton } from '../../panels';
 import { describeMapAction } from '../map/layerHost';
 import { buttonAction } from '../map/panelAction';
 import { changeLayers, fitLayer, layersNow } from '../map/store';
+import { PlacedPanel } from '../tools';
 import { LayerList, LegendView } from './views';
 
 export const plugin: FrontendPlugin = {
@@ -31,5 +34,9 @@ export const plugin: FrontendPlugin = {
     host.add('panel.elements', {
       Component: ({ el }) => createElement(LegendView, { el: el as LayerView }),
     }, { key: 'legend' });
+    // A panel declared for the map (stage 227) is a card over it, and opening one brings the map
+    // to the front. It stays open across tabs: it belongs to the map, not to the Tools tab.
+    host.add('panel.places', { open: (shell) => shell.openMain('map') }, { key: 'map' });
+    host.add('map.controls', { Component: () => createElement(PlacedPanel, { place: 'map' }) });
   },
 };

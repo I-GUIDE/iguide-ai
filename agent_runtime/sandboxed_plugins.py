@@ -237,6 +237,16 @@ def _check_panel(panel: Any, tool: Optional[Mapping[str, Any]], error: Any) -> O
     own = (tool or {}).get("name") or ""
     params = set((tool or {}).get("parameters") or {})
     ok = True
+    # Under an answer (stage 229) the panel shows a turn's result of this plugin's own tool.
+    if panel.get("slot") == "answer":
+        if not own:
+            error("panel: a panel under an answer shows a result of the plugin's own tool, and this "
+                  "plugin has no tool; choose another slot")
+            return None
+        for el in panel.get("elements") or []:
+            if el.get("type") == "table" and el.get("tool") != own:
+                error(f"panel: a table names {el.get('tool')}, which is not this plugin's tool ({own})")
+                ok = False
     for el in panel.get("elements") or []:
         if el.get("action") != "tool":
             continue

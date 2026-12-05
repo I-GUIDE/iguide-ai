@@ -124,7 +124,9 @@ def _always(ctx: Any) -> bool:
 # is a field holding a block of text a user edits (a notebook cell's source), longer than an
 # input's one line.
 
-PANEL_SLOTS = frozenset({"composer", "sidebar"})
+#: Where a panel goes: above the composer, in the Tools sidebar, as a card on the map (stage 227),
+#: or under each answer that used one of its plugin's tools (stage 229).
+PANEL_SLOTS = frozenset({"composer", "sidebar", "map", "answer"})
 PANEL_ELEMENTS = frozenset({"text", "input", "choice", "source", "button", "table", "layers", "legend"})
 #: A field of a tool's JSON result, dotted for a nested one (a table's rows and columns, stage 223).
 _PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}(\.[A-Za-z_][A-Za-z0-9_]{0,63}){0,5}$")
@@ -177,18 +179,23 @@ def validate_panel(plugin_id: str, panel: Any) -> None:
         raise bad("controls are a widget's; a panel of elements declares its buttons there")
     if not isinstance(elements, list) or not 0 < len(elements) <= 30:
         raise bad("elements must be a list of 1 to 30 entries")
-    _validate_elements(bad, elements, "elements")
+    _validate_elements(bad, elements, "elements", from_turn=panel.get("slot") == "answer")
 
 
 def _validate_table(bad: Callable[[str], PluginError], el: Mapping[str, Any], where: str,
-                    runs: set) -> None:
+                    runs: Optional[set]) -> None:
     """A table of the latest result of one of the panel's own tool buttons (stage 223): ``rows``
     names the result's list of objects (dotted; absent, the result itself is one row), and each
     column a field of a row. The page draws the values as text."""
     unknown = sorted(set(el) - {"type", "tool", "rows", "columns", "label"})
     if unknown:
         raise bad(f"{where}: unknown key {unknown[0]}")
-    if el.get("tool") not in runs:
+    # Under an answer (``runs`` None) a table shows the turn's result of a tool, button or not;
+    # a user's plugin is held to its own tool where its package is checked (sandboxed_plugins).
+    if runs is None:
+        if not isinstance(el.get("tool"), str) or not _TOOL_RE.match(el["tool"]):
+            raise bad(f"{where}: table must name a tool")
+    elif el.get("tool") not in runs:
         raise bad(f"{where}: table names {el.get('tool')}, which no tool button of this panel runs")
     if el.get("rows") is not None and not (isinstance(el["rows"], str) and _PATH_RE.match(el["rows"])):
         raise bad(f"{where}: rows must be a field name of the result, dotted for a nested one")
@@ -204,11 +211,13 @@ def _validate_table(bad: Callable[[str], PluginError], el: Mapping[str, Any], wh
             raise bad(f"{where}: a column's label needs 1 to 40 characters")
 
 
-def _validate_elements(bad: Callable[[str], PluginError], elements: List[Any], name: str) -> None:
+def _validate_elements(bad: Callable[[str], PluginError], elements: List[Any], name: str,
+                       from_turn: bool = False) -> None:
     fields: Dict[str, Any] = {}
-    # The tools this panel's buttons run, which a table may show the result of (stage 223).
-    runs = {el.get("tool") for el in elements if isinstance(el, Mapping)
-            and el.get("type") == "button" and el.get("action") == "tool"}
+    # The tools this panel's buttons run, which a table may show the result of (stage 223). A
+    # panel under an answer is filled from the turn's results instead (stage 229).
+    runs = None if from_turn else {el.get("tool") for el in elements if isinstance(el, Mapping)
+                                   and el.get("type") == "button" and el.get("action") == "tool"}
     for i, el in enumerate(elements):
         where = f"{name}[{i}]"
         if not isinstance(el, Mapping) or el.get("type") not in PANEL_ELEMENTS:

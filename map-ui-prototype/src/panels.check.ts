@@ -1,5 +1,5 @@
 // Declared panels' helpers (panels.ts). Run: npm run check:panels
-import { TABLE_ROWS, drawable, panelRows, fillTemplate, initialValues, missingArgFields, missingFields, tableOf, toolArgs, type PanelElement, type TableElement, type ToolButton } from './panels';
+import { ANSWER_RESULT_CHARS, PLACE_WORDS, TABLE_ROWS, addAnswerResult, answerBlocksOf, drawable, panelPlace, type AnswerBlock, type PanelDecl, panelRows, fillTemplate, initialValues, missingArgFields, missingFields, tableOf, toolArgs, type PanelElement, type TableElement, type ToolButton } from './panels';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -53,5 +53,25 @@ const terrainLike: PanelElement[] = [
 ];
 eq('elements keep their order; consecutive buttons share a row', panelRows(terrainLike).map((r) => (r.row === 'buttons' ? r.items.map((x) => x.el.label).join('+') : r.el.type)),
    ['text', 'A+B', 'text', 'C', 'table']);
+// Where a panel goes (stage 227).
+const onMap = new Set(['map']); const noMap = new Set<string>();
+eq('a map panel is a card on the map where the page has one', panelPlace({ slot: 'map' }, onMap), 'map');
+eq('and above the composer where it has none', panelPlace({ slot: 'map' }, noMap), 'composer');
+eq('a built-in sidebar panel stays in its row', panelPlace({ slot: 'sidebar' }, onMap), 'sidebar');
+eq('a user\'s sidebar panel goes above the composer', panelPlace({ slot: 'sidebar' }, onMap, true), 'composer');
+eq('a user\'s map panel still goes on the map', panelPlace({ slot: 'map' }, onMap, true), 'map');
+eq('each place has words for the Open button', PLACE_WORDS[panelPlace({ slot: 'map' }, onMap)], 'shown on the map');
+// A panel under an answer (stage 229).
+eq('an answer panel goes under the answer, map or not', [panelPlace({ slot: 'answer' }, onMap), panelPlace({ slot: 'answer' }, noMap, true)], ['answer', 'answer']);
+const zp: PanelDecl = { title: 'Zones', slot: 'answer', elements: [{ type: 'table', tool: 'zone_stats', columns: [{ key: 'name', label: 'Zone' }] } as any] };
+const owners = new Map([['zone_stats', { id: 'sk_z', panel: zp }], ['other_tool', { id: 'p2', panel: { ...zp, slot: 'composer' as const } }]]);
+let blocks: AnswerBlock[] = addAnswerResult([], owners, 'zone_stats', { rows: [{ name: 'A' }] });
+eq('a result of an answer panel\'s tool makes its block', blocks, [{ id: 'sk_z', panel: zp, results: { zone_stats: '{"rows":[{"name":"A"}]}' } }]);
+blocks = addAnswerResult(blocks, owners, 'zone_stats', '{"rows":[]}');
+eq('a later result of the same tool replaces it, one block per plugin', [blocks.length, blocks[0].results.zone_stats], [1, '{"rows":[]}']);
+eq('a tool no answer panel owns changes nothing', addAnswerResult(blocks, owners, 'web_search', 'x'), blocks);
+eq('a tool whose panel goes elsewhere changes nothing', addAnswerResult(blocks, owners, 'other_tool', 'x'), blocks);
+eq('a long result is cut', addAnswerResult([], owners, 'zone_stats', 'y'.repeat(ANSWER_RESULT_CHARS + 50))[0].results.zone_stats.length, ANSWER_RESULT_CHARS);
+eq('a message\'s blocks are read back; anything else is none', [answerBlocksOf({ panelBlocks: blocks }).length, answerBlocksOf({}).length, answerBlocksOf({ panelBlocks: [{ id: 1 }] }).length], [1, 0, 0]);
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all panel checks passed');

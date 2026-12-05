@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import type { AgentConfig, PluginList, PluginRow } from '../agentClient';
-import { drawable } from '../panels';
+import { PLACE_WORDS, drawable, panelPlace } from '../panels';
 import { host } from '../shell/host';
 
 import { rowControl } from '../toolControls';
@@ -46,7 +46,10 @@ interface Props {
   list: PluginList | null;
   loading: boolean;
   /** The plugin whose panel is open, if any. */
-  openPanelId: string | null;
+  /** The plugins whose panel is open: the tab's own, and one in its own place (stage 227). */
+  openPanelIds: string[];
+  /** The slots a part of the page draws itself (`map`), for where an Open button says it goes. */
+  places?: ReadonlySet<string>;
   onTogglePanel: (row: PluginRow) => void;
   /** A declared panel's button: put its question in the composer. */
   onPrompt: (text: string) => void;
@@ -61,8 +64,8 @@ interface Props {
   onSkillTokenUsed?: () => void;
 }
 
-function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRunTool, onRefresh, cfg, live }:
-  Pick<Props, 'list' | 'loading' | 'openPanelId' | 'onTogglePanel' | 'onPrompt' | 'onRunTool' | 'onRefresh' | 'cfg' | 'live'>) {
+function Installed({ list, loading, openPanelIds, places, onTogglePanel, onPrompt, onRunTool, onRefresh, cfg, live }:
+  Pick<Props, 'list' | 'loading' | 'openPanelIds' | 'places' | 'onTogglePanel' | 'onPrompt' | 'onRunTool' | 'onRefresh' | 'cfg' | 'live'>) {
   const [switches, setSwitches] = useState<ToolSwitches | null>(null);
   const [switchError, setSwitchError] = useState('');
   const refreshSwitches = useCallback(() => {
@@ -135,14 +138,17 @@ function Installed({ list, loading, openPanelId, onTogglePanel, onPrompt, onRunT
             {row.state === 'on' ? [row.when, row.note].filter(Boolean).join(' · ') : row.note}
           </div>
         )}
-        {row.state === 'on' && drawable(row.panel, LOADED_WIDGETS) && (
-          <button type="button" className="demoback plugin-open" aria-pressed={openPanelId === row.id}
+        {row.state === 'on' && row.panel?.slot === 'answer' && (
+          <div className="plugin-when">{row.panel.title}: {PLACE_WORDS.answer}</div>
+        )}
+        {row.state === 'on' && drawable(row.panel, LOADED_WIDGETS) && row.panel?.slot !== 'answer' && (
+          <button type="button" className="demoback plugin-open" aria-pressed={openPanelIds.includes(row.id)}
                   onClick={() => onTogglePanel(row)}
-                  title={`${row.panel!.title}: ${row.panel!.slot === 'composer' ? 'shown above the message box' : 'shown here'}`}>
-            {openPanelId === row.id ? 'Hide its panel' : 'Open its panel'}
+                  title={`${row.panel!.title}: ${PLACE_WORDS[panelPlace(row.panel!, places ?? new Set())]}`}>
+            {openPanelIds.includes(row.id) ? 'Hide its panel' : 'Open its panel'}
           </button>
         )}
-        {openPanelId === row.id && row.panel?.slot === 'sidebar' && row.panel.elements && (
+        {openPanelIds.includes(row.id) && row.panel?.slot === 'sidebar' && row.panel.elements && (
           <DeclaredPanel panel={row.panel} onPrompt={onPrompt}
                          onRunTool={onRunTool && ((tool, args, label) => onRunTool(row.id, tool, args, label))} />
         )}
@@ -282,7 +288,7 @@ export function PluginPanel(p: Props) {
             <h3 className="plugin-section">Compute environment</h3>
             <ComputeEnvSection cfg={p.cfg} live={p.live} />
             <h3 className="plugin-section">Built-in tools</h3>
-            <Installed list={p.list} loading={p.loading} openPanelId={p.openPanelId} cfg={p.cfg} live={p.live}
+            <Installed list={p.list} loading={p.loading} openPanelIds={p.openPanelIds} places={p.places} cfg={p.cfg} live={p.live}
                        onTogglePanel={p.onTogglePanel} onPrompt={p.onPrompt} onRunTool={p.onRunTool} onRefresh={p.onRefresh} />
           </>
         ) : (

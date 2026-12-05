@@ -908,6 +908,15 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .declpanel { margin: 0 18px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px;
   background: var(--panel); display: grid; gap: 8px; min-width: 0; }
 .pluginpanel .declpanel { margin: 8px 0 0; }
+/* Cards over the map, at its top right (stage 227): a panel declared for the map. Clear of the
+   layer panel at the left; the stack scrolls rather than run off the bottom. */
+.map-controls { position: absolute; top: 12px; right: 12px; z-index: 5; width: 260px; max-width: calc(100% - 24px);
+  max-height: calc(100% - 24px); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.map-controls > * { pointer-events: auto; }
+.map-controls .declpanel { margin: 0; box-shadow: var(--shadow); }
+/* A panel under an answer (stage 229): inside the answer card, after the answer's text. */
+.answer-panel .declpanel { margin: 10px 0 0; }
+
 .declpanel-title { font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; justify-content: space-between; }
 .declpanel-close { border: 0; background: none; font-size: 16px; line-height: 1; color: var(--muted); cursor: pointer; padding: 0 2px; }
 .declpanel-close:hover { color: #111827; background: none; }

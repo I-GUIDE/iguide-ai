@@ -239,6 +239,8 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 224 | [Reports, a moderators' queue and the Verified badge](#stage-224) | 2026-12-05 | The gallery's "any user can report a plugin; reports go to moderators" and "Verified". A signed-in user who can see someone else's skill, tool or subagent reports it with a reason, kept without their id. Moderators get a queue in the Market and dismiss or take down from it. A moderator's badge covers the version they verified while it is listed; an edit, unlisting or takedown ends it |
 | 225 | [An example names the plugins it needs, and opening it offers them](#stage-225) | 2026-12-05 | The gallery's "an example can name the plugins it needs; running it offers to install them". An example lists up to 8 store items its author can see; each viewer sees whether they have each installed and on, with Install, Switch on and Install all. One the viewer cannot see is only "not available", without its name. Naming installs nothing |
 | 226 | [A layer list and a legend as panel elements](#stage-226) | 2026-12-05 | The plan's last two panel parts. `layers` lists the map's layers its selector names, each with a show/hide switch and zoom; `legend` shows their classes or colour. Both name layers as a map button does and take no placeholders; the page draws them from its own layer state, nothing reaches the server. Terrain's panel lists its layers above "Only terrain" and "Hide terrain" |
+| 227 | [A panel on the map](#stage-227) | 2026-12-05 | The plan's "a control on the map". A panel's `slot` may be `map`: a card over the map's top right, opened from Tools like any panel, bringing the map to the front, and staying open across tabs. Where the page has no map it is drawn above the composer. One word on the server; the map declares `map.controls`, the tools plugin `panel.places` |
+| 229 | [A panel under an answer](#stage-229) | 2026-12-05 | The plan's last place for a panel. `slot: "answer"`: drawn under each answer whose turn ran one of its plugin's tools, its tables filled from that turn's results without a button, and saved with the message. A user's needs its own tool and its tables name only it. Never opened from Tools |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -23056,3 +23058,130 @@ user, skill, persona and plugin package tests: 851 passed, 7 skipped.
 
 **Open.** A legend for a raster draws only what the tool sent as `legend`. The terrain rasters send
 none, so their colour ramps have no key in a panel, as in the layer panel.
+
+## Stage 227 — A panel on the map {#stage-227}
+
+*2026-12-05. `agent_runtime/plugins/manifest.py` (`PANEL_SLOTS`), `map-ui-prototype/src/panels.ts`,
+`src/panels.check.ts`, `src/components/PluginPanel.tsx`, `src/plugins/tools/index.tsx`,
+`src/plugins/map/index.tsx` and `MapPane.tsx`, `src/plugins/map-buttons/index.ts`,
+`src/styles.css`, `skills/writing-tool-plugins/references/manifest.md`. From the plan's level 1
+list of where a panel goes: "a section in the Plugins sidebar; above the composer ...; a control
+on the map; a block under an answer". The first two were built in stage 118.*
+
+**Why.** Stage 226 gave panels a layer list and a legend, and a panel was still drawn in the Tools
+tab or above the composer, and only while the Tools tab was showing. A flood key closed as soon as
+the user went back to Chats, and it sat beside the message box, away from the layers it described.
+A key belongs on the map.
+
+**Change.**
+- **The server: one word.** `PANEL_SLOTS` gains `map`, so a built-in's or a user's panel may
+  declare `"slot": "map"`. Nothing else on the server changes; the panel's elements are checked as
+  before.
+- **Where it is drawn** is one pure function, `panelPlace(panel, places, user)` in `panels.ts`:
+  - a `map` panel is a card on the map where the page has a place for it, and above the composer
+    where it has none (`?ui-without=map`, or a page without the map-buttons plugin);
+  - a built-in's `sidebar` panel stays in its row, and a user's goes above the composer, as since
+    stage 222.
+- **The slots.** The map plugin declares `map.controls`, cards drawn over the map at its top right
+  (`MapPane`). The tools plugin declares `panel.places`, keyed by slot: an entry says some part of
+  the page draws open panels of that slot itself, and `open` brings it into view. The map-buttons
+  plugin (which needs map and tools) fills both: `panel.places` `map` opens the map's tab, and its
+  `map.controls` entry draws the tools plugin's `PlacedPanel`. The shell imports none of it.
+- **It stays open.** The tools plugin keeps the panel on the map apart from the tab's open panel
+  (`placed` beside `openPanel`), so opening another panel or leaving the Tools tab does not close
+  it. Its close button does, and so does pressing "Hide its panel" on its row. A user's "Open its
+  panel", pressed again, leaves it open.
+- The Open button's tooltip says where the panel goes ("shown on the map").
+
+**Tests.**
+- `test_panel_map_slot.py`, 3, all failed before the change: `PANEL_SLOTS` is the three slots; a
+  bad slot's message names all three; a user's panel with `"slot": "map"` passes the package check.
+- `npm run check:panels`, six new cases, which did not build before the change (`panelPlace` did
+  not exist): a map panel goes on the map where there is one and above the composer where there is
+  none; a built-in's sidebar panel stays in its row; a user's sidebar panel goes above the
+  composer; a user's map panel still goes on the map; the Open button's words.
+
+`tsc` clean, and all 32 `check:*` scripts pass, `check:shell` among them. Panel, plugin panel, user
+panel, panel run, widget control, layer view and create mode guide tests: 117 passed.
+
+**In the browser** (Vite dev server, Chromium; `/agent/plugins` from stage 226's fresh
+`catalog.describe()`, a user's panel-only plugin "Flood key" with `"slot": "map"`).
+- "Open its panel" in Tools > Installed brought the map's tab to the front with the card at its top
+  right, right of the layer panel.
+- With a "Flood at 222 m" layer put on the map, the card's legend read 0–0.5 m, 0.5–2 m, > 2 m, and
+  its layer list held the flood layer.
+- After switching to Chats, the card was still on the map. Its close button removed it.
+- With `?ui-without=map`, the same panel was drawn above the composer.
+- No page errors in either.
+
+**Open.** On a map narrower than about 560 px the card (260 px) overlaps the layer panel. "A block
+under an answer" is the last place in the plan's list and is not built.
+
+## Stage 229 — A panel under an answer {#stage-229}
+
+*2026-12-05. `agent_runtime/plugins/manifest.py`, `agent_runtime/sandboxed_plugins.py`,
+`map-ui-prototype/src/panels.ts`, `src/panels.check.ts`, `src/components/DeclaredPanel.tsx`,
+`src/components/PluginPanel.tsx`, `src/plugins/tools/index.tsx`, `src/styles.css`,
+`skills/writing-tool-plugins/references/manifest.md`. The last of the plan's four places for a
+panel: "a block under an answer".*
+
+**Why.** Stage 223 gave a panel a table of its tool's result, but only of a result its own button
+fetched. When the agent called the plugin's tool in a turn, the answer described the result in
+prose, and the table that would have shown it stayed empty until the user pressed the button and
+ran the tool again. A plugin's view of its own result belongs next to the answer that used it.
+
+**Change.**
+- **The declaration.** `PANEL_SLOTS` gains `answer`. In such a panel a table may name a tool no
+  button of it runs, because its result comes from the turn (`_validate_elements(...,
+  from_turn=True)`); the name must still be a tool name. Other slots keep stage 223's rule.
+- **A user's plugin** (`sandboxed_plugins._check_panel`) needs its own tool for an answer panel
+  ("a panel under an answer shows a result of the plugin's own tool, and this plugin has no tool;
+  choose another slot"), and a table in it may name only that tool.
+- **The page.** The tools plugin adds a `turn` hook. It learns which plugin owns each tool whose
+  panel goes under an answer: the built-ins from the plugin list, fetched by the turn if the Tools
+  tab has not done it, and the user's own installed plugins, asked once a page load. Each result of
+  such a tool goes onto the message as `panelBlocks` (`addAnswerResult` in `panels.ts`): one block
+  per plugin, the latest result of each of its tools, cut at 20,000 characters.
+- An `answer.sections` entry draws each block as the declared panel, its tables starting from those
+  results (`DeclaredPanel`'s new `results`). A tool button in it still runs the tool and replaces
+  that table, and a prompt button stages its text.
+- Messages are saved whole, so a reopened conversation draws the blocks again with nothing
+  refetched.
+- **The Tools tab** offers no Open button for an answer panel. A built-in's row says "<title>: shown
+  under each answer that used it", and a user's row has no "Open its panel".
+
+**Tests.**
+- `test_panel_answer_slot.py`, 6, of which 5 failed before the change:
+  - the four slots;
+  - a bad slot's message names them;
+  - a user's plugin declares one over its own tool, with a table and no tool button;
+  - a plugin with no tool cannot;
+  - a table naming another tool is refused.
+  The sixth, that a composer panel keeps the old rules, passes either way.
+- `test_panel_map_slot.py`'s exact slot set moves on purpose to "at least the three".
+- `npm run check:panels`, seven new cases:
+  - an answer panel goes under the answer, map or not;
+  - a result of its tool makes its block;
+  - a later result replaces it, one block per plugin;
+  - a tool no answer panel owns, or one whose panel goes elsewhere, changes nothing;
+  - a long result is cut;
+  - a message's blocks are read back, and anything else is none.
+
+`tsc` clean and all 32 `check:*` scripts pass. Panel, plugin panel, user panel, panel run, widget
+control, layer view and map slot tests: 100 passed.
+
+**In the browser** (Vite dev server, Chromium, `?ui-without=map`; the stream mocked). A turn called
+a user's plugin's tool `zone_means`, a web search and the built-in `dem_for_region`. In one run
+terrain's panel was declared as `answer` with a table over `dem_for_region`.
+- Under the answer were two blocks: "Zone summary", with North 231.4, Central 219, South 207.8, and
+  terrain's, with 10 and champaign_dem.tif. The web search made none. The Tools tab had not been
+  opened before the turn.
+- "Explain the highest" put its question in the composer.
+- In the Tools tab, terrain's row read "shown under each answer that used it" with no Open button,
+  and the user's plugin had no "Open its panel".
+- After a new conversation and a reload, reopening the conversation drew both blocks with the same
+  rows.
+- No page errors.
+
+**Open.** A result is matched to its plugin by tool name. A tool two plugins bind is drawn by the
+last one listed, as `builtin.TOOL_FLAGS` already treats such a tool as one.

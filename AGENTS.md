@@ -594,7 +594,10 @@ None.
 
 **A plugin's panel is declared in its manifest** (`Plugin.panel`, stage 118): a widget the map UI
 ships, named, or elements the UI draws (text, input, choice, a button that stages a prompt). It is
-validated at boot and served in `GET /agent/plugins`. Do not add a plugin id to frontend code to give
+validated at boot and served in `GET /agent/plugins`. A panel whose `slot` is `map` is a card over the map (stage 227), placed through the map's
+`map.controls` slot and the tools plugin's `panel.places`. One whose `slot` is `answer` is drawn under
+each answer whose turn ran its plugin's tool, from results the tools plugin's `turn` hook saves on
+the message (`panelBlocks`, stage 229). Do not add a plugin id to frontend code to give
 it a panel; declare the panel.
 A button may also run one of its plugin's own tools with no model step (`"action": "tool"`,
 `agent_runtime/panel_run.py`, stage 187). It gets no rule an agent's call does not: only the call

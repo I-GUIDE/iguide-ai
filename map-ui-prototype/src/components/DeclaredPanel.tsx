@@ -10,7 +10,7 @@ import { host } from '../shell/host';
 // (stage 221) changes layers already on the map, through whichever page plugin fills the
 // `panel.actions` slot for `map`; it says below the buttons what it did.
 
-export function DeclaredPanel({ panel, onPrompt, onRunTool, onClose, busy }: {
+export function DeclaredPanel({ panel, onPrompt, onRunTool, onClose, busy, results: given }: {
   panel: PanelDecl;
   /** Closes the panel; drawn as a button beside its title when given. */
   onClose?: () => void;
@@ -19,6 +19,9 @@ export function DeclaredPanel({ panel, onPrompt, onRunTool, onClose, busy }: {
    *  to fills the panel's tables of that tool (stage 223). */
   onRunTool?: (tool: string, args: Record<string, unknown>, label: string) => Promise<{ status: string; content?: string } | null> | void;
   busy?: boolean;
+  /** Results its tables start from: a turn's results of the plugin's tools, for a panel under an
+   *  answer (stage 229). A tool button pressed in it replaces its tool's. */
+  results?: Record<string, string>;
 }) {
   const elements = panel.elements || [];
   const [values, setValues] = useState<Record<string, string>>(() => initialValues(elements));
@@ -26,8 +29,8 @@ export function DeclaredPanel({ panel, onPrompt, onRunTool, onClose, busy }: {
   const set = (id: string, v: string) => setValues((prev) => ({ ...prev, [id]: v }));
   const [said, setSaid] = useState('');
   // The latest result of each tool this panel ran, for its tables (stage 223).
-  const [results, setResults] = useState<Record<string, string>>({});
-  useEffect(() => { setResults({}); }, [panel]);
+  const [results, setResults] = useState<Record<string, string>>(() => given ?? {});
+  useEffect(() => { setResults(given ?? {}); }, [panel, given]);
   const runTool = async (tool: string, args: Record<string, unknown>, label: string) => {
     const res = await onRunTool?.(tool, args, label);
     if (res && res.status === 'ran' && typeof res.content === 'string') {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
 import type { Polygon } from 'geojson';
 import { areaKm2 } from './analysis';
 import { AgentMap, type MapView } from './AgentMap';
@@ -79,6 +79,13 @@ export function MapPane() {
         onFitLayer={fitLayer} onSetOpacity={setLayerOpacity} onClearSelection={clearSelection}
         onSetVisible={setLayersVisible} onUngroup={ungroupLayers}
       />
+      {/* Cards a plugin puts over the map (stage 227): a panel declared for the map. */}
+      <div className="map-controls">
+        {host.slots.entries('map.controls').map((e, i) => {
+          const Card = (e.item as { Component: ComponentType }).Component;
+          return <Card key={`${e.plugin}:${i}`} />;
+        })}
+      </div>
       {boxReady && (
         <AgentMap
           layers={layers} drawnRegion={drawnRegion} drawPreview={drawPreview}

@@ -76,6 +76,13 @@ and drawn above the message box. It is data the page draws with its own controls
 shape as the agent's built-in panels. A plugin made only of a panel has no `tool.py` and no
 `tests.json`.
 
+`slot` says where it goes: `composer` (above the message box), `sidebar` (also above the message
+box for a user's plugin), `map`, a card over the map's top right that stays open while the user
+moves between tabs, or `answer`, a block under each answer whose turn ran the plugin's tool. Choose
+`map` for a legend or a layer list. A page without a map draws a `map` panel above the message box.
+An `answer` panel needs the plugin's own tool, is not opened from Tools, and its tables show that
+turn's result of the tool without a button (a `table` names the plugin's tool).
+
 ```json
 {
   "name": "ring-buffer",
