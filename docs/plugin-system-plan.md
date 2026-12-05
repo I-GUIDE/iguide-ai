@@ -1287,12 +1287,29 @@ Routes 1 and 2 do not wait for stage 2: they work with one shared agent.
 **Done when:**
 - with stage 1 built, the agent's environment holds no `JWT_ACCESS_TOKEN_SECRET`, model key or
   cluster credential, and a full turn still runs;
+  (holds, [stage G3d](agent-architecture-changes.md#stage-g3d): five processes in token mode, the agent
+  started with `AGENT_GATEWAY_NO_SECRETS=1`, its `/proc/<pid>/environ` holding none of the named secrets,
+  and a Lumen turn ran through the front)
 - a turn's model, fetched URLs, code runs and layers are recorded by the gateway, and the answer
   checks read those records, not the agent's account;
+  (partly: the model calls ([G1](agent-architecture-changes.md#stage-g1)), a code run's requests through the
+  egress proxy, logged per run and turn ([G2](agent-architecture-changes.md#stage-g2)), the code runs
+  (`gateway/code_exec/records.py`) and the relayed layers ([G3c](agent-architecture-changes.md#stage-g3c)),
+  and the judges read the last two. `fetch_public_data` and web search still fetch from the agent's process,
+  so their URLs are the agent's account. Review 2026-12-05)
 - a plugin that removes a check inside the loop does not stop the gateway's check from firing;
+  (holds by construction: the judges run in the front's process over the stream it relays, whatever the
+  agent ran. `test_front_corrects_the_answer_from_the_layer_it_relayed` corrects an answer that no check
+  inside its stand-in agent touched. No test removes a check through a plugin)
 - one user's sandbox cannot reach another's volume, the Docker socket or the gateway's secrets;
+  (holds for the code runs of the shared agent: only the run's own workspace under the work root is
+  mounted (`test_service_refuses_paths_and_callers_it_should`), no run mounts the Docker socket, and a run's
+  network reaches public addresses only (`test_squids_own_list_covers_every_nonpublic_address`), never the
+  gateway's services. A sandbox per user is stage 2, not built)
 - a user over quota is stopped at the model proxy, with a message saying why;
+  (holds, G1: `test_daily_limit_refuses_with_the_users_message`)
 - with stage 2 on, cold start, memory per active user and users per host are measured on the VM.
+  (not built: Phase 4)
 
 ## A small core, and everything else a plugin
 
