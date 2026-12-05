@@ -34,7 +34,7 @@ import os
 import threading
 import time
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Tuple
 
 import jwt
@@ -110,6 +110,10 @@ class User:
 
     id: str
     role: int
+    #: The platform access token this caller presented, kept for the one thing that must present
+    #: it again: signing in to the platform's JupyterHub as this user (stage 193.7). Never in a
+    #: repr, a comparison or ``to_dict``; empty when the caller came some other way.
+    credential: str = field(default="", repr=False, compare=False)
 
     def to_dict(self) -> dict:
         # ``roleName`` is absent, not null, for a number the scale does not name — so a client

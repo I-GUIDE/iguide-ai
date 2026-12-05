@@ -201,6 +201,14 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 193 | [Test a notebook on the platform's JupyterHub, as a dedicated test account](#stage-193) | 2026-12-04 | The maintainer's ask. A built-in plugin package, `platform_jupyter`, binds `notebook_test_on_platform` in the single loop when the deployment sets the hub's URL, a test account and its token. It uploads the notebook and the files its cells name, runs the code cells in a fresh kernel over the Jupyter kernel websocket, writes the outputs back, and removes the run's directory. The user approves every run. One core line: the token's name joins `SECRET_NAMES`. Not yet run against a real hub |
 | 193.1 | [platform_jupyter checked against a real Jupyter server](#stage-193-1) | 2026-12-04 | `hub.py` checked against JupyterHub 6.2 and jupyter_server 2.21 and run against a real jupyter_server: cleanup runs inside the kernel (the contents API's DELETE sends files to the trash and cannot remove hidden files), the base path is no longer doubled, a failed spawn is reported at once, display updates and binary frames are read. Found only on the real server: a 404 has a body, and the request after an interrupt is answered "aborted". 5 tests against a real server |
 | 193.2 | [Design: a gateway home for the hub token (not built)](#stage-193-2) | 2026-12-04 | For `AGENT_GATEWAY_NO_SECRETS=1` deployments: a hub proxy beside the search proxy holds the hub's URL, account and token, allows only the test account's run root and the kernels it started, and keeps a record of runs a judge could read. Design only |
+| 193.3 | [The live notebook kernel on a local JupyterHub](#stage-193-3) | 2026-12-05 | Asked: "try connecting to a local jupyterhub env … investigate how they may work together". A hub kernel behind `notebook_execute` and the pane (`AGENT_NOTEBOOK_KERNEL=hub`, local and dev mode), measured against JupyterHub 6.2.0; `scripts/local_jupyterhub/` |
+| 193.4 | [The hub's files from the conversation](#stage-193-4) | 2026-12-05 | Asked: "Do we get the file system from jupyterhub" (only through the kernel), then "yes, build the first two". `hub_files` and `hub_fetch`, and a hub browser in the notebook pane and under Tools |
+| 193.5 | [The hub's files as a side panel; JupyterLab in a new tab](#stage-193-5) | 2026-12-05 | Asked: "Add the file management as a side panel … Would it be better if we just use jupyterlab itself as the panel?" A Hub section of the left panel; JupyterLab cannot be framed (the hub sends `frame-ancestors 'none'`), so it opens in a new tab |
+| 193.6 | [Writing to the hub home](#stage-193-6) | 2026-12-05 | Asked: save back, upload, make a folder, rename or move, delete, duplicate, "and other file operations supported by hub". `hub_save`, `hub_manage` (with new notebook and restore points), `hub_sendable`; overwrite, delete and revert ask first |
+| 193.7 | [The platform hub, as each signed-in user](#stage-193-7) | 2026-12-05 | Asked: use the platform's JWT sign-in to connect the agent to its JupyterHub. `AGENT_PLATFORM_JUPYTER_AUTH=jwt`: the caller's own platform token signs in at the hub and mints a one-hour hub token for that user only; no shared hub token |
+| 193.8 | [A hub project worked on in place, and a kernel selector](#stage-193-8) | 2026-12-05 | Asked: the terminal from the agent, commands on the hub, hub folders as the work directory for a multi-file project, and a kernel selector. `hub_read`, `hub_write`, `hub_edit` (restore point before each change), `hub_shell` over a kernel (every command asked), `hub_kernels` and the pane's dropdown |
+| 193.9 | [A conversation's code on the user's JupyterHub](#stage-193-9) | 2026-12-05 | Asked: "Build it" (the hub as where a conversation's code runs, chosen by the user, each run approved). A composer toggle sends `codeOnHub`; `execute_code` is left out and `hub_run_code` runs on the hub, its outputs copied back with file_ids. Compared with Open WebUI's separation of users |
+| 193.10 | [A conda environment as a hub kernel](#stage-193-10) | 2026-12-05 | Asked: "but is jupyter a Linux env? seems I cannot install or run non-python stuff", then "Let the agent set up a conda env as a kernel". `hub_conda_kernel`: an env in `~/envs`, registered in the user's kernelspecs, started through `<conda> run -p`, checked by starting it once |
 | 194 | [The prototype server's check of 190.2–192.1: QGIS reads files only; a named test run cannot skip a changed module's tests](#stage-194) | 2026-12-04 | A turn with terrain switched off read 3DEP through `qgis_processing_run` on a `/vsicurl/` URL: a fetch from the agent's own container with no allowlist, address check or size cap. Every QGIS tool now refuses a network reference before starting, and a basemap must be https on a public address. A core admin run named one test file, submitted, and failed the grade on a changed module's tests; a named run now runs those too, and `check_change` says when they have not passed on the change as it stands |
 | 195 | [The gate reports whether a core change's new tests fail without it](#stage-195) | 2026-12-04 | The server's passing core run was not checked for this. After the change's own tests pass, the gate runs its new test files on the base commit's code and reports the result, with a line in the pull request when they pass there too. Reported, never the grade |
 | 196 | [The single loop's turn without LangGraph](#stage-196) | 2026-12-04 | The maintainer's proposal. The graph's nodes move out of the `build_supervisor_graph` closure into `make_nodes`, bodies unchanged. The single loop's turn is `run_single_loop`: a plain walk (`drive`) over the same nodes in the order the edges take them, with no compiled graph and no checkpoint. The peers stay on the graph. On six scripted turns covering every route, both drivers end in the same state with the same events. Scripted turn overhead: 33 ms through the graph, 8 ms plain |
@@ -222,6 +230,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 210.2 | [The live kernel and NB1's notebook panel, merged](#stage-210-2) | 2026-12-04 | "Merge them: live kernel plus the AI buttons". NB1's `controls` are the one panel mechanism; the controls drive the live kernel, with Explain/Fix/Extend per cell. Fixed while merging: Fix carries the error, the Docker kernel's figures (the image's Agg backend), a refusal names the matching button. On Docker in the browser: Fix turn 18-24 s, screen = file on 4/4 checks |
 | 210.3 | [The prototype's findings on the notebook pane](#stage-210-3) | 2026-12-04 | The prototype's test of 30d0480. The page counts cells from 1, the tools from 0. Only Ctrl/Cmd+Enter saves an edit, and a failed save says so. A NameError names the code cells above it that have not run in this kernel. The Docker test skips when the daemon cannot see its temp directory |
 | 210.4 | [Select cells and ask the agent; icon buttons](#stage-210-4) | 2026-12-04 | Asked through the prototype session: "select a cell and then ask the agent … instead of showing the buttons", and "replacing them with svg icons". The request names the notebook and the cells; the server reads them from the saved file. Explain, Fix and Extend are gone |
+| 210.5 | [A placeholder that fits](#stage-210-5) | 2026-12-04 | Asked: "shorten the placeholder so it doesn't wrap". The chip names the cells, so the placeholder no longer does: "Why did it fail?", "Ask about it…", "Ask about them…", each within the 144 px the box has |
 | 211 | [A single-loop turn's trace says what runs](#stage-211) | 2026-12-04 | Asked through the prototype session: "revise the SSE messages to make them more consistent with what the agent is actually doing." A single-loop turn showed "Supervisor started / Next: analyze / Running analysis workflow / … / Supervisor finished", which a user read as the multi-agent version. The text of those events now comes from a table in `single_loop.py` in a single-loop turn ("Agent started / The agent takes the request / Working with its tools / …"). Event names, stages, nodes and routes are unchanged, and the peers keep their labels. Five scripted turns show no peer wording |
 | 212 | [The agent brings what it made to the front](#stage-212) | 2026-12-04 | A notebook the agent edits or runs comes to the front once a turn, one tab per path (`entry#thing` keys); the map comes forward on its first layer. |
 | 209.1 | [A tab highlights as one shape](#stage-209-1) | 2026-12-04 | The prototype showed the tab's name and × highlighting as separate pills; the whole tab now hovers as one. |
@@ -21529,6 +21538,618 @@ that a non-gateway deployment keeps the direct path (the default here)? (2) Is t
 lifetime right, given the 1,800 s run cap? (3) Should the record of runs feed a judge in the
 first slice, or later?
 
+## Stage 193.3 — The live notebook kernel on a local JupyterHub {#stage-193-3}
+
+**Why.** The user, after stage 210.5: "The current notebook execution env is great. Can we make a
+branch and try connecting to a local jupyterhub env? I do not have info about the one used on the
+platform yet but I want to investigate how they may work together." Branch `dsh-jupyterhub-local`.
+Stage 193's hub plugin had only been checked against a bare `jupyter_server` with the hub's user API
+stubbed (193.1). Its live run on the platform (step 2) is still on hold.
+
+**A real hub, locally** (`scripts/local_jupyterhub/`: `start.sh` and `jupyterhub_config.py`).
+
+- It runs JupyterHub 6.2.0 with configurable-http-proxy, a dummy login, and
+  `SimpleLocalProcessSpawner`, so each user's server is a local process. Users get JupyterLab.
+- A service with `admin:users`, `admin:servers` and `tokens` mints a user's 24-hour token. That
+  stands in for however the platform will hand one over, which is not known yet. The minted
+  token carried the hub's default user scopes (`servers!user=alice`,
+  `access:servers!user=alice`, …).
+- Everything stays on loopback (ports 8010, 8091 and 8092) under `$LOCAL_HUB_DIR`.
+- From a cold directory the script installed and started the hub. Once the hub was installed, a
+  restart took 2 s. Its first version never returned: the backgrounded subshell kept the script's
+  output open. The hub is now started with every descriptor redirected.
+
+**1. Stage 193's tool, unchanged, against the real hub.** `notebook_test_on_platform` ran a
+five-cell notebook in 6.2 s, including starting alice's server (4.8 s, from the hub's log). It
+uploaded the notebook, opened a kernel over the websocket, and cleaned up through the kernel. Cell
+4 failed with `ModuleNotFoundError: numpy`, because the local hub's environment has only JupyterLab
+and ipykernel. That is the difference the tool exists to report: a notebook that runs in the
+sandbox can fail on the hub.
+
+**2. The live kernel on the hub** (new). `live_kernels` drives any `KernelChannel`: one kernel
+message sent, the next received, and the three operations interrupt, restart and shutdown.
+`notebook.protocol` already reads both the bridge's messages and a hub websocket's frames. So the
+hub needed a channel (`platform_jupyter/hub_kernel.py`, `HubChannel`), not a second notebook tool.
+
+- The server is started if needed. A session opens in `iguide-agent/<the conversation's workspace
+  name>/<the notebook's folder>` in the account's home, one folder per conversation.
+- The kernel's websocket carries the messages. Interrupt and restart are the server's REST calls,
+  and shutdown ends the session.
+- `live_kernels.register_launcher` lets a plugin add a backend, and `AGENT_NOTEBOOK_KERNEL` chooses
+  one: unset is the sandbox, as before. An unknown name is refused, and the refusal names the
+  known ones. The plugin registers `hub`.
+- **Local and dev mode only** (`hub_kernel.allowed`). The hub tool of stage 193 asks the user
+  before each run, because the platform's account is shared. A kernel behind `notebook_execute`
+  would not ask. How each user's own token reaches the agent is the open question that decides
+  this.
+
+**Measured** (the notebook tools unchanged, Lumen deepseek-v4-flash for the turn):
+
+- **Calls.** A warm call took 0.06 s. The first call of a kernel took 3.95 s. 3.0 s of that was the
+  sandbox's package probe (`preinstalled`), which a hub kernel does not need and now skips. The
+  first such probe in a fresh process took most of a 32 s first call.
+- **State.** It was kept across calls. A cell past its 10 s limit was interrupted, and the kernel
+  kept `x`.
+- **Restart, first version: 1 run in 5 waited 90 s, then reported the kernel dead.**
+  - The REST restart took 123 ms. The silent request the host sends after it arrived while the
+    new kernel was starting, and jupyter_server dropped it.
+  - A probe that waited 5 s before sending was answered in 0.02 s.
+  - Asking `kernel_info` until the shell answered fixed 4 runs in 5. The fifth lost the iopub
+    idle: shell answers before iopub is subscribed again. That is the slow-joiner case the
+    sandbox bridge's `nudge` covers (stage 210).
+  - `HubChannel._answers` now waits for the nudge's iopub message: 12 of 12 restarts answered, in
+    0.4 to 1.3 s.
+- **Shutdown.** It left 0 sessions on the hub.
+- **A turn in the browser** ("create growth.ipynb … run each cell in the live kernel") took 44 s.
+  - The pane's kernel pill read "A live kernel (hub) … 3 cell(s) run in it".
+  - `os.getcwd()` printed the hub account's folder, and `rates.csv` was there, in alice's home on
+    the hub.
+
+**What is different on the hub, and is said where it is seen.**
+
+- **Packages.** The kernel has the hub's packages, so `notebook_execute`'s `dependencies` are not
+  installed into the sandbox, where that kernel cannot import from. The result says so and points
+  at `%pip install` in a cell.
+- **Files.** A file a cell writes is on the hub, not in the conversation's working directory. The
+  run's notes say where, and nothing is offered as a download.
+- **The pane.** The panel's declared text no longer says "in the sandbox, with no network", which
+  was false on the hub (seen in the screenshot). The pane says where the kernel runs from the
+  kernel's own state (`whereLine`):
+  - JupyterHub, with the hub's packages and network;
+  - the sandbox, with no network;
+  - a local process (local mode), not a sandbox.
+- **The notebook file.** It stays in the working directory, so the pane and the agent's tools read
+  it as before. Only the kernel is on the hub.
+
+**How the two can work together** (findings, for a decision once the platform's hub is known):
+
+1. **The hub tests what the sandbox built** (stage 193, works). The sandbox is where a notebook is
+   worked on, and the hub is the check that it runs where readers run it.
+2. **The hub is the kernel** (this stage, opt-in). The user's packages, data and network on the
+   hub, driven from the same pane and tools. Its gap is that it uses two filesystems: the notebook
+   is in the conversation, while files the cells read and write are on the hub.
+3. **The hub is the notebook's home** (not built). Write the `.ipynb` through the contents API
+   too, so JupyterLab and the pane show the same file and the user can carry on in JupyterLab.
+   It needs a rule for concurrent edits: JupyterLab saves the whole file, and so do the tools.
+4. **Questions only the platform can answer:**
+   - how the agent gets each user's hub token (a hub OAuth service, or an exchange from the
+     platform's JWT);
+   - whether the agent can reach the hub's network;
+   - the hub's image and kernels;
+   - its idle culler;
+   - whether a run there should ask first.
+
+**A bug the full suite caught.** As first pushed (`53b3d41`), "is this kernel elsewhere?" compared a
+channel's `backend` with "sandbox". A sandbox channel's `backend` names its transport ("docker",
+"service", "local-unsafe"), never "sandbox". So every sandbox kernel, from its second call on,
+skipped the dependency install and said it ran on the hub. Two tests failed (6055 passed).
+`live_kernels.elsewhere` now asks whether the backend is a registered launcher, and
+`test_a_sandbox_kernel_is_not_elsewhere` holds it.
+
+**Tests.** `rag_pipeline/tests/plugin_packages/platform_jupyter/test_hub_kernel.py` holds:
+
+- the channel's contract against a fake hub and websocket: ready, a cell, interrupt and restart
+  as REST calls, the restart waiting for iopub and not only shell, and a closed websocket;
+- the backend switch and its refusal;
+- the mode gate, and the per-conversation folder;
+- `notebook_execute` on a backend other than the sandbox (no sandbox install; notes on packages
+  and files);
+- with `AGENT_TEST_JUPYTERHUB_URL`, `_USER` and `_TOKEN`, the tools on a real hub: 3 of 3 passed
+  in about 11 s each, 10 s of it the deliberate time-out cell.
+
+`notebook.check.ts` holds the pane's `whereLine`.
+
+## Stage 193.4 — The hub's files from the conversation {#stage-193-4}
+
+**Why.** The user asked "Do we get the file system from jupyterhub". The answer was only through
+the kernel: the agent's tools and the pane saw the conversation's working directory, never the hub
+account's home. Two of the three ways offered were then asked for: "yes, build the first two".
+
+1. **Browse the hub home from the pane, and open a notebook that is already there.**
+2. **Bring a hub file into the conversation as a download.**
+
+The third, the hub as the notebook's home (one file the pane and JupyterLab both edit), is not
+built. It needs a rule for concurrent edits.
+
+**Two tools of the platform_jupyter plugin** (`hub_files.py`), read-only on the hub:
+
+- **`hub_files(path)`** lists a folder of the account's home through the server's contents API:
+  folders first, each entry with its name, path, type, size and modification time. jupyter_server
+  itself leaves hidden files out. A path with `..` is refused before the hub is asked.
+- **`hub_fetch(path, replace=false)`** copies one file into the working directory as
+  `hub/<its path>`. There the notebook tools, the pane and code runs use it, and it is offered as
+  a download (one object naming the same file in all three keys, the Downloads contract).
+  - A notebook is read as a notebook and must have a list of cells; any other file comes as bytes.
+  - A copy made before is kept unless `replace`, because the pane or the agent may have changed it
+    since. The result says so and how to take the hub's version.
+  - A file over 50 MB is left on the hub, and the refusal points at reading it in a hub kernel
+    cell.
+  - Nothing on the hub changes.
+- Both are bound in local and dev mode only, like the hub kernel (`hub_kernel.allowed`), until the
+  platform says how each user's token reaches the agent. `hub_fetch` is not idempotent, because it
+  writes, and the hub's file may change.
+
+**A copy's kernel starts beside its original.** `hub/work/rainfall.ipynb` on a hub kernel starts
+in `work/` on the hub (`hub_kernel.remote_path`), not in the conversation's own folder. So a
+notebook that reads the `data.csv` next to it finds it. Started in the conversation's folder, it
+would not have.
+
+**The page.**
+
+- The plugin declares a panel (`widget: "hub-files"`) whose controls are all the browser may do:
+  - List: `hub_files` on a path;
+  - Open: `hub_fetch` on a path;
+  - Copy again: `hub_fetch` with `replace` pinned true.
+
+  The notebook frontend plugin draws it in two places, a cloud button in the notebook pane's
+  header (also offered by an empty pane) and the widget under Tools.
+- Listing a folder is quiet, like opening a notebook: no transcript line per folder looked at, and
+  panel_run still records it for the agent's next turn. Opening a file says what came in, and a
+  notebook then opens in its own tab.
+- The browser shows only when the plugin is on and declares the List button (`hubAvailable`).
+- The pane no longer repeats the run's "this kernel runs on the hub" note (`paneNotes`). That note
+  is for the agent; the pane says it from the kernel's state.
+
+**Measured** (local mode; Lumen deepseek-v4-flash; the local JupyterHub of 193.3, with `work/`
+holding `rainfall.ipynb` and `data.csv`, and a `notes.txt`):
+
+- **The agent's turn.** "What is in the work folder of my JupyterHub home? Open rainfall.ipynb from
+  there and run it in the live kernel." took 48 s.
+  - The tools called were `hub_files`, `hub_fetch` (the notebook, and `data.csv` too) and
+    `notebook_execute`.
+  - The notebook opened in its own tab, `hub/work/rainfall.ipynb`, on the hub kernel. Its cells
+    printed `4` and `261.8 mm in 4 months`, reading the hub's `data.csv` beside the original.
+- **The browser by hand.**
+  - The cloud button listed `iguide-agent`, `work` and `notes.txt`.
+  - `work` listed `data.csv` (45 B) and `rainfall.ipynb` (857 B), with their times.
+  - Clicking `data.csv` said it had been copied before (by the agent's turn), offered the hub's
+    version again, and its Download saved `data.csv`.
+
+**Tests.**
+
+- `rag_pipeline/tests/plugin_packages/platform_jupyter/test_hub_files.py`, against a fake contents
+  API:
+  - listing order and fields, and the parent folder;
+  - the refusals (`..`, a notebook listed as a folder, a missing path, a folder fetched);
+  - a notebook into the working directory and the downloads;
+  - bytes, and a kept copy against `replace`;
+  - the size limit, which never asks for the content;
+  - the mode gate, and the panel declaring only the two tools.
+- With `AGENT_TEST_JUPYTERHUB_*` set, the same against a real hub: 1 passed.
+- `test_platform_jupyter.py` and `test_real_jupyter_server.py` now pick the test tool by name,
+  since the plugin binds three tools in dev and local mode.
+- `notebook.check.ts`: the breadcrumb, sizes, reading a listing and a fetch, when the browser
+  shows, and `paneNotes`.
+
+## Stage 193.5 — The hub's files as a side panel; JupyterLab in a new tab {#stage-193-5}
+
+**Why.** The user: "Add the file management as a side panel. What operation can we do with it?
+Would it be better if we just use jupyterlab itself as the panel?"
+
+**The side panel.**
+
+- A section of the left panel, "Hub", is a frontend plugin of its own (`src/plugins/hubfiles/`).
+  It fronts the agent's `platform_jupyter`, so the page leaves it out where the agent leaves that
+  plugin out (stage 158). It needs `notebook`, whose browser and store it uses.
+- It shows the plugin's declared text and the same hub browser as the pane's cloud button, in a
+  compact form (no modification time).
+- What it can do is what the panel declares (193.4):
+  - browse the hub home;
+  - copy a file into the conversation (a notebook opens beside the chat);
+  - download the copy;
+  - copy the hub's version again.
+
+  It adds one link, the folder in JupyterLab.
+- Measured in Chromium against the local hub: the section listed `iguide-agent`, `work` and
+  `notes.txt`. `work` listed its two files, and clicking `rainfall.ipynb` copied it and opened its
+  tab with its 3 cells.
+
+**JupyterLab as the panel: measured, and not possible as a frame.**
+
+- The local hub answers both `/user/alice/lab` and `/hub/login` with
+  `content-security-policy: frame-ancestors 'none'`, JupyterHub's and jupyter_server's default. A
+  browser refuses to draw either inside another page.
+- Framing would also need, all from the platform's hub admins:
+  - that header changed on the hub and on every user server;
+  - the hub's sign-in cookie sent inside a frame from another site, which browsers block as a
+    third-party cookie unless the two share a site;
+  - the page then has no view of what the user does inside Lab. No cell selection reaches the chat,
+    no run reaches the ledger, and none of the agent's checks see it.
+- So JupyterLab opens in a new tab, in the user's own browser and hub sign-in: `hub_files` returns
+  `lab`, `<hub>/hub/user-redirect/lab/tree/<folder>`, with no token in it. In a browser not
+  signed in to the hub, that link landed on the hub's login (measured), as it should.
+
+**What else the contents API allows, not built.** All of these write to the user's hub:
+
+- save a notebook from the conversation back to the hub;
+- upload a conversation file to the hub;
+- make a folder;
+- rename or move;
+- delete (to the hub's trash);
+- duplicate.
+
+Each would be a declared control and a tool, with a `before_tool` question for anything that
+overwrites or deletes. Saving back is the step toward the hub being the notebook's home (193.3's
+third way).
+
+**A rule the suite held.** As pushed in 193.4 (`29aee75`), `hub_fetch` registered its download with
+`overwrite=True`. No producer may hard-code that (`test_output_overwrite_scope`): an overwrite once
+let one conversation's write take over another's file. It failed there (6063 passed, 1 failed). A
+copy taken again is now a new download.
+
+**Layout.** With five sections the left panel's segmented control no longer fits its width:
+"Chats" and "Admin" are cut at the edges (seen in the screenshot). "Admin" was already cut with
+four.
+
+## Stage 193.6 — Writing to the hub home {#stage-193-6}
+
+**Why.** The user, after 193.5:
+
+- "Add save a notebook from the conversation back to the hub; upload a conversation file to the
+  hub; make a folder; rename or move; delete (to the hub's trash); duplicate. And other file
+  operations supported by hub. What else is supported by api?"
+- Then, while it was being built: "Does api allow access to jupyterhub terminal" and "Can we run
+  per user agent sessions or execute code in jupyter env?"
+
+**Every file operation of the contents API, as three tools of the platform_jupyter plugin.**
+
+- **`hub_save(source, to, replace)`** sends a working-directory file or a conversation file (by
+  file_id, owner-checked) to the hub.
+  - A copy taken with `hub_fetch` (`hub/<path>`) goes back to `<path>`. Anything else goes to the
+    home under its name, unless `to` says where; missing folders are made.
+  - A notebook is sent as a notebook, after a load check. An existing file is overwritten only
+    with `replace`.
+- **`hub_manage(action, path, to)`** takes these actions:
+  - `mkdir`;
+  - `rename` (another folder moves it; jupyter_server answers 409 rather than overwrite, and the
+    tool checks first);
+  - `duplicate` (the server names the copy `name-Copy1.ext`);
+  - `delete`;
+  - `new_notebook` (`Untitled.ipynb` in a folder);
+  - restore points: `checkpoint` saves one (the server's checkpoints, what JupyterLab's
+    "Save and Create Checkpoint" makes), `checkpoints` lists them, and `restore` reverts to the
+    latest.
+- **`hub_sendable(limit)`** lists the working directory's files newest first, for the browser's
+  "send a file here".
+  - The page's own list of conversation files holds only what answers reported. In the browser it
+    held a run's script twice and not the CSV the run wrote.
+  - The tool reads the working directory instead, where code outputs, hub copies and staged files
+    are. A panel button must send at least one argument, hence `limit`.
+- **Asked first** (the plugin's `before_tool`, `hub_write_question`): a save with `replace`, a
+  delete and a revert. Making a folder, a copy, a notebook or a restore point, a rename (it never
+  overwrites) and a save to a free path are not asked: each only adds. A panel button's question
+  is answered on the page; an agent's ends its turn with the question (stage 108).
+- **Trash, measured.** On the local hub, deletes are permanent, and a folder with files in it is
+  refused ("Directory … not empty"), so jupyter_server's `delete_to_trash` is off there. Whether a
+  platform hub keeps a trash is its configuration. The question no longer promises one: "Unless
+  the hub keeps a trash, it cannot be brought back". A non-empty folder gets "delete what is
+  inside first".
+- The panel declares every write as a button with its action pinned (17 controls), so the page
+  can do only what the controls say.
+
+**The page.**
+
+- **The browser's header:** a new folder (its name typed in place, checked as typed: no slash, no
+  leading dot), a new notebook, and "send a file of this conversation here".
+- **Each row's ⋯ menu:** copy in or open, rename or move (in place), duplicate, save a restore
+  point, revert, and delete. A folder's menu has no duplicate or restore point.
+- **The notebook pane's header:** "Save to JupyterHub". A copy from the hub goes back over its
+  original (the overwrite question); any other notebook goes to the folder the browser shows.
+- Each write is a transcript line, and the folder on screen is listed again after it.
+
+**Measured** in Chromium against the local hub:
+
+- **From the Hub section,** in order:
+  1. made `drive-test`;
+  2. a new notebook (`Untitled.ipynb`);
+  3. renamed it to `renamed.ipynb`;
+  4. duplicated it (`renamed-Copy1.ipynb`);
+  5. saved a restore point and reverted;
+  6. deleted the copy.
+- **From the pane,** saved the notebook back.
+- **Questions:** 3, for the revert, the delete and the overwrite, each with the text above.
+- **Sending a run's CSV:** a turn wrote `summary.csv` with `execute_code`. "Send a file of this
+  conversation here" listed it, and it landed in `drive-test` with its two rows.
+- **Against a real hub, opted in:** every write, the 409 on a rename onto an existing file, a
+  revert that brought a cleared notebook's cell back, and a non-empty folder refused (1 passed).
+  Its cleanup deletes deepest first: the first version left a folder behind for exactly that
+  reason.
+
+**Two guards the suite held.** As first written, `hub_files.py` called `__import__("re")`, which
+the admin gate's reach check refuses in a plugin package (`test_this_repositorys_packages_reach_nothing`;
+6070 passed, 1 failed). It is a plain import now.
+
+**What else the server's API supports** (jupyter_server and JupyterHub; not built here):
+
+- **Terminals** (`/api/terminals`, and a websocket at `/terminals/websocket/<name>`). Measured:
+  the same user token opened one, `echo …; whoami; pwd` answered with the server process's user
+  (`root` on this local hub, which runs everything as one user) and the home folder, and `DELETE`
+  closed it.
+  - A terminal is a shell as the user's server, far more than a file operation. Whether the agent
+    may have one is a decision of its own.
+  - It exists only where the hub's image installs terminal support (JupyterLab's normally does).
+- **Sessions and kernels:** list the running ones, interrupt, restart and shut down. The hub
+  kernel (193.3) uses them.
+- **Kernel specs:** which kernels the server has.
+- **The hub's API:** start and stop the user's server (and named servers where the hub allows
+  them), the user's tokens, activity, and shares of a server with other users (the minted token
+  carried `users:shares!user=alice`).
+- Files are also served raw at `/files/<path>`. Not part of the API are listing or restoring the
+  trash, and chunked uploads past the 50 MB this plugin allows.
+
+**Per-user sessions and code in the Jupyter environment.**
+
+- **Code already runs in the Jupyter environment:** `notebook_execute` on a hub kernel (193.3).
+  `execute_code` still runs in the sandbox.
+- **Each user acting as themselves** needs each user's own hub token. Here one configured token
+  (`AGENT_PLATFORM_JUPYTER_*`) is used for every turn. The local hub's admin service minted a user
+  token with the default user scopes, so per-user tokens are technically available. These are the
+  ways a deployment could get them:
+  - the agent registered as a JupyterHub OAuth service, where each user authorizes it once;
+  - the platform exchanging its sign-in for a hub token;
+  - an admin service that mints them, which puts every user's account in the agent's hands.
+
+  Which way is the platform's question.
+
+## Stage 193.7 — The platform hub, as each signed-in user {#stage-193-7}
+
+**Asked** (2026-12-05): "On I-GUIDE Platform, we use jupyterhub with jwt plugin to use the JWT
+token generated after CILogin to authenticate a user. Can we use this route to connect the i-guide
+agent with jupyter hub?" The user named the hub (`jupyter.i-guide.io`, https) and said the
+authenticator is likely `jwtauthenticator`.
+
+**What the platform's hub shows, unauthenticated** (only public endpoints were asked; no token was
+sent to it): JupyterHub 4.0.2; `/hub/login` with no token redirects to
+`https://platform.i-guide.io/docs/i-guide-jupyterhub-login`, the shape of
+`jupyterhub-jwtauthenticator-v2`'s `auth_url`; its CSP is `frame-ancestors 'self'`, so it cannot be
+framed (as found in 193.5).
+
+**Why this route works.** In token mode the agent already receives each caller's platform JWT (the
+`jwt-access-token` cookie on `.i-guide.io`, `identity.cookie_name()`). The JWT authenticator v2
+(2.0.3, read) takes a token from a header, from its `cookie_name`, or from `access_token`, verifies
+HS256 with its `secret`, and takes the hub user from `username_claim_field`. So the agent can sign
+in AS the caller, with the token the caller already presented, and needs no secret of its own.
+
+**What was built.**
+
+- `identity.User.credential`: the token the caller presented, kept out of `repr`, equality and
+  `to_dict`. `gateway/signin.py` sets it after `identify` and `authorize` succeed.
+- `platform_jupyter/hub_auth.py`, `for_caller(url)`. It returns `(hub user, hub token)`, or None
+  with no signed-in caller. It does three requests:
+  1. `GET /hub/login` with the JWT in the hub's cookie;
+  2. `GET /hub/api/user`;
+  3. `POST /hub/api/users/<name>/tokens` with the session's `_xsrf`, for at most an hour and never
+     past the JWT's own `exp`.
+
+  The hub token is kept in this process per hub and platform user, and renewed two minutes before
+  it expires. The JWT goes only to the configured hub, and never into a result, error or log.
+- `AGENT_PLATFORM_JUPYTER_AUTH=jwt` with `AGENT_PLATFORM_JUPYTER_URL`. `settings()` then asks
+  `hub_auth`, and USER and TOKEN are not read. `configured()` is the cheap check the gate, the tool
+  factory and the catalog use, because the catalog is built as nobody. The hub kernel and the hub
+  tools work in any mode for a caller who signed in, and say "this request carries no platform
+  sign-in" otherwise. One shared account (USER and TOKEN) stays local and dev only.
+- `AGENT_PLATFORM_JUPYTER_JWT_COOKIE` names the cookie the hub reads, when it is not the platform
+  tier's (`identity.cookie_name()`, which is `jwt-access-token-dev` on the dev tier).
+- `scripts/local_jupyterhub/jupyterhub_jwt_config.py`: a local hub with the JWT authenticator.
+
+**Measured** against that local hub (JupyterHub 6.2.0, `jupyterhub-jwtauthenticator-v2` 2.0.3, on
+127.0.0.1:8020), with a JWT shaped like the platform's (`id`, `role`, `exp`) plus `username`:
+
+| Request | Answer |
+|---|---|
+| `GET /hub/login`, JWT in `jwt-access-token` | 302 to `/hub/home`; cookies `_xsrf`, `jupyterhub-hub-login`, `jupyterhub-session-id` |
+| `GET /hub/api/user` with that session | 200, the user from the `username` claim |
+| `POST /hub/api/users/<name>/tokens` with `X-XSRFToken` | 201, a token with that user's scopes only |
+| the same login with no token, or a token signed with another secret | 302 to `auth_url` |
+| the JWT as `Authorization: Bearer` | refused (redirect to `auth_url`) |
+
+With the minted token the tools acted as that user: `hub_manage` made a folder, `hub_files` listed
+it, and a hub kernel started in it and answered (`test_a_real_jwt_hub_signs_the_caller_in_and_the_hub_tools_act_as_them`).
+A second platform user is given a token of their own, never the first one's.
+
+**First run of the tests: two failures, one cause.** The cookie was named from
+`identity.cookie_name()`, which in the test environment's tier is `jwt-access-token-dev`, while the
+local hub reads `jwt-access-token`; the hub answered with its `auth_url`. The hub's cookie name is
+the hub's own configuration, so it is a setting (`AGENT_PLATFORM_JUPYTER_JWT_COOKIE`), defaulting
+to the platform tier's.
+
+**Against the platform's own hub** (2026-12-05, the user's own prod token, given in this session
+at their request; only to `jupyter.i-guide.io`). Three corrections before it worked:
+
+1. **The cookie is `jwt-access-token-prod`.** Sent as `jwt-access-token`, and also as nine other
+   cookie, header and parameter names, the hub redirected to its login page (no hub cookies). The
+   user's browser sends `jwt-access-token-prod` and `jwt-refresh-token-prod` to the hub (the cookie
+   domain is `.i-guide.io`); with that name the login answered 302 to `/hub/home` with
+   `jupyterhub-session-id` and `jupyterhub-hub-login`. It is the platform tier's cookie name, so a
+   prod deployment's `JWT_ACCESS_TOKEN_NAME` already names it, and `AGENT_PLATFORM_JUPYTER_JWT_COOKIE`
+   overrides it.
+2. **No `_xsrf` at login.** The platform's hub (it reports 4.0.2) sets `_xsrf` only on a page it
+   serves, and `/hub/api/user` with the login cookie answered 403 *"'_xsrf' argument missing from
+   GET"*. Adding a same-origin `Referer` alone did not change that. `hub_auth` now loads
+   `/hub/home` first when the cookie is missing, then sends `_xsrf` and the `Referer`. The local
+   6.2.0 hub set `_xsrf` at login, which is why the first version passed there.
+3. **The hub's user name comes from `id`:** `iguide-user-137206` for
+   `http://cilogon.org/serverE/users/137206`. The hub derives it; the agent takes whatever
+   `/hub/api/user` says.
+
+Then: sign-in and a one-hour token in 0.7 s, the token scoped to that user's own server and tokens
+(`servers!user=…`, `tokens!user=…`, not admin), and `hub_files` listed the home in 1.2 s (40
+folders). Nothing was written to the hub.
+
+**Open, and the platform's to answer.**
+
+- Answered by the measurement above: the cookie (`jwt-access-token-prod` on prod) and that the hub
+  accepts the platform's access token. The dev tier's hub and cookie are not measured.
+- With the gateway (G3) in front, the agent receives `X-Iguide-Principal`, not the token, so there
+  is no credential to sign in with. The front would have to forward it, or mint the hub token
+  itself.
+- `delete_to_trash` and terminals are as in 193.6.
+
+## Stage 193.8 — A hub project worked on in place, and a kernel selector {#stage-193-8}
+
+**Asked** (2026-12-05): "Can we allow user's to access the terminal from the agent? Can agent execute
+commands in the jupyterhub terminal? Can the agent use the jupyterhub folders as work directories to
+work on a project with multiple files?", then "Go head", and "Also kernel selecter".
+
+**Files in place** (`platform_jupyter/hub_project.py`). Until now the agent worked on copies
+(`hub_fetch` in, `hub_save` back). `hub_read` (numbered lines, a range), `hub_write` and
+`hub_edit` (one exact snippet, as `edit_workspace_file`) act on the hub through the contents API.
+None of them asks: before a file that exists changes, the server keeps a restore point
+(`hub_manage action='restore'` goes back), and an edit is refused when the file's `last_modified`
+moved between its read and its write, because the user may have it open in JupyterLab. Notebooks
+are left to the notebook tools on a copy, so they stay valid notebooks.
+
+**Commands, over a kernel rather than a terminal.** `hub_shell(command, cwd)` starts a kernel in
+that folder (a session whose path names it; the file is never written), runs the command in a
+process group of its own with stdin closed, kills the group at the time limit (default 120 s, at
+most 1800), and answers exit code, stdout and stderr (the last 20,000 characters of each). The
+terminal API reaches the same shell (measured in 193.6), but it answers a screen: prompts and
+colour codes in the output and no exit code without markers. Every command asks the user first,
+with the command and the folder, because it runs as the user with their files and network. No
+panel button runs one. Measured on the local hub (JupyterHub 6.2.0): 0.40 to 0.58 s a command
+(5 runs), and the integration test ran a two-file project (`python main.py` printed 42 after an
+edit), a timeout (`sleep 30` stopped at 2 s, `exit` null), and a failure (exit 3).
+
+**The terminal for the user.** JupyterLab has no URL that opens a terminal: its router registers
+only the tree route (read in the installed bundle), and `/terminals/<name>` is Notebook 7's, which
+the local hub does not have (404). So there is no terminal link; the JupyterLab link's title says
+where the terminal is (File, New, Terminal). A terminal pane relayed through the agent was not
+built.
+
+**The kernel selector.** The hub kernel (193.3) always started `python3`. It now starts the kernel
+the notebook names (`kernelspec.name`, `hub_kernel.notebook_kernel`). `hub_kernels` lists the
+server's kernelspecs and, with `path` and `name`, sets the notebook's kernelspec and stops its
+running kernel; it is bound only where notebooks run on the hub (`AGENT_NOTEBOOK_KERNEL=hub`). The
+pane shows a dropdown beside the kernel's state, through two panel buttons (Kernels, Use kernel).
+Driven in the browser against the local hub with a second kernelspec (`py-geo`): the notebook was
+opened from the Hub panel, Python (geo) chosen, Run all ran the cell, and the hub's session list
+showed `geo-project/explore.ipynb -> py-geo`.
+
+## Stage 193.9 — A conversation's code on the user's JupyterHub {#stage-193-9}
+
+**Asked** (2026-12-05): "Can we use jupyterhub as computation environment for the code peer or even
+execute the user's own agent env", then "Build it. Meanwhile Check how openwebui seperate different
+user agent envs. Evaluate which is better for our case." The code peer is frozen (AGENTS.md), so this
+is for the single loop.
+
+**The user chooses it, per conversation.** A button on the composer (the Hub page plugin) sends
+`codeOnHub: true` with each turn of that conversation, and a banner says what it means. It is a
+declared request field of `platform_jupyter` (`hub_run.read_request`, only the boolean `true`), so
+the server and the gateway front name nothing. The agent cannot turn it on.
+
+**While it is on**, the plugin's `restrict` leaves `execute_code` out of the turn, so a run cannot
+land in the sandbox by the model's choice, and `hub_run_code` is bound. A run:
+
+1. puts the files the code names (working-directory and conversation files, `inputs_for`, as
+   `notebook_test_on_platform` stages them) in `iguide-agent/<conversation>/` on the hub, the
+   folder a notebook's hub kernel starts in;
+2. writes the code there as `agent_run.py` and runs `python agent_run.py` with `hub_shell`'s
+   runner (a kernel in that folder, a process group, the time limit, default 300 s);
+3. lists the folder before and after, copies what was made or changed back into the working
+   directory (at most 50 MB a run), and offers each as a download with a file_id, so the map tools
+   read it as they read a sandbox output.
+
+Every run asks the user first, with the code (the first 12 lines, as a code block): the code was
+written by a model that may have read untrusted text, and on the hub it reaches the user's files and
+network, where the sandbox has neither. The question first showed the code as prose, which lost
+its indentation; it is a fenced block now, and so is `hub_shell`'s.
+
+**Measured**, driven in the browser with Lumen's deepseek-v4-flash against the local hub (a hub
+account with a token, local mode): the toggle on, "Run Python that prints the Python executable
+path and the hostname, and writes squares.csv …" gave one `hub_run_code` call that asked; on
+Approve, it ran with the hub's Python (`…/localhub/hubenv/bin/python`) and `squares.csv` came back
+with a file_id and a download. The log shows `execute_code` left out on both turns, one model call
+before the question and two after it, 27 s from Approve to the answer. The integration test ran a
+script that read a sent CSV and wrote `out/sum.txt` (back in the working directory, "4"), and a
+`sleep 30` stopped at 5 s.
+
+**How Open WebUI separates users, and why this differs** (its source at commit `926f826`, 0.13.5,
+and its docs at `4368d45`, read 2026-12-05):
+
+| | Open WebUI | Here |
+|---|---|---|
+| Code by the model | Pyodide in the user's browser, or ONE shared Jupyter server for every user ("all users share the same Python runtime and filesystem"; "not recommended" for multi-user). A kernel per run, deleted after | The sandbox (a container per run, no network), or the user's OWN hub server, as them, when they choose it |
+| Plugins (Tools, Functions) | `exec` in the server's own process, `pip install` into it; "root-equivalent" | A user's plugin runs only in the sandbox (stage 121) |
+| Per-user environments | Open Terminal: one container with a Linux user per user ("not a security boundary"), or Terminals: a container per user or chat, Enterprise licence for production | The platform's JupyterHub already spawns one server per user |
+| Identity to a tool server | the user's own token, SSO token or OAuth token, or signed user headers | the user's platform JWT signs in at the hub (193.7) |
+
+Open WebUI's shared Jupyter is the arrangement to avoid: one user's code can read another's files.
+Its per-user answer (Terminals) is a container per user that it orchestrates itself. The platform
+already runs that orchestrator: JupyterHub's spawner gives each user their own server, with their
+home and their packages, signed in with the same JWT. So the per-user environment is the hub's,
+and the agent's job is only to reach it as the user and to ask before code runs there.
+
+## Stage 193.10 — A conda environment as a hub kernel {#stage-193-10}
+
+**Asked** (2026-12-05): "but is jupyter a Linux env? seems I cannot install or run non-python stuff",
+then "Let the agent set up a conda env as a kernel". The hub's server is Linux, but the user is not
+root there, so `apt-get` and `sudo` are refused and only the home folder survives a restart.
+conda-forge installs GDAL, PROJ, R and its packages, Node.js and compilers without root.
+
+**`hub_conda_kernel(name, packages, language, python)`** (`platform_jupyter/hub_conda.py`):
+
+- makes `~/envs/<name>` from conda-forge with the hub's `mamba`, `micromamba` or `conda`, the first
+  found; a hub with none gets micromamba (one static binary) in `~/.local/bin`, and the question
+  says so. An env that exists gets the packages added;
+- adds the kernel's own packages (`python=<v> ipykernel`, or `r-base r-irkernel`) and registers it
+  in the user's kernelspecs (`~/.local/share/jupyter/kernels`), so it survives restarts and shows
+  in JupyterLab and in the pane's dropdown (193.8);
+- checks every name and spec against a strict pattern and quotes it (a spec like `numpy>=2` would
+  otherwise be a shell redirect); asks the user first, with the package list.
+
+**Two corrections, both found by running it:**
+
+1. **A kernelspec runs its program directly, so the environment was not activated.** R's `sf` then
+   read a shapefile with *"GDAL Error 1: PROJ: proj_identify: Open of …/envs/rspatial/share/proj
+   failed"* and no CRS: conda sets `PROJ_DATA`, `GDAL_DATA` and the like only on activation
+   (`etc/conda/activate.d`). The kernelspec's `argv` now starts with `<conda> run -p <env>`
+   (`--no-capture-output` for conda), which activates it. After that the same notebook read 100
+   counties with EPSG 4267. A kernel already running keeps its old start until its session ends:
+   a restart reuses the launch command.
+2. **The agent checked the result again, which asked the user a second time.** The tool now starts
+   the new kernel once and runs a statement (for R, loads each `r-*` package and prints its
+   version), and puts that first in its result. Measured: `rspatial` (r-sf) started and loaded
+   `sf` 1.1.3 in 1.1 to 2.3 s. Lumen's deepseek-v4-flash still ran a check of its own in each of
+   three turns (`hub_shell`, once also the sandbox's `execute_code`), each asked; that is the
+   model's habit, and the result already carried the answer.
+
+**Measured** on the local hub (no conda installed): `geo` (python 3.12, gdal, geopandas) in 38 s,
+micromamba's download included; agent turns for `rspatial`, `rterra`, `rstars` and `rgeo` took 33
+to 39 s from Approve to the answer. The R notebook ran on the new kernel from the pane: GEOS 3.14.1,
+GDAL 3.13.3, PROJ 9.9.0. Not yet run on the platform's hub, whose image may already ship conda.
+
+**On the platform's own hub** (jupyter.i-guide.io, 2026-12-05, as the user `iguide-user-137206`
+with an access token from the platform's `POST /api/refresh-token`, at the user's request). Its
+server is Ubuntu 22.04 as `jovyan` (uid 1000), no sudo, 8 cores and 29 GB; `conda` and `mamba` are
+in `/opt/conda`, there is no R on the path, GDAL and Python come from CVMFS
+(`/cvmfs/cybergis.illinois.edu/software/conda/cybergisx/…`), and the home is an NFS share. The
+server offers 26 kernels (geoai, geoai-gpu, iguide, ir, rsembed, taudem and more). In a temporary
+folder, removed afterwards: `hub_write` 1.6 to 2.3 s, `hub_edit` with its restore point 2.8 s,
+`hub_shell` running a two-file project 3.5 s (printed 42), a `sleep 30` stopped at 3 s,
+`hub_run_code` 8.2 s with its output copied back, and the existing `geoai` kernel started by name
+and answered in 5.6 s. `hub_conda_kernel` was not run there: it would install into the user's real
+home, and the hub's conda would be used rather than micromamba.
+
 ## Stage 210 — A live Jupyter kernel per notebook, and the notebook beside the chat {#stage-210}
 
 **Why.** The maintainer, 2026-12-04: "hold actual hub connection for later dev. Focus on making an
@@ -21973,6 +22594,47 @@ carries. The chip uses the existing `composer.top` slot.
   - trimming a selection when cells disappear;
   - the 1-based run line and `describeRun`.
 
+
+**Through dsh's stage 212 tabs** (merged into dsh at `877707a`, where notebooks have one tab each,
+`notebook#<path>`).
+
+- The selection is one per page, with its path, so it works across notebook tabs. Each tab's pane
+  draws the selection only for its own notebook.
+- The chip opens that notebook's own tab (`showBook`, which also reads a notebook not yet loaded).
+- The pane's Close icon closes its own tab (`closeMain(self)`).
+- Measured in Chromium on this side's equivalent merge (`b774f85`), with the same setup as above:
+  - the agent's notebook opened as the tab `growth.ipynb`;
+  - selecting cell 3 showed the chip and the placeholder;
+  - with Map brought to the front, the chip stayed, and a click on it brought `growth.ipynb` back
+    in front;
+  - the message went with `{"path": "growth.ipynb", "cells": [2]}`, and the conversation log holds
+    the notebook plugin's note on cell 3;
+  - the agent fixed the cell, and its output read `110.00000000000001`.
+
+## Stage 210.5 — A placeholder that fits {#stage-210-5}
+
+**Why.** Asked: "shorten the placeholder so it doesn't wrap". The screenshot of stage 210.4 showed
+"Ask why cell 3 failed…" breaking onto a second line, cut off.
+
+**Measured** in Chromium, with the pane open:
+
+- The message box leaves 144 px for text once a notebook exists. It sits beside four 42 px round
+  buttons with 8 px gaps (map, notebook, create, attach) and send. It is the same at 1280, 1500
+  and 1920 px windows, because the chat column keeps its width.
+- "Ask why cell 3 failed…" is 158 px, and "Ask about cells 12–14…" 163 px.
+
+**What changed.** The chip right above the box already says the notebook, the cells and "error",
+so the placeholder no longer names them:
+
+| Selected | Placeholder | Width of 144 px |
+|---|---|---|
+| one cell with an error | Why did it fail? | 104 px |
+| one cell | Ask about it… | 97 px |
+| several cells | Ask about them… | 124 px |
+
+A long cell number can no longer push the text over. Checked on screen with a failed cell 3, a
+range of cells 2–3, and cell 2: each placeholder sits on one line. `notebook.check.ts` holds the
+three texts.
 
 ## Stage 212 — The agent brings what it made to the front {#stage-212}
 

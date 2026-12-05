@@ -1,11 +1,12 @@
 // The notebook panel's rules (model.ts) and drawing helpers (nb.ts, through nb.check.ts).
 // Run: npm run check:notebook
 import './nb.check';
+import { actionControl, badName, crumbs, hubAvailable, joinPath, parseFetched, parseListing, rowActions, savePlan, sizeText } from './hub';
 import type { PanelDecl } from '../../panels';
 import { describeRun } from '../../panelRun';
 import type { NbCell, NotebookEvent } from './nb';
 import { EMPTY_STATE, type TabMarks, applyEvent, argsFor, cellValues, cellsPhrase, chipText, keepSelection, notes,
-         placeholderFor, runLine, selectCells, selectionRequest, tabMove, toolControl } from './model';
+         placeholderFor, runLine, selectCells, selectionRequest, tabMove, toolControl, paneNotes, whereLine } from './model';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -18,7 +19,7 @@ const eq = (name: string, got: unknown, want: unknown) => {
 const panel: PanelDecl = {
   title: 'Notebook', slot: 'composer', widget: 'notebook',
   controls: [
-    { type: 'text', text: 'Cells run in a live kernel in the sandbox, with no network.' },
+    { type: 'text', text: 'Cells run in a live kernel that keeps its variables between runs.' },
     { type: 'input', id: 'path', label: 'Notebook' },
     { type: 'input', id: 'index', label: 'Cell' },
     { type: 'source', id: 'source', label: 'Cell source', language: 'python' },
@@ -36,7 +37,7 @@ const broken = code('print(totl)\n', [{ output_type: 'error', ename: 'NameError'
                                         traceback: ['\u001b[0;31mNameError\u001b[0m: name \'totl\' is not defined'] }]);
 const book = (path: string, cells: NbCell[]): NotebookEvent => ({ path, notebook: { cells }, kernel: { state: 'none' } });
 
-eq('the declared text is shown as it is', notes(panel), ['Cells run in a live kernel in the sandbox, with no network.']);
+eq('the declared text is shown as it is', notes(panel), ['Cells run in a live kernel that keeps its variables between runs.']);
 eq('a declared control is found by its label', toolControl(panel, 'Save cell')?.tool, 'notebook_edit');
 eq('an undeclared one is not', toolControl(panel, 'Delete cell'), null);
 eq('no declaration, no buttons', toolControl(null, 'Run all'), null);
@@ -68,9 +69,10 @@ eq('cells are said from 1', [cellsPhrase([0]), cellsPhrase([1, 2, 3]), cellsPhra
    ['cell 1', 'cells 2–4', 'cells 2, 5']);
 eq('the chip names the file, the cells, and an error', chipText({ path: 'work/demo.ipynb', cells: [1] }, [code('x'), broken]),
    'demo.ipynb · cell 2 · error');
-eq('the placeholder asks why a failed cell failed',
-   [placeholderFor({ path: 'a.ipynb', cells: [1] }, [code('x'), broken]), placeholderFor({ path: 'a.ipynb', cells: [0] }, [code('x')])],
-   ['Ask why cell 2 failed…', 'Ask about cell 1…']);
+eq('the placeholder asks why a failed cell failed, and leaves naming the cells to the chip',
+   [placeholderFor({ path: 'a.ipynb', cells: [1] }, [code('x'), broken]), placeholderFor({ path: 'a.ipynb', cells: [0] }, [code('x')]),
+    placeholderFor({ path: 'a.ipynb', cells: [0, 1] }, [code('x'), broken])],
+   ['Why did it fail?', 'Ask about it…', 'Ask about them…']);
 eq('the request names where, not what', selectionRequest({ path: 'a.ipynb', cells: [1, 2] }),
    { field: { path: 'a.ipynb', cells: [1, 2] }, hint: 'About cells 2–3 of the notebook a.ipynb, selected in the notebook pane.' });
 eq('cells the notebook no longer has leave the selection',
@@ -112,6 +114,52 @@ eq('a run that failed in a cell says so in words, not [object Object], and ends 
   eq('a listing touches no tab', tabMove({ notebooks: [{ path: 'a.ipynb', where: 'working directory' }] }, marks), null);
   eq('nothing to show touches no tab', tabMove({ ...book('', []), tool: 'notebook_edit' }, marks), null);
 }
+
+eq('the pane says where the kernel runs, from its state (stage 193.3)',
+   [whereLine({ state: 'running', backend: 'hub' })?.startsWith('This kernel runs on JupyterHub'),
+    whereLine({ state: 'running', backend: 'docker' })?.includes('no network'),
+    whereLine({ state: 'running', backend: 'local-unsafe' })?.includes('not in a sandbox'),
+    whereLine({ state: 'none' }), whereLine(undefined)], [true, true, true, null, null]);
+
+eq('the pane leaves out the run note it says itself',
+   paneNotes(['the cell was interrupted (KeyboardInterrupt); the kernel kept its other state',
+              'this kernel runs on the hub, with its packages and network; a file a cell writes is there']),
+   ['the cell was interrupted (KeyboardInterrupt); the kernel kept its other state']);
+
+// The hub browser (stage 193.4).
+eq('the breadcrumb starts at home', crumbs('work/data').map((c) => [c.label, c.path]),
+   [['Home', ''], ['work', 'work'], ['data', 'work/data']]);
+eq('home alone', crumbs(''), [{ label: 'Home', path: '' }]);
+eq('sizes read as a person reads them', [sizeText(512), sizeText(2048), sizeText(5 * 1024 * 1024), sizeText(undefined)],
+   ['512 B', '2.0 KB', '5.0 MB', '']);
+eq('a listing is read, a refusal says why, anything else is not a listing',
+   [parseListing(JSON.stringify({ ok: true, path: 'w', entries: [{ name: 'a', path: 'w/a', type: 'file' }] })),
+    parseListing(JSON.stringify({ ok: false, error: 'HTTP 404' })), parseListing('nope'), parseListing('{"ok": true}')],
+   [{ path: 'w', entries: [{ name: 'a', path: 'w/a', type: 'file' }] }, { error: 'HTTP 404' }, null, null]);
+eq('a fetch result is read, and an unreadable one is a failure',
+   [parseFetched('{"ok": true, "path": "hub/a.ipynb", "type": "notebook"}').path, parseFetched('<html>').ok],
+   ['hub/a.ipynb', false]);
+eq('the browser shows only where the hub plugin declares its List button',
+   [hubAvailable({ title: 'JupyterHub', slot: 'composer', widget: 'hub-files',
+                   controls: [{ type: 'button', label: 'List', action: 'tool', tool: 'hub_files', args: { path: '{path}' } }] } as any),
+    hubAvailable(null), hubAvailable(panel)], [true, false, false]);
+
+// Writing to the hub (stage 193.6).
+eq('names a person can type', [badName(''), badName('a/b'), badName('..'), badName('.secret'), badName(' ok ')],
+   ['Type a name.', 'A name has no slashes; open the folder to put it there.', 'That name is taken by the folder itself.',
+    'The hub hides names that start with a dot.', null]);
+eq('paths join at the home and below', [joinPath('', 'a.ipynb'), joinPath('work', 'a.ipynb')], ['a.ipynb', 'work/a.ipynb']);
+eq('a copy from the hub goes back over its original, which asks', savePlan('hub/work/a.ipynb', 'elsewhere'),
+   { label: 'Replace on hub', values: { source: 'hub/work/a.ipynb', to: 'work/a.ipynb' }, to: 'work/a.ipynb' });
+eq('another notebook goes into the folder on screen', savePlan('analysis.ipynb', 'work').values,
+   { source: 'analysis.ipynb', to: 'work/analysis.ipynb' });
+eq('a folder has no duplicate or restore point; delete is last',
+   [rowActions({ name: 'd', path: 'd', type: 'directory' }).map((a) => a.key),
+    rowActions({ name: 'a', path: 'a', type: 'notebook' }).map((a) => a.key)],
+   [['open', 'rename', 'delete'], ['open', 'rename', 'duplicate', 'checkpoint', 'restore', 'delete']]);
+eq('a row action presses its declared button with the row path',
+   [actionControl('delete', { name: 'a', path: 'w/a', type: 'file' }), actionControl('restore', { name: 'a', path: 'w/a', type: 'notebook' })],
+   [{ label: 'Delete', values: { path: 'w/a' } }, { label: 'Revert', values: { path: 'w/a' } }]);
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all notebook checks pass');

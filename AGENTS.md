@@ -1000,7 +1000,23 @@ only through the panel actions the plugin declares. To ask about cells, the user
 writes in the chat (stage 210.4). The request names only the notebook and the cell indexes
 (`notebookSelection`), and the plugin's `step_context` reads the cells from the saved file; never
 take a cell's text from the page. A number a person reads counts cells from 1, and a tool argument
-counts from 0 (stage 210.3).
+counts from 0 (stage 210.3). A kernel can also run on a JupyterHub instead (`AGENT_NOTEBOOK_KERNEL=hub`,
+`platform_jupyter/hub_kernel.py`, stage 193.3; local and dev mode only): a plugin adds a backend
+with `live_kernels.register_launcher`, and the notebook tools do not change. Its files and packages
+are the hub's; the result and the pane say so. The hub home's files are read with `hub_files` and
+`hub_fetch` (stage 193.4), which copy into the working directory as `hub/<path>`; such a copy's hub kernel starts beside its original. `hub_save` and `hub_manage` write to it
+(stage 193.6): an overwrite, a delete and a revert ask first (`hub_write_question`), and no producer
+hard-codes `overwrite=True` on the downloads it offers. With `AGENT_PLATFORM_JUPYTER_AUTH=jwt` (stage 193.7) the hub is reached
+as each signed-in caller: their own platform JWT (`User.credential`, never logged) signs in at the
+hub and mints a one-hour hub token for them (`hub_auth.py`); no shared hub token is configured. A project on
+the hub is worked on in place (stage 193.8, `hub_project.py`): `hub_read`/`hub_write`/`hub_edit` keep
+a restore point before each change, `hub_shell` runs a command over a kernel in its folder and asks
+the user every time (no panel button runs one), and the hub kernel starts the kernel the notebook
+names (`hub_kernels`, the pane's dropdown). A user may choose, per conversation, that its code runs on their
+hub (stage 193.9, `hub_run.py`): the composer's toggle sends `codeOnHub`, `restrict` leaves
+`execute_code` out, and `hub_run_code` asks before every run and copies what it wrote back with file_ids. The hub
+is Linux without root: `hub_conda_kernel` (stage 193.10) makes a conda env in `~/envs` and registers
+it as a kernel started through `<conda> run -p`, because a kernelspec does not activate an env.
 
 **A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
 `skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at

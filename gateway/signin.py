@@ -11,6 +11,8 @@ gateway ran it itself.
 """
 from __future__ import annotations
 
+import dataclasses
+
 import logging
 import os
 from typing import Any, Optional
@@ -123,6 +125,9 @@ def _require_user():
         # the platform rather than by holding its signing secret. See identity.verify_mode.
         user = identity.identify(token)
         identity.authorize(user)
+        # Kept on the caller for the platform's JupyterHub, which signs in with the same token
+        # (stage 193.7). The User's repr, equality and to_dict leave it out.
+        user = dataclasses.replace(user, credential=token)
     except identity.IdentityError:
         # Non-strict relaxes OWNERSHIP of records written before ownership existed. It does not
         # relax "who are you", and it never did anyone a favour by trying: a signed-out visitor

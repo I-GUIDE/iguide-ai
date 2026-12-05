@@ -1118,6 +1118,7 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .nbpane .viewpane-head { flex-wrap: wrap; row-gap: 6px; }
 .nbpane .viewpane-head button { font-size: 12.5px; padding: 3px 9px; }
 .nb-pick { max-width: 40%; font-size: 13px; }
+.nb-kpick { max-width: 9rem; font-size: 12px; padding: 2px 4px; border-radius: 6px; border: 1px solid var(--line, #d6d6d6); background: transparent; color: inherit; }
 .nb-kernel { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: #eef1f5; color: #4b5563; white-space: nowrap; }
 .nb-kernel.nb-k-running { background: #e7f4ec; color: #1d6b3a; }
 .nb-cells { flex: 1; overflow: auto; padding: 10px 14px 40px; min-height: 0; }
@@ -1198,3 +1199,44 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .declpanel-area { display: flex; gap: 6px; align-items: center; }
 .declpanel-area input { flex: 1; min-width: 0; }
 .declpanel-field input[aria-invalid] { border-color: #b42318; }
+
+/* The JupyterHub browser (stage 193.4). */
+.nb-hub { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); margin: 0 0 10px; overflow: hidden; }
+.nb-hub-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.nb-hub-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-size: 13px; color: var(--ink); min-width: 0; }
+.nb-hub-sep { margin: 0 4px; color: var(--muted); }
+.nb-hub-list { list-style: none; margin: 0; padding: 4px; max-height: 320px; overflow: auto; }
+.nb-hub-row { display: grid; grid-template-columns: 18px 1fr auto auto; align-items: center; gap: 10px; width: 100%;
+  padding: 5px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; font-size: 13px;
+  text-align: left; cursor: pointer; }
+.nb-hub-row:hover:not(:disabled) { background: var(--soft); }
+.nb-hub-row:disabled { opacity: .6; cursor: default; }
+.nb-hub-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb-hub-meta { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.nb-hub-empty { padding: 8px 10px; font-size: 12.5px; color: var(--muted); }
+.nb-hub .nb-status { margin: 8px 10px; }
+.nb-ibtn.on { background: var(--soft2); color: var(--brand); }
+@media (max-width: 520px) { .nb-hub-row { grid-template-columns: 18px 1fr auto; } .nb-hub-row .nb-hub-meta:last-child { display: none; } }
+/* The hub's files as a left-panel section (stage 193.5). */
+.hubfiles-side { padding: 4px 12px; display: flex; flex-direction: column; gap: 8px; }
+.hubfiles-note { margin: 0; font-size: 12.5px; color: var(--muted); }
+.nb-hub.compact .nb-hub-row { grid-template-columns: 18px 1fr auto; }
+.nb-hub.compact .nb-hub-list { max-height: none; }
+/* The hub browser's writes (stage 193.6). */
+.nb-hub-tools { display: flex; align-items: center; gap: 2px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.nb-hub-item { position: relative; display: flex; align-items: center; }
+.nb-hub-item > .nb-hub-row { flex: 1; min-width: 0; }
+.nb-hub-more { width: 26px !important; height: 26px !important; opacity: 0; }
+.nb-hub-item:hover .nb-hub-more, .nb-hub-more:focus-visible, .nb-hub-more[aria-expanded="true"] { opacity: 1; }
+@media (hover: none) { .nb-hub-more { opacity: 1; } }
+.nb-hub-menu { position: absolute; right: 4px; top: 100%; z-index: 20; list-style: none; margin: 2px 0 0; padding: 4px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); min-width: 210px; }
+.nb-hub-menu button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 10px; border-radius: 6px;
+  font: inherit; font-size: 13px; color: var(--ink); cursor: pointer; }
+.nb-hub-menu button:hover, .nb-hub-menu button:focus-visible { background: var(--soft); }
+.nb-hub-menu button.danger { color: #b42318; }
+.nb-hub-row.editing { display: flex; gap: 10px; cursor: default; flex: 1; }
+.nb-hub-input { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.nb-hub-input input { font: inherit; font-size: 13px; padding: 2px 6px; border: 1px solid var(--brand); border-radius: 5px; min-width: 0; }
+.nb-hub-why { font-size: 11.5px; color: var(--muted); }
+.nb-hub-pick { list-style: none; margin: 0; padding: 4px; border-bottom: 1px solid var(--line); max-height: 180px; overflow: auto; background: var(--soft); }

@@ -607,9 +607,10 @@ PANEL = {
     "title": "Notebook", "slot": "composer", "widget": "notebook",
     "controls": [
         {"type": "text", "text": (
-            "Cells run in a live kernel in the sandbox, which reaches the network only where this "
-            "deployment lets code runs reach it (by default it does not). It keeps its variables "
-            "between runs, as in Jupyter; Run all restarts it and runs every cell from the top.")},
+            # Where the kernel runs is the pane's to say, from the kernel's own state: the
+            # sandbox by default, a JupyterHub with AGENT_NOTEBOOK_KERNEL=hub (stage 193.3).
+            "Cells run in a live kernel that keeps its variables between runs, as in Jupyter; "
+            "Run all restarts it and runs every cell from the top.")},
         {"type": "input", "id": "path", "label": "Notebook"},
         {"type": "input", "id": "index", "label": "Cell index (from 0, as the tools count)"},
         {"type": "source", "id": "source", "label": "Cell source", "language": "python"},

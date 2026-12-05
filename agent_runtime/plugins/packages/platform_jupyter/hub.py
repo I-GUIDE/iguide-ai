@@ -128,6 +128,66 @@ class Hub:
     def _contents(self, path: str) -> str:
         return f"{self.server_url}api/contents/{_quote_path(path)}"
 
+    def stat(self, path: str) -> Dict[str, Any]:
+        """The contents model of ``path`` without its content: ``type`` (directory, notebook or
+        file), ``size``, ``last_modified``. A missing path is a HubError saying so."""
+        status, got = self.call("GET", self._contents(path) + "?content=0", ok=(200, 404))
+        if status == 404:
+            raise HubError(f"there is no {path or 'home folder'!r} on the hub")
+        return got or {}
+
+    def list_dir(self, path: str) -> List[Dict[str, Any]]:
+        """A folder's entries (``name``, ``path``, ``type``, ``size``, ``last_modified``), as the
+        server lists them: hidden files are left out by jupyter_server itself."""
+        got = self.request("GET", self._contents(path) + "?content=1") or {}
+        if got.get("type") != "directory":
+            raise HubError(f"{path!r} is a {got.get('type') or 'file'}, not a folder")
+        return [{k: e.get(k) for k in ("name", "path", "type", "size", "last_modified")}
+                for e in got.get("content") or []]
+
+    def read_notebook(self, path: str) -> Dict[str, Any]:
+        got = self.request("GET", self._contents(path) + "?content=1&type=notebook", timeout=120) or {}
+        content = got.get("content")
+        if not isinstance(content, dict):
+            raise HubError(f"{path!r} did not come back as a notebook")
+        return content
+
+    def read_file(self, path: str) -> bytes:
+        got = self.request("GET", self._contents(path) + "?content=1&type=file&format=base64",
+                           timeout=300) or {}
+        if got.get("format") != "base64" or not isinstance(got.get("content"), str):
+            raise HubError(f"{path!r} did not come back as a file")
+        return base64.b64decode(got["content"])
+
+    # --- writes (stage 193.6): each is one call of the server's contents API ----------------------
+
+    def rename(self, path: str, new_path: str) -> Dict[str, Any]:
+        """Rename or move: jupyter_server answers 409 when ``new_path`` exists, so nothing is
+        overwritten this way."""
+        return self.request("PATCH", self._contents(path), body={"path": new_path}, ok=(200,)) or {}
+
+    def remove(self, path: str) -> None:
+        """Delete, to the server's trash where it keeps one (``delete_to_trash``, its default)."""
+        status, _ = self.call("DELETE", self._contents(path), ok=(204, 404))
+        if status == 404:
+            raise HubError(f"there is no {path!r} on the hub")
+
+    def copy(self, path: str, to_folder: str) -> Dict[str, Any]:
+        """A copy of ``path`` in ``to_folder``, named by the server (``name-Copy1.ext``)."""
+        return self.request("POST", self._contents(to_folder), body={"copy_from": path}, ok=(201,)) or {}
+
+    def new_untitled(self, folder: str, kind: str = "notebook") -> Dict[str, Any]:
+        return self.request("POST", self._contents(folder), body={"type": kind}, ok=(201,)) or {}
+
+    def checkpoints(self, path: str) -> List[Dict[str, Any]]:
+        return self.request("GET", self._contents(path) + "/checkpoints") or []
+
+    def create_checkpoint(self, path: str) -> Dict[str, Any]:
+        return self.request("POST", self._contents(path) + "/checkpoints", ok=(201,)) or {}
+
+    def restore_checkpoint(self, path: str, checkpoint_id: str) -> None:
+        self.request("POST", self._contents(path) + f"/checkpoints/{quote(checkpoint_id)}", ok=(204,))
+
     def make_dir(self, path: str) -> None:
         self.request("PUT", self._contents(path), body={"type": "directory"}, ok=(200, 201))
 
@@ -169,6 +229,19 @@ class Hub:
         except HubError:
             return []
         return sorted((specs.get("kernelspecs") or {}).keys())
+
+    def kernel_specs(self) -> List[Dict[str, Any]]:
+        """The server's kernels (stage 193.8): ``name``, ``display_name``, ``language``, with
+        ``default`` on the server's own default."""
+        specs = self.request("GET", f"{self.server_url}api/kernelspecs") or {}
+        default = specs.get("default")
+        out = []
+        for name, spec in sorted((specs.get("kernelspecs") or {}).items()):
+            info = (spec or {}).get("spec") or {}
+            out.append({"name": name, "display_name": str(info.get("display_name") or name),
+                        "language": str(info.get("language") or ""),
+                        **({"default": True} if name == default else {})})
+        return out
 
     def restart(self, kernel_id: str) -> bool:
         try:

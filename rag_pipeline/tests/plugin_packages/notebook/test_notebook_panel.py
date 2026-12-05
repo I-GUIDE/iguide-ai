@@ -88,8 +88,9 @@ def test_the_panel_is_a_widget_whose_controls_name_only_the_plugins_tools():
     assert not [c for c in panel["controls"] if c.get("action") == "prompt"], \
         "asking about a cell is a selection and a message, not a button (stage 210.4)"
     text = " ".join(c.get("text", "") for c in panel["controls"])
-    # Not "no network": with the egress proxy on, a cell fetched example.com (Stage G2.2).
-    assert "live kernel" in text and "no network" not in text and "deployment" in text
+    # Neither "sandbox" nor "no network": the pane says where the kernel runs, from its state
+    # (stage 193.3), and with the egress proxy on a cell fetched example.com (Stage G2.2).
+    assert "live kernel" in text and "sandbox" not in text and "no network" not in text
     assert live.EVENT in nbp.PLUGIN.events
 
 

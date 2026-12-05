@@ -17,11 +17,14 @@ import { useShell } from '../../shell/ShellContext';
 import type { Shell } from '../../shell/plugin';
 import { useStore } from '../../shell/store';
 import { tabKey } from '../../shell/tabs';
+import { HubBrowser } from './HubBrowser';
 import { Icon } from './icons';
-import { argsFor, cellValues, cellsPhrase, notes, runLine, toolControl } from './model';
+import { argsFor, cellValues, cellsPhrase, notes, runLine, toolControl, paneNotes, whereLine } from './model';
 import { htmlFrame, htmlHeight, ipynbText, joined, markdownBlocks, shown, spans,
          type NbCell, type Shown } from './nb';
-import { BACKEND, KEY, clearSelection, clickCell, loadPanel, nbStore, openBook, quietRead } from './store';
+import { savePlan } from './hub';
+import { BACKEND, KEY, chooseKernel, clearSelection, clickCell, hubWrite, loadKernels, loadPanel, nbStore, openBook, quietRead,
+         showHub } from './store';
 
 function Inline({ text }: { text: string }) {
   return <>{spans(text).map((s, i) => s.code ? <code key={i}>{s.t}</code>
@@ -192,10 +195,23 @@ export function NotebookPane({ instance }: { instance?: string }) {
   const working = useStore(nbStore, (s) => s.working);
   const error = useStore(nbStore, (s) => s.error);
   const selection = useStore(nbStore, (s) => s.selected);
+  const hubOn = useStore(nbStore, (s) => !!s.hubPanel);
+  const hubShown = useStore(nbStore, (s) => s.hub.shown);
+  // The user's JupyterHub home (stage 193.4), when the hub plugin is on here.
+  const hubButton = hubOn ? (
+    <button type="button" className={`nb-ibtn${hubShown ? ' on' : ''}`} aria-pressed={hubShown}
+            title={hubShown ? 'Hide your JupyterHub files' : 'Browse your JupyterHub files'}
+            aria-label="Your JupyterHub files" onClick={() => showHub(!hubShown)}><Icon name="cloud" /></button>
+  ) : null;
   // The declaration says what the buttons may do; ask for it, and for the list, once shown.
   useEffect(() => {
     void loadPanel(shell).then(() => { if (nbStore.get().list === null) void quietRead(shell, null); });
   }, [shell.live]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Which of the hub's kernels this notebook starts (stage 193.8), where notebooks run on the hub.
+  const kernels = useStore(nbStore, (s) => s.kernels);
+  useEffect(() => {
+    if (hubOn && open && shell.live) void loadKernels(shell, open);
+  }, [hubOn, open, shell.live]); // eslint-disable-line react-hooks/exhaustive-deps
   const book = open ? books[open] : undefined;
   const paths = Array.from(new Set([...Object.keys(books), ...(list || []).map((n) => n.path)]));
   // Choosing another notebook opens its tab (or brings it forward); the plugin's own tab, which
@@ -219,11 +235,14 @@ export function NotebookPane({ instance }: { instance?: string }) {
   if (!book) {
     return (
       <div className="viewpane nbpane">
-        <div className="viewpane-head">{picker}<span className="viewpane-from">{working || ''}</span>{close}</div>
+        <div className="viewpane-head">{picker}<span className="viewpane-from">{working || ''}</span>{hubButton}{close}</div>
         {error && <p className="nb-status bad" role="alert">{error}</p>}
-        <p className="viewpane-empty">{shell.live
-          ? 'No notebook open. Choose one, or ask the agent to write one; it shows here as it works.'
-          : 'The notebook panel needs the live agent.'}</p>
+        {hubOn && hubShown && shell.live ? <div className="nb-cells"><HubBrowser /></div> : (
+          <p className="viewpane-empty">{shell.live
+            ? (hubOn ? 'No notebook open. Choose one, open one from your JupyterHub (the cloud button), or ask the agent to write one.'
+                     : 'No notebook open. Choose one, or ask the agent to write one; it shows here as it works.')
+            : 'The notebook panel needs the live agent.'}</p>
+        )}
       </div>
     );
   }
@@ -248,6 +267,16 @@ export function NotebookPane({ instance }: { instance?: string }) {
                 : 'No kernel yet: running a cell starts one.'}>
           <span className="nb-dot" aria-hidden="true" />{running !== null ? 'busy' : kernel === 'running' ? 'idle' : 'no kernel'}
         </span>
+        {kernels && kernels.path === path && (
+          <select className="nb-kpick" value={kernels.kernel} aria-label="Kernel on JupyterHub"
+                  title="The kernel this notebook starts on JupyterHub. Changing it stops the running one."
+                  disabled={!!kernels.busy || running !== null || shell.busy}
+                  onChange={(e) => void chooseKernel(shell, path, e.target.value)}>
+            {!kernels.kernels.some((k) => k.name === kernels.kernel) && (
+              <option value={kernels.kernel}>{kernels.kernel} (not on the hub)</option>)}
+            {kernels.kernels.map((k) => <option key={k.name} value={k.name}>{k.display_name}</option>)}
+          </select>
+        )}
         <span className="viewpane-from">{working || ''}</span>
         {has('Run all') && (
           <button type="button" className="nb-ibtn" disabled={running !== null}
@@ -265,12 +294,26 @@ export function NotebookPane({ instance }: { instance?: string }) {
                   onClick={() => void press(shell, 'Restart', { path }, `Restart the kernel of ${path}`, null)}><Icon name="restart" /></button>
         )}
         <span className="nb-divider" aria-hidden="true" />
+        {hubOn && (() => {
+          // Save to the hub (stage 193.6): a copy taken from the hub goes back over its original,
+          // after asking; any other notebook goes into the folder the hub browser shows.
+          const plan = savePlan(path, nbStore.get().hub.listing?.path ?? '');
+          return (
+            <button type="button" className="nb-ibtn" disabled={running !== null || shell.busy}
+                    title={`Save to JupyterHub as ${plan.to}`} aria-label={`Save to JupyterHub as ${plan.to}`}
+                    onClick={() => { showHub(true); void hubWrite(shell, plan.label, plan.values, `Save ${path} to ${plan.to} on JupyterHub`); }}>
+              <Icon name="cloudUp" /></button>
+          );
+        })()}
+        {hubButton}
         <button type="button" className="nb-ibtn" title="Download the notebook with its outputs"
                 aria-label="Download the notebook with its outputs" onClick={download}><Icon name="download" /></button>
         {close}
       </div>
       <div className="nb-cells">
+        {hubOn && hubShown && <HubBrowser />}
         {notes(panel).map((t) => <p key={t} className="nb-honest">{t}</p>)}
+        {whereLine(book.kernel) && <p className="nb-honest">{whereLine(book.kernel)}</p>}
         {selection && selection.path === path ? (
           <p className="nb-honest" role="status">
             Selected: {cellsPhrase(selection.cells)}. Your messages are about {selection.cells.length === 1 ? 'it' : 'them'} until you clear it.
@@ -278,8 +321,9 @@ export function NotebookPane({ instance }: { instance?: string }) {
           </p>
         ) : <p className="nb-honest">Select a cell to ask the agent about it (shift-click for several).</p>}
         {status && <p className="nb-status bad" role="status">{status}</p>}
-        {(book.run?.notes || []).map((n) => <p key={n} className="nb-status" role="status">{n}</p>)}
+        {paneNotes(book.run?.notes).map((n) => <p key={n} className="nb-status" role="status">{n}</p>)}
         {error && <p className="nb-status bad" role="alert">{error}</p>}
+        {kernels?.path === path && kernels.error && <p className="nb-status bad" role="alert">{kernels.error}</p>}
         {book.notebook.cells.map((c, i) => (
           <Cell key={`${path}:${c.id ?? i}`} cell={c} index={i} path={path} shell={shell} />
         ))}

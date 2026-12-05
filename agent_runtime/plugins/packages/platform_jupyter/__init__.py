@@ -63,21 +63,53 @@ START_SECONDS = 300            # the account's server becoming ready
 _FILE_ID = re.compile(r"file_[0-9a-f]{12}")
 
 
+def _hub_url() -> str:
+    url = os.environ.get("AGENT_PLATFORM_JUPYTER_URL", "").strip().rstrip("/")
+    if not url:
+        return ""
+    if urlsplit(url).scheme != "https" and urlsplit(url).hostname not in ("localhost", "127.0.0.1"):
+        return ""            # a token is never sent in clear to another host
+    return url
+
+
+def jwt_mode() -> bool:
+    """Whether the hub is reached as each signed-in user, with the platform's own sign-in
+    (``AGENT_PLATFORM_JUPYTER_AUTH=jwt``, stage 193.7), rather than as one configured account."""
+    return os.environ.get("AGENT_PLATFORM_JUPYTER_AUTH", "").strip().lower() == "jwt"
+
+
+def configured() -> bool:
+    """Whether this deployment reaches a hub at all. Cheap and the same for every caller, so the
+    gates and the catalog (built as nobody) ask this, never ``settings()``."""
+    if not _hub_url():
+        return False
+    if jwt_mode():
+        return True
+    return bool(os.environ.get("AGENT_PLATFORM_JUPYTER_USER", "").strip()
+                and os.environ.get("AGENT_PLATFORM_JUPYTER_TOKEN", "").strip())
+
+
 def settings() -> Optional[Tuple[str, str, str]]:
-    """``(url, user, token)`` when the deployment configured all three, else None."""
-    url = os.environ.get("AGENT_PLATFORM_JUPYTER_URL", "").strip()
+    """``(url, user, token)`` to act with, or None. One configured account; or, in JWT mode, the
+    signed-in caller's own hub account and a token minted for it (``hub_auth``). Raises HubError
+    when the hub refuses the caller's sign-in."""
+    url = _hub_url()
+    if not url:
+        return None
+    if jwt_mode():
+        from . import hub_auth
+
+        got = hub_auth.for_caller(url)
+        return (url, got[0], got[1]) if got else None
     user = os.environ.get("AGENT_PLATFORM_JUPYTER_USER", "").strip()
     token = os.environ.get("AGENT_PLATFORM_JUPYTER_TOKEN", "").strip()
-    if not (url and user and token):
+    if not (user and token):
         return None
-    if urlsplit(url).scheme != "https" and urlsplit(url).hostname not in ("localhost", "127.0.0.1"):
-        return None          # the token is never sent in clear to another host
     return url, user, token
 
 
 def hub_host() -> str:
-    got = settings()
-    return urlsplit(got[0]).hostname or "" if got else ""
+    return urlsplit(_hub_url()).hostname or ""
 
 
 # --- uploads ----------------------------------------------------------------------------------
@@ -327,7 +359,7 @@ def make_platform_jupyter_tools(session_id: Optional[str], input_file_ids: Optio
 
     from agent_runtime.tool_args import accept_null_defaults
 
-    if not session_id or settings() is None:
+    if not session_id or not configured():
         return []
 
     def _fail(message: str) -> str:
@@ -338,9 +370,14 @@ def make_platform_jupyter_tools(session_id: Optional[str], input_file_ids: Optio
         from agent_runtime.code_execution import resolve_workspace_file, session_workspace_dir
         from agent_runtime.file_store import create_output_file_from_path
 
-        got = settings()
+        try:
+            got = settings()
+        except HubError as exc:
+            return _fail(str(exc))
         if got is None:
-            return _fail("the platform's JupyterHub is not configured for this deployment")
+            return _fail("the platform's JupyterHub is reached as you, and this request carries no "
+                         "platform sign-in" if jwt_mode() else
+                         "the platform's JupyterHub is not configured for this deployment")
         try:
             ws = session_workspace_dir(session_id)
             if ws is None:
@@ -393,7 +430,7 @@ def make_platform_jupyter_tools(session_id: Optional[str], input_file_ids: Optio
                        "are in the notebook in the working directory.")
         return json.dumps(out, ensure_ascii=False, default=str)
 
-    return [StructuredTool.from_function(
+    tools = [StructuredTool.from_function(
         func=accept_null_defaults(notebook_test_on_platform), name=TOOL,
         description=(
             "Test a notebook in the working directory on the platform's JupyterHub, where it will "
@@ -406,6 +443,13 @@ def make_platform_jupyter_tools(session_id: Optional[str], input_file_ids: Optio
             "notebook; this is the final check that it runs on the platform. `timeout_seconds`: "
             "the whole run, at most 1800."),
     )]
+    # The account's files, read-only (stage 193.4): local and dev mode, as the hub kernel.
+    from . import hub_files as _hub_files
+    from .hub_kernel import allowed
+
+    if allowed() is None:
+        tools.extend(_hub_files.tools(session_id, hub_factory))
+    return tools
 
 
 def _tools(ctx: Any) -> List[Any]:
@@ -418,7 +462,7 @@ def _when(ctx: Any) -> bool:
     from agent_runtime.code_execution import is_code_exec_enabled
 
     on = ctx.code_exec if ctx.code_exec is not None else is_code_exec_enabled()
-    return bool(settings() and on and ctx.thread_id and ctx.handles.get("single_loop"))
+    return bool(configured() and on and ctx.thread_id and ctx.handles.get("single_loop"))
 
 
 def approval(call: Dict[str, Any]) -> str:
@@ -426,30 +470,157 @@ def approval(call: Dict[str, Any]) -> str:
     path = str(args.get("path") or "the notebook")[:200]
     upto = args.get("upto")
     which = "its code cells" if upto is None else f"its code cells up to cell {upto}"
-    got = settings()
-    where = f"{urlsplit(got[0]).hostname} as the test account {got[1]}" if got else "the platform"
+    where = (f"{hub_host()}, as you" if jwt_mode() else
+             f"{hub_host()} as the test account {os.environ.get('AGENT_PLATFORM_JUPYTER_USER', '').strip()}")
     return (f"Run {which} of {path} on the platform's JupyterHub ({where})? The cells run there with "
             "the hub's network, and the files they name are uploaded for the run and removed after.")
 
 
+def hub_write_question(call: Dict[str, Any]) -> Optional[str]:
+    """The question for a hub write that overwrites or removes, or None (stage 193.6). Making a
+    folder, a copy, a new notebook or a restore point, a rename (it never overwrites) and a save to
+    a free path are not asked: each adds, and can be undone from the same browser."""
+    name, args = call.get("name"), call.get("args") or {}
+    path = str(args.get("path") or "")[:200]
+    if name == "hub_save" and args.get("replace"):
+        to = str(args.get("to") or "") or "its place"
+        return (f"Overwrite {to[:200]} on your JupyterHub with {str(args.get('source') or '')[:200]} "
+                "from this conversation? The hub's current version is replaced.")
+    if name == "hub_manage" and str(args.get("action") or "").lower() == "delete":
+        return (f"Delete {path} from your JupyterHub? Unless the hub keeps a trash, it cannot be "
+                "brought back.")
+    if name == "hub_manage" and str(args.get("action") or "").lower() == "restore":
+        return f"Revert {path} on your JupyterHub to its last restore point? Changes made since are lost."
+    return None
+
+
 def _before_tool(call: Dict[str, Any], ctx: Any) -> Any:
-    if call.get("name") != TOOL:
-        return None
     from agent_runtime.plugins.host import Decision
 
-    return Decision("ask", approval(call))
+    if call.get("name") == TOOL:
+        return Decision("ask", approval(call))
+    from .hub_project import shell_question
+    from .hub_conda import question as conda_question
+    from .hub_run import question as run_question
+
+    question = (hub_write_question(call) or shell_question(call) or run_question(call)
+                or conda_question(call))
+    return Decision("ask", question) if question else None
+
+
+def restrict(ctx: Any, names: Any) -> Optional[List[str]]:
+    """While the user has this conversation's code on the hub (stage 193.9), the sandbox's
+    execute_code is left out, so a run cannot land in the other place by the model's choice."""
+    from . import hub_run
+    from .hub_kernel import allowed
+
+    if hub_run.on() and allowed() is None and hub_run.TOOL in set(names or ()):
+        return ["execute_code"]
+    return None
 
 
 def prompt_sections(ctx: Any) -> Optional[List[str]]:
-    return ["\nA notebook meant for the platform can be tested where it will run: "
-            f"{TOOL} runs it on the platform's JupyterHub, after the user approves. Work on it with "
-            "notebook_run in the sandbox first; test it there once it runs.\n"]
+    from . import hub_run
+    from .hub_kernel import allowed
 
+    text = ("\nA notebook meant for the platform can be tested where it will run: "
+            f"{TOOL} runs it on the platform's JupyterHub, after the user approves. Work on it with "
+            "notebook_run in the sandbox first; test it there once it runs.\n")
+    if allowed() is None:
+        text += ("The user's JupyterHub home can be read and managed: hub_files lists a folder, "
+                 "hub_fetch copies a file into the working directory (as hub/<its path>), hub_save "
+                 "sends a file or notebook back, and hub_manage makes folders and notebooks, renames, "
+                 "duplicates, deletes and keeps restore points.\n"
+                 "A project whose files are on the hub is worked on in place: hub_read, hub_write and "
+                 "hub_edit change its files there (each change keeps a restore point), and hub_shell "
+                 "runs a command in its folder as the user, with the hub's packages (the user "
+                 "approves each command). Copy a result in with hub_fetch to show it or offer it. "
+                 "The hub is Linux without root: software pip cannot give (GDAL, R, Node.js) comes from "
+                 "hub_conda_kernel, a conda environment in the user's home registered as a kernel.\n")
+        if hub_run.on():
+            text += ("The user chose to run this conversation's code on their JupyterHub: hub_run_code "
+                     "runs Python there, with their hub's packages and network, and its outputs come "
+                     "back into the working directory with file_ids, as a sandbox run's do. The sandbox's "
+                     "execute_code is not available while this is chosen.\n")
+    return [text]
+
+
+#: The hub browser (stages 193.4 and 193.6). The page's ``hub-files`` widget draws the account's
+#: folders; these controls are all its buttons may do: list a folder, copy a file in (or again,
+#: "replace" pinned), send one back, and each hub_manage action with its action pinned.
+PANEL = {
+    "title": "JupyterHub", "slot": "composer", "widget": "hub-files",
+    "controls": [
+        {"type": "text", "text": (
+            "Files in your JupyterHub home. Opening one copies it into this conversation, "
+            "under hub/; nothing on the hub changes.")},
+        {"type": "input", "id": "path", "label": "Path in your hub home"},
+        {"type": "button", "label": "List", "action": "tool", "tool": "hub_files",
+         "args": {"path": "{path}"}},
+        {"type": "button", "label": "Open", "action": "tool", "tool": "hub_fetch",
+         "args": {"path": "{path}"}},
+        {"type": "button", "label": "Copy again", "action": "tool", "tool": "hub_fetch",
+         "args": {"path": "{path}", "replace": True}},
+        # Writes (stage 193.6). Overwrite, delete and revert ask first (before_tool).
+        {"type": "input", "id": "to", "label": "New path on the hub"},
+        {"type": "input", "id": "source", "label": "File in this conversation"},
+        {"type": "button", "label": "Files to send", "action": "tool", "tool": "hub_sendable",
+         "args": {"limit": 300}},
+        {"type": "button", "label": "Save to hub", "action": "tool", "tool": "hub_save",
+         "args": {"source": "{source}", "to": "{to}"}},
+        {"type": "button", "label": "Replace on hub", "action": "tool", "tool": "hub_save",
+         "args": {"source": "{source}", "to": "{to}", "replace": True}},
+        {"type": "button", "label": "New folder", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "mkdir", "path": "{path}"}},
+        {"type": "button", "label": "New notebook", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "new_notebook", "path": "{path}"}},
+        {"type": "button", "label": "Rename", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "rename", "path": "{path}", "to": "{to}"}},
+        {"type": "button", "label": "Duplicate", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "duplicate", "path": "{path}"}},
+        {"type": "button", "label": "Delete", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "delete", "path": "{path}"}},
+        {"type": "button", "label": "Save restore point", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "checkpoint", "path": "{path}"}},
+        {"type": "button", "label": "Restore points", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "checkpoints", "path": "{path}"}},
+        {"type": "button", "label": "Revert", "action": "tool", "tool": "hub_manage",
+         "args": {"action": "restore", "path": "{path}"}},
+        # The kernel selector (stage 193.8): which of the hub's kernels a notebook starts.
+        {"type": "input", "id": "kernel", "label": "Kernel"},
+        {"type": "button", "label": "Kernels", "action": "tool", "tool": "hub_kernels",
+         "args": {"path": "{path}"}},
+        {"type": "button", "label": "Use kernel", "action": "tool", "tool": "hub_kernels",
+         "args": {"path": "{path}", "name": "{kernel}"}},
+    ],
+}
+
+
+# A live notebook kernel on the hub, for notebook_execute and the pane (stage 193.3).
+from agent_runtime import live_kernels as _live_kernels  # noqa: E402
+from . import hub_kernel as _hub_kernel  # noqa: E402
+from . import hub_run as _hub_run  # noqa: E402
+
+_live_kernels.register_launcher(_hub_kernel.NAME, _hub_kernel.launch)
 
 PLUGIN = Plugin(
     id="platform_jupyter", peers=ANALYZE, order=206, tools=_tools, when=_when,
-    before_tool=_before_tool, prompt_sections=prompt_sections,
-    flags={TOOL: ToolFlags(idempotent=False, executes_code=True)},
+    before_tool=_before_tool, prompt_sections=prompt_sections, restrict=restrict,
+    request_fields=_hub_run.FIELDS, read_request=_hub_run.read_request, bind_request=_hub_run.bind_request,
+    flags={TOOL: ToolFlags(idempotent=False, executes_code=True),
+           # A copy writes the working directory, and the hub's file may have changed since.
+           "hub_fetch": ToolFlags(idempotent=False),
+           "hub_save": ToolFlags(idempotent=False),
+           "hub_manage": ToolFlags(idempotent=False),
+           # Working on a project in place (stage 193.8).
+           "hub_write": ToolFlags(idempotent=False),
+           "hub_edit": ToolFlags(idempotent=False),
+           "hub_shell": ToolFlags(idempotent=False, executes_code=True),
+           "hub_kernels": ToolFlags(idempotent=False),
+           # The conversation's code on the hub, when the user chose it (stage 193.9).
+           "hub_run_code": ToolFlags(idempotent=False, executes_code=True),
+           "hub_conda_kernel": ToolFlags(idempotent=False)},
+    panel=PANEL,
     about="testing a notebook on the platform's JupyterHub as a dedicated test account; each run "
           "is approved by the user",
     summary="testing a notebook on the platform's JupyterHub, where it will be published",

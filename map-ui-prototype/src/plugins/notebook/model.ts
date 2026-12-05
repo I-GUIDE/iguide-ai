@@ -129,10 +129,12 @@ export function chipText(sel: Selection, cells: NbCell[] | undefined): string {
   return `${name} · ${cellsPhrase(sel.cells)}${failed ? ' · error' : ''}`;
 }
 
-/** The message box's placeholder while cells are selected. */
+/** The message box's placeholder while cells are selected. It does not name the cells: the chip
+ *  right above it does, and "Ask why cell 3 failed…" (158 px) wrapped in the 144 px the box has
+ *  beside the map, notebook, attach and send buttons (stage 210.5). */
 export function placeholderFor(sel: Selection, cells: NbCell[] | undefined): string {
-  const failed = sel.cells.length === 1 && hasError(cells?.[sel.cells[0]]);
-  return failed ? `Ask why ${cellsPhrase(sel.cells)} failed…` : `Ask about ${cellsPhrase(sel.cells)}…`;
+  if (sel.cells.length > 1) return 'Ask about them…';
+  return hasError(cells?.[sel.cells[0]]) ? 'Why did it fail?' : 'Ask about it…';
 }
 
 /** What goes with the message: the request field (where; the server reads the cells from the
@@ -166,6 +168,26 @@ export function argsFor(button: ToolButton, values: Record<string, string>): Rec
     out[k] = k === 'index' && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : raw;
   }
   return out;
+}
+
+/** A run's notes as the pane shows them: the note saying where the kernel runs is for the agent;
+ *  the pane says that itself, from the kernel's state (whereLine). */
+export function paneNotes(notes: string[] | undefined): string[] {
+  return (notes || []).filter((n) => !/^this kernel runs on the /.test(n));
+}
+
+/** Where this notebook's kernel runs, from its state (stage 193.3): the sandbox has no network
+ *  and keeps files in the conversation; a hub kernel has the hub's packages and keeps files there. */
+export function whereLine(kernel: { state?: string; backend?: string } | undefined): string | null {
+  const backend = kernel?.state === 'running' ? kernel.backend : undefined;
+  if (!backend) return null;
+  if (backend === 'hub') {
+    return 'This kernel runs on JupyterHub, with the hub\'s packages and network. Files its cells write are on the hub, not in this conversation.';
+  }
+  if (backend === 'local-unsafe') {
+    return 'This kernel runs as a process on the agent\'s own machine (local mode), not in a sandbox. Files its cells write are in this conversation.';
+  }
+  return 'This kernel runs in the sandbox, with no network. Files its cells write are in this conversation.';
 }
 
 /** One line about the last run, or null. Cells are counted from 1 here, as a reader counts. */
