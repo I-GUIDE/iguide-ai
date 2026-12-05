@@ -304,6 +304,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 279 | [A driver for the agent pool, live](#stage-279) | 2026-12-05 | `gis_harness/agent_pool_probe.py` talks to a front running stage 277's pool as several scratch users: each user's first turn and second, then all at once, with the time to the first byte and to the end of each stream and the pool's counts from `/health` after each turn. It mints cookies with a scratch deployment's throwaway secret. Harness only; no measurement yet |
 | 279.1 | [The pool, run against a real Docker daemon](#stage-2791) | 2026-12-05 | Stage 279's driver, run in this sandbox against the real front, the real launcher and a real daemon (runc), with a stand-in agent image, found that at the cap a warm agent still booting was passed over and an idle user's agent was evicted to start a third. A booting warm agent is now claimed before anything is started or evicted, and starts, evictions and idle reclaims are logged by container name. Variables, principal and container flags checked as stage 277 meant them |
 | 280 | [S3's follow-up on a second survey: the skill carries the conventions](#stage-280) | 2026-12-05 | On 577667c, asked about `survey_ft_north.csv`, which no saved skill mentions, S3 was 3 of 3 correct with the skill (0.194) and 0 of 3 without (0.521, feet unconverted and `ffh` not subtracted). Every SKILL.md still wrote the setup file's 0.091, which no longer answers the question. The model calls were a median of 4 either way. Measurement only |
+| 281 | [A self-cleaning live check of the hub tools](#stage-281) | 2026-12-05 | The user asked that changes are tested on the platform's own JupyterHub too. `gis_harness/hub_live_check.py` signs in as a turn does (JWT mode, the user's platform token from the environment, never printed) and times each hub tool against a real hub in `~/agent-check-<hex>`: write, edit with its restore point, read, shell, kernels, a named kernel started, and `hub_run_code` with its output copied back. It then removes everything it made and reports anything left. dsh now carries the hub plugin's 193.7 to 193.10 (merge d336feb). The run on jupyter.i-guide.io is the hub testing session's, with a token from the user |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -27062,4 +27063,50 @@ without it, it is wrong at any number of calls. The calls themselves are a media
 4 without, so "fewer calls" does not hold in the literal sense. The plan's note says both.
 
 No code changed.
+
+## Stage 281 — A self-cleaning live check of the hub tools {#stage-281}
+
+**Why.** The user, 2026-12-05: "From now on, also test changes in the I-GUIDE JupyterHub
+environment (jupyter.i-guide.io), not only in the sandbox and the local hub", with the account's own
+platform token, which lasts an hour. Tests must clean up after themselves, in a temporary folder in
+the user's real home, and must install nothing unless the user says so.
+
+dsh first took the hub plugin's latest work: `dsh-jupyterhub-local` at 6c0a40c (stages 193.7 to
+193.10), merged as d336feb.
+- Three conflicts, resolved:
+  - the notebook panel's text takes the branch's wording, in which the pane says where the kernel
+    runs, from its state;
+  - its test asks for neither "sandbox" nor "no network";
+  - `styles.css` keeps both sides' additions.
+- On the merged tree the full suite gave 6,556 passed and 0 failed, and `tsc` and every `check:*`
+  script passed.
+
+**The check** (`gis_harness/hub_live_check.py`). It signs in through `platform_jupyter.settings()` in
+JWT mode, as a turn does, with the token from `IGUIDE_ACCESS_TOKEN`. It then calls the tools' own
+functions in `~/agent-check-<hex>` and times each:
+1. sign in;
+2. the server ready;
+3. `hub_write` (a module and a script that imports it);
+4. `hub_edit`;
+5. `hub_read`;
+6. `hub_shell` (the script must print 42);
+7. `hub_kernels` (the named kernel must be listed);
+8. that kernel started for a notebook in the folder and asked `print(6 * 7)`;
+9. `hub_run_code` (its file must come back with a `file_id`).
+
+The cleanup runs whatever failed. It removes the check folder and the run's folder under
+`iguide-agent/`. It removes `iguide-agent/` itself only if that folder did not exist before the run,
+and when it cannot tell, it keeps it. The cleanup then reports anything left. The token is replaced
+in the report before it is printed or written. It calls the tools' functions directly, so the
+approval questions a turn would ask are not part of the check.
+
+**Tests** (`tests/test_hub_live_check.py`, against a fake hub):
+- every step runs and the hub is left as it was;
+- a folder that was there before is kept;
+- no settings stops at sign in;
+- the token never reaches the report.
+
+From here, a change that touches what runs on a hub is checked with this on jupyter.i-guide.io.
+The hub testing session holds the token from the user and runs it. Its first result is recorded
+when it reports.
 
