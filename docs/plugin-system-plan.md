@@ -1106,7 +1106,8 @@ held by a proxy outside it.
   more.
 
 So a user who is active needs a warm process, and a cold start costs about 8 s before the first
-answer. Fifty concurrent users need 30 GB or more for idle agents alone. That means a warm pool,
+answer. (On the VM, an agent container reached its first healthy answer in a median 10.19 s and held
+about 640 MiB after a code turn, [stage 276](agent-architecture-changes.md#stage-276).) Fifty concurrent users need 30 GB or more for idle agents alone. That means a warm pool,
 idle reclaim and probably more than one host, a different deployment from today's single VM
 under Docker Compose.
 
@@ -1321,7 +1322,11 @@ Routes 1 and 2 do not wait for stage 2: they work with one shared agent.
 - a user over quota is stopped at the model proxy, with a message saying why;
   (holds, G1: `test_daily_limit_refuses_with_the_users_message`)
 - with stage 2 on, cold start, memory per active user and users per host are measured on the VM.
-  (not built: Phase 4)
+  (not built: Phase 4. The baseline without stage 2 is measured, [stage 276](agent-architecture-changes.md#stage-276):
+  one agent per runc container on the VM starts in a median 10.19 s and holds about 640 MiB after a
+  code turn, so about 70 fit in 80% of the RAM the deployed services leave, or 57 with a sandbox each.
+  Two tiny turns and no CPU load, so an upper bound; gVisor is not installed on the VM, so its
+  overhead is unmeasured)
 
 ## A small core, and everything else a plugin
 

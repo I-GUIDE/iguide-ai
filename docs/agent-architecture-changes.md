@@ -289,6 +289,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 273 | [Keyless search APIs and a fallback chain for web search](#stage-273) | 2026-12-05 | `ddgs` scrapes search pages and answered "No results found" from one network and "provider unavailable" in a VM turn. Five keyless APIs from dsh-free-search (MIT) answered from both networks: Tavily, Exa, Keenable, Parallel and AnySearch. They are ported as providers, and `AGENT_WEB_PROVIDER` takes an ordered list that falls back between them. Unset, it is `duckduckgo` alone, as before; the deployment's compose file sets the maintainer's chain |
 | 274 | [S1 passes the gate: each seeded task has passed once](#stage-274) | 2026-12-05 | S1 on 15699fa (stage 269's identity fix) passed the gate and its three hidden tests in 47.1 minutes, with the base suite clean in the gate's container (6,447 passed, 0 failed). With S2 and S3 on 05d6118 (stage 266), each of the three seeded tasks has now produced a change the gate passes, in separate runs on different commits. Record only |
 | 275 | [Find a paper by its title: `paper_search`, a Market plugin](#stage-275) | 2026-12-05 | Create mode reads a paper by DOI (stage 272), and users know titles. A plugin package binds `paper_search`: OpenAlex, then Crossref, both keyless, each paper with its DOI, year, authors, venue, citations and open-copy status. Three live queries put the named paper first in 0.6 to 0.7 s. In the Tools tab's Market where `AGENT_PAPER_DOI=1`, in nobody's turn until installed; off, every prompt is as it was. The core is unchanged |
+| 276 | [An agent per container, measured on the VM: cold start, memory, agents per host](#stage-276) | 2026-12-05 | The plan asks for cold start, memory per active user and users per host on the VM before an agent per user is chosen. With runc (gVisor is not installed): cold start median 10.19 s, an agent ~640 MiB after a code turn, so about 70 agents fit in 80% of the RAM the deployed services leave, 57 with a sandbox each. Two tiny turns and no CPU load: an upper bound. Record only |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -25999,3 +26000,77 @@ new code, so none could pass before it):
 - Semantic Scholar, arXiv and PubMed. OpenAlex indexes arXiv and PubMed works, and Semantic
   Scholar's anonymous tier is rate-limited per address.
 - A model has not run the tool in a turn. A create run by title is a server measurement for later.
+
+## Stage 276 — An agent per container, measured on the VM: cold start, memory, agents per host {#stage-276}
+
+*2026-12-05. `docs/plugin-system-plan.md`. No code change.*
+
+**Why.** The plan's Phase 4 stage 2 says to measure cold start, memory per active user and users per
+host on the VM before choosing an agent per user as the default. Stage 2 is not built. What can be
+measured now is one agent per container, the shape stage 2 would run, started exactly as the
+prototype server's scratch servers are.
+
+**The run** (prototype server session, 2026-12-05):
+- image `dsh-15699fa`;
+- `docker compose run --no-deps`, `AGENT_MODE=local`, the single loop, Lumen deepseek-v4-flash, code
+  runs in `iguide-codeexec:30d0480` as sibling containers;
+- only `m-*` containers were created, and all were removed afterwards;
+- nothing was installed on the host, and the deployed services were not touched.
+
+**The host.**
+- 16 CPUs and 58.85 GiB of RAM, no swap; Docker on cgroup v2.
+- Runtimes: `runc` only. **`runsc` (gVisor) is neither registered nor on disk**, so there are no
+  gVisor numbers, and installing it is a host change this work does not make.
+- The deployed services held 2.57 GiB at idle: agent-api 552 MiB, embedding-server 814, mcp-server
+  407, egress-proxy 31, and a Guacamole pair 826.
+
+**Cold start**, from `compose run -d` to the first 200 from `/health`, five runs:
+
+| run | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|
+| seconds | 11.45 | 10.15 | 10.00 | 10.19 | 10.58 |
+
+The median is 10.19 s. `compose run -d` itself returned in 0.76 to 1.33 s, so about 9 to 10 s is the
+server importing and booting. The plan's 2026-11-30 estimate, from a 4-CPU container off the VM, was
+about 8 s before the first answer, with imports at 7.5 s warm and 11 s cold.
+
+**Memory of one agent** (cgroup `memory.current`, with `docker stats` beside it):
+
+| moment | MiB |
+|---|---|
+| idle, 30 s after health | 554 (peak 573) |
+| after a turn with no tools ("what is a census tract", 5.7 s) | 637 |
+| after a turn with `execute_code` (sum of squares 1..100, answered 338,350, 9.8 s) | 640 (peak 658) |
+
+The deployed agent-api holds 552 MiB at idle, so the scratch agent matches production. The sandbox is
+a sibling container, outside the agent's cgroup. A 1 s sampler caught only the per-process image
+probe (`preinstalled()`), at 140 MiB. The run container lived less than one sample, so its footprint
+for heavier code is not measured, and 140 MiB is a floor.
+
+**Agents per host**, at 80% of the RAM the deployed services leave (58.85 − 2.57 = 56.28 GiB, 80% =
+46,103 MiB):
+
+| per agent | agents |
+|---|---|
+| 640 MiB, steady after the code turn | 72 |
+| 658 MiB, the cgroup peak | 70 |
+| 798 MiB, with a sandbox up for every agent (+140 MiB floor) | 57 |
+
+**How to read it.** These numbers are an upper bound, not a plan:
+- Two tiny turns. A turn holding files, GeoDataFrames or a long context raises both the agent's
+  memory and the sandbox's.
+- "Left over" is Docker's total minus the deployed services. It ignores the host's own use: the
+  kernel, dockerd, and page cache that matters.
+- CPU was not measured under load. Seventy agents on 16 CPUs is 0.23 CPU each, and the gate's test
+  container alone asks for 4. CPU is likely to bind before RAM for code-heavy use.
+- runc gives no isolation between a user's code and the agent beyond the container. The plan's
+  stage 2 asks for gVisor or a microVM, and their overhead is unmeasured.
+
+**What it means for the plan.** The plan's criterion "with stage 2 on, cold start, memory per active
+user and users per host are measured on the VM" needs stage 2, so it is not met. This is the
+baseline that stage 2's runtime would add to.
+- A 10 s cold start confirms the plan's reading: an active user needs a warm process, so a warm pool
+  and idle reclaim are part of stage 2, not options.
+- About 640 MiB per agent puts the plan's "fifty concurrent users need 30 GB or more for idle
+  agents" at 31 GiB, which fits this host's 56 GiB with room. Seventy is the RAM ceiling before
+  heavier turns and CPU are counted.
