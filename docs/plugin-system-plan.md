@@ -1893,7 +1893,10 @@ test. The base's suite is still the grade, and the change brings new tests of it
   passing; they are now read as the attribute ([stage 318](agent-architecture-changes.md#stage-318)). A1 on
   020b294 was held only by the base suite again: it called `profile.current()`, a host function that reads
   the environment, at import. The gate now checks that the manifest is written down, whatever computed it
-  ([stage 319](agent-architecture-changes.md#stage-319)))
+  ([stage 319](agent-architecture-changes.md#stage-319)). On 6580579 A1 found no computed route: it read the
+  rule, accepted that `events` cannot be conditional, and shipped a literal manifest that collides with the
+  map plugin at boot, which the base suite refused with 28 collection errors
+  ([stage 320](agent-architecture-changes.md#stage-320)))
 
 ## What this plan leaves out
 
