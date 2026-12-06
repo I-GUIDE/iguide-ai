@@ -175,15 +175,6 @@ def build_available_routes(
     return routes
 
 
-def query_has_file_context(query: str) -> bool:
-    """Return True when the query text indicates uploaded/attached files."""
-    text = (query or "").lower()
-    return (
-        "attached files are available to the agent via local file tools" in text
-        or "uploaded files are available to the agent via local file tools" in text
-    )
-
-
 def chat_history_preview(
     chat_history: Optional[List[Any]], max_items: int = 6
 ) -> List[Dict[str, str]]:

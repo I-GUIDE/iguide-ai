@@ -1249,19 +1249,6 @@ def _drop_claims(text: str, claims: List[str]) -> tuple:
     return (_tidy_after_cuts(out, before=original) if dropped else original), dropped
 
 
-def _flagged_auditor_claims(audit: Optional[Dict[str, Any]]) -> List[str]:
-    """The claims the LLM auditor flagged (gate findings are not claims)."""
-    out = []
-    for item in (audit or {}).get("issues") or []:
-        if isinstance(item, dict) and item.get("source") == "invariant_gate":
-            continue
-        claim = str(item.get("claim") if isinstance(item, dict) else item or "").strip()
-        if claim:
-            out.append(claim)
-    return out
-
-
-
 # A number's edges in a JSON record. Not after a word character or a '.', so "450" is not found
 # in the coordinate 48.84502 or the id file_2272c8450ec9 — except after a JSON-escaped newline
 # or tab, where stdout lines begin ("\\n450 km"). Not before a digit, so not in 14502 either;

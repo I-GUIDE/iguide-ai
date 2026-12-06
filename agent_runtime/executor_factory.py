@@ -1300,14 +1300,6 @@ def open_peer_session(executor: Any, config: Optional[Dict[str, Any]]) -> PeerSe
     return PeerSession(executor, config)
 
 
-def is_empty_model_response_error(exc: Exception) -> bool:
-    """Return True when *exc* looks like an empty model response."""
-    text = str(exc).lower()
-    return (
-        "nonetype" in text and "model_dump" in text
-    ) or ("none" in text and "chat result" in text)
-
-
 # ---------------------------------------------------------------------------
 # Agent executor builders
 # ---------------------------------------------------------------------------

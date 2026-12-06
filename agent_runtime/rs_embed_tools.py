@@ -297,21 +297,6 @@ def _vector_extent(file_id: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def _bounds_of_file(file_id: str) -> Optional[List[float]]:
-    """WGS84 bbox of an uploaded vector dataset, or None."""
-    try:
-        from agent_runtime.langchain_geo_tools import _resolve, read_vector
-
-        path, _rec = _resolve(file_id)
-        gdf = read_vector(path)
-        if getattr(gdf, "crs", None) is not None:
-            gdf = gdf.to_crs("EPSG:4326")
-        b = [float(v) for v in gdf.total_bounds]
-        return [round(v, 6) for v in b] if all(v == v for v in b) else None
-    except Exception:  # noqa: BLE001
-        return None
-
-
 def _resolve_bbox(bbox: Optional[List[float]], lon: Optional[float], lat: Optional[float],
                   file_id: Optional[str], buffer_m: float,
                   polygon_extent_ok: bool = True) -> Any:

@@ -324,7 +324,3 @@ def tool_defs(call_tool: Any) -> List[Any]:
                          "`path`, a notebook in the working directory: which kernel it starts; with "
                          "`name` too, make it start that one (its running kernel is stopped).")),
     ]
-
-
-def as_json(got: Dict[str, Any]) -> str:
-    return json.dumps(got, ensure_ascii=False, default=str)

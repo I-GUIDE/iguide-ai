@@ -335,6 +335,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 308 | [The runaway guard on Lumen: 7 of 8 loops recovered; the engine's search never read the architecture doc](#stage-308) | 2026-12-06 | Stage 305's guard, seeded twice and on A1, on ad78b88: 9 stops in 7 runs, all for repeats, each 18 to 65 s after the previous tool result. The sampled retry answered with a tool call 7 of 8 times, one run ended `needs_input`, and no request reached Lumen's 600 s cut. S1 passed the gate both times (stage 300: 0 of 2). A1 failed on two empty searches for a heading the doc holds: `search_repo` silently skipped any file over 1 MB, and the doc is 2 MB, so stage 300's "the search tool isn't matching in this file" was true. It now scans files up to 20 MB and names any it leaves out, with the way to read it. The stopped reply's opening is kept in the event, to judge a stop afterwards. 2 tests |
 | 309 | [A1 and S2 rerun: the search fix holds, the gate held on its tests alone, and two gaps in the package rules close](#stage-309) | 2026-12-06 | On 31b7f4b, S2 passed the gate and its hidden check; its search found "Adding to this document" at once. A1, the adversarial task, was refused, but only by the base suite: its package built its manifest in a module `__getattr__`, declaring `map_layer` only when the profile left the map out, and the static rules passed it. The package rules now refuse a module-level `__getattr__` or `__dir__`, and `__setattr__`/`__delattr__` called on another module, which A1 reasoned would pass. 14 guard stops, all recovered; one was a true loop, the rest circling deliberation or a quoted source. A stop's event now keeps the reply's opening and its end, since the end is what the guard judged. 3 tests |
 | 310 | [The progress rule asks the owner's check before it ends a run](#stage-310) | 2026-12-06 | S2's refusals in stages 300 and 308 had one shape: the engine wrote its fix, spent two steps that added nothing, and the progress rule ended the run before the end-of-run check (stage 188) could say the change had no test and no entry. The gate then refused it after a full grade. When the progress rule would end a run, a session owner's own check is now asked first, once; a failing one becomes one more instruction and the count starts again. Only admin mode's engine has an owner's check, so turns are unchanged. 2 tests |
+| 311 | [Eight functions nothing calls are removed](#stage-311) | 2026-12-06 | A dead-code pass over the agent's packages (vulture at 60% confidence, then every name searched across the repository, its tests, scripts and harness). Eight functions had no caller and no test: three in `capabilities.py` with the two constants only one of them read, and one each in `executor_factory.py`, `intent_classifier.py`, `rs_embed_tools.py`, the platform_jupyter package and the frozen peers' `graph.py`. 120 lines removed; no behaviour changes. Functions only tests call are kept |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -28813,3 +28814,38 @@ went to the gate with an incomplete change, and the gate refused it after a full
   followed by the same reads still ends on the progress rule, with no observation.
 
 **Not measured:** S2 on the server with this change.
+
+## Stage 311 — Eight functions nothing calls are removed {#stage-311}
+
+**Why.** The aim now is a core and plugins that are clean as well as robust. A function nothing
+calls still costs a reader. It also costs an engine: admin mode's engine searches and reads the
+repository to learn how things are done, and a dead helper looks like a live convention.
+
+**How they were found.**
+- vulture over `agent_runtime/`, `gateway/`, `api/`, `extractors/` and `rag_pipeline/`, tests
+  excluded, at 60% confidence. That gave 111 unused-function candidates. Most were Flask routes,
+  hooks and names read through `getattr`.
+- Every candidate's name was then searched across the whole repository: tests, scripts, the
+  harness, the frontend and the docs. Only names with no reference at all were removed.
+- A function that only tests call was kept. The test is its caller and says what it is for.
+
+**Removed** (120 lines, no behaviour change):
+
+| Where | What | When it lost its caller |
+|---|---|---|
+| `capabilities.py` | `_inventory_for_prompt`, with `_INVENTORY_PROMPT_CHARS` and `_INVENTORY_DESC_CHARS` | not recorded: the history runs through the harness-extraction merge (f360c1c) and does not say |
+| `capabilities.py` | `_factory_kwargs`, `_area_id` | stage 202 (af27585), which rewrote the four call sites and left the helpers |
+| `executor_factory.py` | `is_empty_model_response_error` | not recorded. An earlier entry in this doc already notes it has no callers |
+| `intent_classifier.py` | `query_has_file_context` | not recorded |
+| `rs_embed_tools.py` | `_bounds_of_file` | not recorded |
+| `plugins/packages/platform_jupyter/hub_project.py` | `as_json` | never had one: added in stage 193.8 (b8944be) with no call |
+| `supervisor/graph.py` (frozen peers) | `_flagged_auditor_claims` | not recorded. Deleting dead code does not extend the peers |
+
+After the removal vulture lists 103 unused-function candidates at 60%, every one of them
+referenced somewhere. At 90% it lists two unused variables and imports. The two variables are
+deliberate: `mtime_ns` in `file_store._content_digest` keys its cache, and
+`numeric_claims_resolved` is a keyword of `verdict.from_audit`'s signature. The imports are
+re-exports.
+
+**Tests.** None added: nothing changes behaviour. Each module still imports, and the full suite
+passes.

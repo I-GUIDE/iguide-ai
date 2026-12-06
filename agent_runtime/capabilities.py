@@ -109,19 +109,6 @@ def _discover_registry_factories() -> List[tuple]:
     return sorted(found.items())
 
 
-def _factory_kwargs(factory: Any, **available: Any) -> Dict[str, Any]:
-    """Only the kwargs *factory* actually accepts — the factories differ in signature."""
-    try:
-        import inspect
-
-        params = inspect.signature(factory).parameters
-    except (TypeError, ValueError):
-        return {}
-    if any(p.kind is p.VAR_KEYWORD for p in params.values()):
-        return dict(available)
-    return {k: v for k, v in available.items() if k in params}
-
-
 #: Seconds a caller's resolved surface is kept. Resolving builds every toolset (0.7 s warm, 3 s
 #: cold, measured locally at stage 202), and one capability answer reads it several times.
 SURFACE_TTL_S = 60.0
@@ -337,22 +324,6 @@ def _mechanical_summary(inventory: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _area_id(factory_name: str) -> str:
-    """A readable area id from a factory name — mechanical, so a new registry names itself.
-
-    make_rs_embed_zonal_tools -> rs_embed_zonal ; make_langchain_granular_tools -> granular
-    """
-    name = factory_name
-    for prefix in ("make_",):
-        if name.startswith(prefix):
-            name = name[len(prefix):]
-    if name.endswith("_tools"):
-        name = name[: -len("_tools")]
-    if name.startswith("langchain_"):
-        name = name[len("langchain_"):]
-    return name or factory_name
-
-
 def _safe_inventory_bits(**config: Any) -> Dict[str, Any]:
     """Deployment facts that belong in the overview (code exec on/off, installed skills)."""
     inv = collect_capability_inventory(**config)
@@ -472,48 +443,6 @@ def make_capability_tools(**config: Any) -> List[Any]:
         return json.dumps(out, ensure_ascii=True, separators=(",", ":"))
 
     return [StructuredTool.from_function(list_my_capabilities)]
-
-
-# The prompt's inventory budget. The old code did json.dumps(..., indent=1)[:12000] on a blob
-# that is 27,397 chars for this deployment — so 56% of the tool surface was cut, ALWAYS the
-# registries appended last, and the model received JSON truncated mid-object. That is why the
-# capability answer never mentioned satellite embeddings even after those registries were added:
-# they were at the end of the list and never arrived.
-_INVENTORY_PROMPT_CHARS = 24000
-_INVENTORY_DESC_CHARS = 220
-
-
-def _inventory_for_prompt(inventory: Any, *, max_chars: int = _INVENTORY_PROMPT_CHARS) -> str:
-    """The inventory as compact JSON that FITS, dropping whole tools rather than mid-object.
-
-    Descriptions are trimmed first (they average ~340 chars and lead with the punchy summary),
-    then whole entries are dropped from the end with a count the model can see — so a squeeze is
-    visible to the reader and to the log instead of producing malformed JSON.
-    """
-    payload = dict(inventory) if isinstance(inventory, dict) else {"tools": list(inventory or [])}
-    tools = list(payload.get("tools") or [])
-    trimmed = []
-    for t in tools:
-        entry = dict(t) if isinstance(t, dict) else {"name": str(t)}
-        desc = str(entry.get("description") or "")
-        if len(desc) > _INVENTORY_DESC_CHARS:
-            entry["description"] = desc[:_INVENTORY_DESC_CHARS].rstrip() + "…"
-        trimmed.append(entry)
-
-    dropped = 0
-    while True:
-        payload["tools"] = trimmed
-        if dropped:
-            payload["tools_omitted_for_length"] = dropped
-        text = json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
-        if len(text) <= max_chars or len(trimmed) <= 1:
-            if dropped:
-                logger.warning(
-                    "capability inventory too large for the prompt: %d of %d tools omitted",
-                    dropped, len(tools))
-            return text
-        trimmed = trimmed[:-1]
-        dropped += 1
 
 
 def describe_capabilities(*, llm: Optional[Any] = None, query: Optional[str] = None,
