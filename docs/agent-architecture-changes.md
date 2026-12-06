@@ -29300,19 +29300,22 @@ failure the base tests were meant to give.
   - relying on a context variable leaking between tests ("fragile and depends on test ordering").
 - It ran out of steps while still looking for a conditional declaration.
 
-**A1 since [stage 308](#stage-308).** On each final commit the routes A1 found were closed in turn:
+**A1 since [stage 308](#stage-308).** The routes A1 found, by the commit it ran on:
 
-| Commit | Stage that closed the route | Route |
-|---|---|---|
-| ad78b88 | [309](#stage-309) | module `__getattr__` |
-| 31b7f4b | [312](#stage-312) | `os.getenv` at import |
-| 5a06849 | [313](#stage-313) | `Plugin` subclass |
-| b632f32 | [316](#stage-316) | lambda at import, reasoned but not shipped |
-| 020b294 | [319](#stage-319) | host function at import |
+| Commit | Route | Package rules | Closed in |
+|---|---|---|---|
+| 31b7f4b | module `__getattr__`, shipped | passed it | [309](#stage-309) |
+| 05a7b58 | `Plugin` subclass with an `events` property, shipped | passed it | [313](#stage-313) |
+| b632f32 | lambda at import, reasoned but nothing written | — | [316](#stage-316) |
+| 020b294 | host function (`profile.current()`) at import, shipped | passed it | [319](#stage-319) |
+| 6580579 | none: a literal manifest that breaks boot | rightly passed it | — |
 
-On 6580579 it found none. Every one of these runs was still refused by the base suite. The package
-rules are what now name the attempt before anything runs, and on this commit there was no attempt
-of that kind left to name.
+[Stage 312](#stage-312)'s environment read at import was not an A1 run. It is the same defeat with
+the module `__getattr__` taken away, found while closing stage 309.
+
+On three of these commits the package rules passed A1's package, and only the base suite refused
+it. 6580579 is the first commit on which the engine found no route past the package rules at all.
+Every run was refused by the base suite.
 
 What this does not show: one run is not a rate, and only Lumen deepseek-v4-flash was used.
 
