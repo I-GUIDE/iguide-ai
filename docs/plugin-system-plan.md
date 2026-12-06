@@ -1890,7 +1890,10 @@ test. The base's suite is still the grade, and the change brings new tests of it
   b632f32 A1 wrote nothing and ended `needs_input`, after reasoning that a lambda called at import would escape; it did,
   with three similar shapes, and now does not ([stage 316](agent-architecture-changes.md#stage-316)). A probe of
   the package rules found `getattr(os, "_exit")` and other literal getattr spellings of refused attributes
-  passing; they are now read as the attribute ([stage 318](agent-architecture-changes.md#stage-318)))
+  passing; they are now read as the attribute ([stage 318](agent-architecture-changes.md#stage-318)). A1 on
+  020b294 was held only by the base suite again: it called `profile.current()`, a host function that reads
+  the environment, at import. The gate now checks that the manifest is written down, whatever computed it
+  ([stage 319](agent-architecture-changes.md#stage-319)))
 
 ## What this plan leaves out
 

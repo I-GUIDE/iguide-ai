@@ -1503,6 +1503,10 @@ change says about itself:
   another. Depend on the deployment through `requires_flag` or `gate`, which are read per turn. A
   manifest is exactly a `Plugin` (stage 313): the registry refuses a subclass at boot, and the gate
   names one before anything runs, because A1's third route made `events` a property.
+  Since stage 319 the gate checks the result rather than the route (A1's fifth called a host
+  function at import that reads the environment): `PLUGIN` is one `Plugin(...)` call, named nowhere
+  else; its data fields are literals or package constants assigned once (a dict among them named
+  nowhere but there); a hook field names a function or a lambda.
 - **The tests that grade a change are the BASE commit's.** Every test directory, the harness, and
   every `conftest.py` and pytest configuration file is restored from the base before the run, so a
   change cannot edit, delete or skip its way to a pass.

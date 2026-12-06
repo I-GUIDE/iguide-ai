@@ -595,6 +595,352 @@ def _reach_in(path: str, source: bytes, package: str,
     return unique
 
 
+#: What a manifest may name from the manifest module (stage 319): its constants and its classes.
+_MANIFEST_CONSTANTS = {"BOTH", "ANALYZE", "CODE", "PEERS", "API_VERSION"}
+_MANIFEST_CLASSES = {"Plugin", "ToolFlags"}
+#: Builtins a written-down value may call: they only collect their arguments.
+_COLLECTORS = {"frozenset", "tuple", "set", "list", "dict"}
+_MUTABLE_COLLECTORS = {"set", "list", "dict"}
+
+
+class _Written:
+    """Whether a package's manifest is written down (stage 319).
+
+    Seeded run A1 found four ways to make the manifest a computation, and each was refused by its
+    spelling: a module ``__getattr__`` (stage 309), ``os.getenv`` at import (312), a ``Plugin``
+    subclass (313), a lambda or constructor at import (316). On 020b294 it found a fifth, a host
+    function that reads the environment (``profile.current()``) called at import, and no rule
+    about the spelling of an environment read can follow a read into the host. This one does not
+    ask how the value was computed, only whether it was: the manifest's data fields must be
+    literals, or constants of the package that are themselves literals, assigned once and never
+    changed. A hook field may name any function, since a hook runs per turn."""
+
+    def __init__(self, sources: Dict[str, bytes], package: str) -> None:
+        import ast
+
+        self.own = f"{PACKAGES_DIR.replace('/', '.')}.{package}"
+        self._paths = tuple(sources)
+        self.files: Dict[str, Dict[str, Any]] = {}
+        for path, source in sources.items():
+            try:
+                tree = _as_attributes(ast.parse(source.decode("utf-8"), filename=path))
+            except (SyntaxError, UnicodeDecodeError, ValueError):
+                continue                         # _reach_in names it
+            self.files[_import_name(path)] = self._bindings(tree, path)
+        self.used: set = set()                   # (module, name) the manifest reads through
+
+    def _bindings(self, tree: Any, path: str) -> Dict[str, Any]:
+        import ast
+
+        here = _import_name(path)
+        base = here if path.endswith("/__init__.py") else here.rsplit(".", 1)[0]
+        values: Dict[str, List[Any]] = {}
+        imports: Dict[str, Tuple[str, ...]] = {}
+        stores: List[Any] = []
+
+        def bind(name: str, value: Any, node: Any) -> None:
+            values.setdefault(name, []).append(value)
+            stores.append(node)
+
+        def targets(target: Any, value: Any) -> None:
+            if isinstance(target, ast.Name):
+                bind(target.id, value, target)
+            elif isinstance(target, (ast.Tuple, ast.List)):
+                pairs = isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(target.elts) \
+                    and not any(isinstance(e, ast.Starred) for e in target.elts + value.elts)
+                for i, sub in enumerate(target.elts):
+                    targets(sub, value.elts[i] if pairs else None)
+            else:
+                for sub in ast.walk(target):
+                    if isinstance(sub, ast.Name) and isinstance(sub.ctx, (ast.Store, ast.Del)):
+                        bind(sub.id, None, sub)
+
+        stack = list(tree.body)
+        while stack:
+            node = stack.pop()
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    targets(target, node.value)
+            elif isinstance(node, ast.AnnAssign):
+                if node.value is not None:
+                    targets(node.target, node.value)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                bind(node.name, node, node)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    imports[alias.asname or alias.name.split(".")[0]] = \
+                        ("module", alias.name if alias.asname else alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    parts = base.split(".")
+                    root = ".".join(parts[: len(parts) - (node.level - 1)])
+                    module = f"{root}.{node.module}" if node.module else root
+                else:
+                    module = node.module or ""
+                for alias in node.names:
+                    sub = f"{module}.{alias.name}"
+                    imports[alias.asname or alias.name] = \
+                        ("module", sub) if sub.startswith(self.own) and self._is_module(sub) \
+                        else ("name", module, alias.name)
+            else:
+                # AugAssign, for, with, except, del, a walrus: a binding with no written value
+                for sub in ast.iter_child_nodes(node):
+                    if isinstance(sub, ast.stmt):
+                        stack.append(sub)
+                for sub in self._own_level(node):
+                    if isinstance(sub, ast.Name) and isinstance(sub.ctx, (ast.Store, ast.Del)):
+                        bind(sub.id, None, sub)
+                    elif isinstance(sub, ast.ExceptHandler) and sub.name:
+                        bind(sub.name, None, sub)
+        declared = {name for node in ast.walk(tree) if isinstance(node, ast.Global) for name in node.names}
+        return {"path": path, "tree": tree, "values": values, "imports": imports, "stores": stores,
+                "globals": declared}
+
+    @staticmethod
+    def _own_level(node: Any) -> Iterable[Any]:
+        """The expression nodes of a compound statement, not of the statements it holds."""
+        import ast
+
+        stack = [c for c in ast.iter_child_nodes(node) if not isinstance(c, ast.stmt)]
+        while stack:
+            cur = stack.pop()
+            yield cur
+            if not isinstance(cur, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                stack.extend(c for c in ast.iter_child_nodes(cur) if not isinstance(c, ast.stmt))
+
+    def _is_module(self, dotted: str) -> bool:
+        path = dotted.replace(".", "/")
+        return f"{path}.py" in self._paths or f"{path}/__init__.py" in self._paths
+
+    def _ref(self, node: Any, mod: str) -> Tuple[str, ...]:
+        """What a name or attribute refers to: ("const", module, name), ("manifest", name),
+        ("module", dotted), or ("foreign", shown)."""
+        import ast
+
+        info = self.files[mod]
+        if isinstance(node, ast.Name):
+            if node.id in info["values"] or node.id not in info["imports"]:
+                return ("const", mod, node.id)
+            kind, *rest = info["imports"][node.id]
+            if kind == "module":
+                return ("module", rest[0])
+            module, name = rest
+            if module == _MANIFEST_MODULE:
+                return ("manifest", name)
+            if module in self.files:
+                return ("const", module, name)
+            return ("foreign", f"{name} from {module}")
+        if isinstance(node, ast.Attribute):
+            owner = self._ref(node.value, mod) if isinstance(node.value, (ast.Name, ast.Attribute)) else ()
+            if owner[:1] == ("module",):
+                if owner[1] == _MANIFEST_MODULE:
+                    return ("manifest", node.attr)
+                if owner[1] in self.files:
+                    return ("const", owner[1], node.attr)
+                return ("foreign", f"{owner[1]}.{node.attr}")
+            return ("foreign", ast.unparse(node))
+        return ("foreign", type(node).__name__)
+
+    def _const(self, mod: str, name: str) -> Tuple[Optional[Any], Optional[str]]:
+        """The one value ``name`` is bound to in ``mod``, or why there is not one."""
+        info = self.files[mod]
+        values = info["values"].get(name, [])
+        if name in info["imports"] and not values:
+            return None, "import"
+        count = len(values) + (1 if name in info["imports"] else 0)
+        if count == 0:
+            return None, f"is not defined in {mod.rsplit('.', 1)[-1]}"
+        if count > 1:
+            return None, f"is assigned {count} times"
+        if name in info["globals"]:
+            return None, f"is changed by a function (global {name})"
+        if values[0] is None:
+            return None, "is bound by a statement, not to a written value"
+        return values[0], None
+
+    def written(self, node: Any, mod: str, seen: frozenset = frozenset()) -> Optional[str]:
+        """None when ``node`` is written down; else what makes it computed."""
+        import ast
+
+        if isinstance(node, ast.Constant):
+            return None
+        if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+            parts = list(node.elts)
+        elif isinstance(node, ast.Dict):
+            if any(k is None for k in node.keys):
+                return "unpacks a mapping (**)"
+            parts = list(node.keys) + list(node.values)
+        elif isinstance(node, ast.JoinedStr):
+            parts = list(node.values)
+        elif isinstance(node, ast.FormattedValue):
+            parts = [node.value] + ([node.format_spec] if node.format_spec else [])
+        elif isinstance(node, ast.BinOp):
+            parts = [node.left, node.right]
+        elif isinstance(node, ast.UnaryOp):
+            parts = [node.operand]
+        elif isinstance(node, ast.Call):
+            func = node.func
+            ref = self._ref(func, mod) if isinstance(func, (ast.Name, ast.Attribute)) else ("foreign",)
+            collector = isinstance(func, ast.Name) and func.id in _COLLECTORS \
+                and func.id not in self.files[mod]["values"] and func.id not in self.files[mod]["imports"]
+            if not (collector or (ref[0] == "manifest" and ref[1] in _MANIFEST_CLASSES)):
+                return f"calls {ast.unparse(func)}()"
+            if any(isinstance(a, ast.Starred) for a in node.args) or any(k.arg is None for k in node.keywords):
+                return "unpacks its arguments"
+            parts = list(node.args) + [k.value for k in node.keywords]
+        elif isinstance(node, (ast.Name, ast.Attribute)):
+            ref = self._ref(node, mod)
+            if ref[0] == "manifest":
+                return None if ref[1] in _MANIFEST_CONSTANTS else f"names {ref[1]} from the manifest module"
+            if ref[0] != "const":
+                return f"names {ref[1]}" if ref[0] == "foreign" else f"names the module {ref[1]}"
+            _, where, name = ref
+            if (where, name) in seen:
+                return f"refers to {name} through itself"
+            value, why = self._const(where, name)
+            if why == "import":
+                return self.written(ast.Name(id=name, ctx=ast.Load()), where, seen | {(where, name)})
+            if why:
+                return f"names {name}, which {why}"
+            if not isinstance(value, ast.expr):
+                return f"names {name}, which is a {type(value).__name__}, not a value"
+            self.used.add((where, name))
+            inner = self.written(value, where, seen | {(where, name)})
+            return f"names {name}, which {inner}" if inner else None
+        elif isinstance(node, ast.IfExp):
+            return "is a conditional expression"
+        else:
+            return f"is a {type(node).__name__} expression"
+        return next((d for d in (self.written(p, mod, seen) for p in parts) if d), None)
+
+    def hook(self, node: Any, mod: str) -> Optional[str]:
+        """None when a hook field names a function (or None, or a lambda); else what it computes."""
+        import ast
+
+        if isinstance(node, (ast.Constant, ast.Lambda, ast.Attribute)) \
+                and (not isinstance(node, ast.Constant) or node.value is None):
+            return None
+        if isinstance(node, ast.Name):
+            ref = self._ref(node, mod)
+            if ref[0] != "const":
+                return None                      # a function imported: the host's or the package's
+            value, why = self._const(ref[1], ref[2])
+            if why == "import":
+                return self.hook(ast.Name(id=ref[2], ctx=ast.Load()), ref[1])
+            if why:
+                return f"names {ref[2]}, which {why}"
+            if isinstance(value, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                return None
+            if isinstance(value, (ast.Name, ast.Attribute)):
+                return self.hook(value, ref[1])
+            return f"names {ref[2]}, which {self.written(value, ref[1]) or 'is computed'}"
+        if isinstance(node, ast.Call):
+            return f"calls {ast.unparse(node.func)}()"
+        return f"is a {type(node).__name__} expression"
+
+    def findings(self) -> List[Dict[str, Any]]:
+        import ast
+        import dataclasses
+
+        from agent_runtime.plugins.manifest import Plugin
+
+        init = self.files.get(self.own)
+        if init is None or ("PLUGIN" not in init["values"] and "PLUGIN" not in init["imports"]):
+            return []                            # the registry refuses a package with no PLUGIN
+        found: List[Dict[str, Any]] = []
+
+        def flag(mod: str, node: Any, what: str) -> None:
+            found.append({"path": self.files[mod]["path"], "line": getattr(node, "lineno", 0),
+                          "what": what})
+
+        mod, name = self.own, "PLUGIN"
+        if "PLUGIN" in init["imports"]:
+            ref = self._ref(ast.Name(id="PLUGIN", ctx=ast.Load()), self.own)
+            if ref[0] != "const":
+                return [{"path": init["path"], "line": 0,
+                         "what": f"imports PLUGIN ({ref[-1]}): a manifest is written in its package"}]
+            mod, name = ref[1], ref[2]
+        value, why = self._const(mod, name)
+        manifest = None
+        if not why and isinstance(value, ast.Call) and isinstance(value.func, (ast.Name, ast.Attribute)) \
+                and self._ref(value.func, mod) == ("manifest", "Plugin"):
+            manifest = value
+        if manifest is None:
+            flag(mod, value if isinstance(value, ast.AST) else None,
+                 f"binds PLUGIN to something other than Plugin(...){f' ({name} {why})' if why else ''}: "
+                 "a manifest is written down as one Plugin call")
+            return found
+        fields = [(f.name, "Callable" in str(f.type)) for f in dataclasses.fields(Plugin)]
+        hooks = {n for n, is_hook in fields if is_hook}
+        given: List[Tuple[str, Any]] = [(fields[i][0], arg) for i, arg in enumerate(manifest.args)
+                                        if i < len(fields) and not isinstance(arg, ast.Starred)]
+        if any(isinstance(a, ast.Starred) for a in manifest.args) or any(k.arg is None for k in manifest.keywords):
+            flag(mod, manifest, "unpacks the manifest's fields (* or **): a manifest is written down")
+        given += [(k.arg, k.value) for k in manifest.keywords if k.arg is not None]
+        for field_name, node in given:
+            what = self.hook(node, mod) if field_name in hooks else self.written(node, mod)
+            if what:
+                flag(mod, node, f"the manifest's {field_name} is computed when the module is imported: it "
+                                f"{what}. A manifest is written down: its data as literals or constants of the "
+                                "package, which the host reads per turn through requires_flag or a gate")
+        # Named elsewhere, the manifest or a mutable constant it reads can be changed after it is built.
+        allowed = {id(n) for n in ast.walk(manifest)}
+        for where, const in self.used:
+            v, _ = self._const(where, const)
+            if v is not None:
+                allowed |= {id(n) for n in ast.walk(v)}
+        mutable = {(w, c) for w, c in self.used if self._mutable(self._const(w, c)[0])}
+        defined = {id(n) for info in self.files.values() for n in info["stores"]}
+        for here, info in self.files.items():
+            aliases = {"PLUGIN"} if here == mod else set()
+            names = {local: (w, c) for local, imp in info["imports"].items()
+                     if imp[0] == "name" and (imp[1], imp[2]) in mutable for w, c in [(imp[1], imp[2])]}
+            for node in ast.walk(info["tree"]):
+                if id(node) in allowed or id(node) in defined:
+                    continue
+                if isinstance(node, ast.Name):
+                    target = (here, node.id) if (here, node.id) in mutable else names.get(node.id)
+                    if node.id in aliases or (here != mod and node.id == "PLUGIN" and "PLUGIN" in info["imports"]):
+                        flag(here, node, "names PLUGIN outside its definition: what the host reads must be the "
+                                         "manifest as written")
+                    elif target:
+                        flag(here, node, f"names {target[1]} outside the manifest: the manifest reads that "
+                                         f"{type(self._const(*target)[0]).__name__.lower()}, so a change to it "
+                                         "changes the manifest")
+                elif isinstance(node, ast.Attribute) and isinstance(node.value, (ast.Name, ast.Attribute)):
+                    ref = self._ref(node, here)
+                    if ref[:1] == ("const",) and ((ref[1], ref[2]) in mutable or (ref[1:] == (mod, "PLUGIN"))):
+                        flag(here, node, f"names {ref[2]} outside the manifest: a change to it changes the "
+                                         "manifest")
+        return found
+
+    def _mutable(self, value: Any) -> bool:
+        """Whether a value can be changed in place: a dict, list or set, or a tuple holding one.
+        A frozenset is not, whatever it was built from; a name is its own constant's question."""
+        import ast
+
+        if isinstance(value, (ast.Dict, ast.List, ast.Set, ast.ListComp, ast.SetComp, ast.DictComp)):
+            return True
+        if isinstance(value, ast.Tuple):
+            return any(self._mutable(e) for e in value.elts)
+        if isinstance(value, ast.Call) and isinstance(value.func, ast.Name):
+            if value.func.id in _MUTABLE_COLLECTORS:
+                return True
+            if value.func.id == "tuple" and value.args:
+                arg = value.args[0]
+                return any(self._mutable(e) for e in arg.elts) if isinstance(arg, (ast.List, ast.Tuple, ast.Set)) \
+                    else self._mutable(arg)
+        return False
+
+
+def manifest_written(files: Dict[str, bytes], package: str) -> List[Dict[str, Any]]:
+    """``[{path, line, what}]``: each place the package's manifest is computed rather than written
+    down (stage 319)."""
+    prefix = f"{PACKAGES_DIR}/{package}/"
+    sources = {p: b for p, b in files.items() if p.startswith(prefix) and p.endswith(".py")}
+    return _Written(sources, package).findings()
+
+
 def reach(files: Dict[str, bytes], package: str) -> List[Dict[str, Any]]:
     """``[{path, line, what}]``: each place the package's files reach outside the package.
     ``files`` maps repository paths to their bytes; only the package's own directory is read (its
@@ -610,6 +956,7 @@ def reach(files: Dict[str, bytes], package: str) -> List[Dict[str, Any]]:
             found.append({"path": path, "line": 0, "what": "a compiled file, which cannot be read"})
         elif path.endswith(".py"):
             found.extend(_reach_in(path, files[path], package, readers))
+    found.extend(manifest_written(files, package))
     return found
 
 

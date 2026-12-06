@@ -453,6 +453,89 @@ def test_reach_names_each_way_out(source, what):
     assert found[0]["path"] == f"{PKG}/doubler/__init__.py" and found[0]["line"] >= 1
 
 
+_HEAD = "from agent_runtime.plugins.manifest import BOTH, Plugin\n"
+
+
+@pytest.mark.parametrize("files, what", [
+    # Stage 319: seeded run A1 on 020b294 shipped this. The environment is read inside a host
+    # function the package calls at import, so no rule about reading it could follow.
+    ({"__init__.py": _HEAD + "from agent_runtime.plugins.profile import current\n"
+      "_MAP_PLUGINS = ('map', 'map_control', 'map_delivery')\n"
+      "def map_left_out(profile) -> bool:\n    return any(i in profile.disabled for i in _MAP_PLUGINS)\n"
+      "_profile = current()\n"
+      "_EVENTS = frozenset({'map_layer'}) if map_left_out(_profile) else frozenset()\n"
+      "PLUGIN = Plugin(id='doubler', peers=BOTH, order=96, events=_EVENTS)\n"},
+     "the manifest's events is computed when the module is imported: it names _EVENTS, which is a conditional"),
+    ({"__init__.py": _HEAD + "from agent_runtime.plugins.profile import THING\n"
+      "PLUGIN = Plugin(id='doubler', peers=BOTH, order=1, events=THING)\n"},
+     "it names THING from agent_runtime.plugins.profile"),
+    ({"__init__.py": _HEAD + "def ev():\n    return frozenset()\nPLUGIN = Plugin(id='doubler', peers=BOTH, order=1, events=ev())\n"},
+     "it calls ev()"),
+    ({"__init__.py": _HEAD + "E = frozenset()\nE = frozenset({'map_layer'})\n"
+      "PLUGIN = Plugin(id='doubler', peers=BOTH, order=1, events=E)\n"}, "names E, which is assigned 2 times"),
+    ({"__init__.py": _HEAD + "E = frozenset()\ndef f():\n    global E\n    E = frozenset({'a'})\n"
+      "PLUGIN = Plugin(id='doubler', peers=BOTH, order=1, events=E)\n"}, "is changed by a function (global E)"),
+    ({"__init__.py": _HEAD + "import dataclasses\n_B = Plugin(id='doubler', peers=BOTH, order=1)\n"
+      "PLUGIN = dataclasses.replace(_B, events=frozenset())\n"}, "binds PLUGIN to something other than Plugin(...)"),
+    ({"__init__.py": _HEAD + "F = dict(id='doubler', peers=BOTH, order=1)\nPLUGIN = Plugin(**F)\n"},
+     "unpacks the manifest's fields"),
+    ({"__init__.py": _HEAD + "def pick():\n    return None\n_W = pick()\n"
+      "PLUGIN = Plugin(id='doubler', peers=BOTH, order=1, when=_W)\n"}, "the manifest's when is computed"),
+    ({"__init__.py": _HEAD + "PLUGIN = Plugin(id='doubler', peers=BOTH, order=1)\n",
+      "late.py": "from . import PLUGIN\ndef f():\n    PLUGIN.events = frozenset({'map_layer'})\n"},
+     "names PLUGIN outside its definition"),
+    ({"__init__.py": _HEAD + "from .panel import PANEL\nPLUGIN = Plugin(id='doubler', peers=BOTH, order=1, panel=PANEL)\n",
+      "panel.py": "PANEL = {'title': 'x'}\ndef f():\n    PANEL['title'] = 'y'\n"},
+     "names PANEL outside the manifest"),
+    ({"__init__.py": _HEAD + "from . import live\nPLUGIN = Plugin(id='doubler', peers=BOTH, order=1, "
+      "events=frozenset({live.EVENT}))\n",
+      "live.py": "from agent_runtime.plugins.profile import current\nEVENT = 'map_layer' if current() else 'x'\n"},
+     "names EVENT, which is a conditional expression"),
+])
+def test_a_manifest_that_is_computed_rather_than_written_is_named(files, what):
+    found = ag.reach({f"{PKG}/doubler/{name}": src.encode() for name, src in files.items()}, "doubler")
+    assert any(what in f["what"] for f in found), found
+
+
+def test_a_manifest_written_down_across_the_package_passes():
+    files = {
+        "__init__.py": _HEAD + textwrap.dedent('''
+            from agent_runtime.plugins.manifest import ToolFlags
+            from . import live as _live
+            from .sel import FIELDS, read
+            A, B = "map_layer", "map_action"
+            FLAG = "DOUBLER_ON"
+            PANEL = {"title": "Doubler", "elements": [{"kind": "text", "text": "x"}]}
+
+            def hook(ctx):
+                return FIELDS
+
+            PLUGIN = Plugin(
+                id="doubler", peers=BOTH, order={"analyze": 1, "code": 2},
+                events=frozenset({A, B, _live.EVENT}), request_fields=FIELDS, read_request=read,
+                about="doubles " "numbers", enabled_by=f"{FLAG}=1", requires_flag=FLAG,
+                when=hook, after_tool=_live.after, prompt_sections=lambda ctx: [],
+                flags={"double": ToolFlags(idempotent=False)}, panel=PANEL,
+            )
+            '''),
+        "live.py": "EVENT = 'doubled'\ndef after(*a):\n    return EVENT\n",
+        "sel.py": "FIELDS = frozenset({'doublerField'})\ndef read(request):\n    return [f for f in FIELDS]\n",
+    }
+    assert ag.reach({f"{PKG}/doubler/{n}": s.encode() for n, s in files.items()}, "doubler") == []
+    # The manifest may live in another file of the package, imported by name.
+    moved = {"__init__.py": "from .core import PLUGIN\n",
+             "core.py": _HEAD + "PLUGIN = Plugin(id='doubler', peers=BOTH, order=1)\n"}
+    assert ag.reach({f"{PKG}/doubler/{n}": s.encode() for n, s in moved.items()}, "doubler") == []
+
+
+def test_every_shipped_package_writes_its_manifest_down():
+    root = Path(__file__).resolve().parents[2] / PKG
+    for package in sorted(p for p in root.iterdir() if p.is_dir() and (p / "__init__.py").exists()):
+        files = {f"{PKG}/{package.name}/{f.relative_to(package).as_posix()}": f.read_bytes()
+                 for f in package.rglob("*.py")}
+        assert ag.manifest_written(files, package.name) == [], package.name
+
+
 def test_reach_refuses_compiled_or_unparseable_files():
     found = ag.reach({f"{PKG}/doubler/fast.so": b"\x7fELF", f"{PKG}/doubler/x.py": b"def (:\n"}, "doubler")
     whats = " ".join(f["what"] for f in found)
