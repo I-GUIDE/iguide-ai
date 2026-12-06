@@ -29,8 +29,17 @@ from agent_runtime.plugins.manifest import BOTH, Plugin
 
 logger = logging.getLogger(__name__)
 
-#: Seconds the probe waits. The model list answers in well under a second when the service is up.
-PROBE_TIMEOUT_S = float(os.getenv("AGENT_SERVICE_PROBE_TIMEOUT_S", "3") or 3)
+#: Seconds the probe waits unless AGENT_SERVICE_PROBE_TIMEOUT_S says otherwise. The model list
+#: answers in well under a second when the service is up. Read at each probe, never at import
+#: (stage 312: the gate refuses a package that reads the environment while it is imported).
+PROBE_TIMEOUT_S = 3.0
+
+
+def probe_timeout() -> float:
+    try:
+        return float(os.getenv("AGENT_SERVICE_PROBE_TIMEOUT_S", "") or PROBE_TIMEOUT_S)
+    except ValueError:
+        return PROBE_TIMEOUT_S
 #: How long an answer is kept: an up service is asked again after five minutes, a down one after
 #: one, so a recovered service is back within a minute.
 UP_TTL_S, DOWN_TTL_S = 300.0, 60.0
@@ -46,10 +55,11 @@ def _probe_rs_embed() -> Tuple[bool, str]:
 
     from agent_runtime.rs_embed_tools import RS_EMBED_URL
 
+    timeout = probe_timeout()
     try:
-        resp = requests.get(f"{RS_EMBED_URL}/api/models", timeout=PROBE_TIMEOUT_S)
+        resp = requests.get(f"{RS_EMBED_URL}/api/models", timeout=timeout)
     except requests.Timeout:
-        return False, f"no answer within {PROBE_TIMEOUT_S:g} s"
+        return False, f"no answer within {timeout:g} s"
     except Exception as exc:  # noqa: BLE001 - refused, unresolvable, reset
         return False, f"could not be reached ({type(exc).__name__})"
     if resp.status_code >= 400:

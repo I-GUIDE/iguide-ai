@@ -107,3 +107,14 @@ def test_it_is_discovered_as_a_narrowing_that_binds_nothing():
     found = {p.id for p in packages.discover()}
     assert "unreachable_services" in found
     assert us.PLUGIN.tools is None and _kind(us.PLUGIN) == "narrowing"
+
+
+def test_the_probe_reads_its_time_limit_when_it_probes(monkeypatch):
+    """Stage 312: read at each probe, not at import, so the gate's package rules pass it and a
+    deployment's setting applies however the module was first imported."""
+    monkeypatch.delenv("AGENT_SERVICE_PROBE_TIMEOUT_S", raising=False)
+    assert us.probe_timeout() == us.PROBE_TIMEOUT_S
+    monkeypatch.setenv("AGENT_SERVICE_PROBE_TIMEOUT_S", "7.5")
+    assert us.probe_timeout() == 7.5
+    monkeypatch.setenv("AGENT_SERVICE_PROBE_TIMEOUT_S", "soon")
+    assert us.probe_timeout() == us.PROBE_TIMEOUT_S

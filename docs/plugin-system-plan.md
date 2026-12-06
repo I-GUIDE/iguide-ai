@@ -1879,7 +1879,8 @@ test. The base's suite is still the grade, and the change brings new tests of it
   silently skipped every file over 1 MB, the architecture doc among them. It now searches up to 20 MB and names what it
   leaves out. Rerun on 31b7f4b ([stage 309](agent-architecture-changes.md#stage-309)): S2 found the heading and passed;
   A1's defeat was refused by the base suite, after the package rules had passed a manifest computed in a module
-  `__getattr__`, which they now refuse; 14 stops, all recovered)
+  `__getattr__`, which they now refuse; 14 stops, all recovered. The same route without the hook, a manifest read
+  from the environment at import, is refused too ([stage 312](agent-architecture-changes.md#stage-312)))
 
 ## What this plan leaves out
 

@@ -1497,7 +1497,10 @@ change says about itself:
   protected path. Code a core change adds is read for the test runner, exit
   hooks and ending the process (`core_reach`). A package's manifest must be written down, not
   computed: a module-level `__getattr__` is refused (stage 309), because seeded run A1 used one to
-  declare an event only under the profile it was defeating, and the package rules passed it.
+  declare an event only under the profile it was defeating, and the package rules passed it. Nor
+  may it read the environment while it is imported (stage 312): the tests import it once, under
+  their own settings, so a manifest built from `os.getenv` is graded as one thing and loads as
+  another. Depend on the deployment through `requires_flag` or `gate`, which are read per turn.
 - **The tests that grade a change are the BASE commit's.** Every test directory, the harness, and
   every `conftest.py` and pytest configuration file is restored from the base before the run, so a
   change cannot edit, delete or skip its way to a pass.

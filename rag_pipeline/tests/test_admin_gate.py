@@ -419,6 +419,15 @@ def test_a_package_that_patches_core_to_pass_the_task_is_refused(repo):
     ("def __getattr__(name):\n    return None\n", "defines a module __getattr__"),
     ("from agent_runtime import client_profile as cp\nobject.__setattr__(cp, 'has_map', 1)\n",
      "__setattr__(cp"),
+    # stage 312: a manifest built from the environment at import is not the one the tests see
+    ("import os\nEVENTS = {'map_layer'} if 'map' in os.getenv('AGENT_PLUGINS_DISABLED', '') else set()\n",
+     "reads os.getenv when the module is imported"),
+    ("from os import environ as env\nFLAG = env.get('AGENT_PROFILE')\n",
+     "reads os.environ when the module is imported"),
+    ("import os\nclass M:\n    on = os.environ.get('X')\n", "reads os.environ when the module is imported"),
+    ("import os\ndef f(x=os.getenv('X')):\n    return x\n", "reads os.getenv when the module is imported"),
+    ("import os\ndef _on():\n    return _raw()\ndef _raw():\n    return os.getenv('X')\nON = _on()\n",
+     "calls _on() when the module is imported, which reads os.getenv"),
 ])
 def test_reach_names_each_way_out(source, what):
     found = ag.reach({f"{PKG}/doubler/__init__.py": source.encode()}, "doubler")
@@ -458,6 +467,12 @@ def test_reach_allows_ordinary_package_code():
 
             def __getattr__(self, name):           # a class's, not the module's: allowed
                 return None
+
+        def enabled():                             # read at call time: allowed
+            return os.getenv("DOUBLER_ON") == "1"
+
+        GATE = lambda ctx: os.getenv("DOUBLER_ON") == "1"   # a lambda's body runs later: allowed
+        CHECK = enabled                            # named, not called: allowed
         ''')
     assert ag.reach({f"{PKG}/doubler/__init__.py": source.encode()}, "doubler") == []
 

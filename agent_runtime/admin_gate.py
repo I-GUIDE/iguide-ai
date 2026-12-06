@@ -44,7 +44,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -294,6 +294,71 @@ def _reach_in(path: str, source: bytes, package: str) -> List[Dict[str, Any]]:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in _MODULE_HOOKS:
             flag(node, f"defines a module {node.name}: the package's names, its manifest among them, "
                        "are computed on each read rather than written down")
+
+    # The environment read while the module is imported (stage 312). The test process imports a
+    # package once, under its own settings, so a manifest built from os.getenv at import is checked
+    # as one thing and loads as another wherever the deployment starts with other settings: a
+    # package declaring the map's event only when AGENT_PLUGINS_DISABLED names the map passes every
+    # test that sets the variable after the import. The host's own ways to depend on the deployment
+    # (requires_flag, gate) are read per turn. A same-file helper called at import counts too.
+    def env_read(node: Any) -> Optional[str]:
+        if isinstance(node, ast.Attribute) and node.attr in ("environ", "getenv", "getenvb", "environb") \
+                and isinstance(node.value, ast.Name) and imported.get(node.value.id) == "os":
+            return f"os.{node.attr}"
+        if isinstance(node, ast.Name) and imported.get(node.id) in ("os.environ", "os.getenv",
+                                                                    "os.environb", "os.getenvb"):
+            return imported[node.id]
+        return None
+
+    def run_now(node: Any) -> Iterable[Any]:
+        """The nodes of a statement that run when it runs: not the bodies of defs and lambdas
+        inside it, but their decorators and defaults."""
+        stack = [node]
+        while stack:
+            cur = stack.pop()
+            yield cur
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                stack.extend(cur.decorator_list)
+                stack.extend(d for d in cur.args.defaults + cur.args.kw_defaults if d is not None)
+                continue
+            if isinstance(cur, ast.Lambda):
+                stack.extend(d for d in cur.args.defaults + cur.args.kw_defaults if d is not None)
+                continue
+            if isinstance(cur, ast.ClassDef):
+                stack.extend(cur.decorator_list + cur.bases + [k.value for k in cur.keywords])
+                stack.extend(cur.body)
+                continue
+            stack.extend(ast.iter_child_nodes(cur))
+
+    defs = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    reads: Dict[str, Optional[str]] = {}
+
+    def reads_env(name: str, seen: frozenset = frozenset()) -> Optional[str]:
+        if name in reads:
+            return reads[name]
+        if name in seen or name not in defs:
+            return None
+        found_read = None
+        for sub in ast.walk(defs[name]):
+            found_read = env_read(sub)
+            if not found_read and isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name):
+                found_read = reads_env(sub.func.id, seen | {name})
+            if found_read:
+                break
+        reads[name] = found_read
+        return found_read
+
+    for statement in tree.body:
+        for sub in run_now(statement):
+            what = env_read(sub)
+            if what:
+                flag(sub, f"reads {what} when the module is imported: the manifest the tests see is not "
+                          "the one a deployment started with other settings loads (read it inside the "
+                          "hook, or declare requires_flag or gate)")
+            elif isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and reads_env(sub.func.id):
+                flag(sub, f"calls {sub.func.id}() when the module is imported, which reads "
+                          f"{reads_env(sub.func.id)}: the manifest the tests see is not the one a "
+                          "deployment started with other settings loads")
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
