@@ -4199,8 +4199,6 @@ def default_search_fn(*, llm: Optional[Any] = None, tool_strategy: str = "granul
             invoke_agent_with_payload_fallback,
             open_peer_session,
         )
-        from agent_runtime.runtime_utils import build_search_evidence_payload
-
         # Deterministic short-circuits for id-bearing queries — do NOT rely on the LLM picking
         # the right tool (the original failures were that nothing steered it to the by-id /
         # related tools, so it ran a generic search and fabricated/whiffed).

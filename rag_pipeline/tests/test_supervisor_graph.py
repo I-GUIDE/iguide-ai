@@ -1787,13 +1787,6 @@ def test_decider_knows_embedding_is_analyze_not_search():
     assert "needs code execution" in p
 
 
-def test_analysis_hints_cover_embedding_vocabulary():
-    from agent_runtime.intent_classifier import ANALYSIS_HINTS
-
-    for word in ("embed", "embedding", "satellite", "remote sensing", "segment"):
-        assert word in ANALYSIS_HINTS
-
-
 # --- a repeatedly failing tool gets routed around, not stopped on ------------------
 # Observed: regionalize(maxp) failed twice with a raw AttributeError, and the peer ENDED the
 # turn asking "I recommend switching to a manual implementation ... Let me know if you'd like

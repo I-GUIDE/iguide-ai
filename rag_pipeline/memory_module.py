@@ -233,13 +233,6 @@ def _current_owner() -> Optional[str]:
     return identity.current_user_id()
 
 
-def owner_of(memory_id: str) -> Optional[str]:
-    """Who owns this conversation, or None if it is unowned or does not exist."""
-    doc = get_memory(memory_id)
-    value = (doc or {}).get("owner_id")
-    return str(value).strip() or None if value else None
-
-
 def assert_owner(memory_id: str, *, allow_unowned: Optional[bool] = None,
                  allow_missing: bool = False) -> None:
     """Refuse to touch a conversation that belongs to someone else.

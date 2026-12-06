@@ -131,10 +131,6 @@ def provider_chain() -> List[str]:
     return chain or ["duckduckgo"]
 
 
-def default_provider() -> str:
-    return provider_chain()[0]
-
-
 # --- dedupe + relevance ---------------------------------------------------------
 
 

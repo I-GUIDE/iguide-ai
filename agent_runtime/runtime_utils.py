@@ -828,18 +828,3 @@ def build_llm_interaction_trace(
 # Search evidence payload builder
 # ---------------------------------------------------------------------------
 
-def build_search_evidence_payload(
-    query: str,
-    search_response: Any,
-    route_trace: Optional[Dict[str, Any]],
-) -> Dict[str, Any]:
-    """Bundle search results into a payload for analysis/code agents."""
-    search_summary = extract_final_answer(search_response) or ""
-    search_artifacts = extract_search_artifacts(search_response)
-    return {
-        "user_query": query,
-        "route_trace": route_trace,
-        "search_agent_summary": search_summary,
-        "search_agent_tool_calls": search_artifacts["tool_calls"],
-        "search_agent_tool_results": search_artifacts["tool_results"],
-    }

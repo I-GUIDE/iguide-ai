@@ -119,7 +119,6 @@ def _method_payload(extracted: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return payload
 
 
-
 # Set from the corpus, not guessed. 3,830 cells: median 328 characters, p75 894, p90 2,096.
 # A first guess of 700 cut off inside the p75 cell, and the agent said so exactly — "the
 # relevant explanatory cell is truncated before the weight values appear" — losing the numbers
@@ -222,11 +221,6 @@ def _os_client():
         ssl_assert_hostname=False, ssl_show_warn=False, timeout=30,
         max_retries=2, retry_on_timeout=True,
     )
-
-
-def _agent_index_target() -> str:
-    from extractors.indices import all_agent_indices
-    return ",".join(all_agent_indices())
 
 
 def _embedding(text: str) -> Optional[List[float]]:
@@ -593,7 +587,6 @@ def get_kb_block(doc_id: str, *, client=None) -> Dict[str, Any]:
         return {"doc_id": doc_id, "found": False}
     except Exception as exc:
         return {"doc_id": doc_id, "found": False, "note": f"{type(exc).__name__}: {exc}"}
-
 
 
 # --------------------------------------------------------------------------- #

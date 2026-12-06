@@ -314,7 +314,7 @@ def _format_documents(documents: List[Any], *, limit: int = 8, max_chars: int = 
 def extract_documents_from_search_evidence(payload: Any) -> List[Dict[str, Any]]:
     """Best-effort: pull structured documents out of a search-evidence payload.
 
-    Accepts the dict produced by ``runtime_utils.build_search_evidence_payload``
+    Accepts a search-evidence dict
     (``search_agent_tool_results`` = list of ``{name, content}`` where content is
     a JSON string from a granular search tool). Robust to varied backend shapes.
     """

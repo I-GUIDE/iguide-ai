@@ -19,8 +19,7 @@ RouteType = Literal["search", "analysis", "code", "direct_answer"]
 # ---------------------------------------------------------------------------
 # Tool-name sets
 #
-# These are the *canonical* names that tool_policy and intent_classifier
-# use to decide which tools an agent is allowed to call.  If a new MCP
+# These are the *canonical* names that tool_policy uses to decide which tools an agent is allowed to call.  If a new MCP
 # tool is added, register it in the appropriate set here.
 # ---------------------------------------------------------------------------
 ANALYSIS_TOOL_NAMES: set[str] = {

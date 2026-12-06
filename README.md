@@ -47,7 +47,6 @@ agent_runtime/                   Multi-agent orchestration (canonical home for a
   graph_nodes.py                 Tool factories that expose sub-agents (search/analysis/code/direct) as tools
   graph_state.py                 Type definitions, tool-name constants
   executor_factory.py            Agent prompts, LLM config, executor builders (full_pipeline + granular strategies)
-  intent_classifier.py           Query intent classification (analysis/code/discovery/hybrid) + tool routing
   tool_policy.py                 Tool filtering by intent
   skills.py                      Filesystem-backed SKILL.md skill discovery/loading
   agent_chat_service.py          Chat session management

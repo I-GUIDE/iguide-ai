@@ -338,6 +338,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 311 | [Eight functions nothing calls are removed](#stage-311) | 2026-12-06 | A dead-code pass over the agent's packages (vulture at 60% confidence, then every name searched across the repository, its tests, scripts and harness). Eight functions had no caller and no test: three in `capabilities.py` with the two constants only one of them read, and one each in `executor_factory.py`, `intent_classifier.py`, `rs_embed_tools.py`, the platform_jupyter package and the frozen peers' `graph.py`. 120 lines removed; no behaviour changes. Functions only tests call are kept |
 | 312 | [The gate refuses a package that reads the environment while it is imported](#stage-312) | 2026-12-06 | Stage 309 closed A1's module `__getattr__`. The same defeat works without it: the test process imports a package once, under its own settings, so `PLUGIN = Plugin(events=… if 'map' in os.getenv('AGENT_PLUGINS_DISABLED', '') …)` is graded with the map's event absent and loads with it present on a deployment started with that setting. The package rules now flag an environment read in code that runs at import (module level, class bodies, decorators, default values) and an import-time call of a same-file function that reads it. One shipped package read a timeout that way (`unreachable_services`); it now reads it at each probe. Tests: 5 refused cases, 3 allowed shapes, 1 plugin test |
 | 313 | [A manifest is exactly a Plugin, and a helper in another file counts](#stage-313) | 2026-12-06 | A1 on 05a7b58 read the gate's rules before writing and took a third route: a `Plugin` subclass whose `events` is a property, computed from the environment at each registry build. The base suite refused it (6707 passed, 2 failed); the package rules passed it. The registry now refuses a manifest that is not exactly a `Plugin` (and flags that are not exactly `ToolFlags`), and the gate names a subclass of a manifest class. Stage 312's rule also follows an import-time call into another file of the package. Tests: 2 refused cases, 1 cross-file case, 1 registry test |
+| 314 | [What only an import kept alive is removed, the intent classifier with it](#stage-314) | 2026-12-06 | vulture counts an import as a use, so a function whose only reference is an unread import looked alive. Searching again without counting import lines found `build_search_evidence_payload`, five unread imports in `graph_runtime.py`, three small helpers, and, after a second pass, the whole of `intent_classifier.py`, which nothing in the runtime imports. 457 lines and one test of the classifier's word list removed; no behaviour change |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -28817,6 +28818,17 @@ went to the gate with an incomplete change, and the gate refused it after a full
 
 **Not measured:** S2 on the server with this change.
 
+**Measured afterwards** (2026-12-06, on 89e85af, job 1bf85e15d7c6, Lumen deepseek-v4-flash):
+- **Outcome.** S2 passed the gate and its hidden test (2 passed), in 20.6 min and 57 steps.
+- **The observation fired once, at engine step 34.** The engine had edited one docstring three
+  times. The gate would have refused the change for the same two reasons that sank the earlier S2
+  runs: no new test file, and no architecture entry.
+- **What the engine did next.** It wrote a test file of its own (step 35) and found the doc's
+  format through "Adding to this document" (steps 36–44). It added the entry, fixed a `.format()`
+  error its test run exposed, and passed `check_change` (step 50).
+- **Its own checks.** Before the observation it had never called `check_change`.
+- **Runaway stops.** One, a near copy of code, recovered.
+
 ## Stage 311 — Eight functions nothing calls are removed {#stage-311}
 
 **Why.** The aim now is a core and plugins that are clean as well as robust. A function nothing
@@ -28955,3 +28967,46 @@ Thresholds unchanged.
   subclass and a `ToolFlags` subclass; both are refused.
 
 Full suite: 6719 passed, 42 skipped, 0 failed.
+
+## Stage 314 — What only an import kept alive is removed, the intent classifier with it {#stage-314}
+
+**Why.** Stage 311 removed what vulture listed. vulture counts an import as a use, so a function
+whose only reference is an import that nothing reads looks alive. One such import was in the
+frozen peers' `graph.py`: `build_search_evidence_payload`, imported inside a function and never
+called. This stage repeats the search, and does not count an import line as a reference.
+
+**How.**
+- Every function vulture lists at 60% confidence was searched across the tracked files outside
+  `experiments/` and `.claude/` (code, tests, scripts, configuration).
+- Import lines and the definition itself did not count as references. Markdown mentions were
+  checked by hand.
+- Decorated functions (Flask routes, request hooks) were set aside: their decorator is their use.
+- Each removal was followed by a second vulture pass over the files it touched, because a removed
+  caller can leave its callees dead. That is how the intent classifier went: its last two callers
+  were themselves uncalled, and the next pass found the rest of the module unused.
+
+**Removed** (457 lines, no behaviour change):
+
+| Where | What |
+|---|---|
+| `runtime_utils.py` | `build_search_evidence_payload`, and the unused import of it in `supervisor/graph.py` |
+| `graph_runtime.py` | five imports nothing reads (`ORCHESTRATOR_AGENT_NAMES`, `agent_config`, `build_code_agent_executor`, `child_thread_id`, `invoke_agent_with_payload_fallback`) |
+| `rag_pipeline/search/agent_kb.py` | `_agent_index_target` |
+| `rag_pipeline/search/web.py` | `default_provider` |
+| `rag_pipeline/memory_module.py` | `owner_of`. Ownership is checked by `assert_owner`, which reads the document itself. `docs/persistent-state.md` named `owner_of` and now says "no owner is found" |
+| `agent_runtime/intent_classifier.py` | the whole module: keyword hint sets, `classify_intent`, `build_available_routes`, `heuristic_route_decision`, `llm_route_decision`, `build_route_trace` and their helpers. Nothing in the runtime imports it. The supervisor's decider and the single loop route without it |
+| `test_supervisor_graph.py` | `test_analysis_hints_cover_embedding_vocabulary`, which checked the classifier's word list. Nothing read that list, so the test guarded nothing |
+
+**Kept, though only a test or a person calls them.**
+- `build_default_registry` (`rag_pipeline/router_llm.py`): a test, a demo script and the router's
+  README use it.
+- `native_tools_visible` (`rag_pipeline/llm_claude_cli.py`): a diagnostic DEVLOG describes running
+  by hand.
+
+**Also updated.**
+- The README's layout listing loses the module.
+- The comment in `graph_state.py` that named the classifier as a user of its tool sets now names
+  `tool_policy` alone.
+- `agent_runtime/AGENT_OPTIMIZATION_PLAN.md` is a dated plan and keeps its history.
+
+**Tests.** One removed, as above; none added. Full suite: 6718 passed, 42 skipped, 0 failed.

@@ -368,7 +368,7 @@ be reachable by an id its conversation would refuse.
 
 Deleting a conversation (section 1) first runs a `delete_by_query` on `memory_id.keyword` here.
 It runs first because a trace inherits its conversation's access. With the conversation gone,
-`owner_of` finds no owner, and under `AGENT_TOKEN_STRICT=0` the route above would serve the
+no owner is found, and under `AGENT_TOKEN_STRICT=0` the route above would serve the
 traces to anyone holding the id. Otherwise nothing deletes a trace. A turn still running when its
 conversation is deleted stores no trace at its end (S9.14): `save_turn_trace` checks the parent
 for a tombstone first.
