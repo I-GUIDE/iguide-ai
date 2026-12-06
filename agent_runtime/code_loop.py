@@ -680,10 +680,20 @@ class OwnPeerSession:
                 try:
                     log.close_step(run)
                     if log.exhausted(run):
-                        logger.warning("code loop run %s ended: %d consecutive steps added "
-                                       "nothing", run, turn_log.PROGRESS_LIMIT)
-                        history.append(_with_id(AIMessage(content=progress_stop_text())))
-                        return
+                        # The owner's own check is asked first, once (stage 310): the progress
+                        # rule ended admin runs before their end-of-run check could say the change
+                        # lacked its test and its entry, and the gate refused them a grade later.
+                        owed = self._own_check(history, start, fired) if step < limit else None
+                        if owed is None:
+                            logger.warning("code loop run %s ended: %d consecutive steps added "
+                                           "nothing", run, turn_log.PROGRESS_LIMIT)
+                            history.append(_with_id(AIMessage(content=progress_stop_text())))
+                            return
+                        fired.add(owed[0])
+                        self.checks_handled.add(owed[0])
+                        log.forgive(run)
+                        history.append(_with_id(HumanMessage(content=owed[1])))
+                        self._observe(history[-1])
                 except Exception:  # noqa: BLE001 - progress accounting must never cost the call
                     pass
             self._add_step_context(history, start, step)
@@ -870,6 +880,34 @@ class OwnPeerSession:
         except Exception:  # noqa: BLE001 - a plugin's note must never cost the step
             logger.exception("code loop: step context could not be added")
 
+    def _own_check(self, history: List[BaseMessage], start: int,
+                   fired: set) -> Optional[tuple]:
+        """``(check, observation)`` for the first of the owner's checks that has not continued
+        this run and fails now, or None. Asked when the run is ending, by the model's choice or by
+        the progress rule."""
+        if not self.own_checks:
+            return None
+        answer_now = ""
+        try:
+            from agent_runtime.runtime_utils import extract_final_answer
+
+            answer_now = extract_final_answer({"messages": history[start:]}) or ""
+        except Exception:  # noqa: BLE001
+            pass
+        for name, check in self.own_checks:
+            if name in fired:
+                continue
+            try:
+                observation = check(answer_now)
+            except Exception:  # noqa: BLE001 - a check must never cost the answer
+                logger.warning("code loop: own check %s skipped", name, exc_info=True)
+                continue
+            if observation:
+                logger.info("code loop run %s: %s check failed; continuing the run",
+                            turn_log.active_run(), name)
+                return name, str(observation)
+        return None
+
     def _final_check(self, history: List[BaseMessage], start: int,
                      fired: set) -> Optional[tuple]:
         """``(check, observation)`` for the first supervisor check the ending reply fails, or None.
@@ -885,26 +923,9 @@ class OwnPeerSession:
         (it is stopping legitimately), and the map check for a chat-only client (no map) and for
         a peer that cannot deliver a layer (nothing to tell it to call).
         """
-        if self.own_checks:
-            answer_now = ""
-            try:
-                from agent_runtime.runtime_utils import extract_final_answer
-
-                answer_now = extract_final_answer({"messages": history[start:]}) or ""
-            except Exception:  # noqa: BLE001
-                pass
-            for name, check in self.own_checks:
-                if name in fired:
-                    continue
-                try:
-                    observation = check(answer_now)
-                except Exception:  # noqa: BLE001 - a check must never cost the answer
-                    logger.warning("code loop: own check %s skipped", name, exc_info=True)
-                    continue
-                if observation:
-                    logger.info("code loop run %s: %s check failed; continuing the run",
-                                turn_log.active_run(), name)
-                    return name, str(observation)
+        owed = self._own_check(history, start, fired)
+        if owed is not None:
+            return owed
         if not checks_enabled():
             return None
         from agent_runtime.client_profile import has_map

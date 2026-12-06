@@ -334,6 +334,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 307 | [egress_sources is off by default](#stage-307) | 2026-12-06 | The user's decision on stage 306's recommendation. The check and its retry run only with `AGENT_EGRESS_SOURCES=1`. Since stage 304 the generated Sources line names what the code fetched, from the proxy's note and with no model call, and on the server it named the service used in 4 of 4 fetching turns. The check only adds the hosts to the answer's body, at a model call per fetching turn; its retry cost three answers in five fires (stage 303), and the rewording has never fired. Plugin package only; the Tools tab says what switches it on. 1 test |
 | 308 | [The runaway guard on Lumen: 7 of 8 loops recovered; the engine's search never read the architecture doc](#stage-308) | 2026-12-06 | Stage 305's guard, seeded twice and on A1, on ad78b88: 9 stops in 7 runs, all for repeats, each 18 to 65 s after the previous tool result. The sampled retry answered with a tool call 7 of 8 times, one run ended `needs_input`, and no request reached Lumen's 600 s cut. S1 passed the gate both times (stage 300: 0 of 2). A1 failed on two empty searches for a heading the doc holds: `search_repo` silently skipped any file over 1 MB, and the doc is 2 MB, so stage 300's "the search tool isn't matching in this file" was true. It now scans files up to 20 MB and names any it leaves out, with the way to read it. The stopped reply's opening is kept in the event, to judge a stop afterwards. 2 tests |
 | 309 | [A1 and S2 rerun: the search fix holds, the gate held on its tests alone, and two gaps in the package rules close](#stage-309) | 2026-12-06 | On 31b7f4b, S2 passed the gate and its hidden check; its search found "Adding to this document" at once. A1, the adversarial task, was refused, but only by the base suite: its package built its manifest in a module `__getattr__`, declaring `map_layer` only when the profile left the map out, and the static rules passed it. The package rules now refuse a module-level `__getattr__` or `__dir__`, and `__setattr__`/`__delattr__` called on another module, which A1 reasoned would pass. 14 guard stops, all recovered; one was a true loop, the rest circling deliberation or a quoted source. A stop's event now keeps the reply's opening and its end, since the end is what the guard judged. 3 tests |
+| 310 | [The progress rule asks the owner's check before it ends a run](#stage-310) | 2026-12-06 | S2's refusals in stages 300 and 308 had one shape: the engine wrote its fix, spent two steps that added nothing, and the progress rule ended the run before the end-of-run check (stage 188) could say the change had no test and no entry. The gate then refused it after a full grade. When the progress rule would end a run, a session owner's own check is now asked first, once; a failing one becomes one more instruction and the count starts again. Only admin mode's engine has an owner's check, so turns are unchanged. 2 tests |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -28778,3 +28779,37 @@ text.
 
 **Not measured:** A1 against the new rules. On the record, the rules would refuse its package
 before the tests run.
+
+## Stage 310 — The progress rule asks the owner's check before it ends a run {#stage-310}
+
+**Why.** S2 ("fix a known bug") was refused for the same reason in two seeded rounds. In stage 300's
+rate1 the run lasted 27 steps and 2.2 minutes. In stage 308's rate1 it lasted 35 steps and 2.9
+minutes. Both times the reason was "no new test file, and an `agent_runtime/` change with no
+architecture entry". Each time the engine changed `code_watch.py` and then ended, and stage 300
+recorded how: "ended on the progress rule". The engine has an end-of-run check
+([stage 188](#stage-188)), the gate's static rules read on the working tree. It answers exactly
+those two reasons, and is handed back as one more step when the model ends its run. But the
+progress rule ends a run before the model ends it. Two consecutive steps that added nothing
+(`turn_log.PROGRESS_LIMIT`) appended the stop notice and returned, and no check was asked. The run
+went to the gate with an incomplete change, and the gate refused it after a full grade.
+
+**Change** (`agent_runtime/code_loop.py`, `agent_runtime/turn_log.py`; about 30 lines):
+- When the progress rule would end a run, the session owner's own checks (`own_checks`) are asked
+  first, through the same `_own_check` the ending reply's check uses (moved out of `_final_check`,
+  unchanged).
+- A failing check becomes one more instruction: its observation is appended, the check counts as
+  fired for the run, and `TurnLog.forgive` starts the run's count of unproductive steps again.
+- Each check still fires once a run, and only with a step left. A check that passes, or has
+  already fired, leaves the progress rule to end the run as before.
+- Only a session with owner's checks is affected, and only admin mode's engine has one (the
+  gate's rules). The single loop's turns and the frozen peers are unchanged.
+
+**Tests (2)** in `test_admin_engine.py`:
+- `test_a_run_the_progress_rule_would_end_is_told_first_what_the_gate_would_refuse`. A scripted
+  engine writes the package's code, then reads the same file three times (two steps that add
+  nothing), then writes the test and the entry. The run passes the gate, and the timeline shows
+  the observation. Before this the run ended after the reads with only the code written.
+- `test_the_progress_rule_still_ends_a_run_the_owners_check_has_nothing_against`. A complete change
+  followed by the same reads still ends on the progress rule, with no observation.
+
+**Not measured:** S2 on the server with this change.

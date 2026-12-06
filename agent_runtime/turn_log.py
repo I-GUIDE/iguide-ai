@@ -319,6 +319,13 @@ class TurnLog:
         r = self._runs.get(run or "")
         return bool(r) and r["unproductive"] >= PROGRESS_LIMIT
 
+    def forgive(self, run: Optional[str]) -> None:
+        """Start the run's count of unproductive steps again. For a session owner's check that
+        hands the run one more instruction when the progress rule would end it (stage 310)."""
+        r = self._runs.get(run or "")
+        if r:
+            r["unproductive"] = 0
+
     def run_was_productive(self, run_id: str) -> bool:
         """A run is productive when it added a new successful result, a new answer, or a new
         request for what it is missing."""

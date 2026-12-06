@@ -1070,3 +1070,54 @@ def test_a_large_file_is_searched_and_one_left_out_is_named(repo, monkeypatch):
     assert left_out["skipped"] == [{"path": "docs/agent-architecture-changes.md",
                                     "bytes": doc.stat().st_size}]
     assert "read_repo_file and a line range" in left_out["note"]
+
+
+def test_a_run_the_progress_rule_would_end_is_told_first_what_the_gate_would_refuse(source):  # noqa: F811
+    """Stage 310: in seeded runs S2 (stages 300 and 308) the engine wrote its fix, then spent two
+    steps that added nothing, and the progress rule ended the run before its end-of-run check could
+    say the change had no test and no entry. The gate refused it a grade later. The owner's check
+    is now asked before the progress rule ends a run, once."""
+    init, test = f"{PKG}/doubler/__init__.py", f"{PKG_TESTS}/doubler/test_doubler.py"
+    steps = [("write_package_file", {"path": init, "content": PLUGIN[init]})]
+    steps += [("read_repo_file", {"path": init})] * 3          # the last two add nothing
+    steps += [("write_package_file", {"path": f"{PKG_TESTS}/doubler/__init__.py", "content": ""}),
+              ("write_package_file", {"path": test, "content": PLUGIN[test]}),
+              ("add_architecture_entry", {"text": ENTRY}), ("run_package_tests", {"package": "doubler"})]
+    replies = [AIMessage(content="", tool_calls=[_call(n, a, i)]) for i, (n, a) in enumerate(steps)]
+    replies.append(AIMessage(content="Added the doubler plugin with its test and entry; 1 passed."))
+    seen = []
+
+    def engine(work, prompt):
+        out = ae.agent_engine(work, prompt, llm=ScriptedModel(messages=iter(replies)),
+                              runner=admin_gate.local_runner)
+        seen.append(out["transcript"])
+        return out
+
+    job = ar.start("Add a doubler plugin", "admin-1", engine=engine, dry_run=True, background=False)
+    assert job["state"] == "graded" and job["verdict"] == "pass", job.get("error")
+    assert "[Stopped" not in seen[0]
+    told = [e for e in ar.events(job["id"], "admin-1") if "Before the run ends" in json.dumps(e)]
+    assert told, "the timeline shows the check that kept the run going"
+
+
+def test_the_progress_rule_still_ends_a_run_the_owners_check_has_nothing_against(source):  # noqa: F811
+    """The check is asked once and only when it fails: a run whose change already passes the
+    rules, or that already had its check, still ends on the progress rule."""
+    from agent_runtime.executor_factory import progress_stop_text
+
+    init = f"{PKG}/doubler/__init__.py"
+    steps = [("write_package_file", {"path": p, "content": t}) for p, t in PLUGIN.items()]
+    steps += [("add_architecture_entry", {"text": ENTRY})]
+    steps += [("read_repo_file", {"path": init})] * 3
+    replies = [AIMessage(content="", tool_calls=[_call(n, a, i)]) for i, (n, a) in enumerate(steps)]
+    replies.append(AIMessage(content="never reached"))
+    out = {}
+
+    def engine(work, prompt):
+        out.update(ae.agent_engine(work, prompt, llm=ScriptedModel(messages=iter(replies)),
+                                   runner=admin_gate.local_runner))
+        return out
+
+    ar.start("Add a doubler plugin", "admin-1", engine=engine, dry_run=True, background=False)
+    assert progress_stop_text() in out["transcript"]
+    assert "Before the run ends" not in out["transcript"]
