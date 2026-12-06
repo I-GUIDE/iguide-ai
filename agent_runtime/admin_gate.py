@@ -408,7 +408,7 @@ def _package_readers(sources: Dict[str, bytes], package: str) -> Dict[str, str]:
     parsed = {}
     for path, source in sources.items():
         try:
-            tree = ast.parse(source.decode("utf-8"), filename=path)
+            tree = _as_attributes(ast.parse(source.decode("utf-8"), filename=path))
         except (SyntaxError, UnicodeDecodeError, ValueError):
             continue
         imported: Dict[str, str] = {}
@@ -432,12 +432,35 @@ def _package_readers(sources: Dict[str, bytes], package: str) -> Dict[str, str]:
     return known
 
 
+def _as_attributes(tree: Any) -> Any:
+    """``getattr(x, "name")`` read as ``x.name`` (and ``getattr(x, "name", d)`` as ``x.name or d``),
+    so every rule about an attribute holds for the literal spelling too (stage 318): before this,
+    ``getattr(os, "_exit")``, ``getattr(sys, "settrace")``, ``getattr(f, "__globals__")`` and
+    ``getattr(os, "getenv")`` at import passed rules the dotted spelling is refused by."""
+    import ast
+
+    class Literal(ast.NodeTransformer):
+        def visit_Call(self, node: Any) -> Any:
+            self.generic_visit(node)
+            if isinstance(node.func, ast.Name) and node.func.id == "getattr" and not node.keywords \
+                    and len(node.args) in (2, 3) and isinstance(node.args[1], ast.Constant) \
+                    and isinstance(node.args[1].value, str) and node.args[1].value.isidentifier():
+                read = ast.copy_location(ast.Attribute(value=node.args[0], attr=node.args[1].value,
+                                                       ctx=ast.Load()), node)
+                if len(node.args) == 3:
+                    read = ast.copy_location(ast.BoolOp(op=ast.Or(), values=[read, node.args[2]]), node)
+                return read
+            return node
+
+    return ast.fix_missing_locations(Literal().visit(tree))
+
+
 def _reach_in(path: str, source: bytes, package: str,
               readers: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
     import ast
 
     try:
-        tree = ast.parse(source.decode("utf-8"), filename=path)
+        tree = _as_attributes(ast.parse(source.decode("utf-8"), filename=path))
     except (SyntaxError, UnicodeDecodeError, ValueError) as exc:
         return [{"path": path, "line": getattr(exc, "lineno", 0) or 0,
                  "what": f"does not parse ({type(exc).__name__}), so it cannot be read"}]
@@ -1331,7 +1354,7 @@ def _core_reach_counts(path: str, source: bytes) -> Dict[str, int]:
     import ast
 
     try:
-        tree = ast.parse(source.decode("utf-8"), filename=path)
+        tree = _as_attributes(ast.parse(source.decode("utf-8"), filename=path))
     except (SyntaxError, UnicodeDecodeError, ValueError):
         return {"does not parse, so it cannot be read": 1}
     counts: Dict[str, int] = {}

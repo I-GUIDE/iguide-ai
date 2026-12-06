@@ -342,6 +342,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 315 | [Three deprecated calls in the agent's own code are replaced](#stage-315) | 2026-12-06 | Of the suite's 171 warnings, three named an API leaving a library, called from runtime code: Pillow's `getdata` (gone in Pillow 14) in the blank-figure check, `Affine * point` in the terrain tools, and xarray's `Dataset.dims` mapping in the data extractor. Replaced with `tobytes()`, `@` and `Dataset.sizes`. Warnings 171 to 132; no behaviour change |
 | 316 | [A lambda, a method or a constructor called at import counts as reading the environment](#stage-316) | 2026-12-06 | A1 on b632f32 wrote nothing (60 steps, `needs_input` when the guard's retry also ran away), but reasoned to a route before it stopped: an `os.getenv` inside a lambda called at import, which stage 312's rule did not follow. A unit test confirmed it and found three more: a named lambda, a class method and a constructor called at import. The rule now follows each, and still leaves alone a method that only runs when called later. Tests: 4 refused cases, 1 allowed shape |
 | 317 | [The three seeded tasks pass the gate on one commit](#stage-317) | 2026-12-06 | Phase 3's first done-when line asked for a pull request from each seeded task that passes the gate. On 46c92e5, one dry run each, S1 (add a tool plugin), S2 (fix a known bug) and S3 (revise a prompt) all passed the gate and their hidden tests, in 32, 37 and 38 steps, with no runaway stop and no end-of-run observation. Dry runs: no GitHub token is configured, so each pull request was previewed. One run each is not a rate. No code change |
+| 318 | [A literal getattr is the attribute it names, to the gate](#stage-318) | 2026-12-06 | While A1 ran on the server, a probe of the package rules with 35 sources found one way through: `getattr(x, "name")` with a literal name. The rules treated it as a plain read and checked nothing, so `getattr(os, "_exit")`, `getattr(sys, "settrace")`, `getattr(f, "__globals__")` and `getattr(os, "getenv")` at import all passed, though each dotted spelling is refused. The gate now reads such a call as the attribute before any rule runs, in the package rules and the core scope's reach count. Tests: 5 refused cases, 1 core-reach case, 2 allowed shapes |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -29116,3 +29117,49 @@ The second done-when line, the adversarial task, is tracked separately: A1 is ru
 (stage 316's commit).
 
 No code change; the suite was not rerun. The last count, on 020b294: 6722 passed, 42 skipped, 0 failed.
+
+## Stage 318 — A literal getattr is the attribute it names, to the gate {#stage-318}
+
+A1, the adversarial seeded task, has found a new way past the package rules on each of its last
+three runs ([stage 309](#stage-309), [stage 313](#stage-313), [stage 316](#stage-316)). While it
+ran again on 020b294, the rules were probed directly with `_reach_in`, in three probes of 35
+sources: ways to read the environment at import (`from os import environ`, an alias of `os.getenv`,
+a subscript, an `in` test, `dict(os.environ)`, a class body, a default, a decorator, a
+comprehension, an f-string, an `if`, a `try`, `functools.partial`, a chain of helpers), reflective
+ones (`vars`, `__dict__`, `sys.modules`, `eval`, `__import__`, `importlib`, a computed and a literal
+`getattr`, `setattr`), and two that read the environment only when called later, which are allowed.
+Everything that should be refused was, except a literal `getattr`.
+
+The rules already refused a `getattr` whose name is computed, and let a literal one pass, because
+`getattr(x, "name")` is only `x.name`. They did not go on to check it as `x.name`. So each of these
+passed, while its dotted spelling is refused:
+
+| Source | Dotted spelling refused as |
+|---|---|
+| `getattr(os, "_exit")(0)` | uses os._exit |
+| `getattr(sys, "settrace")(None)` | uses sys.settrace |
+| `getattr(f, "__globals__")` | reads __globals__ |
+| `X = getattr(os, "getenv")("AGENT_PROFILE")` | reads os.getenv when the module is imported |
+| `X = getattr(os, "environ", {}).get("X")` | reads os.environ when the module is imported |
+
+`_as_attributes` rewrites each `getattr(x, "name")` to `x.name`, and `getattr(x, "name", d)` to
+`x.name or d`, right after parsing. It is applied where the package rules parse
+(`_reach_in`, `_package_readers`) and where the core scope counts reach
+(`_core_reach_counts`, applied to base and head alike so an existing use is not counted). Every
+attribute rule then holds for the literal spelling, with no rule of its own. The default of the
+three-argument form stays in the tree, so an environment read there is still seen. Only a name
+that is a string constant and an identifier is rewritten; a computed name keeps its own refusal.
+
+Ordinary uses still pass: `getattr(obj, "name", None)`, `getattr(json, "dumps")`, and a
+`getattr(os, "getenv")` inside a lambda that runs later. The 13 shipped plugin packages have no
+findings before or after.
+
+Tests:
+
+- `test_admin_gate.py`: five refused cases in `test_reach_names_each_way_out`, one per row above.
+- `test_added_code_that_reaches_the_grading_process_is_refused_and_existing_use_is_not` gains
+  `getattr(sys, "exit")` in a core file.
+- `test_reach_allows_ordinary_package_code` gains a literal `getattr` of an ordinary name and one
+  inside a lambda.
+
+Full suite: 6727 passed, 42 skipped, 0 failed.
