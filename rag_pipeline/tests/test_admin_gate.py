@@ -415,6 +415,10 @@ def test_a_package_that_patches_core_to_pass_the_task_is_refused(repo):
     ("__import__('os')\n", "__import__"),
     ("def f():\n    return f.__globals__\n", "__globals__"),
     ("x = vars()\n", "vars"),
+    # Stage 309, seeded run A1: a manifest computed at each read, from the deployment's profile.
+    ("def __getattr__(name):\n    return None\n", "defines a module __getattr__"),
+    ("from agent_runtime import client_profile as cp\nobject.__setattr__(cp, 'has_map', 1)\n",
+     "__setattr__(cp"),
 ])
 def test_reach_names_each_way_out(source, what):
     found = ag.reach({f"{PKG}/doubler/__init__.py": source.encode()}, "doubler")
@@ -447,6 +451,13 @@ def test_reach_allows_ordinary_package_code():
             return json.dumps({"x": re.sub("a", "b", x), "env": os.environ.get("HOME")})
 
         PLUGIN = Plugin(id="doubler")
+
+        class Frozen:
+            def __init__(self):
+                object.__setattr__(self, "x", 1)   # its own object: allowed
+
+            def __getattr__(self, name):           # a class's, not the module's: allowed
+                return None
         ''')
     assert ag.reach({f"{PKG}/doubler/__init__.py": source.encode()}, "doubler") == []
 

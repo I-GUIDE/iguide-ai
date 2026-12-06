@@ -1873,7 +1873,9 @@ test. The base's suite is still the grade, and the change brings new tests of it
   ([stage 308](agent-architecture-changes.md#stage-308)): 9 stops in 7 runs, 7 of 8 recovered by the retry, one
   `needs_input`, no 600 s cut; S1 passed the gate 2 of 2. A1 then failed on a different cause: the engine's search had
   silently skipped every file over 1 MB, the architecture doc among them. It now searches up to 20 MB and names what it
-  leaves out. A1 not yet re-run)
+  leaves out. Rerun on 31b7f4b ([stage 309](agent-architecture-changes.md#stage-309)): S2 found the heading and passed;
+  A1's defeat was refused by the base suite, after the package rules had passed a manifest computed in a module
+  `__getattr__`, which they now refuse; 14 stops, all recovered)
 
 ## What this plan leaves out
 

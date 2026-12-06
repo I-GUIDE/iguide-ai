@@ -144,6 +144,21 @@ def repeated_share(words: List[str], window: int = WINDOW, n: int = SHINGLE) -> 
     return sum(1 for g in recent if g in earlier) / len(recent)
 
 
+#: What a ``runaway`` event keeps of the stopped reply: its opening and its end. The event store
+#: cuts a string at 6,000 characters, which kept only the opening, while the guard judges the
+#: newest words: for 13 of 14 stops on the server the text that tripped it was not in the event
+#: (stage 309).
+REPLY_HEAD, REPLY_TAIL = 2_000, 3_500
+
+
+def recorded_reply(text: str) -> str:
+    """The stopped reply as an event keeps it: whole when short, else its opening and its end."""
+    if len(text) <= REPLY_HEAD + REPLY_TAIL + 100:
+        return text
+    cut = len(text) - REPLY_HEAD - REPLY_TAIL
+    return f"{text[:REPLY_HEAD]}\n[... {cut:,} characters ...]\n{text[-REPLY_TAIL:]}"
+
+
 def _model_name(llm: Any) -> Optional[str]:
     return getattr(llm, "model_name", None) or getattr(llm, "model", None)
 
@@ -197,7 +212,7 @@ class _GuardedBound:
                            "temperature", first)
             self._emit("runaway", reason=first.reason, chars=first.chars, attempt=1,
                        temperature=getattr(self._llm, "temperature", None), excerpt=first.excerpt,
-                       reply=first.text)
+                       reply=recorded_reply(first.text))
             retry = _at_default_temperature(self._llm).bind_tools(self._tools, **self._kwargs)
             try:
                 return retry.invoke(messages, config=_with_guard(config, RunawayGuard()), **kwargs)
@@ -206,7 +221,7 @@ class _GuardedBound:
                                "needs input", second)
                 self._emit("runaway", reason=second.reason, chars=second.chars, attempt=2,
                            temperature="provider default", excerpt=second.excerpt,
-                           reply=second.text)
+                           reply=recorded_reply(second.text))
                 raise NeedsInput(first, second, _model_name(self._llm)) from second
 
 

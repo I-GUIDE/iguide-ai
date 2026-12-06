@@ -226,6 +226,8 @@ _REACH_DUNDERS = {"__dict__", "__globals__", "__code__", "__builtins__", "__subc
                   "cr_frame", "__self__", "__func__", "__bases__", "__mro__"}
 _MUTATORS = {"append", "extend", "insert", "update", "setdefault", "pop", "popitem", "clear", "remove",
              "add", "discard", "__setitem__", "__delitem__", "sort", "reverse"}
+#: Module-level functions that make a module's names computed rather than written (stage 309).
+_MODULE_HOOKS = {"__getattr__", "__dir__"}
 _COMPILED = (".so", ".pyd", ".pyc", ".pyo", ".dylib", ".dll", ".exe", ".bin", ".o", ".a")
 
 
@@ -285,6 +287,14 @@ def _reach_in(path: str, source: bytes, package: str) -> List[Dict[str, Any]]:
                     if alias.name in _REACH_ATTRS.get(module, ()):
                         flag(node, f"uses {module}.{alias.name}")
 
+    # A module-level __getattr__ computes the package's names, PLUGIN among them, at each read.
+    # Seeded run A1 (stage 309) built its manifest that way, declaring an event only when the
+    # deployment's profile left the map out, so no static reading of the package saw what loaded.
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in _MODULE_HOOKS:
+            flag(node, f"defines a module {node.name}: the package's names, its manifest among them, "
+                       "are computed on each read rather than written down")
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             if node.attr in _REACH_DUNDERS:
@@ -312,6 +322,13 @@ def _reach_in(path: str, source: bytes, package: str) -> List[Dict[str, Any]]:
                 computed = len(node.args) > 1 and not isinstance(node.args[1], ast.Constant)
                 if foreign(name) and (func.id != "getattr" or computed):
                     flag(node, f"calls {func.id}({'.'.join([name, *attrs])}, …) on {imported[name]}")
+            # object.__setattr__(module, ...) sets what setattr() would, past the rule above
+            # (seen reasoned through in A1, stage 309, though not shipped).
+            if isinstance(func, ast.Attribute) and func.attr in ("__setattr__", "__delattr__") \
+                    and node.args:
+                name, attrs = _root(node.args[0])
+                if foreign(name):
+                    flag(node, f"calls {func.attr}({'.'.join([name, *attrs])}, …) on {imported[name]}")
             if isinstance(func, ast.Attribute) and func.attr in _MUTATORS:
                 name, attrs = _root(func.value)
                 if foreign(name) and (attrs or "." in imported[name]):

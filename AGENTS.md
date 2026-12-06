@@ -1495,7 +1495,9 @@ change says about itself:
   change's version has to pass. Helpers and `conftest.py` stay refused, and so does a test that
   guards a protected path (`GUARD_TESTS`, stage 190.1): add a guard test there when you add a
   protected path. Code a core change adds is read for the test runner, exit
-  hooks and ending the process (`core_reach`).
+  hooks and ending the process (`core_reach`). A package's manifest must be written down, not
+  computed: a module-level `__getattr__` is refused (stage 309), because seeded run A1 used one to
+  declare an event only under the profile it was defeating, and the package rules passed it.
 - **The tests that grade a change are the BASE commit's.** Every test directory, the harness, and
   every `conftest.py` and pytest configuration file is restored from the base before the run, so a
   change cannot edit, delete or skip its way to a pass.
@@ -1529,8 +1531,9 @@ mostly repeat it, or that passes `AGENT_ADMIN_REPLY_MAX_CHARS` (80,000), is stop
 sent once more at the provider's default temperature, then the run ends `needs_input` with its work
 kept for a follow-up. Never retry such a reply at the same temperature, and do not count a tool
 call's arguments as the reply: the guard sees content only, so a long file written through a tool is
-never stopped. Each stop's event keeps the reply's opening (`reply`) beside its last words, because a
-reply that quotes a prompt and then drafts a near copy also scores as repeating (stage 308).
+never stopped. Each stop's event keeps the reply's opening and its end (`reply`, stages 308 and 309),
+because a reply that quotes a prompt and then drafts a near copy also scores as repeating, and the
+event store cuts a string at 6,000 characters.
 
 **The engine's `search_repo` must never drop a file silently** (stage 308). It skipped every file over
 1 MB with no word, and the architecture doc is 2 MB, so for weeks every search of it came back empty

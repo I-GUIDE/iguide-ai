@@ -143,8 +143,9 @@ def test_a_runaway_is_asked_once_more_without_a_temperature_and_that_answer_is_u
     assert "temperature" not in lumen.bodies[1], "the provider's default, not the same request at 0"
     assert [(n, d["attempt"], d["reason"]) for n, d in events] == [("runaway", 1, "repeats")]
     stopped = events[0][1]
-    assert len(stopped["reply"]) == stopped["chars"] and stopped["reply"].startswith(LOOP), (
-        "stage 308: the whole stopped reply, so a stop can be judged afterwards")
+    assert stopped["reply"].startswith(LOOP) and stopped["reply"].endswith(stopped["excerpt"]), (
+        "stages 308 and 309: the stopped reply's opening and the end the guard judged")
+    assert len(stopped["reply"]) < 6_000, "within what the event store keeps of a string"
     time.sleep(0.2)
     assert lumen.hung_up == 1, "the stopped stream's connection was closed"
 
@@ -210,3 +211,11 @@ def test_an_admin_run_whose_engine_runs_away_twice_needs_input_and_a_follow_up_f
     again = ar.follow_up(job["id"], "admin-1", "The doubler is written; add its test and the entry.",
                          engine=second, background=False)
     assert again["state"] == "graded" and again["verdict"] == "pass", again.get("error")
+
+
+def test_an_event_keeps_a_short_reply_whole_and_a_long_one_by_its_two_ends():
+    assert rr.recorded_reply("short") == "short"
+    text = "A" * 3_000 + "B" * 10_000 + "C" * 4_000
+    kept = rr.recorded_reply(text)
+    assert kept.startswith("A" * rr.REPLY_HEAD) and kept.endswith("C" * rr.REPLY_TAIL)
+    assert "[... 11,500 characters ...]" in kept and len(kept) < 6_000
