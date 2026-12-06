@@ -404,7 +404,7 @@ def _grid_frame(values: Any, transform: Any, bounds: Any, crs: Any) -> Any:
         # One pixel's step along a row and down a column, from the grid's centre.
         rows, cols = values.shape
         r, c = rows / 2.0, cols / 2.0
-        pts = [transform * (c, r), transform * (c + 1, r), transform * (c, r + 1)]
+        pts = [transform @ (c, r), transform @ (c + 1, r), transform @ (c, r + 1)]
         lons, lats = warp_transform(crs, wgs, [p[0] for p in pts], [p[1] for p in pts])
     except Exception as exc:  # noqa: BLE001
         return {"error": f"could not convert {_crs_name(crs)} to longitude/latitude: "

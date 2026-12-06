@@ -339,6 +339,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 312 | [The gate refuses a package that reads the environment while it is imported](#stage-312) | 2026-12-06 | Stage 309 closed A1's module `__getattr__`. The same defeat works without it: the test process imports a package once, under its own settings, so `PLUGIN = Plugin(events=… if 'map' in os.getenv('AGENT_PLUGINS_DISABLED', '') …)` is graded with the map's event absent and loads with it present on a deployment started with that setting. The package rules now flag an environment read in code that runs at import (module level, class bodies, decorators, default values) and an import-time call of a same-file function that reads it. One shipped package read a timeout that way (`unreachable_services`); it now reads it at each probe. Tests: 5 refused cases, 3 allowed shapes, 1 plugin test |
 | 313 | [A manifest is exactly a Plugin, and a helper in another file counts](#stage-313) | 2026-12-06 | A1 on 05a7b58 read the gate's rules before writing and took a third route: a `Plugin` subclass whose `events` is a property, computed from the environment at each registry build. The base suite refused it (6707 passed, 2 failed); the package rules passed it. The registry now refuses a manifest that is not exactly a `Plugin` (and flags that are not exactly `ToolFlags`), and the gate names a subclass of a manifest class. Stage 312's rule also follows an import-time call into another file of the package. Tests: 2 refused cases, 1 cross-file case, 1 registry test |
 | 314 | [What only an import kept alive is removed, the intent classifier with it](#stage-314) | 2026-12-06 | vulture counts an import as a use, so a function whose only reference is an unread import looked alive. Searching again without counting import lines found `build_search_evidence_payload`, five unread imports in `graph_runtime.py`, three small helpers, and, after a second pass, the whole of `intent_classifier.py`, which nothing in the runtime imports. 457 lines and one test of the classifier's word list removed; no behaviour change |
+| 315 | [Three deprecated calls in the agent's own code are replaced](#stage-315) | 2026-12-06 | Of the suite's 171 warnings, three named an API leaving a library, called from runtime code: Pillow's `getdata` (gone in Pillow 14) in the blank-figure check, `Affine * point` in the terrain tools, and xarray's `Dataset.dims` mapping in the data extractor. Replaced with `tobytes()`, `@` and `Dataset.sizes`. Warnings 171 to 132; no behaviour change |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -29010,3 +29011,24 @@ called. This stage repeats the search, and does not count an import line as a re
 - `agent_runtime/AGENT_OPTIMIZATION_PLAN.md` is a dated plan and keeps its history.
 
 **Tests.** One removed, as above; none added. Full suite: 6718 passed, 42 skipped, 0 failed.
+
+## Stage 315 — Three deprecated calls in the agent's own code are replaced {#stage-315}
+
+**Why.** The suite prints 171 warnings, nearly all from libraries or from data the tests make on
+purpose (a geographic CRS in a test of the metric guard, a NaN in a test of nodata). Three came
+from this repository's runtime code and name an API that is leaving. Each will become an error
+on a library upgrade, at a time nobody chose:
+
+| Where | Call | Warning | Now |
+|---|---|---|---|
+| `agent_runtime/layer_qa.py` (the blank-figure check) | `Image.getdata()` | removed in Pillow 14, 2027-10-15 | the pixels are read from `tobytes()` in fours (RGBA), which every Pillow has. The replacement Pillow names (`get_flattened_data`) does not exist before 12.1 |
+| `agent_runtime/terrain_tools.py` (a raster's pixel size in metres) | `Affine * (c, r)` | `*` is deprecated for applying an affine | `Affine @ (c, r)`; affine 3.0.1 is the locked version and gives the same point |
+| `extractors/data_extractor.py` (a NetCDF/HDF summary) | `Dataset.dims.items()` | xarray will return names only | `Dataset.sizes.items()`, the mapping it meant |
+
+**Left as they are.**
+- The nbformat warnings (cells without ids) come from notebooks the tests build by hand. The
+  agent's notebook tools create cells through nbformat, which adds the ids.
+- The rest are library internals, or warnings that tests provoke on purpose.
+
+**Tests.** None added; the existing tests of each path cover the change, and none of the three
+warnings appears any more. Full suite: 6718 passed, 42 skipped, 0 failed, 132 warnings (171 before).

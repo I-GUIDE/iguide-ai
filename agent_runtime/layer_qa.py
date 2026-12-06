@@ -164,7 +164,10 @@ def inspect_image(path: str) -> Dict[str, Any]:
             # Downscale first: a blank figure stays blank, and this bounds the cost for a
             # 300-dpi render to a few thousand pixels.
             im.thumbnail((160, 160))
-            pixels = list(im.getdata())
+            # (r, g, b, a) per pixel from the raw bytes: getdata() is deprecated and leaves in
+            # Pillow 14 (2027-10-15), and its replacement does not exist in older releases.
+            raw = im.tobytes()
+            pixels = [tuple(raw[i:i + 4]) for i in range(0, len(raw), 4)]
     except Exception as exc:
         logger.debug("layer_qa: could not read image %s: %s", p.name, exc)
         return out

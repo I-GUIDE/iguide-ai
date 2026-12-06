@@ -209,7 +209,7 @@ def _handle_raster(path: str) -> Dict[str, Any]:
             import xarray as xr  # type: ignore
             ds = xr.open_dataset(path)
             return {"format": ext.lstrip("."), "variables": list(map(str, ds.data_vars)),
-                    "dims": {k: int(v) for k, v in ds.dims.items()}}
+                    "dims": {k: int(v) for k, v in ds.sizes.items()}}
         import rasterio  # type: ignore
         with rasterio.open(path) as src:
             b = src.bounds
