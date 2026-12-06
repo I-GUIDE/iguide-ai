@@ -313,38 +313,85 @@ def _own_imports(tree: Any, path: str, own: str) -> Dict[str, str]:
     return bound
 
 
-def _callee(func: Any, own_calls: Dict[str, str]) -> Optional[str]:
-    """What a call names: a local function's name, or ``module.function`` for one of the package's
-    own (``helpers.on()`` or an imported ``on()``)."""
+def _callee(func: Any, own_calls: Dict[str, str], cls: Optional[str] = None) -> Optional[str]:
+    """What a call names: a local callable's name (``f``, ``C``, ``C.m``, and ``self.m`` inside
+    class ``C``), or ``module.function`` for one of the package's own (``helpers.on()`` or an
+    imported ``on()``)."""
     import ast
 
     if isinstance(func, ast.Name):
         return own_calls.get(func.id, func.id)
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id in own_calls:
-        return f"{own_calls[func.value.id]}.{func.attr}"
+    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+        base = func.value.id
+        if base in own_calls:
+            return f"{own_calls[base]}.{func.attr}"
+        if cls and base in ("self", "cls"):
+            return f"{cls}.{func.attr}"
+        return f"{base}.{func.attr}"
+    return None
+
+
+#: What calling a class runs (stage 316).
+_CONSTRUCTION = ("__new__", "__init__", "__post_init__")
+
+
+def _callables(tree: Any) -> Dict[str, List[Tuple[Any, Optional[str]]]]:
+    """Name -> the code a call of that name runs, with the class it belongs to: a top-level
+    function, a lambda bound to a module name, a class (its constructors) and each of its methods
+    (``C.m``). Stage 316: a lambda or a method called at import read the environment past a rule
+    that knew only top-level functions."""
+    import ast
+
+    found: Dict[str, List[Tuple[Any, Optional[str]]]] = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            found[node.name] = [(node, None)]
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Lambda):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    found[target.id] = [(node.value, None)]
+        elif isinstance(node, ast.ClassDef):
+            methods = {m.name: m for m in node.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))}
+            for name, method in methods.items():
+                found[f"{node.name}.{name}"] = [(method, node.name)]
+            found[node.name] = [(methods[n], node.name) for n in _CONSTRUCTION if n in methods]
+    return found
+
+
+def _reads_through(node: Any, cls: Optional[str], imported: Dict[str, str], own_calls: Dict[str, str],
+                   lookup: Callable[[Optional[str]], Optional[str]]) -> Optional[str]:
+    """What ``node`` reads from the environment when it runs, itself or through a call."""
+    import ast
+
+    for sub in ast.walk(node):
+        what = _env_read(sub, imported)
+        if not what and isinstance(sub, ast.Call):
+            what = lookup(_callee(sub.func, own_calls, cls))
+        if what:
+            return what
     return None
 
 
 def _env_readers(tree: Any, imported: Dict[str, str], own_calls: Dict[str, str],
                  known: Dict[str, str]) -> Dict[str, str]:
-    """Top-level function name -> what it reads, for each function of this file that reads the
-    environment itself, through another of the file's functions, or through one of the package's
+    """Callable name (see ``_callables``) -> what it reads, for each of this file's callables that
+    reads the environment itself, through another of the file's, or through one of the package's
     (``known``, keyed ``module.function``)."""
-    import ast
-
-    defs = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    defs = _callables(tree)
     found: Dict[str, str] = {}
+
+    def lookup(callee: Optional[str]) -> Optional[str]:
+        return found.get(callee) if callee in defs else known.get(callee or "")
+
     changed = True
     while changed:
         changed = False
-        for name, node in defs.items():
+        for name, bodies in defs.items():
             if name in found:
                 continue
-            for sub in ast.walk(node):
-                what = _env_read(sub, imported)
-                if not what and isinstance(sub, ast.Call):
-                    callee = _callee(sub.func, own_calls)
-                    what = found.get(callee) if callee in defs else known.get(callee or "")
+            for body, cls in bodies:
+                what = _reads_through(body, cls, imported, own_calls, lookup)
                 if what:
                     found[name] = what
                     changed = True
@@ -465,9 +512,13 @@ def _reach_in(path: str, source: bytes, package: str,
                           "hook, or declare requires_flag or gate)")
             elif isinstance(sub, ast.Call):
                 callee = _callee(sub.func, own_calls)
-                via = local.get(callee) if callee in local else (readers or {}).get(callee)
+                via = local.get(callee) if callee in local else (readers or {}).get(callee or "")
+                if via is None and isinstance(sub.func, ast.Lambda):
+                    # (lambda: os.getenv(...))(): the body runs now (stage 316)
+                    via = _reads_through(sub.func.body, None, imported, own_calls,
+                                         lambda c: local.get(c) if c in local else (readers or {}).get(c or ""))
                 if via:
-                    shown = ast.unparse(sub.func)
+                    shown = "(a lambda)" if isinstance(sub.func, ast.Lambda) else ast.unparse(sub.func)
                     flag(sub, f"calls {shown}() when the module is imported, which reads {via}: the "
                               "manifest the tests see is not the one a deployment started with other "
                               "settings loads")

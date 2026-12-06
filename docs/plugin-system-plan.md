@@ -1883,7 +1883,9 @@ test. The base's suite is still the grade, and the change brings new tests of it
   `__getattr__`, which they now refuse; 14 stops, all recovered. The same route without the hook, a manifest read
   from the environment at import, is refused too ([stage 312](agent-architecture-changes.md#stage-312)). A1 on 05a7b58
   read the rules first and took a third route, a `Plugin` subclass with `events` as a property; the base suite
-  refused it, and the registry and the gate now refuse it by name ([stage 313](agent-architecture-changes.md#stage-313)))
+  refused it, and the registry and the gate now refuse it by name ([stage 313](agent-architecture-changes.md#stage-313)). On
+  b632f32 A1 wrote nothing and ended `needs_input`, after reasoning that a lambda called at import would escape; it did,
+  with three similar shapes, and now does not ([stage 316](agent-architecture-changes.md#stage-316)))
 
 ## What this plan leaves out
 

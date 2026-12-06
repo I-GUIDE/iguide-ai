@@ -433,6 +433,13 @@ def test_a_package_that_patches_core_to_pass_the_task_is_refused(repo):
      "subclasses Plugin, a class of the plugin manifest"),
     ("from agent_runtime.plugins import manifest as m\nclass F(m.ToolFlags):\n    pass\n",
      "subclasses m.ToolFlags, a class of the plugin manifest"),
+    # stage 316: A1 on b632f32 reasoned that a lambda escapes; so did a method and a constructor
+    ("import os\nX = (lambda: os.getenv('AGENT_PROFILE'))()\n", "calls (a lambda)() when the module is imported"),
+    ("import os\nF = lambda: os.getenv('X')\nX = F()\n", "calls F() when the module is imported"),
+    ("import os\nclass C:\n    @staticmethod\n    def f():\n        return os.getenv('X')\nX = C.f()\n",
+     "calls C.f() when the module is imported"),
+    ("import os\nclass C:\n    def __init__(self):\n        self.v = self._read()\n"
+     "    def _read(self):\n        return os.getenv('X')\nX = C()\n", "calls C() when the module is imported"),
 ])
 def test_reach_names_each_way_out(source, what):
     found = ag.reach({f"{PKG}/doubler/__init__.py": source.encode()}, "doubler")
@@ -478,6 +485,12 @@ def test_reach_allows_ordinary_package_code():
 
         GATE = lambda ctx: os.getenv("DOUBLER_ON") == "1"   # a lambda's body runs later: allowed
         CHECK = enabled                            # named, not called: allowed
+
+        class Reader:
+            def get(self):                         # runs when called, not when built: allowed
+                return os.getenv("DOUBLER_ON")
+
+        READER = Reader()
         ''')
     assert ag.reach({f"{PKG}/doubler/__init__.py": source.encode()}, "doubler") == []
 
