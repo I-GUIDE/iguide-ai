@@ -1049,3 +1049,24 @@ def test_check_change_names_a_package_test_the_change_rewrote(repo):
     found = repo.check_change()
     assert found["tests_rewritten"] == {"modified": [test_file], "deleted": []}
     assert "person reviews" in found["review"]
+
+
+def test_a_large_file_is_searched_and_one_left_out_is_named(repo, monkeypatch):
+    """Stage 308: ``search_repo`` skipped any file over 1 MB and said nothing, and the architecture
+    doc is 2,040,138 bytes. On the prototype server A1 ended on two empty searches for "Adding to
+    this document", a heading the doc holds, and stage 300's S1 looped on "The search tool isn't
+    matching in this file at all", which was true."""
+    doc = repo.work / "docs/agent-architecture-changes.md"
+    doc.write_text(doc.read_text(encoding="utf-8") + ("filler line\n" * 200_000)
+                   + "## Adding to this document {#adding-to-this-document}\n", encoding="utf-8")
+    assert doc.stat().st_size > 2_000_000
+    found = repo.search_repo("Adding to this document", "docs")
+    assert found["count"] == 1 and found["matches"][0].startswith("docs/agent-architecture-changes.md:")
+    assert "skipped" not in found
+
+    monkeypatch.setattr(ae, "MAX_SEARCH_BYTES", 1_000_000)
+    left_out = repo.search_repo("Adding to this document", "docs")
+    assert left_out["count"] == 0
+    assert left_out["skipped"] == [{"path": "docs/agent-architecture-changes.md",
+                                    "bytes": doc.stat().st_size}]
+    assert "read_repo_file and a line range" in left_out["note"]

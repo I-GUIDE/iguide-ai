@@ -76,9 +76,13 @@ def max_chars() -> int:
 class RunawayReply(Exception):
     """The guard stopped a reply. ``reason`` is ``repeats`` or ``length``."""
 
-    def __init__(self, reason: str, chars: int, excerpt: str) -> None:
+    def __init__(self, reason: str, chars: int, excerpt: str, text: str = "") -> None:
         super().__init__(f"the reply was stopped after {chars:,} characters ({reason})")
         self.reason, self.chars, self.excerpt = reason, chars, excerpt
+        #: The whole stopped reply, at most ``max_chars()`` plus one chunk, so a stop can be judged
+        #: afterwards: a reply that quotes a prompt and then drafts a near copy also scores as
+        #: repeating (stage 308).
+        self.text = text
 
 
 class NeedsInput(LLMCallTimeout):
@@ -112,7 +116,7 @@ class RunawayGuard(BaseCallbackHandler):
         self.parts.append(token)
         self.chars += len(token)
         if self.chars > self.limit:
-            raise RunawayReply("length", self.chars, self.excerpt())
+            raise RunawayReply("length", self.chars, self.excerpt(), "".join(self.parts))
         self._pending += token
         cut = max(self._pending.rfind(" "), self._pending.rfind("\n"))
         if cut < 0:
@@ -122,7 +126,7 @@ class RunawayGuard(BaseCallbackHandler):
         if len(self._words) >= self._next_check:
             self._next_check = len(self._words) + STRIDE
             if repeated_share(self._words) >= REPEAT_SHARE:
-                raise RunawayReply("repeats", self.chars, self.excerpt())
+                raise RunawayReply("repeats", self.chars, self.excerpt(), "".join(self.parts))
 
     def excerpt(self, size: int = 600) -> str:
         return "".join(self.parts)[-size:]
@@ -192,7 +196,8 @@ class _GuardedBound:
             logger.warning("runaway guard: %s; asking once more at the provider's default "
                            "temperature", first)
             self._emit("runaway", reason=first.reason, chars=first.chars, attempt=1,
-                       temperature=getattr(self._llm, "temperature", None), excerpt=first.excerpt)
+                       temperature=getattr(self._llm, "temperature", None), excerpt=first.excerpt,
+                       reply=first.text)
             retry = _at_default_temperature(self._llm).bind_tools(self._tools, **self._kwargs)
             try:
                 return retry.invoke(messages, config=_with_guard(config, RunawayGuard()), **kwargs)
@@ -200,7 +205,8 @@ class _GuardedBound:
                 logger.warning("runaway guard: %s again at the default temperature; the run "
                                "needs input", second)
                 self._emit("runaway", reason=second.reason, chars=second.chars, attempt=2,
-                           temperature="provider default", excerpt=second.excerpt)
+                           temperature="provider default", excerpt=second.excerpt,
+                           reply=second.text)
                 raise NeedsInput(first, second, _model_name(self._llm)) from second
 
 

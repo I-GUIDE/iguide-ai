@@ -58,6 +58,10 @@ TEST_TIMEOUT_S = 900
 MAX_LIST = 400
 MAX_READ_LINES = 400
 MAX_SEARCH = 80
+#: The largest file ``search_repo`` scans. It was ``MAX_FILE_BYTES * 5`` (1 MB), which skipped the
+#: architecture doc (2,040,138 bytes at ad78b88) without saying so: every search of it came back
+#: "count: 0", and the engine concluded the tool could not match that file (stage 308).
+MAX_SEARCH_BYTES = 20_000_000
 MAX_FILE_BYTES = 200_000
 OUTPUT_TAIL = 4000
 
@@ -571,6 +575,7 @@ class RepoTools:
             only = ""
         prefix = "" if rel_dir == "." else rel_dir.rstrip("/") + "/"
         hits: List[str] = []
+        skipped: List[Dict[str, Any]] = []
         for rel in self._files():
             if (rel != only) if only else not rel.startswith(prefix):
                 continue
@@ -578,7 +583,9 @@ class RepoTools:
                 continue
             target = self.work / rel
             try:
-                if target.stat().st_size > MAX_FILE_BYTES * 5:
+                size = target.stat().st_size
+                if size > MAX_SEARCH_BYTES:
+                    skipped.append({"path": rel, "bytes": size})
                     continue
                 text = target.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
@@ -589,7 +596,14 @@ class RepoTools:
                     if len(hits) >= MAX_SEARCH:
                         return {"ok": True, **query, "matches": hits,
                                 "truncated": f"stopped at {MAX_SEARCH} matches; narrow the search"}
-        return {"ok": True, **query, "matches": hits, "count": len(hits)}
+        out = {"ok": True, **query, "matches": hits, "count": len(hits)}
+        if skipped:
+            # A file left out is named, with the way to read it: an empty result that hid a skip
+            # read as "the tool cannot match this file" (stage 308).
+            out["skipped"] = skipped[:20]
+            out["note"] = (f"{len(skipped)} file(s) over {MAX_SEARCH_BYTES:,} bytes were not "
+                           "searched; read one with read_repo_file and a line range")
+        return out
 
     def write_package_file(self, path: str, content: str) -> Dict[str, Any]:
         """Create or replace a file of the plugin package or its tests."""

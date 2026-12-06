@@ -1869,7 +1869,11 @@ test. The base's suite is still the grade, and the change brings new tests of it
   it answers with a tool call in 34 s, so A1 never reaches the gate ([stage 285](agent-architecture-changes.md#stage-285)).
   The user chose the remedy (2026-12-05), built in [stage 305](agent-architecture-changes.md#stage-305): a reply that
   repeats itself or passes 80,000 characters is stopped while it streams, asked once more at the provider's default
-  temperature, and then ends the run as "needs input", its work kept for a follow-up. Not yet re-run on the server)
+  temperature, and then ends the run as "needs input", its work kept for a follow-up. On the server
+  ([stage 308](agent-architecture-changes.md#stage-308)): 9 stops in 7 runs, 7 of 8 recovered by the retry, one
+  `needs_input`, no 600 s cut; S1 passed the gate 2 of 2. A1 then failed on a different cause: the engine's search had
+  silently skipped every file over 1 MB, the architecture doc among them. It now searches up to 20 MB and names what it
+  leaves out. A1 not yet re-run)
 
 ## What this plan leaves out
 

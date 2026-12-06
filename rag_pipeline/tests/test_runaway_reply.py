@@ -142,6 +142,9 @@ def test_a_runaway_is_asked_once_more_without_a_temperature_and_that_answer_is_u
     assert lumen.bodies[0]["temperature"] == 0.0
     assert "temperature" not in lumen.bodies[1], "the provider's default, not the same request at 0"
     assert [(n, d["attempt"], d["reason"]) for n, d in events] == [("runaway", 1, "repeats")]
+    stopped = events[0][1]
+    assert len(stopped["reply"]) == stopped["chars"] and stopped["reply"].startswith(LOOP), (
+        "stage 308: the whole stopped reply, so a stop can be judged afterwards")
     time.sleep(0.2)
     assert lumen.hung_up == 1, "the stopped stream's connection was closed"
 
@@ -187,6 +190,7 @@ def test_an_admin_run_whose_engine_runs_away_twice_needs_input_and_a_follow_up_f
     events = ar.events(job["id"], "admin-1")
     runaways = [e for e in events if e["kind"] == "runaway"]
     assert [e["attempt"] for e in runaways] == [1, 2]
+    assert all(e["reply"].startswith(LOOP) for e in runaways), "the stopped reply's opening is kept"
     assert any(e["kind"] == "committed" and e.get("partial") for e in events), "what it wrote is kept"
     engine = next(e for e in events if e["kind"] == "engine")
     assert engine["ended"] == "needs_input" and engine["written"] == [init]

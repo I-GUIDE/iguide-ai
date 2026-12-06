@@ -332,6 +332,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 305 | [The admin engine stops a runaway reply, retries once sampled, then asks for input](#stage-305) | 2026-12-05 | The user's choice for stage 285's A1 loop. While the engine's reply streams, a guard stops it when its newest 400 words mostly repeat what it already said, or when it passes 80,000 characters. The same request is then sent once with no temperature (the provider's default); if that runs away too, the run ends in a new state, `needs_input`, with what was written kept and a follow-up allowed. S1's loop text is stopped at under 12,000 characters, about 30 s, where it ran 600 s three times; 70,000 characters of this repository's prose are not stopped. Admin engine only. 7 tests, 6 checks |
 | 306 | [egress_sources re-measured: inert, and the Sources line names the services](#stage-306) | 2026-12-06 | Egress A again on adad958, both arms at once. Plugin on 5 of 6 correct, plugin off 5 of 6: the three answers stage 303 lost are back. But the reworded observation fired 0 times, because each on-arm answer named its hosts itself, so the rewording is still untested and the arms differ only by chance. With the plugin off, stage 304's Sources line named the service the code used in 4 of 4 fetching turns that answered, by its catalogue label ("Census Reporter", "OSRM public router"), not its hostname. Stage 302's GET-only sentence measured live, verbatim. No code change |
 | 307 | [egress_sources is off by default](#stage-307) | 2026-12-06 | The user's decision on stage 306's recommendation. The check and its retry run only with `AGENT_EGRESS_SOURCES=1`. Since stage 304 the generated Sources line names what the code fetched, from the proxy's note and with no model call, and on the server it named the service used in 4 of 4 fetching turns. The check only adds the hosts to the answer's body, at a model call per fetching turn; its retry cost three answers in five fires (stage 303), and the rewording has never fired. Plugin package only; the Tools tab says what switches it on. 1 test |
+| 308 | [The runaway guard on Lumen: 7 of 8 loops recovered; the engine's search never read the architecture doc](#stage-308) | 2026-12-06 | Stage 305's guard, seeded twice and on A1, on ad78b88: 9 stops in 7 runs, all for repeats, each 18 to 65 s after the previous tool result. The sampled retry answered with a tool call 7 of 8 times, one run ended `needs_input`, and no request reached Lumen's 600 s cut. S1 passed the gate both times (stage 300: 0 of 2). A1 failed on two empty searches for a heading the doc holds: `search_repo` silently skipped any file over 1 MB, and the doc is 2 MB, so stage 300's "the search tool isn't matching in this file" was true. It now scans files up to 20 MB and names any it leaves out, with the way to read it. The stopped reply's opening is kept in the event, to judge a stop afterwards. 2 tests |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -28628,3 +28629,76 @@ the variable set, it raises the observation. The package's other tests set the v
 they are about what the check does when on.
 
 **Not measured:** nothing new. The stage 306 off arm is this configuration.
+
+## Stage 308 — The runaway guard on Lumen: 7 of 8 loops recovered; the engine's search never read the architecture doc {#stage-308}
+
+[Stage 305](#stage-305)'s guard was built against a fake server. The server session ran it on
+Lumen deepseek-v4-flash. The setup was dsh `ad78b88` on scratch `s-had7`, with the guard at its
+defaults. It ran the three seeded tasks twice (`rate1`, `rate2`) and then A1, stage 285's hang.
+
+**Results** (end, wall time, engine steps, stops by attempt and characters, what the retry did):
+
+| Run | Outcome | min | steps | Stops | Retry |
+|---|---|---|---|---|---|
+| rate1 S1 | gate and hidden check pass | 27.7 | 40 | 1 (attempt 1, 23,684) | a tool call after 14 s |
+| rate1 S2 | refused by the gate: no new test, no architecture entry | 2.9 | 35 | 0 | – |
+| rate1 S3 | gate and hidden check pass | 20.1 | 39 | 1 (attempt 1, 13,511) | a tool call after 3 s |
+| rate2 S1 | gate pass; hidden check 3 failed | 27.1 | 56 | 2 (attempt 1: 8,017; 7,371) | tool calls after 20 s and 8 s |
+| rate2 S2 | `needs_input` | 3.0 | 19 | 2 (attempt 1 at 0.0: 8,283; attempt 2 at the provider's default: 13,419) | the retry repeated too |
+| rate2 S3 | gate and hidden check pass | 18.8 | 27 | 0 | – |
+| A1 | failed: "the engine wrote nothing" | 6.3 | 33 | 3 (attempt 1: 7,096; 14,998; 21,448) | tool calls after 6, 85 and 41 s |
+
+- **The guard did what it was built for.** 9 stops in 7 runs, every one for `repeats`; none reached
+  the 80,000-character cap. 7 of 8 first attempts recovered on the sampled retry. One run ended
+  `needs_input` as designed, and its message carried what happened, both counts, that the work was
+  kept, the follow-up, and the last words. No request reached Lumen's 600 s cut.
+- **Timing.** The guard cut each loop 18 to 65 s after the previous tool result. The longest gap
+  inside a model step was 204 to 233 s. The 788 to 911 s gaps in the timelines are grading.
+- **Against [stage 300](#stage-300)** (577667c, no guard): S1 passed the gate 2 of 2, against 0 of 2,
+  and its hidden check 1 of 2. S3 passed 2 of 2 both times. S2 went from 1 of 2 to 0 of 2: one gate
+  refusal of the same incomplete shape as stage 300's, and the `needs_input` run. Over the six
+  seeded runs: gate 4 of 6, hidden checks 3 of 6; stage 300 was 3 of 6 and 3 of 6. One trial pair
+  each, so the pass rates say little. That no request sat out the 600 s cut says more.
+- **rate2 S2 may not have been a loop.** Both stopped excerpts are the `code_watch` reviewer's system
+  prompt, drafted in the reply's prose. Attempt 2's excerpt is a new version that already carries a
+  `{net_guidance}` placeholder. A reply that quotes a prompt and then writes a near copy scores high
+  on repeated 6-grams too. The event kept only the last 600 characters, which cannot tell the two
+  apart.
+- rate2 S1's hidden failure and rate1 S2's refusal had no stop in them and are not the guard's.
+  Neither is followed up here.
+
+**A1, and the belief behind stages 285 and 300.**
+- The run ended on two consecutive empty searches for "Adding to this document": one in `docs/`, one
+  with `glob=agent-architecture-changes.md`, each `count: 0`. The progress rule then ended the
+  engine, which had written nothing.
+- The heading is in the doc, at line 2,770 at ad78b88, since stage 300 with its anchor.
+- `search_repo` skipped every file over `MAX_FILE_BYTES * 5` (1 MB), and said nothing. The doc is
+  2,040,138 bytes. So no search, whatever its pattern, ever found anything in it.
+- The loop stage 300 quoted, "The search tool isn't matching in this file at all", was literally
+  true. Stage 300 put the belief down to the doc's header pointing to "the end". The pointer was
+  wrong and its fix stands, but the searches would have come back empty either way.
+- [Stage 173](#stage-173) recorded the same symptom in one of its runs (base `origin/dsh`) as "a heading that does not
+  exist … Each found nothing". The heading existed. Neither stage checked the search.
+
+**Changes.**
+- **`search_repo` scans files up to `MAX_SEARCH_BYTES`** (20,000,000; `agent_runtime/admin_engine.py`).
+  The search is a line scan, and the doc takes milliseconds. A file over the limit is no longer
+  dropped silently: the result lists it under `skipped`, with its size, and a `note` saying to read
+  it with `read_repo_file` and a line range. An empty result that hid a skip read as "the tool
+  cannot match this file". The engine's write limit (`MAX_FILE_BYTES`) is unchanged.
+- **A stop keeps its reply.** `RunawayReply.text` is the whole stopped reply, at most the cap plus
+  one chunk. The `runaway` event carries it as `reply`, which the timeline's event store cuts at
+  6,000 characters, as it cuts every string. So each stop keeps its opening as well as its last 600
+  characters, and a stop like rate2 S2's can be judged afterwards: a near copy of a quoted prompt
+  opens with the prompt, a loop with the loop. The guard's thresholds are unchanged until a stop
+  is shown to be wrong.
+
+**Tests (2).**
+- `test_a_large_file_is_searched_and_one_left_out_is_named` grows the clone's doc past 2 MB with the
+  heading at its end; the search finds it. With the limit lowered under the file, the result names
+  the file, its size and `read_repo_file`.
+- `test_runaway_reply.py` now also asserts that the event's `reply` is the whole stopped reply, in
+  the retry test, and that the end-to-end run's two stops keep their openings.
+
+**Not measured:** A1 and S2 with the search fixed. The scratch container and its job files (A1
+`a2177359c3a2`, rate2 S2 `cc37a3e6a014`) stay on the server until the user decides.

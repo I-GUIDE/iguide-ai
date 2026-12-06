@@ -1529,7 +1529,13 @@ mostly repeat it, or that passes `AGENT_ADMIN_REPLY_MAX_CHARS` (80,000), is stop
 sent once more at the provider's default temperature, then the run ends `needs_input` with its work
 kept for a follow-up. Never retry such a reply at the same temperature, and do not count a tool
 call's arguments as the reply: the guard sees content only, so a long file written through a tool is
-never stopped.
+never stopped. Each stop's event keeps the reply's opening (`reply`) beside its last words, because a
+reply that quotes a prompt and then drafts a near copy also scores as repeating (stage 308).
+
+**The engine's `search_repo` must never drop a file silently** (stage 308). It skipped every file over
+1 MB with no word, and the architecture doc is 2 MB, so for weeks every search of it came back empty
+and runs looped on "the search tool isn't matching in this file". A file it leaves out is named in
+`skipped` with the way to read it.
 
 ## Deployment
 
