@@ -5,9 +5,17 @@ import json
 from types import SimpleNamespace
 
 from agent_runtime import plugins
+import pytest
+
 from agent_runtime.plugins.packages import egress_sources as es
 
 SINGLE = SimpleNamespace(handles={"single_loop": True}, peer="code", thread_id="t")
+
+
+@pytest.fixture(autouse=True)
+def _on(monkeypatch):
+    """The check is off by default (stage 307); these tests are about what it does when on."""
+    monkeypatch.setenv(es.FLAG, "1")
 
 
 def _run(stderr, name="execute_code"):
@@ -69,3 +77,19 @@ def test_the_observation_asks_for_the_whole_answer_again_and_is_not_the_users():
     assert "write the whole answer again, with every result, figure and explanation" in observation
     assert "keep the answer as it was" in observation
     assert "do not call a tool" in observation
+
+
+def test_it_is_off_unless_the_deployment_switches_it_on(monkeypatch):
+    """Stage 307: the Sources line names the fetched hosts (stage 304), so the check and its retry
+    run only where the deployment asks for them, and the plugin list says how."""
+    from agent_runtime.plugins import catalog
+
+    turn = {"answer": "Done.", "tool_results": [_run(_note(["example.org"]))], "tool_calls": []}
+    monkeypatch.delenv(es.FLAG)
+    assert es.sources_check(turn, SINGLE) is None
+    assert plugins.registry().turn_end_checks(
+        turn, plugins.TurnContext(peer="code", thread_id="t", handles={"single_loop": True})) is None
+    assert catalog._unmet(es.PLUGIN) == f"needs {es.FLAG}=1"
+    monkeypatch.setenv(es.FLAG, "1")
+    assert es.sources_check(turn, SINGLE)
+    assert catalog._unmet(es.PLUGIN) is None

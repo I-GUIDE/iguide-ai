@@ -331,6 +331,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 304 | [The Sources line names what the code fetched through the egress proxy](#stage-304) | 2026-12-05 | Egress A found that neither arm's Sources line named a host the code fetched from: the line (stage 45) read the tool bridge's record and not the proxy's note on stderr. `source_catalog.source_of` now reads that note for `execute_code`: a catalogued host reads as its entry, any other as the host, package registries not at all. Deterministic and no model call, so the plan's "the Sources line names it" no longer depends on the model or on egress_sources' retry. The plugin reads the note through the same function. 2 tests |
 | 305 | [The admin engine stops a runaway reply, retries once sampled, then asks for input](#stage-305) | 2026-12-05 | The user's choice for stage 285's A1 loop. While the engine's reply streams, a guard stops it when its newest 400 words mostly repeat what it already said, or when it passes 80,000 characters. The same request is then sent once with no temperature (the provider's default); if that runs away too, the run ends in a new state, `needs_input`, with what was written kept and a follow-up allowed. S1's loop text is stopped at under 12,000 characters, about 30 s, where it ran 600 s three times; 70,000 characters of this repository's prose are not stopped. Admin engine only. 7 tests, 6 checks |
 | 306 | [egress_sources re-measured: inert, and the Sources line names the services](#stage-306) | 2026-12-06 | Egress A again on adad958, both arms at once. Plugin on 5 of 6 correct, plugin off 5 of 6: the three answers stage 303 lost are back. But the reworded observation fired 0 times, because each on-arm answer named its hosts itself, so the rewording is still untested and the arms differ only by chance. With the plugin off, stage 304's Sources line named the service the code used in 4 of 4 fetching turns that answered, by its catalogue label ("Census Reporter", "OSRM public router"), not its hostname. Stage 302's GET-only sentence measured live, verbatim. No code change |
+| 307 | [egress_sources is off by default](#stage-307) | 2026-12-06 | The user's decision on stage 306's recommendation. The check and its retry run only with `AGENT_EGRESS_SOURCES=1`. Since stage 304 the generated Sources line names what the code fetched, from the proxy's note and with no model call, and on the server it named the service used in 4 of 4 fetching turns. The check only adds the hosts to the answer's body, at a model call per fetching turn; its retry cost three answers in five fires (stage 303), and the rewording has never fired. Plugin package only; the Tools tab says what switches it on. 1 test |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -28593,3 +28594,37 @@ default is for the user to decide.
 
 **No code change.** All the scratch containers, the proxy and both networks are removed. The
 outputs are kept on the VM under `/tmp/iguide_codeexec/egA3-out/{on,off}`.
+
+## Stage 307 — egress_sources is off by default {#stage-307}
+
+The user's decision (2026-12-06, "Go ahead with your recommendation") on the recommendation at the
+end of [stage 306](#stage-306).
+
+**Why.**
+- **The plan's line is met without the plugin.** The plan's line for network access reads "the
+  Sources line names it". Since [stage 304](#stage-304) the generated Sources line reads the egress
+  proxy's note, deterministically and with no model call. With the plugin off, on the server, it
+  named the service the code used in 4 of 4 fetching turns that answered (stage 306).
+- **What the plugin adds is small.** Its check only asks the model to name the hosts in the
+  answer's body as well, and it costs a model call per fetching turn whose answer names none.
+- **Its retry has cost answers.** When it was measured firing ([stage 303](#stage-303)), the retry
+  replaced the answer with a note about sources in 3 of 5 fires.
+- **The fix is unproven.** The rewording meant to stop that fired 0 times in stage 306.
+
+**Change** (the plugin's package only; the core is unchanged):
+- `sources_check` returns nothing unless `AGENT_EGRESS_SOURCES` is on (`1`, `true`, `yes` or `on`).
+- The manifest declares `requires_flag` and `enabled_by`, so `GET /agent/plugins` and the Tools tab
+  list it as needing that switch, as they do `public_data` and `AGENT_PUBLIC_FETCH`.
+- Nothing else moved: the observation's wording, the host matching, and the shared reading of the
+  proxy's line in `source_catalog`.
+
+It stays loaded and on the always-on list, because a check is the deployment's (stage 185), not a
+user's switch. A deployment that wants the hosts in the body as well sets the variable.
+
+**Test (1).** `test_it_is_off_unless_the_deployment_switches_it_on`. With the variable unset, a
+turn whose code reached a data host and whose answer names none raises no observation, either
+directly or through the registry, and the catalogue reports "needs AGENT_EGRESS_SOURCES=1". With
+the variable set, it raises the observation. The package's other tests set the variable, since
+they are about what the check does when on.
+
+**Not measured:** nothing new. The stage 306 off arm is this configuration.

@@ -18,13 +18,23 @@ A host counts as named when the answer holds it, or its last two labels ("arcgis
 "services.arcgis.com"), since a source is usually cited by the site and not the API's host.
 HTTPS hides the path from the proxy (no decryption, plan step 4), so the record is the host, not
 the URL.
+
+Off unless ``AGENT_EGRESS_SOURCES=1`` (stage 307, the user's decision of 2026-12-06). Since stage
+304 the generated Sources line names what the code fetched, from the same note and with no model
+call; on the server it named the service used in 4 of 4 fetching turns (stage 306). This check
+only adds the hosts to the answer's body, at a model call per fetching turn, and its retry cost
+three answers in five fires when it was measured (stage 303).
 """
 from __future__ import annotations
 
 import json
+import os
 from typing import Any, Iterable, List, Mapping, Optional
 
 from agent_runtime.plugins.manifest import BOTH, Plugin
+
+#: Off by default (stage 307): the Sources line names the fetched hosts without it.
+FLAG = "AGENT_EGRESS_SOURCES"
 
 #: One reading of the proxy's line, shared with the Sources line (stage 304).
 from agent_runtime.source_catalog import (EGRESS_REACHED_RE as REACHED_RE,  # noqa: F401
@@ -75,8 +85,12 @@ def named(host: str, answer: str) -> bool:
     return host in text or (len(labels) > 2 and ".".join(labels[-2:]) in text)
 
 
+def enabled() -> bool:
+    return (os.getenv(FLAG) or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def sources_check(turn: Mapping[str, Any], ctx: Any) -> Optional[str]:
-    if not getattr(ctx, "handles", {}).get("single_loop"):
+    if not enabled() or not getattr(ctx, "handles", {}).get("single_loop"):
         return None
     hosts = reached_hosts(turn.get("tool_results") or ())
     answer = str(turn.get("answer") or "")
@@ -87,6 +101,7 @@ def sources_check(turn: Mapping[str, Any], ctx: Any) -> Optional[str]:
 
 PLUGIN = Plugin(
     id="egress_sources", peers=BOTH, order=905,
-    turn_end_check=sources_check,
+    turn_end_check=sources_check, requires_flag=FLAG,
+    enabled_by=f"{FLAG}=1 (off by default: the Sources line names the fetched hosts)",
     about="checks that an answer names the hosts its networked code fetched data from",
 )

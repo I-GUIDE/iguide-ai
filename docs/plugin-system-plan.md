@@ -1057,7 +1057,8 @@ both. Once the run phase has network, the run container should use a stronger ru
   line names them from the proxy's note, deterministically. Measured on the server,
   [stage 306](agent-architecture-changes.md#stage-306): with the plugin off, the line named the service the code used in
   4 of 4 fetching turns that answered, by its catalogue entry rather than its hostname; with it on, the observation fired
-  0 times, so the rewording is still unmeasured; both arms 5 of 6 correct)
+  0 times, so the rewording is still unmeasured; both arms 5 of 6 correct. On the user's decision the plugin is off unless
+  `AGENT_EGRESS_SOURCES=1`, [stage 307](agent-architecture-changes.md#stage-307): the Sources line is what meets this line)
 - a user's key never appears in the container (environment, files, `/proc`), and requests to its
   host carry it;
   (built, [stage 294](agent-architecture-changes.md#stage-294): the key never reaches the container, which gets
@@ -1893,6 +1894,7 @@ test. The base's suite is still the grade, and the change brings new tests of it
 - The registry serves the current peers and the single loop.
 - Admin mode starts with plugin-only pull requests.
 - Hook dispatch starts on `pluggy`.
+- `egress_sources` is off by default, on with `AGENT_EGRESS_SOURCES=1` (2026-12-06): the generated Sources line names what networked code fetched (stage 304), and the check's retry had cost answers (stage 303). Built in [stage 307](agent-architecture-changes.md#stage-307).
 - The admin engine's runaway reply (stage 285's A1 loop): interrupt it on repetition, ask once more at the provider's default temperature, then stop the run as "needs input" (2026-12-05). Built in [stage 305](agent-architecture-changes.md#stage-305).
 - On a chat-only turn with answer validation off, the "no map in this view" correction still runs (2026-12-05): it is a text check that costs no model call, and production runs with validation off. Built in [stage 293](agent-architecture-changes.md#stage-293), in the agent and in the gateway's judge.
 
