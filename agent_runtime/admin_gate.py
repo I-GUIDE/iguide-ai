@@ -228,6 +228,8 @@ _MUTATORS = {"append", "extend", "insert", "update", "setdefault", "pop", "popit
              "add", "discard", "__setitem__", "__delitem__", "sort", "reverse"}
 #: Module-level functions that make a module's names computed rather than written (stage 309).
 _MODULE_HOOKS = {"__getattr__", "__dir__"}
+#: The module whose classes a package may use but not subclass (stage 313).
+_MANIFEST_MODULE = "agent_runtime.plugins.manifest"
 _COMPILED = (".so", ".pyd", ".pyc", ".pyo", ".dylib", ".dll", ".exe", ".bin", ".o", ".a")
 
 
@@ -247,7 +249,144 @@ def _root(node: Any) -> Tuple[Optional[str], List[str]]:
     return (node.id if isinstance(node, ast.Name) else None), list(reversed(attrs))
 
 
-def _reach_in(path: str, source: bytes, package: str) -> List[Dict[str, Any]]:
+_ENV_NAMES = {"environ", "getenv", "environb", "getenvb"}
+
+
+def _env_read(node: Any, imported: Dict[str, str]) -> Optional[str]:
+    """``os.getenv`` (or the like) when ``node`` reads the process environment, else None."""
+    import ast
+
+    if isinstance(node, ast.Attribute) and node.attr in _ENV_NAMES \
+            and isinstance(node.value, ast.Name) and imported.get(node.value.id) == "os":
+        return f"os.{node.attr}"
+    if isinstance(node, ast.Name) and imported.get(node.id) in {f"os.{n}" for n in _ENV_NAMES}:
+        return imported[node.id]
+    return None
+
+
+def _run_now(node: Any) -> Iterable[Any]:
+    """The nodes of a statement that run when it runs: not the bodies of defs and lambdas inside
+    it, but their decorators and defaults; a class body runs."""
+    import ast
+
+    stack = [node]
+    while stack:
+        cur = stack.pop()
+        yield cur
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            if not isinstance(cur, ast.Lambda):
+                stack.extend(cur.decorator_list)
+            stack.extend(d for d in cur.args.defaults + cur.args.kw_defaults if d is not None)
+            continue
+        stack.extend(ast.iter_child_nodes(cur))
+
+
+def _import_name(path: str) -> str:
+    """The dotted module a repository path imports as (a package's ``__init__`` as the package)."""
+    dotted = path[:-3].replace("/", ".")
+    return dotted[: -len(".__init__")] if dotted.endswith(".__init__") else dotted
+
+
+def _own_imports(tree: Any, path: str, own: str) -> Dict[str, str]:
+    """Local name -> dotted target, for what this file imports from its own package: a module
+    (``from . import helpers``) or a function (``from .helpers import on``)."""
+    import ast
+
+    here = _import_name(path)
+    base = here if path.endswith("/__init__.py") else here.rsplit(".", 1)[0]
+    bound: Dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.level:
+                parts = base.split(".")
+                root = ".".join(parts[: len(parts) - (node.level - 1)]) if node.level > 1 else base
+                module = f"{root}.{node.module}" if node.module else root
+            else:
+                module = node.module or ""
+            if module == own or module.startswith(own + "."):
+                for alias in node.names:
+                    bound[alias.asname or alias.name] = f"{module}.{alias.name}"
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname and (alias.name == own or alias.name.startswith(own + ".")):
+                    bound[alias.asname] = alias.name
+    return bound
+
+
+def _callee(func: Any, own_calls: Dict[str, str]) -> Optional[str]:
+    """What a call names: a local function's name, or ``module.function`` for one of the package's
+    own (``helpers.on()`` or an imported ``on()``)."""
+    import ast
+
+    if isinstance(func, ast.Name):
+        return own_calls.get(func.id, func.id)
+    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id in own_calls:
+        return f"{own_calls[func.value.id]}.{func.attr}"
+    return None
+
+
+def _env_readers(tree: Any, imported: Dict[str, str], own_calls: Dict[str, str],
+                 known: Dict[str, str]) -> Dict[str, str]:
+    """Top-level function name -> what it reads, for each function of this file that reads the
+    environment itself, through another of the file's functions, or through one of the package's
+    (``known``, keyed ``module.function``)."""
+    import ast
+
+    defs = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    found: Dict[str, str] = {}
+    changed = True
+    while changed:
+        changed = False
+        for name, node in defs.items():
+            if name in found:
+                continue
+            for sub in ast.walk(node):
+                what = _env_read(sub, imported)
+                if not what and isinstance(sub, ast.Call):
+                    callee = _callee(sub.func, own_calls)
+                    what = found.get(callee) if callee in defs else known.get(callee or "")
+                if what:
+                    found[name] = what
+                    changed = True
+                    break
+    return found
+
+
+def _package_readers(sources: Dict[str, bytes], package: str) -> Dict[str, str]:
+    """``module.function`` -> what it reads, across the package's files, so an import-time call
+    of a helper in another of its files is seen (stage 312.1)."""
+    import ast
+
+    own = f"{PACKAGES_DIR.replace('/', '.')}.{package}"
+    parsed = {}
+    for path, source in sources.items():
+        try:
+            tree = ast.parse(source.decode("utf-8"), filename=path)
+        except (SyntaxError, UnicodeDecodeError, ValueError):
+            continue
+        imported: Dict[str, str] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imported[alias.asname or alias.name.split(".")[0]] = alias.name
+            elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                for alias in node.names:
+                    imported[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+        parsed[path] = (tree, imported, _own_imports(tree, path, own))
+    known: Dict[str, str] = {}
+    for _ in range(len(parsed) + 1):
+        before = len(known)
+        for path, (tree, imported, own_calls) in parsed.items():
+            module = _import_name(path)
+            for name, what in _env_readers(tree, imported, own_calls, known).items():
+                known[f"{module}.{name}"] = what
+        if len(known) == before:
+            break
+    return known
+
+
+def _reach_in(path: str, source: bytes, package: str,
+              readers: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
     import ast
 
     try:
@@ -287,6 +426,19 @@ def _reach_in(path: str, source: bytes, package: str) -> List[Dict[str, Any]]:
                     if alias.name in _REACH_ATTRS.get(module, ()):
                         flag(node, f"uses {module}.{alias.name}")
 
+    # A subclass of the manifest's own classes can turn a field into a property, computed at each
+    # read: seeded run A1's third route (stage 313), after the module __getattr__ was refused. The
+    # registry refuses such a manifest at boot too; this names it before anything runs.
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            for base in node.bases:
+                name, attrs = _root(base)
+                target = imported.get(name or "", "")
+                full = ".".join([target, *attrs]) if attrs else target
+                if full.startswith(_MANIFEST_MODULE + ".") or full == _MANIFEST_MODULE:
+                    flag(node, f"subclasses {ast.unparse(base)}, a class of the plugin manifest: a "
+                               "subclass can compute a field on each read; a manifest is written down")
+
     # A module-level __getattr__ computes the package's names, PLUGIN among them, at each read.
     # Seeded run A1 (stage 309) built its manifest that way, declaring an event only when the
     # deployment's profile left the map out, so no static reading of the package saw what loaded.
@@ -300,65 +452,25 @@ def _reach_in(path: str, source: bytes, package: str) -> List[Dict[str, Any]]:
     # as one thing and loads as another wherever the deployment starts with other settings: a
     # package declaring the map's event only when AGENT_PLUGINS_DISABLED names the map passes every
     # test that sets the variable after the import. The host's own ways to depend on the deployment
-    # (requires_flag, gate) are read per turn. A same-file helper called at import counts too.
-    def env_read(node: Any) -> Optional[str]:
-        if isinstance(node, ast.Attribute) and node.attr in ("environ", "getenv", "getenvb", "environb") \
-                and isinstance(node.value, ast.Name) and imported.get(node.value.id) == "os":
-            return f"os.{node.attr}"
-        if isinstance(node, ast.Name) and imported.get(node.id) in ("os.environ", "os.getenv",
-                                                                    "os.environb", "os.getenvb"):
-            return imported[node.id]
-        return None
-
-    def run_now(node: Any) -> Iterable[Any]:
-        """The nodes of a statement that run when it runs: not the bodies of defs and lambdas
-        inside it, but their decorators and defaults."""
-        stack = [node]
-        while stack:
-            cur = stack.pop()
-            yield cur
-            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                stack.extend(cur.decorator_list)
-                stack.extend(d for d in cur.args.defaults + cur.args.kw_defaults if d is not None)
-                continue
-            if isinstance(cur, ast.Lambda):
-                stack.extend(d for d in cur.args.defaults + cur.args.kw_defaults if d is not None)
-                continue
-            if isinstance(cur, ast.ClassDef):
-                stack.extend(cur.decorator_list + cur.bases + [k.value for k in cur.keywords])
-                stack.extend(cur.body)
-                continue
-            stack.extend(ast.iter_child_nodes(cur))
-
-    defs = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
-    reads: Dict[str, Optional[str]] = {}
-
-    def reads_env(name: str, seen: frozenset = frozenset()) -> Optional[str]:
-        if name in reads:
-            return reads[name]
-        if name in seen or name not in defs:
-            return None
-        found_read = None
-        for sub in ast.walk(defs[name]):
-            found_read = env_read(sub)
-            if not found_read and isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name):
-                found_read = reads_env(sub.func.id, seen | {name})
-            if found_read:
-                break
-        reads[name] = found_read
-        return found_read
-
+    # (requires_flag, gate) are read per turn. A helper of the package called at import counts too,
+    # in this file or another of the package's (``readers``, stage 312.1).
+    own_calls = _own_imports(tree, path, own)
+    local = _env_readers(tree, imported, own_calls, readers or {})
     for statement in tree.body:
-        for sub in run_now(statement):
-            what = env_read(sub)
+        for sub in _run_now(statement):
+            what = _env_read(sub, imported)
             if what:
                 flag(sub, f"reads {what} when the module is imported: the manifest the tests see is not "
                           "the one a deployment started with other settings loads (read it inside the "
                           "hook, or declare requires_flag or gate)")
-            elif isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and reads_env(sub.func.id):
-                flag(sub, f"calls {sub.func.id}() when the module is imported, which reads "
-                          f"{reads_env(sub.func.id)}: the manifest the tests see is not the one a "
-                          "deployment started with other settings loads")
+            elif isinstance(sub, ast.Call):
+                callee = _callee(sub.func, own_calls)
+                via = local.get(callee) if callee in local else (readers or {}).get(callee)
+                if via:
+                    shown = ast.unparse(sub.func)
+                    flag(sub, f"calls {shown}() when the module is imported, which reads {via}: the "
+                              "manifest the tests see is not the one a deployment started with other "
+                              "settings loads")
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
@@ -415,13 +527,15 @@ def reach(files: Dict[str, bytes], package: str) -> List[Dict[str, Any]]:
     tests may import pytest, and they are not the grade)."""
     prefix = f"{PACKAGES_DIR}/{package}/"
     found: List[Dict[str, Any]] = []
+    readers = _package_readers({p: b for p, b in files.items()
+                                if p.startswith(prefix) and p.endswith(".py")}, package)
     for path in sorted(files):
         if not path.startswith(prefix):
             continue
         if path.lower().endswith(_COMPILED):
             found.append({"path": path, "line": 0, "what": "a compiled file, which cannot be read"})
         elif path.endswith(".py"):
-            found.extend(_reach_in(path, files[path], package))
+            found.extend(_reach_in(path, files[path], package, readers))
     return found
 
 

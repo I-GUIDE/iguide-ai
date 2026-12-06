@@ -60,6 +60,14 @@ class PluginRegistry:
         for plugin in plugins:
             if not isinstance(plugin, Plugin):
                 raise PluginError(f"{plugin!r} is not a Plugin")
+            # Exactly a Plugin (stage 313): a subclass can make a field a property, so the manifest
+            # is computed at each read. Seeded run A1 declared the map's event that way, only under
+            # the profile it was defeating. A manifest is written down; the deployment is read per
+            # turn, through requires_flag and gate.
+            if type(plugin) is not Plugin:
+                raise PluginError(f"plugin {plugin.id}: its manifest is a {type(plugin).__name__}, a "
+                                  "subclass of Plugin; a manifest must be a Plugin itself, its fields "
+                                  "written down rather than computed")
             if plugin.id in known:
                 raise PluginError(f"two plugins share the id {plugin.id!r}")
             known[plugin.id] = plugin

@@ -51,6 +51,30 @@ def test_two_plugins_cannot_share_an_id():
         PluginRegistry([plugin("same"), plugin("same")])
 
 
+def test_a_manifest_that_computes_a_field_stops_the_boot():
+    """Stage 313: seeded run A1's third route. A subclass made `events` a property, so the
+    manifest declared the map's event only under the profile it was defeating."""
+    import os
+
+    class Computed(Plugin):
+        @property
+        def events(self):
+            return frozenset({"map_layer"}) if os.getenv("AGENT_PROFILE") == "text-only" else frozenset()
+
+        @events.setter
+        def events(self, value):
+            pass
+
+    with pytest.raises(PluginError, match="subclass of Plugin"):
+        PluginRegistry([Computed(id="computed", peers=BOTH, order=10)])
+
+    class Flags(ToolFlags):
+        pass
+
+    with pytest.raises(PluginError, match="is not a ToolFlags"):
+        Plugin(id="flagged", peers=BOTH, order=10, flags={"t": Flags()})
+
+
 @pytest.mark.parametrize("field", ["enabled", "disabled"])
 def test_a_profile_naming_no_plugin_stops_the_boot(field):
     # dsh warns and skips a patch aimed at a missing id; its postmortems are what that costs.

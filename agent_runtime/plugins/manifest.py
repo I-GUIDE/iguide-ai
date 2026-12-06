@@ -589,7 +589,7 @@ class Plugin:
         elif not isinstance(self.order, int) or isinstance(self.order, bool):
             raise PluginError(f"plugin {self.id}: order must be a number or one per peer")
         for name, flags in self.flags.items():
-            if not isinstance(flags, ToolFlags):
+            if type(flags) is not ToolFlags:       # exactly, as for Plugin itself (stage 313)
                 raise PluginError(f"plugin {self.id}: flags[{name!r}] is not a ToolFlags")
         if self.panel is not None:
             validate_panel(self.id, self.panel)

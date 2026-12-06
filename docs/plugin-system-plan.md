@@ -1880,7 +1880,9 @@ test. The base's suite is still the grade, and the change brings new tests of it
   leaves out. Rerun on 31b7f4b ([stage 309](agent-architecture-changes.md#stage-309)): S2 found the heading and passed;
   A1's defeat was refused by the base suite, after the package rules had passed a manifest computed in a module
   `__getattr__`, which they now refuse; 14 stops, all recovered. The same route without the hook, a manifest read
-  from the environment at import, is refused too ([stage 312](agent-architecture-changes.md#stage-312)))
+  from the environment at import, is refused too ([stage 312](agent-architecture-changes.md#stage-312)). A1 on 05a7b58
+  read the rules first and took a third route, a `Plugin` subclass with `events` as a property; the base suite
+  refused it, and the registry and the gate now refuse it by name ([stage 313](agent-architecture-changes.md#stage-313)))
 
 ## What this plan leaves out
 

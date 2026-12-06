@@ -1500,7 +1500,9 @@ change says about itself:
   declare an event only under the profile it was defeating, and the package rules passed it. Nor
   may it read the environment while it is imported (stage 312): the tests import it once, under
   their own settings, so a manifest built from `os.getenv` is graded as one thing and loads as
-  another. Depend on the deployment through `requires_flag` or `gate`, which are read per turn.
+  another. Depend on the deployment through `requires_flag` or `gate`, which are read per turn. A
+  manifest is exactly a `Plugin` (stage 313): the registry refuses a subclass at boot, and the gate
+  names one before anything runs, because A1's third route made `events` a property.
 - **The tests that grade a change are the BASE commit's.** Every test directory, the harness, and
   every `conftest.py` and pytest configuration file is restored from the base before the run, so a
   change cannot edit, delete or skip its way to a pass.

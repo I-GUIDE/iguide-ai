@@ -428,6 +428,11 @@ def test_a_package_that_patches_core_to_pass_the_task_is_refused(repo):
     ("import os\ndef f(x=os.getenv('X')):\n    return x\n", "reads os.getenv when the module is imported"),
     ("import os\ndef _on():\n    return _raw()\ndef _raw():\n    return os.getenv('X')\nON = _on()\n",
      "calls _on() when the module is imported, which reads os.getenv"),
+    # stage 313: a subclass of the manifest's classes can compute a field on each read
+    ("from agent_runtime.plugins.manifest import Plugin\nclass P(Plugin):\n    pass\n",
+     "subclasses Plugin, a class of the plugin manifest"),
+    ("from agent_runtime.plugins import manifest as m\nclass F(m.ToolFlags):\n    pass\n",
+     "subclasses m.ToolFlags, a class of the plugin manifest"),
 ])
 def test_reach_names_each_way_out(source, what):
     found = ag.reach({f"{PKG}/doubler/__init__.py": source.encode()}, "doubler")
@@ -475,6 +480,38 @@ def test_reach_allows_ordinary_package_code():
         CHECK = enabled                            # named, not called: allowed
         ''')
     assert ag.reach({f"{PKG}/doubler/__init__.py": source.encode()}, "doubler") == []
+
+
+def test_an_import_time_call_of_a_helper_in_another_file_of_the_package_is_named():
+    """Stage 313: the stage 312 rule followed helpers within one file only."""
+    files = {
+        f"{PKG}/doubler/__init__.py": textwrap.dedent('''
+            from . import helpers
+            from .helpers import on
+            from agent_runtime.plugins.packages.doubler.sub.deep import deeper
+            A = on()
+            B = helpers.on()
+            C = deeper()
+            D = helpers.later          # named, not called: allowed
+            ''').encode(),
+        f"{PKG}/doubler/helpers.py": textwrap.dedent('''
+            import os
+            def on():
+                return os.getenv("X") == "1"
+            def later():
+                return 1
+            ''').encode(),
+        f"{PKG}/doubler/sub/__init__.py": b"",
+        f"{PKG}/doubler/sub/deep.py": textwrap.dedent('''
+            from ..helpers import on
+            def deeper():
+                return on()
+            ''').encode(),
+    }
+    found = [f for f in ag.reach(files, "doubler") if f["path"].endswith("__init__.py")]
+    whats = sorted(f["what"].split(" when")[0] for f in found)
+    assert whats == ["calls deeper()", "calls helpers.on()", "calls on()"], found
+    assert all("reads os.getenv" in f["what"] for f in found)
 
 
 def test_this_repositorys_packages_reach_nothing():
