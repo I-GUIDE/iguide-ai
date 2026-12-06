@@ -28953,3 +28953,5 @@ Thresholds unchanged.
     named, and a helper only named, not called, left alone.
 - `test_plugins.py`: `test_a_manifest_that_computes_a_field_stops_the_boot` builds A1's property
   subclass and a `ToolFlags` subclass; both are refused.
+
+Full suite: 6719 passed, 42 skipped, 0 failed.
