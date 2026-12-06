@@ -1032,7 +1032,9 @@ both. Once the run phase has network, the run container should use a stronger ru
    saves it, and the proxy decrypts only a run with a key for the host or a GET-only run. Measured live
    against a local echo server, with Squid 6.14 and with the image's Squid 5.7. Measured on the server with
    real hosts ([stage 302](agent-architecture-changes.md#stage-302)): the key reached only its host, the
-   spliced hosts carried none, GET only refused a POST, and the key appeared nowhere; not on the deployment.
+   spliced hosts carried none, GET only refused a POST, and the key appeared nowhere; rechecked on the server
+   ([stage 306](agent-architecture-changes.md#stage-306)), where the GET-only refusal's note now names the method and
+   the switch; not on the deployment.
 5. gVisor for networked runs. **The setting is built** ([stage 299](agent-architecture-changes.md#stage-299)):
    `AGENT_CODE_EXEC_EGRESS_RUNTIME=runsc` puts every code container with network under gVisor. Off by
    default, because the VM has no gVisor; its cost on the image's libraries is not measured.
@@ -1050,9 +1052,12 @@ both. Once the run phase has network, the run container should use a stronger ru
   answer that names none of them. The record is the host, not the URL, until step 4 decrypts. Measured on the
   server, [stage 303](agent-architecture-changes.md#stage-303): with the plugin on, answers named a fetched host 5 of 5
   times, against 0 of 5 off; but its retry replaced the answer with a sources note in 3 of 5 fires, so correct answers
-  fell from 5 of 6 to 3 of 6. The observation is reworded to ask for the whole answer again; not yet re-measured.
+  fell from 5 of 6 to 3 of 6. The observation is reworded to ask for the whole answer again.
   Neither arm's generated Sources line listed the hosts. Since [stage 304](agent-architecture-changes.md#stage-304) the
-  line names them from the proxy's note, deterministically; not measured live)
+  line names them from the proxy's note, deterministically. Measured on the server,
+  [stage 306](agent-architecture-changes.md#stage-306): with the plugin off, the line named the service the code used in
+  4 of 4 fetching turns that answered, by its catalogue entry rather than its hostname; with it on, the observation fired
+  0 times, so the rewording is still unmeasured; both arms 5 of 6 correct)
 - a user's key never appears in the container (environment, files, `/proc`), and requests to its
   host carry it;
   (built, [stage 294](agent-architecture-changes.md#stage-294): the key never reaches the container, which gets

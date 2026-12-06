@@ -330,6 +330,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 303 | [egress_sources measured: hosts named 5 of 5, but its retry cost three answers](#stage-303) | 2026-12-05 | Stage 253's plugin on the server, six questions with network, plugin on against off. On: the answer named a fetched host 5 of 5 times, against 0 of 5 off. But the model read the observation as a user's complaint ("You're right — …") and its note about sources replaced the answer: 3 of 5 fires lost the computed result, so on scored 3 of 6 correct against off's 5 of 6. The observation now says it is the host's, and asks for the whole answer again with the sources added. Plugin text only; not re-measured. 1 test |
 | 304 | [The Sources line names what the code fetched through the egress proxy](#stage-304) | 2026-12-05 | Egress A found that neither arm's Sources line named a host the code fetched from: the line (stage 45) read the tool bridge's record and not the proxy's note on stderr. `source_catalog.source_of` now reads that note for `execute_code`: a catalogued host reads as its entry, any other as the host, package registries not at all. Deterministic and no model call, so the plan's "the Sources line names it" no longer depends on the model or on egress_sources' retry. The plugin reads the note through the same function. 2 tests |
 | 305 | [The admin engine stops a runaway reply, retries once sampled, then asks for input](#stage-305) | 2026-12-05 | The user's choice for stage 285's A1 loop. While the engine's reply streams, a guard stops it when its newest 400 words mostly repeat what it already said, or when it passes 80,000 characters. The same request is then sent once with no temperature (the provider's default); if that runs away too, the run ends in a new state, `needs_input`, with what was written kept and a follow-up allowed. S1's loop text is stopped at under 12,000 characters, about 30 s, where it ran 600 s three times; 70,000 characters of this repository's prose are not stopped. Admin engine only. 7 tests, 6 checks |
+| 306 | [egress_sources re-measured: inert, and the Sources line names the services](#stage-306) | 2026-12-06 | Egress A again on adad958, both arms at once. Plugin on 5 of 6 correct, plugin off 5 of 6: the three answers stage 303 lost are back. But the reworded observation fired 0 times, because each on-arm answer named its hosts itself, so the rewording is still untested and the arms differ only by chance. With the plugin off, stage 304's Sources line named the service the code used in 4 of 4 fetching turns that answered, by its catalogue label ("Census Reporter", "OSRM public router"), not its hostname. Stage 302's GET-only sentence measured live, verbatim. No code change |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -28525,3 +28526,70 @@ records, not from a live loop. A loop that paraphrases itself instead of repeati
 `repeats` rule and is caught by the length limit, at about 200 s. The measure is A1 and S1 run again
 on this commit: a stopped reply, a sampled retry that calls a tool, and no run lost to the 600 s cut.
 
+## Stage 306 — egress_sources re-measured: inert, and the Sources line names the services {#stage-306}
+
+[Stage 303](#stage-303) reworded `egress_sources`' observation after its retry lost three answers,
+and [stage 304](#stage-304) made the Sources line read the egress proxy's note. The server session
+ran egress A again on dsh `adad958`, which has both, and re-ran [stage 302](#stage-302)'s step 4
+check. (The attempt on `17a82aa` never started: the server's setup script failed on a `chmod`.)
+
+**Setup.** As in stage 303: one scratch egress proxy at `all`, two scratch agents from that commit
+(`AGENT_MODE=local`, single loop, Lumen deepseek-v4-flash), one with the plugin and one with
+`AGENT_PLUGINS_DISABLED=egress_sources`, both running at once. Stage 49.5's six network questions,
+one trial each, graded against S49.5's references.
+
+**Results.**
+
+| Task | Plugin on: correct | hosts the answer named | calls, s | Plugin off: correct | the Sources line | calls, s |
+|---|---|---|---|---|---|---|
+| T03L | yes (110.02, 11.95) | api.censusreporter.org | 15, 172 | no answer: stopped at the 30-call limit, after six hosts, three of them Overpass mirrors | TIGERweb, OSM via Overpass | 37, 615 |
+| T04L | yes (912 s, 10.8 km) | router.project-osrm.org | 9, 68 | yes (912 s) | "OSRM public router (OpenStreetMap roads)" | — |
+| T05L | yes (Station Six and #1, centroid weighting) | api.censusreporter.org; the run also reached api.census.gov, not named | 16, 183 | yes (#1 and Station Four, by intersection) | "Census Reporter (US Census ACS tables)" among others | — |
+| T06L | yes (0.47° at 105.9 m, 550 mi²) | nothing fetched through the proxy | 8, 38 | yes (0.47°, 550 mi²) | (nothing fetched) | 43, — |
+| T08L | no (0.841 against 0.80; median 0.891) | planetarycomputer.microsoft.com, the Sentinel-2 blob host | 26, 372 | yes (0.804) | "Microsoft Planetary Computer (Sentinel-2 L2A)" | — |
+| T09L | yes (I = 0.597), and it named the failed api.census.gov attempt | api.censusreporter.org | 16, 150 | yes (I = 0.5969) | Census Reporter | — |
+
+(— : not reported.)
+
+- **Correct:** on 5 of 6, off 5 of 6. Stage 303's on arm was 3 of 6.
+- **The observation fired 0 times.** Every on-arm answer that fetched data named its hosts in its
+  own sources section, so `sources_check` passed each one. The plugin binds no tool and adds no
+  prompt text, so in this run it changed nothing. The two arms differ only by chance, one trial
+  each. Stage 303's off arm named a host in its body 0 of 5 times, and this run's on arm, with the
+  plugin inert, 5 of 5. Same model, same prompt: the difference is not explained.
+- **So the reworded observation is still not measured.** The 3 lost answers did not recur, but
+  only because the retry never ran.
+- **The Sources line, plugin off:** it named the service the code actually used in 4 of 4 fetching
+  turns that answered (T04L, T05L, T08L, T09L). It names each by its catalogue entry, not by
+  hostname, so the server's hostname matcher scored it 0 of 6. It left out api.census.gov in T05L
+  and T09L. Those were keyless attempts that failed, and `sources_of` names a run only when the
+  answer's figures trace to it. The blob host is covered by the Planetary Computer entry, as stage
+  304 intends. T03L's line listed TIGERweb and OSM, the two sources of a turn that never answered.
+- **T08L both ways.** On: the right two 13 July scenes, the offset removed, cloud pixels masked,
+  0.841. Off: the same two scenes, no SCL mask, the bounding box's crop window, 0.804. The
+  reference used three scenes. Why the masked run came out 0.04 high was not found; its clip and
+  SCL classes were not checked.
+- **T08L, plugin off: deliberation in the answer.** The answer opens with the model's own
+  deliberation ("Let me reconsider whether I should also incorporate the July 23 scene…") before
+  the result table. Seen once, and not followed up here.
+- **T03L, plugin off:** the call limit, not the plugin, which runs only when an answer is written.
+
+**Step 4, rechecked** (token mode, the geodata proxy, a dummy key saved for httpbin.org):
+- GET only off: httpbin 200 with the Bearer token added, under the proxy's certificate.
+  example.com and postman-echo 200 under their real issuers, with no Authorization. Stderr:
+  "[egress] reached through the proxy: example.com, httpbin.org, postman-echo.com".
+- GET only on: a postman-echo GET 200, and the httpbin POST 403. The run's stderr now carries stage
+  302's sentence, verbatim: "[egress] httpbin.org: refused, a POST: the user's compute environment
+  allows only reads (GET, HEAD, OPTIONS). The user can switch GET only off in the Tools tab
+  (Installed > Compute environment)." Squid logged `TCP_DENIED/403 POST https://httpbin.org/post …
+  get_only`, user field `r<run>.t<turn>`.
+- The dummy key's value: 0 hits in the access log, the proxy's log and the agent's log.
+
+**What this means for `egress_sources`.** With stage 304 the plan's "the Sources line names it" is
+met by the record, with no model call: 4 of 4 here. It names the service rather than the host, and
+an uncatalogued host by its name. The plugin now covers only the answer's body. In this run it
+never fired. When it fired in stage 303, its retry cost three answers. Whether it stays on by
+default is for the user to decide.
+
+**No code change.** All the scratch containers, the proxy and both networks are removed. The
+outputs are kept on the VM under `/tmp/iguide_codeexec/egA3-out/{on,off}`.
