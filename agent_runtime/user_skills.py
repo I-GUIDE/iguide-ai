@@ -35,6 +35,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -52,6 +53,8 @@ except ImportError:  # pragma: no cover - not exercised on the deployment
     fcntl = None  # type: ignore[assignment]
 
 from agent_runtime.file_store import storage_root
+
+logger = logging.getLogger(__name__)
 
 # --- limits -------------------------------------------------------------------------------
 
@@ -702,6 +705,75 @@ def set_on(user: Any, skill_id: str, on: bool) -> Dict[str, Any]:
     return record
 
 
+def set_runs_on(user: Any, skill_id: str, where: str) -> Dict[str, Any]:
+    """Where an installed tool plugin's calls run for the caller (stage 193.11): ``sandbox``, or a
+    runner a reviewed plugin registered (``sandboxed_plugins.register_runner``), such as their own
+    JupyterHub server. Only for a plugin the caller wrote: a runner is not the sandbox, and the
+    network a plugin declared does not limit it, so someone else's plugin stays in the sandbox.
+    Only the user chooses it; the plugin and the agent cannot."""
+    from agent_runtime import sandboxed_plugins
+
+    uid = _require_user(user)
+    where = str(where or "").strip().lower()
+    if where != sandboxed_plugins.SANDBOX and where not in sandboxed_plugins.RUNNERS:
+        raise Invalid(f"a plugin runs in {', '.join([sandboxed_plugins.SANDBOX, *sorted(sandboxed_plugins.RUNNERS)])}")
+    with _locked():
+        record = _visible(skill_id, user)
+        if record.get("kind") != "plugin" or not record.get("tool"):
+            raise Invalid(f"{record.get('name')!r} has no tool to run")
+        if where != sandboxed_plugins.SANDBOX and not _is_owner(record, user):
+            raise Invalid(f"{record.get('name')!r} is someone else's plugin, so it runs in the sandbox, "
+                          "where the network it declared is all it reaches")
+        entries = _installs(uid)
+        entry = next((e for e in entries if e.get("id") == skill_id), None)
+        if entry is None:
+            raise Conflict(f"{record.get('name')!r} is not installed; install it first")
+        if where == sandboxed_plugins.SANDBOX:
+            entry.pop("runs_on", None)
+        else:
+            entry["runs_on"] = where
+        _save_installs(uid, entries)
+    return record
+
+
+def set_plugin_hosts(user: Any, skill_id: str, hosts: Any) -> Dict[str, Any]:
+    """The hosts an installed tool plugin may reach for the caller beyond their own network list,
+    for that plugin only (stage 193.12). Each must be one the plugin declared, and pass the checks
+    a host added to the user's network passes (a public name, not blocked by the deployment). It
+    never widens the user's level or the deployment's: a grant only names hosts within them."""
+    from agent_runtime import compute_env
+
+    uid = _require_user(user)
+    if not isinstance(hosts, list):
+        raise Invalid("send the list of hosts to allow for this plugin")
+    with _locked():
+        record = _visible(skill_id, user)
+        declared = list(((record.get("network") or {}).get("hosts")) or [])
+        if record.get("kind") != "plugin" or not declared:
+            raise Invalid(f"{record.get('name')!r} declares no network hosts to allow")
+        clean: List[str] = []
+        for raw in hosts:
+            try:
+                host = compute_env.check_host(raw)
+            except compute_env.EnvError as exc:
+                raise Invalid(str(exc)) from None
+            if host not in declared:
+                raise Invalid(f"{host} is not a host {record.get('name')!r} declared; it declared "
+                              f"{', '.join(declared)}")
+            if host not in clean:
+                clean.append(host)
+        entries = _installs(uid)
+        entry = next((e for e in entries if e.get("id") == skill_id), None)
+        if entry is None:
+            raise Conflict(f"{record.get('name')!r} is not installed; install it first")
+        if clean:
+            entry["allow_hosts"] = sorted(clean)
+        else:
+            entry.pop("allow_hosts", None)
+        _save_installs(uid, entries)
+    return record
+
+
 # --- the client's view ------------------------------------------------------------------------
 
 def _installed_manifest(record: Mapping[str, Any], install: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
@@ -799,6 +871,14 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
         out["draft"] = bool(record.get("draft"))
     if out["kind"] == "plugin":
         out["tool"] = record.get("tool") or ""
+        if out["tool"]:
+            # Where its calls run for this caller (stage 193.11), and where they could: elsewhere
+            # than the sandbox only for the caller's own plugin.
+            from agent_runtime import sandboxed_plugins
+
+            out["runsOn"] = (install or {}).get("runs_on") or sandboxed_plugins.SANDBOX
+            out["runsOnChoices"] = (sandboxed_plugins.runners_available() if mine
+                                    else [sandboxed_plugins.SANDBOX])
         out["verification"] = record.get("verification") or {}
         out["draft"] = bool(record.get("draft"))
         out["hooks"] = record.get("hooks") or {}
@@ -818,6 +898,17 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
         if record.get("network"):
             out["network"] = {"hosts": list(record["network"].get("hosts") or []),
                               "allows": NETWORK_CARD}
+            if install:
+                # The caller's grants for this plugin and what each declared host reaches now
+                # (stage 193.12), for the plugin's settings page.
+                from agent_runtime.sandboxed_plugins import run_network
+
+                grants = list(install.get("allow_hosts") or [])
+                out["network"]["allowed"] = grants
+                try:
+                    out["network"]["status"] = run_network({"network": record["network"]}, grants)[1]
+                except Exception:  # noqa: BLE001 - the page can show the hosts without it
+                    logger.debug("network status for %s", record.get("id"), exc_info=True)
         if record.get("view"):
             from agent_runtime.sandboxed_plugins import VIEW_CAPABILITIES
 
@@ -1712,6 +1803,12 @@ def installed_plugins(user: Any) -> List[Tuple[Dict[str, Any], Dict[str, bytes]]
         if not base.is_dir():
             continue
         files = {p.relative_to(base).as_posix(): p.read_bytes() for p in sorted(base.rglob("*")) if p.is_file()}
+        # Where the caller chose its calls to run (stage 193.11), on a copy: the record is shared.
+        # Asked again here, so a plugin that is no longer the caller's goes back to the sandbox.
+        if entry.get("runs_on") and _is_owner(record, user):
+            record = {**record, "runs_on": entry["runs_on"]}
+        if entry.get("allow_hosts"):
+            record = {**record, "allow_hosts": list(entry["allow_hosts"])}
         out.append((record, files))
     return out
 
@@ -1722,6 +1819,6 @@ __all__ = [
     "AGENT_FILE", "Conflict", "Invalid", "LimitReached", "NotFound", "SignInRequired", "SkillStoreError",
     "check", "content_version", "create", "delete", "export_zip", "file_bytes", "files_from_skill_md",
     "files_from_zip", "get", "install", "installed_roots", "is_moderator", "limits", "list_for",
-    "open_shared", "set_on", "set_public", "set_taken_down", "share", "uninstall", "unshare", "update",
+    "open_shared", "set_on", "set_plugin_hosts", "set_public", "set_runs_on", "set_taken_down", "share", "uninstall", "unshare", "update",
     "view", "visibility",
 ]

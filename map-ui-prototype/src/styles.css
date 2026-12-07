@@ -1243,3 +1243,16 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 /* The compute environment's packages and setup script (stage 295). */
 .env-text { display: block; width: 100%; box-sizing: border-box; margin: 0 0 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; resize: vertical; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); background: var(--panel); }
 .build-log { max-height: 180px; overflow: auto; white-space: pre-wrap; font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px; margin: 4px 0 0; }
+
+/* One plugin's settings page in the Tools tab (stage 193.12). */
+.psettings { display: flex; flex-direction: column; gap: 10px; padding: 4px 2px 16px; }
+.psettings-back { align-self: flex-start; font-size: 13px; }
+.psettings-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.psettings-section { border-top: 1px solid var(--line, #e3e3e3); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.psettings-section h4 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; opacity: 0.7; }
+.psettings-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.psettings-host { display: flex; flex-direction: column; gap: 2px; }
+
+/* The Tools tab's filter (stage 193.13): under the Installed/Market control, full width. */
+.tool-filter { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; padding: 6px 10px; font: inherit; font-size: 13px;
+  border: 1px solid var(--line, #d6d6d6); border-radius: 8px; background: var(--card, transparent); color: inherit; }

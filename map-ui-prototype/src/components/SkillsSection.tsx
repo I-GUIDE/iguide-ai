@@ -4,12 +4,14 @@ import type { AgentConfig } from '../agentClient';
 import { host } from '../shell/host';
 import { useShell } from '../shell/ShellContext';
 import type { Shell } from '../shell/plugin';
+import { RUNNER_LABEL, openSettings } from './PluginSettings';
+import { matches, skillTexts } from '../toolFilter';
 import { SegmentedControl } from './SegmentedControl';
 import {
   type GithubPreview, type ReportItem, type SkillIssue, type SkillListing, type SkillNotice, type SkillView, REPORT_MAX_CHARS,
   SkillRefused, checkGithub, createSkill, deleteSkill, getSkill, importGithub, installSkill, listReports,
   listSkills, markNoticesRead, openSharedSkill, previewGithub, reportSkill, resolveReports, setSkillPublic, setSkillVerified,
-  shareSkill, skillExportUrl, skillShareUrl, uninstallSkill, setSkillOn, unshareSkill, updateFromGithub,
+  shareSkill, skillExportUrl, skillShareUrl, uninstallSkill, setSkillOn, setSkillRunsOn, unshareSkill, updateFromGithub,
 } from '../skills';
 
 // Skills in the Tools tab (architecture stage 115). Installed shows the user's own skills and
@@ -23,6 +25,8 @@ interface Props {
   cfg: AgentConfig;
   live: boolean;
   where: Where;
+  /** The Tools tab's filter (stage 193.13); empty shows everything. */
+  query?: string;
   /** A share token from the page's address, opened once. */
   sharedToken?: string | null;
   onSharedTokenUsed?: () => void;
@@ -121,7 +125,9 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
         <code className="plugin-id">{skill.name}</code>
         {skill.kind === 'agent' && <span className="plugin-state skill-tool" title={`A subagent definition: a helper the agent can hand reading or searching to. It may use ${skill.agent?.tools ? skill.agent.tools.join(', ') || 'no tools' : 'every tool the turn has'}, within the turn's own tools.`}>subagent</span>}
         {skill.kind === 'agent' && subagentsOff && <span className="plugin-state is-off" title="This deployment has subagents switched off (AGENT_SUBAGENTS), so the definition is kept but not used">not in use here</span>}
-        {skill.kind === 'plugin' && skill.tool && <span className="plugin-state skill-tool" title={`Tool ${skill.tool}; its code runs only in the sandbox`}>tool</span>}
+        {skill.kind === 'plugin' && skill.tool && <span className="plugin-state skill-tool" title={skill.runsOn && skill.runsOn !== 'sandbox'
+          ? `Tool ${skill.tool}; you chose to run it on ${RUNNER_LABEL[skill.runsOn] || skill.runsOn}, as you, with that server's files and network`
+          : `Tool ${skill.tool}; its code runs only in the sandbox`}>tool</span>}
         {skill.hooks?.before_tool && <span className="plugin-state skill-tool" title={`Asked before every call to ${skill.hooks.before_tool.tools?.join(', ')}; it can allow, ask you, or refuse. It runs only in the sandbox`}>guard</span>}
         {skill.hooks?.answer_check && <span className="plugin-state skill-tool" title="Reads each finished answer and can send it back once for a fix. It runs only in the sandbox">check</span>}
         {skill.agents?.length ? <span className="plugin-state skill-tool" title={`Carries ${skill.agents.length} subagent definition${skill.agents.length > 1 ? 's' : ''}, used in your turns while it is installed and on`}>subagents</span> : null}
@@ -170,6 +176,10 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
         <button type="button" className="demoback" aria-expanded={open} onClick={onToggle}>
           {open ? 'Close' : 'Read it'}
         </button>
+        {(skill.installed || skill.mine) && (
+          <button type="button" className="demoback" aria-label={`Settings for ${skill.name}`}
+                  onClick={() => openSettings({ kind: 'skill', id: skill.id })}>Settings</button>
+        )}
         {!skill.installed && (
           <button type="button" className="demoback" disabled={busy}
                   onClick={() => act(() => installSkill(cfg, skill.id), `Installed ${skill.name}.`)}>Install</button>
@@ -188,6 +198,20 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
             <span>{skill.on === false ? 'Off for me' : 'On for me'}</span>
           </label>
         )}
+        {/* Where the user's own tool plugin runs (stage 193.11): the sandbox, or a place the agent
+            offers for them now, such as their JupyterHub server. Someone else's stays in the sandbox. */}
+        {skill.installed && where === 'installed' && skill.tool && (skill.runsOnChoices || [])
+          .filter((r) => r !== 'sandbox').map((r) => (
+          <label key={r} className="tool-switch"
+                 title={`On: its calls run on ${RUNNER_LABEL[r] || r}, as you, with that server's packages, files and network. Off: in the sandbox, with only the network it declared.`}>
+            <input type="checkbox" role="switch" checked={skill.runsOn === r} disabled={busy}
+                   aria-label={`Run ${skill.name} on ${RUNNER_LABEL[r] || r}`}
+                   onChange={(e) => { const to = e.target.checked ? r : 'sandbox';
+                     void act(() => setSkillRunsOn(cfg, skill.id, to),
+                              `${skill.name} runs ${to === 'sandbox' ? 'in the sandbox' : `on ${RUNNER_LABEL[r] || r}`}.`); }} />
+            <span>{`Runs on ${RUNNER_LABEL[r] || r}`}</span>
+          </label>
+        ))}
         {skill.installed && where === 'installed' && (
           <button type="button" className="demoback" disabled={busy}
                   onClick={() => act(() => uninstallSkill(cfg, skill.id), `Uninstalled ${skill.name}.`)}>Uninstall</button>
@@ -565,7 +589,7 @@ function AddSkill({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string) 
   );
 }
 
-export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed }: Props) {
+export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed, query = '' }: Props) {
   const [listing, setListing] = useState<SkillListing | null | undefined>(undefined);
   const [openId, setOpenId] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -602,6 +626,8 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
               subagentsOff={listing.subagentsEnabled === false} canModerate={listing.canModerate}
               open={openId === s.id} onToggle={() => setOpenId(openId === s.id ? null : s.id)} />
   );
+  const keep = (list: SkillView[]) => list.filter((x) => matches(query, skillTexts(x)));
+  const market = keep(listing.market);
   if (where === 'market') {
     return (
       <>
@@ -614,7 +640,8 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
             <p className="plugintally">Listed</p>
           </>
         )}
-        {listing.market.length ? <ul className="plugin-rows">{listing.market.map(row)}</ul> : (
+        {listing.market.length && !market.length ? <p className="pluginempty">Nothing listed matches “{query.trim()}”.</p>
+          : listing.market.length ? <ul className="plugin-rows">{market.map(row)}</ul> : (
           <div className="pluginempty">
             <p><strong>No shared skills yet.</strong></p>
             <p>Skills people list publicly appear here, to read in full and install. Installing one
@@ -643,9 +670,11 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
       {listing.canCreate
         ? <AddSkill cfg={cfg} onAdded={(m) => refresh(m)} />
         : <p className="plugin-when">Sign in to keep your own skills.</p>}
-      {(listing.mine.length + listing.installed.length) > 0 && (
-        <ul className="plugin-rows">{[...listing.mine, ...listing.installed].map(row)}</ul>
-      )}
+      {(listing.mine.length + listing.installed.length) > 0 && (() => {
+        const shown = keep([...listing.mine, ...listing.installed]);
+        return shown.length ? <ul className="plugin-rows">{shown.map(row)}</ul>
+          : <p className="pluginempty">None of your skills or tools match “{query.trim()}”.</p>;
+      })()}
     </>
   );
 }

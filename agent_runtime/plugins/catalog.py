@@ -17,7 +17,7 @@ import time
 from typing import Any, Dict, List, Optional, Set
 
 from agent_runtime.plugins.context import TurnContext
-from agent_runtime.plugins.manifest import PEERS, Plugin
+from agent_runtime.plugins.manifest import HOOKS, PEERS, Plugin
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +183,12 @@ def _build_rows(registry: Any) -> Dict[str, Any]:
             "enabled_by": plugin.enabled_by,
             # "install": offered in the Tools tab's Market, off until a user installs it (stage 182).
             "offer": plugin.offer,
+            # What it can do in a turn, for its settings page (stage 193.12): the attach points it
+            # uses, the stream events it sends and the request fields it reads. Facts of the
+            # manifest, the same for every caller.
+            "hooks": [h for h in HOOKS if h != "tools" and getattr(plugin, h, None) is not None],
+            "events": sorted(plugin.events),
+            "request_fields": sorted(plugin.request_fields),
         }
         if plugin.panel is not None:
             row["panel"] = dict(plugin.panel)

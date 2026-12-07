@@ -737,7 +737,7 @@ def _check_network(raw: Any, error: Callable[[str], None]) -> Optional[Dict[str,
     return {"hosts": clean}
 
 
-def run_network(manifest: Mapping[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+def run_network(manifest: Mapping[str, Any], grants: Any = ()) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """The network one call of a user's tool runs with, and what to tell the model about it
     (stage 254). ``(profile, report)``: the profile grants the declared hosts that the user's own
     network already allows, and nothing else; the report is empty when the tool declared none.
@@ -763,12 +763,17 @@ def run_network(manifest: Mapping[str, Any]) -> Tuple[Dict[str, Any], Dict[str, 
                                          f"(per-user network profiles, {policy.PROFILES_ENV}, are off)"))
         return dict(OFFLINE), report
     eff = compute_env.effective()
+    # Hosts the user allowed for this plugin only (stage 193.12): like the hosts of their own
+    # network, within their level and the deployment's, and only those the plugin declared.
+    granted = [h for h in (grants or ()) if h in declared]
     lvl, allowed = policy.run_allowlist(policy.level(), public_data_tools.bridge_hosts(),
                                         policy.extra_hosts(), {"level": eff["level"],
-                                                               "hosts": list(eff.get("hosts") or [])})
+                                                               "hosts": [*list(eff.get("hosts") or []), *granted]})
     reachable = [h for h in declared if policy.host_permitted(h, lvl, allowed) is None]
     missing = [h for h in declared if h not in reachable]
     report["reachable"] = reachable
+    if granted:
+        report["granted_for_this_plugin"] = [h for h in granted if h in reachable]
     if missing:
         report["not_reachable"] = missing
         report["next"] = ("Outside the user's network: ask for each with request_network_host, which "
@@ -867,6 +872,41 @@ def _layers(artifacts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
+# --- where a call runs (stage 193.11) -----------------------------------------------------------
+#
+# A call runs in the code sandbox unless the user chose another place for a tool plugin of their
+# own (``user_skills.set_runs_on``). Another place is a runner a reviewed plugin registers, as a
+# live-kernel launcher is registered: ``run(code, input_files, requirements, session, label,
+# timeout)`` returns an ``ExecResult`` with the harness's stdout and the files the call wrote as
+# artifacts, and ``available()`` says, cheaply and for this request's caller, whether it can be
+# used now. A runner is not the sandbox: the plugin's declared network does not limit it, so the
+# result says where it ran. The host's tests (the grade) and the guards and checks always run in
+# the sandbox.
+
+SANDBOX = "sandbox"
+RUNNERS: Dict[str, Tuple[Any, Any]] = {}
+RUN_SECONDS = 300
+
+
+def register_runner(name: str, run: Any, available: Any) -> None:
+    if name == SANDBOX or not re.fullmatch(r"[a-z][a-z0-9_]{1,23}", name):
+        raise ValueError(f"runner name {name!r} is not usable")
+    RUNNERS[name] = (run, available)
+
+
+def runners_available() -> List[str]:
+    """Where the caller's own plugins may run now: the sandbox, and each runner whose
+    ``available()`` answers yes."""
+    out = [SANDBOX]
+    for name, (_run, available) in sorted(RUNNERS.items()):
+        try:
+            if available():
+                out.append(name)
+        except Exception:  # noqa: BLE001 - a runner that cannot say is not offered
+            logger.debug("runner %s: availability unknown", name, exc_info=True)
+    return out
+
+
 #: What the host writes beside every result of a user's plugin (stage 232; plugin-system-plan.md,
 #: "The risk that remains"). A sandboxed tool reaches no network but the hosts it declared and its
 #: user allows (stage 254), and its text can still steer the model towards a tool that can. The field is the host's, outside ``result`` and ahead of it,
@@ -915,12 +955,22 @@ def make_tool(record: Mapping[str, Any], files: Mapping[str, bytes], session: Op
         call_files = {p: by_ref.get(str(kwargs[p])) for p in file_params if kwargs.get(p)}
         from agent_runtime.code_execution import plugin_run_network
 
-        profile, network = run_network(m)
-        with plugin_run_network(profile):
-            result = _executor().execute(
-                _harness(files, entry, [{"name": tool["name"], "args": args, "files": call_files}]),
-                dependencies=requirements or None, input_files=staging, session=session,
-                label=tool["name"])
+        code = _harness(files, entry, [{"name": tool["name"], "args": args, "files": call_files}])
+        where = str(record.get("runs_on") or SANDBOX)
+        if where == SANDBOX:
+            profile, network = run_network(m, record.get("allow_hosts") or ())
+            with plugin_run_network(profile):
+                result = _executor().execute(code, dependencies=requirements or None, input_files=staging,
+                                             session=session, label=tool["name"])
+        elif where not in RUNNERS or where not in runners_available():
+            return json.dumps({"ok": False, "untrusted": mark, "ran_on": where,
+                               "error": f"this plugin is set to run on {where!r}, which is not available "
+                                        "for this request; the user can set it back to the sandbox under "
+                                        "Tools > Installed"})
+        else:
+            # The user's own plugin, where they chose (stage 193.11): that place's own network.
+            network = {"level": "the network of where it ran", "ran_on": where}
+            result = RUNNERS[where][0](code, staging, requirements, session, tool["name"], RUN_SECONDS)
         rows = _parse(result.stdout)
         if not rows:
             return json.dumps({"ok": False, "untrusted": mark,
@@ -931,6 +981,8 @@ def make_tool(record: Mapping[str, Any], files: Mapping[str, bytes], session: Op
         artifacts = [a for a in (result.artifacts or []) if isinstance(a, dict) and a.get("kind") != "source"]
         out: Dict[str, Any] = {"ok": bool(row.get("ok", "error" not in row)), "plugin": who,
                                "verified": verification.get("grade"), "untrusted": mark}
+        if where != SANDBOX:
+            out["ran_on"] = where
         if network:
             out["network"] = network
         if "error" in row:
@@ -953,5 +1005,6 @@ def make_tool(record: Mapping[str, Any], files: Mapping[str, bytes], session: Op
                                         args_schema=schema)
 
 
-__all__ = ["HOOK_KINDS", "MANIFEST", "PluginPackageError", "TESTS", "UNTRUSTED_RESULT", "check", "is_package",
-           "make_tool", "manifest_of", "run_hook", "run_tests"]
+__all__ = ["HOOK_KINDS", "MANIFEST", "PluginPackageError", "RUNNERS", "SANDBOX", "TESTS", "UNTRUSTED_RESULT",
+           "check", "is_package", "make_tool", "manifest_of", "register_runner", "run_hook", "run_tests",
+           "runners_available"]

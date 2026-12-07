@@ -600,6 +600,11 @@ PANEL = {
 from agent_runtime import live_kernels as _live_kernels  # noqa: E402
 from . import hub_kernel as _hub_kernel  # noqa: E402
 from . import hub_run as _hub_run  # noqa: E402
+from . import hub_plugins as _hub_plugins  # noqa: E402
+from agent_runtime import sandboxed_plugins as _sandboxed_plugins  # noqa: E402
+
+# A user's own tool plugin may run on their hub server instead of the sandbox (stage 193.11).
+_sandboxed_plugins.register_runner(_hub_plugins.NAME, _hub_plugins.run, _hub_plugins.available)
 
 _live_kernels.register_launcher(_hub_kernel.NAME, _hub_kernel.launch)
 

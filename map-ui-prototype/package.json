@@ -42,7 +42,8 @@
     "check:admin": "esbuild src/plugins/admin/timeline.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/admincheck.mjs && node node_modules/.cache/admincheck.mjs",
     "check:notebook": "esbuild src/plugins/notebook/notebook.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/notebookcheck.mjs && node node_modules/.cache/notebookcheck.mjs",
     "check:computeenv": "esbuild src/computeEnv.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/computeenvcheck.mjs && node node_modules/.cache/computeenvcheck.mjs",
-    "check:mapbuttons": "esbuild src/plugins/map/panelAction.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/mapbuttonscheck.mjs && node node_modules/.cache/mapbuttonscheck.mjs"
+    "check:mapbuttons": "esbuild src/plugins/map/panelAction.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/mapbuttonscheck.mjs && node node_modules/.cache/mapbuttonscheck.mjs",
+    "check:toolfilter": "esbuild src/toolFilter.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/toolfiltercheck.mjs && node node_modules/.cache/toolfiltercheck.mjs"
   },
   "dependencies": {
     "@deck.gl/aggregation-layers": "^9.4.0",
