@@ -34,7 +34,15 @@ eq('join', describeToolCall('vector_spatial_join', { left_file_id: 'file_885af7d
    'Joining buildings.geojson with slr_exposure_3_2ft.geojson (intersects)');
 eq('a notebook named by its file_id reads as its filename', describeToolCall('notebook_read', { path: 'file_885af7d38fd5' }, names), 'Reading the notebook buildings.geojson');
 eq('a notebook named by its path reads as given', describeToolCall('notebook_read', { path: 'Assignment_OSM.ipynb' }, names), 'Reading the notebook Assignment_OSM.ipynb');
-eq('a notebook id the page does not know stays an id', describeToolCall('notebook_execute', { path: 'file_000000000000', cells: '3' }, names), 'Running cells 3 of the notebook file_000000000000');
+eq('a notebook id the page does not know stays an id', describeToolCall('notebook_execute', { path: 'file_000000000000', cells: '3' }, names), 'Running cell 4 of the notebook file_000000000000');
+eq('an edit names its cell, counted from 1', describeToolCall('notebook_edit', { path: 'a.ipynb', action: 'replace', index: 2 }), 'Editing cell 3 of the notebook a.ipynb');
+eq('a patch names its cell too', describeToolCall('notebook_edit', { path: 'a.ipynb', action: 'patch', index: 0 }), 'Editing cell 1 of the notebook a.ipynb');
+eq('a delete', describeToolCall('notebook_edit', { path: 'a.ipynb', action: 'delete', index: 4 }), 'Deleting cell 5 of the notebook a.ipynb');
+eq('an insert with no index goes at the end', describeToolCall('notebook_edit', { path: 'a.ipynb', action: 'insert' }), 'Adding a cell at the end of the notebook a.ipynb');
+eq('a span of cells', describeToolCall('notebook_execute', { path: 'a.ipynb', cells: '2-5' }), 'Running cells 3–6 of the notebook a.ipynb');
+eq('a list of cells read', describeToolCall('notebook_read', { path: 'a.ipynb', cells: '0, 3' }), 'Reading cells 1, 4 of the notebook a.ipynb');
+eq('all cells say nothing about cells', describeToolCall('notebook_execute', { path: 'a.ipynb', cells: '' }), 'Running the notebook a.ipynb');
+eq('run up to a cell', describeToolCall('notebook_run', { path: 'a.ipynb', upto: 6 }), 'Running the notebook a.ipynb up to cell 7');
 eq('an unlisted tool given a file_id as its path names the file', describeToolCall('hub_fetch', { path: 'file_885af7d38fd5' }, names), 'Hub fetch · buildings.geojson');
 eq('web search', describeToolCall('web_search', { query: 'shapely prepare' }), 'Searching the web for “shapely prepare”');
 eq('execute_code goes through codeRun', describeToolCall('execute_code', { purpose: 'count hotels' }), 'Executing code to count hotels');

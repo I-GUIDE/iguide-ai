@@ -154,15 +154,37 @@ const PHRASES: Record<string, Phrase> = {
   audit_answer_grounding: () => 'Checking the answer against the evidence',
 
   // Notebooks. `path` takes a filename or a file_id (the notebook plugin copies either into the
-  // working directory), so it goes through the file namer like any file_id.
-  notebook_read: (a, f) => join('Reading the notebook', named(a.path, f) || '', a.cells ? `(cells ${str(a.cells, 20)})` : ''),
-  notebook_edit: (a, f) => join('Editing the notebook', named(a.path, f)),
-  notebook_run: (a, f) => join('Running the notebook', named(a.path, f)),
-  notebook_execute: (a, f) => join('Running', a.cells ? `cells ${str(a.cells, 20)} of` : '', 'the notebook', named(a.path, f)),
+  // working directory), so it goes through the file namer like any file_id. Cell numbers are the
+  // tools' indexes from 0, shown from 1 as the pane numbers them (stage 210.3).
+  notebook_read: (a, f) => join('Reading', cellsOf(a.cells) ? `${cellsOf(a.cells)} of` : '', 'the notebook', named(a.path, f)),
+  notebook_edit: (a, f) => {
+    const n = a.index === undefined || a.index === null || a.index === '' ? null : Number(a.index) + 1;
+    const action = str(a.action).toLowerCase();
+    if (action === 'insert') return join('Adding a cell', n !== null && Number.isFinite(n) ? `at position ${n}` : 'at the end', 'of the notebook', named(a.path, f));
+    const which = n !== null && Number.isFinite(n) ? `cell ${n}` : 'a cell';
+    return join(action === 'delete' ? 'Deleting' : 'Editing', which, 'of the notebook', named(a.path, f));
+  },
+  notebook_run: (a, f) => join('Running the notebook', named(a.path, f),
+                               a.upto !== undefined && a.upto !== null && a.upto !== '' && Number.isFinite(Number(a.upto)) ? `up to cell ${Number(a.upto) + 1}` : ''),
+  notebook_execute: (a, f) => join('Running', cellsOf(a.cells) ? `${cellsOf(a.cells)} of` : '', 'the notebook', named(a.path, f)),
   notebook_kernel: (a, f) => join('Checking the kernel of', named(a.path, f) || 'the notebook'),
 };
 
 const FILE_ID = /^file_[0-9a-f]{12}$/;
+
+/** A `cells` argument ('3', '2-5', '1, 4'; indexes from 0) in words, numbered from 1:
+ *  "cell 4", "cells 3–6", "cells 2, 5". Empty for '' (all cells); anything else shown as given. */
+function cellsOf(v: any): string {
+  const s = str(v, 40);
+  if (!s) return '';
+  const span = /^(\d+)\s*[-–]\s*(\d+)$/.exec(s);
+  if (span) return `cells ${Number(span[1]) + 1}–${Number(span[2]) + 1}`;
+  if (/^\d+(\s*,\s*\d+)*$/.test(s)) {
+    const n = s.split(',').map((x) => Number(x.trim()) + 1);
+    return n.length === 1 ? `cell ${n[0]}` : `cells ${n.join(', ')}`;
+  }
+  return `cells ${s}`;
+}
 
 /** A path argument as a reader knows it: a minted file_id becomes the file's name when the page
  *  knows it, anything else is shown as given. */
