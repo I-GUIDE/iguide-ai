@@ -127,8 +127,16 @@ def _when(ctx: Any) -> bool:
     return lumen_offered()
 
 
+
+def _describe(tool, args, name):
+    """Stage 322."""
+    from agent_runtime import tool_phrases as phrases
+
+    return phrases.join("Looking at", name(args.get("file_id"))) if tool == "look_at_image" else None
+
+
 PLUGIN = Plugin(
-    id="look_at_image", peers=BOTH, order=100, tools=_tools, when=_when, offer="install",
+    id="look_at_image", peers=BOTH, order=100, tools=_tools, when=_when, offer="install", describe=_describe,
     about="reads an image the user attached with a vision model and answers a question about it",
     enabled_by="Lumen is offered (dev and local mode)",
 )

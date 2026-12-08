@@ -309,7 +309,9 @@ export interface TraceLine { text: string; kind?: string; raw?: string }
 
 export interface StreamHandlers {
   onTrace?: (line: TraceLine) => void;                 // status / routing / reasoning
-  onToolCall?: (name: string, args: any) => void;      // e.g. spatial_search({bbox})
+  // e.g. spatial_search({bbox}). `phrase` is the server's words for the call, from the plugin that
+  // binds the tool (stage 322); absent from a server older than that.
+  onToolCall?: (name: string, args: any, phrase?: string) => void;
   onToolResult?: (name: string, parsed: any, raw: any) => void;
   onFile?: (files: FileRecord[]) => void;              // artifacts as they appear (deduped)
   onAnswerChunk?: (text: string) => void;              // answer text when it arrives
@@ -589,7 +591,8 @@ export async function streamChat(
         const args = p.args !== undefined ? p.args : p.tool_calls?.[0]?.args;
         pending.add(name);
         batchWidth = Math.max(batchWidth, pending.size);
-        h.onToolCall?.(name, parseMaybeJson(args) ?? args ?? {});
+        const phrase = typeof p.phrase === 'string' && p.phrase.trim() ? p.phrase.trim() : undefined;
+        h.onToolCall?.(name, parseMaybeJson(args) ?? args ?? {}, phrase);
         break;
       }
       case 'tool_result': {

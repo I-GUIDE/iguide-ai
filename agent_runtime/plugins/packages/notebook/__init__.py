@@ -632,8 +632,36 @@ PANEL = {
 from . import live as _live  # noqa: E402
 from . import selection as _selection  # noqa: E402
 
+
+def _describe(tool, args, name):
+    """A notebook call in words (stage 322): the notebook by its name, its cells counted from 1."""
+    from agent_runtime import tool_phrases as phrases
+
+    book = phrases.named(args.get("path"), name)
+    if tool == "notebook_read":
+        return phrases.join("Reading", f"{phrases.cells(args.get('cells'))} of" if phrases.cells(args.get("cells")) else "",
+                    "the notebook", book)
+    if tool == "notebook_edit":
+        action, n = str(args.get("action") or "").strip().lower(), phrases.cell(args.get("index"))
+        if action == "insert":
+            return phrases.join("Adding a cell", f"at position {n}" if n else "at the end", "of the notebook", book)
+        return phrases.join("Deleting" if action == "delete" else "Editing", f"cell {n}" if n else "a cell",
+                    "of the notebook", book)
+    if tool == "notebook_run":
+        n = phrases.cell(args.get("upto"))
+        return phrases.join("Running the notebook", book, f"up to cell {n}" if n else "")
+    if tool == "notebook_execute":
+        return phrases.join("Running", f"{phrases.cells(args.get('cells'))} of" if phrases.cells(args.get("cells")) else "",
+                    "the notebook", book)
+    if tool == "notebook_kernel":
+        action = str(args.get("action") or "status").strip().lower()
+        verb = {"restart": "Restarting", "shutdown": "Shutting down", "interrupt": "Interrupting"}.get(action, "Checking")
+        return phrases.join(verb, "the kernel of", book or "the notebook")
+    return None
+
+
 PLUGIN = Plugin(
-    id="notebook", peers=ANALYZE, order=205, tools=_tools, when=_when,
+    id="notebook", peers=ANALYZE, order=205, tools=_tools, when=_when, describe=_describe,
     # None answered from the turn's log: a read must see the last edit, and a run has effects.
     flags={"notebook_read": ToolFlags(idempotent=False),
            "notebook_edit": ToolFlags(idempotent=False),

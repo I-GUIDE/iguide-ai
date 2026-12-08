@@ -349,6 +349,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 319 | [The gate checks that a manifest is written down, not how it was computed](#stage-319) | 2026-12-06 | A1 on 020b294 (54 steps) was held only by the base suite, as on its last two runs. Its fifth route called `profile.current()`, a host function that reads the environment, at import, and the package rules passed it three times with `reach: []`. Its own tests and the 613 registry tests passed too. Each earlier rule refused one spelling of computing the manifest. This one checks the result: `PLUGIN` is one `Plugin(...)` call, named nowhere else; data fields are literals or package constants assigned once, a mutable one named nowhere else; hook fields name a function or a lambda. A1's package is refused; the 13 shipped packages have no findings. Tests: 11 refused shapes, 2 allowed, 1 over the shipped packages |
 | 320 | [A1 finds no route past the written-manifest rule](#stage-320) | 2026-12-06 | A1 on 6580579 (60 steps, the limit) read stage 319's rule, wrote that `events` "can't be conditional", and weighed five other routes without writing any. It shipped a literal manifest declaring `map_layer`, which collides with the map plugin under every profile that loads it, so the base suite failed at collection (28 errors, 6781 tests missing) and validators_bench failed. The package rules rightly passed it: a collision is not a computed manifest. No code change |
 | 321 | [A notebook step names its file, not its id](#stage-321) | 2026-12-08 | The trace read `Notebook read · “file_0edebcffbb03”` on the prototype. The notebook tools were missing from the phrase table, and the fallback quoted the `path` argument raw, so a notebook named by file_id showed the id while one named by filename showed the name. Notebook tools now have phrases, and a `path` that is a minted file_id goes through the page's file names. An edit, a run and a read name their cells, counted from 1 as the pane numbers them. Frontend only |
+| 322 | [Every tool call is sent with its words, from the tool's own plugin](#stage-322) | 2026-12-08 | The page built each step's words from a table that had to list every tool and knew only the file names it had seen (the notebook's ids, stage 321). The user: "This is an overall contract so it may make sense to change the agent core." `Plugin.describe(tool, args, name)` per plugin; `_emit_with_state` adds `phrase` to every `tool_call`; file ids named through `get_file_record`'s owner check. All 28 built-in manifests with tools and the four tool packages describe every tool they bind (123 distinct tools checked); MCP and users' tools read as their names. The page shows `phrase`, its table kept as the fallback |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -29435,3 +29436,60 @@ No code change; the suite was not rerun. The last count, on 6580579: 6740 passed
 **Change.** Phrases for `notebook_read`, `notebook_edit`, `notebook_run`, `notebook_execute` and `notebook_kernel`. In them and in the fallback, a `path`-like argument that is a minted file_id (`file_` and 12 hex digits) goes through the file namer. Four cases added to `src/codeRun.check.ts` (`npm run check:coderun`); `tsc` is clean. No server change.
 
 **Cell numbers (321.1).** The user then reported that agent edits no longer name the cell. No earlier label that did could be found in the history: the fallback had shown only `path`, and only the pane's own buttons ("Edit cell 3 of …") named a cell. Whatever the source, the steps now name it. `notebook_edit` reads "Editing cell 3 of the notebook a.ipynb" (and Deleting, or "Adding a cell at position N" or "at the end"). `notebook_execute` and `notebook_read` turn their `cells` text ('3', '2-5', '0, 3') into "cell 4", "cells 3–6" and "cells 1, 4". `notebook_run` adds "up to cell N". Every number is the tool's index plus one, the rule from stage 210.3. The first version of this stage would have shown `cells: '3'` as "cells 3", one too low, and that is fixed before it shipped. Nine more cases in `check:coderun`.
+
+## Stage 322 — Every tool call is sent with its words, from the tool's own plugin {#stage-322}
+
+**Asked.** After stage 321 the user asked why the step text did not come from the SSE stream, and
+then: "yes, do it for all plugins' tools. This is an overall contract so it may make sense to change
+the agent core."
+
+**Why the first design was wrong.** Since 2026-10-17 the server sent each call as `tool_call` with
+the tool's name and raw arguments, and the page turned them into words with its own table
+(`map-ui-prototype/src/toolPhrases.ts`). That split failed twice, both times in stage 321. (1) The
+table had to list every tool, and a plugin added later was not in it, so the notebook's steps read
+`Notebook read · "file_0edebcffbb03"`. (2) The page could name only files it had seen in this page
+load. The server's file store knows every file the caller may read. A third cost is the plugin
+system's own rule: what a plugin adds belongs in its package, and a table in the page that names
+every plugin's tools is the "list of names somewhere else" that stage 204 removed for flags.
+
+**The contract.** A manifest has an optional `describe(tool, args, name) -> str | None`. It is not
+a pluggy hook. The host asks the plugin that last bound the tool (`PluginRegistry.describe_call`,
+from the owner map `resolve_tools` builds), then every other describing plugin in id order, for a
+call made before any turn bound the tool (a panel button, a replay). `name(file_id)` is
+`get_file_record`'s filename, with its owner check (Stage 30), so another user's id reads exactly
+as one never minted. `_emit_with_state` in `streaming_trace.py` adds the result as `phrase` to
+every `tool_call` event that lacks one, because every route a call takes to the stream (the
+LangChain callback, the code bridge, the single loop) passes through it, and the recorder gets it
+too, so a recorded turn replays with the same words. A tool no plugin describes (MCP, a user's
+sandboxed tool) gets `generic`: its name in words and its most telling argument, a file id named.
+The host's own tools (`audit_answer_grounding`, `rerank_evidence`) have a two-row table in core.
+`phrase_for` never raises: a failed lookup gives the bare id, a raising describer is logged and
+skipped.
+
+**What changed in core.** One field in `manifest.py` (and a check that it is callable), the owner
+map and `describe_call` in `host.py`, four lines and a helper in `streaming_trace.py`, and the new
+`agent_runtime/tool_phrases.py` (helpers, the namer, the funnel, the fallback). The admin gate
+classifies the new field as a hook from its annotation, so a package must name a function or a
+lambda there; `manifest_written` passes all four touched packages. The first full run failed
+`test_this_repositorys_packages_reach_nothing`: the notebook's `_describe` imported `cell` and
+`cells` by name, and the gate's reach check, which reads names without scopes, took the package's
+existing local `cell.update(...)` for a change to `tool_phrases.cell`. The packages now import the
+module once as `phrases` and call `phrases.cell(...)`. A package describer should do the same.
+
+**The descriptions.** `agent_runtime/plugins/builtin_phrases.py` holds one table per built-in
+manifest, ported from the page's table and extended to every tool it never covered (QGIS, staging,
+create mode, map_action, subagents, ask_user, compute_env); `builtin.py` gives each manifest its
+own. The notebook, platform_jupyter, look_at_image and paper_search packages each write a
+`describe` function. Cell numbers are the tools' indexes plus one (stage 210.3).
+
+**Held by** `rag_pipeline/tests/test_tool_phrases.py` (27 tests). The central one takes every tool
+the plugin list reports each plugin binding, plus the tools of plugins whose gates are closed in
+the test configuration (named per plugin), and asks that plugin's own `describe` for each: a tool
+added to a plugin without words fails it. A second asks every describer about a name nobody binds,
+so a plugin cannot answer for another's tools. Others: phrases for each kind of call, another
+user's id not named, JSON-text arguments, a failing store and a raising describer, the binding
+plugin answering first, and the event carrying `phrase` (kept when the emitter set one, absent on
+other events).
+
+**The page.** `agentClient.ts` passes `phrase` to `onToolCall`, and `App.tsx` shows it, falling
+back to `describeToolCall` for a server older than this stage. `check:replay` covers both.

@@ -497,6 +497,15 @@ events it sends (`Plugin.events`, stage 138). New attach points are for the sing
   `context_overflow` answers a provider's "too long" with `compact`. The plugin cannot do better
   than the compaction under it: under the default sliding trim (`AGENT_CODE_LOOP_CONTEXT` unset)
   the oldest messages go first, which measured lost the fact the question asked about.
+- **Every tool call is sent with its words, from the plugin that binds the tool** (`Plugin.describe`,
+  `agent_runtime/tool_phrases.py`, stage 322). `describe(tool, args, name)` returns "Editing cell 3
+  of the notebook a.ipynb", or None for a tool it does not know; `name(file_id)` names a file
+  through `get_file_record`, so another user's id reads as the bare id. `_emit_with_state` adds the
+  result as `phrase` to every `tool_call` event, and the page shows it. A plugin that binds a tool
+  describes it (`test_tool_phrases.py` holds every bound tool to it); a tool no plugin describes (an
+  MCP tool, a user's own) reads as its name in words. The page's own table (`toolPhrases.ts`) is
+  only the fallback for a server older than this. A package writes `describe` as a function of its
+  own, because the gate's rule is that a manifest's hook names a function (stage 319).
 - **A test that captures `emit_trace_event` now sees `map_layer`** when its fake tool returns a
   layer: the map plugin sends it through that function, where the trace callback used to send it
   through its own.

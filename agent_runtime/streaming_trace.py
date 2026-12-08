@@ -330,6 +330,10 @@ def _emit_with_state(
     if "sequence" not in payload:
         state.sequence += 1
         payload["sequence"] = state.sequence
+    # Every tool call carries what it is doing, in words, from the plugin that binds the tool
+    # (stage 322). Here, because every route a call takes to the stream passes through.
+    if event == "tool_call" and "phrase" not in payload:
+        payload["phrase"] = _phrase(payload)
 
     item: Dict[str, Any] = {"event": event, "data": payload}
     if role:
@@ -353,6 +357,19 @@ def _emit_with_state(
         state.sink(item)
     except Exception:
         logger.debug("Failed to emit streamed trace event %s", event, exc_info=True)
+
+
+def _phrase(payload: Dict[str, Any]) -> str:
+    calls = payload.get("tool_calls") or []
+    first = calls[0] if calls and isinstance(calls[0], dict) else {}
+    tool = payload.get("name") or first.get("name") or "tool"
+    args = payload.get("args") if payload.get("args") is not None else first.get("args")
+    try:
+        from agent_runtime.tool_phrases import phrase_for
+
+        return phrase_for(str(tool), args)
+    except Exception:  # noqa: BLE001 - tracing never costs the call
+        return str(tool)
 
 
 def emit_trace_event(

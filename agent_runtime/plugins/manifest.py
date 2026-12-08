@@ -558,6 +558,12 @@ class Plugin:
     #: returns for each stored file (the map's ``layer_id``, stage 157). A field the record already
     #: has is not replaced.
     upload_fields: Optional[Callable[..., Any]] = None
+    #: ``describe(tool, args, name) -> str | None``: what a call of one of this plugin's tools is
+    #: doing, in words ("Editing cell 3 of the notebook a.ipynb"), or None for a tool it does not
+    #: know (stage 322, ``agent_runtime/tool_phrases.py``). ``name(file_id)`` gives a file's name
+    #: as its owner knows it. Sent with every ``tool_call`` event as ``phrase``; a tool no plugin
+    #: describes gets its name in words. Not a pluggy hook: the host asks the tool's own plugin.
+    describe: Optional[Callable[..., Any]] = None
     #: A panel the map UI draws for this plugin (``validate_panel``); None for none.
     panel: Optional[Mapping[str, Any]] = None
     # How a user comes to have it (stage 182). "always": on for every turn its gate allows, as every
@@ -600,6 +606,8 @@ class Plugin:
         for name in self.request_fields:
             if not isinstance(name, str) or not _REQUEST_FIELD_RE.match(name):
                 raise PluginError(f"plugin {self.id}: request field {name!r} is not an identifier")
+        if self.describe is not None and not callable(self.describe):
+            raise PluginError(f"plugin {self.id}: describe is not callable")
         if self.request_fields and not (callable(self.read_request) and callable(self.bind_request)):
             raise PluginError(f"plugin {self.id}: request fields need read_request and "
                               "bind_request")

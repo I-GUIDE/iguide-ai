@@ -608,8 +608,57 @@ _sandboxed_plugins.register_runner(_hub_plugins.NAME, _hub_plugins.run, _hub_plu
 
 _live_kernels.register_launcher(_hub_kernel.NAME, _hub_kernel.launch)
 
+
+def _describe(tool, args, name):
+    """A hub call in words (stage 322). Hub paths are the hub's own, shown as given."""
+    from agent_runtime import tool_phrases as phrases
+
+    path = phrases.text(args.get("path"))
+    if tool == "notebook_test_on_platform":
+        n = phrases.cell(args.get("upto"))
+        return phrases.join("Testing the notebook", phrases.named(args.get("path"), name), "on the platform's JupyterHub",
+                    f"up to cell {n}" if n else "")
+    if tool == "hub_files":
+        return phrases.join("Listing your hub files", f"in {path}" if path else "")
+    if tool == "hub_fetch":
+        return phrases.join("Copying", path or "a file", "from your hub")
+    if tool == "hub_save":
+        return phrases.join("Saving", phrases.named(args.get("source"), name), "to your hub",
+                    f"as {phrases.text(args.get('to'))}" if args.get("to") else "")
+    if tool == "hub_sendable":
+        return "Listing files that can go to your hub"
+    if tool == "hub_manage":
+        verbs = {"mkdir": "Making the folder", "rename": "Renaming", "duplicate": "Duplicating",
+                 "delete": "Deleting", "new_notebook": "Making a new notebook in",
+                 "checkpoint": "Keeping a restore point of", "checkpoints": "Listing restore points of",
+                 "restore": "Restoring"}
+        return phrases.join(verbs.get(phrases.text(args.get("action")).lower(), "Changing"), path or "a hub file",
+                    f"to {phrases.text(args.get('to'))}" if args.get("to") else "", "on your hub")
+    if tool == "hub_read":
+        return phrases.join("Reading", path or "a file", "on your hub")
+    if tool == "hub_write":
+        return phrases.join("Writing", path or "a file", "on your hub")
+    if tool == "hub_edit":
+        return phrases.join("Editing", path or "a file", "on your hub")
+    if tool == "hub_shell":
+        return phrases.join("Running", phrases.quote(args.get("command"), 60), "on your hub",
+                    f"in {phrases.text(args.get('cwd'))}" if args.get("cwd") else "")
+    if tool == "hub_kernels":
+        if args.get("name"):
+            return phrases.join("Choosing the kernel", phrases.quote(args.get("name")), f"for {path}" if path else "")
+        return phrases.join("Listing your hub's kernels", f"for {path}" if path else "")
+    if tool == "hub_run_code":
+        from agent_runtime.plugins.builtin_phrases import code_run
+
+        return code_run(args).replace("Executing code", "Running code on your hub", 1)
+    if tool == "hub_conda_kernel":
+        return phrases.join("Making the conda kernel", phrases.quote(args.get("name")),
+                    f"with {phrases.listing(args.get('packages'), 4)}" if args.get("packages") else "")
+    return None
+
+
 PLUGIN = Plugin(
-    id="platform_jupyter", peers=ANALYZE, order=206, tools=_tools, when=_when,
+    id="platform_jupyter", peers=ANALYZE, order=206, tools=_tools, when=_when, describe=_describe,
     before_tool=_before_tool, prompt_sections=prompt_sections, restrict=restrict,
     request_fields=_hub_run.FIELDS, read_request=_hub_run.read_request, bind_request=_hub_run.bind_request,
     flags={TOOL: ToolFlags(idempotent=False, executes_code=True),

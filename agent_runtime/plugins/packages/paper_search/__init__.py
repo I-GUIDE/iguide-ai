@@ -168,8 +168,16 @@ def _when(ctx: Any) -> bool:
     return doi_enabled()
 
 
+
+def _describe(tool, args, name):
+    """Stage 322."""
+    from agent_runtime import tool_phrases as phrases
+
+    return phrases.join("Searching papers for", phrases.quote(args.get("query"))) if tool == "paper_search" else None
+
+
 PLUGIN = Plugin(
-    id="paper_search", peers=BOTH, order=101, tools=_tools, when=_when, offer="install",
+    id="paper_search", peers=BOTH, order=101, tools=_tools, when=_when, offer="install", describe=_describe,
     about="finds published papers by title or topic in OpenAlex and Crossref, with their DOIs",
     enabled_by="the deployment reads papers by DOI (AGENT_PAPER_DOI=1)",
 )

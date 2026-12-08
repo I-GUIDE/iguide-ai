@@ -33,6 +33,8 @@ const recorded: RecordedEvent[] = [
   { event: 'status', data: { status: 'Agent chat started' } },
   { event: 'routing', data: { type: 'route_trace', detail: { query: 'schools near the point?' } } },
   { event: 'agent_trace', data: { type: 'tool_call', detail: { name: 'overpass_search', args: { tag: 'amenity=school' } } } },
+  { event: 'agent_trace', data: { type: 'tool_call', detail: { name: 'notebook_edit', args: { path: 'file_885af7d38fd5', action: 'replace', index: 2 },
+                                                    phrase: 'Editing cell 3 of the notebook a.ipynb' } } },
   // Two blank lines INSIDE a payload: the SSE framing must survive them.
   { event: 'agent_trace', data: { type: 'tool_result', detail: { tool_name: 'overpass_search', outcome: '23 features',
     content: 'line one\n\nline two', download_url: '/agent/files/file_aaaaaaaaaaaa/download',
@@ -154,16 +156,19 @@ const cfg = { endpoint: '/agent/chat/stream?replay=0', uploadEndpoint: '/agent/f
 const seen: MapLayerEvent[] = [];
 let files: FileRecord[] = [];
 const tools: string[] = [];
+const phrases: (string | null)[] = [];
 const res = await streamChat('How many schools within 1 mile?', { threadId: 't' }, cfg, {
   onEvent: (name, p) => {
     if (name !== 'map_layer') return false;
     const l = parseMapLayer(p); if (l) seen.push(l);
     return true;
   },
-  onFile: (f) => { files = f; }, onToolCall: (n) => tools.push(n),
+  onFile: (f) => { files = f; }, onToolCall: (n, _a, phrase) => { tools.push(n); phrases.push(phrase ?? null); },
 });
 eq('streamChat: the answer arrives', res.answer, '**20 schools.**\n\n⚠️ Check this answer.');
-eq('streamChat: the tool call arrives', tools, ['overpass_search']);
+eq('streamChat: the tool call arrives', tools, ['overpass_search', 'notebook_edit']);
+eq("streamChat: the server's phrase arrives with the call, none from an older server", phrases,
+   [null, 'Editing cell 3 of the notebook a.ipynb']);
 eq('streamChat: downloads are collected from the recording', files.map((f) => f.filename), ['osm_school.geojson']);
 // L5 is dropped by the client itself (its geojson is a string), exactly as it was live.
 eq('streamChat: map layers, as the live client took them', seen.map((l) => l.id), ['L1', 'L2', 'L3', 'L4']);

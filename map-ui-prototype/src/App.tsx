@@ -612,10 +612,11 @@ export default function App() {
           return claimed;
         },
         onTrace: (l) => addTrace(l),
-        onToolCall: (name, args) => {
-          // What the call does, in words (toolPhrases); the raw call stays on the row for
-          // debug mode.
-          addTrace({ text: describeToolCall(name, args, (id) => fileNames.current.get(id)),
+        onToolCall: (name, args, phrase) => {
+          // What the call does, in words: the server's, from the plugin that binds the tool
+          // (stage 322), else the page's own table (toolPhrases) for an older server. The raw
+          // call stays on the row for debug mode.
+          addTrace({ text: phrase || describeToolCall(name, args, (id) => fileNames.current.get(id)),
                      raw: `${name}(${short(args)})`, kind: 'tool' });
           for (const h of parts) h.toolCall?.(name, args);
         },

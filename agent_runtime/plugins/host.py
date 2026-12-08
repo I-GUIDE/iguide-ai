@@ -131,6 +131,10 @@ class PluginRegistry:
                 fields[name] = plugin_id
         #: The request fields the loaded plugins declare, each with its plugin.
         self.request_field_owner: Dict[str, str] = fields
+        # Which plugin bound each tool name, kept from the turns resolved so far, so a call's
+        # words come from the tool's own plugin (describe_call).
+        self._built_by: Dict[str, str] = {}
+        self._built_by_lock = threading.Lock()
 
     # ------------------------------------------------------------------ inventory
 
@@ -240,7 +244,31 @@ class PluginRegistry:
                     owner[name] = plugin.id
                 tools.append(tool)
         ctx.handles["tool_owner"] = owner
+        with self._built_by_lock:
+            self._built_by.update(owner)
         return tools
+
+    def describe_call(self, tool: str, args: Dict[str, Any], name: Callable[[Any], str]) -> Optional[str]:
+        """What a call is doing, in words, from the plugin that binds the tool (stage 322), or
+        None. The plugin that last bound the name answers first; a tool not yet bound in this
+        process (a replay, a panel button) is asked of every plugin that describes, in id order.
+        A describer that raises answers nothing, and the caller falls back to the tool's name."""
+        with self._built_by_lock:
+            first = self._built_by.get(tool)
+        order = ([first] if first in self._plugins else []) + \
+            [pid for pid in sorted(self._plugins) if pid != first]
+        for plugin_id in order:
+            fn = self._plugins[plugin_id].describe
+            if fn is None:
+                continue
+            try:
+                said = fn(tool, dict(args or {}), name)
+            except Exception:  # noqa: BLE001 - a step's words must not cost the call
+                logger.warning("plugin %s: describe raised for %s", plugin_id, tool, exc_info=True)
+                continue
+            if said:
+                return str(said)
+        return None
 
     def before_tool(self, call: Dict[str, Any], ctx: TurnContext) -> Decision:
         """Whether a tool call may run: the most restrictive answer any plugin gives. A guard is

@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List
 
+from agent_runtime.plugins.builtin_phrases import PHRASES
 from agent_runtime.plugins.manifest import ANALYZE, BOTH, CODE, Plugin, ToolFlags
 
 logger = logging.getLogger(__name__)
@@ -524,20 +525,20 @@ def builtin_plugins() -> List[Plugin]:
     return [
         # The code peer lists its skill tools first. The analyze peer's arrive last: for a
         # preloaded list `prepare_peer_tools` appended them, and this keeps that position.
-        Plugin(id="skills", peers=BOTH, order={"code": 10, "analyze": 230}, tools=_skills,
+        Plugin(id="skills", describe=PHRASES["skills"], peers=BOTH, order={"code": 10, "analyze": 230}, tools=_skills,
                factory="make_skill_tools",
                summary="loading packaged skills: step-by-step instructions for particular "
                        "analyses",
                summary_order=170, requires_skills=True),
-        Plugin(id="request_capability", peers=BOTH, order={"analyze": 70, "code": 20},
+        Plugin(id="request_capability", describe=PHRASES["request_capability"], peers=BOTH, order={"analyze": 70, "code": 20},
                tools=_request_capability,
                about="lets a peer ask the supervisor for another peer's help",
                enabled_by="the supervisor's peers only; the single loop has no supervisor to ask"),
-        Plugin(id="qgis", peers=BOTH, order={"analyze": 10, "code": 75}, tools=_qgis,
+        Plugin(id="qgis", describe=PHRASES["qgis"], peers=BOTH, order={"analyze": 10, "code": 75}, tools=_qgis,
                factory="make_langchain_qgis_tools",
                prompt_slot=_slots("qgis_intro", "basemaps", "metric_buffer"), summary="QGIS/PyQGIS processing algorithms",
                summary_order=100),
-        Plugin(id="kb", peers=BOTH, order={"analyze": 20, "code": 30}, tools=_kb,
+        Plugin(id="kb", describe=PHRASES["kb"], peers=BOTH, order={"analyze": 20, "code": 30}, tools=_kb,
                factory="make_langchain_granular_tools",
                flags=_flags(*_KB_TOOLS, "web_search", "web_fetch"),
                summary="retrieving datasets, publications and notebooks",
@@ -551,33 +552,33 @@ def builtin_plugins() -> List[Plugin]:
                           "default); its tools are whatever the MCP server lists",
                factory="make_langchain_mcp_tools",
                summary="external MCP tools, including a live QGIS instance", summary_order=200),
-        Plugin(id="geo_analysis", peers=ANALYZE, order=40, tools=_geo_analysis,
+        Plugin(id="geo_analysis", describe=PHRASES["geo_analysis"], peers=ANALYZE, order=40, tools=_geo_analysis,
                factory="make_geo_analysis_tools", prompt_slot=_slots("heatmap_example"), summary="general GIS and geospatial analysis",
                summary_order=180),
-        Plugin(id="geocode", peers=BOTH, order=50, tools=_geocode,
+        Plugin(id="geocode", describe=PHRASES["geocode"], peers=BOTH, order=50, tools=_geocode,
                factory="make_langchain_geocode_tools",
                prompt_slot=_slots("geocode", "place_names"),
                summary="geocoding a place name or address to coordinates, and naming the place "
                        "at coordinates",
                summary_order=10),
-        Plugin(id="osm", peers=BOTH, order=60, tools=_osm, factory="make_langchain_osm_tools",
+        Plugin(id="osm", describe=PHRASES["osm"], peers=BOTH, order=60, tools=_osm, factory="make_langchain_osm_tools",
                flags=_flags("overpass_search"),
                summary="finding real-world features of a kind inside an area from live "
                        "OpenStreetMap (schools, hospitals, parks, rivers, roads) as a file to "
                        "measure against",
                summary_order=20),
-        Plugin(id="staging", peers=CODE, order=65, tools=_staging,
+        Plugin(id="staging", describe=PHRASES["staging"], peers=CODE, order=65, tools=_staging,
                factory="make_langchain_staging_tools",
                summary="staging a platform dataset into the code sandbox (by element id or URL) "
                        "so extracted loaders and methods can read it",
                summary_order=180, requires_extraction=True),
-        Plugin(id="admin_boundary", peers=BOTH, order=80, tools=_admin_boundary,
+        Plugin(id="admin_boundary", describe=PHRASES["admin_boundary"], peers=BOTH, order=80, tools=_admin_boundary,
                factory="make_admin_boundary_tools",
                flags=_flags("admin_boundary"),
                summary="fetching an administrative boundary (city, county, state, census tract) "
                        "as real geometry",
                summary_order=30),
-        Plugin(id="map_delivery", peers=BOTH, order=90, tools=_map_delivery, when=_no_files,
+        Plugin(id="map_delivery", describe=PHRASES["map_delivery"], peers=BOTH, order=90, tools=_map_delivery, when=_no_files,
                factory="make_langchain_geo_tools",
                about="putting a vector or raster result on the map when no file is attached "
                      "(with a file, the vector toolset carries these two tools)",
@@ -586,23 +587,23 @@ def builtin_plugins() -> List[Plugin]:
         # call is never answered from the turn's log. Map-only: a chat-only turn has no map.
         # No factory, like ask_user: it is not a capability to route work by, and the decider is
         # not told of it. The loop that has a map in hand binds it.
-        Plugin(id="map_control", peers=BOTH, order=95, tools=_map_control, when=_map_control_when,
+        Plugin(id="map_control", describe=PHRASES["map_control"], peers=BOTH, order=95, tools=_map_control, when=_map_control_when,
                flags={"map_action": ToolFlags(map_only=True, idempotent=False)},
                about="showing, hiding, removing, renaming, reordering and zooming to the layers "
                      "already on the user's map",
                enabled_by="the map UI, which sends the map's layers with each request"),
-        Plugin(id="conversation_files", peers=BOTH, order=100, tools=_conversation_files,
+        Plugin(id="conversation_files", describe=PHRASES["conversation_files"], peers=BOTH, order=100, tools=_conversation_files,
                when=_conversation_files_when, factory="make_conversation_file_tools",
                prompt_slot=_slots("conversation_files"),
                summary="listing the files this conversation has produced", summary_order=140),
-        Plugin(id="file_tools", peers=ANALYZE, order=110, tools=_file_tools, when=_files,
+        Plugin(id="file_tools", describe=PHRASES["file_tools"], peers=ANALYZE, order=110, tools=_file_tools, when=_files,
                factory="make_langchain_file_tools",
                # Its toolset carries list_conversation_files while a file is attached, which is
                # when conversation_files' own gate closes.
                prompt_slot=_slots("conversation_files", when=_files),
                summary="reading and writing uploaded files",
                summary_order=190),
-        Plugin(id="geo_vector", peers=BOTH, order=120, tools=_geo_vector, when=_files,
+        Plugin(id="geo_vector", describe=PHRASES["geo_vector"], peers=BOTH, order=120, tools=_geo_vector, when=_files,
                factory="make_langchain_geo_tools",
                # The paragraph is for an uploaded file and says so: filled without one too, so the
                # persona's bytes do not move when a file is attached.
@@ -610,17 +611,17 @@ def builtin_plugins() -> List[Plugin]:
                summary="vector inspection, plotting, reprojection and GeoJSON handling",
                summary_order=90,
                flags={**GEO_VECTOR_FLAGS, **_flags("add_map_layer", "add_raster_layer")}),
-        Plugin(id="overlay", peers=BOTH, order=130, tools=_overlay, when=_files,
+        Plugin(id="overlay", describe=PHRASES["overlay"], peers=BOTH, order=130, tools=_overlay, when=_files,
                factory="make_overlay_tools",
                summary="overlay, buffer, clip, dissolve and intersection", summary_order=50),
-        Plugin(id="aggregate", peers=BOTH, order=140, tools=_aggregate, when=_files,
+        Plugin(id="aggregate", describe=PHRASES["aggregate"], peers=BOTH, order=140, tools=_aggregate, when=_files,
                factory="make_aggregate_tools",
                summary="aggregating and summarising features by area or attribute",
                summary_order=60),
-        Plugin(id="temporal", peers=BOTH, order=150, tools=_temporal, when=_files,
+        Plugin(id="temporal", describe=PHRASES["temporal"], peers=BOTH, order=150, tools=_temporal, when=_files,
                factory="make_temporal_tools", summary="temporal analysis and change over time",
                summary_order=70),
-        Plugin(id="spatial_stats", peers=BOTH, order=160, tools=_spatial_stats, when=_files,
+        Plugin(id="spatial_stats", describe=PHRASES["spatial_stats"], peers=BOTH, order=160, tools=_spatial_stats, when=_files,
                factory="make_spatial_stats_tools",
                summary="spatial statistics, autocorrelation and clustering", summary_order=80),
         # Loud on failure: a NameError from a bad edit once removed all nine remote-sensing
@@ -629,7 +630,7 @@ def builtin_plugins() -> List[Plugin]:
         # Its panel is a widget the map UI ships: the operations, model chips and season logic are
         # too particular to say as elements. The manifest declares it, so the UI keeps no list of
         # plugin ids (stage 118).
-        Plugin(id="rs_embed", peers=BOTH, order=170, tools=_rs_embed, loud=True,
+        Plugin(id="rs_embed", describe=PHRASES["rs_embed"], peers=BOTH, order=170, tools=_rs_embed, loud=True,
                factory="make_rs_embed_tools", flags=_flags(*RS_EMBED_SERVICE_FLAGS),
                summary="remote-sensing foundation-model embeddings for a map region",
                summary_order=110,
@@ -637,7 +638,7 @@ def builtin_plugins() -> List[Plugin]:
                       "widget": "rs-embed-operations"}),
         # The first panel declared as elements (stage 118): two fields and buttons that put a
         # question built from them in the composer, for the user to read and send.
-        Plugin(id="terrain", peers=BOTH, order=180, tools=_terrain, factory="make_terrain_tools",
+        Plugin(id="terrain", describe=PHRASES["terrain"], peers=BOTH, order=180, tools=_terrain, factory="make_terrain_tools",
                summary="elevation and terrain: a DEM for a bounding box or shape, slope and "
                        "aspect, zonal statistics over a raster, inundation at a water level",
                summary_order=40,
@@ -681,23 +682,23 @@ def builtin_plugins() -> List[Plugin]:
                    {"type": "button", "label": "Hide terrain", "action": "map",
                     "map": {"action": "hide", "layers": {"tool": _TERRAIN_LAYER_TOOLS}}},
                ]}),
-        Plugin(id="rs_embed_zonal", peers=BOTH, order=190, tools=_rs_embed_zonal,
+        Plugin(id="rs_embed_zonal", describe=PHRASES["rs_embed_zonal"], peers=BOTH, order=190, tools=_rs_embed_zonal,
                factory="make_rs_embed_zonal_tools",
                flags=_flags("embed_zones", "fit_zone_model"),
                summary="segmenting a region into look-alike zones from those embeddings",
                summary_order=120),
-        Plugin(id="code_exec", peers=BOTH, order=200, tools=_code_exec, when=_code_exec_on,
+        Plugin(id="code_exec", describe=PHRASES["code_exec"], peers=BOTH, order=200, tools=_code_exec, when=_code_exec_on,
                enabled_by="AGENT_CODE_EXEC (on by default; 0 turns it off)",
                factory="make_code_execution_tools",
                prompt_slot=_slots("code_exec", "geometry_code", "display_files",
                                   when=_code_exec_on), summary="running code in a sandbox",
                summary_order=150),
-        Plugin(id="public_data", peers=BOTH, order=210, tools=_public_data,
+        Plugin(id="public_data", describe=PHRASES["public_data"], peers=BOTH, order=210, tools=_public_data,
                factory="make_public_data_tools",
                summary="downloading public data (Census boundaries and tables, USGS elevation, "
                        "OpenStreetMap) from approved sources as files for that code",
                summary_order=160, requires_flag="AGENT_PUBLIC_FETCH"),
-        Plugin(id="unified_retrieval", peers=ANALYZE, order=220, tools=_unified_retrieval,
+        Plugin(id="unified_retrieval", describe=PHRASES["unified_retrieval"], peers=ANALYZE, order=220, tools=_unified_retrieval,
                when=lambda ctx: bool(ctx.unified), yields=True,
                factory="make_langchain_granular_tools",
                flags=_flags(*_RETRIEVAL_SET),
@@ -714,7 +715,7 @@ def builtin_plugins() -> List[Plugin]:
                enabled_by="code execution, and a signed-in user who installed a tool plugin"),
         # Create mode (stage 122): drafting a tool plugin, only when the user switched it on.
         # None idempotent: each write, test and submit acts, and a read must see the latest write.
-        Plugin(id="create_mode", peers=BOTH, order=250, tools=_create_mode_tools, when=_create_mode_on,
+        Plugin(id="create_mode", describe=PHRASES["create_mode"], peers=BOTH, order=250, tools=_create_mode_tools, when=_create_mode_on,
                prompt_sections=_create_mode_note, turn_end_check=_create_mode_check,
                flags={name: ToolFlags(idempotent=False) for name in
                       ("plugin_draft_write", "plugin_draft_read", "plugin_draft_test",
@@ -727,7 +728,7 @@ def builtin_plugins() -> List[Plugin]:
                           "user switches it on with the composer's Create toggle"),
         # A child loop for long reading (stage 120). Off unless AGENT_SUBAGENTS is on; never at
         # depth 1, so a subagent cannot start another. Not idempotent: each call is a new run.
-        Plugin(id="subagents", peers=ANALYZE, order=235, tools=_subagents, when=_subagents_on,
+        Plugin(id="subagents", describe=PHRASES["subagents"], peers=ANALYZE, order=235, tools=_subagents, when=_subagents_on,
                flags={"spawn_subagent": ToolFlags(idempotent=False)},
                about="handing long reading or searching to a subagent with its own context, "
                      "which reports back",
@@ -735,7 +736,7 @@ def builtin_plugins() -> List[Plugin]:
         # Last in both lists, so switching it on moves no other tool. Off unless AGENT_ASK_USER
         # is on: a question costs the user a turn, and a caller with no user behind it can only
         # fail on one. Never answered from the turn's log: asking is its effect.
-        Plugin(id="ask_user", peers=BOTH, order=240, tools=_ask_user, when=_ask_user_on,
+        Plugin(id="ask_user", describe=PHRASES["ask_user"], peers=BOTH, order=240, tools=_ask_user, when=_ask_user_on,
                flags={"ask_user": ToolFlags(idempotent=False)},
                about="asking the user one question, with up to four options, when only they "
                      "can settle something",
@@ -751,7 +752,7 @@ def builtin_plugins() -> List[Plugin]:
                enabled_by="AGENT_RULES_FILE, and each signed-in user's own rules (Tools tab)"),
         # Each user's compute environment (stage 124): the agent may ask for one more host for the
         # user's code runs, and only the user's approval adds it.
-        Plugin(id="compute_env", peers=BOTH, order=255, tools=_compute_env_tools, when=_compute_env_when,
+        Plugin(id="compute_env", describe=PHRASES["compute_env"], peers=BOTH, order=255, tools=_compute_env_tools, when=_compute_env_when,
                before_tool=_compute_env_before_tool, prompt_sections=_compute_env_note,
                flags={"request_network_host": ToolFlags(idempotent=False)},
                about="asking the user to let their code runs reach one more public host; only "
