@@ -152,7 +152,24 @@ const PHRASES: Record<string, Phrase> = {
   qgis_map_image: () => 'Rendering a map in QGIS',
   pyqgis_layer_summary: (a) => join('Inspecting', str(a.layer_name) || str(a.layer_path), 'in QGIS'),
   audit_answer_grounding: () => 'Checking the answer against the evidence',
+
+  // Notebooks. `path` takes a filename or a file_id (the notebook plugin copies either into the
+  // working directory), so it goes through the file namer like any file_id.
+  notebook_read: (a, f) => join('Reading the notebook', named(a.path, f) || '', a.cells ? `(cells ${str(a.cells, 20)})` : ''),
+  notebook_edit: (a, f) => join('Editing the notebook', named(a.path, f)),
+  notebook_run: (a, f) => join('Running the notebook', named(a.path, f)),
+  notebook_execute: (a, f) => join('Running', a.cells ? `cells ${str(a.cells, 20)} of` : '', 'the notebook', named(a.path, f)),
+  notebook_kernel: (a, f) => join('Checking the kernel of', named(a.path, f) || 'the notebook'),
 };
+
+const FILE_ID = /^file_[0-9a-f]{12}$/;
+
+/** A path argument as a reader knows it: a minted file_id becomes the file's name when the page
+ *  knows it, anything else is shown as given. */
+function named(v: any, f: (id: any) => string): string {
+  const s = str(v);
+  return FILE_ID.test(s) ? f(s) : s;
+}
 
 const TELLING_ARGS = ['query', 'feature', 'place', 'area', 'path', 'url', 'name', 'column', 'model', 'symbol'];
 
@@ -175,6 +192,7 @@ export function describeToolCall(name: string, args: any, fileName?: FileNamer):
   const lead = words.charAt(0).toUpperCase() + words.slice(1);
   const key = TELLING_ARGS.find((k) => a[k] !== undefined && a[k] !== '');
   const fileKey = Object.keys(a).find((k) => /file_id$/.test(k) && a[k]);
-  const object = key ? quote(a[key]) : fileKey ? f(a[fileKey]) : '';
+  // A telling argument that is a minted file_id (a `path` given as an id) is named like one.
+  const object = key ? (FILE_ID.test(str(a[key])) ? f(a[key]) : quote(a[key])) : fileKey ? f(a[fileKey]) : '';
   return join(lead, object ? `· ${object}` : '');
 }

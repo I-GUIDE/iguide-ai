@@ -32,6 +32,10 @@ eq('an unknown id stays an id', describeToolCall('inspect_vector', { file_id: 'f
 eq('overpass', describeToolCall('overpass_search', { feature: 'hotels', place: 'Waikīkī' }), 'Searching OpenStreetMap for hotels in Waikīkī');
 eq('join', describeToolCall('vector_spatial_join', { left_file_id: 'file_885af7d38fd5', right_file_id: 'file_2437c7f294d7', predicate: 'intersects' }, names),
    'Joining buildings.geojson with slr_exposure_3_2ft.geojson (intersects)');
+eq('a notebook named by its file_id reads as its filename', describeToolCall('notebook_read', { path: 'file_885af7d38fd5' }, names), 'Reading the notebook buildings.geojson');
+eq('a notebook named by its path reads as given', describeToolCall('notebook_read', { path: 'Assignment_OSM.ipynb' }, names), 'Reading the notebook Assignment_OSM.ipynb');
+eq('a notebook id the page does not know stays an id', describeToolCall('notebook_execute', { path: 'file_000000000000', cells: '3' }, names), 'Running cells 3 of the notebook file_000000000000');
+eq('an unlisted tool given a file_id as its path names the file', describeToolCall('hub_fetch', { path: 'file_885af7d38fd5' }, names), 'Hub fetch · buildings.geojson');
 eq('web search', describeToolCall('web_search', { query: 'shapely prepare' }), 'Searching the web for “shapely prepare”');
 eq('execute_code goes through codeRun', describeToolCall('execute_code', { purpose: 'count hotels' }), 'Executing code to count hotels');
 eq('a tool not in the table', describeToolCall('mcp__platform__find_datasets', { query: 'flood' }), 'Find datasets · “flood”');
