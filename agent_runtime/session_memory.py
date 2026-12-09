@@ -141,6 +141,35 @@ def get_session_history(thread_id: Optional[str]) -> List[Dict[str, Any]]:
     return [dict(t) for t in logged] if logged is not None else held
 
 
+def _answer_of(entry: Any) -> Optional[str]:
+    """The answer an entry of a chat history holds, or None when it is the user's message.
+    Entries come as ``{"role", "content"}`` (the chat service), ``{"userQuery", "answer"}``
+    (this store, the conversation store) or LangChain messages."""
+    if isinstance(entry, dict):
+        if "answer" in entry or "userQuery" in entry:
+            return str(entry.get("answer") or "")
+        role = str(entry.get("role") or entry.get("type") or "").lower()
+        return str(entry.get("content") or "") if role in {"assistant", "ai"} else None
+    role = str(getattr(entry, "type", "") or getattr(entry, "role", "")).lower()
+    return str(getattr(entry, "content", "") or "") if role in {"assistant", "ai"} else None
+
+
+def previous_answer(thread_id: Optional[str], chat_history: Optional[List[Any]] = None
+                    ) -> Optional[str]:
+    """What the conversation's previous turn answered, or None when there was none.
+
+    ``chat_history`` is the history this turn was given, which is the authority when present:
+    where the conversation is saved to the conversation store, a turn is NOT recorded here
+    (``agent_chat_service`` appends to this store only when that save did not happen), so this
+    store alone never sees the previous turn. Measured on the prototype (stage 323): every turn
+    ended on an approval question, the user approved, and the reply was never joined to it.
+    Without a given history this store is read, as before."""
+    if chat_history:
+        return _answer_of(list(chat_history)[-1])
+    history = get_session_history(thread_id)
+    return str(history[-1].get("answer") or "") if history else None
+
+
 def build_session_memory_doc(thread_id: Optional[str]) -> Dict[str, Any]:
     """Return a ``memory_doc``-shaped dict ``{"chat_history": [...]}``.
 

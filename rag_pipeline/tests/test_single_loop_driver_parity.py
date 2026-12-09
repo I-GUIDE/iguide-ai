@@ -111,7 +111,7 @@ def test_the_clarification_gate_asks_first_in_both(monkeypatch):
     from agent_runtime import clarify_policy
 
     monkeypatch.setattr(clarify_policy, "policy", lambda: "ask")
-    monkeypatch.setattr(clarify_policy, "resolved_query", lambda q, t: None)
+    monkeypatch.setattr(clarify_policy, "resolved_query", lambda q, t, history=None: None)
     monkeypatch.setattr(clarify_policy, "gate",
                         lambda q, h, t, llm: {"ask": True, "question": "Which county?"})
     graph_state, graph_events, graph_seen = _turn(monkeypatch, g.run_supervisor)

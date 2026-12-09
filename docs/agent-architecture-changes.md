@@ -351,6 +351,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 321 | [A notebook step names its file, not its id](#stage-321) | 2026-12-08 | The trace read `Notebook read · “file_0edebcffbb03”` on the prototype. The notebook tools were missing from the phrase table, and the fallback quoted the `path` argument raw, so a notebook named by file_id showed the id while one named by filename showed the name. Notebook tools now have phrases, and a `path` that is a minted file_id goes through the page's file names. An edit, a run and a read name their cells, counted from 1 as the pane numbers them. Frontend only |
 | 322 | [Every tool call is sent with its words, from the tool's own plugin](#stage-322) | 2026-12-08 | The page built each step's words from a table that had to list every tool and knew only the file names it had seen (the notebook's ids, stage 321). The user: "This is an overall contract so it may make sense to change the agent core." `Plugin.describe(tool, args, name)` per plugin; `_emit_with_state` adds `phrase` to every `tool_call`; file ids named through `get_file_record`'s owner check. All 28 built-in manifests with tools and the four tool packages describe every tool they bind (123 distinct tools checked); MCP and users' tools read as their names. The page shows `phrase`, its table kept as the fallback |
 | 322.1 | [A cell range past the notebook's end is refused, and a run names its cells both ways](#stage-322-1) | 2026-12-09 | On the prototype, deepseek-v4-flash passed `cells='1-3'` for a three-cell notebook, counting from 1 as the steps and the pane do. The range was clamped to indexes 1 and 2, the first cell never ran, and the identical call failed twice on a NameError. In a second turn it ran `cells='1'` four times, meaning cells 1 to 4. A range past the end, or reversed, is now refused with the valid indexes and the word that `cells` counts from 0. The descriptions say so, and `notebook_execute`'s result adds `ran_cells` ("cell 2 of 3 (index 1)"). Notebook package only |
+| 323 | [An approval is granted where the conversation is saved](#stage-323) | 2026-12-09 | On the prototype every approval card came back: the user approved `hub_shell` three times and `notebook_test_on_platform` four times and neither ran. The reply was matched to the question through the session store, which a saved conversation never writes. Now read from the history the turn is given, and the reply without the attachment note |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -29529,3 +29530,50 @@ two ways. Instead, a wrong count is now caught by the tool and stated in the res
 ipykernel and skips where it is not installed. Whether deepseek-v4-flash still counts from 1
 after the description change has not been measured.
 
+
+## Stage 323 — An approval is granted where the conversation is saved {#stage-323}
+
+**What the user saw.** On the prototype (2026-12-09, dsh 9524f8d with the hub plugin on), the user
+asked the agent to complete and run a notebook they had attached. The agent asked to run
+`hub_shell`; the user clicked Approve; the agent said "The user approved" and issued the call
+again, and the same card came back. Three approvals of one `hub_shell` call and four of one
+`notebook_test_on_platform` call, none run. The conversation's own log shows why: after each
+Approve there is a new `approval` row and never an `approval_reply` row, so the reply was never
+read as an answer to the question.
+
+**Why.** Stage 108 joins a reply to the question the previous turn ended on in
+`ask_user._previous_question`, which compared the question with the last answer in the SESSION
+store (`session_memory.get_session_history`). `agent_chat_service` writes a turn there only when
+it was not saved to the conversation store ("unless it was already durably persisted to
+OpenSearch"). The map UI always asks for memory, so on any deployment that saves conversations
+(dev and token mode) the session store never holds a turn, the check never matches, and no
+approval can ever be granted. Local mode closes the conversation store, so the session store
+does hold every turn there, and the local hub kit (stage 193.3's
+`scripts/local_jupyterhub/start.sh`) starts the agent with `AGENT_MODE=local`. Every stage 108 test filled the session store by hand, so none could see it.
+`clarify_policy.resolved_query` (stage 76) had the same check and the same gap.
+
+A second fault was behind the first. With a file attached, `agent_chat_service` appends a
+paragraph naming it to every message, the reply included, so the reply read "Approve" followed by
+that paragraph, and `_YES_RE` (a plain yes, nothing after it) refused it. Fixing only the first
+would have turned the loop into a decline.
+
+**Change.**
+- `session_memory.previous_answer(thread_id, chat_history)`: the previous turn's answer from the
+  history this turn was given (the conversation store's copy where it is saved, the session
+  store's where it is not), reading `{role, content}`, `{userQuery, answer}` and LangChain
+  messages. Only without a given history is the session store read, as before; a given history
+  wins over the session store, which may hold a turn from before saving began.
+- `ask_user.resolved_query` and `clarify_policy.resolved_query` take `chat_history`; the graph's
+  `_initial_state` and the clarify node pass the turn's own.
+- `agent_runtime/attachment_notes.py` holds the notes' first sentences, which the chat service
+  now builds its notes from, and `split()` separates the user's words from them. The reply is
+  matched and quoted without the notes; the notes are kept on the joined request when the
+  original lacks them, so a file attached with the reply still reaches the model.
+
+**Held by** eight tests in `test_ask_user.py` and one in `test_clarify_policy.py`, none of which
+fills the session store: an approval in a saved conversation runs the call; a given history that
+moved on is not read as a reply even when the session store still ends on the question; the
+session store is read as before without a given history; "Approve" with the chat service's own
+upload note grants, and the file id is neither lost nor doubled; a declined reply is quoted
+without the note; `_initial_state` hands the turn's history to the check; and the previous answer
+is read from every history shape. Against the old code twelve of them fail.

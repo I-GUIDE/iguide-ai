@@ -119,7 +119,8 @@ def _record_ask(thread_id: Optional[str], decision: Dict[str, Any], query: str) 
         logger.debug("clarify: could not record the question", exc_info=True)
 
 
-def resolved_query(query: str, thread_id: Optional[str]) -> Optional[str]:
+def resolved_query(query: str, thread_id: Optional[str],
+                   chat_history: Optional[List[Any]] = None) -> Optional[str]:
     """The original request with the user's answer, on the turn right after the gate asked.
 
     The user's reply to a clarifying question is a fragment ("Use H3 resolution 3"). Only the
@@ -127,22 +128,30 @@ def resolved_query(query: str, thread_id: Optional[str]) -> Optional[str]:
     (gis_harness.clarify, MG05): given the fragment alone, the peers reported that the place
     names "are not available in my current context" and spent 8 steps before the user repeated
     them. Returns None when the previous turn was not the gate's question.
+
+    The previous turn is read from ``chat_history`` when this turn was given one: where the
+    conversation is saved to the conversation store, the session store never holds it (stage
+    323, ``session_memory.previous_answer``). The answer is the user's own words, without the
+    attachment notes the chat service appends; the notes stay on the joined request.
     """
     try:
-        from agent_runtime.session_memory import get_session_actions, get_session_history
+        from agent_runtime.attachment_notes import split
+        from agent_runtime.session_memory import get_session_actions, previous_answer
 
         rows = [r for r in get_session_actions(thread_id) if r.get("tool") == "clarify"]
-        history = get_session_history(thread_id)
+        answer = previous_answer(thread_id, chat_history)
     except Exception:  # noqa: BLE001
         return None
-    if not rows or not history:
+    if not rows or answer is None:
         return None
     last = rows[-1]
-    if str(history[-1].get("answer") or "").strip() != str(last.get("question") or "").strip():
+    if answer.strip() != str(last.get("question") or "").strip():
         return None                      # the gate's question was not the previous turn
-    original = last.get("original_query") or history[-1].get("userQuery") or ""
+    original = str(last.get("original_query") or "")
+    reply, notes = split(query)
+    tail = f"\n\n{notes}" if notes and notes not in original else ""
     return (f"{original}\n\n(You asked the user: \"{last.get('question')}\" "
-            f"They answered: \"{query}\")")
+            f"They answered: \"{reply}\"){tail}")
 
 
 def gate(query: str, chat_history: Optional[List[Any]], thread_id: Optional[str],

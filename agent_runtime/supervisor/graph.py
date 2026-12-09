@@ -6333,7 +6333,8 @@ def make_nodes(
             from agent_runtime.executor_factory import build_default_llm
 
             active = build_default_llm()
-        combined = clarify_policy.resolved_query(state.get("query") or "", state.get("thread_id"))
+        combined = clarify_policy.resolved_query(state.get("query") or "", state.get("thread_id"),
+                                                 state.get("chat_history"))
         if combined:
             # The answer to our question: work on the whole request, not the fragment.
             emit_trace_event("node_completed",
@@ -6485,7 +6486,7 @@ def _initial_state(query: str, chat_history: Optional[List[Any]], thread_id: Opt
     # get the request it answers with it. Also where an approval the reply grants is recorded.
     from agent_runtime import ask_user
 
-    query = ask_user.resolved_query(query, thread_id) or query
+    query = ask_user.resolved_query(query, thread_id, chat_history) or query
     initial = {
         "query": query,
         "chat_history": chat_history or [],
