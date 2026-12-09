@@ -1182,6 +1182,10 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .nb-k-running .nb-dot { background: #22a05a; }
 .nb-k-busy { background: #fff4e0; color: #8a5300; }
 .nb-k-busy .nb-dot { background: #e69500; }
+.nb-k-starting { background: #e8eefb; color: #2f4f8f; }
+.nb-k-starting .nb-dot { background: #5b7fd1; animation: nb-pulse 1.2s ease-in-out infinite; }
+@keyframes nb-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .nb-k-starting .nb-dot { animation: none; } }
 .nb-gutter .nb-run { width: 26px; height: 26px; color: var(--muted); visibility: hidden; }
 .nb-cell:hover .nb-run, .nb-cell:focus-within .nb-run, .nb-selected .nb-run, .nb-running .nb-run { visibility: visible; }
 .nb-selected .nb-run { color: var(--brand); }

@@ -5,7 +5,7 @@ import { actionControl, badName, crumbs, hubAvailable, joinPath, parseFetched, p
 import type { PanelDecl } from '../../panels';
 import { describeRun } from '../../panelRun';
 import type { NbCell, NotebookEvent } from './nb';
-import { EMPTY_STATE, type TabMarks, applyEvent, argsFor, cellValues, cellsPhrase, chipText, keepSelection, notes,
+import { EMPTY_STATE, type TabMarks, applyEvent, argsFor, cellValues, cellsPhrase, chipText, keepSelection, kernelChip, notes,
          placeholderFor, runLine, selectCells, selectionRequest, tabMove, toolControl, paneNotes, whereLine } from './model';
 
 let failed = 0;
@@ -160,6 +160,34 @@ eq('a folder has no duplicate or restore point; delete is last',
 eq('a row action presses its declared button with the row path',
    [actionControl('delete', { name: 'a', path: 'w/a', type: 'file' }), actionControl('restore', { name: 'a', path: 'w/a', type: 'notebook' })],
    [{ label: 'Delete', values: { path: 'w/a' } }, { label: 'Revert', values: { path: 'w/a' } }]);
+
+// The kernel chip says what the kernel is doing (stage 325): a kernel-only event changes the chip
+// and nothing else, and the chip reads busy for a run the pane did not start.
+{
+  const one: NotebookEvent = { path: 'k.ipynb', notebook: { cells: [{ cell_type: 'code', source: 'x' }] },
+                               kernel: { state: 'running', backend: 'hub', activity: 'idle' }, tool: 'notebook_read' };
+  const shown = applyEvent(EMPTY_STATE, one).state;
+  const busy = applyEvent(shown, { path: 'k.ipynb', kernel: { state: 'running', backend: 'hub', activity: 'busy', cell: 4 } });
+  eq('a kernel-only event changes the kernel and keeps the cells',
+     [busy.state.books['k.ipynb'].kernel.activity, busy.state.books['k.ipynb'].notebook.cells.length, busy.fresh],
+     ['busy', 1, false]);
+  eq('a kernel-only event for a notebook not shown adds nothing',
+     Object.keys(applyEvent(shown, { path: 'other.ipynb', kernel: { state: 'running' } }).state.books), ['k.ipynb']);
+  eq('a kernel-only event moves no tab', tabMove({ path: 'k.ipynb', kernel: { state: 'running' } }, new Map()), null);
+  eq('the chip says busy while the agent runs a cell, numbered from 1',
+     [kernelChip(busy.state.books['k.ipynb'].kernel, false).label, kernelChip(busy.state.books['k.ipynb'].kernel, false).title.startsWith('Running cell 5.')],
+     ['busy', true]);
+  eq('the chip is busy for the pane\'s own run, idle when nothing runs',
+     [kernelChip({ state: 'running', activity: 'idle' }, true).kind, kernelChip({ state: 'running', activity: 'idle' }, false).label,
+      kernelChip({ state: 'running' }, false).label],
+     ['busy', 'idle', 'idle']);
+  eq('starting, and what the hub says besides busy and idle, are shown as they are',
+     [kernelChip({ state: 'starting' }, false).label, kernelChip({ state: 'running', activity: 'restarting' }, false).label],
+     ['starting', 'restarting']);
+  eq('no kernel says why when a start failed',
+     [kernelChip(undefined, false).label, kernelChip({ state: 'none', error: 'every kernel slot is in use' }, false).title],
+     ['no kernel', 'No kernel: every kernel slot is in use']);
+}
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all notebook checks pass');

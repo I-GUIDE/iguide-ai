@@ -27,6 +27,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Deque, Dict, Optional
+from urllib.parse import quote
 
 from agent_runtime import live_kernels
 from agent_runtime.plugins.packages.notebook import protocol
@@ -127,6 +128,20 @@ class HubChannel(live_kernels.KernelChannel):
 
     def alive(self) -> bool:
         return not self._closed
+
+    def execution_state(self) -> Optional[str]:
+        """What the hub says this kernel is doing. Cells run from JupyterLab on the same kernel
+        show here and nowhere else, and a kernel the hub culled answers 404: 'dead'."""
+        if self._closed:
+            return "dead"
+        try:
+            status, body = self.hub.call("GET", f"{self.hub.server_url}api/kernels/{quote(self.kernel_id)}",
+                                         ok=(200, 404), timeout=5)
+        except HubError:
+            return None
+        if status == 404:
+            return "dead"
+        return str((body or {}).get("execution_state") or "") or None
 
     def describe_failure(self) -> str:
         return "the hub's kernel websocket closed"

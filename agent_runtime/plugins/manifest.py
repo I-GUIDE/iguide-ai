@@ -379,6 +379,10 @@ def _validate_elements(bad: Callable[[str], PluginError], elements: List[Any], n
             # only for a turn, so that is checked when the button is pressed (panel_run).
             if not isinstance(el.get("tool"), str) or not _TOOL_RE.match(el["tool"]):
                 raise bad(f"{where}: tool must name one of the plugin's tools")
+            # record: false, a read the page repeats (a status poll): panel_run writes no ledger
+            # row for it, since the agent's next turn would only read the same answer many times.
+            if "record" in el and not isinstance(el["record"], bool):
+                raise bad(f"{where}: record must be true or false")
             args = el.get("args")
             if not isinstance(args, Mapping) or not args or len(args) > 12:
                 raise bad(f"{where}: args must map 1 to 12 of the tool's parameters to values")

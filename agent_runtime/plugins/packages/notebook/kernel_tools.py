@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from . import live as _live
 from . import protocol
 
 CALL_SECONDS = 300             # one notebook_execute call, unless asked otherwise
@@ -183,8 +184,9 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
     new_kernel = kernel is None
     if kernel is None:
         try:
-            kernel, evicted = live_kernels.start(ws, rel, executor=executor,
-                                                 deps_cache=ce.workspace_deps_dir(session))
+            # ensure, not start: the pane may be starting this notebook's kernel right now.
+            kernel, evicted, new_kernel = live_kernels.ensure(ws, rel, executor=executor,
+                                                              deps_cache=ce.workspace_deps_dir(session))
         except live_kernels.KernelUnavailable as exc:
             return {"ok": False, "path": rel,
                     "error": f"{exc}. notebook_run still runs the notebook from the top without a kernel."}
@@ -210,6 +212,8 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
                 timed_out = {"cell": i, "limit_seconds": int(budget), "not_started": True}
                 break
             source = source_of(nb["cells"][i])
+            # The pane's kernel chip follows the run as it goes, not only when the call returns.
+            _live.kernel_event(rel, kernel, cell=i)
             try:
                 got = protocol.execute(kernel.channel, _for_kernel(source), kernel.session, left)
             except protocol.ChannelClosed as exc:
@@ -290,7 +294,8 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
     return out
 
 
-def kernel_action(*, ws: Path, rel: Optional[str], action: str) -> Dict[str, Any]:
+def kernel_action(*, ws: Path, rel: Optional[str], action: str, session: Optional[str] = None,
+                  executor: Any = None) -> Dict[str, Any]:
     from agent_runtime import live_kernels
 
     action = str(action or "status").strip().lower()
@@ -300,9 +305,31 @@ def kernel_action(*, ws: Path, rel: Optional[str], action: str) -> Dict[str, Any
         return {"ok": False, "error": f"{action} needs the notebook's path"}
     kernel = live_kernels.get(ws, rel)
     if action == "status":
-        return {"ok": True, "path": rel, "kernel": kernel.status() if kernel else {"state": "none"}}
+        if kernel is None:
+            return {"ok": True, "path": rel, "kernel": {"state": "starting" if live_kernels.starting(ws, rel)
+                                                       else "none"}}
+        # Asks the kernel itself where it can (the hub's): a cell run from JupyterLab, a culled kernel.
+        state = kernel.status(probe=True)
+        if state["state"] == "dead":
+            live_kernels.shutdown(ws, rel)
+            return {"ok": True, "path": rel, "kernel": {"state": "none"}, "note": "the kernel had stopped"}
+        return {"ok": True, "path": rel, "kernel": state}
+    if action == "start":
+        # As Jupyter does when a notebook opens. Never at another notebook's expense: a kernel
+        # shut down to make room would lose that notebook's variables.
+        if kernel is not None:
+            return {"ok": True, "path": rel, "kernel": kernel.status()}
+        from agent_runtime import code_execution as ce
+
+        try:
+            kernel, _, _ = live_kernels.ensure(ws, rel, executor=executor,
+                                               deps_cache=ce.workspace_deps_dir(session) if session else None,
+                                               evict=False)
+        except live_kernels.KernelUnavailable as exc:
+            return {"ok": False, "path": rel, "kernel": {"state": "none"}, "error": str(exc)}
+        return {"ok": True, "path": rel, "kernel": kernel.status()}
     if action not in ("interrupt", "restart", "shutdown"):
-        return {"ok": False, "error": "action is one of status, interrupt, restart, shutdown"}
+        return {"ok": False, "error": "action is one of status, start, interrupt, restart, shutdown"}
     if kernel is None:
         return {"ok": True, "path": rel, "kernel": {"state": "none"},
                 "note": "no kernel is running for this notebook; notebook_execute starts one"}

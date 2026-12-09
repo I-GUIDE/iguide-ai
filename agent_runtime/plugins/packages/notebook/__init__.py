@@ -533,7 +533,8 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
 
         try:
             rel = _rel(_target(path)) if str(path or "").strip() else None
-            out = kernel_action(ws=_workspace(), rel=rel, action=action)
+            out = kernel_action(ws=_workspace(), rel=rel, action=action, session=session_id,
+                                executor=executor)
         except (NotebookError, ValueError, OSError) as exc:
             return _fail(exc)
         return _json(out)
@@ -557,9 +558,9 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
             func=accept_null_defaults(notebook_kernel), name="notebook_kernel",
             description=(
                 "The live kernel of a notebook (see notebook_execute). `action`: 'status' (with "
-                "no `path`, every kernel of this conversation), 'interrupt' a running cell, "
-                "'restart' (every variable is lost), 'shutdown'. Idle kernels shut down by "
-                "themselves after a while."),
+                "no `path`, every kernel of this conversation), 'start' one without running a "
+                "cell, 'interrupt' a running cell, 'restart' (every variable is lost), 'shutdown'. "
+                "Idle kernels shut down by themselves after a while."),
         ),
         StructuredTool.from_function(
             func=accept_null_defaults(notebook_read), name="notebook_read",
@@ -641,6 +642,12 @@ PANEL = {
          "args": {"path": "{path}", "cells": "{index}"}},
         {"type": "button", "label": "Run all", "action": "tool", "tool": "notebook_execute",
          "args": {"path": "{path}", "restart": True}},
+        # Opening a notebook starts its kernel, as Jupyter does; the chip then asks how it is,
+        # quietly (record: false, no ledger row: the agent's next turn has no use for a poll).
+        {"type": "button", "label": "Start kernel", "action": "tool", "tool": "notebook_kernel",
+         "args": {"path": "{path}", "action": "start"}},
+        {"type": "button", "label": "Kernel status", "action": "tool", "tool": "notebook_kernel",
+         "args": {"path": "{path}", "action": "status"}, "record": False},
         {"type": "button", "label": "Interrupt", "action": "tool", "tool": "notebook_kernel",
          "args": {"path": "{path}", "action": "interrupt"}},
         {"type": "button", "label": "Restart", "action": "tool", "tool": "notebook_kernel",
@@ -676,7 +683,8 @@ def _describe(tool, args, name):
                     "the notebook", book)
     if tool == "notebook_kernel":
         action = str(args.get("action") or "status").strip().lower()
-        verb = {"restart": "Restarting", "shutdown": "Shutting down", "interrupt": "Interrupting"}.get(action, "Checking")
+        verb = {"restart": "Restarting", "shutdown": "Shutting down", "interrupt": "Interrupting",
+                "start": "Starting"}.get(action, "Checking")
         return phrases.join(verb, "the kernel of", book or "the notebook")
     return None
 

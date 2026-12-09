@@ -6,7 +6,7 @@
 // declares it, and its arguments are that control's, filled from the cell. The server runs only
 // what a control declares (panel_run), so a control this page has no button for is simply unused.
 import { type PanelDecl, type ToolButton, toolArgs } from '../../panels';
-import { joined, type NbCell, type NotebookEvent } from './nb';
+import { joined, type KernelState, type NbCell, type NotebookEvent } from './nb';
 
 export interface NbListed { path: string; where: string; file_id?: string }
 
@@ -14,7 +14,10 @@ export interface NbListed { path: string; where: string; file_id?: string }
 export interface NbRun { ok?: boolean; tool?: string; error_cell?: number; timed_out?: boolean; notes?: string[]; error?: string }
 
 /** What the `notebook` stream event carries: a listing, or one notebook whole with its kernel. */
-export type StreamEvent = { notebooks: NbListed[] } | (NotebookEvent & { run?: NbRun });
+export type StreamEvent = { notebooks: NbListed[] } | (NotebookEvent & { run?: NbRun }) | KernelEvent;
+
+/** A kernel's state alone (live.kernel_event): sent as a run goes, and after a status or start. */
+export interface KernelEvent { path: string; kernel: KernelState; notebook?: undefined; tool?: undefined }
 
 export interface NotebookState {
   /** The conversation's notebooks; null until listed. */
@@ -37,6 +40,12 @@ export function applyEvent(state: NotebookState, ev: StreamEvent): { state: Note
     const list = ev.notebooks;
     const open = state.open ?? (list.length === 1 && list[0].path in state.books ? list[0].path : null);
     return { state: { ...state, list, open }, fresh: false };
+  }
+  if (ev && typeof ev.path === 'string' && !ev.notebook && ev.kernel && typeof ev.kernel === 'object') {
+    // Only the kernel changed: the view stays as it is, and a notebook not shown yet is not added.
+    const book = state.books[ev.path];
+    return { state: book ? { ...state, books: { ...state.books, [ev.path]: { ...book, kernel: ev.kernel } } } : state,
+             fresh: false };
   }
   if (!ev || typeof ev.path !== 'string' || !ev.notebook || !Array.isArray(ev.notebook.cells)) {
     return { state, fresh: false };
@@ -62,7 +71,7 @@ export type TabMarks = Map<string, 'behind' | 'front'>;
  *  a tab behind the one you are looking at, once a turn: close it and it stays closed. A listing
  *  touches no tab. Updates `marks`. */
 export function tabMove(ev: StreamEvent, marks: TabMarks): 'front' | 'behind' | null {
-  if (!ev || 'notebooks' in ev || typeof ev.path !== 'string' || !ev.path) return null;
+  if (!ev || 'notebooks' in ev || typeof ev.path !== 'string' || !ev.path || !ev.notebook) return null;
   const had = marks.get(ev.path);
   if (CHANGES.includes(ev.tool || '')) {
     if (had === 'front') return null;
@@ -197,4 +206,28 @@ export function runLine(run: NbRun | null | undefined): string | null {
   if (run.error_cell !== undefined && run.error_cell !== null) return `The run stopped at cell ${run.error_cell + 1} with an error.`;
   if (run.ok) return null;
   return run.error ? `The run did not start: ${run.error.slice(0, 300)}` : 'The run did not finish.';
+}
+
+/** The kernel chip: what the kernel is doing now. Busy while the pane runs a cell, or while the
+ *  server says a request holds the kernel (the agent's run, a restart) or the hub says it is busy
+ *  (a cell run from JupyterLab); starting while one starts; no kernel only when there is none. */
+export function kernelChip(k: KernelState | undefined, paneRunning: boolean):
+    { kind: 'busy' | 'running' | 'starting' | 'none'; label: string; title: string } {
+  const state = k?.state ?? 'none';
+  const where = k?.backend === 'hub' ? 'on JupyterHub' : k?.backend ? `(${k.backend})` : '';
+  if (state === 'running') {
+    const ran = `${k?.cells_run ?? 0} cell(s) run in it.`;
+    if (paneRunning || k?.activity === 'busy') {
+      const cell = typeof k?.cell === 'number' ? `Running cell ${k.cell + 1}. ` : '';
+      return { kind: 'busy', label: 'busy', title: `${cell}The kernel ${where} is running code. ${ran}`.replace(/  +/g, ' ') };
+    }
+    if (k?.activity && k.activity !== 'idle') {
+      return { kind: 'starting', label: k.activity, title: `The kernel ${where} is ${k.activity}.`.replace(/  +/g, ' ') };
+    }
+    return { kind: 'running', label: 'idle', title: `A live kernel ${where} keeps this notebook's variables. ${ran}`.replace(/  +/g, ' ') };
+  }
+  if (paneRunning) return { kind: 'busy', label: 'busy', title: 'Starting a kernel to run the cell.' };
+  if (state === 'starting') return { kind: 'starting', label: 'starting', title: 'The kernel is starting.' };
+  return { kind: 'none', label: 'no kernel',
+           title: k?.error ? `No kernel: ${k.error}` : 'No kernel yet: running a cell starts one.' };
 }

@@ -1,7 +1,11 @@
 // What the notebook pane draws, from the notebook the agent sends (architecture stage 210). Pure
 // functions only, so `nb.check.ts` can hold them to their rules without a browser.
 
-export interface KernelState { state: string; backend?: string; cells_run?: number; idle_seconds?: number }
+/** A notebook's kernel (live_kernels.LiveKernel.status): ``state`` none, starting, running or dead;
+ *  while running, ``activity`` busy or idle (or what the hub says, e.g. starting after a restart),
+ *  and ``cell`` the index a run is on. ``error`` is why the pane could not start one. */
+export interface KernelState { state: string; backend?: string; cells_run?: number; idle_seconds?: number;
+                               activity?: string; cell?: number; error?: string }
 
 /** One `notebook` stream event (agent_runtime/plugins/packages/notebook/live.py). */
 export interface NotebookEvent {

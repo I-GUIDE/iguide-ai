@@ -8,6 +8,7 @@ import { runPanelTool } from '../../panelRun';
 import type { Shell } from '../../shell/plugin';
 import { createStore } from '../../shell/store';
 import { tabKey } from '../../shell/tabs';
+import type { KernelState } from './nb';
 import { HUB_BACKEND, type Fetched, type HubListing, hubAvailable, parseFetched, parseListing } from './hub';
 import { EMPTY_STATE, type NotebookState, type Selection, type StreamEvent, applyEvent, argsFor, keepSelection,
          selectCells, toolControl } from './model';
@@ -211,6 +212,38 @@ export async function quietRead(shell: Shell, path: string | null): Promise<void
     nbStore.set((s) => ({ ...s, error: String(e?.message || e) }));
   } finally {
     nbStore.set((s) => ({ ...s, working: null }));
+  }
+}
+
+function setKernel(path: string, kernel: KernelState): void {
+  nbStore.set((s) => {
+    const book = s.books[path];
+    return book ? { ...s, books: { ...s.books, [path]: { ...book, kernel } } } : s;
+  });
+}
+
+/** Start the notebook's kernel ('Start kernel', as Jupyter does when a notebook opens) or ask how
+ *  it is ('Kernel status', the chip's poll). Quiet: no transcript line. A start goes in the ledger
+ *  like any panel run; the poll's button is declared record: false, so it leaves none. */
+export async function kernelCall(shell: Shell, path: string, label: 'Start kernel' | 'Kernel status'): Promise<void> {
+  if (!shell.live) return;
+  const control = toolControl(nbStore.get().panel, label);
+  if (!control) return;
+  const start = label === 'Start kernel';
+  if (start) setKernel(path, { state: 'starting' });
+  try {
+    const res = await runPanelTool(shell.agentConfig(), BACKEND,
+      { tool: control.tool, args: argsFor(control, { path }), threadId: shell.threadId() });
+    if (res.status !== 'ran') {
+      if (start) setKernel(path, { state: 'none', error: res.status === 'refused' ? res.reason : 'it needs approval' });
+      return;
+    }
+    const got = (() => { try { return JSON.parse(res.content); } catch { return null; } })();
+    if (got?.kernel && typeof got.kernel === 'object') {
+      setKernel(path, { ...got.kernel, ...(got.ok === false && got.error ? { error: String(got.error) } : {}) });
+    }
+  } catch (e: any) {
+    if (start) setKernel(path, { state: 'none', error: String(e?.message || e) });
   }
 }
 

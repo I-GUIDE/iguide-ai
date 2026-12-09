@@ -20,12 +20,15 @@ import { tabKey } from '../../shell/tabs';
 import { HubBrowser } from './HubBrowser';
 import { highlightPython, isPython } from './highlight';
 import { Icon } from './icons';
-import { argsFor, cellValues, cellsPhrase, notes, runLine, toolControl, paneNotes, whereLine } from './model';
+import { argsFor, cellValues, cellsPhrase, kernelChip, notes, runLine, toolControl, paneNotes, whereLine } from './model';
 import { htmlFrame, htmlHeight, ipynbText, joined, markdownBlocks, shown, spans,
          type NbCell, type Shown } from './nb';
 import { savePlan } from './hub';
-import { BACKEND, KEY, chooseKernel, clearSelection, clickCell, hubWrite, loadKernels, loadPanel, nbStore, openBook, quietRead,
+import { BACKEND, KEY, chooseKernel, clearSelection, clickCell, hubWrite, kernelCall, loadKernels, loadPanel, nbStore, openBook, quietRead,
          showHub } from './store';
+
+/** How often the chip asks how a running kernel is (a run in progress also reports itself). */
+const KERNEL_POLL_MS = 5000;
 
 function Inline({ text }: { text: string }) {
   return <>{spans(text).map((s, i) => s.code ? <code key={i}>{s.t}</code>
@@ -234,6 +237,28 @@ export function NotebookPane({ instance }: { instance?: string }) {
   useEffect(() => {
     if (hubOn && open && shell.live) void loadKernels(shell, open);
   }, [hubOn, open, shell.live]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The kernel chip says what the kernel is doing. Opening a notebook starts its kernel, as
+  // Jupyter does: once per notebook and hub kernel choice, so a kernel the idle reaper stopped,
+  // or one that would not start, is not started again and again. While a kernel is up the chip
+  // asks how it is every few seconds (a run in progress also reports itself as it goes).
+  const shownBook = open ? books[open] : undefined;
+  const kernelState = shownBook?.kernel?.state ?? 'none';
+  const choice = kernels && kernels.path === open ? kernels.kernel : '';
+  const startedFor = useRef(new Set<string>());
+  useEffect(() => {
+    if (!open || !shownBook || !shell.live || kernelState !== 'none' || !toolControl(panel, 'Start kernel')) return;
+    const key = `${open}|${choice}`;
+    if (startedFor.current.has(key)) return;
+    startedFor.current.add(key);
+    void kernelCall(shell, open, 'Start kernel');
+  }, [open, !!shownBook, shell.live, kernelState, panel, choice]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!open || !shell.live || kernelState === 'none' || !toolControl(panel, 'Kernel status')) return;
+    const timer = setInterval(() => {
+      if (!document.hidden && nbStore.get().running === null) void kernelCall(shell, open, 'Kernel status');
+    }, KERNEL_POLL_MS);
+    return () => clearInterval(timer);
+  }, [open, shell.live, kernelState === 'none', panel]); // eslint-disable-line react-hooks/exhaustive-deps
   const book = open ? books[open] : undefined;
   const python = isPython(book?.notebook.metadata);
   const paths = Array.from(new Set([...Object.keys(books), ...(list || []).map((n) => n.path)]));
@@ -271,6 +296,7 @@ export function NotebookPane({ instance }: { instance?: string }) {
   }
   const path = book.path;
   const kernel = book.kernel?.state ?? 'none';
+  const chip = kernelChip(book.kernel, running !== null);
   const status = runLine(book.run);
   const has = (label: string) => !!toolControl(panel, label);
   const download = () => {
@@ -285,10 +311,8 @@ export function NotebookPane({ instance }: { instance?: string }) {
     <div className="viewpane nbpane" onKeyDown={(e) => { if (e.key === 'Escape') clearSelection(); }}>
       <div className="viewpane-head">
         {picker}
-        <span className={`nb-kernel nb-k-${running !== null ? 'busy' : kernel}`}
-              title={kernel === 'running' ? `A live kernel (${book.kernel.backend}) keeps this notebook's variables. ${book.kernel.cells_run ?? 0} cell(s) run in it.`
-                : 'No kernel yet: running a cell starts one.'}>
-          <span className="nb-dot" aria-hidden="true" />{running !== null ? 'busy' : kernel === 'running' ? 'idle' : 'no kernel'}
+        <span className={`nb-kernel nb-k-${chip.kind}`} title={chip.title} role="status">
+          <span className="nb-dot" aria-hidden="true" />{chip.label}
         </span>
         {kernels && kernels.path === path && (
           <select className="nb-kpick" value={kernels.kernel} aria-label="Kernel on JupyterHub"
