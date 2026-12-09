@@ -130,6 +130,16 @@ def _hemisphere(text: str, end: int, value: float) -> Optional[Tuple[float, int]
     return sign * abs(value), m.end()
 
 
+# A number passed to a call whose argument is a duration in seconds, by the language's own
+# convention: `time.sleep(45)`, `asyncio.sleep(0.5)`, `requests.get(url, timeout=30)`. Live
+# 2026-12-09 (prototype): a notebook cell ran `time.sleep(45)`, the answer said "the 45-second
+# sleep", and the bare 45 in the cell's source could not ground a two-digit figure with a unit,
+# so with two of its three figures unresolved the whole correct answer was replaced by "I could
+# not compute this reliably". The number is recorded as seconds instead, which grounds "45 s"
+# and "45 seconds" and still refuses "45 minutes" (stage 326.1).
+_SECONDS_ARG_RE = re.compile(r"(?:\bsleep\(\s*|\btimeout\s*=\s*)$")
+
+
 def _numbers_in(text: str) -> Iterable[Tuple[float, Optional[str], str]]:
     """(value, unit written after it, the words just before it). The words before are what a
     recorded number is called: "area hectares: 24.0", `"watershed_area_km2": 16.2`."""
@@ -151,6 +161,8 @@ def _numbers_in(text: str) -> Iterable[Tuple[float, Optional[str], str]]:
             candidate = um.group(1).rstrip(".,;:")
             if parse_unit(candidate).kind == "unit":
                 unit = candidate
+        if unit is None and _SECONDS_ARG_RE.search(context):
+            unit = "s"
         yield value, unit, context
 
 

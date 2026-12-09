@@ -79,7 +79,8 @@ class FakeHub:
         return {"id": "checkpoint"}
 
     def kernel_specs(self):
-        return [{"name": "ir", "display_name": "R", "language": "R"},
+        return [{"name": "iguide", "display_name": "iguide", "language": "python"},
+                {"name": "ir", "display_name": "R", "language": "R"},
                 {"name": "python3", "display_name": "Python 3", "language": "python", "default": True}]
 
     def start_session(self, path, kernel):
@@ -173,6 +174,44 @@ def test_a_command_runs_in_its_folder_on_a_kernel_started_for_it_and_ended(monke
     assert "is a file, not a folder" in call(tools(fake), "hub_shell", command="ls", cwd="proj/main.py")["error"]
 
 
+def test_a_command_runs_in_the_kernel_it_names_with_that_kernels_python_first(monkeypatch):
+    # Live 2026-12-09, prototype: a notebook on the hub's `iguide` kernel failed on an osmnx call,
+    # and the agent asked to run hub_shell probes of osmnx's signatures again and again. Each ran
+    # in the hub's default python3 kernel, a different conda environment (Python 3.8.12) from
+    # the one the notebook's cells import from, so what the shell said and what the notebook did
+    # never agreed (stage 326).
+    fake = FakeHub(dict(FILES))
+    seen = {}
+
+    def fake_execute(ws, code, session, timeout_s, **kw):
+        seen["code"] = code
+        r = {"exit": 0, "timed_out": False, "cwd": "/home/alice", "stdout": "2.0.1\n", "stderr": "",
+             "cut": [False, False], "python": "/cvmfs/iguide/bin/python"}
+        return {"outputs": [], "status": "ok", "timed_out": False,
+                "user_expressions": {"r": {"status": "ok", "data": {"text/plain": repr(r)}}}}
+
+    monkeypatch.setattr(hub_project, "execute", fake_execute)
+    t = tools(fake)
+    got = call(t, "hub_shell", command="python -c 'import osmnx; print(osmnx.__version__)'", kernel="iguide")
+    assert ("session", hub_project.SHELL_NOTEBOOK, "iguide") in fake.calls
+    assert got["kernel"] == "iguide" and got["python"] == "/cvmfs/iguide/bin/python" and "'iguide'" in got["where"]
+    assert "dirname(_iguide_y.executable)" in seen["code"] and "env=_iguide_e" in seen["code"], \
+        "`python` and `pip` in the command are the kernel's own"
+    assert call(t, "hub_shell", command="ls")["kernel"] == "python3", "no kernel named: the hub's python3, as before"
+    assert "no kernel 'geo'" in call(t, "hub_shell", command="ls", kernel="geo")["error"]
+    assert "'iguide'" in call(t, "hub_shell", command="ls", kernel="geo")["error"], "the error names the choices"
+    assert "not a Python kernel" in call(t, "hub_shell", command="ls", kernel="ir")["error"]
+
+
+def test_the_question_names_the_environment_the_command_runs_in():
+    from agent_runtime.plugins.host import Decision
+
+    named = pj.PLUGIN.before_tool({"name": "hub_shell", "args": {"command": "pip list", "kernel": "iguide"}}, None)
+    assert isinstance(named, Decision) and "the iguide kernel's environment" in named.reason
+    plain = pj.PLUGIN.before_tool({"name": "hub_shell", "args": {"command": "pip list"}}, None)
+    assert "the hub's default Python environment" in plain.reason
+
+
 def test_every_command_asks_the_user_and_names_the_command_and_folder():
     from agent_runtime.plugins.host import Decision
 
@@ -192,7 +231,7 @@ def test_a_notebook_starts_the_kernel_it_names_and_the_selector_sets_it():
     nbp.save(nb_path, dict(nbp.EMPTY, cells=[]))
     assert hub_kernel.notebook_kernel(nb_path) == "python3"
     listed = call(t, "hub_kernels", path="analysis.ipynb")
-    assert [k["name"] for k in listed["kernels"]] == ["ir", "python3"] and listed["kernel"] == "python3"
+    assert [k["name"] for k in listed["kernels"]] == ["iguide", "ir", "python3"] and listed["kernel"] == "python3"
     got = call(t, "hub_kernels", path="analysis.ipynb", name="ir")
     assert got["kernel"] == "ir" and "now starts R" in got["note"]
     assert nbp.load(nb_path)["metadata"]["kernelspec"] == {"name": "ir", "display_name": "R", "language": "R"}
