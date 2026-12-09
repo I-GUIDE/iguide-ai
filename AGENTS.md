@@ -1012,7 +1012,7 @@ only through the panel actions the plugin declares. To ask about cells, the user
 writes in the chat (stage 210.4). The request names only the notebook and the cell indexes
 (`notebookSelection`), and the plugin's `step_context` reads the cells from the saved file; never
 take a cell's text from the page. A number a person reads counts cells from 1, and a tool argument
-counts from 0 (stage 210.3). A kernel can also run on a JupyterHub instead (`AGENT_NOTEBOOK_KERNEL=hub`,
+counts from 0 (stage 210.3); a range past the last cell is refused, never clamped (stage 322.1). A kernel can also run on a JupyterHub instead (`AGENT_NOTEBOOK_KERNEL=hub`,
 `platform_jupyter/hub_kernel.py`, stage 193.3; local and dev mode only): a plugin adds a backend
 with `live_kernels.register_launcher`, and the notebook tools do not change. Its files and packages
 are the hub's; the result and the pane say so. The hub home's files are read with `hub_files` and

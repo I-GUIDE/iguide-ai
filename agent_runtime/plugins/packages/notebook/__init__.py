@@ -153,9 +153,30 @@ def _range(cells: Optional[str], total: int) -> range:
         raise NotebookError(f"cells {raw!r} is not a cell index or a range like '2-5'")
     lo = int(match.group(1))
     hi = int(match.group(2)) if match.group(2) is not None else lo
-    if lo >= total:
-        raise NotebookError(f"the notebook has {total} cells, numbered 0 to {total - 1}")
-    return range(lo, min(hi, total - 1) + 1)
+    # Refused, not clamped (stage 322.1): deepseek-v4-flash passed cells='1-3' for the three cells
+    # of a three-cell notebook, counting from 1 as the steps and the pane do. Clamped, that ran
+    # indexes 1 and 2, skipped the first cell, and failed on a NameError it could not explain.
+    if hi < lo or hi >= total:
+        if total == 0:
+            raise NotebookError("the notebook has no cells")
+        raise NotebookError(
+            f"cells={raw!r} asks for index {hi if hi >= total else lo}, but the notebook has {total} "
+            f"cell{'s' if total != 1 else ''}, indexes 0 to {total - 1}: `cells` counts from 0, so "
+            f"index 0 is cell 1 as the user counts. All of them: cells='' or '0-{total - 1}'")
+    return range(lo, hi + 1)
+
+
+def cells_named(indexes: List[int], total: int) -> str:
+    """The cells a call touched, as the user counts them and as the tool does (stage 322.1)."""
+    if not indexes:
+        return "none"
+    if len(indexes) == 1:
+        return f"cell {indexes[0] + 1} of {total} (index {indexes[0]})"
+    if indexes == list(range(indexes[0], indexes[-1] + 1)):
+        return (f"cells {indexes[0] + 1} to {indexes[-1] + 1} of {total} "
+                f"(indexes {indexes[0]} to {indexes[-1]})")
+    return (f"cells {', '.join(str(i + 1) for i in indexes)} of {total} "
+            f"(indexes {', '.join(str(i) for i in indexes)})")
 
 
 def read(nb: Dict[str, Any], cells: Optional[str] = None, outputs: bool = True) -> Dict[str, Any]:
@@ -524,8 +545,8 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
                 "Run code cells of a notebook in its live Jupyter (IPython) kernel in the sandbox, "
                 "as a person runs cells in Jupyter: the kernel keeps its variables between calls, "
                 "so a cell can use what earlier cells defined, and %magics and !shell lines run. "
-                "`cells`: '3' for one cell, '2-5' for a span, '' for all, in order; the first "
-                "error stops. The kernel starts on first use (a new kernel has run nothing yet); "
+                "`cells` are notebook_read's indexes, counted from 0 (index 0 is the first "
+                "cell): '3' for one, '2-5' for a span, '' for all, in order; the first error stops. The kernel starts on first use (a new kernel has run nothing yet); "
                 "`restart=true` restarts it first. Outputs are written into the notebook and "
                 "summarised here; files the cells wrote are offered as downloads. Packages the "
                 "cells import, '!pip install' lines and `dependencies` are installed before the "
@@ -547,7 +568,7 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
                 "cell's index, type and source, and its outputs in short (text clipped, images by "
                 "size). A notebook attached to the conversation can be named by filename or "
                 "file_id; it is copied into the working directory. `cells`: '' for all, '3' or "
-                "'2-5'. `outputs=false` leaves outputs out. With no `path`, lists the "
+                "'2-5', indexes counted from 0. `outputs=false` leaves outputs out. With no `path`, lists the "
                 "conversation's notebooks."),
         ),
         StructuredTool.from_function(
