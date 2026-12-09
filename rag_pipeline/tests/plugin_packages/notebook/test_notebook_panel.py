@@ -54,8 +54,11 @@ def press(tool, **args):
 
 def notebook_events(out):
     # The trace adds who sent it and its place in the stream.
+    # A run also sends the kernel's state alone as each cell starts (stage 325): those are the
+    # chip's, not a view of the notebook.
     return [{k: v for k, v in e["data"].items() if k not in ("agent", "sequence")}
-            for e in out["events"] if e["event"] == live.EVENT]
+            for e in out["events"] if e["event"] == live.EVENT
+            and ("notebook" in e["data"] or "notebooks" in e["data"])]
 
 
 def write_notebook(name, cells):

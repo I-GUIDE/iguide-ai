@@ -192,6 +192,13 @@ class KernelChannel:
     def alive(self) -> bool:
         return True
 
+    def execution_state(self) -> Optional[str]:
+        """What the kernel itself says it is doing ('idle', 'busy', 'starting', ...), asked of
+        whatever runs it, or None when this channel cannot ask. 'dead' when it is gone. A kernel
+        the agent does not drive alone (the hub's, which JupyterLab can run cells in too) answers
+        here; a sandbox kernel only ever runs what the lock below lets through."""
+        return None
+
     def describe_failure(self) -> str:
         return ""
 
@@ -371,6 +378,7 @@ class LiveKernel:
     lock: threading.Lock = field(default_factory=threading.Lock)
     executed: int = 0              # cells run since the kernel (re)started
     ran: set = field(default_factory=set)   # which cells (by index) ran since then
+    current: Optional[int] = None  # the cell a run is on, for the pane's chip
 
     @property
     def backend(self) -> str:
@@ -379,15 +387,42 @@ class LiveKernel:
     def touch(self) -> None:
         self.last_used = time.monotonic()
 
-    def status(self) -> Dict[str, Any]:
+    def status(self, probe: bool = False) -> Dict[str, Any]:
+        """The kernel's state for the agent and the pane. ``activity`` is ``busy`` while a request
+        holds the lock (a cell the agent or the pane runs, a restart), else ``idle``; with
+        ``probe``, a kernel whose channel can ask (the hub's) reports what it says itself, which
+        covers cells run from JupyterLab and a kernel the hub culled."""
         now = time.monotonic()
-        return {"state": "running" if self.channel.alive() else "dead", "backend": self.backend,
-                "up_seconds": int(now - self.started), "idle_seconds": int(now - self.last_used),
-                "cells_run": self.executed, "shuts_down_after_idle_seconds": int(idle_seconds())}
+        alive = self.channel.alive()
+        activity: Optional[str] = None
+        if alive:
+            if self.lock.locked():
+                activity = "busy"
+            elif probe:
+                try:
+                    activity = self.channel.execution_state()
+                except Exception:  # noqa: BLE001 - not knowing is not a state
+                    activity = None
+                if activity == "dead":
+                    alive, activity = False, None
+            activity = activity or "idle"
+        out = {"state": "running" if alive else "dead", "backend": self.backend,
+               "up_seconds": int(now - self.started), "idle_seconds": int(now - self.last_used),
+               "cells_run": self.executed, "shuts_down_after_idle_seconds": int(idle_seconds())}
+        if activity:
+            out["activity"] = activity
+        if activity == "busy" and self.current is not None:
+            out["cell"] = self.current
+        return out
 
 
 _LOCK = threading.Lock()
 _KERNELS: Dict[Tuple[str, str], LiveKernel] = {}
+#: One lock per notebook, held while its kernel starts: the pane starts a kernel when a notebook
+#: opens, the agent when it runs a cell, and ``start`` shuts down the one there first, so two
+#: starts at once would leave one of them talking to a kernel the other had just stopped.
+_STARTING: Dict[Tuple[str, str], threading.Lock] = {}
+NO_ROOM = "every kernel slot is in use; a kernel starts when a cell runs"
 _reaper: Optional[threading.Thread] = None
 
 
@@ -431,6 +466,35 @@ def start(workspace: Path, path: str, *, executor: Any = None,
     _ensure_reaper()
     logger.info("Live kernel started for %s (%s)", path, channel.backend)
     return kernel, evicted
+
+
+def starting(workspace: Path, path: str) -> bool:
+    """Whether a kernel for this notebook is starting now."""
+    with _LOCK:
+        gate = _STARTING.get(_key(workspace, path))
+    return bool(gate and gate.locked())
+
+
+def ensure(workspace: Path, path: str, *, executor: Any = None, deps_cache: Optional[Path] = None,
+           evict: bool = True) -> Tuple[LiveKernel, List[str], bool]:
+    """This notebook's kernel, started if it has none: ``(kernel, evicted, new)``. One start at a
+    time per notebook; a caller that waited gets the kernel the other one started. With
+    ``evict=False`` (the pane opening a notebook) no other notebook's kernel is shut down to make
+    room: ``KernelUnavailable(NO_ROOM)`` instead, since that kernel may hold someone's variables."""
+    key = _key(workspace, path)
+    with _LOCK:
+        gate = _STARTING.setdefault(key, threading.Lock())
+    with gate:
+        kernel = get(workspace, path)
+        if kernel is not None:
+            return kernel, [], False
+        if not evict:
+            with _LOCK:
+                full = len(_KERNELS) >= max_kernels()
+            if full:
+                raise KernelUnavailable(NO_ROOM)
+        kernel, evicted = start(workspace, path, executor=executor, deps_cache=deps_cache)
+        return kernel, evicted, True
 
 
 def shutdown(workspace: Path, path: str) -> bool:

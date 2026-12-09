@@ -235,7 +235,10 @@ def run(plugin_id: str, tool: str, args: Any, *, thread_id: Optional[str],
     if getattr(result, "status", None) == "error" and text.startswith("NOT RUN:"):
         logger.info("Panel run refused: %s.%s", plugin_id, tool)
         return {"status": "refused", "reason": text, "tool": tool}
-    append_session_actions(thread_id, _ledger(tool, clean, call_id, text))
+    if (button or {}).get("record", True) is not False:
+        # A button declared record: false (a status poll) leaves no row: the agent's next turn
+        # would read the same answer once per poll.
+        append_session_actions(thread_id, _ledger(tool, clean, call_id, text))
     logger.info("Panel run: %s.%s (%d event(s))", plugin_id, tool, len(events))
     return {"status": "ran", "tool": tool, "args": clean, "callId": call_id,
             "ok": getattr(result, "status", None) != "error", "content": text,
