@@ -1145,6 +1145,31 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .nb-md code { background: #f1f3f5; padding: 0 3px; border-radius: 3px; font-size: 12.5px; }
 .nb-md pre { background: #f6f8fa; padding: 6px 10px; border-radius: 6px; }
 .nb-failed .nb-src { border-color: #e0a59b; }
+/* Syntax colours for code cells (plugins/notebook/highlight.ts). Contrast at least 4.5:1 on the
+   cell's #f6f8fa and on the editor's white. */
+.hl-kw { color: #a3195a; }
+.hl-builtin { color: #5a32a3; }
+.hl-def { color: #6639ba; font-weight: 600; }
+.hl-str { color: #0a5a3a; }
+.hl-num { color: #0550ae; }
+.hl-com { color: #5f6b77; font-style: italic; }
+.hl-deco { color: #8a4600; }
+.hl-magic { color: #8a4600; }
+.hl-op { color: #3d4650; }
+/* The editor: a coloured <pre> under a textarea whose own text is transparent. Both must lay the
+   text out the same way, or the caret drifts from the letters: same font, padding, border, wrap. */
+.nb-editwrap { position: relative; }
+.nb-editbg { position: absolute; inset: 0; margin: 0; box-sizing: border-box; padding: 7px 10px; border: 1px solid transparent;
+  font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: break-word;
+  word-break: normal; overflow: hidden; pointer-events: none; color: #1f2328; background: #fff; border-radius: 6px; }
+.nb-editwrap.hl textarea { position: relative; z-index: 1; display: block; background: transparent; color: transparent;
+  caret-color: #1f2328; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; scrollbar-gutter: stable; }
+.nb-editwrap.hl .nb-editbg { scrollbar-gutter: stable; }
+.nb-editwrap.hl textarea::selection { background: rgba(31, 111, 235, .25); }
+@media (forced-colors: active) {
+  .nb-editwrap.hl textarea { color: CanvasText; }
+  .nb-editbg { display: none; }
+}
 /* Stage 210.4: icon buttons, selecting cells, the chip in the composer. */
 .nb-ibtn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0 !important;
   border: 0; border-radius: 7px; background: transparent; color: var(--ink); cursor: pointer; flex: none; }

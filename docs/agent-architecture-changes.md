@@ -351,6 +351,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 321 | [A notebook step names its file, not its id](#stage-321) | 2026-12-08 | The trace read `Notebook read · “file_0edebcffbb03”` on the prototype. The notebook tools were missing from the phrase table, and the fallback quoted the `path` argument raw, so a notebook named by file_id showed the id while one named by filename showed the name. Notebook tools now have phrases, and a `path` that is a minted file_id goes through the page's file names. An edit, a run and a read name their cells, counted from 1 as the pane numbers them. Frontend only |
 | 322 | [Every tool call is sent with its words, from the tool's own plugin](#stage-322) | 2026-12-08 | The page built each step's words from a table that had to list every tool and knew only the file names it had seen (the notebook's ids, stage 321). The user: "This is an overall contract so it may make sense to change the agent core." `Plugin.describe(tool, args, name)` per plugin; `_emit_with_state` adds `phrase` to every `tool_call`; file ids named through `get_file_record`'s owner check. All 28 built-in manifests with tools and the four tool packages describe every tool they bind (123 distinct tools checked); MCP and users' tools read as their names. The page shows `phrase`, its table kept as the fallback |
 | 322.1 | [A cell range past the notebook's end is refused, and a run names its cells both ways](#stage-322-1) | 2026-12-09 | On the prototype, deepseek-v4-flash passed `cells='1-3'` for a three-cell notebook, counting from 1 as the steps and the pane do. The range was clamped to indexes 1 and 2, the first cell never ran, and the identical call failed twice on a NameError. In a second turn it ran `cells='1'` four times, meaning cells 1 to 4. A range past the end, or reversed, is now refused with the valid indexes and the word that `cells` counts from 0. The descriptions say so, and `notebook_execute`'s result adds `ran_cells` ("cell 2 of 3 (index 1)"). Notebook package only |
+| 324 | [The notebook pane colours Python code](#stage-324) | 2026-12-09 | The user asked for code highlighting in the notebook panel. A small Python tokenizer in the notebook page plugin (`highlight.ts`), not a library, because a dependency changes the lock the deployment builds from. It colours read-only cells, Python-fenced blocks in markdown cells, and the cell editor (a coloured layer under a transparent-text textarea). Its one held rule: the tokens, joined, are the source unchanged. Notebooks whose kernel is not Python are left plain. Frontend only; 323 is the prototype session's approval fix |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -29528,4 +29529,45 @@ two ways. Instead, a wrong count is now caught by the tool and stated in the res
 (`rag_pipeline/tests/plugin_packages/notebook/test_cell_ranges.py`). The `ran_cells` test needs
 ipykernel and skips where it is not installed. Whether deepseek-v4-flash still counts from 1
 after the description change has not been measured.
+
+## Stage 324 — The notebook pane colours Python code {#stage-324}
+
+**Asked.** "Can we add code highlight to our notebook panel" (the user, 2026-12-09). Stage 323 is
+the prototype server session's fix to approvals, on its own branch, so this is 324.
+
+**Why a tokenizer of our own, not a library.** The pane shows Python notebooks (the sandbox kernel
+is IPython, and the hub kernels the user starts are Python). A highlighting library would add a
+dependency, and every dependency changes `package-lock.json`, the lock the deployment's image and
+the admin gate's frontend grader are built from (stage 214 refuses a change to it). One language
+needs about 70 lines: `map-ui-prototype/src/plugins/notebook/highlight.ts`, pure functions.
+
+**What it colours.** Keywords, builtins, the name after `def` or `class`, strings (prefixes,
+escapes, triple quotes, an unterminated one to the end of its line or the cell), numbers (hex,
+octal, binary, underscores, exponents, imaginary), comments, decorators, operators, and a line
+IPython reads as a magic or a shell command (`%time`, `%%bash`, `!pip`). A `#` or `%` inside a
+string is not read again, because a string is consumed whole.
+
+**Where.** A read-only code cell; a fenced block in a markdown cell only when the fence says
+`python` (or `py`, `ipython`), since an unlabelled block is as often shell or output; and the cell
+editor. A notebook whose kernel's language is not Python (`language_info.name` or
+`kernelspec.language`) is shown plain.
+
+**The editor.** The user still types in a plain `<textarea>`, whose own text is transparent. A
+`<pre>` with the coloured text sits under it with the same box, font, padding, border and wrap, and
+follows its scroll. Measured in the browser: the textarea and the layer under it have the same box
+(518 × 269.75 px) and the same scroll height (268 px) after typing a line. Under forced colours the
+layer is hidden and the textarea's own text is shown.
+
+**Held by a check, not by eye.** `nb.check.ts` (`npm run check:notebook`) holds the rule that
+matters: over eight samples (magics, decorators, a docstring holding `#` and `%`, escapes,
+unterminated strings, empty and blank sources), the tokens joined are the source, character for
+character, so nothing the user wrote is lost or reordered on screen. Other cases: keywords and
+builtins, a `#` inside a string, prefixes and docstrings, numbers, defined names, magics only at a
+line start (`3 % 2` is an operator), and a non-Python kernel. Every colour is at least 4.5:1 on
+both backgrounds (5.1 to 9.6 on `#f6f8fa`, 5.5 to 9.6 on white).
+
+**Seen in the browser.** A replayed notebook turn (a recorded `notebook` event through the page's
+own client, with a local agent server for the panel's declaration) drew 72 coloured spans across
+the cells, and the editor opened coloured with the typed line coloured too. All 34 `check:*`
+scripts and `npm run build` pass. Not seen on the deployed prototype.
 

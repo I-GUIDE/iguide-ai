@@ -98,7 +98,7 @@ export type MdBlock =
   | { kind: 'h'; level: number; text: string }
   | { kind: 'p'; text: string }
   | { kind: 'li'; text: string; ordered: boolean }
-  | { kind: 'code'; text: string };
+  | { kind: 'code'; text: string; lang?: string };
 
 export function markdownBlocks(src: string): MdBlock[] {
   const out: MdBlock[] = [];
@@ -110,8 +110,9 @@ export function markdownBlocks(src: string): MdBlock[] {
     if (/^```/.test(line)) {
       flush();
       const body: string[] = [];
+      const lang = line.slice(3).trim().toLowerCase();
       for (i += 1; i < lines.length && !/^```/.test(lines[i]); i++) body.push(lines[i]);
-      out.push({ kind: 'code', text: body.join('\n') });
+      out.push(lang ? { kind: 'code', text: body.join('\n'), lang } : { kind: 'code', text: body.join('\n') });
       continue;
     }
     const h = /^(#{1,6})\s+(.*)$/.exec(line);

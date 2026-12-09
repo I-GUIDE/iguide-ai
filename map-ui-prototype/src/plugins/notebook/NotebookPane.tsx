@@ -11,13 +11,14 @@
 // same guards and ledger as the agent's own calls, a value the control writes as it is pinned,
 // and the agent's next turn sees what the user ran. Its `notebook` event comes back through the
 // same handler a turn's does.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { useShell } from '../../shell/ShellContext';
 import type { Shell } from '../../shell/plugin';
 import { useStore } from '../../shell/store';
 import { tabKey } from '../../shell/tabs';
 import { HubBrowser } from './HubBrowser';
+import { highlightPython, isPython } from './highlight';
 import { Icon } from './icons';
 import { argsFor, cellValues, cellsPhrase, notes, runLine, toolControl, paneNotes, whereLine } from './model';
 import { htmlFrame, htmlHeight, ipynbText, joined, markdownBlocks, shown, spans,
@@ -30,6 +31,16 @@ function Inline({ text }: { text: string }) {
   return <>{spans(text).map((s, i) => s.code ? <code key={i}>{s.t}</code>
     : s.b ? <strong key={i}>{s.t}</strong> : s.i ? <em key={i}>{s.t}</em> : <span key={i}>{s.t}</span>)}</>;
 }
+
+// Code with syntax colours (highlight.ts), or as plain text when it is not Python. The text in
+// the page is the source unchanged: only spans around it are added.
+function Code({ src, python }: { src: string; python: boolean }) {
+  const tokens = useMemo(() => (python ? highlightPython(src) : null), [src, python]);
+  if (!tokens) return <>{src}</>;
+  return <>{tokens.map((t, i) => (t.k === 'plain' ? t.t : <span key={i} className={`hl-${t.k}`}>{t.t}</span>))}</>;
+}
+
+const PY_FENCES = new Set(['python', 'py', 'python3', 'ipython', 'ipython3']);
 
 function Markdown({ src }: { src: string }) {
   const blocks = useMemo(() => markdownBlocks(src), [src]);
@@ -51,7 +62,9 @@ function Markdown({ src }: { src: string }) {
     if (b.kind === 'h') {
       const H = `h${Math.min(6, b.level + 1)}` as 'h2';
       out.push(<H key={out.length}><Inline text={b.text} /></H>);
-    } else if (b.kind === 'code') out.push(<pre key={out.length}>{b.text}</pre>);
+    } else if (b.kind === 'code') {
+      out.push(<pre key={out.length}><Code src={b.text} python={!!b.lang && PY_FENCES.has(b.lang)} /></pre>);
+    }
     else out.push(<p key={out.length}><Inline text={b.text} /></p>);
   }
   endList();
@@ -96,12 +109,13 @@ function ownClick(e: MouseEvent): boolean {
   return !!pressedAt && Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) > 4;
 }
 
-function Cell({ cell, index, path, shell }: { cell: NbCell; index: number; path: string; shell: Shell }) {
+function Cell({ cell, index, path, shell, python }: { cell: NbCell; index: number; path: string; shell: Shell; python: boolean }) {
   const panel = useStore(nbStore, (s) => s.panel);
   const running = useStore(nbStore, (s) => s.running);
   const selected = useStore(nbStore, (s) => !!s.selected && s.selected.path === path && s.selected.cells.includes(index));
   const source = joined(cell.source);
   const [draft, setDraft] = useState<string | null>(null);
+  const underlay = useRef<HTMLPreElement | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const busy = running !== null;
   const values = cellValues(path, index, cell, draft ?? undefined);
@@ -155,11 +169,18 @@ function Cell({ cell, index, path, shell }: { cell: NbCell; index: number; path:
         {draft === null ? (
           cell.cell_type === 'markdown'
             ? <div onDoubleClick={() => canSave && setDraft(source)} title={canSave ? 'Click to select, double-click to edit' : undefined}><Markdown src={source} /></div>
-            : <pre className="nb-src" onDoubleClick={() => canSave && setDraft(source)} title={canSave ? 'Click to select, double-click to edit' : undefined}>{source || ' '}</pre>
+            : <pre className="nb-src" onDoubleClick={() => canSave && setDraft(source)} title={canSave ? 'Click to select, double-click to edit' : undefined}>{source ? <Code src={source} python={python && cell.cell_type === 'code'} /> : ' '}</pre>
         ) : (
           <div className="nb-edit">
+            {/* The colours sit in a <pre> under a textarea whose own text is transparent: the user
+                types in a plain textarea, and sees the same text coloured beneath its caret. */}
+            <div className={`nb-editwrap${python && cell.cell_type === 'code' ? ' hl' : ''}`}>
+            {python && cell.cell_type === 'code' && (
+              <pre className="nb-editbg" aria-hidden="true" ref={underlay}><Code src={draft + '\n'} python /></pre>
+            )}
             <textarea value={draft} spellCheck={false} aria-label={`Edit cell ${n}`} autoFocus
                       rows={Math.min(24, Math.max(3, draft.split('\n').length + 1))}
+                      onScroll={(e) => { if (underlay.current) { underlay.current.scrollTop = e.currentTarget.scrollTop; underlay.current.scrollLeft = e.currentTarget.scrollLeft; } }}
                       onChange={(e) => setDraft(e.target.value)}
                       onKeyDown={(e) => {
                         // Ctrl/Cmd+Enter saves. Not Shift+Enter: a newline typed that way saved
@@ -167,6 +188,7 @@ function Cell({ cell, index, path, shell }: { cell: NbCell; index: number; path:
                         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void save(); }
                         else if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); setSaveError(null); }
                       }} />
+            </div>
             <div className="nb-edit-actions">
               <button type="button" disabled={busy} onClick={() => void save()}>Save</button>
               <button type="button" onClick={() => { setDraft(null); setSaveError(null); }}>Cancel</button>
@@ -213,6 +235,7 @@ export function NotebookPane({ instance }: { instance?: string }) {
     if (hubOn && open && shell.live) void loadKernels(shell, open);
   }, [hubOn, open, shell.live]); // eslint-disable-line react-hooks/exhaustive-deps
   const book = open ? books[open] : undefined;
+  const python = isPython(book?.notebook.metadata);
   const paths = Array.from(new Set([...Object.keys(books), ...(list || []).map((n) => n.path)]));
   // Choosing another notebook opens its tab (or brings it forward); the plugin's own tab, which
   // only offered the choice, gives way to it.
@@ -325,7 +348,7 @@ export function NotebookPane({ instance }: { instance?: string }) {
         {error && <p className="nb-status bad" role="alert">{error}</p>}
         {kernels?.path === path && kernels.error && <p className="nb-status bad" role="alert">{kernels.error}</p>}
         {book.notebook.cells.map((c, i) => (
-          <Cell key={`${path}:${c.id ?? i}`} cell={c} index={i} path={path} shell={shell} />
+          <Cell key={`${path}:${c.id ?? i}`} cell={c} index={i} path={path} shell={shell} python={python} />
         ))}
         {!book.notebook.cells.length && <p className="viewpane-empty">This notebook has no cells yet.</p>}
       </div>
