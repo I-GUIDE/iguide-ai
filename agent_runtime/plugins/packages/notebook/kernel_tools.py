@@ -212,8 +212,10 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
                 timed_out = {"cell": i, "limit_seconds": int(budget), "not_started": True}
                 break
             source = source_of(nb["cells"][i])
-            # The pane's kernel chip follows the run as it goes, not only when the call returns.
-            _live.kernel_event(rel, kernel, cell=i)
+            # The pane's kernel chip follows the run as it goes, not only when the call returns,
+            # and its poll can say which cell is running.
+            kernel.current = i
+            _live.kernel_event(rel, kernel)
             try:
                 got = protocol.execute(kernel.channel, _for_kernel(source), kernel.session, left)
             except protocol.ChannelClosed as exc:
@@ -245,6 +247,7 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
         files = _offered(ws, before, rel)
     finally:
         kernel.touch()
+        kernel.current = None
         kernel.lock.release()
     # Written into the notebook as it is now: the user may have edited it meanwhile. A cell whose
     # source changed since it was sent keeps its outputs off, since they describe the old source.

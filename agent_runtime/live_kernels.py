@@ -378,6 +378,7 @@ class LiveKernel:
     lock: threading.Lock = field(default_factory=threading.Lock)
     executed: int = 0              # cells run since the kernel (re)started
     ran: set = field(default_factory=set)   # which cells (by index) ran since then
+    current: Optional[int] = None  # the cell a run is on, for the pane's chip
 
     @property
     def backend(self) -> str:
@@ -410,6 +411,8 @@ class LiveKernel:
                "cells_run": self.executed, "shuts_down_after_idle_seconds": int(idle_seconds())}
         if activity:
             out["activity"] = activity
+        if activity == "busy" and self.current is not None:
+            out["cell"] = self.current
         return out
 
 

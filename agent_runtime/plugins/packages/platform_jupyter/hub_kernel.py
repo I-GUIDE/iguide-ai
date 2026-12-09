@@ -141,7 +141,12 @@ class HubChannel(live_kernels.KernelChannel):
             return None
         if status == 404:
             return "dead"
-        return str((body or {}).get("execution_state") or "") or None
+        state = str((body or {}).get("execution_state") or "") or None
+        # jupyter_server's REST model says "starting" until it sees the kernel's first status
+        # message, and a kernel that has run nothing yet may never send one: measured on the I-GUIDE
+        # hub, a new kernel still read "starting" 25 s after it had answered. This channel exists
+        # only once the kernel answered (the "ready" above), so here that word means idle.
+        return "idle" if state == "starting" else state
 
     def describe_failure(self) -> str:
         return "the hub's kernel websocket closed"

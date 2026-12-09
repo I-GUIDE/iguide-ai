@@ -352,6 +352,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 322 | [Every tool call is sent with its words, from the tool's own plugin](#stage-322) | 2026-12-08 | The page built each step's words from a table that had to list every tool and knew only the file names it had seen (the notebook's ids, stage 321). The user: "This is an overall contract so it may make sense to change the agent core." `Plugin.describe(tool, args, name)` per plugin; `_emit_with_state` adds `phrase` to every `tool_call`; file ids named through `get_file_record`'s owner check. All 28 built-in manifests with tools and the four tool packages describe every tool they bind (123 distinct tools checked); MCP and users' tools read as their names. The page shows `phrase`, its table kept as the fallback |
 | 322.1 | [A cell range past the notebook's end is refused, and a run names its cells both ways](#stage-322-1) | 2026-12-09 | On the prototype, deepseek-v4-flash passed `cells='1-3'` for a three-cell notebook, counting from 1 as the steps and the pane do. The range was clamped to indexes 1 and 2, the first cell never ran, and the identical call failed twice on a NameError. In a second turn it ran `cells='1'` four times, meaning cells 1 to 4. A range past the end, or reversed, is now refused with the valid indexes and the word that `cells` counts from 0. The descriptions say so, and `notebook_execute`'s result adds `ran_cells` ("cell 2 of 3 (index 1)"). Notebook package only |
 | 324 | [The notebook pane colours Python code](#stage-324) | 2026-12-09 | The user asked for code highlighting in the notebook panel. A small Python tokenizer in the notebook page plugin (`highlight.ts`), not a library, because a dependency changes the lock the deployment builds from. It colours read-only cells, Python-fenced blocks in markdown cells, and the cell editor (a coloured layer under a transparent-text textarea). Its one held rule: the tokens, joined, are the source unchanged. Notebooks whose kernel is not Python are left plain. Frontend only; 323 is the prototype session's approval fix |
+| 325 | [The notebook pane's kernel chip shows the kernel's real state](#stage-325) | 2026-12-09 | The chip said idle for the whole 423 s of a cell the agent ran on the hub (the hub said busy), and no kernel for a notebook just opened. A run now sends the kernel's state as each cell starts; opening a notebook starts its kernel, as Jupyter does, never by shutting down another; the pane asks how the kernel is every 5 s through a button declared `record: false`, so the polls leave no ledger row; a hub kernel answers from the hub's own REST state (JupyterLab runs, a culled kernel) |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -29571,3 +29572,71 @@ own client, with a local agent server for the panel's declaration) drew 72 colou
 the cells, and the editor opened coloured with the typed line coloured too. All 34 `check:*`
 scripts and `npm run build` pass. Not seen on the deployed prototype.
 
+
+## Stage 325 — The notebook pane's kernel chip shows the kernel's real state {#stage-325}
+
+**Asked.** "The agent still shows running cell5 but the kernel is idle", then "The kernel status
+should reflect the actual status, for example if a notebook is opened it should not show no
+kernel" (the user, 2026-12-09, on the prototype with notebooks running on their I-GUIDE JupyterHub).
+
+**What was wrong, measured.** The agent ran an OSMnx download cell on the hub for 423 s. All that
+time the hub's REST API reported the kernel `busy` (`GET api/kernels`, last activity moving), and
+the agent's worker sat in `protocol.execute` waiting on the kernel's websocket (a `py-spy` dump).
+The chip said `idle`. Three causes:
+
+- The chip read `busy` only while the PANE ran a cell (`running`, set by the pane's own button),
+  and `idle` whenever a kernel process existed (`state: running`).
+- `LiveKernel.status()` reported `running` or `dead` and nothing about a request in progress,
+  though `execute_cells` holds `kernel.lock` for the whole run.
+- The pane learns a kernel's state from the `notebook` event, which is sent after a tool call
+  returns, so nothing could change the chip during a run.
+
+And a notebook just opened said `no kernel` because a kernel starts only when a cell runs.
+
+**Change.**
+
+- `status()` adds `activity`: `busy` while a request holds the lock (the agent's run, the pane's,
+  a restart), else `idle`. With `probe=True` a channel that can ask whatever runs the kernel does:
+  `KernelChannel.execution_state()`, None by default; `HubChannel` asks the hub's REST API, so a
+  cell run from JupyterLab on the same kernel reads busy, and a kernel the hub culled (404) reads
+  as gone and is forgotten. While busy, `cell` is the cell a run is on (`LiveKernel.current`), so
+  the pane's poll does not lose what the run's own event said.
+- The hub's REST `execution_state` reads `starting` until jupyter_server sees the kernel's first
+  status message, and a kernel that has run nothing may never send one. Measured on the I-GUIDE
+  hub: a new kernel still read `starting` 25 s after it had answered the agent, and the first
+  version of this chip said "starting" for as long. A hub channel exists only once its kernel
+  answered, so `HubChannel` reads `starting` as idle; other states (`restarting`, `busy`) pass.
+- `execute_cells` sends a `notebook` event carrying only `{path, kernel}` as each cell starts
+  (`live.kernel_event`, with the cell's index). The pane applies an event with no `notebook` to the
+  kernel alone: the view is kept and no tab moves. `notebook_kernel` `status` and `start` likewise
+  send the kernel alone, not the whole notebook (up to 3 MB of images) every few seconds.
+- `notebook_kernel(action='start')`, and a panel button for it: the pane starts the kernel when a
+  notebook opens, as Jupyter does, once per notebook and hub kernel choice, so a kernel the idle
+  reaper stopped, or one that would not start, is not started again and again. It never shuts
+  down another notebook's kernel to make room (`ensure(evict=False)` refuses with `NO_ROOM`
+  instead), because that kernel may hold someone's variables; the chip then says why.
+- `live_kernels.ensure` serialises starts per notebook. `start()` shuts down the kernel already
+  there, so the pane's start on open and the agent's first cell, arriving together, would have
+  left one of them on a kernel the other had stopped. `execute_cells` starts through `ensure` too.
+- The pane asks how a running kernel is every 5 s (`Kernel status`), through a panel button
+  declared `record: false`: `panel_run` writes no ledger row for it, since the agent's next turn
+  would read the same answer once per poll. `record` is a new, validated key of a tool button.
+- The chip has four kinds: busy (with "Running cell N" in its title), idle, starting (or whatever
+  else the hub says, such as restarting), and no kernel (with the reason a start failed).
+
+**Held by.** `rag_pipeline/tests/plugin_packages/notebook/test_kernel_chip.py` (8 tests, over a
+fake hub, no ipykernel): busy under the lock and from the hub, a culled kernel forgotten, a second
+open reusing the kernel and a full host refusing rather than evicting, two concurrent starts
+sharing one kernel, a run's per-cell busy events with no notebook in them, status and start
+sending the kernel alone, the poll leaving no ledger row while a start leaves one, and `record`
+validated. `notebook.check.ts`: a kernel-only event changes the kernel, keeps the cells, adds no
+notebook and moves no tab; the chip's wording for each state.
+
+**Seen in the browser.** A scratch agent on the prototype VM built from this branch (dev mode,
+`AGENT_NOTEBOOK_KERNEL=hub`, the user's I-GUIDE hub), with this branch's page, in Chrome. A
+two-cell notebook (the second sleeps 45 s) opened with the chip at starting, then idle with no
+cell run. The agent then ran both cells: the chip read busy, "Running cell 2", for the whole
+sleep, through the 5 s polls, and idle with 2 cells run when the call returned. Before, the same
+pane said "no kernel" on open and idle during the run. The agent's log shows one
+`Panel run: notebook.notebook_kernel` every 5 s while the pane is open; how long each takes was
+not measured.

@@ -143,9 +143,17 @@ def test_the_status_says_busy_while_a_request_holds_the_kernel_and_asks_the_hub_
     assert started["ok"] and started["kernel"]["state"] == "running" and started["kernel"]["activity"] == "idle"
     kernel = live_kernels.get(ws(), "a.ipynb")
     with kernel.lock:
-        assert action("a.ipynb", "status")["kernel"]["activity"] == "busy", "the agent's or the pane's run"
+        kernel.current = 3
+        busy = action("a.ipynb", "status")["kernel"]
+        assert busy["activity"] == "busy" and busy["cell"] == 3, "the agent's or the pane's run, and its cell"
+        kernel.current = None
     hub.state = "busy"
     assert action("a.ipynb", "status")["kernel"]["activity"] == "busy", "a cell run from JupyterLab"
+    hub.state = "starting"
+    assert action("a.ipynb", "status")["kernel"]["activity"] == "idle", \
+        "the hub says starting until a kernel's first status message, long after it answered us"
+    hub.state = "restarting"
+    assert action("a.ipynb", "status")["kernel"]["activity"] == "restarting"
     hub.state = "idle"
     assert action("a.ipynb", "status")["kernel"]["activity"] == "idle"
     assert "activity" in kernel.status() and kernel.status()["activity"] == "idle", \
@@ -202,6 +210,7 @@ def test_a_run_reports_busy_as_each_cell_starts(hub, monkeypatch):
         [("a.ipynb", "busy", 0), ("a.ipynb", "busy", 1)]
     assert all("notebook" not in d for d in progress), "the chip's events carry no notebook"
     assert got["kernel"]["activity"] == "idle", "the run's result is sent after the lock is released"
+    assert "cell" not in got["kernel"] and live_kernels.get(ws(), "a.ipynb").current is None
 
 
 def test_a_status_or_start_sends_the_kernel_alone_and_an_edit_the_notebook(hub, monkeypatch):
