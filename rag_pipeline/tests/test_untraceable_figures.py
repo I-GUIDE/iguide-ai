@@ -132,3 +132,34 @@ def test_history_does_not_launder_a_fabricated_answer():
     facts = turn_facts.build(results=FAILED_RUNS, query=QUERY, history=_raw_history_text(history))
     _answer, info = _guard_untraceable_figures(FABRICATED, facts, FAILED_RUNS)
     assert info is not None and info["untraceable"] >= 8
+
+
+# Live 2026-12-09, prototype: the agent ran a notebook whose second cell is `time.sleep(45)`, and
+# its correct answer ("the 45-second sleep ... 45 seconds ...") was replaced by the notice,
+# because a bare 45 in the cell's source could not ground a two-digit figure with a unit
+# (stage 326.1). This is the tool result that turn recorded, as the trace stored it.
+NOTEBOOK_RUN = {"name": "notebook_execute", "tool_call_id": "c1", "content": "content='" + json.dumps({
+    "ok": True, "path": "kernel_chip_test.ipynb",
+    "ran": [{"index": 0, "type": "code", "source": "x = 1\nprint('ready', x)", "execution_count": 1,
+             "outputs": [{"type": "stdout", "text": "ready 1\n"}]},
+            {"index": 1, "type": "code", "source": "import time\ntime.sleep(45)\nprint('slept', x + 1)",
+             "execution_count": 2, "outputs": [{"type": "stdout", "text": "slept 2\n"}]}],
+    "error": None, "kernel": {"state": "running", "backend": "hub", "up_seconds": 74, "cells_run": 2}}
+).replace("\\", "\\\\").replace("'", "\\'") + "' name='notebook_execute' tool_call_id='c1'"}
+
+
+def test_a_sleep_argument_grounds_the_seconds_an_answer_reports():
+    answer = ("Both cells ran in the live kernel. Cell 1 ran the 45-second sleep, waiting 45 seconds "
+              "before printing slept 2; the kernel has been up 74 seconds.")
+    fs = turn_facts.build(results=[NOTEBOOK_RUN], query="Run cells 0 and 1 with notebook_execute.")
+    out, info = _guard_untraceable_figures(answer, fs, [NOTEBOOK_RUN])
+    assert info is None and out == answer, "a correct account of a notebook run is shipped as written"
+
+
+def test_a_sleep_argument_is_seconds_not_any_unit():
+    fs = turn_facts.build(results=[NOTEBOOK_RUN])
+    got = {r.quantity.text: r.resolved for r in turn_facts.resolve(
+        "It waited 45 s. It waited 45 minutes. It waited 0.75 minutes.", fs)}
+    assert got == {"45 s.": True, "45 minutes.": False, "0.75 minutes.": True}
+    timeout = {"name": "execute_code", "content": json.dumps({"stdout": "", "code": "requests.get(u, timeout=30)"})}
+    assert all(r.resolved for r in turn_facts.resolve("a 30-second timeout", turn_facts.build(results=[timeout])))

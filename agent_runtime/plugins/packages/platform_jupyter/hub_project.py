@@ -135,36 +135,51 @@ def edit(hub: Hub, path: Optional[str], old_text: Optional[str], new_text: Optio
 # --- commands ---------------------------------------------------------------------------------
 
 def _shell_code(command: str, seconds: int) -> str:
-    # A process group of its own, so the time limit kills what the shell started too.
+    # A process group of its own, so the time limit kills what the shell started too. The
+    # kernel's own interpreter comes first on PATH, so `python` and `pip` in the command are the
+    # environment of the kernel the command was started in, not whatever the server's PATH
+    # finds first (stage 326).
     return (
-        "import subprocess as _iguide_s, os as _iguide_o, signal as _iguide_g\n"
+        "import subprocess as _iguide_s, os as _iguide_o, signal as _iguide_g, sys as _iguide_y\n"
+        "_iguide_e = dict(_iguide_o.environ, PATH=_iguide_o.path.dirname(_iguide_y.executable) "
+        "+ _iguide_o.pathsep + _iguide_o.environ.get('PATH', ''))\n"
         f"_iguide_p = _iguide_s.Popen({command!r}, shell=True, stdin=_iguide_s.DEVNULL, "
-        "stdout=_iguide_s.PIPE, stderr=_iguide_s.PIPE, start_new_session=True)\n"
+        "stdout=_iguide_s.PIPE, stderr=_iguide_s.PIPE, start_new_session=True, env=_iguide_e)\n"
         "try:\n"
         f"    _iguide_out, _iguide_err = _iguide_p.communicate(timeout={int(seconds)}); _iguide_late = False\n"
         "except _iguide_s.TimeoutExpired:\n"
         "    _iguide_o.killpg(_iguide_p.pid, _iguide_g.SIGKILL)\n"
         "    _iguide_out, _iguide_err = _iguide_p.communicate(); _iguide_late = True\n"
         "_iguide_r = {'exit': None if _iguide_late else _iguide_p.returncode, 'timed_out': _iguide_late, "
-        "'cwd': _iguide_o.getcwd(), "
+        "'cwd': _iguide_o.getcwd(), 'python': _iguide_y.executable, "
         f"'stdout': _iguide_out.decode('utf-8', 'replace')[-{OUTPUT_CHARS}:], "
         f"'stderr': _iguide_err.decode('utf-8', 'replace')[-{OUTPUT_CHARS}:], "
         f"'cut': [len(_iguide_out) > {OUTPUT_CHARS}, len(_iguide_err) > {OUTPUT_CHARS}]}}\n")
 
 
-def _python_kernel(hub: Hub) -> str:
+def _python_kernel(hub: Hub, wanted: Optional[str] = None) -> str:
+    """The kernel a command runs in: ``wanted`` when it is one of the hub's Python kernels,
+    else the hub's ``python3``, else its first Python kernel."""
     specs = hub.kernel_specs()
     names = [s["name"] for s in specs]
+    python = [s["name"] for s in specs if s.get("language", "").lower() == "python"]
+    wanted = str(wanted or "").strip()
+    if wanted:
+        if wanted not in names:
+            raise HubFilesError(f"the hub has no kernel {wanted!r}; its Python kernels are {python or 'none'}")
+        if wanted not in python:
+            raise HubFilesError(f"{wanted!r} is not a Python kernel, and a command is started from one; "
+                                f"the hub's Python kernels are {python}")
+        return wanted
     if "python3" in names:
         return "python3"
-    python = [s["name"] for s in specs if s.get("language", "").lower() == "python"]
     if not python:
         raise HubFilesError(f"the hub has no Python kernel to run commands with; it has {names or 'none'}")
     return python[0]
 
 
 def shell(hub: Hub, command: Optional[str], cwd: Optional[str] = "", timeout_seconds: Optional[int] = None,
-          clock: Any = None) -> Dict[str, Any]:
+          clock: Any = None, kernel: Optional[str] = None) -> Dict[str, Any]:
     cmd = str(command or "").strip()
     if not cmd:
         raise HubFilesError("name the command to run")
@@ -175,7 +190,7 @@ def shell(hub: Hub, command: Optional[str], cwd: Optional[str] = "", timeout_sec
         info = hub.stat(folder)
         if info.get("type") != "directory":
             raise HubFilesError(f"{folder!r} is a {info.get('type') or 'file'}, not a folder; `cwd` is a folder")
-    kernel = _python_kernel(hub)
+    kernel = _python_kernel(hub, kernel)
     session_id, kernel_id = hub.start_session(f"{folder}/{SHELL_NOTEBOOK}" if folder else SHELL_NOTEBOOK, kernel)
     try:
         ws = hub.connect(kernel_id, session_id)
@@ -205,7 +220,12 @@ def shell(hub: Hub, command: Optional[str], cwd: Optional[str] = "", timeout_sec
     if any(cut):
         out["cut"] = (f"only the last {OUTPUT_CHARS} characters of "
                       + " and ".join(n for n, c in zip(("stdout", "stderr"), cut) if c) + " are shown")
-    out["where"] = "the user's JupyterHub server, as the user: its packages, files and network"
+    out["kernel"] = kernel
+    if result.get("python"):
+        out["python"] = result["python"]
+    out["where"] = (f"the user's JupyterHub server, as the user, in the environment of the {kernel!r} "
+                    "kernel: its packages, the user's files and the hub's network. A notebook runs in the "
+                    "kernel its kernelspec names (hub_kernels with `path`), which may be another environment.")
     return out
 
 
@@ -260,7 +280,8 @@ def run(op: str, hub: Hub, session: str, **args: Any) -> Dict[str, Any]:
     if op == EDIT_TOOL:
         return edit(hub, args.get("path"), args.get("old_text"), args.get("new_text"), bool(args.get("replace_all")))
     if op == SHELL_TOOL:
-        return shell(hub, args.get("command"), args.get("cwd"), args.get("timeout_seconds"))
+        return shell(hub, args.get("command"), args.get("cwd"), args.get("timeout_seconds"),
+                     kernel=args.get("kernel"))
     return kernels(hub, session, args.get("path"), args.get("name"))
 
 
@@ -270,8 +291,10 @@ def shell_question(call: Dict[str, Any]) -> Optional[str]:
     args = call.get("args") or {}
     cmd = str(args.get("command") or "").strip()
     folder = str(args.get("cwd") or "").strip().strip("/") or "your home folder"
+    kernel = str(args.get("kernel") or "").strip()
+    env = f"the {kernel} kernel's environment" if kernel else "the hub's default Python environment"
     shown = cmd if len(cmd) <= 600 else cmd[:600] + " …"
-    return (f"Run this command on your JupyterHub, as you, in {folder}?\n\n```sh\n{shown}\n```\n\n"
+    return (f"Run this command on your JupyterHub, as you, in {folder}, with {env}?\n\n```sh\n{shown}\n```\n\n"
             "It can change any of your hub files and use the hub's network.")
 
 
@@ -290,8 +313,8 @@ def tool_defs(call_tool: Any) -> List[Any]:
     def hub_edit(path: str, old_text: str, new_text: str, replace_all: bool = False) -> str:
         return call_tool(EDIT_TOOL, path=path, old_text=old_text, new_text=new_text, replace_all=replace_all)
 
-    def hub_shell(command: str, cwd: str = "", timeout_seconds: int = SHELL_SECONDS) -> str:
-        return call_tool(SHELL_TOOL, command=command, cwd=cwd, timeout_seconds=timeout_seconds)
+    def hub_shell(command: str, cwd: str = "", timeout_seconds: int = SHELL_SECONDS, kernel: str = "") -> str:
+        return call_tool(SHELL_TOOL, command=command, cwd=cwd, timeout_seconds=timeout_seconds, kernel=kernel)
 
     def hub_kernels(path: str = "", name: str = "") -> str:
         return call_tool(KERNELS_TOOL, path=path, name=name)
@@ -317,7 +340,11 @@ def tool_defs(call_tool: Any) -> List[Any]:
                          "`cwd` of their home: the hub's packages, files and network (python main.py, "
                          "pip install, git, ls). Answers exit code, stdout and stderr. No input can be "
                          "typed, so a command that waits for input runs until `timeout_seconds` "
-                         f"(default {SHELL_SECONDS}, at most {SHELL_MAX_SECONDS}). The user approves each command.")),
+                         f"(default {SHELL_SECONDS}, at most {SHELL_MAX_SECONDS}). The user approves each command. "
+                         "It runs in the environment of Python kernel `kernel` (default: the hub's python3), "
+                         "so `python` and `pip` are that kernel's. Each kernel is its own environment, with "
+                         "its own package versions: to check what a notebook's cells will import, pass the "
+                         "kernel that notebook starts (hub_kernels with `path` names it).")),
         StructuredTool.from_function(
             func=accept_null_defaults(hub_kernels), name=KERNELS_TOOL,
             description=("The kernels the user's JupyterHub offers (name, display name, language). With "
