@@ -29623,5 +29623,12 @@ resolve, and "45 minutes" still does not.
   the trace stored it, leaves the correct answer untouched; and `sleep(45)` is seconds, not any
   unit. Both fail on the scanner before the change.
 
-**Not seen in the browser.** Neither change is deployed. The prototype runs stage 325 (011c8ee).
+**Seen in the browser.** A scratch agent on the prototype VM (the deployed build plus these two
+files, which are unchanged between dsh and that build) with the user's hub, in Chrome. "Use
+hub_shell with kernel 'iguide' to run `python --version`" asked "… in your home folder, with the
+iguide kernel's environment?", ran once on Approve, and answered Python 3.8.16 at
+`/cvmfs/iguide.purdue.edu/software/conda/iguide/bin/python`. The same command with no kernel had
+answered Python 3.8.12 on the prototype the same evening: two installations, as the diagnosis said.
+On a scratch agent without stage 323 the same request asked again after Approve, which is the
+defect 323 fixes. Not deployed: the prototype runs stage 325 (011c8ee).
 
