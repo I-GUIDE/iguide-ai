@@ -108,19 +108,25 @@ def record_question(thread_id: Optional[str], question: Dict[str, Any], original
                         "original_query": str(original_query or "")[:4000]})
 
 
-def _previous_question(thread_id: Optional[str]) -> Optional[Dict[str, Any]]:
-    """The question the PREVIOUS turn ended on, or None when it ended on an answer."""
-    try:
-        from agent_runtime.session_memory import get_session_history
+def _previous_question(thread_id: Optional[str],
+                       chat_history: Optional[List[Any]] = None) -> Optional[Dict[str, Any]]:
+    """The question the PREVIOUS turn ended on, or None when it ended on an answer.
 
-        history = get_session_history(thread_id)
+    The previous turn's answer is read from ``chat_history``, the history this turn was given,
+    when there is one (``session_memory.previous_answer``): where the conversation is saved to
+    the conversation store, the session store never holds the turn, and an approval was never
+    granted (stage 323)."""
+    try:
+        from agent_runtime.session_memory import previous_answer
+
+        answer = previous_answer(thread_id, chat_history)
     except Exception:  # noqa: BLE001
         return None
     rows = [r for r in _actions(thread_id) if r.get("tool") in (TOOL, APPROVAL)]
-    if not rows or not history:
+    if not rows or answer is None:
         return None
     last = rows[-1]
-    if _norm(history[-1].get("answer")) != _norm(last.get("rendered")):
+    if _norm(answer) != _norm(last.get("rendered")):
         return None
     return last
 
@@ -131,7 +137,8 @@ NO_ANSWER_RULE = (
     "as if they had given it: say what is still missing and what you can do without it.")
 
 
-def resolved_query(query: str, thread_id: Optional[str]) -> Optional[str]:
+def resolved_query(query: str, thread_id: Optional[str],
+                   chat_history: Optional[List[Any]] = None) -> Optional[str]:
     """The original request with the user's reply, on the turn right after a question.
 
     The reply is a fragment ("the one in Illinois"). The peers work from the query, so given the
@@ -141,12 +148,19 @@ def resolved_query(query: str, thread_id: Optional[str]) -> Optional[str]:
 
     An approval that the reply grants is recorded here, bound to the exact call it was asked
     for: ``approved`` reads it when the call is issued again.
+
+    The reply is read without the attachment notes the chat service appends: with a file
+    attached, "Approve" arrives followed by a paragraph naming it, and read whole it is not a yes
+    (stage 323). The notes are kept on the joined request, so the model still has the file ids.
     """
-    last = _previous_question(thread_id)
+    last = _previous_question(thread_id, chat_history)
     if last is None:
         return None
     original = str(last.get("original_query") or "").strip()
-    reply = str(query or "").strip()
+    from agent_runtime.attachment_notes import split
+
+    reply, notes = split(query)
+    tail = f"\n\n{notes}" if notes and notes not in original else ""
     if last.get("tool") == APPROVAL:
         granted = bool(_YES_RE.match(reply))
         _record(thread_id, {"tool": "approval_reply", "call_key": last.get("call_key"),
@@ -160,9 +174,9 @@ def resolved_query(query: str, thread_id: Optional[str]) -> Optional[str]:
             outcome = (f"They did NOT approve it (they said: \"{reply}\"). Do not make that "
                        "call. Continue without it, or say what cannot be done without it.")
         return (f"{original}\n\n(You asked the user to approve a step: "
-                f"\"{last.get('question')}\" {outcome})")
+                f"\"{last.get('question')}\" {outcome}){tail}")
     return (f"{original}\n\n(You asked the user: \"{last.get('question')}\" "
-            f"They answered: \"{reply}\". {NO_ANSWER_RULE})")
+            f"They answered: \"{reply}\". {NO_ANSWER_RULE}){tail}")
 
 
 def approved(thread_id: Optional[str], call_key: str) -> bool:

@@ -348,3 +348,110 @@ def test_a_peer_that_asks_ends_the_turn_on_the_question_and_the_reply_resumes_it
     assert second["final_answer"].startswith("Here is Springfield, Illinois.")
     assert tasks[1].startswith("Map Springfield.") and 'They answered: "Illinois"' in tasks[1]
     assert [r["question"] for r in ask_user.asked(THREAD)] == ["Which Springfield?"]
+
+
+# --- a conversation saved to the conversation store (stage 323) --------------------------------
+#
+# Where the conversation is saved (the prototype: dev mode, the map UI asks for memory), the chat
+# service does NOT record the turn in the session store, and every test above fills that store by
+# hand. Measured on the prototype: a call asked for approval, the user approved four times, and
+# the reply was never joined to it, because the check read only the session store.
+
+def _saved_turn_ending_on(question, original):
+    """Turn 1 as the prototype runs it: the question is recorded, the turn is saved elsewhere,
+    and the next turn is given the saved history."""
+    ask_user.record_question(THREAD, question, original)
+    return [{"role": "user", "content": original},
+            {"role": "assistant", "content": ask_user.render(question)}]
+
+
+def _asked_approval(monkeypatch):
+    _guarded_registry(monkeypatch, ASK)
+    with turn_log.bind(_turn(), "analyze"):
+        _call()
+        return ask_user.pending()
+
+
+def test_an_approval_in_a_saved_conversation_runs_the_call(monkeypatch):
+    history = _saved_turn_ending_on(_asked_approval(monkeypatch), "Embed the tracts.")
+    assert session_memory.get_session_history(THREAD) == [], "this test must not fill the store"
+    joined = ask_user.resolved_query("Approve", THREAD, history)
+    assert joined and "They APPROVED it" in joined
+    runs = []
+    with turn_log.bind(_turn(), "analyze"):
+        _call(runs=runs)
+    assert runs == [1]
+
+
+def test_a_saved_history_that_moved_on_is_not_read_as_a_reply(monkeypatch):
+    """The given history wins over a stale session store that still ends on the question."""
+    question = _asked_approval(monkeypatch)
+    _end_turn_on(question, "Embed the tracts.")          # the session store ends on it ...
+    history = [{"role": "user", "content": "never mind, map Urbana"},
+               {"role": "assistant", "content": "Here is Urbana."}]   # ... the conversation did not
+    assert ask_user.resolved_query("yes", THREAD, history) is None
+    runs = []
+    with turn_log.bind(_turn(), "analyze"):
+        _call(runs=runs)
+    assert runs == []
+
+
+def test_without_a_given_history_the_session_store_is_read_as_before(monkeypatch):
+    _end_turn_on(_asked_approval(monkeypatch), "Embed the tracts.")
+    assert "They APPROVED it" in ask_user.resolved_query("Approve", THREAD, None)
+
+
+def test_an_attached_file_does_not_hide_a_yes(monkeypatch):
+    """With a file attached, the chat service appends a note to every message, the reply too."""
+    from agent_runtime import agent_chat_service as svc
+
+    monkeypatch.setattr(svc, "get_file_record", lambda fid: {"filename": "Assignment_OSM.ipynb"})
+    original = svc._augment_user_input_with_file_ids("Complete and run it", ["file_0123456789ab"])
+    history = _saved_turn_ending_on(_asked_approval(monkeypatch), original)
+    reply = svc._augment_user_input_with_file_ids("Approve", ["file_0123456789ab"])
+    assert reply.startswith("Approve\n\n") and reply != "Approve"
+    joined = ask_user.resolved_query(reply, THREAD, history)
+    assert "They APPROVED it" in joined
+    assert joined.count("file_0123456789ab") == 1, "the note was lost or doubled"
+    runs = []
+    with turn_log.bind(_turn(), "analyze"):
+        _call(runs=runs)
+    assert runs == [1]
+
+
+def test_a_new_attachment_on_the_reply_reaches_the_joined_request(monkeypatch):
+    from agent_runtime import agent_chat_service as svc
+
+    monkeypatch.setattr(svc, "get_file_record", lambda fid: {"filename": "data.csv"})
+    history = _saved_turn_ending_on(_asked_approval(monkeypatch), "Embed the tracts.")
+    reply = svc._augment_user_input_with_file_ids("yes", ["file_aaaaaaaaaaaa"])
+    joined = ask_user.resolved_query(reply, THREAD, history)
+    assert "They APPROVED it" in joined and "file_aaaaaaaaaaaa" in joined
+
+
+def test_a_declined_reply_with_a_file_note_quotes_only_the_users_words(monkeypatch):
+    from agent_runtime import agent_chat_service as svc
+
+    history = _saved_turn_ending_on(_asked_approval(monkeypatch), "Embed the tracts.")
+    reply = svc._augment_user_input_with_files("not now", ["/data/a.csv"])
+    joined = ask_user.resolved_query(reply, THREAD, history)
+    assert 'they said: "not now"' in joined
+
+
+def test_the_first_turn_of_a_saved_conversation_passes_its_history_to_the_check(monkeypatch):
+    """The wire: the graph's first state hands the turn's own history to resolved_query."""
+    from agent_runtime.supervisor import graph as g
+
+    history = _saved_turn_ending_on(_asked_approval(monkeypatch), "Embed the tracts.")
+    initial, _ = g._initial_state("Approve", history, THREAD, 5, None)
+    assert "They APPROVED it" in initial["query"]
+
+
+@pytest.mark.parametrize("entry,answer", [
+    ({"role": "assistant", "content": "A"}, "A"),
+    ({"role": "user", "content": "Q"}, None),
+    ({"userQuery": "Q", "answer": "A"}, "A"),
+    (AIMessage(content="A"), "A"),
+])
+def test_the_previous_answer_is_read_from_every_history_shape(entry, answer):
+    assert session_memory.previous_answer(THREAD, [entry]) == answer

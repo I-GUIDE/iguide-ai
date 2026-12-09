@@ -155,3 +155,22 @@ def test_an_ordinary_follow_up_is_left_alone(monkeypatch):
     monkeypatch.setenv(cp.POLICY_ENV, "ask")
     sm.append_session_turn("t10", "q1", "a normal answer")
     assert cp.resolved_query("and the next one?", "t10") is None
+
+
+def test_a_saved_conversation_joins_the_answer_to_the_gates_question(monkeypatch):
+    """Stage 323: where the conversation is saved to the conversation store, the session store
+    never holds the turn; the history the turn is given does."""
+    monkeypatch.setenv(cp.POLICY_ENV, "ask")
+    sm.clear_session("t11")
+    cp._record_ask("t11", {"question": "Which H3 resolution?", "missing": "resolution"},
+                   "Which grid cell contains Erl?")
+    history = [{"role": "user", "content": "Which grid cell contains Erl?"},
+               {"role": "assistant", "content": "Which H3 resolution?"}]
+    assert sm.get_session_history("t11") == []
+    joined = cp.resolved_query("Resolution 5.\n\nUploaded files are available to the agent via "
+                               "local file tools. Use the exact ids:\n- file_aaaaaaaaaaaa",
+                               "t11", history)
+    assert joined.startswith("Which grid cell contains Erl?")
+    assert 'They answered: "Resolution 5."' in joined and "file_aaaaaaaaaaaa" in joined
+    assert cp.resolved_query("Resolution 5.", "t11",
+                             [{"role": "assistant", "content": "something else"}]) is None

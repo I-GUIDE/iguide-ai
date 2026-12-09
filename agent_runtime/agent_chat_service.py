@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, Generator, List, Mapping, Optional, Sequence
 from uuid import uuid4
 
-from . import identity, pushed_memory, rewind, thread_scope
+from . import attachment_notes, identity, pushed_memory, rewind, thread_scope
 from .file_store import get_file_record
 from .graph_runtime import run_agent_query, stream_agent_query_events
 from .runtime_utils import sanitize_answer_links
@@ -149,7 +149,7 @@ def _augment_user_input_with_files(user_input: str, file_paths: Sequence[str]) -
     attachment_lines = "\n".join(f"- {path}" for path in file_paths)
     return (
         f"{user_input}\n\n"
-        "Attached files are available to the agent via local file tools. "
+        f"{attachment_notes.FILE_PATHS_NOTE} "
         "Use the provided paths if file inspection is needed:\n"
         f"{attachment_lines}"
     )
@@ -180,7 +180,7 @@ def _augment_user_input_with_file_ids(user_input: str, file_ids: Sequence[str]) 
     attachment_lines = "\n".join(lines)
     return (
         f"{user_input}\n\n"
-        "Uploaded files are available to the agent via local file tools. "
+        f"{attachment_notes.FILE_IDS_NOTE} "
         "Use the exact uploaded file ids, not the display filenames, when inspecting files. "
         "To read an uploaded file inside `execute_code`, pass its file_id(s) in the "
         "`input_files` argument; the file is then available in the working directory under "
