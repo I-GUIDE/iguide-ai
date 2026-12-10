@@ -144,15 +144,18 @@ def cell_view(index: int, cell: Dict[str, Any], *, outputs: bool = True) -> Dict
 
 
 def _range(cells: Optional[str], total: int) -> range:
-    """"" for all, "3" for one, "2-5" for a span (inclusive)."""
+    """"" for all, "3" for one, "2-5" for a span (inclusive), "4-" from 4 to the last (stage 328:
+    going on from a cell just fixed, without counting the cells)."""
     raw = str(cells or "").strip()
     if not raw:
         return range(total)
-    match = re.fullmatch(r"(\d+)\s*(?:-\s*(\d+))?", raw)
+    match = re.fullmatch(r"(\d+)\s*(?:(-)\s*(\d+)?)?", raw)
     if not match:
-        raise NotebookError(f"cells {raw!r} is not a cell index or a range like '2-5'")
+        raise NotebookError(f"cells {raw!r} is not a cell index or a range like '2-5' or '4-'")
     lo = int(match.group(1))
-    hi = int(match.group(2)) if match.group(2) is not None else lo
+    hi = int(match.group(3)) if match.group(3) is not None else (total - 1 if match.group(2) else lo)
+    if match.group(2) and match.group(3) is None and lo >= total:
+        hi = lo                                  # reported below, as an index past the end
     # Refused, not clamped (stage 322.1): deepseek-v4-flash passed cells='1-3' for the three cells
     # of a three-cell notebook, counting from 1 as the steps and the pane do. Clamped, that ran
     # indexes 1 and 2, skipped the first cell, and failed on a NameError it could not explain.
@@ -555,12 +558,15 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
         StructuredTool.from_function(
             func=accept_null_defaults(notebook_execute), name="notebook_execute",
             description=(
-                "Run code cells of a notebook in its live Jupyter (IPython) kernel in the sandbox, "
-                "as a person runs cells in Jupyter: the kernel keeps its variables between calls, "
-                "so a cell can use what earlier cells defined, and %magics and !shell lines run. "
-                "`cells` are notebook_read's indexes, counted from 0 (index 0 is the first "
-                "cell): '3' for one, '2-5' for a span, '' for all, in order; the first error stops. The kernel starts on first use (a new kernel has run nothing yet); "
-                "`restart=true` restarts it first. Outputs are written into the notebook and "
+                "Run code cells of a notebook in its live Jupyter (IPython) kernel, the kernel the "
+                "notebook pane shows, as a person runs cells in Jupyter: the kernel keeps its "
+                "variables between calls, so a cell can use what earlier cells defined, and %magics "
+                "and !shell lines run. `cells` are notebook_read's indexes, counted from 0 (index 0 "
+                "is the first cell): '3' for one, '2-5' for a span, '4-' from 4 to the last, '' for "
+                "all, in order; the first error stops, and the result says how to go on from it. "
+                "The pane shows each cell running and its output as it arrives, and each cell's "
+                "outputs are saved into the notebook as it finishes. The kernel starts on first use "
+                "(a new kernel has run nothing yet); `restart=true` restarts it first. Outputs are "
                 "summarised here; files the cells wrote are offered as downloads. Packages the "
                 "cells import, '!pip install' lines and `dependencies` are installed before the "
                 "cells run, which reach the network only as execute_code's runs do. `timeout_seconds`: the whole call, default "
@@ -600,7 +606,10 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
             func=accept_null_defaults(notebook_run), name="notebook_run",
             description=(
                 "Run a notebook's code cells in the sandbox, in order from the first, in a fresh "
-                "interpreter (like 'Restart and run all'), all of them or up to cell `upto`. The "
+                "interpreter (like 'Restart and run all'), all of them or up to cell `upto`. That "
+                "interpreter is not the kernel the notebook pane shows (where a hub runs kernels, "
+                "it is not on the hub and lacks the hub's packages), and the pane shows the outputs "
+                "only when the whole run ends. The "
                 "first error stops the run. The notebook is saved with its outputs (stdout, the "
                 "last expression's value, display(), matplotlib figures) and offered as a "
                 "download; the result gives each cell's outputs in short and the error with its "
@@ -625,11 +634,16 @@ def _when(ctx: Any) -> bool:
 
 
 def prompt_sections(ctx: Any) -> Optional[List[str]]:
-    return ["\nJupyter notebooks: notebook_execute runs cells in a live kernel that keeps its state "
-            "between calls, as in Jupyter, so a notebook can be built and checked a cell at a time. "
-            "notebook_run runs the whole notebook from the top in a fresh interpreter, the result a "
-            "reader gets. The user sees the notebook beside the chat as it changes, and can run or "
-            "edit cells there too, so read a cell again before patching it.\n"]
+    return ["\nJupyter notebooks: notebook_execute runs cells in the live kernel the notebook pane "
+            "shows, which keeps its state between calls, as in Jupyter; the user watches each cell "
+            "run and its output arrive there, and each cell's outputs are saved as it finishes. A "
+            "cell that fails stops the run at that cell, which notebook_edit can change in the same "
+            "notebook (patch or replace), and notebook_execute(cells='<that index>-') then goes on "
+            "from it with the earlier cells' variables still defined. notebook_run runs the whole "
+            "notebook from the top in a separate fresh interpreter, not the pane's kernel, the "
+            "result a reader gets. The user can run or edit cells in the pane too, so read a cell "
+            "again before patching it. When the user has a notebook open in the pane, a step note "
+            "names it.\n"]
 
 
 #: The notebook panel (stages NB1, 210.2 and 210.4). The page's ``notebook`` widget draws it: a

@@ -317,7 +317,12 @@ def tool_defs(call_tool: Any) -> List[Any]:
                          "`cwd` of their home: the hub's packages, files and network (python main.py, "
                          "pip install, git, ls). Answers exit code, stdout and stderr. No input can be "
                          "typed, so a command that waits for input runs until `timeout_seconds` "
-                         f"(default {SHELL_SECONDS}, at most {SHELL_MAX_SECONDS}). The user approves each command.")),
+                         f"(default {SHELL_SECONDS}, at most {SHELL_MAX_SECONDS}). The user approves each command. "
+                         # Stage 328: told "Just edit and run the notebook", the agent proposed
+                         # nbconvert here, which the pane never shows.
+                         "A notebook of this conversation runs in the pane's kernel with notebook_execute, "
+                         "where the user watches it cell by cell; executing one here (nbconvert, papermill) "
+                         "writes the hub's copy and shows nothing in the pane.")),
         StructuredTool.from_function(
             func=accept_null_defaults(hub_kernels), name=KERNELS_TOOL,
             description=("The kernels the user's JupyterHub offers (name, display name, language). With "

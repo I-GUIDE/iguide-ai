@@ -15,10 +15,20 @@ export interface NbListed { path: string; where: string; file_id?: string }
 export interface NbRun { ok?: boolean; tool?: string; error_cell?: number; timed_out?: boolean; notes?: string[]; error?: string }
 
 /** What the `notebook` stream event carries: a listing, or one notebook whole with its kernel. */
-export type StreamEvent = { notebooks: NbListed[] } | (NotebookEvent & { run?: NbRun }) | KernelEvent;
+export type StreamEvent = { notebooks: NbListed[] } | (NotebookEvent & { run?: NbRun }) | KernelEvent | CellEvent;
 
-/** A kernel's state alone (live.kernel_event): sent as a run goes, and after a status or start. */
-export interface KernelEvent { path: string; kernel: KernelState; notebook?: undefined; tool?: undefined }
+/** A kernel's state alone (live.kernel_event): sent after a status or start. */
+export interface KernelEvent { path: string; kernel: KernelState; notebook?: undefined; tool?: undefined; cell?: undefined }
+
+/** One cell as the agent's run leaves it (live.cell_event, stage 328): cleared as it starts, its
+ *  output so far while it runs, its outputs as saved when it ends; with the kernel's state. */
+export interface CellEvent {
+  path: string;
+  cell: { index: number; source: string | string[]; outputs: NbCell['outputs']; execution_count: number | null };
+  kernel?: KernelState;
+  notebook?: undefined;
+  tool?: undefined;
+}
 
 export interface NotebookState {
   /** The conversation's notebooks; null until listed. */
@@ -41,6 +51,23 @@ export function applyEvent(state: NotebookState, ev: StreamEvent): { state: Note
     const list = ev.notebooks;
     const open = state.open ?? (list.length === 1 && list[0].path in state.books ? list[0].path : null);
     return { state: { ...state, list, open }, fresh: false };
+  }
+  if (ev && typeof ev.path === 'string' && !ev.notebook && 'cell' in ev && ev.cell && typeof ev.cell === 'object') {
+    // One cell of a run (stage 328). It replaces the cell on screen only while that cell still has
+    // the source that ran: a cell the user is editing, or one an edit moved, is left alone, and the
+    // notebook the call sends when it returns settles it either way.
+    const book = state.books[ev.path];
+    if (!book) return { state, fresh: false };
+    const { index, source, outputs, execution_count } = ev.cell;
+    const cells = book.notebook.cells;
+    const here = cells[index];
+    const same = !!here && here.cell_type === 'code' && joined(here.source) === joined(source);
+    const next = same
+      ? cells.map((c, i) => (i === index ? { ...c, outputs: outputs || [], execution_count } : c))
+      : cells;
+    return { state: { ...state, books: { ...state.books, [ev.path]: {
+      ...book, notebook: same ? { ...book.notebook, cells: next } : book.notebook,
+      kernel: ev.kernel && typeof ev.kernel === 'object' ? ev.kernel : book.kernel } } }, fresh: false };
   }
   if (ev && typeof ev.path === 'string' && !ev.notebook && ev.kernel && typeof ev.kernel === 'object') {
     // Only the kernel changed: the view stays as it is, and a notebook not shown yet is not added.

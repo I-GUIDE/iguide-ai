@@ -354,6 +354,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 324 | [The notebook pane colours Python code](#stage-324) | 2026-12-09 | The user asked for code highlighting in the notebook panel. A small Python tokenizer in the notebook page plugin (`highlight.ts`), not a library, because a dependency changes the lock the deployment builds from. It colours read-only cells, Python-fenced blocks in markdown cells, and the cell editor (a coloured layer under a transparent-text textarea). Its one held rule: the tokens, joined, are the source unchanged. Notebooks whose kernel is not Python are left plain. Frontend only; 323 is the prototype session's approval fix |
 | 325 | [The notebook pane's kernel chip shows the kernel's real state](#stage-325) | 2026-12-09 | The chip said idle for the whole 423 s of a cell the agent ran on the hub (the hub said busy), and no kernel for a notebook just opened. A run now sends the kernel's state as each cell starts; opening a notebook starts its kernel, as Jupyter does, never by shutting down another; the pane asks how the kernel is every 5 s through a button declared `record: false`, so the polls leave no ledger row; a hub kernel answers from the hub's own REST state (JupyterLab runs, a culled kernel) |
 | 327 | [Right-click menus, and adding a cell between cells](#stage-327) | 2026-12-09 | One menu for the page, drawn by one host: a notebook cell (run it, from it or up to it, edit, insert above or below, move, change type, copy, select, delete), a panel tab (its panel's own items, then close, close others, close to the right), a conversation, a hub file or folder, and a chat message (copy it, a selection or a code block, quote it in the reply, edit or ask again). "+ Code" and "+ Markdown" between cells open the new cell's editor. Every edit goes through a button the notebook panel declares; `notebook_edit` gains `move`. The map keeps right-click for selecting an area, and a text field, link, image or Shift+right-click keeps the browser's menu |
+| 328 | [The pane follows the agent's notebook run, cell by cell](#stage-328) | 2026-12-09 | `notebook_execute` shows each cell in the pane as it starts (`[*]`, outputs cleared), its output as it arrives, and saves each cell's outputs into the notebook as it finishes, instead of writing all of them after the last cell. A failed cell's result names the next step: fix it in place with `notebook_edit`, then `cells='i-'` (new: from i to the end) in the same kernel; a cell that could not reach the network says an edit will not change that. Each message names the notebook on screen (`notebookOpen`), so "this notebook" is the one the user sees |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -29715,3 +29716,97 @@ Shift+right-click on a hub row, and a right-click in the composer, kept the brow
 
 One thing seen that is not this stage's: after the scratch agent restarted, a reopened
 conversation's chip read idle from the saved conversation until the first event said no kernel.
+
+## Stage 328 — The pane follows the agent's notebook run, cell by cell {#stage-328}
+
+**Asked.** "When the agent modify the notebook or run the notebook, these activitity should be
+reflected in the notebook panel. Also the changes should be saved and presented in the panel
+dynamically. When asked to run the agent should try to run the notebook cell by cell within the
+notebook panel. It should be able to make changes and fix bugs in place." (the user, 2026-12-09)
+
+**What was wrong, from the user's own conversation that day.**
+
+- `execute_cells` (`notebook/kernel_tools.py`) ran the picked cells in order but wrote their
+  outputs into the file only after the last one, and the pane got the notebook once, when the
+  call returned. A long run showed a busy chip (Stage 325) and nothing else; a turn stopped
+  mid-run kept none of the outputs of the cells that had run.
+- Told "Just edit and run the notebook", the agent proposed running it with nbconvert through
+  `hub_shell`, which writes the hub's copy and shows nothing in the pane. Told "Can you fix this
+  notebook", it wrote a second notebook and checked it by parsing it. Nothing in the tool
+  descriptions said that `notebook_execute` runs in the kernel the pane shows, or that a failed
+  cell can be patched in place and the run resumed from it.
+- The user had `hub/Assignment_OSM_completed.ipynb` open; the agent worked on
+  `Assignment_OSM_original.ipynb`, another file of the same conversation. The request said
+  nothing about which notebook was on screen unless cells were selected.
+- The cell it kept failing on called OSMnx, whose Overpass request was refused on the hub's
+  network; OSMnx reports that as `UnboundLocalError`, and the agent kept editing the code.
+  The words that say "network" are in the traceback, not the error's name.
+
+**What changed.**
+
+- `protocol.execute` takes `on_output`, called after every output message with the outputs so
+  far. `execute_cells` sends the whole notebook once as the run starts (`live.run_started`,
+  marked `notebook_execute`, so the pane has every cell and brings the tab forward), then per
+  cell a `notebook` event carrying only that cell (`live.cell_event`): cleared as it starts,
+  its outputs at most every 0.5 s while it runs (`STREAM_SECONDS`), and as saved when it ends.
+  Each event carries the kernel's state, so the chip and the `[*]` follow the same record.
+- Each cell's outputs are saved into the file as it finishes (`_save_cell`), and only if the
+  cell's source is still the one that ran: a cell the user edited meanwhile keeps the edit and
+  gets no outputs, which the result already reported as `not_written`.
+- The pane applies a cell event only to a cell whose source on screen still matches
+  (`applyEvent`, `model.ts`), marks the agent's running cell `[*]` as it does its own runs, and
+  scrolls that cell into view (`block: 'nearest'`; not while the user is typing in a cell, and
+  without smooth scrolling under reduced motion). A cell event moves no tab and adds no
+  notebook the page has not loaded.
+- Cell ranges accept `'4-'`, index 4 to the last cell.
+- A failed run's result carries `next`: by default, that the cell can be fixed where it is with
+  `notebook_edit` and the run continued with `notebook_execute(cells='i-')`, the earlier cells'
+  variables still defined. When the error or its traceback holds a connection failure
+  (`_NETWORK_MARKS`), it says instead that the cell could not reach a network service from where
+  the kernel runs, that an edit will not change that, and that `cells='i-'` goes on later. A
+  dead kernel gets no `next`; its error already says to restart.
+- Descriptions: `notebook_execute` says it runs in the pane's kernel, how the pane shows the run,
+  that each cell is saved as it ends, and `'4-'`. `notebook_run` says its fresh interpreter is
+  not the pane's kernel (on a hub deployment it is not on the hub and lacks its packages) and
+  shows outputs only at the end. `hub_shell` says a conversation's notebook runs with
+  `notebook_execute`, and that nbconvert or papermill there shows nothing in the pane. The
+  plugin's prompt section states the run, fix-in-place, continue sequence as capabilities.
+- The page sends `notebookOpen: {path}` with every message while a notebook tab is in front
+  (`index.tsx`, the `turn.request` hook). `selection.py` reads it (a path ending `.ipynb`, not
+  absolute, nothing else from the page) and adds a step note: which notebook is on screen, that
+  "this notebook" means it, its cell count and whether its kernel has run anything. When the
+  user's selection is in that same notebook the selection's own text already names it, so only
+  that is sent; when it is in another, both are, inside the same step-note budget.
+
+**Not changed.** Hub notebooks are still not saved back to the hub by the agent: the change is
+saved in the conversation's copy, and writing over the hub's file stays behind the approval it
+needs. The Overpass refusal is the hub's network, not this agent's code.
+
+**Seen in the browser** (scratch agent on the prototype VM patched with this branch, Chrome,
+Lumen deepseek-v4-flash, hub kernel). The agent was asked to write a four-cell notebook without
+running it: a loop that sleeps 3 s and prints five steps, then `print('total is', totl)` (a
+typo), then `print('done', total * 2)`. Then: "Run this notebook. If a cell fails, fix it where
+it is and go on." A page script sampled the pane every 0.5 s:
+
+| s | chip | what the pane showed |
+|---|---|---|
+| 10.5 | busy | cell 1 `[1]`; cell 2 `[*]`, no output |
+| 13.5 → 22.5 | busy | cell 2 gains `step 0` … `step 3`, one line every 3 s |
+| 25.5 | idle | cell 2 `[2]` with five steps; cell 3 `[3]` NameError |
+| 28.5 | idle | cell 3 patched, its outputs cleared |
+| 29.5 | idle | cell 3 `[4]` `total is 10`; cell 4 `[5]` `done 20` |
+
+The steps: `notebook_execute` (failed on cell 3, 15.2 s), `notebook_edit` on that cell,
+`notebook_execute(cells='2-')` (0.09 s). No `hub_shell`, no second notebook. The file in the
+conversation's working directory held the same four sources, counts 1, 2, 4, 5 and the same
+outputs as the pane.
+
+**Tests.** `test_live_run.py` (new): every cell's start, streamed and end events, cell 0 saved
+on disk before cell 1 starts, a cell edited mid-run keeps the edit, `next` for a plain and for a
+network error (the OSMnx shape), `on_output` surviving a failing callback, and the descriptions.
+`test_cell_ranges.py` gains `'4-'`; `test_cell_selection.py` gains `notebookOpen` alone and
+beside a selection in another notebook. `test_kernel_chip.py` and `test_notebook_panel.py` now
+expect the run-start notebook and per-cell events. `notebook.check.ts` covers `applyEvent` for a
+cell event (cleared, streamed, a list source equal to a string one, a mismatched source left
+alone, an unknown notebook not added, no tab move from a cell, the run-start notebook brought
+forward).

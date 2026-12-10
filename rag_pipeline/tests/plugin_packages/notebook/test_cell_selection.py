@@ -126,3 +126,46 @@ def test_it_fits_the_loops_step_note_and_says_where_the_rest_is():
         undo()
     assert len(text) <= STEP_CONTEXT_MAX_CHARS - 60, len(text)
     assert text.endswith("notebook_read(path='demo.ipynb', cells='0-2') reads them whole.")
+
+
+def test_the_notebook_on_screen_is_named_with_or_without_a_selection():
+    """Stage 328: the user had one notebook open and asked "Can you fix this notebook"; the agent
+    worked on another file of the conversation, which the pane did not show."""
+    assert selection.read_request({"notebookOpen": {"path": "demo.ipynb", "cells": [9], "note": "x"}}) == \
+        {"notebookOpen": {"path": "demo.ipynb"}}, "a path, and nothing else from the page"
+    assert selection.read_request({"notebook_open": {"path": "/etc/a.ipynb"}}) == {}
+    assert "notebookOpen" in nbp.PLUGIN.request_fields
+    c = write([code("a = 1"), code("b = 2")])
+    undo = selection.bind_request(selection.read_request({"notebookOpen": {"path": "demo.ipynb"}}))
+    try:
+        text = selection.step_context(c)
+    finally:
+        undo()
+    assert text.startswith("The notebook pane shows demo.ipynb") and "this notebook" in text
+    assert "It has 2 cells; no kernel is running for it" in text
+    assert selection.current_open() is None, "unbound after the turn"
+
+
+def test_a_selection_in_another_notebook_names_both_and_still_fits():
+    from agent_runtime.code_loop import STEP_CONTEXT_MAX_CHARS
+
+    c = write([code("y = 0\n" * 400)] * 3)
+    fields = selection.read_request({"notebookOpen": {"path": "other.ipynb"},
+                                     "notebookSelection": {"path": "demo.ipynb", "cells": [0, 1, 2]}})
+    undo = selection.bind_request(fields)
+    try:
+        text = selection.step_context(c)
+    finally:
+        undo()
+    assert text.startswith("The notebook pane shows other.ipynb") and "not in the working directory" in text
+    assert "The user selected cells 1, 2, 3 of the notebook demo.ipynb" in text
+    assert len(text) <= STEP_CONTEXT_MAX_CHARS and "notebook_read(path='demo.ipynb'" in text
+    same = selection.read_request({"notebookOpen": {"path": "demo.ipynb"},
+                                   "notebookSelection": {"path": "demo.ipynb", "cells": [0]}})
+    undo = selection.bind_request(same)
+    try:
+        c2 = ctx()
+        assert selection.step_context(c2).startswith("The user selected cell 1"), \
+            "the selection already says which notebook is on screen"
+    finally:
+        undo()

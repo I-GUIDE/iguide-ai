@@ -205,10 +205,15 @@ def test_a_run_reports_busy_as_each_cell_starts(hub, monkeypatch):
     t = {x.name: x for x in nbp.make_notebook_tools(WS_SESSION, None)}
     got = json.loads(t["notebook_execute"].invoke({"path": "a.ipynb", "cells": "0-1"}))
     assert got["ok"], got
-    progress = [d for e, d in sent if e == live.EVENT]
-    assert [(d["path"], d["kernel"]["activity"], d["kernel"]["cell"]) for d in progress] == \
+    whole = [d for e, d in sent if e == live.EVENT and "notebook" in d]
+    assert [d["tool"] for d in whole] == ["notebook_execute"], "the notebook once, as the run starts (stage 328)"
+    progress = [d for e, d in sent if e == live.EVENT and "cell" in d]
+    # Each cell sends itself cleared as it starts (stage 328), then as it ends.
+    starts = [d for d in progress if not d["cell"]["outputs"] and d["cell"]["execution_count"] is None]
+    assert [(d["path"], d["kernel"]["activity"], d["kernel"]["cell"]) for d in starts] == \
         [("a.ipynb", "busy", 0), ("a.ipynb", "busy", 1)]
-    assert all("notebook" not in d for d in progress), "the chip's events carry no notebook"
+    assert all(d["kernel"]["activity"] == "busy" for d in progress)
+    assert all("notebook" not in d for d in progress), "the run's events carry one cell, not the notebook"
     assert got["kernel"]["activity"] == "idle", "the run's result is sent after the lock is released"
     assert "cell" not in got["kernel"] and live_kernels.get(ws(), "a.ipynb").current is None
 
