@@ -91,3 +91,11 @@ def test_a_run_says_which_cells_it_ran():
     finally:
         from agent_runtime import live_kernels
         live_kernels.shutdown_all()
+
+
+def test_a_range_open_at_the_end_runs_to_the_last_cell():
+    """Stage 328: going on from a cell just fixed, without counting the cells after it."""
+    assert list(nbp._range("4-", 7)) == [4, 5, 6]
+    assert list(nbp._range("6-", 7)) == [6]
+    with pytest.raises(nbp.NotebookError, match="asks for index 7"):
+        nbp._range("7-", 7)

@@ -220,6 +220,11 @@ export const plugin: FrontendPlugin = {
         // request), until cleared: where they are, for the agent to read; and a sentence naming them,
         // so the question's record says what it was about.
         request(req) {
+          // The notebook on screen goes with every message (stage 328), so "this notebook" is the
+          // one the user is looking at. Only its path: the agent reads the file itself.
+          const shell = host.shell();
+          const shown = shell.mainOpen ? pathOf(shell.mainKey) : null;
+          if (shown && shown in nbStore.get().books) req.extra.notebookOpen = { path: shown };
           const sel = nbStore.get().selected;
           if (!sel) return;
           const { field, hint } = selectionRequest(sel);

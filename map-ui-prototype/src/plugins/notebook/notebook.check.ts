@@ -230,5 +230,26 @@ eq('a row action presses its declared button with the row path',
      { path: 'a.ipynb', action: 'replace', index: 0, source: '# Title', cell_type: 'code' });
 }
 
+// The agent's run, cell by cell (stage 328).
+{
+  const start = applyEvent(EMPTY_STATE, book('r.ipynb', [code('x = 1'), code('print(x)', [{ output_type: 'stream', name: 'stdout', text: ['old\n'] }])])).state;
+  const busy = { state: 'running', activity: 'busy', cell: 1 };
+  const cleared = applyEvent(start, { path: 'r.ipynb', cell: { index: 1, source: 'print(x)', outputs: [], execution_count: null }, kernel: busy }).state;
+  eq('a cell starting clears its old outputs, as Jupyter does', cleared.books['r.ipynb'].notebook.cells[1].outputs, []);
+  eq('and the kernel says which cell runs', cleared.books['r.ipynb'].kernel, busy);
+  const printing = applyEvent(cleared, { path: 'r.ipynb', cell: { index: 1, source: ['print(x)'], outputs: [{ output_type: 'stream', name: 'stdout', text: ['1\n'] }], execution_count: null } }).state;
+  eq('output shows while the cell runs (a list source is the same source)',
+     printing.books['r.ipynb'].notebook.cells[1].outputs, [{ output_type: 'stream', name: 'stdout', text: ['1\n'] }]);
+  eq('a cell event without a kernel keeps the kernel', printing.books['r.ipynb'].kernel, busy);
+  eq('the first cell is untouched', printing.books['r.ipynb'].notebook.cells[0], code('x = 1'));
+  const edited = applyEvent(printing, { path: 'r.ipynb', cell: { index: 0, source: 'x = 2', outputs: [{ output_type: 'stream', name: 'stdout', text: ['2\n'] }], execution_count: 3 } }).state;
+  eq('a cell whose source on screen differs is left alone', edited.books['r.ipynb'].notebook.cells[0], code('x = 1'));
+  const elsewhere = applyEvent(printing, { path: 'other.ipynb', cell: { index: 0, source: 'a', outputs: [], execution_count: null } });
+  eq('a notebook the page has not loaded is not added by a cell', Object.keys(elsewhere.state.books), ['r.ipynb']);
+  eq('a cell event moves no tab', tabMove({ path: 'r.ipynb', cell: { index: 0, source: 'x = 1', outputs: [], execution_count: null } }, new Map()), null);
+  eq('the run\'s whole notebook as it starts brings it forward',
+     tabMove({ ...book('r.ipynb', [code('x = 1')]), tool: 'notebook_execute' }, new Map()), 'front');
+}
+
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all notebook checks pass');

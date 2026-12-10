@@ -51,14 +51,19 @@ def _send(ws: Any, msg: Dict[str, Any]) -> None:
 
 def execute(ws: Any, code: str, session: str, timeout_s: float,
             clock: Callable[[], float] = time.monotonic, *, silent: bool = False,
-            user_expressions: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+            user_expressions: Optional[Dict[str, str]] = None,
+            on_output: Optional[Callable[[List[Dict[str, Any]], Optional[int]], None]] = None) -> Dict[str, Any]:
     """Run one cell's code on an open kernel channel. ``{outputs, status, execution_count,
     timed_out, user_expressions}`` with outputs in nbformat's shape.
 
     The request is done when both its ``execute_reply`` (shell) and its ``status: idle`` (iopub)
     have arrived, in either order: the two channels are not ordered with respect to each other, and
     iopub output can still arrive after the reply. Only messages whose parent is this request
-    count. A ``silent`` request (the host's own, never a cell) runs without history or a count."""
+    count. A ``silent`` request (the host's own, never a cell) runs without history or a count.
+
+    ``on_output(outputs, execution_count)`` is called with the outputs so far each time they change,
+    so the notebook pane can show a cell's output while it runs (stage 328). It is a view: an error
+    in it is ignored and the request goes on."""
     msg_id = uuid.uuid4().hex
     _send(ws, {
         "header": {"msg_id": msg_id, "username": "iguide-agent", "session": session,
@@ -143,8 +148,17 @@ def execute(ws: Any, code: str, session: str, timeout_s: float,
             expressions = content.get("user_expressions") or {}
         elif kind == "status" and content.get("execution_state") == "idle":
             idle = True
+        if on_output is not None and kind in _OUTPUT_KINDS:
+            try:
+                on_output(_finish(outputs), count)
+            except Exception:  # noqa: BLE001 - a view of the run; the run goes on without it
+                pass
     return {"outputs": _finish(outputs), "status": status, "execution_count": count,
             "timed_out": False, "user_expressions": expressions}
+
+
+_OUTPUT_KINDS = frozenset({"stream", "display_data", "update_display_data", "execute_result", "error",
+                           "clear_output"})
 
 
 def _finish(outputs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

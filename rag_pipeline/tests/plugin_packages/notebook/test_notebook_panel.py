@@ -54,8 +54,8 @@ def press(tool, **args):
 
 def notebook_events(out):
     # The trace adds who sent it and its place in the stream.
-    # A run also sends the kernel's state alone as each cell starts (stage 325): those are the
-    # chip's, not a view of the notebook.
+    # A run also sends each cell alone as it goes (stages 325 and 328): those are not a view of
+    # the whole notebook.
     return [{k: v for k, v in e["data"].items() if k not in ("agent", "sequence")}
             for e in out["events"] if e["event"] == live.EVENT
             and ("notebook" in e["data"] or "notebooks" in e["data"])]
@@ -208,13 +208,15 @@ def test_run_this_cell_and_run_all_in_the_live_kernel_write_outputs_the_panel_sh
                                       code("print('after')")])
     out, got = press("notebook_execute", path="a.ipynb", cells="0")
     assert got["ok"] and [c["index"] for c in got["ran"]] == [0]
-    [view] = notebook_events(out)
+    # The whole notebook as the run starts (stage 328), so the pane has it before its cells come.
+    [started, view] = notebook_events(out)
+    assert started["tool"] == "notebook_execute" and "run" not in started
     assert view["run"] == {"ok": True, "tool": "notebook_execute"} and view["kernel"]["state"] == "running"
     assert view["notebook"]["cells"][0]["outputs"][0]["text"] == ["42\n"]
     assert view["notebook"]["cells"][1]["outputs"] == []
 
     out, got = press("notebook_execute", path="a.ipynb", restart=True)
-    [view] = notebook_events(out)
+    [_, view] = notebook_events(out)
     assert not got["ok"] and view["run"]["error_cell"] == 1 and view["run"]["ok"] is False
     err = view["notebook"]["cells"][1]["outputs"][0]
     assert err["output_type"] == "error" and err["ename"] == "NameError"

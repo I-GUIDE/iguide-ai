@@ -216,9 +216,15 @@ function Cell({ cell, index, total, path, shell, python }: { cell: NbCell; index
     }
   };
   const failed = (cell.outputs || []).some((o) => o.output_type === 'error');
-  const count = cell.cell_type === 'code' ? (running === index ? '*' : cell.execution_count ?? ' ') : '';
+  // The agent's run marks its cell as Jupyter marks a running one (stage 328), as the pane's own does.
+  const agentOn = useStore(nbStore, (s) => {
+    const k = s.books[path]?.kernel;
+    return !!k && k.activity === 'busy' && k.cell === index;
+  });
+  const on = running === index || agentOn;
+  const count = cell.cell_type === 'code' ? (on ? '*' : cell.execution_count ?? ' ') : '';
   return (
-    <section className={`nb-cell nb-${cell.cell_type}${running === index ? ' nb-running' : ''}${failed ? ' nb-failed' : ''}${selected ? ' nb-selected' : ''}`}
+    <section className={`nb-cell nb-${cell.cell_type}${on ? ' nb-running' : ''}${failed ? ' nb-failed' : ''}${selected ? ' nb-selected' : ''}`}
              aria-label={`Cell ${n}${selected ? ', selected' : ''}`} data-cell={index} tabIndex={0}
              onMouseDown={(e) => {
                pressedAt = { x: e.clientX, y: e.clientY };
@@ -332,6 +338,18 @@ export function NotebookPane({ instance }: { instance?: string }) {
     }, KERNEL_POLL_MS);
     return () => clearInterval(timer);
   }, [open, shell.live, kernelState === 'none', panel]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The cell a run is on stays in view as the run moves down the notebook (stage 328), unless the
+  // user is typing in a cell.
+  const runCell = shownBook?.kernel?.activity === 'busy' ? shownBook.kernel.cell : undefined;
+  const cellsBox = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const box = cellsBox.current;
+    if (runCell === undefined || runCell === null || !box) return;
+    const typing = document.activeElement;
+    if (typing && box.contains(typing) && /^(TEXTAREA|INPUT)$/.test(typing.tagName)) return;
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    box.querySelector<HTMLElement>(`[data-cell="${runCell}"]`)?.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' });
+  }, [runCell, open]);
   const book = open ? books[open] : undefined;
   const python = isPython(book?.notebook.metadata);
   const paths = Array.from(new Set([...Object.keys(books), ...(list || []).map((n) => n.path)]));
@@ -423,7 +441,7 @@ export function NotebookPane({ instance }: { instance?: string }) {
                 aria-label="Download the notebook with its outputs" onClick={download}><Icon name="download" /></button>
         {close}
       </div>
-      <div className="nb-cells">
+      <div className="nb-cells" ref={cellsBox}>
         {hubOn && hubShown && <HubBrowser />}
         {notes(panel).map((t) => <p key={t} className="nb-honest">{t}</p>)}
         {whereLine(book.kernel) && <p className="nb-honest">{whereLine(book.kernel)}</p>}
