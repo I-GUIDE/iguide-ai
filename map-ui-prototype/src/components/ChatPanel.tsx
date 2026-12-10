@@ -9,6 +9,7 @@ import { hiddenNote } from '../modelChoice';
 import { host } from '../shell/host';
 import { SlotList, useShell } from '../shell/ShellContext';
 import type { ComposerApi } from '../shell/plugin';
+import { copyText, isMenuKey, openMenu, type MenuEntry } from '../contextMenu';
 
 /** A file the user attached to a message. `preview` is a blob URL for an image, made in this tab
  *  (gone after a reload, when the thumbnail is fetched from `download_url` instead). */
@@ -424,8 +425,8 @@ function QuestionChoices({ q, onAnswer, disabled }: { q: AgentQuestion; onAnswer
   );
 }
 
-function AgentTurn({ m, resolveUrl, onStop, onAnswer, awaiting }: {
-  m: ChatMessage; resolveUrl: (u: string) => string; onStop?: () => void;
+function AgentTurn({ m, index, resolveUrl, onStop, onAnswer, awaiting }: {
+  m: ChatMessage; index?: number; resolveUrl: (u: string) => string; onStop?: () => void;
   /** Sends a choice as the next message. */
   onAnswer?: (text: string) => void;
   /** This turn's question is still waiting for the user (it is the last message). */
@@ -438,7 +439,7 @@ function AgentTurn({ m, resolveUrl, onStop, onAnswer, awaiting }: {
   // What plugins add to this card (the map's "this layer did not draw").
   const sections = host.list('answer.sections').filter((sec) => sec.has(m));
   return (
-    <div className="turn">
+    <div className="turn" data-msg={index}>
       <div className="ai-label">I-GUIDE AI{m.streaming && <span className="spin" />}</div>
       {m.trace && m.trace.length > 0 && (
         // Folded by default (user, 2026-12-03), while it runs too: the header says what the agent
@@ -674,6 +675,43 @@ export function ChatPanel(p: Props) {
   };
   const cancelEdit = () => { setEditing(null); setText(''); setPending([]); };
 
+  // A message's right-click menu (stage 327): copy it, a selection in it or a code block, quote it
+  // in the reply being written, and for your own messages edit or ask again. A link or an image
+  // in an answer keeps the browser's menu.
+  const quote = (t: string) => {
+    const q = t.trim().split('\n').map((l) => `> ${l}`).join('\n');
+    setText((now) => `${q}\n\n${now}`);
+    taRef.current?.focus();
+  };
+  const msgMenu = (i: number, target: HTMLElement): MenuEntry[] => {
+    const m = p.messages[i];
+    if (!m || m.notice) return [];
+    const box = target.closest('[data-msg]');
+    const sel = window.getSelection();
+    const picked = sel && !sel.isCollapsed && box && sel.anchorNode && box.contains(sel.anchorNode) ? sel.toString().trim() : '';
+    const code = target.closest('pre')?.textContent?.replace(/\n$/, '') ?? '';
+    const body = (m.role === 'user' ? m.text : m.markdown ?? m.text) || '';
+    const mine = m.role === 'user';
+    const wait = p.busy ? 'Wait for the answer to finish' : undefined;
+    return [
+      ...(picked ? [{ label: 'Copy the selection', run: () => void copyText(picked) },
+                    { label: 'Quote the selection in your reply', run: () => quote(picked) }, 'sep' as const] : []),
+      ...(code ? [{ label: 'Copy this code block', run: () => void copyText(code) }, 'sep' as const] : []),
+      { label: mine ? 'Copy the message' : 'Copy the answer', disabled: body ? undefined : 'Nothing written yet', run: () => void copyText(body) },
+      { label: 'Quote in your reply', disabled: body ? undefined : 'Nothing written yet', run: () => quote(body) },
+      ...(mine ? ['sep' as const,
+        ...(p.canEdit ? [{ label: 'Edit this message', disabled: wait, run: () => startEdit(i) }] : []),
+        { label: 'Ask it again', disabled: wait || (body ? undefined : 'It has no text'), run: () => send(body) }] : []),
+    ];
+  };
+  const onMsgMenu = (e: React.MouseEvent | React.KeyboardEvent) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-msg]');
+    if (!el || el.dataset.msg === undefined) return;
+    if ('key' in e && !isMenuKey(e)) return;
+    const i = Number(el.dataset.msg);
+    openMenu(e, p.messages[i]?.role === 'user' ? 'Your message' : 'The answer', () => msgMenu(i, e.target as HTMLElement));
+  };
+
   // Files wait in the composer until the message is sent, so one attached by mistake can be
   // taken out first. An image gets a thumbnail.
   const addFiles = (fs: File[]) => {
@@ -818,11 +856,12 @@ export function ChatPanel(p: Props) {
       <div className="transcript" ref={scrollRef}
         onScroll={onScroll}
         onWheel={markDriving} onTouchMove={markDriving}
-        onMouseDown={markDriving} onKeyDown={markDriving}
+        onMouseDown={markDriving} onKeyDown={(e) => { markDriving(); onMsgMenu(e); }}
+        onContextMenu={onMsgMenu}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => { e.preventDefault(); addFiles(Array.from(e.dataTransfer.files || [])); }}>
         {p.messages.map((m, i) => m.role === 'user' ? (
-          <div className="turn user" key={i}>
+          <div className="turn user" key={i} data-msg={i}>
             <div className="who you">You</div>
             {m.attachments && m.attachments.length > 0 && (
               <div className="row right"><SentFiles files={m.attachments} loadFile={p.loadFile} /></div>
@@ -837,7 +876,7 @@ export function ChatPanel(p: Props) {
               <div className={`bubble user${editing?.index === i ? ' is-editing' : ''}`}>{m.text}</div>
             </div>
           </div>
-        ) : <AgentTurn key={i} m={m} resolveUrl={p.resolveUrl} onStop={p.onStop}
+        ) : <AgentTurn key={i} index={i} m={m} resolveUrl={p.resolveUrl} onStop={p.onStop}
                        onAnswer={send} awaiting={i === p.messages.length - 1 && !p.busy} />)}
         {p.busy && !p.messages.some((m) => m.streaming) && <div className="turn"><div className="ai-label">I-GUIDE AI<span className="spin" /></div></div>}
       </div>

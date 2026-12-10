@@ -353,6 +353,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 322.1 | [A cell range past the notebook's end is refused, and a run names its cells both ways](#stage-322-1) | 2026-12-09 | On the prototype, deepseek-v4-flash passed `cells='1-3'` for a three-cell notebook, counting from 1 as the steps and the pane do. The range was clamped to indexes 1 and 2, the first cell never ran, and the identical call failed twice on a NameError. In a second turn it ran `cells='1'` four times, meaning cells 1 to 4. A range past the end, or reversed, is now refused with the valid indexes and the word that `cells` counts from 0. The descriptions say so, and `notebook_execute`'s result adds `ran_cells` ("cell 2 of 3 (index 1)"). Notebook package only |
 | 324 | [The notebook pane colours Python code](#stage-324) | 2026-12-09 | The user asked for code highlighting in the notebook panel. A small Python tokenizer in the notebook page plugin (`highlight.ts`), not a library, because a dependency changes the lock the deployment builds from. It colours read-only cells, Python-fenced blocks in markdown cells, and the cell editor (a coloured layer under a transparent-text textarea). Its one held rule: the tokens, joined, are the source unchanged. Notebooks whose kernel is not Python are left plain. Frontend only; 323 is the prototype session's approval fix |
 | 325 | [The notebook pane's kernel chip shows the kernel's real state](#stage-325) | 2026-12-09 | The chip said idle for the whole 423 s of a cell the agent ran on the hub (the hub said busy), and no kernel for a notebook just opened. A run now sends the kernel's state as each cell starts; opening a notebook starts its kernel, as Jupyter does, never by shutting down another; the pane asks how the kernel is every 5 s through a button declared `record: false`, so the polls leave no ledger row; a hub kernel answers from the hub's own REST state (JupyterLab runs, a culled kernel) |
+| 327 | [Right-click menus, and adding a cell between cells](#stage-327) | 2026-12-09 | One menu for the page, drawn by one host: a notebook cell (run it, from it or up to it, edit, insert above or below, move, change type, copy, select, delete), a panel tab (its panel's own items, then close, close others, close to the right), a conversation, a hub file or folder, and a chat message (copy it, a selection or a code block, quote it in the reply, edit or ask again). "+ Code" and "+ Markdown" between cells open the new cell's editor. Every edit goes through a button the notebook panel declares; `notebook_edit` gains `move`. The map keeps right-click for selecting an area, and a text field, link, image or Shift+right-click keeps the browser's menu |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -29640,3 +29641,77 @@ sleep, through the 5 s polls, and idle with 2 cells run when the call returned. 
 pane said "no kernel" on open and idle during the run. The agent's log shows one
 `Panel run: notebook.notebook_kernel` every 5 s while the pane is open; how long each takes was
 not measured.
+
+## Stage 327 — Right-click menus, and adding a cell between cells {#stage-327}
+
+**Asked.** "Can we add 'add block' and right click menu to the notebook panel and other parts"
+(the user, 2026-12-09). Asked which other parts, they chose all four offered: the conversation
+list, the notebook tabs, the hub file browser and the chat messages. The map was not offered: a
+right-click there already selects an area.
+
+**What was there.** A cell could be run, edited (double-click) and selected, and nothing else from
+the page: inserting, deleting, moving or retyping a cell meant asking the agent. Only the hub
+browser had a menu, the ⋯ button on each row. The panel's declared buttons were the only way the
+page could edit a notebook (`panel_run.run` refuses a call no declared button makes, and pins the
+arguments a button pins), and `notebook_edit` could not move a cell at all.
+
+**Change.**
+
+- `notebook_edit(action='move', index, to)` moves a cell to the index it is to have afterwards,
+  and a `to` outside the notebook names the range. The notebook panel declares six more buttons,
+  each pinning its `action`: Run from here (`cells='{index}-{last}'`), Run up to here, Insert
+  cell, Move cell, Change cell type (a `replace` that keeps the source) and Delete cell, with the
+  inputs `last`, `to` and `cell_type` they fill. The page still cannot send a `patch`: the test
+  that held "Save cannot delete or insert" now holds "the page edits only through a declared
+  button".
+- `contextMenu.ts` is the page's one menu: a store, `openMenu` (at the pointer for a right-click,
+  under the element for the Menu key or Shift+F10), and pure helpers for placement and keyboard
+  movement that `check:contextmenu` holds. `ContextMenuHost`, mounted once in `App`, draws it as
+  a WAI-ARIA menu: arrows skip separators and disabled items, a letter jumps, Escape or Tab
+  closes, focus goes back where it was, and a click elsewhere, a scroll, a resize or the window
+  losing focus closes it. An item that cannot run now is shown disabled with the reason as its
+  title, rather than left out, so the menu's shape does not change under the user. A text field,
+  a link, an image, an iframe and Shift+right-click keep the browser's menu, because there it is
+  the useful one (spelling, paste, open in a new tab).
+- The cell menu's rows come from `cellMenu` (model.ts), from what the panel declares: a row whose
+  button the agent does not declare is left out, as the pane already did for Run and Save. While a
+  cell runs, everything but copy and select waits. Deleting a cell with text or outputs asks first
+  (`window.confirm`, the page's existing pattern).
+- "+ Code" and "+ Markdown" sit between cells, quiet until the pointer or the keyboard comes near
+  (always shown on a touch screen), and after the last cell. A cell added from them, or from the
+  menu's insert rows, opens in its editor (`editAt` in the notebook store).
+- A `main` entry may declare `tabMenu(instance, shell)`. The notebook's adds restart and run all,
+  interrupt, restart, download, save to the hub and copy the name; the shell adds close, close
+  others and close to the right (`tabsToClose`, in `check:tabs`) and hide the panels. The shell
+  still loads no plugin code (`check:shell`).
+- The conversation menu is open, copy the title, and delete through the row's existing
+  confirmation line. It has no rename: nothing in the page or the API stores a title the user
+  chose, so there is nothing to rename.
+- A hub row's menu is its ⋯ menu's items plus copy the path; the rest of the browser gets the
+  folder's (new folder, new notebook, send a file here, refresh, up one folder, open in
+  JupyterLab, copy the path). It was first given only to the list's background, which a folder of
+  56 entries in the side panel leaves almost none of.
+- A chat message's menu copies it, the selection in it or the code block under the pointer,
+  quotes any of them in the reply being written (as markdown `>` lines, before what is already
+  typed), and for the user's own messages edits it or asks it again.
+
+**Held by.** `test_notebook.py`: a move lands at its index, and an out-of-range `to` names the
+range. `test_notebook_panel.py`: each new button runs with only the arguments it declares, and a
+`patch` from the page is refused. `notebook.check.ts`: which rows a cell's menu offers (middle,
+first, last, markdown, while busy, a panel declaring only Save) and the arguments each fills.
+`contextMenu.check.ts`: placement at the window's edges, keyboard movement, separators, and when
+the browser keeps its menu. `tabs.check.ts`: which tabs close.
+
+**Seen in the browser.** A scratch agent on the prototype VM with this branch's notebook plugin
+(dev mode, `AGENT_NOTEBOOK_KERNEL=hub`, the user's I-GUIDE hub), and this branch's page, in Chrome,
+on a two-cell test notebook. Right-click a conversation, arrow down and up, Enter: it opened and
+focus returned to the row. Quote in your reply put the answer into the composer as `>` lines with
+the caret there. On the last cell the menu fitted itself above the pointer, with Move down greyed.
+Insert markdown cell below made cell 3 and opened its editor; Move up, Change to code, then Delete
+(it asked, "Delete cell 2? Its text goes with it.") each did what they say. "+ Code" between
+cells 1 and 2 appeared on hover and made a cell; Run cells 1 to 2 ran both in a new hub kernel.
+The tab menu greyed Interrupt and Restart with no kernel and Close others with one tab. A
+Shift+right-click on a hub row, and a right-click in the composer, kept the browser's menu.
+
+One thing seen that is not this stage's: after the scratch agent restarted, a reopened
+conversation's chip read idle from the saved conversation until the first event said no kernel.

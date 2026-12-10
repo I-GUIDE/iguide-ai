@@ -40,6 +40,7 @@
     "check:rewind": "esbuild src/rewind.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/rewindcheck.mjs && node node_modules/.cache/rewindcheck.mjs",
     "check:toolcontrols": "esbuild src/toolControls.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/toolcontrolscheck.mjs --loader:.tsx=tsx --jsx=automatic && node node_modules/.cache/toolcontrolscheck.mjs",
     "check:admin": "esbuild src/plugins/admin/timeline.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/admincheck.mjs && node node_modules/.cache/admincheck.mjs",
+    "check:contextmenu": "esbuild src/contextMenu.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/contextmenucheck.mjs && node node_modules/.cache/contextmenucheck.mjs",
     "check:notebook": "esbuild src/plugins/notebook/notebook.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/notebookcheck.mjs && node node_modules/.cache/notebookcheck.mjs",
     "check:computeenv": "esbuild src/computeEnv.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/computeenvcheck.mjs && node node_modules/.cache/computeenvcheck.mjs",
     "check:mapbuttons": "esbuild src/plugins/map/panelAction.check.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/mapbuttonscheck.mjs && node node_modules/.cache/mapbuttonscheck.mjs",

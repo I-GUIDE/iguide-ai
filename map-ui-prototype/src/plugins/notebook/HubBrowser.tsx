@@ -13,6 +13,7 @@ import { useStore } from '../../shell/store';
 import { actionControl, badName, baseName, crumbs, folderOf, joinPath, rowActions, sizeText,
          type HubEntry, type RowAction } from './hub';
 import { Icon } from './icons';
+import { copyText, menuHandlers, type MenuEntry } from '../../contextMenu';
 import { hubWrite, listHub, nbStore, openFromHub, sendableFiles, showHub } from './store';
 
 async function download(shell: ReturnType<typeof useShell>, url: string, name: string) {
@@ -87,8 +88,29 @@ export function HubBrowser({ closable = true, compact = false }: { closable?: bo
     await hubWrite(shell, 'Save to hub', { source, to }, `Send ${source} to ${to} on JupyterHub`);
   };
 
+  // Right-click (stage 327): a row gets its ⋯ menu's items; the folder itself, what the toolbar does.
+  const busyWhy = busy ? 'Wait for the hub to finish' : undefined;
+  const rowMenu = (e: HubEntry) => (): MenuEntry[] => [
+    ...rowActions(e).map((a) => ({ label: a.label, danger: a.key === 'delete', disabled: busyWhy,
+                                   run: () => void act(a.key, e) })),
+    'sep',
+    { label: 'Copy the path', run: () => void copyText(e.path) },
+  ];
+  const folderMenu = (): MenuEntry[] => [
+    { label: 'New folder', disabled: busyWhy, run: () => setMaking(true) },
+    { label: 'New notebook', disabled: busyWhy,
+      run: () => void hubWrite(shell, 'New notebook', { path: here }, `New notebook in ${here || 'the hub home'}`) },
+    { label: 'Send a file of this conversation here', disabled: busyWhy, run: () => setPicking(true) },
+    'sep',
+    { label: 'Refresh', disabled: busyWhy, run: () => void listHub(shell, here) },
+    ...(here ? [{ label: 'Up one folder', disabled: busyWhy, run: () => void listHub(shell, folderOf(here)) }] : []),
+    ...(hub.listing?.lab ? [{ label: 'Open in JupyterLab', run: () => { window.open(hub.listing!.lab!, '_blank', 'noopener,noreferrer'); } }] : []),
+    { label: 'Copy the folder\'s path', run: () => void copyText(here || '/') },
+  ];
+
   return (
-    <section className={`nb-hub${compact ? ' compact' : ''}`} aria-label="Your JupyterHub home">
+    <section className={`nb-hub${compact ? ' compact' : ''}`} aria-label="Your JupyterHub home"
+             {...menuHandlers(`Folder ${here || 'home'} on JupyterHub`, folderMenu)}>
       <div className="nb-hub-head">
         <Icon name="cloud" size={16} />
         <nav className="nb-hub-crumbs" aria-label="Folder">
@@ -153,7 +175,7 @@ export function HubBrowser({ closable = true, compact = false }: { closable?: bo
             <NameInput initial="" label="New folder's name" onDone={(n) => void mkdir(n)} /></li>
         )}
         {(hub.listing?.entries || []).map((e) => (
-          <li key={e.path} className="nb-hub-item">
+          <li key={e.path} className="nb-hub-item" {...menuHandlers(e.name, rowMenu(e))}>
             {renaming === e.path ? (
               <span className="nb-hub-row editing">
                 <Icon name={e.type === 'directory' ? 'folder' : e.type === 'notebook' ? 'notebook' : 'file'} size={15} />

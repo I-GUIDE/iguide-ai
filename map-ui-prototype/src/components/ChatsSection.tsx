@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 
 import { countsLine, filterByTitle, groupByDay } from '../chatList';
 import type { SessionSummary } from '../sessionStore';
+import { copyText, menuHandlers, type MenuEntry } from '../contextMenu';
 
 // The Chats section of the left panel (architecture stage 146): History, moved. It was a 420 px
 // overlay, top right, listing every past conversation over the chat it belonged to. Everything it
@@ -57,8 +58,20 @@ export function ChatsSection(p: Props) {
           <ul className="chats-list">
             {g.rows.map((s) => {
               const open = p.isOpen(s.id);
+              // Right-click (stage 327): open, copy the title, delete through the row's own
+              // confirmation line. There is no rename: nothing stores a title the user chose.
+              const menu = (): MenuEntry[] => [
+                { label: open ? 'Open (it is open)' : 'Open', disabled: open ? 'This conversation is open' : undefined,
+                  run: () => p.onOpen(s.id) },
+                { label: 'Copy the title', run: () => void copyText(s.title) },
+                'sep',
+                { label: 'Delete…', danger: true,
+                  disabled: p.busy && open ? 'Wait for the answer to finish before deleting this conversation'
+                    : p.deletingId === s.id ? 'Deleting' : undefined,
+                  run: () => p.onAskDelete(s.id) },
+              ];
               return (
-                <li key={s.id} className={`chats-row${open ? ' current' : ''}`}>
+                <li key={s.id} className={`chats-row${open ? ' current' : ''}`} {...menuHandlers(`Conversation ${s.title}`, menu)}>
                   <button type="button" className="chats-open" onClick={() => p.onOpen(s.id)}
                           title={`${s.title}: open and continue`} aria-current={open ? 'true' : undefined}>
                     <span className="chats-title">{s.title}</span>

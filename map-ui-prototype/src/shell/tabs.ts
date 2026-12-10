@@ -49,3 +49,10 @@ export function instanceOf(key: string): string | undefined {
 export function tabKey(base: string, instance?: string | null): string {
   return instance ? `${base}#${instance}` : base;
 }
+
+/** The tabs a tab menu's "Close others" or "Close tabs to the right" closes (stage 327), in order. */
+export function tabsToClose(keys: string[], key: string, which: 'others' | 'right'): string[] {
+  const at = keys.indexOf(key);
+  if (at < 0) return [];
+  return which === 'others' ? keys.filter((k) => k !== key) : keys.slice(at + 1);
+}

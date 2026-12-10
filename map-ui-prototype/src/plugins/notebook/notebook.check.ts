@@ -5,7 +5,7 @@ import { actionControl, badName, crumbs, hubAvailable, joinPath, parseFetched, p
 import type { PanelDecl } from '../../panels';
 import { describeRun } from '../../panelRun';
 import type { NbCell, NotebookEvent } from './nb';
-import { EMPTY_STATE, type TabMarks, applyEvent, argsFor, cellValues, cellsPhrase, chipText, keepSelection, kernelChip, notes,
+import { CELL_ACT_BUTTON, EMPTY_STATE, type TabMarks, applyEvent, argsFor, cellActValues, cellMenu, cellValues, cellsPhrase, chipText, keepSelection, kernelChip, notes,
          placeholderFor, runLine, selectCells, selectionRequest, tabMove, toolControl, paneNotes, whereLine } from './model';
 
 let failed = 0;
@@ -187,6 +187,47 @@ eq('a row action presses its declared button with the row path',
   eq('no kernel says why when a start failed',
      [kernelChip(undefined, false).label, kernelChip({ state: 'none', error: 'every kernel slot is in use' }, false).title],
      ['no kernel', 'No kernel: every kernel slot is in use']);
+}
+
+// The cell menu and the add-cell buttons (stage 327).
+{
+  const full: PanelDecl = { ...panel, controls: [...(panel.controls || []),
+    { type: 'button', label: 'Run from here', action: 'tool', tool: 'notebook_execute', args: { path: '{path}', cells: '{index}-{last}' } },
+    { type: 'button', label: 'Run up to here', action: 'tool', tool: 'notebook_execute', args: { path: '{path}', cells: '0-{index}' } },
+    { type: 'button', label: 'Insert cell', action: 'tool', tool: 'notebook_edit', args: { path: '{path}', action: 'insert', index: '{index}', cell_type: '{cell_type}' } },
+    { type: 'button', label: 'Move cell', action: 'tool', tool: 'notebook_edit', args: { path: '{path}', action: 'move', index: '{index}', to: '{to}' } },
+    { type: 'button', label: 'Change cell type', action: 'tool', tool: 'notebook_edit', args: { path: '{path}', action: 'replace', index: '{index}', source: '{source}', cell_type: '{cell_type}' } },
+    { type: 'button', label: 'Delete cell', action: 'tool', tool: 'notebook_edit', args: { path: '{path}', action: 'delete', index: '{index}' } },
+  ] };
+  const acts = (rows: ReturnType<typeof cellMenu>) => rows.map((r) => (r === 'sep' ? '-' : r.act));
+  const md: NbCell = { cell_type: 'markdown', source: '# Title' };
+  eq('a middle code cell offers every row',
+     acts(cellMenu(code('x = 1'), 1, 3, full, false, false)),
+     ['run', 'runFrom', 'runTo', '-', 'edit', 'codeAbove', 'codeBelow', 'mdAbove', 'mdBelow', '-', 'up', 'down', 'retype', '-',
+      'copy', 'select', '-', 'delete']);
+  eq('a markdown cell has nothing to run and changes to code',
+     cellMenu(md, 0, 3, full, false, false).filter((r) => r !== 'sep' && ['run', 'runFrom', 'runTo', 'retype'].includes(r.act))
+       .map((r) => r !== 'sep' && r.label), ['Change to code']);
+  eq('the first cell cannot move up, and says why',
+     cellMenu(code('x'), 0, 3, full, false, false).filter((r) => r !== 'sep' && (r.act === 'up' || r.act === 'down')).map((r) => r !== 'sep' && (r.disabled ?? null)),
+     ['It is the first cell', null]);
+  eq('while a cell runs, runs and edits wait; copy and select do not',
+     cellMenu(code('x'), 1, 3, full, true, false).filter((r) => r !== 'sep' && !r.disabled).map((r) => r !== 'sep' && r.act),
+     ['copy', 'select']);
+  eq('a panel that declares only Save offers edit, copy and select',
+     acts(cellMenu(code('x'), 1, 3, panel, false, true)), ['run', '-', 'edit', '-', 'copy', 'select']);
+  eq('run from here fills the last index',
+     argsFor(toolControl(full, CELL_ACT_BUTTON.runFrom!)!, cellActValues('runFrom', 'a.ipynb', 1, 4, code('x'))),
+     { path: 'a.ipynb', cells: '1-3' });
+  eq('insert below goes after the cell, as code',
+     argsFor(toolControl(full, CELL_ACT_BUTTON.codeBelow!)!, cellActValues('codeBelow', 'a.ipynb', 1, 4, code('x'))),
+     { path: 'a.ipynb', action: 'insert', index: 2, cell_type: 'code' });
+  eq('move up sends the index above as a number',
+     argsFor(toolControl(full, CELL_ACT_BUTTON.up!)!, cellActValues('up', 'a.ipynb', 2, 4, code('x'))),
+     { path: 'a.ipynb', action: 'move', index: 2, to: 1 });
+  eq('changing type keeps the source',
+     argsFor(toolControl(full, CELL_ACT_BUTTON.retype!)!, cellActValues('retype', 'a.ipynb', 0, 4, md)),
+     { path: 'a.ipynb', action: 'replace', index: 0, source: '# Title', cell_type: 'code' });
 }
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }

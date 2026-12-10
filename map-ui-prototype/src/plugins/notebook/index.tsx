@@ -17,8 +17,11 @@ import type { StreamEvent, TabMarks } from './model';
 import { Icon } from './icons';
 import { chipText, notes, placeholderFor, selectionRequest, tabMove } from './model';
 import { HubBrowser } from './HubBrowser';
-import { NotebookPane } from './NotebookPane';
-import { EMPTY, KEY, clearSelection, loadPanel, nbStore, openBook, quietRead, receive } from './store';
+import { NotebookPane, downloadBook, press } from './NotebookPane';
+import { EMPTY, KEY, clearSelection, hubWrite, loadPanel, nbStore, openBook, quietRead, receive, showHub } from './store';
+import { savePlan } from './hub';
+import { toolControl } from './model';
+import { copyText, type MenuEntry } from '../../contextMenu';
 import { host } from '../../shell/host';
 import { baseKey, instanceOf, tabKey } from '../../shell/tabs';
 import { useShell } from '../../shell/ShellContext';
@@ -66,6 +69,32 @@ function useTabLabel(instance?: string): string {
   const open = useStore(nbStore, (s) => s.open);
   const path = instance ?? open;
   return path ? path.split('/').pop() || path : 'Notebook';
+}
+
+/** A notebook tab's right-click menu (stage 327): the pane's header buttons, for that notebook. */
+function tabMenu(instance: string | undefined, shell: Shell): MenuEntry[] {
+  const s = nbStore.get();
+  const path = instance ?? s.open;
+  const book = path ? s.books[path] : undefined;
+  if (!path || !book) return [];
+  const has = (label: string) => !!toolControl(s.panel, label);
+  const busy = s.running !== null ? 'Wait for the running cell to finish' : undefined;
+  const live = book.kernel?.state === 'running';
+  const items: MenuEntry[] = [];
+  if (has('Run all')) items.push({ label: 'Restart and run all', disabled: busy,
+    run: () => void press(shell, 'Run all', { path }, `Restart and run all of ${path}`, 'all') });
+  if (has('Interrupt')) items.push({ label: 'Interrupt the kernel', disabled: live ? undefined : 'No kernel is running',
+    run: () => void press(shell, 'Interrupt', { path }, `Interrupt the kernel of ${path}`, null) });
+  if (has('Restart')) items.push({ label: 'Restart the kernel', disabled: busy || (live ? undefined : 'No kernel is running'),
+    run: () => void press(shell, 'Restart', { path }, `Restart the kernel of ${path}`, null) });
+  items.push('sep', { label: 'Download (.ipynb)', run: () => downloadBook(path) });
+  if (s.hubPanel) {
+    const plan = savePlan(path, s.hub.listing?.path ?? '');
+    items.push({ label: `Save to JupyterHub as ${plan.to}`, disabled: busy || (shell.busy ? 'Wait for the answer to finish' : undefined),
+      run: () => { showHub(true); void hubWrite(shell, plan.label, plan.values, `Save ${path} to ${plan.to} on JupyterHub`); } });
+  }
+  items.push({ label: 'Copy the notebook\'s name', run: () => void copyText(path) });
+  return items;
 }
 
 /** Beside Map in the composer, once the conversation has a notebook. */
@@ -164,7 +193,7 @@ function HubWidget() {
 export const plugin: FrontendPlugin = {
   id: 'notebook',
   setup(h) {
-    h.add('main', { Component: NotebookPane, useLabel: useTabLabel, stoppedNote: 'The kernel keeps what already ran.' },
+    h.add('main', { Component: NotebookPane, useLabel: useTabLabel, tabMenu, stoppedNote: 'The kernel keeps what already ran.' },
           { key: KEY, order: 30 });
     h.add('composer.buttons', { Component: NotebookButton }, { order: 20 });
     h.add('composer.top', { Component: SelectionChip }, { order: 20 });
