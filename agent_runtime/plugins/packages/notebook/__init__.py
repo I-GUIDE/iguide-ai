@@ -48,7 +48,7 @@ RUNNER = ".notebook/runner.py"
 JOB = ".notebook/job.json"
 OUTPUT_CHARS = 1500           # of one output, shown by notebook_read and notebook_run
 READ_CHARS = 30000            # of one notebook_read result, before the remaining cells are left out
-ACTIONS = ("replace", "patch", "insert", "delete")
+ACTIONS = ("replace", "patch", "insert", "delete", "move")
 LIST_LIMIT = 100
 _PIP_RE = re.compile(r"^\s*[!%]\s*pip\s+install\s+(.+)$")
 
@@ -198,7 +198,8 @@ def read(nb: Dict[str, Any], cells: Optional[str] = None, outputs: bool = True) 
 
 
 def edit(nb: Dict[str, Any], action: str, *, index: Optional[int], source: Optional[str],
-         cell_type: Optional[str], old_text: Optional[str], new_text: Optional[str]) -> Dict[str, Any]:
+         cell_type: Optional[str], old_text: Optional[str], new_text: Optional[str],
+         to: Optional[int] = None) -> Dict[str, Any]:
     """Apply one edit to ``nb`` in place and return the cell as it now reads (or the deletion)."""
     cells = nb["cells"]
     action = str(action or "").strip().lower()
@@ -229,6 +230,16 @@ def edit(nb: Dict[str, Any], action: str, *, index: Optional[int], source: Optio
     if action == "delete":
         cells.pop(index)
         return {"deleted": index, "cells_total": len(cells)}
+    if action == "move":
+        # The pane's Move up and Move down (stage 327); the cell keeps its id, source and outputs.
+        if to is None:
+            raise NotebookError("move needs to, the index the cell is to have afterwards")
+        to = int(to)
+        if not 0 <= to < len(cells):
+            raise NotebookError(f"move to {to} is outside the notebook's {len(cells)} cells "
+                                f"(0 to {len(cells) - 1})")
+        cells.insert(to, cells.pop(index))
+        return {"moved": index, "to": to, "cell": cell_view(to, cells[to])}
     if action == "replace":
         if source is None:
             raise NotebookError("replace needs source, the cell's whole new text")
@@ -414,7 +425,8 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
 
     def notebook_edit(path: str, action: str, index: Optional[int] = None,
                       source: Optional[str] = None, cell_type: Optional[str] = None,
-                      old_text: Optional[str] = None, new_text: Optional[str] = None) -> str:
+                      old_text: Optional[str] = None, new_text: Optional[str] = None,
+                      to: Optional[int] = None) -> str:
         try:
             try:
                 target = _find(path)
@@ -427,7 +439,7 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
                     raise
                 nb = json.loads(json.dumps(EMPTY))
             got = edit(nb, action, index=index, source=source, cell_type=cell_type,
-                       old_text=old_text, new_text=new_text)
+                       old_text=old_text, new_text=new_text, to=to)
             save(target, nb)
         except (NotebookError, ValueError, OSError) as exc:
             return _fail(exc)
@@ -579,7 +591,8 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
                 "(`source` is the cell's whole new text), 'patch' (`old_text` must appear exactly "
                 "once in cell `index`, or in exactly one cell when `index` is left out, and becomes "
                 "`new_text`), 'insert' (a new cell of `cell_type` code|markdown|raw with `source`, "
-                "before `index`, or at the end), 'delete'. Indexes are notebook_read's. An insert "
+                "before `index`, or at the end), 'delete', 'move' (cell `index` goes to index `to`, "
+                "outputs kept). Indexes are notebook_read's. An insert "
                 "into a notebook that does not exist creates it. An edited code cell's outputs "
                 "are cleared."),
         ),
@@ -636,6 +649,9 @@ PANEL = {
         {"type": "input", "id": "path", "label": "Notebook"},
         {"type": "input", "id": "index", "label": "Cell index (from 0, as the tools count)"},
         {"type": "source", "id": "source", "label": "Cell source", "language": "python"},
+        {"type": "input", "id": "last", "label": "The notebook's last cell index"},
+        {"type": "input", "id": "to", "label": "Index the cell moves to"},
+        {"type": "input", "id": "cell_type", "label": "Cell type (code or markdown)"},
         {"type": "button", "label": "Open", "action": "tool", "tool": "notebook_read",
          "args": {"path": "{path}"}},
         {"type": "button", "label": "Run this cell", "action": "tool", "tool": "notebook_execute",
@@ -654,6 +670,21 @@ PANEL = {
          "args": {"path": "{path}", "action": "restart"}},
         {"type": "button", "label": "Save cell", "action": "tool", "tool": "notebook_edit",
          "args": {"path": "{path}", "action": "replace", "index": "{index}", "source": "{source}"}},
+        # The pane's add-cell buttons and its right-click menu on a cell (stage 327). `last` is
+        # the notebook's last index, filled in by the pane.
+        {"type": "button", "label": "Run from here", "action": "tool", "tool": "notebook_execute",
+         "args": {"path": "{path}", "cells": "{index}-{last}"}},
+        {"type": "button", "label": "Run up to here", "action": "tool", "tool": "notebook_execute",
+         "args": {"path": "{path}", "cells": "0-{index}"}},
+        {"type": "button", "label": "Insert cell", "action": "tool", "tool": "notebook_edit",
+         "args": {"path": "{path}", "action": "insert", "index": "{index}", "cell_type": "{cell_type}"}},
+        {"type": "button", "label": "Move cell", "action": "tool", "tool": "notebook_edit",
+         "args": {"path": "{path}", "action": "move", "index": "{index}", "to": "{to}"}},
+        {"type": "button", "label": "Change cell type", "action": "tool", "tool": "notebook_edit",
+         "args": {"path": "{path}", "action": "replace", "index": "{index}", "source": "{source}",
+                  "cell_type": "{cell_type}"}},
+        {"type": "button", "label": "Delete cell", "action": "tool", "tool": "notebook_edit",
+         "args": {"path": "{path}", "action": "delete", "index": "{index}"}},
     ],
 }
 
@@ -673,6 +704,10 @@ def _describe(tool, args, name):
         action, n = str(args.get("action") or "").strip().lower(), phrases.cell(args.get("index"))
         if action == "insert":
             return phrases.join("Adding a cell", f"at position {n}" if n else "at the end", "of the notebook", book)
+        if action == "move":
+            to = phrases.cell(args.get("to"))
+            return phrases.join("Moving", f"cell {n}" if n else "a cell", f"to position {to}" if to else "",
+                                "in the notebook", book)
         return phrases.join("Deleting" if action == "delete" else "Editing", f"cell {n}" if n else "a cell",
                     "of the notebook", book)
     if tool == "notebook_run":

@@ -7,6 +7,7 @@
 // what a control declares (panel_run), so a control this page has no button for is simply unused.
 import { type PanelDecl, type ToolButton, toolArgs } from '../../panels';
 import { joined, type KernelState, type NbCell, type NotebookEvent } from './nb';
+import { tidy } from '../../contextMenu';
 
 export interface NbListed { path: string; where: string; file_id?: string }
 
@@ -174,7 +175,7 @@ export function argsFor(button: ToolButton, values: Record<string, string>): Rec
     if (!whole) continue;
     const raw = values[whole[1]] ?? '';
     if (!raw.trim()) { delete out[k]; continue; }
-    out[k] = k === 'index' && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : raw;
+    out[k] = (k === 'index' || k === 'to') && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : raw;
   }
   return out;
 }
@@ -231,3 +232,68 @@ export function kernelChip(k: KernelState | undefined, paneRunning: boolean):
   return { kind: 'none', label: 'no kernel',
            title: k?.error ? `No kernel: ${k.error}` : 'No kernel yet: running a cell starts one.' };
 }
+
+// --- the cell menu and the add-cell buttons (stage 327) --------------------------------------
+
+export type CellAct = 'run' | 'runFrom' | 'runTo' | 'edit' | 'codeAbove' | 'codeBelow' | 'mdAbove' | 'mdBelow'
+  | 'up' | 'down' | 'retype' | 'copy' | 'select' | 'delete';
+export type CellMenuRow = { act: CellAct; label: string; disabled?: string; danger?: boolean; hint?: string } | 'sep';
+
+/** What a cell's right-click menu offers, from what the panel declares. A row the panel gives no
+ *  button for is left out; one that cannot run now says why. */
+export function cellMenu(cell: NbCell, index: number, total: number, panel: PanelDecl | null | undefined,
+                         busy: boolean, selected: boolean): CellMenuRow[] {
+  const has = (label: string) => !!toolControl(panel, label);
+  const wait = busy ? 'Wait for the running cell to finish' : undefined;
+  const code = cell.cell_type === 'code';
+  const n = index + 1;
+  const rows: CellMenuRow[] = [];
+  if (code && has('Run this cell')) rows.push({ act: 'run', label: `Run cell ${n}`, disabled: wait });
+  if (code && has('Run from here') && index < total - 1) rows.push({ act: 'runFrom', label: `Run cells ${n} to ${total}`, disabled: wait });
+  if (code && has('Run up to here') && index > 0) rows.push({ act: 'runTo', label: `Run cells 1 to ${n}`, disabled: wait });
+  rows.push('sep');
+  if (has('Save cell')) rows.push({ act: 'edit', label: 'Edit', hint: 'double-click', disabled: wait });
+  if (has('Insert cell')) {
+    rows.push({ act: 'codeAbove', label: 'Insert code cell above', disabled: wait },
+              { act: 'codeBelow', label: 'Insert code cell below', disabled: wait },
+              { act: 'mdAbove', label: 'Insert markdown cell above', disabled: wait },
+              { act: 'mdBelow', label: 'Insert markdown cell below', disabled: wait });
+  }
+  rows.push('sep');
+  if (has('Move cell')) {
+    rows.push({ act: 'up', label: 'Move up', disabled: wait || (index === 0 ? 'It is the first cell' : undefined) },
+              { act: 'down', label: 'Move down', disabled: wait || (index >= total - 1 ? 'It is the last cell' : undefined) });
+  }
+  if (has('Change cell type') && (code || cell.cell_type === 'markdown')) {
+    rows.push({ act: 'retype', label: code ? 'Change to markdown' : 'Change to code', disabled: wait });
+  }
+  rows.push('sep');
+  rows.push({ act: 'copy', label: 'Copy the cell\'s text' });
+  rows.push({ act: 'select', label: selected ? 'Remove from the chat\'s selection' : 'Select for the chat',
+              hint: 'click' });
+  if (has('Delete cell')) rows.push('sep', { act: 'delete', label: 'Delete cell', danger: true, disabled: wait });
+  return tidy(rows);
+}
+
+/** The values a cell menu row's button is filled from. */
+export function cellActValues(act: CellAct, path: string, index: number, total: number, cell: NbCell): Record<string, string> {
+  const base = cellValues(path, index, cell);
+  switch (act) {
+    case 'runFrom': return { ...base, last: String(total - 1) };
+    case 'codeAbove': return { path, index: String(index), cell_type: 'code' };
+    case 'codeBelow': return { path, index: String(index + 1), cell_type: 'code' };
+    case 'mdAbove': return { path, index: String(index), cell_type: 'markdown' };
+    case 'mdBelow': return { path, index: String(index + 1), cell_type: 'markdown' };
+    case 'up': return { path, index: String(index), to: String(index - 1) };
+    case 'down': return { path, index: String(index), to: String(index + 1) };
+    case 'retype': return { ...base, cell_type: cell.cell_type === 'code' ? 'markdown' : 'code' };
+    default: return base;
+  }
+}
+
+/** The panel button each row presses, or null for a row the page does itself. */
+export const CELL_ACT_BUTTON: Partial<Record<CellAct, string>> = {
+  run: 'Run this cell', runFrom: 'Run from here', runTo: 'Run up to here',
+  codeAbove: 'Insert cell', codeBelow: 'Insert cell', mdAbove: 'Insert cell', mdBelow: 'Insert cell',
+  up: 'Move cell', down: 'Move cell', retype: 'Change cell type', delete: 'Delete cell',
+};

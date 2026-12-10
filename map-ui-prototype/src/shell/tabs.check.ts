@@ -1,5 +1,5 @@
 // node check for the pane's tab rules (stage 209): npm run check:tabs
-import { baseKey, closeTab, instanceOf, openTab, tabKey, type Tabs } from './tabs';
+import { baseKey, closeTab, instanceOf, openTab, tabKey, type Tabs, tabsToClose } from './tabs';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -35,6 +35,13 @@ eq('what it shows is read back whole, # and all', [instanceOf('notebook#x#1.ipyn
 const two = openTab(openTab(map, tabKey('notebook', 'a.ipynb')), tabKey('notebook', 'b.ipynb'));
 eq('two notebooks are two tabs', two.keys, ['map', 'notebook#a.ipynb', 'notebook#b.ipynb']);
 eq('the same notebook again is the same tab', openTab(two, tabKey('notebook', 'a.ipynb')).keys, two.keys);
+
+// The tab menu (stage 327).
+const row = ['map', 'notebook#a.ipynb', 'notebook#b.ipynb', 'views'];
+eq('close others keeps only the tab', tabsToClose(row, 'notebook#a.ipynb', 'others'), ['map', 'notebook#b.ipynb', 'views']);
+eq('close to the right closes what follows it', tabsToClose(row, 'notebook#a.ipynb', 'right'), ['notebook#b.ipynb', 'views']);
+eq('the last tab has nothing to its right', tabsToClose(row, 'views', 'right'), []);
+eq('a tab not open closes nothing', tabsToClose(row, 'nope', 'others'), []);
 
 console.log(failed ? `\n${failed} failed` : '\nall tab checks passed');
 if (failed) process.exit(1);

@@ -33,6 +33,8 @@ export interface Store extends NotebookState {
   /** The hub's kernels for the notebook in front, and the one it starts (stage 193.8), or null
    *  where notebooks do not run on the hub. */
   kernels: KernelChoice | null;
+  /** A cell whose editor opens when it is drawn: one just added by an add-cell button (stage 327). */
+  editAt: { path: string; index: number } | null;
 }
 
 export interface KernelSpec { name: string; display_name: string; language: string; default?: boolean }
@@ -51,7 +53,7 @@ export interface HubState {
 const NO_HUB: HubState = { shown: false, listing: null, working: null, error: null, fetched: null };
 
 export const EMPTY: Store = { ...EMPTY_STATE, panel: null, working: null, error: null, selected: null, anchor: null,
-                               hubPanel: null, hub: NO_HUB, kernels: null };
+                               hubPanel: null, hub: NO_HUB, kernels: null, editAt: null };
 export const nbStore = createStore<Store>(EMPTY);
 
 /** A `notebook` event. Returns true when it is a notebook this conversation had not shown yet. */
@@ -75,6 +77,11 @@ export function clickCell(path: string, index: number, shift: boolean): void {
 
 export function clearSelection(): void {
   nbStore.set((s) => (s.selected ? { ...s, selected: null, anchor: null } : s));
+}
+
+/** Open the editor on a cell when it is next drawn (stage 327). */
+export function requestEdit(path: string, index: number | null): void {
+  nbStore.set((s) => ({ ...s, editAt: index === null ? null : { path, index } }));
 }
 
 export function openBook(path: string): void {

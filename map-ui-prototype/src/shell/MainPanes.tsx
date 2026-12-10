@@ -7,8 +7,11 @@
 // and layers, a notebook's cells, a run's live timeline. It is hidden by `visibility`, at full
 // size, and never by display:none: MapLibre mounted in a display:none box never fires `load` and
 // freezes its canvas, which the pane once did (AGENTS.md, "Verifying UI and delivery changes").
+import type { MenuEntry } from '../contextMenu';
+import { isMenuKey, openMenu } from '../contextMenu';
 import { host } from './host';
-import { baseKey, instanceOf } from './tabs';
+import { useShell } from './ShellContext';
+import { baseKey, instanceOf, tabsToClose } from './tabs';
 
 function TabName({ k }: { k: string }) {
   const entry = host.keyed('main', baseKey(k));
@@ -18,11 +21,13 @@ function TabName({ k }: { k: string }) {
 
 // Read inside the component, so a plugin's label hook runs where hooks may run. A separate
 // component per tab keeps each hook's call order fixed.
-function Tab({ k, on, onPick, onClose }: { k: string; on: boolean; onPick(): void; onClose(): void }) {
+function Tab({ k, on, onPick, onClose, menu }: { k: string; on: boolean; onPick(): void; onClose(): void; menu(): MenuEntry[] }) {
   return (
-    <div className={`maintab${on ? ' on' : ''}`} role="presentation">
+    <div className={`maintab${on ? ' on' : ''}`} role="presentation"
+         onContextMenu={(e) => openMenu(e, 'Panel tab', menu)}>
       <button type="button" role="tab" aria-selected={on} className="maintab-name" onClick={onPick}
               onKeyDown={(e) => {
+                if (isMenuKey(e)) { openMenu(e, 'Panel tab', menu); return; }
                 // Arrow keys move between tabs and bring the next one forward (a tab list with
                 // automatic activation: switching costs nothing, every panel is mounted).
                 if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
@@ -45,13 +50,26 @@ export function MainPanes({ keys, active, onPick, onClose, onHide }: {
 }) {
   // One entry on the page (a build with only the map) needs no strip: there is nothing to switch to.
   const strip = host.slots.entries('main').length > 1;
+  const shell = useShell();
+  // A tab's right-click menu (stage 327): what its panel offers, then closing tabs.
+  const tabMenu = (k: string): MenuEntry[] => {
+    const own = host.keyed('main', baseKey(k))?.tabMenu?.(instanceOf(k), shell) ?? [];
+    const others = tabsToClose(keys, k, 'others');
+    const right = tabsToClose(keys, k, 'right');
+    return [...own, 'sep',
+      { label: 'Close', run: () => onClose(k) },
+      { label: 'Close other tabs', disabled: others.length ? undefined : 'No other tab is open', run: () => others.forEach(onClose) },
+      { label: 'Close tabs to the right', disabled: right.length ? undefined : 'No tab is to its right', run: () => right.forEach(onClose) },
+      'sep',
+      { label: 'Hide the panels', hint: '⟩', run: onHide }];
+  };
   return (
     <div className="mainpanes">
       {strip && (
         <div className="maintabs">
           <div role="tablist" aria-label="Panels" className="maintabs-list">
             {keys.map((k) => (
-              <Tab key={k} k={k} on={k === active} onPick={() => onPick(k)} onClose={() => onClose(k)} />
+              <Tab key={k} k={k} on={k === active} onPick={() => onPick(k)} onClose={() => onClose(k)} menu={() => tabMenu(k)} />
             ))}
           </div>
           <button type="button" className="maintabs-hide" onClick={onHide}

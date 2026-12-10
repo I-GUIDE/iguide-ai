@@ -1285,3 +1285,32 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 /* The Tools tab's filter (stage 193.13): under the Installed/Market control, full width. */
 .tool-filter { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; padding: 6px 10px; font: inherit; font-size: 13px;
   border: 1px solid var(--line, #d6d6d6); border-radius: 8px; background: var(--card, transparent); color: inherit; }
+
+/* The page's right-click menu (stage 327), drawn by ContextMenuHost; same look as the hub
+   browser's row menu. */
+.ctxmenu { position: fixed; z-index: 1000; min-width: 200px; max-width: 320px; max-height: calc(100vh - 8px); overflow: auto;
+  padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow);
+  display: flex; flex-direction: column; }
+.ctxmenu-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; text-align: left;
+  border: 0; background: none; box-shadow: none; padding: 6px 10px; border-radius: 6px; font: inherit; font-size: 13px; color: var(--ink); cursor: pointer; }
+.ctxmenu-item:focus { outline: none; background: var(--soft); }
+.ctxmenu-item:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.ctxmenu-item.danger { color: #b42318; }
+.ctxmenu-item[aria-disabled] { color: var(--muted); cursor: default; }
+.ctxmenu-item[aria-disabled]:focus { background: none; }
+.ctxmenu-hint { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); background: none; border: 0; padding: 0; }
+.ctxmenu-sep { height: 1px; margin: 4px 6px; background: var(--line); }
+@media (forced-colors: active) { .ctxmenu-item:focus { outline: 2px solid Highlight; } }
+
+/* Add a cell between two cells, or after the last (stage 327). Quiet until the pointer or the
+   keyboard comes near; always shown after the last cell and in an empty notebook. */
+.nb-add { display: flex; align-items: center; gap: 6px; height: 18px; margin: 0 0 0 44px; opacity: 0; transition: opacity .12s; }
+.nb-add::before, .nb-add::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.nb-add:hover, .nb-add:focus-within, .nb-add.always { opacity: 1; }
+.nb-add.always { height: 28px; margin-top: 4px; }
+.nb-add button { font: inherit; font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 999px; padding: 1px 10px; cursor: pointer; box-shadow: none; }
+.nb-add button:hover, .nb-add button:focus-visible { color: var(--ink); border-color: var(--brand); }
+.nb-add button:disabled { cursor: default; opacity: .5; }
+@media (prefers-reduced-motion: reduce) { .nb-add { transition: none; } }
+@media (hover: none) { .nb-add { opacity: 1; } }

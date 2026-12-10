@@ -120,6 +120,17 @@ def test_delete_and_errors_name_what_to_do():
     assert "outside the working directory" in call(t["notebook_read"], path="../x.ipynb")["error"]
 
 
+def test_move_puts_a_cell_at_its_new_index_and_names_the_range_when_out_of_it():
+    # The pane's Move up and Move down (stage 327).
+    t = tools()
+    build(t, [("code", "a = 1"), ("code", "b = 2"), ("code", "c = 3")])
+    got = call(t["notebook_edit"], path="analysis.ipynb", action="move", index=0, to=2)
+    assert got["ok"] and got["moved"] == 0 and got["to"] == 2
+    assert [c["source"] for c in call(t["notebook_read"], path="analysis.ipynb")["cells"]] == ["b = 2", "c = 3", "a = 1"]
+    assert "0 to 2" in call(t["notebook_edit"], path="analysis.ipynb", action="move", index=0, to=3)["error"]
+    assert "move needs to" in call(t["notebook_edit"], path="analysis.ipynb", action="move", index=0)["error"]
+
+
 def test_an_attached_notebook_is_copied_in_by_filename():
     nb = {"cells": [{"cell_type": "code", "id": "a1", "metadata": {}, "outputs": [],
                      "execution_count": None, "source": ["print(6 * 7)"]}],
