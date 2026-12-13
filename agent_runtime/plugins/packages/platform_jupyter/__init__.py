@@ -494,6 +494,12 @@ def hub_write_question(call: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+#: The kind of this plugin's ask for a hub command (stage 329). Only this ask carries one: a run
+#: of the conversation's code, a conda env, a notebook test, an overwrite, a delete and a revert
+#: are asked of the user every time, whatever plugins are installed.
+SHELL_KIND = "hub_shell"
+
+
 def _before_tool(call: Dict[str, Any], ctx: Any) -> Any:
     from agent_runtime.plugins.host import Decision
 
@@ -503,8 +509,11 @@ def _before_tool(call: Dict[str, Any], ctx: Any) -> Any:
     from .hub_conda import question as conda_question
     from .hub_run import question as run_question
 
-    question = (hub_write_question(call) or shell_question(call) or run_question(call)
-                or conda_question(call))
+    shell = shell_question(call)
+    if shell:
+        # A kind another plugin's allow may answer: the user's auto approval (stage 329).
+        return Decision("ask", shell, kind=SHELL_KIND)
+    question = hub_write_question(call) or run_question(call) or conda_question(call)
     return Decision("ask", question) if question else None
 
 

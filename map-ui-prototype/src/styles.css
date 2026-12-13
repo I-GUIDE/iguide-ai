@@ -957,6 +957,11 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .createbanner { margin: 0 0 6px; padding: 7px 10px; border: 1px solid #6b5bd2; border-radius: 10px;
   background: #f4f2ff; color: #3a2f8f; font-size: 12.5px; line-height: 1.45; }
 /* Create mode's on state is the shared toggle's, in purple (.circle.create[aria-pressed]). */
+/* Auto approval's banner lists the hub commands that ran without asking (stage 329). */
+.autoapprovebanner details { margin-top: 4px; }
+.autoapprovebanner summary { cursor: pointer; }
+.autoapprovebanner ul { margin: 4px 0 0; padding-left: 18px; }
+.autoapprovebanner code { font-size: 11.5px; overflow-wrap: anywhere; }
 
 /* The per-user switch on a built-in tool's row (stage 125), and the subagent checkbox of the
    skill form, which shares the label's layout. */

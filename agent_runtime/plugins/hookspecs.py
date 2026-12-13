@@ -28,7 +28,9 @@ class HookSpecs:
     def before_tool(self, call, ctx):
         """Whether ``call`` (``{"name", "args", "id"}``) may run: a ``Decision``, or ``None`` for
         no opinion. Any deny wins over ask, and ask over allow. A raising implementation counts
-        as a deny."""
+        as a deny. The one exception (stage 329): an ask that names a ``kind`` is answered by
+        another plugin's allow of the same ``kind`` (a user's auto approval), unless the caller
+        has switched that plugin off. An ask without a kind is the user's to answer."""
 
     @hookspec
     def prompt_sections(self, ctx):

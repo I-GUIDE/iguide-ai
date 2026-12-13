@@ -467,6 +467,11 @@ events it sends (`Plugin.events`, stage 138). New attach points are for the sing
   model saw, and it is added only when it differs from that plugin's last, so the request's prefix
   does not move. Only the single loop's own session asks (`open_session(step_context=turn)`); a
   subagent and the frozen peers do not.
+- **A guard's ask is the user's, unless it names a `kind`** (stage 329). Then another plugin's allow of
+  the same kind answers it: `auto_approve`, a Market plugin the user installs and turns on per
+  conversation, answers platform_jupyter's `hub_shell` ask for a command its rules read as only
+  reading. Give an ask a kind only where a user may choose to have it answered for them; a rule's
+  ask, a user's guard and a deny are never answered, and a plugin the user paused answers nothing.
 - **`after_tool` sees a result and cannot change it.** It runs in `run_tool_with_memo`, the one
   path both loops' calls take, only for a call that ran: not for a refusal, and not for a repeat
   answered from the turn's log. It runs outside a supervisor turn too.

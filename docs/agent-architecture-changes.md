@@ -352,6 +352,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 322 | [Every tool call is sent with its words, from the tool's own plugin](#stage-322) | 2026-12-08 | The page built each step's words from a table that had to list every tool and knew only the file names it had seen (the notebook's ids, stage 321). The user: "This is an overall contract so it may make sense to change the agent core." `Plugin.describe(tool, args, name)` per plugin; `_emit_with_state` adds `phrase` to every `tool_call`; file ids named through `get_file_record`'s owner check. All 28 built-in manifests with tools and the four tool packages describe every tool they bind (123 distinct tools checked); MCP and users' tools read as their names. The page shows `phrase`, its table kept as the fallback |
 | 322.1 | [A cell range past the notebook's end is refused, and a run names its cells both ways](#stage-322-1) | 2026-12-09 | On the prototype, deepseek-v4-flash passed `cells='1-3'` for a three-cell notebook, counting from 1 as the steps and the pane do. The range was clamped to indexes 1 and 2, the first cell never ran, and the identical call failed twice on a NameError. In a second turn it ran `cells='1'` four times, meaning cells 1 to 4. A range past the end, or reversed, is now refused with the valid indexes and the word that `cells` counts from 0. The descriptions say so, and `notebook_execute`'s result adds `ran_cells` ("cell 2 of 3 (index 1)"). Notebook package only |
 | 324 | [The notebook pane colours Python code](#stage-324) | 2026-12-09 | The user asked for code highlighting in the notebook panel. A small Python tokenizer in the notebook page plugin (`highlight.ts`), not a library, because a dependency changes the lock the deployment builds from. It colours read-only cells, Python-fenced blocks in markdown cells, and the cell editor (a coloured layer under a transparent-text textarea). Its one held rule: the tokens, joined, are the source unchanged. Notebooks whose kernel is not Python are left plain. Frontend only; 323 is the prototype session's approval fix |
+| 329 | [Auto approval for hub commands, a Market plugin](#stage-329) | 2026-12-13 | The user asked for an "auto approval" mode that asks only for dangerous shell commands, as dsh and other agent frameworks do, built as an admin plugin. Every `hub_shell` command asked. `auto_approve` (offer="install", plus a per-conversation composer toggle) runs a command its rules read as only reading, and asks for the rest with the reason. One host change: an ask may name a `kind`, and another plugin's allow of that kind answers it; asks without a kind (rules, users' guards, every other platform_jupyter ask) stay the user's |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -29571,3 +29572,98 @@ own client, with a local agent server for the panel's declaration) drew 72 colou
 the cells, and the editor opened coloured with the typed line coloured too. All 34 `check:*`
 scripts and `npm run build` pass. Not seen on the deployed prototype.
 
+## Stage 329 — Auto approval for hub commands, a Market plugin {#stage-329}
+
+**Why.** The user asked for an "auto approval" mode: let the agent check the shell commands it
+needs to run, and ask for permission only on dangerous ones, as dsh and other agent frameworks
+do. They then asked for it to be built as an admin plugin. Before this, every `hub_shell` command
+showed an approval card (stage 193.8), including `ls` and `git status`, so a look around a
+project cost one turn per command.
+
+**How others do it** (researched 2026-12-13, from third-party pages for dsh and from the vendors'
+docs for the others). dsh treats the sandbox and approval as two settings: by default commands
+run in `workspace-write` with approval set to ask, a command the sandbox blocks can be retried at
+a wider level with a reason, which the user approves, and a third-party plugin
+(`dsh-auto-approve`) lets a classifier model approve routine escalations. Claude Code's auto mode
+has a second model review each action against allow and deny rules. It drops blanket shell
+rules on entry and goes back to asking after 3 blocks in a row or 20 in a session. OpenHands has
+each action rated LOW, MEDIUM, HIGH or UNKNOWN, and asks at HIGH and UNKNOWN by default. In all
+of them a sandbox stands behind the classifier. Our hub has none: a command runs as the user, in
+their home, with the hub's network. So here the rules have to be the gate, and a model may decide
+only what the rules cannot.
+
+**What was built.**
+
+- **One host change** (`agent_runtime/plugins/host.py`, `hookspecs.py`). `Decision` gains `kind`.
+  An ask that names a kind is answered by another plugin's allow of the same kind; an ask without
+  one is still the user's, and a deny is still final. The answer does not depend on the order
+  the guards run in, an uninstalled plugin answers nothing (as before, it is not asked at all),
+  and a plugin the user paused answers nothing. About 30 lines.
+- **platform_jupyter** marks only its shell ask with `kind="hub_shell"` (`SHELL_KIND`). Its other
+  asks (a run of the conversation's code, a conda env, a notebook test, an overwrite, a delete, a
+  revert) carry no kind, so no plugin can answer them.
+- **The plugin** (`agent_runtime/plugins/packages/auto_approve/`), `offer="install"`: listed in
+  the Market, off until installed, and then on only in a conversation where the user presses its
+  composer toggle (request field `autoApprove`, as `codeOnHub` is). The agent cannot turn it on.
+  - `classify.command` sorts a command into `reads`, `hold` or `unknown`. `reads` means every
+    simple command in it is on a list of programs that only read (`ls`, `grep`, `find` without
+    `-exec`/`-delete`, `git status/log/diff/show`, `pip list`, `conda list` ...), and no option
+    on that program's own list of dangerous options is present (`sort -o`, `rg --pre`,
+    `tree -o`). Redirection may only go to `/dev/null`. `hold` means it deletes, writes, moves,
+    changes permissions, uses the network, installs, starts or stops processes, runs code, prints
+    the environment, or names a place where keys are kept (`.ssh`, `.env`, `token`,
+    `/proc` ...). `unknown` covers a program not on the list, a variable, a substitution, a
+    subshell, a here-document, a comment, or an assignment. The parser errs toward asking: a
+    newline is read as `;`, and a quoted operator is read as unquoted, which can only make a
+    command look less safe than it is.
+  - `reads` is an allow of kind `hub_shell`. `hold` and `unknown` are the plugin's own ask,
+    without a kind, whose card says why auto approval left the command to the user.
+  - `audit.judge` decides `unknown` only, and only when the deployment names a model
+    (`AGENT_AUTO_APPROVE_AUDIT_MODEL`, optionally `_PROVIDER`). The model sees the command and
+    the folder, nothing of the conversation, and only a clear `{"reads_only": true}` within 30 s
+    approves. A command a rule held is never sent to it.
+  - **Writes that change what a later command runs are asked while it is on**
+    (`classify.write_target`). `hub_write` and `hub_edit` change any hub file without asking, so
+    without this, writing `~/.local/bin/ls` or a repository's `.git/config` (`core.fsmonitor`)
+    would turn the next auto-approved `ls` or `git status` into code execution. Paths in `bin`,
+    `.git`, `.jupyter`, `.ipython`, `.config`, `site-packages`, shell startup files, `.gitconfig`,
+    `.jq`, `.condarc`, `.pth` and `sitecustomize.py` are asked.
+  - At most 25 commands a turn run without asking; the next asks. Claude Code's brake counts
+    blocks in a row. That does not carry over here, because every held command already ends the
+    turn on its card.
+  - Each command that ran without asking is sent to the page (`auto_approved` event, from
+    `after_tool`). The banner under the toggle lists them, with the reason each one ran.
+  - A prompt section, present only when the toggle is on and `hub_shell` is bound, tells the
+    model what runs without a card and what still asks.
+- **The page plugin** (`map-ui-prototype/src/plugins/autoapprove/`, `needs: ['hubfiles']`,
+  `backend: 'auto_approve'`). The toggle shows only beside the hub, and only when the user has
+  the plugin installed and not paused (`model.available`, which `check:autoapprove` holds).
+
+**Why it adds no reading the agent did not have.** `hub_read` and `hub_files` already read any
+hub file without asking. The `reads` tier saves a card for `ls`, `grep` and `git log`, and it is
+stricter than `hub_read`: it still asks for a command that names `.ssh` or `.env`.
+
+**Found while driving it.** The first page build crashed in a render loop: the banner's selector
+returned a fresh `[]` on each call, which `useSyncExternalStore` reads as a change. It now returns
+one shared empty list. The type check and every `check:*` script passed with the bug in place.
+Only opening the page showed it.
+
+**Not covered, found on the way.** `notebook_execute` on a hub kernel
+(`AGENT_NOTEBOOK_KERNEL=hub`) runs model-written cells on the hub without asking, whatever this
+plugin does. That gap predates this stage. It is recorded here and left for the user to decide.
+
+**Verified.** 97 tests in `rag_pipeline/tests/plugin_packages/auto_approve/`: the host rule in
+isolation (order, kinds, deny, paused, uninstalled), 17 commands read as `reads`, 25 as `hold`
+with the right reason and 14 as `unknown`, 10 write targets, the guard with and without an
+auditor (one that says no, gives no clear answer, raises, or hangs), the per-turn limit, the
+event, and the real registry with platform_jupyter (toggle off: every command asks as before; not
+installed: the same). The manifest passes the admin gate's written-down rule (stage 319).
+Frontend: `tsc`, all 35 `check:*` scripts and `npm run build` pass. In a browser against a local
+agent (AGENT_MODE=local, a placeholder hub): the toggle appeared once the plugin was installed,
+pressing it showed the banner, the turn's request carried `autoApprove: true`, a streamed
+`auto_approved` event added "git status && ls — reads only (git status, ls)" to the banner, and
+pressing it again removed the banner, with no page errors. No live hub command ran; that needs a
+hub, and nothing was deployed.
+Full suites: `rag_pipeline/tests` 6720 passed, 40 skipped, 0 failed; `tests/` 161 passed, 3
+skipped. The 21 test files that read AGENTS.md or this document passed again after both were
+edited.

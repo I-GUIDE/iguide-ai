@@ -41,6 +41,11 @@ class Decision:
     verdict: str
     reason: str = ""
     plugin: str = ""
+    #: What an ask is about, named by the plugin that asks ("hub_shell"), or "" (stage 329). An
+    #: ask with a kind may be answered by another plugin's allow of the same kind: the auto
+    #: approval a user chose. An ask without one (a rule's, a user's own guard's) is answered by
+    #: the user only, and a deny by nobody.
+    kind: str = ""
 
     def __post_init__(self) -> None:
         if self.verdict not in _RANK:
@@ -275,6 +280,8 @@ class PluginRegistry:
         a policy, not a toolset, so every loaded guard is asked whichever loop made the call."""
         answer = Decision(ALLOW)
         absent = _not_installed()
+        kinded: List[Decision] = []          # asks another plugin may answer (stage 329)
+        answers: Dict[str, Decision] = {}    # kind -> the first allow that answers it
         for plugin, impl in self._impls("before_tool"):
             if plugin.id in absent:
                 continue
@@ -289,11 +296,32 @@ class PluginRegistry:
                 logger.error("plugin %s: before_tool returned %r, not a Decision; the call is "
                              "denied", plugin.id, got)
                 return Decision(DENY, f"the {plugin.id} check gave no usable answer", plugin.id)
+            got = Decision(got.verdict, got.reason, got.plugin or plugin.id, got.kind)
+            if got.kind and got.verdict == ASK:
+                kinded.append(got)
+                continue
+            if got.kind and got.verdict == ALLOW:
+                answers.setdefault(got.kind, got)
+                continue
             if _RANK[got.verdict] > _RANK[answer.verdict]:
-                answer = Decision(got.verdict, got.reason, got.plugin or plugin.id)
+                answer = Decision(got.verdict, got.reason, got.plugin)
             if answer.verdict == DENY:
                 break
-        return answer
+        if answer.verdict != ALLOW or not kinded:
+            return answer
+        if answers:
+            # The user can pause a plugin without uninstalling it; a paused one answers nothing.
+            from agent_runtime.plugin_prefs import switched_off_for_turn
+
+            off = switched_off_for_turn()
+            answers = {k: d for k, d in answers.items() if d.plugin not in off}
+        for ask in kinded:
+            if ask.kind not in answers:
+                return ask
+        waiver = answers[kinded[0].kind]
+        logger.info("tool call %s: the %s ask of %s answered by %s (%s)", call.get("name"),
+                    waiver.kind, kinded[0].plugin, waiver.plugin, waiver.reason)
+        return waiver
 
     def prompt_sections(self, ctx: TurnContext, *, exclude: Sequence[str] = ()) -> List[Tuple[str, str]]:
         """What the loaded plugins add to the system prompt of the loop ``ctx.peer`` this turn,
