@@ -494,10 +494,12 @@ def hub_write_question(call: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-#: The kind of this plugin's ask for a hub command (stage 329). Only this ask carries one: a run
-#: of the conversation's code, a conda env, a notebook test, an overwrite, a delete and a revert
-#: are asked of the user every time, whatever plugins are installed.
+#: The kind of this plugin's ask for a hub command (stage 329), and for a run of the
+#: conversation's code (stage 332). Only these two asks carry one, so the user's auto approval may
+#: answer them: a conda env, a notebook test, an overwrite, a delete and a revert are asked of the
+#: user every time, whatever plugins are installed.
 SHELL_KIND = "hub_shell"
+RUN_KIND = "hub_run_code"
 
 
 def _before_tool(call: Dict[str, Any], ctx: Any) -> Any:
@@ -513,7 +515,11 @@ def _before_tool(call: Dict[str, Any], ctx: Any) -> Any:
     if shell:
         # A kind another plugin's allow may answer: the user's auto approval (stage 329).
         return Decision("ask", shell, kind=SHELL_KIND)
-    question = hub_write_question(call) or run_question(call) or conda_question(call)
+    run = run_question(call)
+    if run:
+        # Answered only by bypass, after its check of the code (auto_approve.code_check).
+        return Decision("ask", run, kind=RUN_KIND)
+    question = hub_write_question(call) or conda_question(call)
     return Decision("ask", question) if question else None
 
 

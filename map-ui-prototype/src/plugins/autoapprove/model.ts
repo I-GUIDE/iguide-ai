@@ -2,7 +2,9 @@
 // a check can run it.
 import type { ToolSwitches } from '../../toolSwitches';
 
-export interface Ran { command: string; why: string; by: string }
+/** One step that ran without asking: a hub command, or (bypass, stage 332) a run of the
+ *  conversation's code, whose `command` is then its size and first line. */
+export interface Ran { command: string; why: string; by: string; tool: 'hub_shell' | 'hub_run_code' }
 
 /** How much the user lets run without asking (stage 331): `reads` runs commands that only read,
  *  `bypass` almost every command. Sent as the request's `autoApprove`. */
@@ -18,11 +20,13 @@ export function levelOf(saved: unknown): Level | null {
 /** What the user is asked before bypass goes on. */
 export const BYPASS_CONFIRM =
   'Bypass lets the agent run almost every command on your JupyterHub without asking you, in this '
-  + 'conversation: installs, deletes, scripts, downloads.\n\nIt still asks before a command that '
-  + 'deletes your home folder or everything in a folder, uses sudo, reads keys or prints the '
-  + 'environment, reaches another machine (ssh, git push, an upload), runs a download, throws away '
-  + 'git work, or changes a startup file. That check reads the command\'s words; it is not a '
-  + 'sandbox.\n\nTurn bypass on?';
+  + 'conversation: installs, deletes, scripts, downloads. With "Code on hub" on, the Python it '
+  + 'writes runs without asking too.\n\nIt still asks before a command that deletes your home '
+  + 'folder or everything in a folder, uses sudo, reads keys or prints the environment, reaches '
+  + 'another machine (ssh, git push, an upload), runs a download, throws away git work, or changes '
+  + 'a startup file; and before code that starts other programs, runs code it builds, sends data '
+  + 'out, reads keys or the environment, or writes or deletes outside the conversation\'s folder. '
+  + 'That check reads the words of the command or the code; it is not a sandbox.\n\nTurn bypass on?';
 
 /** Whether a Market plugin is there for this user: loaded, installed by them and not paused.
  *  Null when the agent could not be asked. An agent too old to report installs has no such
@@ -41,5 +45,6 @@ export function ranEntry(payload: unknown): Ran | null {
   const p = payload as Record<string, unknown>;
   if (typeof p.command !== 'string' || !p.command) return null;
   return { command: p.command.slice(0, 300), why: typeof p.why === 'string' ? p.why : '',
-           by: p.by === 'audit' || p.by === 'bypass' ? p.by : 'rules' };
+           by: p.by === 'audit' || p.by === 'bypass' ? p.by : 'rules',
+           tool: p.tool === 'hub_run_code' ? 'hub_run_code' : 'hub_shell' };
 }

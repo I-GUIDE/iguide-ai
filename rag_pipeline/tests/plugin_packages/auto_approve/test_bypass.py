@@ -167,16 +167,16 @@ def test_with_platform_jupyter_bypass_runs_and_the_floor_asks(bypass):
     assert d.verdict == ASK and "Bypass left this one to you" in d.reason
 
 
-def test_bypass_answers_only_the_shell_ask(bypass):
-    """platform_jupyter's other asks (run code, overwrite, delete) carry no kind: bypass cannot
-    answer them, whatever it says."""
+def test_bypass_answers_only_the_shell_and_code_asks(bypass):
+    """platform_jupyter's other asks (overwrite, delete) carry no kind: bypass cannot answer
+    them, whatever it says. A run of code it answers after its check (stage 332,
+    test_code_check.py)."""
     from agent_runtime import plugins
 
     reg = plugins.registry()
-    for name, args in (("hub_run_code", {"code": "print(1)"}),
-                       ("hub_manage", {"action": "delete", "path": "a.txt"})):
-        d = reg.before_tool({"name": name, "args": args, "id": "x"}, TurnContext(peer="analyze"))
-        assert d.verdict != ALLOW or d.plugin != "auto_approve", name
+    d = reg.before_tool({"name": "hub_manage", "args": {"action": "delete", "path": "a.txt"}, "id": "x"},
+                        TurnContext(peer="analyze"))
+    assert d.verdict != ALLOW or d.plugin != "auto_approve"
 
 
 def test_an_unknown_level_is_off():
