@@ -291,9 +291,13 @@ def test_it_is_a_market_plugin_the_user_can_pause():
     assert "auto_approve" not in plugin_prefs.always_on()
 
 
-def test_the_request_field_is_read_only_when_true():
-    assert aa.read_request({"autoApprove": True}) == {"autoApprove": True}
+def test_the_request_field_is_read_only_when_it_names_a_level():
+    # True is the stage-329 page's shape and means the reads level; stage 331 adds "bypass".
+    assert aa.read_request({"autoApprove": True}) == {"autoApprove": "reads"}
+    assert aa.read_request({"autoApprove": "reads"}) == {"autoApprove": "reads"}
+    assert aa.read_request({"autoApprove": "bypass"}) == {"autoApprove": "bypass"}
     assert aa.read_request({"autoApprove": "yes"}) == {}
+    assert aa.read_request({"autoApprove": 1}) == {}
     assert aa.read_request({}) == {}
 
 

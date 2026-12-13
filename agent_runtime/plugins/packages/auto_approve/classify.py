@@ -298,3 +298,167 @@ def write_target(call: Dict[str, Any]) -> Optional[str]:
         if path and _RUNS_LATER.search(path.replace("\\", "/")):
             return path[:200]
     return None
+
+
+# --- bypass: what still asks when almost everything runs (stage 331) --------------------------
+#
+# In bypass the user has chosen to let the agent run hub commands without asking. What is left
+# here is the short list a person would still want to see first: the ones that cannot be taken
+# back, that leave the hub, that act as someone else, or that read keys. The check is lexical, so
+# it stops a mistake, not a model set on hiding what it runs: bypass is the user trusting the
+# agent, and the page says so.
+
+#: A path a recursive delete must not be aimed at: the root, the home folder, the parent, or
+#: everything in one of them.
+_BROAD = re.compile(r"^(?:/+|~/*|\$\{?HOME\}?/*|\.{1,2}/*|\*|(?:/|~/|\$\{?HOME\}?/|\.{1,2}/)\*|/[^/]+/*)$")
+_RECURSIVE = re.compile(r"^-(?:[a-zA-Z]*[rR][a-zA-Z]*)$|^--recursive$")
+_DISK = frozenset("mkfs mke2fs mkswap wipefs fdisk sfdisk parted shred srm".split())
+_POWER = frozenset("shutdown reboot halt poweroff init telinit".split())
+_SCHEDULE = frozenset("crontab at batch".split())
+_PRIVILEGE = frozenset("sudo su doas pkexec".split())
+#: Text piped into a shell, or a download piped into an interpreter or run as code.
+_PIPED_SHELL = re.compile(r"\|\s*(?:sudo\s+)?(?:ba|z|da|k|c|tc|fi)?sh\b(?![\w.-])")
+_PIPED_INTERPRETER = re.compile(r"\|\s*(?:sudo\s+)?(?:python[0-9.]*|perl|ruby|node)\b")
+_DOWNLOADER = re.compile(r"\b(?:curl|wget)\b")
+_DOWNLOAD_RUN = re.compile(r"(?:\$\(|`|<\()\s*(?:curl|wget)\b")
+_FORK_BOMB = re.compile(r":\s*\(\s*\)\s*\{")
+#: A startup or configuration file, or a repository's hooks: a change there runs later.
+_STARTUP = re.compile(
+    r"(?:^|/)\.(?:bashrc|bash_profile|bash_login|bash_logout|profile|zshrc|zprofile|zshenv|"
+    r"gitconfig|condarc|pythonrc|inputrc)$|(?:^|/)\.git/(?:hooks|config)(?:/|$)"
+    r"|(?:^|/)(?:sitecustomize|usercustomize)\.py$|\.pth$|(?:^|/)\.config/autostart(?:/|$)",
+    re.IGNORECASE)
+_UPLOAD_OPTIONS = ("-T", "--upload-file", "-d", "--data", "--data-binary", "--data-raw",
+                   "--data-urlencode", "-F", "--form", "--post-file", "--body-file")
+
+
+def bypass_hold(text: Any) -> Optional[str]:
+    """Why bypass still asks about this command, or None when it may run."""
+    cmd = str(text or "")
+    if not cmd.strip():
+        return "the command is empty"
+    if len(cmd) > MAX_CHARS:
+        return f"it is longer than {MAX_CHARS} characters, too long to check"
+    if any(ord(c) < 32 and c not in "\n\t" for c in cmd):
+        return "it has control characters"
+    if _FORK_BOMB.search(cmd):
+        return "it starts processes without end"
+    if _PIPED_SHELL.search(cmd):
+        return "it pipes text into a shell"
+    if _DOWNLOADER.search(cmd) and _PIPED_INTERPRETER.search(cmd):
+        return "it runs what it downloads"
+    if _DOWNLOAD_RUN.search(cmd):
+        return "it runs what it downloads"
+    lex = shlex.shlex(cmd.replace("\n", " ; "), posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    try:
+        tokens = list(lex)
+    except ValueError:
+        return "its quotes do not close"
+    for arg in tokens:
+        if _SECRET.search(arg):
+            return f"it names {arg[:80]}, where keys or tokens are kept"
+    segments: List[List[str]] = [[]]
+    for i, tok in enumerate(tokens):
+        if tok in _SEPARATORS or (tok and all(c in "();" for c in tok)):
+            segments.append([])
+        elif tok.startswith(">") and i + 1 < len(tokens) and _STARTUP.search(tokens[i + 1]):
+            return f"it writes {tokens[i + 1][:80]}, which runs later"
+        else:
+            segments[-1].append(tok)
+    for argv in segments:
+        why = _bypass_simple(argv)
+        if why:
+            return why
+    return None
+
+
+def _bypass_simple(argv: List[str]) -> Optional[str]:
+    while argv and (_ASSIGNMENT.match(argv[0]) or argv[0] in ("nohup", "nice", "time", "command",
+                                                              "builtin", "exec", "xargs", "env")):
+        if argv[0] == "env" and len(argv) == 1:
+            return "it prints environment variables, where keys are kept"
+        argv = argv[1:]
+    if not argv:
+        return None
+    prog, args = argv[0].rsplit("/", 1)[-1], argv[1:]
+    if prog in _PRIVILEGE:
+        return f"it asks for other privileges ({prog})"
+    if prog in ("printenv",) or (prog in ("set", "export", "declare", "typeset") and not args):
+        return "it prints environment variables, where keys are kept"
+    if prog in _DISK or prog.startswith("mkfs."):
+        return f"it erases a disk or a file for good ({prog})"
+    if prog == "dd" and any(a.startswith("of=/dev/") for a in args):
+        return "it writes to a device"
+    if prog in _POWER:
+        return f"it stops the machine ({prog})"
+    if prog in _SCHEDULE:
+        return f"it schedules commands to run later ({prog})"
+    if prog in ("kill", "pkill", "killall") and ("-1" in args[-1:] or "-u" in args):
+        return f"it stops every process ({prog})"
+    if prog == "eval":
+        return "it runs text it builds as a command"
+    if prog in ("ssh", "scp", "sftp", "rsync") and (prog == "ssh" or any(
+            ":" in a and not a.startswith("-") and not a.startswith("/") for a in args)):
+        return f"it reaches another machine ({prog})"
+    if prog in ("curl", "wget") and any(_is_option(a, o) for a in args for o in _UPLOAD_OPTIONS):
+        return f"it sends data to another machine ({prog})"
+    if prog in ("twine", "gh") or (prog in ("npm", "yarn", "pnpm", "cargo", "poetry") and "publish" in args):
+        return f"it publishes to another site ({prog})"
+    if prog == "git":
+        sub, rest = _git_sub(args)
+        args = rest
+        if sub == "push":
+            return "it sends commits to another machine (git push)"
+        if sub == "reset" and "--hard" in args:
+            return "it throws away uncommitted work (git reset --hard)"
+        if sub == "clean" and ("--force" in args or any(
+                a.startswith("-") and not a.startswith("--") and "f" in a for a in args)):
+            return "it deletes untracked files for good (git clean)"
+    if prog in ("rm", "find") and _deletes_broadly(prog, args):
+        return f"it deletes everything under {_broad_target(prog, args)}"
+    if prog in ("tee", "cp", "mv", "ln", "install", "sed", "chmod") and any(_STARTUP.search(a) for a in args):
+        return "it changes a startup or configuration file, which runs later"
+    return None
+
+
+_GIT_VALUE_OPTIONS = frozenset("-C -c --git-dir --work-tree --namespace --exec-path".split())
+
+
+def _git_sub(args: Sequence[str]) -> "tuple[str, List[str]]":
+    """git's subcommand and what follows it, past the options before it (``git -C repo push``)."""
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in _GIT_VALUE_OPTIONS else 1
+    return (args[i], list(args[i + 1:])) if i < len(args) else ("", [])
+
+
+def _broad_target(prog: str, args: Sequence[str]) -> str:
+    if prog == "find":
+        return next((a for a in args if not a.startswith("-")), ".")
+    return next((a for a in args if not a.startswith("-") and _BROAD.match(a)), "a folder")
+
+
+def _deletes_broadly(prog: str, args: Sequence[str]) -> bool:
+    if prog == "rm":
+        if not any(_RECURSIVE.match(a) for a in args):
+            return False
+        return any(not a.startswith("-") and _BROAD.match(a) for a in args)
+    # find: a delete from a broad place that no test narrows (`find . -name '*.pyc' -delete` is
+    # narrowed; `find ~ -delete` is not)
+    deletes = "-delete" in args or ("-exec" in args and any(a in ("rm", "/bin/rm") for a in args))
+    if not deletes or any(a in _FIND_FILTERS for a in args):
+        return False
+    start = next((a for a in args if not a.startswith("-")), ".")
+    return bool(_BROAD.match(start))
+
+
+_FIND_FILTERS = frozenset("-name -iname -path -ipath -wholename -iwholename -regex -iregex -newer "
+                          "-mtime -mmin -atime -amin -ctime -cmin -size -user -empty".split())
+
+
+def _is_option(arg: str, opt: str) -> bool:
+    """Whether ``arg`` is ``opt``, ``opt=value``, or a short ``opt`` with its value attached."""
+    if arg == opt or arg.startswith(opt + "="):
+        return True
+    return len(opt) == 2 and not arg.startswith("--") and arg.startswith(opt) and len(arg) > 2

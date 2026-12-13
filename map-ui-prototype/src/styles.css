@@ -962,6 +962,11 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .autoapprovebanner summary { cursor: pointer; }
 .autoapprovebanner ul { margin: 4px 0 0; padding-left: 18px; }
 .autoapprovebanner code { font-size: 11.5px; overflow-wrap: anywhere; }
+.autoapprovebanner p { margin: 6px 0 0; }
+/* Bypass (stage 331): amber, on the toggle and the banner, so it is not mistaken for the reads level. */
+.autoapprovebanner.bypass { border-color: #b7791f; background: #fff8eb; color: #7a4a06; }
+.circle.autoapprove.bypass[aria-pressed="true"], .circle.autoapprove.bypass[aria-pressed="true"]:hover:not(:disabled) {
+  background: #c27c0e; }
 
 /* The per-user switch on a built-in tool's row (stage 125), and the subagent checkbox of the
    skill form, which shares the label's layout. */

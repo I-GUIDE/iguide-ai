@@ -7,6 +7,10 @@
 // still asks, and the card says why auto approval left it to the user. Each command that ran
 // without asking arrives as an `auto_approved` event and is listed in the banner, so nothing
 // runs unseen. Only the user's toggle turns it on; the agent cannot.
+//
+// Bypass (stage 331) is the second level, chosen in the banner after a confirmation: almost every
+// hub command runs without asking, and only the dangerous ones (classify.bypass_hold on the
+// agent) still do. The toggle and the banner turn amber while it is on.
 import { useEffect } from 'react';
 import { fetchPlugins } from '../../agentClient';
 import { SWITCHES_EVENT, type ToolSwitches, fetchToolSwitches } from '../../toolSwitches';
@@ -14,12 +18,14 @@ import { useShell } from '../../shell/ShellContext';
 import type { FrontendPlugin } from '../../shell/plugin';
 import { createStore, useStore } from '../../shell/store';
 import { loadPanel, nbStore } from '../notebook/store';
-import { available, ranEntry, type Ran } from './model';
+import { SegmentedControl } from '../../components/SegmentedControl';
+import { BYPASS_CONFIRM, available, levelOf, ranEntry, type Level, type Ran } from './model';
 
 export const BACKEND_ID = 'auto_approve';
 
 interface AutoState {
-  byThread: Record<string, boolean>;
+  /** The level each conversation's toggle sends; absent while it is off. */
+  byThread: Record<string, Level>;
   ran: Record<string, Ran[]>;
   thread: string;
   /** Installed and on for this user: null until the agent answers. */
@@ -31,7 +37,15 @@ export const store = createStore<AutoState>({ byThread: {}, ran: {}, thread: '',
 /** One empty list: a selector that returned a fresh `[]` each call re-rendered without end. */
 const NONE: Ran[] = [];
 
-const onHere = (s: AutoState): boolean => s.available === true && !!s.byThread[s.thread];
+const levelHere = (s: AutoState): Level | null => (s.available === true ? levelOf(s.byThread[s.thread]) : null);
+
+function setLevel(level: Level | null) {
+  store.set((s) => {
+    const byThread = { ...s.byThread };
+    if (level) byThread[s.thread] = level; else delete byThread[s.thread];
+    return { ...s, byThread };
+  });
+}
 
 function Availability() {
   const shell = useShell();
@@ -62,17 +76,19 @@ function AutoButton() {
   const shell = useShell();
   const hubPanel = useStore(nbStore, (s) => s.hubPanel);
   const ok = useStore(store, (s) => s.available === true);
-  const on = useStore(store, onHere);
+  const level = useStore(store, levelHere);
+  const on = level !== null;
   const thread = shell.threadId();
   useEffect(() => { store.set((s) => ({ ...s, thread })); }, [thread]);
   useEffect(() => { void loadPanel(shell); }, [shell.live]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!shell.live || !hubPanel || !ok) return null;
   return (
-    <button type="button" className={`circle autoapprove ${on ? 'on' : ''}`} aria-pressed={on}
-            aria-label="Auto approval for hub commands"
-            title={on ? 'Auto approval is on here: hub commands that only read run without asking. Press to ask for every command again.'
-                      : 'Auto approval: let hub commands that only read (ls, grep, git log …) run without asking, in this conversation'}
-            onClick={() => store.set((s) => ({ ...s, byThread: { ...s.byThread, [s.thread]: !s.byThread[s.thread] } }))}>
+    <button type="button" className={`circle autoapprove ${on ? 'on' : ''} ${level === 'bypass' ? 'bypass' : ''}`}
+            aria-pressed={on} aria-label="Auto approval for hub commands"
+            title={level === 'bypass' ? 'Bypass is on here: almost every hub command runs without asking. Press to ask for every command again.'
+                   : on ? 'Auto approval is on here: hub commands that only read run without asking. Press to ask for every command again.'
+                   : 'Auto approval: let hub commands that only read (ls, grep, git log …) run without asking, in this conversation'}
+            onClick={() => setLevel(on ? null : 'reads')}>
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8"
            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6l-7-3Z" />
@@ -83,14 +99,29 @@ function AutoButton() {
 }
 
 function AutoBanner() {
-  const on = useStore(store, onHere);
+  const level = useStore(store, levelHere);
   const ran = useStore(store, (s) => s.ran[s.thread] || NONE);
-  if (!on) return null;
+  if (!level) return null;
+  const choose = (next: Level) => {
+    if (next === 'bypass' && !window.confirm(BYPASS_CONFIRM)) return;
+    setLevel(next);
+  };
   return (
-    <div className="createbanner autoapprovebanner" role="status">
-      <strong>Auto approval</strong>: hub commands that only read run without asking in this
-      conversation. Anything that writes, deletes, installs, uses the network or runs code still
-      asks you, and says why.
+    <div className={`createbanner autoapprovebanner ${level === 'bypass' ? 'bypass' : ''}`} role="status">
+      <SegmentedControl className="sub" label="How much runs without asking" value={level} onChange={choose}
+        items={[{ id: 'reads', label: 'Reads only', title: 'Commands that only read run without asking' },
+                { id: 'bypass', label: 'Bypass', title: 'Almost every command runs without asking; the dangerous ones still ask' }]} />
+      {level === 'bypass' ? (
+        <p><strong>Bypass</strong>: almost every hub command runs without asking in this
+          conversation. It still asks before deleting your home folder or everything in a folder,
+          sudo, reading keys, reaching another machine (ssh, git push, uploads), running a
+          download, throwing away git work or changing a startup file. It reads the command's
+          words; it is not a sandbox.</p>
+      ) : (
+        <p><strong>Auto approval</strong>: hub commands that only read run without asking in this
+          conversation. Anything that writes, deletes, installs, uses the network or runs code
+          still asks you, and says why.</p>
+      )}
       {ran.length > 0 && (
         <details>
           <summary>{ran.length} ran without asking</summary>
@@ -109,7 +140,7 @@ export const plugin: FrontendPlugin = {
     h.add('composer.top', { Component: AutoBanner });
     h.add('turn', () => ({
       // Sent only while the user has it on for this conversation.
-      request(req) { if (onHere(store.get())) req.extra.autoApprove = true; },
+      request(req) { const level = levelHere(store.get()); if (level) req.extra.autoApprove = level; },
       events: {
         auto_approved(payload: unknown) {
           const entry = ranEntry(payload);

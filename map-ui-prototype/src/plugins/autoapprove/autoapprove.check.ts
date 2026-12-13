@@ -1,5 +1,5 @@
 // npm run check:autoapprove — the auto approval toggle's decisions (stage 329).
-import { available, ranEntry } from './model';
+import { BYPASS_CONFIRM, available, levelOf, ranEntry } from './model';
 
 let failed = 0;
 function ok(cond: unknown, what: string) {
@@ -27,6 +27,13 @@ ok(ranEntry({ command: 'x', by: 'anything' })?.by === 'rules', 'an unknown sourc
 ok(ranEntry({ why: 'no command' }) === null, 'no command: no row');
 ok(ranEntry('ls') === null, 'not an object: no row');
 ok((ranEntry({ command: 'a'.repeat(500) })?.command.length ?? 0) === 300, 'a long command is cut');
+
+ok(ranEntry({ command: 'make', by: 'bypass' })?.by === 'bypass', 'a bypassed command is named so');
+
+ok(levelOf(true) === 'reads', 'a stage-329 conversation (true) is the reads level');
+ok(levelOf('reads') === 'reads' && levelOf('bypass') === 'bypass', 'the two levels');
+ok(levelOf(undefined) === null && levelOf(false) === null && levelOf('all') === null, 'anything else is off');
+ok(/not a sandbox/.test(BYPASS_CONFIRM) && /git push/.test(BYPASS_CONFIRM), 'the confirmation says what still asks and that it is no sandbox');
 
 if (failed) { console.error(`${failed} failed`); process.exit(1); }
 console.log('auto approval: all checks pass');

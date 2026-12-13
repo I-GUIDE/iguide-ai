@@ -354,6 +354,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 324 | [The notebook pane colours Python code](#stage-324) | 2026-12-09 | The user asked for code highlighting in the notebook panel. A small Python tokenizer in the notebook page plugin (`highlight.ts`), not a library, because a dependency changes the lock the deployment builds from. It colours read-only cells, Python-fenced blocks in markdown cells, and the cell editor (a coloured layer under a transparent-text textarea). Its one held rule: the tokens, joined, are the source unchanged. Notebooks whose kernel is not Python are left plain. Frontend only; 323 is the prototype session's approval fix |
 | 329 | [Auto approval for hub commands, a Market plugin](#stage-329) | 2026-12-13 | The user asked for an "auto approval" mode that asks only for dangerous shell commands, as dsh and other agent frameworks do, built as an admin plugin. Every `hub_shell` command asked. `auto_approve` (offer="install", plus a per-conversation composer toggle) runs a command its rules read as only reading, and asks for the rest with the reason. One host change: an ask may name a `kind`, and another plugin's allow of that kind answers it; asks without a kind (rules, users' guards, every other platform_jupyter ask) stay the user's |
 | 330 | [Browser notifications when a turn ends out of sight](#stage-330) | 2026-12-13 | The user asked for browser notifications for an agent's message or an approval notice. A page plugin, `notify`, with a bell in the composer: off until pressed, and the press asks the browser for permission. It notifies only while the tab is hidden or another window has focus, for an answer, a question, an approval the agent waits on, or a failure, and counts them in the tab's title until the user looks again. No agent change: an approval already ends the turn as a question. A browser run caught the title never clearing and paths losing `~`. |
+| 331 | [Bypass, auto approval's second level](#stage-331) | 2026-12-13 | The user asked for a bypass mode that approves almost all commands. A second level of `auto_approve`, chosen in its banner after a confirmation: every `hub_shell` command runs without asking except those `classify.bypass_hold` names (a recursive delete of the home folder, the root, the parent or everything in a folder; sudo; keys or the environment; ssh, git push, uploads, publishing; a shell fed by a pipe or a download run as code; git reset --hard and clean -f; disks, power, every process, schedules; startup files). Only the shell ask is answered; running code, overwrites and deletes through the other hub tools still ask. Lexical, so it stops mistakes, not a model hiding what it runs, and the page says so. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -29721,3 +29722,63 @@ title "● (1) …"; a request that failed with 500 showed "The agent stopped wi
 errors. A real system notification was not shown, because headless Chromium has none; that needs a
 person's browser.
 Full suites, run together: `rag_pipeline/tests` and `tests/` 6882 passed, 42 skipped, 0 failed.
+
+## Stage 331 — Bypass, auto approval's second level {#stage-331}
+
+**Why.** The user asked for a bypass mode that approves almost all commands. Stage 329 runs only
+commands that read, so a working session on the hub (installing a package, running a script,
+moving files, committing) still asked at every step and ended the turn each time.
+
+**How others draw this line.** Claude Code's `bypassPermissions` and Codex's
+`danger-full-access` run everything, and say so; OpenHands asks for what it rates HIGH. A floor
+of a few things that cannot be taken back is the common middle, which is what this is.
+
+**What was built.** A level on the same plugin, not a new plugin: the request field
+`autoApprove` takes `"reads"` (also `true`, the stage-329 page's shape) or `"bypass"`; anything
+else is off. In bypass `_before_tool` asks `classify.bypass_hold(cmd)` instead of the reads
+rules and approves everything it does not name, with the same `hub_shell` kind, so the host
+rule of stage 329 is unchanged and the agent core has no change in this stage. What still asks:
+
+- a recursive delete (`rm -r`, `find -delete` or `-exec rm` with no narrowing test) aimed at the
+  root, the home folder, the parent, `.`, `*`, or a top-level directory;
+- `sudo`, `su`, `doas`, `pkexec`;
+- any argument that names a place keys are kept (the reads rules' `_SECRET`), and `printenv`, a
+  bare `env`, `set` or `export`;
+- `ssh`, and `scp`/`sftp`/`rsync` to a host; `git push`; curl or wget sending data (`-d`, `-F`,
+  `-T` and the rest); `twine`, `gh`, and `publish`;
+- text piped into a shell; a download piped into an interpreter or run through `$(…)`;
+- `git reset --hard`, `git clean -f`/`--force`;
+- `mkfs*`, `wipefs`, `fdisk`, `shred`, `dd of=/dev/…`; `shutdown`, `reboot`; `kill -1` and
+  `pkill -u`; `crontab`, `at`; `eval`; a fork bomb;
+- a write to a startup or configuration file (`~/.bashrc`, `.git/hooks`, `.git/config`,
+  `sitecustomize.py`, a `.pth`), by redirection or by `tee`/`cp`/`mv`/`sed`;
+- a command over 2,000 characters, one with control characters, or one whose quotes do not close.
+
+Bypass never asks the auditing model, and it has its own per-turn limit, `PER_TURN_BYPASS` = 100.
+The write guard of stage 329 (a hub write to `PATH`, `.git` or a startup file asks) applies in
+both levels. Only the `hub_shell` ask is answered: `hub_run_code`, conda environments, overwrites,
+deletes and reverts carry no kind and still ask, as does every rule and user guard.
+
+**On the page.** The banner of stage 329 gains a choice, "Reads only" or "Bypass". Bypass is
+chosen only after a confirmation that says what still asks and that the check is not a sandbox;
+cancelling leaves the reads level. While it is on, the toggle and the banner are amber and the
+banner says the same. Each command it ran is listed with "bypass" as its source.
+
+**What it is not.** The check reads the command's words. It stops a slip (`rm -rf ~` for
+`rm -rf ~/tmp`), not a model that hides what it runs: `$(printf rm) -rf ~` passes. Choosing bypass
+is the user trusting the agent with their hub, which is why it is behind a confirmation, per
+conversation, and off by default.
+
+**Verified.** `test_bypass.py`: 26 commands that run, 49 that still ask with the right reason,
+the guard (a reads-level ask that bypass runs, a read keeps its reason, the floor asks with
+"Bypass left this one to you", a startup write still asks, no auditor, its own limit, the event
+marked `bypass`, the prompt), the real registry with platform_jupyter, the other hub asks not
+answered, and an unknown level off. One stage-329 test was rewritten for the field's new shape.
+Frontend: `check:autoapprove` (19), `tsc`, all 36 `check:*` scripts and `npm run build`. In a
+browser against a local agent (AGENT_MODE=local, a placeholder hub, the plugin installed): the
+toggle showed "Reads only | Bypass"; cancelling the confirmation kept the reads level; accepting
+it turned the banner and toggle amber; the turn sent `autoApprove: "bypass"`; a streamed
+`auto_approved` event listed "pip install -U pandas" as bypassed; "Reads only" sent `"reads"`;
+the toggle off sent nothing. No page errors. No live hub command ran.
+Full suites, run together: `rag_pipeline/tests` and `tests/` 6968 passed, 42 skipped, 0 failed;
+the tests that read AGENTS.md or this document passed again after both were edited.
