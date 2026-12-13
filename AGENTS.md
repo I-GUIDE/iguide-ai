@@ -471,7 +471,8 @@ events it sends (`Plugin.events`, stage 138). New attach points are for the sing
   the same kind answers it: `auto_approve`, a Market plugin the user installs and turns on per
   conversation, answers platform_jupyter's `hub_shell` ask for a command its rules read as only
   reading, or, at the bypass level the user confirms (stage 331), for any command
-  `classify.bypass_hold` does not hold. Give an ask a kind only where a user may choose to have it answered for them; a rule's
+  `classify.bypass_hold` does not hold, and for a `hub_run_code` run whose program
+  `code_check.hold` passes (stage 332; the reads level never answers a run). Give an ask a kind only where a user may choose to have it answered for them; a rule's
   ask, a user's guard and a deny are never answered, and a plugin the user paused answers nothing.
 - **`after_tool` sees a result and cannot change it.** It runs in `run_tool_with_memo`, the one
   path both loops' calls take, only for a call that ran: not for a refusal, and not for a repeat

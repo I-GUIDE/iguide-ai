@@ -10,7 +10,9 @@
 //
 // Bypass (stage 331) is the second level, chosen in the banner after a confirmation: almost every
 // hub command runs without asking, and only the dangerous ones (classify.bypass_hold on the
-// agent) still do. The toggle and the banner turn amber while it is on.
+// agent) still do. The toggle and the banner turn amber while it is on. Since stage 332 bypass
+// also runs the conversation's code on the hub (`hub_run_code`, with "Code on hub" on) when the
+// agent's code check (auto_approve/code_check.py) passes it; such a run is listed as "Code run".
 import { useEffect } from 'react';
 import { fetchPlugins } from '../../agentClient';
 import { SWITCHES_EVENT, type ToolSwitches, fetchToolSwitches } from '../../toolSwitches';
@@ -112,11 +114,12 @@ function AutoBanner() {
         items={[{ id: 'reads', label: 'Reads only', title: 'Commands that only read run without asking' },
                 { id: 'bypass', label: 'Bypass', title: 'Almost every command runs without asking; the dangerous ones still ask' }]} />
       {level === 'bypass' ? (
-        <p><strong>Bypass</strong>: almost every hub command runs without asking in this
-          conversation. It still asks before deleting your home folder or everything in a folder,
-          sudo, reading keys, reaching another machine (ssh, git push, uploads), running a
-          download, throwing away git work or changing a startup file. It reads the command's
-          words; it is not a sandbox.</p>
+        <p><strong>Bypass</strong>: almost every hub command, and the code the agent runs on the
+          hub, runs without asking in this conversation. It still asks before deleting your home
+          folder or everything in a folder, sudo, reading keys, reaching another machine (ssh, git
+          push, uploads), running a download, throwing away git work or changing a startup file,
+          and before code that starts other programs, sends data out or writes outside the
+          conversation's folder. It reads the words; it is not a sandbox.</p>
       ) : (
         <p><strong>Auto approval</strong>: hub commands that only read run without asking in this
           conversation. Anything that writes, deletes, installs, uses the network or runs code
@@ -125,7 +128,9 @@ function AutoBanner() {
       {ran.length > 0 && (
         <details>
           <summary>{ran.length} ran without asking</summary>
-          <ul>{ran.slice(-8).map((r, i) => <li key={i}><code>{r.command}</code> — {r.why}</li>)}</ul>
+          <ul>{ran.slice(-8).map((r, i) => (
+            <li key={i}>{r.tool === 'hub_run_code' ? 'Code run: ' : ''}<code>{r.command}</code> — {r.why}</li>
+          ))}</ul>
         </details>
       )}
     </div>

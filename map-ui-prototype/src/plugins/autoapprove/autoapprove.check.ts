@@ -29,6 +29,12 @@ ok(ranEntry('ls') === null, 'not an object: no row');
 ok((ranEntry({ command: 'a'.repeat(500) })?.command.length ?? 0) === 300, 'a long command is cut');
 
 ok(ranEntry({ command: 'make', by: 'bypass' })?.by === 'bypass', 'a bypassed command is named so');
+ok(ranEntry({ command: 'ls' })?.tool === 'hub_shell', 'a row without a tool is a hub command');
+ok(ranEntry({ command: 'Python, 3 lines: print(1)', by: 'bypass', tool: 'hub_run_code' })?.tool === 'hub_run_code',
+   'a code run is named so');
+ok(ranEntry({ command: 'x', tool: 'rm' })?.tool === 'hub_shell', 'an unknown tool reads as a hub command');
+ok(BYPASS_CONFIRM.includes('Code on hub') && BYPASS_CONFIRM.includes('sends data out'),
+   'the confirmation says code runs too, and what still asks');
 
 ok(levelOf(true) === 'reads', 'a stage-329 conversation (true) is the reads level');
 ok(levelOf('reads') === 'reads' && levelOf('bypass') === 'bypass', 'the two levels');

@@ -70,8 +70,26 @@ def test_while_chosen_execute_code_is_left_out_and_hub_run_code_is_bound():
 def test_every_run_asks_and_shows_the_code():
     d = pj._before_tool({"name": hub_run.TOOL, "args": {"code": "import os\nprint(os.listdir('.'))"}}, None)
     assert d.verdict == "ask" and "print(os.listdir('.'))" in d.reason and "as you" in d.reason
+    assert d.kind == pj.RUN_KIND, "the user's bypass may answer it (stage 332)"
+
+
+def test_the_card_shows_the_whole_program():
+    """It used to show 12 lines and "… (28 more lines)", which could not be opened (stage 332)."""
     long = "\n".join(f"x{i} = {i}" for i in range(40))
-    assert "28 more lines" in pj._before_tool({"name": hub_run.TOOL, "args": {"code": long}}, None).reason
+    reason = pj._before_tool({"name": hub_run.TOOL, "args": {"code": long}}, None).reason
+    assert "x0 = 0" in reason and "x39 = 39" in reason and "more lines" not in reason
+    assert "40 lines" in reason
+
+
+def test_a_program_longer_than_the_card_says_it_is_cut():
+    code = "\n".join(f"v{i} = {i}" for i in range(6000))
+    reason = hub_run.question({"name": hub_run.TOOL, "args": {"code": code}})
+    assert len(reason) < hub_run.CARD_CHARS + 500 and "more lines, not shown" in reason
+
+
+def test_backticks_in_the_code_cannot_close_the_card():
+    reason = hub_run.question({"name": hub_run.TOOL, "args": {"code": 's = """```"""\nprint(s)'}})
+    assert "````python" in reason and reason.rstrip().endswith("````")
 
 
 class FakeHub:

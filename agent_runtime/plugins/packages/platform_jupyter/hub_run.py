@@ -15,11 +15,14 @@ with each turn; the agent cannot choose it. While it is on:
 
 Every run asks the user first (the plugin's ``before_tool``): the code was written by a model that
 may have read untrusted text, and on the hub it reaches the user's files and the network, which
-the sandbox does not.
+the sandbox does not. The one exception is the user's own choice: in a conversation where they
+turned on auto approval's bypass level, a run its code check passes goes without the card (stage
+332, ``auto_approve.code_check``). The ask carries the kind ``hub_run_code`` for that.
 """
 from __future__ import annotations
 
 import contextvars
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
@@ -148,14 +151,27 @@ def run_code(hub: Hub, session: str, code: str, timeout_seconds: Optional[int] =
     return out
 
 
+#: The card shows the whole program up to this many characters (stage 332). It used to show 12
+#: lines and "… (N more lines)", which could not be opened, so the user approved code they could
+#: not read: where it saved, what it sent. Bypass's check (``auto_approve.code_check.MAX_CHARS``)
+#: approves nothing longer, so a program the card cuts is always one the user is asked about.
+CARD_CHARS = 40_000
+
+
 def question(call: Dict[str, Any]) -> Optional[str]:
     if call.get("name") != TOOL:
         return None
-    code = str((call.get("args") or {}).get("code") or "")
-    lines = code.strip().splitlines()
-    shown = "\n".join(lines[:12]) + (f"\n… ({len(lines) - 12} more lines)" if len(lines) > 12 else "")
+    code = str((call.get("args") or {}).get("code") or "").strip("\n")
+    shown = code
+    if len(code) > CARD_CHARS:
+        cut = code[:CARD_CHARS].rsplit("\n", 1)[0]
+        shown = cut + f"\n# … {len(code.splitlines()) - len(cut.splitlines())} more lines, not shown"
+    # A fence longer than any run of backticks in the code, so the code cannot close it.
+    longest = max((len(r) for r in re.findall(r"`+", shown)), default=0)
+    fence = "`" * max(3, longest + 1)
+    count = len(code.splitlines())
     return ("Run this code on your JupyterHub, as you? It can read and change your hub files and use "
-            f"the hub's network.\n\n```python\n{shown}\n```")
+            f"the hub's network. {count} line{'s' if count != 1 else ''}:\n\n{fence}python\n{shown}\n{fence}")
 
 
 def tool(call_tool: Any) -> Any:
@@ -174,4 +190,5 @@ def tool(call_tool: Any) -> Any:
                      "files it writes come back into the working directory with a file_id and a "
                      "download, as execute_code's outputs do. Print what the user should see. "
                      f"`timeout_seconds` default {RUN_SECONDS}, at most {MAX_SECONDS}. The user approves "
-                     "each run."))
+                     "each run, unless they turned on bypass in this conversation and the code "
+                     "passes its check."))

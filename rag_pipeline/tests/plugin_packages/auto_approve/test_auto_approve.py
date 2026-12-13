@@ -273,8 +273,11 @@ def test_not_installed_every_command_asks_as_before(mode_on, monkeypatch):
 
 
 def test_platform_jupyters_other_asks_carry_no_kind():
-    for call in ({"name": "hub_run_code", "args": {"code": "print(1)"}},
-                 {"name": "hub_manage", "args": {"action": "delete", "path": "x"}},
+    """A run of code carries its own kind since stage 332 (bypass answers it after a check of the
+    program, test_code_check.py); the overwrite and the delete still carry none."""
+    d = pj._before_tool({"name": "hub_run_code", "args": {"code": "print(1)"}}, None)
+    assert d.verdict == ASK and d.kind == pj.RUN_KIND
+    for call in ({"name": "hub_manage", "args": {"action": "delete", "path": "x"}},
                  {"name": "hub_save", "args": {"source": "a", "to": "b", "replace": True}}):
         d = pj._before_tool(call, None)
         assert d.verdict == ASK and d.kind == "", call
