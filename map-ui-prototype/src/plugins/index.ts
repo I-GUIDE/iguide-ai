@@ -33,6 +33,7 @@ export const AVAILABLE: Available[] = [
   { id: 'create', needs: ['tools'], backend: 'create_mode', load: () => import('./create') },
   { id: 'hubfiles', needs: ['notebook'], backend: 'platform_jupyter', load: () => import('./hubfiles') },
   { id: 'autoapprove', needs: ['hubfiles'], backend: 'auto_approve', load: () => import('./autoapprove') },
+  { id: 'notify', load: () => import('./notify') },
   { id: 'admin', allowed: (cfg) => routeAllows(cfg, '/agent/admin/changes'),
     deniedWhy: 'only an admin starts admin mode\'s runs', load: () => import('./admin') },
 ];

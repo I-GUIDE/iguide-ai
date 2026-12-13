@@ -353,6 +353,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 322.1 | [A cell range past the notebook's end is refused, and a run names its cells both ways](#stage-322-1) | 2026-12-09 | On the prototype, deepseek-v4-flash passed `cells='1-3'` for a three-cell notebook, counting from 1 as the steps and the pane do. The range was clamped to indexes 1 and 2, the first cell never ran, and the identical call failed twice on a NameError. In a second turn it ran `cells='1'` four times, meaning cells 1 to 4. A range past the end, or reversed, is now refused with the valid indexes and the word that `cells` counts from 0. The descriptions say so, and `notebook_execute`'s result adds `ran_cells` ("cell 2 of 3 (index 1)"). Notebook package only |
 | 324 | [The notebook pane colours Python code](#stage-324) | 2026-12-09 | The user asked for code highlighting in the notebook panel. A small Python tokenizer in the notebook page plugin (`highlight.ts`), not a library, because a dependency changes the lock the deployment builds from. It colours read-only cells, Python-fenced blocks in markdown cells, and the cell editor (a coloured layer under a transparent-text textarea). Its one held rule: the tokens, joined, are the source unchanged. Notebooks whose kernel is not Python are left plain. Frontend only; 323 is the prototype session's approval fix |
 | 329 | [Auto approval for hub commands, a Market plugin](#stage-329) | 2026-12-13 | The user asked for an "auto approval" mode that asks only for dangerous shell commands, as dsh and other agent frameworks do, built as an admin plugin. Every `hub_shell` command asked. `auto_approve` (offer="install", plus a per-conversation composer toggle) runs a command its rules read as only reading, and asks for the rest with the reason. One host change: an ask may name a `kind`, and another plugin's allow of that kind answers it; asks without a kind (rules, users' guards, every other platform_jupyter ask) stay the user's |
+| 330 | [Browser notifications when a turn ends out of sight](#stage-330) | 2026-12-13 | The user asked for browser notifications for an agent's message or an approval notice. A page plugin, `notify`, with a bell in the composer: off until pressed, and the press asks the browser for permission. It notifies only while the tab is hidden or another window has focus, for an answer, a question, an approval the agent waits on, or a failure, and counts them in the tab's title until the user looks again. No agent change: an approval already ends the turn as a question. A browser run caught the title never clearing and paths losing `~`. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -29667,3 +29668,55 @@ hub, and nothing was deployed.
 Full suites: `rag_pipeline/tests` 6720 passed, 40 skipped, 0 failed; `tests/` 161 passed, 3
 skipped. The 21 test files that read AGENTS.md or this document passed again after both were
 edited.
+
+
+## Stage 330 — Browser notifications when a turn ends out of sight {#stage-330}
+
+**Why.** The user asked for browser notifications for an agent's message or an approval notice. A
+turn runs for minutes, and an approval stops it until the user answers, so someone who switched to
+another tab finds out only when they come back. Since stage 329 a hub command that is not read-only
+still waits on the user, which makes the wait more common.
+
+**What was built.** A page plugin, `map-ui-prototype/src/plugins/notify/`, and nothing else: no
+agent plugin, no request field, no change to the shell. An approval already ends the turn as a
+question (stage 108, `agent_runtime/ask_user.py`), so the turn's result is the one place to look,
+through the `turn` slot's `result` hook.
+
+- **A bell in the composer, off by default.** Pressing it turns notifications on (a page setting,
+  `notify`) and, the first time, asks the browser for permission, because a browser asks only on a
+  gesture. The setting is per browser, like the page's other settings. The bell sits in the
+  composer because the connection settings, where the map's spatial switch lives, are hidden in
+  demo and token mode, and token mode is the deployment.
+- **Only out of sight.** It notifies while the tab is hidden or another window has focus, never
+  over a page the user is reading, and never in a replay.
+- **What it says.** "The agent is waiting for your approval" (kept on screen until dismissed), "The
+  agent has a question", "The agent stopped with an error", or "The agent answered", each with one
+  plain line of the text, cut to 140 characters, because a notification can sit on a lock screen.
+  Code blocks are left out. One notification per conversation, so a newer one replaces the older.
+  Clicking it brings the page forward.
+- **A failure with no result.** A turn whose stream broke never reaches `result`. `request` runs
+  only for a turn the user sent, not for a panel button's run (stage 187), so a `settle` after
+  `request` with no `result`, on a turn the user did not stop, is that failure.
+- **The tab's title counts what waits,** with a mark when one of them needs the user, and goes back
+  to the page's own title when the user looks again. This is also what remains where the browser
+  has no notifications (an http page other than localhost) or the user blocked them, and the bell's
+  tooltip says which; the bell is drawn struck through while it is on but cannot notify.
+
+**Two bugs a browser run found, after `tsc` and the check script passed.** The title never cleared:
+the effect that restores it read the page's title again when the count fell to 0, and by then that
+title carried the count, so it "restored" the counted one and each later notice added another
+`(1)`. It now reads the title only when the first notice arrives. And the reduction to plain text
+dropped every `~` and `_`, so "in `~/proj`" read "in /proj" and `my_file.csv` lost its underscore;
+it now removes only backticks, `*`, `**`, `__` and `~~`.
+
+**Verified.** `npm run check:notify` (23 checks: each kind of notice, the plain line, paths kept,
+when to notify, the title, the bell's tooltip). `tsc`, all 36 `check:*` scripts and `npm run build`
+pass. In a browser with a stand-in `Notification` and the tab's visibility and focus controlled,
+against mocked streams: with the bell off nothing was shown; pressing it asked for permission once;
+a turn that ended while the user was looking showed nothing; one that ended with another window
+focused showed "The agent answered" with "Done The mean slope is 4.2 degrees." and titled the tab
+"(1) …", and focusing the page put the title back; an approval while hidden showed "The agent is
+waiting for your approval", "Run rm -r build in ~/proj on your hub?", kept on screen, with the
+title "● (1) …"; a request that failed with 500 showed "The agent stopped with an error". No page
+errors. A real system notification was not shown, because headless Chromium has none; that needs a
+person's browser.
