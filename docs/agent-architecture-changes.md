@@ -29720,3 +29720,4 @@ waiting for your approval", "Run rm -r build in ~/proj on your hub?", kept on sc
 title "● (1) …"; a request that failed with 500 showed "The agent stopped with an error". No page
 errors. A real system notification was not shown, because headless Chromium has none; that needs a
 person's browser.
+Full suites, run together: `rag_pipeline/tests` and `tests/` 6882 passed, 42 skipped, 0 failed.
