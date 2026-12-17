@@ -333,6 +333,23 @@ def refusal(owner: Optional[str], now: Optional[datetime] = None) -> Optional[Di
     }
 
 
-__all__ = ["credit_limit", "spent", "record", "charge", "owner_key", "refusal", "resets_at", "today",
+def remaining(owner: Optional[str], now: Optional[datetime] = None) -> Dict[str, Any]:
+    """What this user may still spend today, in credits (stage 333).
+
+    ``remaining`` and ``limit`` are None when no limit applies: an unlimited override, a
+    deployment with no limit, or a caller identified by nobody, whom the chat never limits."""
+    when = resets_at(now)
+    if not owner:
+        return {"limited": False, "limit": None, "spent": 0.0, "remaining": None,
+                "unit": "credits", "day": today(now).isoformat(), "resetsAt": when}
+    used = spent(owner, now)
+    limit = limits_for(owner)["credits"]
+    left = None if limit is None else max(0.0, round(limit - used["credits"], 6))
+    return {"limited": limit is not None, "limit": limit, "spent": used["credits"],
+            "remaining": left, "unit": "credits", "day": today(now).isoformat(),
+            "resetsAt": when}
+
+
+__all__ = ["credit_limit", "remaining", "spent", "record", "charge", "owner_key", "refusal", "resets_at", "today",
            "UNLIMITED", "override_for", "limits_for", "parse_limit", "set_override",
            "reset_today", "history"]

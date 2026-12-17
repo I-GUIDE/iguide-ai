@@ -959,6 +959,36 @@ def _user_usage_view(user_id: str) -> dict:
     }
 
 
+@app.route('/agent/usage', methods=['GET'])
+def agent_usage_today():
+    """The caller's remaining credit for today (stage 333).
+
+    Signed in exactly as `/agent/chat/stream` is: `_require_user()` (the platform's token in token
+    mode, or the caller the gateway forwarded), then the same API-key gate. The answer is the
+    caller's own and names no one: `limit`, `spent` and `remaining` in credits, `limited`, `day`
+    and `resetsAt`. `remaining` is null when no limit applies, which includes a caller identified
+    by nobody (the service key, dev and local modes), whom the chat never limits.
+    """
+    try:
+        user = _require_user()
+    except identity.IdentityError as exc:
+        return _identity_error_response(exc)
+    try:
+        _require_agent_chat_api_key(user)
+    except PermissionError as exc:
+        return jsonify({"error": str(exc)}), 403
+    except RuntimeError:
+        return jsonify({"error": "Server misconfiguration: API key not set"}), 500
+    from agent_runtime import usage_limit
+
+    owner = getattr(user, "id", None) if user is not None else None
+    try:
+        return jsonify(usage_limit.remaining(owner))
+    except Exception:  # noqa: BLE001 - say it failed, never invent a number
+        logger.warning("daily usage read failed", exc_info=True)
+        return jsonify({"error": "Usage is unavailable right now."}), 503
+
+
 # `<path:...>` because a CILogon id is a URL (`http://cilogon.org/serverE/users/1`). Encoded or
 # not, it reaches the handler intact; two tests hold that.
 @app.route('/agent/admin/users/<path:user_id>/usage', methods=['GET'])
