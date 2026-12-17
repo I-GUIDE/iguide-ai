@@ -6029,3 +6029,9 @@ rather than from the previous one.
   - No `max_tokens`.
 - **Why 240:** the longest gap between Lumen completions inside a prod turn on 2026-10-19 was 44 s (295 calls, p99 33 s).
 - **Tests:** `test_llm_request_timeout.py` (36): a construction-site scan, the limits on every built client, and a local stalled server (plain, stream, async, bound tools) that ends at the timeout with the expected request count. The supervisor stops after one timeout. Also green on the deployed pins (openai 3.14.1).
+
+## 2026-12-17 · M8.137 · A user can read their own usage (architecture S74.3)
+
+- **Change:** `GET /agent/usage` returns the signed-in caller's spending today, limit, credits left, reset time and last seven days. It reads the ledger that enforces the limit. No parameter can name another user; that stays the admin route.
+- **Unidentified callers** (service key, dev, local) get `{"metered": false}`.
+- **Tests:** `test_my_usage_endpoint.py` (5).

@@ -11587,6 +11587,21 @@ consistent in case of the automatic model swap because of usage."
 - The daily ledger is per process and per host. A second worker or host would need a shared
   store.
 
+### Stage S74.3 A user can read their own usage (2026-12-17)
+
+- **Why.** A user learned what they had spent only from the `usage.today` of a turn that had just
+  finished, or from the refusal once the budget was gone. The only read route was the admin one
+  (S74.1), which answers 403 to everyone above role 2.
+- **The route.** `GET /agent/usage` returns the caller's own `today`, `limits`, `remaining`,
+  `resetsAt` and the last seven days as `recent`. The figures come from the ledger that enforces
+  the limit, so the two cannot disagree. An admin's override is the limit shown.
+- **Whose usage.** The access token decides, and no parameter can name another user. The response
+  does not echo the user's id.
+- **A caller nobody identifies** (the service key, dev and local modes) gets `{"metered": false}`.
+  Zeros would read as "you have spent nothing of a limit", and there is no limit.
+- **Tests.** `test_my_usage_endpoint.py` (5).
+- **Not done.** The map UI does not show it.
+
 ## Stage 75 — A layer with NaN in its attributes still reaches the map {#stage-75}
 
 **Why.** Round r59 of the GIS assessment log (2026-10-17 01:12 UTC, Lumen deepseek-v4-flash)
