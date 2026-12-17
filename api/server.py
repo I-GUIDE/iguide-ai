@@ -1377,6 +1377,55 @@ def agent_conversation_delete(memory_id):
         return jsonify({"error": f"Internal server error: {exc}"}), 500
 
 
+@app.route('/agent/usage', methods=['GET'])
+def agent_my_usage():
+    """
+    The signed-in caller's own usage today, what is left, and the last seven days.
+    ---
+    tags:
+      - agent
+    produces:
+      - application/json
+    responses:
+      200:
+        description: >-
+          `{ metered: true, today: {credits, coins, usd, turns}, limits: {credits}, remaining:
+          {credits}, resetsAt, recent: [{day, credits, coins, usd, turns}] }`. A limit (and
+          `remaining`) of `null` means unlimited. A credit is one NCSA Lumen coin or one dollar of
+          OpenAI. `{ metered: false }` alone means the caller is not a signed-in user (the service
+          key, dev and local modes), so nothing is counted or limited.
+      401:
+        description: The access token expired. Refresh it and retry.
+      403:
+        description: Not signed in (`reason` is `not_signed_in`), or the role may not use the agent.
+    """
+    # Whose usage comes from the token and nowhere else: no parameter can name another user.
+    # Another user's is the admin route below.
+    try:
+        user = _require_user()
+    except identity.IdentityError as exc:
+        return _identity_error_response(exc)
+    owner = getattr(user, "id", None) if user is not None else None
+    if not owner:
+        response = jsonify({"metered": False})
+    else:
+        from agent_runtime import usage_limit
+
+        today, limits = usage_limit.spent(owner), usage_limit.limits_for(owner)
+        limit = limits["credits"]
+        response = jsonify({
+            "metered": True,
+            "today": today,
+            "limits": limits,
+            "remaining": {"credits": None if limit is None
+                          else round(max(0.0, limit - today["credits"]), 8)},
+            "resetsAt": usage_limit.resets_at(),
+            "recent": usage_limit.history(owner, days=7),
+        })
+    response.headers["Cache-Control"] = "no-store"      # it changes with every turn
+    return response
+
+
 # Admins are role 2 (Admin) or 1 (Super admin) on the platform's scale, which runs backwards: a
 # lower number is more privileged (agent_runtime/identity.py). Same rule as the platform
 # backend's authorizeRole(Role.ADMIN).
