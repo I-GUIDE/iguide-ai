@@ -356,6 +356,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 330 | [Browser notifications when a turn ends out of sight](#stage-330) | 2026-12-13 | The user asked for browser notifications for an agent's message or an approval notice. A page plugin, `notify`, with a bell in the composer: off until pressed, and the press asks the browser for permission. It notifies only while the tab is hidden or another window has focus, for an answer, a question, an approval the agent waits on, or a failure, and counts them in the tab's title until the user looks again. No agent change: an approval already ends the turn as a question. A browser run caught the title never clearing and paths losing `~`. |
 | 331 | [Bypass, auto approval's second level](#stage-331) | 2026-12-13 | The user asked for a bypass mode that approves almost all commands. A second level of `auto_approve`, chosen in its banner after a confirmation: every `hub_shell` command runs without asking except those `classify.bypass_hold` names (a recursive delete of the home folder, the root, the parent or everything in a folder; sudo; keys or the environment; ssh, git push, uploads, publishing; a shell fed by a pipe or a download run as code; git reset --hard and clean -f; disks, power, every process, schedules; startup files). Only the shell ask is answered; running code, overwrites and deletes through the other hub tools still ask. Lexical, so it stops mistakes, not a model hiding what it runs, and the page says so. |
 | 333 | [The caller's remaining credit for today](#stage-333) | 2026-12-17 | The user asked for an endpoint that returns a user's remaining credit for the day, signed in with the user's token like the main agent entrance. `GET /agent/usage` runs the chat stream's own sign-in (`_require_user`, then the API-key gate) and returns the caller's `limit`, `spent` and `remaining` in credits, with `day` and `resetsAt`. It names no one and needs no admin role. `remaining` is null when no limit applies. |
+| 335 | [Hub transfers stream, and may be 5 GB](#stage-335) | 2026-12-18 | The user asked to lift the hub's 50 MB limit to 5 GB. Every transfer between the agent and the user's JupyterHub (files sent for a run, what a run copies back, `hub_fetch`, `hub_save`, a notebook test's inputs) read the whole file into memory and sent it as one base64 JSON body; measured, a 256 MiB file peaked the agent at 1,336 MiB, so 5 GB would need about 26 GB. Uploads now go in 8 MiB pieces through jupyter_server's chunked save (halved on a 413, down to JupyterLab's 1 MiB), downloads stream from the server's `files/` endpoint to disk, and the four limits are one constant, `TRANSFER_MB`, at 5 GB. A 1 GiB round trip peaked at 111 MiB. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -29840,3 +29841,58 @@ the gateway sends.
 Full suites, run together: `rag_pipeline/tests` and `tests/` 6981 passed, 42 skipped, 0 failed.
 After the stage was renumbered to 333, the tests that read AGENTS.md or this document and the two
 usage test files passed again.
+
+---
+
+## Stage 335 — Hub transfers stream, and may be 5 GB {#stage-335}
+
+**Why.** The user asked to lift the hub's 50 MB limit to 5 GB, after a 50-file upload raised the
+question of what the hub path allows. Four constants held the same 50 MB: `UPLOAD_MB` (all the
+files one hub run or notebook test sends), `BACK_MB` in `hub_run.py` and in `hub_plugins.py` (what
+one run copies back) and `FETCH_MB` in `hub_files.py` (one `hub_fetch` or `hub_save`). The limit
+was not arbitrary. `Hub.put_file` read the file whole, base64-encoded it and sent it as one JSON
+body, and `Hub.read_file` did the reverse. Measured on the development Mac against a real
+jupyter_server 2.15: a 256 MiB file took the agent process from 55 MiB to 1,336 MiB peak, about
+five times the file. At 5 GB that is about 26 GB per transfer, inside a container that serves
+every user's turns.
+
+**What changed** (`agent_runtime/plugins/packages/platform_jupyter/`):
+
+- `Hub.put_path(path, local_file)` uploads without reading the file whole. A file that fits one
+  piece (`CHUNK_BYTES`, 8 MiB) is one plain PUT, as before. A larger one goes through
+  jupyter_server's chunked save (`LargeFileManager`, the default contents manager): `chunk` 1
+  writes, 2, 3, … append, -1 appends the last. A 413 from a proxy halves the piece and resends it,
+  down to 1 MiB, which is the piece JupyterLab's own upload uses, so a hub whose users can upload
+  through the browser accepts it. Below that the error says the hub refuses uploads of that size.
+  `put_file(path, bytes)` goes through the same loop.
+- `Hub.download(path, dest)` streams the server's `files/<path>` endpoint to `dest.part` and
+  renames it, so a partial copy never sits at `dest`. It checks the byte count against
+  `Content-Length`, and refuses a file that would leave less than 2 GB free on the agent's disk
+  (the VM's root disk filled on 2026-11-27 and took the service down for three days); the file
+  stays on the hub and the run's result says why.
+- Every caller uses them: `hub_run.run_code` (inputs and copy-back), `hub_plugins.run`, `hub_fetch`,
+  `hub_save` and a notebook test's inputs. `hub_project`'s text reads and writes keep `read_file`
+  and `put_file`; they are capped at their own text limit.
+- `TRANSFER_MB = 5 * 1024` in `hub.py`, and the four constants are it. Messages print "5 GB".
+
+**Not changed, and worth knowing before sending 5 GB.** A hub run's inputs are sent again on every
+run; nothing on the hub is reused between runs. What a run copies back is written to the working
+directory and then copied into the file store (`create_output_file_from_path`), so 5 GB back takes
+10 GB of the agent's disk. A transfer holds one of agent-api's four gunicorn threads for as long as
+it runs. The real hub's network rate was not measured; on loopback 1 GiB went up in 6.7 s and came
+back in 0.9 s.
+
+**Verified.** `test_hub_transfers.py` (7 tests, fake transport): the 5 GB limits, one plain PUT for
+a small or empty file, numbered pieces ending in -1 that join to the file, a 413 halving the piece,
+a hub refusing even the smallest piece, and no token in that error. Three tests in
+`test_real_jupyter_server.py` run a real jupyter_server: a 5.0 MiB random file goes up in six 1 MiB
+pieces and comes back streamed byte for byte with no `.part` left; a download that would cut into
+the disk reserve is refused and leaves nothing; a missing file is a 404 HubError and leaves nothing.
+The fakes in `test_hub_run.py`, `test_hub_plugins.py` and `test_hub_project.py` gained `put_path`
+and `download`. Measured with the same real server: 1 GiB up and back, identical, with the agent
+process at 59 MiB before and 111 MiB peak after.
+
+Full suites: 6994 passed, 14 failed, every one of which also fails on the base on this Mac (the
+13 of stage 334's run, plus `test_the_contents_api_alone_would_have_left_the_files_in_the_trash`,
+whose trash lands outside `XDG_DATA_HOME` on macOS). The real hub was not exercised.
+

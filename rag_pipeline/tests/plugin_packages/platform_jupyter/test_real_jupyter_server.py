@@ -185,3 +185,44 @@ def test_a_kernel_the_server_lacks_names_the_ones_it_has(server):
     got = _run(server)
     assert "python3-gis" in got["hub_error"] and "python3" in got["hub_error"].split("it has")[1]
     assert _left(server) == []
+
+
+# --- stage 335: transfers stream, so the limit can be 5 GB --------------------------------------
+
+def test_a_file_goes_up_in_pieces_and_comes_back_streamed(server, tmp_path, monkeypatch):
+    monkeypatch.setattr(hubmod, "CHUNK_BYTES", 2 ** 20)      # 5.5 MB -> six pieces
+    data = os.urandom(5 * 2 ** 20 + 12345)
+    src = tmp_path / "big.bin"
+    src.write_bytes(data)
+    hub = _factory(server["url"])(os.environ["AGENT_PLATFORM_JUPYTER_URL"], USER, TOKEN)
+    hub.ensure_server()
+    hub.make_dir("xfer")
+    assert hub.put_path("xfer/big.bin", src) == len(data)
+    assert (server["root"] / "xfer/big.bin").read_bytes() == data
+    back = tmp_path / "out" / "big.bin"
+    assert hub.download("xfer/big.bin", back) == len(data)
+    assert back.read_bytes() == data
+    assert not back.with_name("big.bin.part").exists()
+
+
+def test_a_download_that_would_fill_the_disk_is_refused(server, tmp_path, monkeypatch):
+    import shutil as _sh
+    hub = _factory(server["url"])(os.environ["AGENT_PLATFORM_JUPYTER_URL"], USER, TOKEN)
+    hub.ensure_server()
+    hub.put_file("small.bin", b"x" * 1000)
+    monkeypatch.setattr(hubmod.shutil, "disk_usage",
+                        lambda p: _sh._ntuple_diskusage(10 ** 12, 10 ** 12, hubmod.DISK_RESERVE_BYTES))
+    dest = tmp_path / "small.bin"
+    with pytest.raises(hubmod.HubError, match="free"):
+        hub.download("small.bin", dest)
+    assert not dest.exists() and not dest.with_name("small.bin.part").exists()
+
+
+def test_a_missing_file_is_a_hub_error_and_leaves_nothing(server, tmp_path):
+    hub = _factory(server["url"])(os.environ["AGENT_PLATFORM_JUPYTER_URL"], USER, TOKEN)
+    hub.ensure_server()
+    dest = tmp_path / "nothing.bin"
+    with pytest.raises(hubmod.HubError, match="HTTP 404"):
+        hub.download("nothing.bin", dest)
+    assert not dest.exists() and not dest.with_name("nothing.bin.part").exists()
+

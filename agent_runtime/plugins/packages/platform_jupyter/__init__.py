@@ -52,11 +52,12 @@ from agent_runtime.plugins.manifest import ANALYZE, Plugin, ToolFlags
 from agent_runtime.plugins.packages.notebook import (NotebookError, cell_view, load, save,
                                                      source_of)
 
+from . import hub as _hub
 from .hub import Hub, HubError, execute, expression_value
 
 TOOL = "notebook_test_on_platform"
 REMOTE_ROOT = "iguide-agent-tests"
-UPLOAD_MB = 50                 # all uploaded files together, the notebook excluded
+UPLOAD_MB = _hub.TRANSFER_MB    # all uploaded files together, the notebook excluded (50 MB until stage 335)
 CELL_SECONDS = 600             # one cell, unless the call's timeout is shorter
 TOTAL_SECONDS = 1800           # the whole run, server start included
 START_SECONDS = 300            # the account's server becoming ready
@@ -157,7 +158,7 @@ def inputs_for(code: str, workspace: Path, notebook: Path,
     for rel, path in chosen.items():
         size = path.stat().st_size
         if total + size > UPLOAD_MB * 2 ** 20:
-            left_out.append(f"{rel}: over the {UPLOAD_MB} MB the run may upload")
+            left_out.append(f"{rel}: over the {_hub.size_text(UPLOAD_MB)} the run may upload")
             continue
         total += size
         files.append((rel, path))
@@ -199,7 +200,7 @@ def run_on_hub(hub: Hub, nb: Dict[str, Any], name: str, files: List[Tuple[str, P
                 if parent not in made:
                     hub.make_dir(parent)
                     made.add(parent)
-            hub.put_file(f"{remote_dir}/{rel}", path.read_bytes())
+            hub.put_path(f"{remote_dir}/{rel}", path)
             uploaded.append(rel)
         # The notebook as the reader will open it, without the outputs of an earlier run.
         clean = json.loads(json.dumps(nb))
