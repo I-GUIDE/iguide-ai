@@ -6,7 +6,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from agent_runtime.tool_args import accept_null_defaults
 from agent_runtime.extraction_flag import extraction_enabled
 
@@ -15,7 +15,11 @@ from agent_runtime.extraction_flag import extraction_enabled
 # deployment. A local experiment (AGENT_MODE=local) has no size cap unless one is set: the
 # budget protects a server other people use, and on a laptop it only refused a 306 MB raster
 # the user had chosen to analyse.
-DEFAULT_MAX_INPUT_FILES = 20
+#
+# The file count was 20 until stage 334. On 2026-12-18 a user uploaded the 50 USDA state profile
+# PDFs (about 1 MB each) and the agent could only ever read the first 20: what fits the size
+# budget easily should not be refused by the count. 50 is one upload of a typical per-state set.
+DEFAULT_MAX_INPUT_FILES = 50
 DEFAULT_MAX_INPUT_MB = 200
 
 
@@ -96,11 +100,15 @@ def _free_dest(filename: str, taken: Any) -> str:
     return f"{stem}_{n}{suffix}"
 
 
-def _build_staging(refs: List[str]) -> Tuple[List[Dict[str, str]], List[Dict[str, Any]], List[Dict[str, str]], List[Dict[str, Any]]]:
+def _build_staging(refs: List[str], first: Sequence[str] = ()) -> Tuple[List[Dict[str, str]], List[Dict[str, Any]], List[Dict[str, str]], List[Dict[str, Any]]]:
     """Resolve file references into copy specs for the sandbox work dir.
 
     Each resolved file is staged under BOTH its file_id and its original filename.
     Dedupes by resolved host path and enforces file-count / total-size caps.
+
+    ``first`` are the refs the run asked for (its ``input_files`` and the ids its code names).
+    They claim the caps before the conversation's other files (stage 334). The order of
+    ``refs`` still decides who owns a contested filename; ``first`` only decides who gets in.
 
     Returns ``(staging_specs, staged_info, errors, skipped)``.
     """
@@ -118,7 +126,12 @@ def _build_staging(refs: List[str]) -> Tuple[List[Dict[str, str]], List[Dict[str
     # who owns a contested filename depends on the whole list, so it cannot be decided while
     # walking it.
     resolved: List[Dict[str, Any]] = []
-    for ref in refs:
+    # The caps are applied to the requested refs first. Until stage 334 they were applied in
+    # `refs` order, which puts the conversation's files first: with 51 attached, every run got
+    # the same 20, and a run that listed the 21st in `input_files` was told it was skipped.
+    wanted = {str(r) for r in first}
+    position = {str(r): i for i, r in enumerate(refs)}
+    for ref in sorted(refs, key=lambda r: (str(r) not in wanted, position[str(r)])):
         try:
             host_path, record = _resolve_input_file(ref)
         except Exception as exc:
@@ -131,18 +144,21 @@ def _build_staging(refs: List[str]) -> Tuple[List[Dict[str, str]], List[Dict[str
             size = int((record or {}).get("size_bytes") or host_path.stat().st_size)
         except OSError:
             size = 0
+        filename = (record or {}).get("filename") or host_path.name
         if len(resolved) >= max_files:
-            skipped.append({"ref": str(ref), "reason": "max input files exceeded", "limit": max_files})
+            skipped.append({"ref": str(ref), "filename": filename,
+                            "reason": "max input files exceeded", "limit": max_files})
             continue
         if max_bytes is not None and total_bytes + size > max_bytes:
-            skipped.append({"ref": str(ref), "reason": "max total input size exceeded",
+            skipped.append({"ref": str(ref), "filename": filename,
+                            "reason": "max total input size exceeded",
                             "limit_bytes": max_bytes, "size_bytes": size})
             continue
         seen_sources.add(src)
         total_bytes += size
-        resolved.append({"ref": str(ref), "src": src,
-                         "filename": (record or {}).get("filename") or host_path.name,
+        resolved.append({"ref": str(ref), "src": src, "filename": filename,
                          "file_id": (record or {}).get("file_id")})
+    resolved.sort(key=lambda e: position[e["ref"]])   # naming below runs in `refs` order
 
     # PASS 2 — allocate names.
     #
@@ -184,6 +200,24 @@ def _build_staging(refs: List[str]) -> Tuple[List[Dict[str, str]], List[Dict[str
                             "filename": entry["filename"], "available_as": names})
 
     return staging, staged_info, errors, skipped
+
+
+def _skipped_note(skipped: List[Dict[str, Any]], staged: int) -> str:
+    """One sentence on what was left out of the run and how to choose, so a model that meets
+    the cap reads the cause rather than probing the working directory to find it."""
+    by_count = [s for s in skipped if s.get("reason") == "max input files exceeded"]
+    by_size = [s for s in skipped if s.get("reason") == "max total input size exceeded"]
+    parts = []
+    if by_count:
+        parts.append(f"{len(by_count)} file(s) were not copied into this run: a run gets at most "
+                     f"{by_count[0].get('limit')} input files")
+    if by_size:
+        mb = int(by_size[0].get("limit_bytes") or 0) // (1024 * 1024)
+        parts.append(f"{len(by_size)} file(s) were not copied in because the run's inputs may "
+                     f"total at most {mb} MB")
+    return ("; ".join(parts) + f". {staged} were copied. Files listed in input_files or named in "
+            "the code are copied before the conversation's other files, so list the ones this "
+            "run needs, and work through the rest in further runs.")
 
 
 def _task_text() -> str:
@@ -489,7 +523,12 @@ def make_code_execution_tools(
         named, refused = _readable_ids(
             [fid for fid in _file_ids_named_in(source) if fid not in listed])
         refs = list(dict.fromkeys([*default_ids, *explicit, *named]))
-        staging, staged_info, input_errors, skipped = _build_staging(refs)
+        # An attached file the code names is asked for too, though it needs no lookup: the
+        # agent typed the 21st file's id into its code on 2026-12-18 and it was still skipped.
+        attached = set(default_ids)
+        asked = [*explicit, *named,
+                 *[fid for fid in _file_ids_named_in(source) if fid in attached]]
+        staging, staged_info, input_errors, skipped = _build_staging(refs, first=asked)
         # …and every file of this conversation the program names by FILENAME, unless a name is
         # one the run already has. Looked up after the first allocation, so it can see which.
         taken = {str(n) for info in staged_info for n in info.get("available_as") or []}
@@ -500,7 +539,8 @@ def make_code_execution_tools(
         by_name = {str(r["file_id"]): r for r in _conversation_files_named_in(source, taken, workspace)}
         if by_name:
             refs = list(dict.fromkeys([*refs, *by_name]))
-            staging, staged_info, input_errors, skipped = _build_staging(refs)
+            staging, staged_info, input_errors, skipped = _build_staging(
+                refs, first=[*asked, *by_name])
         for info in staged_info:
             if info.get("ref") in named or info.get("ref") in by_name:
                 info["staged_because"] = "named in the code"
@@ -539,6 +579,7 @@ def make_code_execution_tools(
             payload["input_file_errors"] = input_errors
         if skipped:
             payload["input_files_skipped"] = skipped
+            payload["input_files_note"] = _skipped_note(skipped, len(staged_info))
         if session_id:
             # Tell the model the workspace persists; otherwise it will not use it and will
             # keep re-deriving state it already computed.
@@ -682,6 +723,9 @@ def make_code_execution_tools(
             "gpd.read_file(\"file_2272c8426ec9\")) is staged too, without listing it, and so "
             "is a file this conversation's tools made that your code opens by filename. "
             "Writing under an input's name keeps your output. "
+            f"A run gets at most {_max_input_files()} input files; the ones in `input_files` or "
+            "named in the code come first, so with more files than that, list the ones a run "
+            "needs and take the rest in further runs. "
             "Use this to RUN and DEBUG code: run, read "
             "stdout/stderr, fix, re-run. Files you write persist in this conversation's working "
             "directory, so a later run can open what an earlier one produced and keep building "
