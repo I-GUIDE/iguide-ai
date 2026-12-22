@@ -32,17 +32,19 @@ run writes no conversation, snapshot or trace to shared infrastructure. It also 
 and sets `AGENT_EXTRACTION=1` and `AGENT_INVARIANT_GATE=1`, as the deployment does. Either can be
 overridden from the environment (`AGENT_EXTRACTION=0 python -m gis_harness.run ...`).
 
-- `AGENT_EXTRACTION=1` binds the code peer's staging tools (`stage_url`, `stage_element`,
-  `list_staged_inputs`) and the method-library tools (`kb_method_search`, `get_method_contract`).
+- `AGENT_EXTRACTION=1` binds the staging tools (`stage_url`, `stage_element`,
+  `list_staged_inputs`), in the code peer and since stage 336 in the single loop, and the
+  method-library tools (`kb_method_search`, `get_method_contract`).
   **Every run before 2026-10-09 ran without them**: `baseline-4b066f6` through `p5-fixed-gate`
   and `deployed-23cfd02-gate`. Their code peer bound 62–68 tools, none of them `stage_url`. A
   task with no input that needs public data was therefore measured on a toolset production
   does not have. (`stack-live-cases` is the one exception: a separate driver that set the
   flag by hand.)
 - Before launching, the harness builds the staging tools under the server's environment and
-  refuses to start if the flag is on and `stage_url` is missing. After the run it reads every
-  code-peer `turn_instrumentation_toolset` line in `server.log` into `toolsets.json`. It exits 2
-  if any of them lacks `stage_url` while the flag is on.
+  refuses to start if the flag is on and `stage_url` is missing. After the run it reads the
+  `turn_instrumentation_toolset` lines of both loops that run code in `server.log` into
+  `toolsets.json`. It exits 2 if any of them lacks `stage_url` while the flag is on. Until stage
+  336 it read the code peer's lines only, so a single-loop run was never checked.
 - `AGENT_INVARIANT_GATE=1` was added earlier, in `33426a5`. Runs before it (the stage 41
   baseline, and the first after-runs of stages 42 and 43) had the gate off, so their scores say
   nothing about the gate.

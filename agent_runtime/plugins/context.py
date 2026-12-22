@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, FrozenSet, List, Optional
+
+from agent_runtime.plugins.manifest import PEERS
 
 
 @dataclass
@@ -35,6 +37,13 @@ class TurnContext:
     @property
     def has_files(self) -> bool:
         return bool(self.input_file_ids)
+
+    @property
+    def loops(self) -> FrozenSet[str]:
+        """Whose plugins this turn takes. The single loop does the work of both peers, so it takes
+        a plugin either of them binds. Read as the analyze peer's alone, it never had the staging
+        tools, which only the code peer binds (stage 336)."""
+        return PEERS if self.handles.get("single_loop") else frozenset({self.peer})
 
     def child_thread(self, role: str) -> str:
         """The thread id of one of this conversation's own sub-resources (a sandbox workspace,

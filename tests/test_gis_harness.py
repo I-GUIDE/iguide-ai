@@ -361,7 +361,7 @@ def test_a_magnitude_written_with_its_letter_is_read():
 
 
 def test_the_harness_server_binds_the_staging_tools_the_vm_has():
-    """The VM runs with AGENT_EXTRACTION=1, which binds stage_url for the code peer. Every
+    """The VM runs with AGENT_EXTRACTION=1, which binds stage_url in a loop that runs code. Every
     harness run before 2026-10-09 ran without it, so the probe must see it under the env
     start_server builds, and must see nothing when the flag is explicitly off."""
     import os
@@ -373,8 +373,12 @@ def test_the_harness_server_binds_the_staging_tools_the_vm_has():
     assert probe_staging_tools({**base, "AGENT_EXTRACTION": "0"}) == {"on": False, "tools": []}
 
 
-def test_code_peer_toolsets_are_read_from_the_server_log(tmp_path):
-    from gis_harness.run import code_peer_toolsets
+def test_the_toolsets_of_the_loops_that_run_code_are_read_from_the_server_log(tmp_path):
+    from agent_runtime.single_loop import THREAD_ROLE
+    from gis_harness.run import CODE_LOOPS, staging_toolsets
+
+    # The label the single loop logs under. A check that stopped seeing it would pass on nothing.
+    assert THREAD_ROLE in CODE_LOOPS
 
     log = tmp_path / "server.log"
     log.write_text(
@@ -385,8 +389,11 @@ def test_code_peer_toolsets_are_read_from_the_server_log(tmp_path):
         f.write('x INFO turn_instrumentation_toolset {"toolset": "a", "peer": "analysis",'
                 ' "tools_bound": 1, "per_tool": {"geocode_places": 1}}\n'
                 'x INFO turn_instrumentation_toolset {"toolset": "c", "peer": "code",'
-                ' "tools_bound": 2, "per_tool": {"execute_code": 1, "stage_url": 1}}\n')
-    assert code_peer_toolsets(log) == [
-        {"toolset": "old", "tools_bound": 2, "stage_url": False},
-        {"toolset": "c", "tools_bound": 2, "stage_url": True}]
-    assert code_peer_toolsets(log, offset) == [{"toolset": "c", "tools_bound": 2, "stage_url": True}]
+                ' "tools_bound": 2, "per_tool": {"execute_code": 1, "stage_url": 1}}\n'
+                'x INFO turn_instrumentation_toolset {"toolset": "s", "peer": "single",'
+                ' "tools_bound": 1, "per_tool": {"execute_code": 1}}\n')
+    later = [{"toolset": "c", "loop": "code", "tools_bound": 2, "stage_url": True},
+             {"toolset": "s", "loop": "single", "tools_bound": 1, "stage_url": False}]
+    assert staging_toolsets(log) == [
+        {"toolset": "old", "loop": "code", "tools_bound": 2, "stage_url": False}, *later]
+    assert staging_toolsets(log, offset) == later

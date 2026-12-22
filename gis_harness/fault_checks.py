@@ -6,9 +6,10 @@ makes those failures happen, on purpose, in a real server turn, and measures wha
 does with them.
 
 How. A proxy sits between the agent server and Lumen (``LUMEN_URL`` points at it). Every
-request is forwarded to the real Lumen unchanged, except the CODE PEER's model calls, which are
-recognised by a tool only that peer binds (``stage_url``; the harness server sets
-``AGENT_EXTRACTION=1``, which binds it). Those are, by scenario:
+request is forwarded to the real Lumen unchanged, except the model calls of the loop that runs
+code, which are recognised by a tool only such a loop binds (``stage_url``: the code peer, and
+since stage 336 the single loop; the harness server sets ``AGENT_EXTRACTION=1``, which binds it).
+Those are, by scenario:
 
 * ``stall``: accepted and never answered. The turn should end at the request timeout
   (``AGENT_LLM_TIMEOUT_SECONDS``) times the attempts (``AGENT_LLM_MAX_RETRIES`` + 1).

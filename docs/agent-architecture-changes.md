@@ -356,6 +356,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 330 | [Browser notifications when a turn ends out of sight](#stage-330) | 2026-12-13 | The user asked for browser notifications for an agent's message or an approval notice. A page plugin, `notify`, with a bell in the composer: off until pressed, and the press asks the browser for permission. It notifies only while the tab is hidden or another window has focus, for an answer, a question, an approval the agent waits on, or a failure, and counts them in the tab's title until the user looks again. No agent change: an approval already ends the turn as a question. A browser run caught the title never clearing and paths losing `~`. |
 | 331 | [Bypass, auto approval's second level](#stage-331) | 2026-12-13 | The user asked for a bypass mode that approves almost all commands. A second level of `auto_approve`, chosen in its banner after a confirmation: every `hub_shell` command runs without asking except those `classify.bypass_hold` names (a recursive delete of the home folder, the root, the parent or everything in a folder; sudo; keys or the environment; ssh, git push, uploads, publishing; a shell fed by a pipe or a download run as code; git reset --hard and clean -f; disks, power, every process, schedules; startup files). Only the shell ask is answered; running code, overwrites and deletes through the other hub tools still ask. Lexical, so it stops mistakes, not a model hiding what it runs, and the page says so. |
 | 333 | [The caller's remaining credit for today](#stage-333) | 2026-12-17 | The user asked for an endpoint that returns a user's remaining credit for the day, signed in with the user's token like the main agent entrance. `GET /agent/usage` runs the chat stream's own sign-in (`_require_user`, then the API-key gate) and returns the caller's `limit`, `spent` and `remaining` in credits, with `day` and `resetsAt`. It names no one and needs no admin role. `remaining` is null when no limit applies. |
+| 336 | [The single loop can load a dataset it found](#stage-336) | 2026-12-22 | The staging tools (`stage_element`, `stage_url`, `list_staged_inputs`) are the only way a platform dataset's file reaches the sandbox, and only the code peer bound them. The single loop resolves its tools as `analyze`, so the default loop could find a dataset and not open it. The Tools tab listed them as on, and the harness's check read only the code peer's lines, so it passed on nothing. `TurnContext.loops`: the single loop takes a plugin that either peer binds, for every hook. No manifest changed; the frozen peers bind what they did. 41 tools became 44, and the schemas 424 tokens longer (3%). |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -29840,3 +29841,53 @@ the gateway sends.
 Full suites, run together: `rag_pipeline/tests` and `tests/` 6981 passed, 42 skipped, 0 failed.
 After the stage was renumbered to 333, the tests that read AGENTS.md or this document and the two
 usage test files passed again.
+
+## Stage 336 — The single loop can load a dataset it found {#stage-336}
+
+**Why.** (Numbered 336 because PRs #203 and #204, open against `dsh`, hold 334 and 335.) A design
+review of the milestones found that a turn could find a dataset on the platform and had no tool to
+open it. `stage_element`, `stage_url` and `list_staged_inputs` copy a file into the sandbox's
+working directory, and the sandbox cannot download anything itself. Their manifest says
+`peers=CODE`, the only one that does. The single loop resolves its tools as the `analyze` peer
+(stage 109), so it never bound them, and since stage 167 it is the default.
+
+Nothing reported it, for two reasons:
+
+- The Tools tab listed the plugin as on, because the catalogue reads both peers.
+- The harness exits 2 when a toolset lacks `stage_url`, but it read only the lines the code peer
+  logs. On a single-loop run it printed "no turn reached it" and passed.
+
+**What.** The single loop does the work of both peers, so it takes a plugin that either of them
+binds. `TurnContext.loops` names whose plugins a turn takes: both when the turn is marked
+`handles["single_loop"]`, otherwise its own peer's. `PluginRegistry._impls` filters by it for every
+hook, so a code-only plugin's prompt section or check reaches the loop together with its tools. A
+plugin keeps the position its `analyze` order gives it, and one with no such order takes its own.
+
+The other way was to add `analyze` to the staging manifest. That would have changed what the
+frozen analyze peer binds and what the supervisor is told about it, and the next code-only plugin
+would have gone missing the same way.
+
+The harness's check reads both loops that run code (`CODE_LOOPS`), and each row of `toolsets.json`
+names its loop. `fault_checks.py` recognises the calls it stalls by `stage_url`, so it now sees the
+single loop's calls as well.
+
+AGENTS.md said that `get_kb_block` and `kb_for_elements` ignore `AGENT_KB_DB`, and so cannot fetch
+a unit or a spec that a Postgres search returned. That stopped being true at stage 51. It is
+corrected.
+
+**Verified.**
+
+- What the loop binds, with `AGENT_EXTRACTION=1`: 41 tools before and 44 after with nothing
+  attached, 75 and 78 with a file. The schemas grew by 424 tokens a request (15,075 to 15,499). With
+  the flag off, nothing changed.
+- `test_plugins.py`: the rule on three made-up plugins (shared, code only, analyze only), for the
+  tools, the plan and a prompt section, with both peers unchanged. `test_single_loop.py`: the real
+  registry binds the three tools with the flag, none without it, and none in the analyze peer.
+  `test_gis_harness.py`: a single-loop toolset without `stage_url` is reported.
+- The knowledge-base record on a real Postgres seeded with one notebook, one publication and one
+  dataset: every id that `agent_kb_search` returned was fetched.
+
+No live turn has staged a platform element through the single loop yet. That needs the platform's
+search cluster, so it is the first thing to check after a deploy.
+
+Full suites, run together: `rag_pipeline/tests` and `tests/` 6984 passed, 42 skipped, 0 failed.

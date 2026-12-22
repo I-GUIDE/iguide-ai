@@ -426,7 +426,9 @@ the manifests for the current inventory rather than a count in this file. This p
 wrong twice: "36 tools in six families" stood for weeks, and the correction to "53 in nine" was
 already one tool out ten days later.
 
-Two peers, `analyze` and `code`, share nearly all of it; each manifest's `peers` says which. A
+Two peers, `analyze` and `code`, share nearly all of it; each manifest's `peers` says which. The
+single loop does the work of both, so it takes a plugin that either of them binds
+(`TurnContext.loops`, stage 336). A
 tool takes part in a host behaviour by declaring a flag on its manifest (`ToolFlags`: not
 idempotent, map-only, vector-only, map delivery, retrieval, method source, search, KB source), not
 by being added to a set of names somewhere else. Since stage 204 the old names
@@ -1156,9 +1158,11 @@ its contract. DEVLOG M8.1–M8.71 holds its history, and
    result names its `backend`, so check that before trusting a miss.
 
 `kb_method_search` and `get_method_contract` read Postgres under the same flag and fall back to
-the library's registry. `get_kb_block` and `kb_for_elements` ignore `AGENT_KB_DB` and follow
-`AGENT_KB_BACKEND`. So with both flags set, as on the VM, a unit or spec id from a Postgres search
-cannot be fetched (measured 2026-10-10: 0 of 6 units, 0 of 5 specs, 6 of 6 notebook blocks).
+the library's registry. `get_kb_block` and `kb_for_elements` take the same order as the search
+(stage 51), so every id a search returns can be fetched: a block, a unit, a method spec or a bare
+element id (checked on a real Postgres, 2026-12-22). They hold only what was extracted. A platform
+element the record knows nothing about answers `found: false`; its file is loaded with
+`stage_element`.
 
 **What is deployed (checked on the VM, 2026-10-10).** `agent-db` is running and serves search
 from a **static** copy: 543 elements, newest row 2026-08-29, `ingest_run` empty. The extraction

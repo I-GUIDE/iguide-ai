@@ -43,8 +43,8 @@ _STAGING_PROBE = (
 
 
 def probe_staging_tools(env: Dict[str, str]) -> Dict[str, Any]:
-    """What the code peer will bind for staging under ``env``. Raises if the flag is on and
-    ``stage_url`` is missing: such a run measures a toolset production does not have."""
+    """What the loops that run code will bind for staging under ``env``. Raises if the flag is on
+    and ``stage_url`` is missing: such a run measures a toolset production does not have."""
     out = subprocess.run([sys.executable, "-c", _STAGING_PROBE], env=env, cwd=str(REPO),
                          capture_output=True, text=True, timeout=300)
     line = next((x for x in reversed(out.stdout.splitlines()) if x.startswith("STAGING_PROBE ")),
@@ -53,16 +53,23 @@ def probe_staging_tools(env: Dict[str, str]) -> Dict[str, Any]:
         raise RuntimeError(f"staging probe failed (exit {out.returncode}):\n{out.stderr[-2000:]}")
     found = json.loads(line.split(" ", 1)[1])
     if found["on"] and "stage_url" not in found["tools"]:
-        raise RuntimeError(f"AGENT_EXTRACTION is on but the code peer binds no stage_url "
+        raise RuntimeError(f"AGENT_EXTRACTION is on but the staging factory makes no stage_url "
                            f"(staging tools: {found['tools']}); refusing to run")
     return found
 
 
-def code_peer_toolsets(log_path: Path, offset: int = 0) -> List[Dict[str, Any]]:
-    """Every code-peer toolset the server logged after ``offset``, with whether it had stage_url.
+#: The loops that run code, by the label their toolset is logged under: the code peer, and the
+#: single loop (``single_loop.THREAD_ROLE``). Reading the code peer's alone, this check had
+#: nothing to read once the single loop became the default, and passed (stage 336).
+CODE_LOOPS = ("code", "single")
+
+
+def staging_toolsets(log_path: Path, offset: int = 0) -> List[Dict[str, Any]]:
+    """Every toolset the server logged after ``offset`` for a loop that runs code, with whether it
+    had stage_url.
 
     ``turn_instrumentation_toolset`` is logged once per distinct bound tool set
-    (executor_factory), so this is the server's own account of what the code peer was given.
+    (executor_factory), so this is the server's own account of what each loop was given.
     """
     rows = []
     with open(log_path, "rb") as f:
@@ -75,8 +82,9 @@ def code_peer_toolsets(log_path: Path, offset: int = 0) -> List[Dict[str, Any]]:
                 rec = json.loads(line.split("turn_instrumentation_toolset ", 1)[1])
             except ValueError:
                 continue
-            if rec.get("peer") == "code":
-                rows.append({"toolset": rec.get("toolset"), "tools_bound": rec.get("tools_bound"),
+            if rec.get("peer") in CODE_LOOPS:
+                rows.append({"toolset": rec.get("toolset"), "loop": rec.get("peer"),
+                             "tools_bound": rec.get("tools_bound"),
                              "stage_url": "stage_url" in (rec.get("per_tool") or {})})
     return rows
 
@@ -95,7 +103,7 @@ def start_server(port: int, log_path: Path,
     # run never sees the gate's verdicts, and the gate's false alarms, the subject of three
     # stages, cannot show up in a score. Found 2026-10-08 after the stage 41-43 runs: every
     # execute_code result carried `"verification": {}`.
-    # AGENT_EXTRACTION=1: the VM sets it, and it binds the code peer's staging tools
+    # AGENT_EXTRACTION=1: the VM sets it, and it binds the staging tools
     # (stage_url, stage_element, list_staged_inputs) and the method-library tools
     # (kb_method_search, get_method_contract). Every run before 2026-10-09 lacked them, so a
     # no-input task that needs public data was measured on a toolset production does not have.
@@ -454,19 +462,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         render_screenshots([root])
     if proc:
         # The probe checked the factory; this checks what the running server actually bound.
-        sets = code_peer_toolsets(root / "server.log", log_offset)
+        sets = staging_toolsets(root / "server.log", log_offset)
         (root / "toolsets.json").write_text(json.dumps(sets, indent=2))
         missing = [t["toolset"] for t in sets if not t["stage_url"]]
         if not sets:
-            print("\ncode peer: no turn reached it; its toolset is unchecked beyond the probe")
+            print("\nstaging tools: no turn reached a loop that runs code; its toolset is "
+                  "unchecked beyond the probe")
         elif missing and os.environ.get("AGENT_EXTRACTION", "1").strip().lower() in (
                 "1", "true", "yes", "on"):
-            print(f"\nERROR: code-peer toolset(s) {missing} lack stage_url with "
+            print(f"\nERROR: toolset(s) {missing} lack stage_url with "
                   f"AGENT_EXTRACTION on; these scores do not measure production's toolset",
                   file=sys.stderr)
             return 2
         else:
-            print(f"\ncode peer: stage_url bound in {len(sets) - len(missing)}/{len(sets)} "
+            print(f"\nstaging tools: stage_url bound in {len(sets) - len(missing)}/{len(sets)} "
                   f"toolset(s)")
     return 0
 

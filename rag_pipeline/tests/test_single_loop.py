@@ -21,6 +21,30 @@ def _no_inherited_choice(monkeypatch):
     single_loop.reset_requested(token)
 
 
+# --- what it binds ----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("flag,expected", [
+    ("1", {"stage_element", "stage_url", "list_staged_inputs"}), ("0", set())])
+def test_it_can_load_a_dataset_that_a_search_found(monkeypatch, flag, expected):
+    """The staging tools are the only way a platform dataset's file reaches the sandbox. Only the
+    code peer binds them, so from stage 167, when this loop became the default, a turn could find
+    a dataset and had no tool to open it (stage 336)."""
+    from agent_runtime import plugins
+
+    monkeypatch.setenv("AGENT_EXTRACTION", flag)
+    staging = {"stage_element", "stage_url", "list_staged_inputs"}
+
+    def bound(**handles):
+        turn = plugins.TurnContext(peer="analyze", thread_id="t", code_exec=True, handles=handles)
+        return [t.name for t in plugins.registry().resolve_tools(
+            turn, exclude=single_loop.EXCLUDED_PLUGINS)]
+
+    names = bound(single_loop=True)
+    assert staging & set(names) == expected
+    assert len(names) == len(set(names)), "a tool is bound twice"
+    assert not staging & set(bound()), "the frozen analyze peer binds what it always did"
+
+
 # --- which loop a turn runs on ----------------------------------------------------------------
 
 def test_the_single_loop_is_the_default():

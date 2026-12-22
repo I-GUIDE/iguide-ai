@@ -117,6 +117,24 @@ def test_a_closed_gate_and_a_loop_it_does_not_bind_to_contribute_nothing():
     assert registry.plan(TurnContext(peer="code", input_file_ids=["f"])) == ["code_only", "files_only"]
 
 
+def test_the_single_loop_takes_a_plugin_that_either_peer_binds():
+    """It does the work of both. Asked only for the analyze peer's plugins, it never had the
+    staging tools, which only the code peer binds (stage 336)."""
+    registry = PluginRegistry([
+        plugin("shared", ["b"], order={"analyze": 20, "code": 1}),
+        plugin("for_code", ["c"], peers={"code"}, order={"code": 30},
+               prompt_sections=lambda ctx: "how to use c"),
+        plugin("for_analyze", ["a"], peers={"analyze"}, order=10),
+    ])
+    single = TurnContext(peer="analyze", handles={"single_loop": True})
+    assert [t.name for t in registry.resolve_tools(single)] == ["a", "b", "c"]
+    assert registry.plan(single) == ["for_analyze", "shared", "for_code"]
+    assert registry.prompt_sections(single) == [("for_code", "how to use c")]
+    # The frozen peers bind what they always did.
+    assert names(registry, "analyze") == ["a", "b"] and names(registry, "code") == ["b", "c"]
+    assert registry.prompt_sections(TurnContext(peer="analyze")) == []
+
+
 def test_a_plugin_that_raises_costs_only_its_own_tools(caplog):
     def broken(ctx):
         raise NameError("a bad edit")

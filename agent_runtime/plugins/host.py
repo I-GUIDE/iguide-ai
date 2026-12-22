@@ -173,17 +173,17 @@ class PluginRegistry:
 
     # ------------------------------------------------------------------ dispatch
 
-    def _impls(self, hook: str, peer: Optional[str] = None) -> List[Tuple[Plugin, Any]]:
-        """Each implementation of *hook* with its plugin, in the declared order."""
-        impls = []
-        for impl in getattr(self._pm.hook, hook).get_hookimpls():
-            plugin = impl.plugin
-            if peer is not None and peer not in plugin.peers:
-                continue
-            impls.append((plugin, impl))
-        key = (lambda pi: (pi[0].order_for(peer), pi[0].id)) if peer else (
-            lambda pi: (min(pi[0].order_for(p) for p in pi[0].peers), pi[0].id))
-        return sorted(impls, key=key)
+    def _impls(self, hook: str, ctx: Optional[TurnContext] = None) -> List[Tuple[Plugin, Any]]:
+        """Each implementation of *hook* with its plugin, in the declared order: the plugins this
+        turn's loop takes (``TurnContext.loops``), or every one when no turn is named."""
+        def place(plugin: Plugin) -> int:
+            if ctx is not None and ctx.peer in plugin.peers:
+                return plugin.order_for(ctx.peer)
+            return min(plugin.order_for(p) for p in plugin.peers)
+
+        impls = [(impl.plugin, impl) for impl in getattr(self._pm.hook, hook).get_hookimpls()
+                 if ctx is None or impl.plugin.peers & ctx.loops]
+        return sorted(impls, key=lambda pi: (place(pi[0]), pi[0].id))
 
     def has_guards(self) -> bool:
         """Whether any loaded plugin implements ``before_tool``."""
@@ -198,7 +198,7 @@ class PluginRegistry:
         """The ids of the plugins whose gate is open for this turn, in binding order, without
         building anything. A gate that raises reads as closed, as it does when resolving."""
         ids = []
-        for plugin, _ in self._impls("tools", ctx.peer):
+        for plugin, _ in self._impls("tools", ctx):
             if plugin.id in exclude:
                 continue
             try:
@@ -223,7 +223,7 @@ class PluginRegistry:
         from agent_runtime.plugin_prefs import off_for_turn
 
         user_off = off_for_turn()
-        for plugin, impl in self._impls("tools", ctx.peer):
+        for plugin, impl in self._impls("tools", ctx):
             if plugin.id in exclude or plugin.id in user_off:
                 continue
             try:
@@ -334,7 +334,7 @@ class PluginRegistry:
 
         user_off = off_for_turn()
         sections: List[Tuple[str, str]] = []
-        for plugin, impl in self._impls("prompt_sections", ctx.peer):
+        for plugin, impl in self._impls("prompt_sections", ctx):
             if plugin.id in exclude or plugin.id in user_off:
                 continue
             try:
@@ -431,7 +431,7 @@ class PluginRegistry:
 
         user_off = off_for_turn()
         out: List[Tuple[str, str]] = []
-        for plugin, impl in self._impls("step_context", ctx.peer):
+        for plugin, impl in self._impls("step_context", ctx):
             if plugin.id in exclude or plugin.id in user_off:
                 continue
             try:
@@ -456,7 +456,7 @@ class PluginRegistry:
 
         user_off = off_for_turn()
         out: Dict[str, Tuple[str, str]] = {}
-        impls = [(plugin, impl) for plugin, impl in self._impls("prompt_slot", ctx.peer)
+        impls = [(plugin, impl) for plugin, impl in self._impls("prompt_slot", ctx)
                  if plugin.id not in exclude and plugin.id not in user_off]
         for name in names:
             for plugin, impl in impls:
@@ -483,7 +483,7 @@ class PluginRegistry:
         from agent_runtime.request_errors import ACTIONS
 
         user_off = off_for_turn()
-        for plugin, impl in self._impls("on_request_error", ctx.peer):
+        for plugin, impl in self._impls("on_request_error", ctx):
             if plugin.id in exclude or plugin.id in user_off:
                 continue
             try:
@@ -516,7 +516,7 @@ class PluginRegistry:
 
         kept = list(tools)
         removed: Dict[str, str] = dict(ctx.handles.get("restricted") or {})
-        impls = self._impls("restrict", ctx.peer)
+        impls = self._impls("restrict", ctx)
         if not impls:
             return kept
         user_off = off_for_turn()
@@ -557,7 +557,7 @@ class PluginRegistry:
 
         user_off = off_for_turn()
         out: List[Tuple[str, str]] = []
-        for plugin, impl in self._impls("result_note", ctx.peer):
+        for plugin, impl in self._impls("result_note", ctx):
             if plugin.id in exclude or plugin.id in user_off:
                 continue
             try:
@@ -594,7 +594,7 @@ class PluginRegistry:
         retry this run and is not asked again."""
         done = set(fired)
         absent = _not_installed()
-        for plugin, impl in self._impls("turn_end_check", ctx.peer):
+        for plugin, impl in self._impls("turn_end_check", ctx):
             check_id = f"plugin:{plugin.id}"
             if check_id in done or plugin.id in absent:
                 continue
