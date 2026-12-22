@@ -1648,6 +1648,10 @@ engine (`open_page`, on the agent that `try_change` starts) and by the grade, in
   twice (stage 346), so one name for all of them ends a run that is getting better.
 - A picture of the page is the run's (`admin_run.keep_picture`), and goes with it.
 
+**A change to the engine is measured, not argued from one run** (stage 351): `python -m gis_harness.admin_seeded
+--trials 3` runs the seeded tasks several times on a scratch server (Lumen's deepseek only) and gives a rate for each.
+A task of a new kind is added there, with a check the engine never sees.
+
 **The engine's model reply is watched while it streams** (`agent_runtime/runaway_reply.py`, stage 305,
 the user's choice). At temperature 0 a Lumen reply can deliberate without end, never silent, so no
 timeout fires, and a retry of the same request loops the same way. A reply whose newest words

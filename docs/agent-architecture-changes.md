@@ -373,6 +373,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 348 | [The engine uses its own change, asks the admin, and hears them while it works](#stage-348) | 2026-12-22 | The engine never saw what it wrote in use: its tests passed, and whether a model picks the new tool was found out by the admin afterwards. It could not ask what only the admin can settle, and an admin who saw it go wrong could only stop it. `try_change` starts the agent from the files as they stand and sends it one message as a user would. `ask_admin` puts one question to the admin and ends the round. What the admin says while a run works comes with the engine's next tool result; said during the checks, it ends them. |
 | 349 | [An admin tries a change to the page itself](#stage-349) | 2026-12-22 | A try showed the deployed page on the changed agent, so a change to the page could be seen only after a merge and a deploy. The try now builds the page from the change and shows that. It is code nobody has reviewed, so it runs in a frame without an origin: it cannot read the admin's sign-in or act as them, and the deployed page asks for it only what a try may ask. An error in it is shown with a button that puts it in the run's message box, and a page that does not build says why. |
 | 350 | [The page is opened before anyone says it works](#stage-350) | 2026-12-22 | A change to the page was graded by `tsc` and the page's checks, and neither opens it: a page that goes blank at its first answer passed both, and the engine that wrote it could not see it. `open_page` opens the changed page in a browser on the changed agent, does what a person would, and reads the screen back to the engine; the admin sees the picture. The grade opens the page too, with a fixed answer to draw and every section opened, and a fault it finds goes back to the engine as a failed test does. |
+| 351 | [How often a run succeeds is measured](#stage-351) | 2026-12-22 | Every figure for admin mode was one run of each task, and one run says that something can work, not how often it does. The seeded driver runs each task several times and gives a rate for each, with what the runs that failed ended on. It has a fourth task, a change to the page, checked by opening the page. An engine that asks the admin something is told to decide, since nobody is there. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -30845,3 +30846,44 @@ its agent does not start, when the page is built again, the limits, the mention 
 may have them, the grade's faults and what is excused, and the container's arguments. Six of its cases open a small
 page in a real browser where `RUN_BROWSER_TESTS_IMAGE` names the image, and are skipped elsewhere.
 Full suites, run together: `rag_pipeline/tests` and `tests/` 7152 passed, 48 skipped, 0 failed. All 37 of the page's checks and `tsc` pass.
+
+## Stage 351 — How often a run succeeds is measured {#stage-351}
+
+**Why.** The user asked for an admin mode that is "powerful and reliable" (22 December 2026). What was known of
+reliable was three runs. Each of the plan's three seeded tasks passed the gate and its hidden test once, on one commit, in
+17 to 26 minutes ([stage 317](#stage-317)). A run that fails one time in three looks the same in such a record. And
+since then a run can go on after a failed check ([stage 346](#stage-346)), try what it made ([stage 348](#stage-348)) and
+open the page ([stage 350](#stage-350)): whether a real model uses any of this, and whether it helps, no run has shown.
+
+**What.** All in the driver, `gis_harness/admin_seeded.py`; the agent does not change.
+
+- `--trials N` runs each task N times. Every task runs once before any runs again, so a measurement that is cut short
+  still has all of them in it. `--resume` keeps the runs that are there and does the rest.
+- The summary then has a line for each task: how many runs were done, how many of those by their first grade (without
+  going on by themselves), minutes and steps, in how many the engine used its change, and what the other runs ended on.
+- Each run's row says how often the engine called each of its tools (`used`), so `try_change`, `open_page` and
+  `ask_admin` can be counted.
+- **A task that changes the page (S4):** each answer in the chat says how many words it has. There is no Python test to
+  hide for it. The page that the change makes is built and opened as the grade opens it, with the same fixed answer, and
+  what shows there is read. That answer has 26 words to a reader. A count from 18 to 34 is accepted, because whether a
+  list's number or a file's name is a word is the change's to say; the text with its marks counted is about twice as long
+  and is not. Where no page can be graded or opened, the task is left out, and the driver says so.
+- An engine that asks the admin something would wait for good, since nobody is there. It is told twice at most: "I have
+  no preference. Decide it as you think best, and finish the change." The row keeps what it asked.
+
+**Measured here**, with a scripted model in place of the real one, since this machine has no key for Lumen:
+
+- S4 twice through the driver, on the real page: the scripted engine asked its question, was told to decide, made the
+  change and opened the page. 2 of 2 done, 73 and 74 s.
+- The hidden check on the page as it is: "the page does not show what was asked", in 27 s. With the feature: found, 27
+  words, in 29 s.
+- The older commits that two tasks start from (15eb33b and 75d5af5, both of 4 December) start as a try in 11 and 12 s and
+  answer, and their page opens in 16 and 17 s. The engine can use its new tools there too.
+- `try_change` told the engine that starting again "takes a minute or so". It takes 11 to 23 s, and it now says about 20.
+
+**What it does not do.** It gives no figure for the real model yet: those runs need the prototype's scratch server and
+Lumen, and take hours. They are the next thing to run, and their result goes here.
+
+**Tests.** `tests/test_admin_seeded.py`: what the page task's check accepts, that it reads the page that the change makes,
+when the task is left out, the order of the trials and what is kept, what a rate says, and the answer to a question.
+`tests/test_admin_replay.py`: the tools a run used. Full suites, run together: `rag_pipeline/tests` and `tests/` 7159 passed, 48 skipped, 0 failed.

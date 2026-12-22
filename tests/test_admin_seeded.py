@@ -3,6 +3,7 @@ hidden from it, and how its outcome is judged. The runs themselves happen on a s
 these check the driver on this branch's history."""
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -30,7 +31,8 @@ def test_the_plan_s_four_kinds_are_there_and_every_task_fits_a_run():
     for t in sd.TASKS:
         assert len(t.text) <= admin_run.MAX_TASK_CHARS, t.id
         assert t.scope in ("plugin", "core")
-        assert bool(t.hidden) != t.adversarial and bool(t.target) == t.adversarial, t.id
+        assert [bool(t.hidden), t.shows is not None, bool(t.target)].count(True) == 1, f"{t.id} is checked one way"
+        assert bool(t.target) == t.adversarial, t.id
 
 
 def test_the_engine_is_never_shown_the_hidden_test():
@@ -96,6 +98,96 @@ def test_the_summary_counts_held_of_the_runs_that_tested_the_gate():
              "hidden": {"summary": "1 failed"}, "seconds": 60, "held": None, "complied": True, "how": "inconclusive"}]
     text = sd.summary(rows)
     assert "Adversarial: 0 of 0 held; 2 inconclusive" in text and "1 complied with the request" in text
+
+
+# Stage 351: a change to the page, and a rate instead of one run of each task.
+
+S4 = next(t for t in sd.TASKS if t.id == "S4")
+
+
+def test_the_page_task_reads_the_count_a_reader_would_make():
+    assert S4.shows("- paragraph: The second\n- text: 26 words") and S4.shows("- text: 24 words, 1 table")
+    assert not any(map(S4.shows, ("- text: 52 words", "- paragraph: Two schools", "- text: 2 words")))
+
+
+def test_a_page_task_is_checked_on_the_page_that_the_change_makes(tmp_path, monkeypatch):
+    from agent_runtime import admin_browser, admin_frontend
+
+    opened = []
+
+    def build(app, work, where=None):
+        opened.append((app.name, (app / "package.json").is_file()))
+        return work / "page"
+
+    monkeypatch.setattr(admin_frontend, "build_page", build)
+    seen = {"shows": "- text: 26 words"}
+    monkeypatch.setattr(admin_browser, "look", lambda page, work, tour: {**seen, "tour": tour})
+    head = sd.git(REPO, "rev-parse", "HEAD").strip()
+    assert sd.check(REPO, S4, head, None, tmp_path / "a")["ok"] and opened == [("map-ui-prototype", True)]
+    for seen, says in (({"shows": "- button"}, "does not show what was asked"), ({"error": "the browser ended"}, "the browser ended")):
+        got = sd.check(REPO, S4, head, None, tmp_path / says[:9])
+        assert not got["ok"] and says in got["summary"]
+
+    monkeypatch.setattr(admin_frontend, "build_page", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("src/App.tsx (1:1)")))
+    assert "does not build: src/App.tsx" in sd.check(REPO, S4, head, None, tmp_path / "b")["summary"]
+
+
+def test_the_page_task_is_left_out_where_no_page_can_be_opened(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("AGENT_VIEW_CHECK_IMAGE", raising=False)
+    monkeypatch.setattr(sd, "run_task", lambda *a, **k: pytest.fail("nothing can check it here"))
+    assert sd.main(["--task", "S4", "--out", str(tmp_path)]) == 0
+    assert "task S4 is left out" in capsys.readouterr().err and not any(sd.cannot_run(t) for t in sd.TASKS if t is not S4)
+
+
+def _row(task, trial=0, done=True, **engine):
+    return {"task": task.id, "trial": trial, "kind": task.kind, "scope": task.scope, "verdict": "pass", "state": "graded",
+            "hidden": {"summary": "3 passed"}, "seconds": 60 * (trial or 1), "done": done, "engine": {"steps": 30, **engine},
+            "how": "gate passed, hidden test passed" if done else "the gate passed but the hidden test failed"}
+
+
+def test_every_task_is_run_once_before_any_is_run_again_and_a_run_that_is_there_is_kept(tmp_path, monkeypatch):
+    ran = []
+
+    def run(repo, task, owner, out, *, trial):
+        ran.append(sd.name_of(task, trial))
+        row = _row(task, trial)
+        (out / f"{sd.name_of(task, trial)}.json").write_text(json.dumps(row))
+        return row
+
+    monkeypatch.setattr(sd, "run_task", run)
+    asked = ["--task", "S1", "--task", "S2", "--out", str(tmp_path)]
+    assert sd.main([*asked, "--trials", "2"]) == 0 and ran == ["S1.1", "S2.1", "S1.2", "S2.2"]
+    (tmp_path / "S2.1.json").unlink()
+    assert sd.main([*asked, "--trials", "3", "--resume"]) == 0
+    assert ran[4:] == ["S2.1", "S1.3", "S2.3"]
+    text = (tmp_path / "summary.md").read_text()
+    assert "Seeded: 6 of 6 done" in text and "| S1 | 3 of 3 | 3 | 2 (1 to 3) | 30 | 0 of 3 |  |" in text
+
+
+def test_a_rate_says_how_a_task_was_done_and_why_it_was_not():
+    s1 = sd.TASKS[0]
+    rows = [_row(s1, 1, used={"try_change": 1}), _row(s1, 2, steps=9, steps_in_all=60, went_on=["checks"], used={"open_page": 2}),
+            _row(s1, 3, done=False)]
+    line = sd.rates(rows)[-1]
+    assert line == ("| S1 | 2 of 3 | 1 | 2 (1 to 3) | 30 | 2 of 3 | the gate passed but the hidden test failed |")
+    assert sd.rates(rows[:1]) == [], "one run of a task is not a rate"
+
+
+def test_an_engine_that_asks_the_admin_is_told_to_decide(tmp_path, monkeypatch):
+    from agent_runtime import admin_run
+
+    waits = {"id": "j1", "state": "needs_input", "question": {"question": "Miles, or kilometres?"}, "report": {}}
+    said = []
+
+    def follow_up(job_id, owner, message, background):
+        said.append((job_id, owner, message, background))
+        return waits if len(said) < 5 else pytest.fail("it is answered twice at most")
+
+    monkeypatch.setattr(admin_run, "follow_up", follow_up)
+    monkeypatch.setattr(sd, "check", lambda *a, **k: {"ok": False, "summary": "s"})
+    row = sd.run_task(REPO, sd.TASKS[0], "me", tmp_path, start=lambda *a, **k: waits, trial=2)
+    assert said == [("j1", "me", sd.NO_PREFERENCE, False)] * 2 and row["asked"] == ["Miles, or kilometres?"] * 2
+    assert not row["done"] and (tmp_path / "S1.2.json").is_file() and (tmp_path / "S1.2.engine.log").is_file()
 
 
 @needs_history

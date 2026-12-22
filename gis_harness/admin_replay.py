@@ -32,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -210,7 +211,8 @@ def engine_record(job_id: Optional[str], owner: str) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001 - a record, never a failure
         limit = int(os.getenv(admin_engine.STEPS_ENV) or 0) or None
     steps = engine.get("steps")
-    return {"steps": steps, "step_limit": limit,
+    used = Counter(c.get("name") for e in events if e.get("kind") == "say" for c in e.get("calls") or [])
+    return {"steps": steps, "step_limit": limit, "used": dict(used.most_common()),
             "at_step_limit": engine.get("ended") == "step_limit" or (steps is not None and steps == limit),
             "checks": checks,
             "gate_rules_check": any(c.startswith("Before the run ends, the host read the change") for c in checks),
@@ -396,6 +398,9 @@ def engine_cell(rec: Dict[str, Any]) -> str:
     parts = [f"{rec.get('steps')} steps" + (" (its limit)" if rec.get("at_step_limit") else "")]
     if rec.get("checks"):
         parts.append(f"{len(rec['checks'])} check(s) handed back")
+    used = rec.get("used") or {}
+    parts += [f"{said} {used[name]} time(s)" for name, said in
+              (("try_change", "tried it"), ("open_page", "opened the page"), ("ask_admin", "asked the admin")) if used.get(name)]
     if rec.get("went_on"):
         parts.append(f"went on by itself {len(rec['went_on'])} time(s): {', '.join(rec['went_on'])}")
     return ", ".join(parts)

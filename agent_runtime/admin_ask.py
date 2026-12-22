@@ -83,7 +83,7 @@ class ChangedAgent:
         """Start the agent from the files as they now stand and send it one message, as a user would from
         the chat page. Returns its answer, the tools it called with what each returned, and whether this
         change's plugin was loaded and used. After a change to its code the agent starts again, which
-        takes a minute or so. conversation: the one an earlier result names, to go on with it. attach:
+        takes about 20 seconds. conversation: the one an earlier result names, to go on with it. attach:
         paths of files in the repository to send along, as a user attaches them."""
         text = str(message or "").strip()
         if not text:

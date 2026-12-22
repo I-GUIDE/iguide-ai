@@ -197,7 +197,7 @@ they can settle, and ends this round of your work.
 TRY_PROMPT = """
 try_change starts the agent from the files as they stand and sends it one message, as a user would from
 the chat page. It shows what a test cannot: whether the agent reaches for what you added, and what the
-user then reads. The agent starts again after each change to its code, which takes a minute or so, so it
+user then reads. The agent starts again after each change to its code, which takes about 20 seconds, so it
 comes after the tests pass. When the agent answers a plain request without the new tool, the tool's name
 and description are what it chose by.
 """

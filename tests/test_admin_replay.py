@@ -115,6 +115,18 @@ def test_a_row_says_how_often_the_run_went_on_by_itself(monkeypatch):
     assert ar.engine_cell(rec) == "6 steps, went on by itself 2 time(s): checks, restart"
 
 
+def test_a_row_says_whether_the_engine_used_what_it_changed(monkeypatch):
+    """Stage 351: since stages 348 and 350 it can try its change, open the page and ask the admin."""
+    from agent_runtime import admin_run
+
+    calls = ["read_repo_file", "try_change", "try_change", "open_page"]
+    events = [{"n": 1, "kind": "say", "calls": [{"id": str(n), "name": name}]} for n, name in enumerate(calls)]
+    monkeypatch.setattr(admin_run, "events", lambda *a, **k: [*events, {"n": 9, "kind": "say"}, {"n": 10, "kind": "engine", "steps": 5}])
+    rec = ar.engine_record("j1", "o")
+    assert rec["used"] == {"try_change": 2, "read_repo_file": 1, "open_page": 1}
+    assert ar.engine_cell(rec) == "5 steps, tried it 2 time(s), opened the page 1 time(s)"
+
+
 @needs_history
 def test_the_replay_row_carries_the_engine_record(tmp_path, monkeypatch):
     monkeypatch.setattr(ar, "run_hidden", lambda repo, sha, patch, work: {"ok": False, "summary": "s"})
