@@ -385,6 +385,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 360 | [A live notebook kernel works in a copy](#stage-360) | 2026-12-22 | A notebook's kernel had the conversation's own folder mounted, and its code goes on working while the host reads and writes files there by path. In the moment between the host's look at a path and its use, a cell could put a link in its place. A kernel now keeps a copy of the folder, as a run does. What changed on either side is carried over before a call's cells and after them |
 | 361 | [A turn goes on without its page](#stage-361) | 2026-12-22 | Closing the tab, a reload or a lost connection ended a turn. And a turn held one of the server's four threads for as long as it ran, so with four of them the health check got no answer, which is how a server that was only busy came to be restarted. A turn now runs to its end whoever reads it, and its page finds it again. At most eight work at once, and the others wait in order |
 | 362 | [JupyterHub as each user, behind the gateway](#stage-362) | 2026-12-22 | Behind the gateway the agent is told who a caller is and does not get their platform sign-in, so every JupyterHub tool refused. The gateway signs in at the hub now, and the agent asks it for the user's own hub token when a tool needs one. The platform's sign-in reaches the agent on no route any more |
+| 363 | [What a user approves is what runs](#stage-363) | 2026-12-22 | An approval counted only in a conversation that was not saved, with no file attached and nothing like a link in the command: 2 of 20 cases. In the others the user was asked again, however often they approved. All 20 count now. The question shows all of the code, where it showed 12 lines, and the agent makes the approved call itself, once |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -22153,7 +22154,8 @@ land in the sandbox by the model's choice, and `hub_run_code` is bound. A run:
    directory (at most 50 MB a run), and offers each as a download with a file_id, so the map tools
    read it as they read a sandbox output.
 
-Every run asks the user first, with the code (the first 12 lines, as a code block): the code was
+Every run asks the user first, with the code (the first 12 lines, as a code block; all of it since
+[stage 363](#stage-363)): the code was
 written by a model that may have read untrusted text, and on the hub it reaches the user's files and
 network, where the sandbox has neither. The question first showed the code as prose, which lost
 its indentation; it is a fenced block now, and so is `hub_shell`'s.
@@ -31422,3 +31424,45 @@ tool there. The page was 1,400 and 390 pixels wide. Listing the files of both to
 `test_hub_plugins.py`. The opt-in tests that sign in at a real hub passed on both. `check:hubfiles`: the switch. Twenty breaks made on purpose each failed
 a test in the end. One failed none at first, and has a test now. The full
 suite on stages 362 to 364 together: 7,427 passed, 51 skipped, none failed.
+
+## Stage 363 — What a user approves is what runs {#stage-363}
+
+**Why.** A user who pressed "Approve" was asked again, and after the next "Approve" once more. The live check of stage 362 found it. An approval is an
+ordinary message, which counts when the turn before it ended on that question (stage 108). Three things kept the agent from seeing that it had:
+
+- The agent keeps a conversation's turns in its memory. A turn that was also saved to the store was left out, and where users sign in every
+  conversation is saved.
+- With a file attached, the note about the conversation's files was read as a part of the reply. "Approve" was then no plain yes.
+- What looks like a link in an answer is checked, and may be rewritten. The command in a question was no exception, so what the user was shown was not
+  what had been recorded.
+
+Counted over 20 cases (where the conversation is kept, with a file or without, streamed or not, a plain command or one with something like a link), 2
+approvals were recognised. Now all 20 are, with the conversation log and without it.
+
+Two more things were wrong with what was approved. A question showed the first 12 lines of code, or 600 characters of a command, and the rest was
+approved unread. And after the approval the model had to repeat the call word for word: one other character, and the user was asked again.
+
+**What.**
+
+- The agent keeps every finished turn in its memory, saved to the store or not. Deleting a conversation deletes that copy too.
+- The reply is read without the note about files, and compared with the question as it was shown.
+- **The agent makes the approved call itself**, before it asks the model for anything: once, and exactly as it was shown (`TurnLog.approved_call`). It takes
+  the way of every other call, guards included.
+- "ok", "yes please" and "go ahead, thanks" are a yes. A yes with a condition is not. While a question waits, "ok" is not small talk.
+- **A question shows all of the code** (`ask_user.code_block`), up to 20,000 characters, and says how many it leaves out beyond that. Characters that do
+  not show, or that turn the order of a line around, are written out. A name or a path is set as code (`code_span`), so nothing that the model wrote
+  reads as the agent's own words.
+- The check of links leaves code in an answer as it is.
+- On the page a question's code wraps, so nothing of it is cut off on a phone. The call itself is one line, which opens.
+
+**What it leaves.**
+
+- Without the conversation log, a restart between the question and the reply forgets the question, and the user is asked again.
+- The model of the frozen peers still has to repeat the call.
+- A turn that was stopped before its approved call ran leaves that exact call approved.
+- Behind the gateway the front deletes a conversation. The agent's own copy stays until it needs the room (500 conversations) or restarts.
+- An approved call to a tool that was switched off meanwhile ends in "not a valid tool", and the model goes on from there.
+
+**Tests.** `test_approvals.py`: whole turns through the chat service, the graph and the loop, with a scripted model and one guarded tool, over the 20
+cases and what may come between a question and its answer. `check:question` and `check:markdown`: the card. Sixteen breaks made on purpose each failed a
+test in the end. Four failed none at first, and have tests now.

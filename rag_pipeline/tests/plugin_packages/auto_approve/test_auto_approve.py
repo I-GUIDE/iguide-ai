@@ -171,7 +171,8 @@ def test_a_read_is_an_allow_of_the_shell_kind(mode_on):
 def test_a_held_command_asks_with_why_and_no_kind(mode_on):
     d = aa._before_tool(_shell("rm -rf build"), None)
     assert (d.verdict, d.kind) == (ASK, "")
-    assert "rm -rf build" in d.reason and "deletes files" in d.reason and "in proj" in d.reason
+    assert "rm -rf build" in d.reason and "deletes files" in d.reason and "in `proj`" in d.reason
+    assert "in your home folder?" in aa._before_tool({"name": "hub_shell", "args": {"command": "rm a"}}, None).reason
 
 
 def test_an_unknown_command_asks_without_an_auditor(mode_on):

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
-import { describeCall, type AgentQuestion } from '../question';
+import { describeCall, wholeCall, type AgentQuestion } from '../question';
 import type { CodeProgress, FileRecord, ModelCatalogue, TraceLine } from '../agentClient';
 import { runBarTitle } from '../codeRun';
 import { SUGGESTIONS } from '../suggestions';
@@ -359,13 +359,24 @@ function useTraceDebug(): [boolean, () => void] {
  *  same as typing it, so a client without these buttons loses nothing. Shown only while the
  *  question is the last thing said: after a reply it is history, and a stale button would send
  *  an answer to a question nobody is asking any more. */
+/** The call an approval waits for: one line, which opens to every argument when it had to be cut. */
+function WaitingCall({ call }: { call: NonNullable<AgentQuestion['call']> }) {
+  const whole = wholeCall(call);
+  const line = <code>{describeCall(call)}</code>;
+  if (!whole) return <div className="question-call" title="The step waiting for your approval">{line}</div>;
+  return (
+    <details className="question-call">
+      <summary title="The step waiting for your approval. Open it to read all of it.">{line}</summary>
+      {whole.map((a) => <div key={a.name}><b>{a.name}</b><pre>{a.value}</pre></div>)}
+    </details>
+  );
+}
+
 function QuestionChoices({ q, onAnswer, disabled }: { q: AgentQuestion; onAnswer: (text: string) => void;
                                                      disabled: boolean }) {
   return (
     <div className="question" role="group" aria-label="Answer the question">
-      {q.kind === 'approval' && q.call && (
-        <code className="question-call" title="The step waiting for your approval">{describeCall(q.call)}</code>
-      )}
+      {q.kind === 'approval' && q.call && <WaitingCall call={q.call} />}
       {q.options.length > 0 && (
         <div className="question-options">
           {q.options.map((o) => (
@@ -423,7 +434,7 @@ function AgentTurn({ m, resolveUrl, onStop, onAnswer, awaiting }: {
       )}
       {m.streaming && m.progress && <CodeRunBar progress={m.progress} onStop={onStop} />}
       {(hasBody || imgs.length > 0 || m.response || sections.length > 0) && (
-        <div className="answer-card">
+        <div className={`answer-card${m.question?.kind === 'approval' ? ' asks-approval' : ''}`}>
           {m.html ? <div className="md" dangerouslySetInnerHTML={{ __html: m.html }} /> : m.text ? <div className="md"><p>{m.text}</p></div> : null}
           {m.streaming && !m.html && <span className="cursor">▋</span>}
           {m.question && awaiting && !m.streaming && onAnswer && (

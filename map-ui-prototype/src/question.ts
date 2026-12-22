@@ -39,9 +39,27 @@ export function parseQuestion(p: any): AgentQuestion | null {
            options, ...(call ? { call } : {}) };
 }
 
+type Call = NonNullable<AgentQuestion['call']>;
+
+/** Characters that do not show, or that reorder a line, written out: what the user approves is what
+ *  they read. The server does the same to a command in a question (ask_user.code_block). */
+const visible = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu,
+  (c) => (c === '\n' || c === '\t' ? c : `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`));
+
 /** The waiting call in one line, for the approval card: `embed_zones(file_id: "file_…", …)`. */
-export function describeCall(call: { name: string; args: Record<string, unknown> }, limit = 160): string {
+export function describeCall(call: Call, limit = 160): string {
   const parts = Object.entries(call.args || {}).map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
-  const text = `${call.name}(${parts.join(', ')})`;
+  const text = visible(`${call.name}(${parts.join(', ')})`);
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
 }
+
+/** Every argument of the waiting call, whole, or null when the one line already shows it whole. */
+export function wholeCall(call: Call): { name: string; value: string }[] | null {
+  if (describeCall(call) === describeCall(call, Infinity)) return null;
+  return Object.entries(call.args || {}).map(([name, v]) => (
+    { name, value: visible(typeof v === 'string' ? v : JSON.stringify(v, null, 2)) }));
+}
+
+/** A question as plain text, where no markdown is drawn (the browser's own dialog). */
+export const plainText = (question: string): string => question
+  .replace(/^(`{3,})\w*\n([\s\S]*?)\n\1$/gm, '$2').replace(/`([^`\n]+)`/g, '$1');

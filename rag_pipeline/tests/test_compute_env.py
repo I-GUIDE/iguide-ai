@@ -95,8 +95,8 @@ def test_the_agent_asks_and_only_approval_adds_a_host(alice):
         out = run_tool_with_memo("request_network_host", args, "c1", lambda: tool.invoke(args))
         q = ask_user.pending()
     assert ce.get(ALICE)["hosts"] == [], "nothing is added before the user answers"
-    assert q and "Let your code runs reach data.example.org?" in q["question"]
-    assert "county parcels" in q["question"] and q["call"]["args"] == args
+    assert q and "Let your code runs reach `data.example.org`?" in q["question"]
+    assert 'The agent\'s reason: "it serves the county parcels"' in q["question"] and q["call"]["args"] == args
     assert "not run" in str(getattr(out, "content", out)).lower() or out is not None
     # What the tool does once the call is approved:
     done = json.loads(tool.invoke(args))

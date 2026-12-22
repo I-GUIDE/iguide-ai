@@ -1,5 +1,5 @@
 // The `question` event, as the UI reads it. Run: npm run check:question
-import { describeCall, parseQuestion } from './question';
+import { describeCall, parseQuestion, plainText, wholeCall } from './question';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -32,6 +32,18 @@ eq('garbage is no question', [parseQuestion(null), parseQuestion('x'), parseQues
 eq('the waiting call in one line', describeCall({ name: 'embed_zones', args: { file_id: 'file_1', max_tiles: 40 } }),
   'embed_zones(file_id: "file_1", max_tiles: 40)');
 eq('a long call is cut', describeCall({ name: 't', args: { x: 'y'.repeat(300) } }, 40).length, 40);
+
+// What the user approves is what they read (stage 363).
+eq('a call the line shows whole has nothing more to open', wholeCall({ name: 't', args: { x: 1 } }), null);
+const code = `${'print(1)\n'.repeat(60)}rm("x")`;
+eq('a cut call opens to every argument, whole', wholeCall({ name: 'hub_run_code', args: { code, limits: { seconds: 5 } } }),
+  [{ name: 'code', value: code }, { name: 'limits', value: '{\n  "seconds": 5\n}' }]);
+eq('characters that do not show, or reorder the line, are written out',
+  [describeCall({ name: 't', args: { x: 'a\u202eb\u200bc' } }), wholeCall({ name: 't', args: { x: `${'y'.repeat(300)}\u202e\r\n\t.` } })![0].value.slice(300)],
+  ['t(x: "a\\u202eb\\u200bc")', '\\u202e\\u000d\n\t.']);
+eq('a question as plain text for the browser\'s dialog',
+  plainText('Run `a b` in `x`?\n\n````sh\nls\n```\n````\n\nIt can change files.'),
+  'Run a b in x?\n\nls\n```\n\nIt can change files.');
 
 if (failed) { console.error(`\n${failed} failed`); process.exit(1); }
 console.log('\nall question checks passed');

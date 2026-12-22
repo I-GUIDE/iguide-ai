@@ -267,11 +267,12 @@ def run(op: str, hub: Hub, session: str, **args: Any) -> Dict[str, Any]:
 def shell_question(call: Dict[str, Any]) -> Optional[str]:
     if call.get("name") != SHELL_TOOL:
         return None
+    from agent_runtime.ask_user import code_block, code_span
+
     args = call.get("args") or {}
-    cmd = str(args.get("command") or "").strip()
-    folder = str(args.get("cwd") or "").strip().strip("/") or "your home folder"
-    shown = cmd if len(cmd) <= 600 else cmd[:600] + " …"
-    return (f"Run this command on your JupyterHub, as you, in {folder}?\n\n```sh\n{shown}\n```\n\n"
+    folder = str(args.get("cwd") or "").strip().strip("/")
+    return (f"Run this command on your JupyterHub, as you, in {code_span(folder) if folder else 'your home folder'}?\n\n"
+            f"{code_block(str(args.get('command') or '').strip(), 'sh')}\n\n"
             "It can change any of your hub files and use the hub's network.")
 
 

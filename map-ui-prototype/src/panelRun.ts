@@ -4,6 +4,7 @@
 
 import { type AgentConfig, CREDENTIALS, absoluteUrl, authHeaders } from './agentClient';
 import { authErrorFrom, isAuthStatus, withTokenRetry } from './auth';
+import { plainText } from './question';
 
 export type PanelRunResult =
   | { status: 'ran'; tool: string; ok: boolean; content: string; callId: string;
@@ -21,6 +22,8 @@ export async function runPanelTool(cfg: AgentConfig, pluginId: string,
     if (isAuthStatus(r.status) && r.status === 401) throw await authErrorFrom(r);
     const out = await r.json().catch(() => null);
     if (!r.ok) throw new Error(out?.error || `HTTP ${r.status}`);
+    // A button's question is shown in the browser's own dialog and in status lines, as text.
+    if (out?.status === 'ask') out.question = plainText(String(out.question || ''));
     return out as PanelRunResult;
   });
 }

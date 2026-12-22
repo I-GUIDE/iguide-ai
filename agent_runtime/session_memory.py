@@ -4,11 +4,13 @@ This is the session-local analogue of the durable OpenSearch store in
 ``rag_pipeline/memory_module.py``.  The two layers are intentionally distinct:
 
 * **Persistent memory** (OpenSearch, gated by ``use_persistent_memory``) is the
-  durable record that survives process restarts.
-* **Session memory** (this module) preserves conversation turns *within a single
-  process lifetime* keyed by ``thread_id`` so that, even when persistent memory is
-  switched OFF, follow-up turns ("show me the code", "explain that") still see the
-  prior conversation.
+  durable record that survives process restarts. What the model reads of earlier turns
+  comes from it where it is on.
+* **Session memory** (this module) is the agent's own copy *within a single process
+  lifetime*, keyed by ``thread_id``. Every finished turn is kept here, saved to the store
+  or not: a follow-up reads it when persistent memory is OFF, and the reply to a question
+  is always told by it (``ask_user``). Until stage 363 a saved turn was left out, and no
+  approval given in a saved conversation was ever recognised.
 
 With ``AGENT_CONVERSATION_LOG=1`` (stage 135) every append here is also written to the
 conversation's durable log (``agent_runtime/conversation_log.py``), and a read takes the log's

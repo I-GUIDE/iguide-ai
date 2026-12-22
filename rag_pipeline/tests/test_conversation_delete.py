@@ -177,8 +177,9 @@ def test_the_owner_deletes_their_conversation(store):
 def test_the_agents_own_log_of_it_goes_too_and_nobody_elses(store, monkeypatch, tmp_path):
     """Stage 135: the agent keeps a durable log per conversation, keyed by the owner's thread
     key. Deleting the conversation deletes that log, and only that one. The same holds for the events
-    of its turns (stage 361)."""
-    from agent_runtime import conversation_log, identity, thread_scope
+    of its turns (stage 361), and for what the running process holds of it: its turns, its ledger and
+    the loop's messages (stage 363)."""
+    from agent_runtime import code_loop, conversation_log, identity, session_memory, thread_scope
     from gateway import turn_jobs
 
     monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path))
@@ -190,7 +191,8 @@ def test_the_agents_own_log_of_it_goes_too_and_nobody_elses(store, monkeypatch, 
     keys = {who: as_user(who, lambda: thread_scope.scoped("thread-7")) for who in (ALICE, BOB)}
     assert keys[ALICE] != keys[BOB]
     for key in keys.values():
-        conversation_log.append(key, "turn", {"userQuery": "secret question", "answer": "a"})
+        session_memory.append_session_turn(key, "secret question", "a")
+        code_loop.THREADS.put(f"{key}::single", ["secret question"])
     for who, name in ((ALICE, "a-turn-of-alice-s"), (BOB, "a-turn-of-bob-s-1")):
         turn_jobs.claim(name, identity.User(id=who, role=4), {"threadId": "thread-7"})._close()
     res = client_as(ALICE).delete(f"/agent/conversations/{mid}")
@@ -198,6 +200,10 @@ def test_the_agents_own_log_of_it_goes_too_and_nobody_elses(store, monkeypatch, 
     assert res.get_json() == {"deleted": True, "memoryId": mid, "traces": 2}   # the reply is unchanged
     assert not conversation_log.path_for(keys[ALICE]).exists()
     assert conversation_log.path_for(keys[BOB]).exists()
+    assert [bool(session_memory.get_session_history(keys[who])) for who in (ALICE, BOB)] == [False, True]
+    assert [bool(code_loop.THREADS.keys_of(keys[who])) for who in (ALICE, BOB)] == [False, True]
+    session_memory.forget(keys[BOB])
+    code_loop.THREADS.forget(keys[BOB])
     assert [p.stem for p in (tmp_path / "turn_streams").iterdir()] == ["a-turn-of-bob-s-1"]
 
 

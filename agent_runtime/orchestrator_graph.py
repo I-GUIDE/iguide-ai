@@ -133,8 +133,13 @@ def build_orchestrator_graph(
             # peer in the supervisor pipeline sees the tool registry, so retrieval would
             # return irrelevant KB docs (or nothing). Answer from the live registries.
             route = "capabilities"
+        elif is_trivial_query(query):
+            # "ok" after a question is the answer to it, not small talk (stage 363).
+            from agent_runtime import ask_user
+
+            route = "orchestrate" if ask_user.waiting(state.get("thread_id") or thread_id) else "fast"
         else:
-            route = "fast" if is_trivial_query(query) else "orchestrate"
+            route = "orchestrate"
         from agent_runtime.single_loop import say  # its own wording in a single-loop turn (stage 211)
 
         emit_trace_event(

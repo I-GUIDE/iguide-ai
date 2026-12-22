@@ -103,7 +103,7 @@ def test_pushed_history_is_read_and_the_writes_are_left_for_the_gateway(service)
     assert record["memory"]["user_query"] == "now?" and record["memory"]["elements"] == []
     assert record["memory"]["message_id"] and isinstance(record["memory"]["answer"], str)
     assert record["trace"]["query"] == "now?" and record["trace"]["events"]
-    assert not session                       # persisted (by the gateway): no session-only copy
+    assert session["turn"] == ("t1", "now?", "the answer")   # the agent's own copy (stage 363)
 
 
 def test_a_failed_gateway_load_warns_and_falls_back_as_the_agents_own_does(service, monkeypatch):

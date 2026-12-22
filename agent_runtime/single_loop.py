@@ -326,7 +326,7 @@ def make_loop_fn(*, llm: Optional[Any], input_file_ids: Optional[List[str]] = No
     """The single loop, in the shape the supervisor graph calls its analyze peer."""
 
     def fn(query: str, evidence: List[Any], state: Dict[str, Any]) -> Dict[str, Any]:
-        from agent_runtime import ask_user, code_loop, plugins
+        from agent_runtime import ask_user, code_loop, plugins, turn_log
         from agent_runtime.executor_factory import child_thread_id
         from agent_runtime.runtime_utils import extract_final_answer
         from agent_runtime.supervisor.graph import (
@@ -367,7 +367,12 @@ def make_loop_fn(*, llm: Optional[Any], input_file_ids: Optional[List[str]] = No
             agent_name="agent", trimmed_schemas=trimmed_schemas(),
             # Plugins may add text before each step of this loop (stage 140).
             step_context=turn)
-        run = session.run("\n\n".join(parts))
+        # The call the user approved in this message, once: a re-grounding pass comes here again.
+        log = turn_log.active()
+        approved = log.approved_call if log is not None else None
+        if approved:
+            log.approved_call = None
+        run = session.run("\n\n".join(parts), first_call=approved)
         bound = [t for t in session.tools if getattr(t, "name", "")]
         result: Dict[str, Any] = {
             "summary": extract_final_answer(run.resp) or "",

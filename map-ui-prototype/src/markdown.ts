@@ -58,8 +58,20 @@ export function renderMarkdown(src: string, resolveUrl: (u: string) => string): 
 
   while (i < lines.length) {
     const line = lines[i];
-    const fence = line.match(/^```(\w*)\s*$/);
-    if (fence) { flush(); closeLists(); i++; const code: string[] = []; while (i < lines.length && !/^```\s*$/.test(lines[i])) { code.push(lines[i]); i++; } i++; html += `<pre><code>${esc(code.join('\n'))}</code></pre>`; continue; }
+    // A fence of three or more backticks, closed by one at least as long, so code that holds a
+    // fence stays in its box (stage 363: a command the user is asked to approve). An indented one
+    // belongs to the list item it is under.
+    const fence = line.match(/^(\s*)(`{3,})[^`]*$/);
+    if (fence) {
+      flush(); if (top && liOpen && fence[1]) closeSub(); else closeLists();
+      const isEnd = (l: string) => {
+        const m = l.match(/^(\s*)(`{3,})\s*$/);
+        return !!m && m[2].length >= fence[2].length && m[1].length <= fence[1].length + 3;
+      };
+      const code: string[] = []; i++;
+      while (i < lines.length && !isEnd(lines[i])) { code.push(lines[i].startsWith(fence[1]) ? lines[i].slice(fence[1].length) : lines[i]); i++; }
+      i++; html += `<pre><code>${esc(code.join('\n'))}</code></pre>`; continue;
+    }
     const h = line.match(/^(#{1,6})\s+(.*)$/);
     if (h) { flush(); closeLists(); const lv = h[1].length; html += `<h${lv}>${inline(esc(h[2]))}</h${lv}>`; i++; continue; }
     if (/^\s*([-*_])\1{2,}\s*$/.test(line)) { flush(); closeLists(); html += '<hr>'; i++; continue; }

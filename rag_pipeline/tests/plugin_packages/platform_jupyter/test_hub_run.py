@@ -67,11 +67,12 @@ def test_while_chosen_execute_code_is_left_out_and_hub_run_code_is_bound():
         undo()
 
 
-def test_every_run_asks_and_shows_the_code():
+def test_every_run_asks_and_shows_all_of_the_code():
     d = pj._before_tool({"name": hub_run.TOOL, "args": {"code": "import os\nprint(os.listdir('.'))"}}, None)
     assert d.verdict == "ask" and "print(os.listdir('.'))" in d.reason and "as you" in d.reason
-    long = "\n".join(f"x{i} = {i}" for i in range(40))
-    assert "28 more lines" in pj._before_tool({"name": hub_run.TOOL, "args": {"code": long}}, None).reason
+    # It showed the first twelve lines, so what the thirteenth does was approved unread (stage 363).
+    long = "\n".join(f"x{i} = {i}" for i in range(400))
+    assert f"```python\n{long}\n```" in pj._before_tool({"name": hub_run.TOOL, "args": {"code": long}}, None).reason
 
 
 class FakeHub:

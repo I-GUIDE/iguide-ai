@@ -342,8 +342,13 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
   background: var(--panel); box-shadow: none; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
 .answer-card .question-option:hover:not(:disabled) { background: var(--brand); color: #fff; }
 .answer-card .question-option:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.answer-card .question-call { display: block; margin: 0 0 10px; padding: 6px 10px; border-radius: 6px;
+.answer-card .question-call { margin: 0 0 10px; padding: 6px 10px; border-radius: 6px;
   background: var(--soft); font-size: 12px; overflow-wrap: anywhere; }
+.answer-card details.question-call summary { cursor: pointer; }
+.answer-card details.question-call > div { margin-top: 8px; }
+.answer-card .question-call pre { margin: 2px 0 0; font-size: 12px; }
+/* What the user approves is read whole: a long line wraps instead of running out of sight. */
+.answer-card.asks-approval pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .answer-card .question-hint { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
 .cursor { color: var(--brand); animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }

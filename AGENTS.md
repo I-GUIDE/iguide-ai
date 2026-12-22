@@ -670,6 +670,15 @@ that call. Either one ends the turn: the question is the turn's answer and a `qu
 and the reply is an ordinary next turn, joined to the request it answers. Nothing is held open, so
 do not add a path that blocks a request waiting for a person.
 
+**What a question shows is what runs** (stage 363).
+
+- Show a command or code with `ask_user.code_block`, whole, and a name or a path with `code_span`. What the user
+  does not see, they do not approve, and what the model wrote must not read as the agent's own words.
+- The single loop makes an approved call itself, as it was shown, before the model's first step
+  (`TurnLog.approved_call`). Do not hand it to the model to repeat.
+- The reply to a question is told by the last turn in `session_memory`, so every finished turn is kept there,
+  saved to the store or not.
+
 `make_geo_analysis_tools` is the factory that hides: it lives in `extractors/geo_handles.py`,
 not `agent_runtime/`, so a grep scoped to the runtime package misses `heatmap_image`,
 `choropleth_image` and `kb_select_rows` and concludes they were deleted. It had a fourth tool,

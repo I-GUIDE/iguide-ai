@@ -155,11 +155,11 @@ def run_code(hub: Hub, session: str, code: str, timeout_seconds: Optional[int] =
 def question(call: Dict[str, Any]) -> Optional[str]:
     if call.get("name") != TOOL:
         return None
-    code = str((call.get("args") or {}).get("code") or "")
-    lines = code.strip().splitlines()
-    shown = "\n".join(lines[:12]) + (f"\n… ({len(lines) - 12} more lines)" if len(lines) > 12 else "")
+    from agent_runtime.ask_user import code_block
+
+    code = str((call.get("args") or {}).get("code") or "").strip("\n")
     return ("Run this code on your JupyterHub, as you? It can read and change your hub files and use "
-            f"the hub's network.\n\n```python\n{shown}\n```")
+            f"the hub's network.\n\n{code_block(code, 'python')}")
 
 
 def tool(call_tool: Any) -> Any:

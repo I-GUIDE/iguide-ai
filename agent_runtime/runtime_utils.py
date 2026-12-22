@@ -22,6 +22,10 @@ from typing import Any, Dict, List, Optional, Sequence
 # and defuse links that point at unreachable local paths.
 _SANDBOX_URI_RE = re.compile(r"\bsandbox:(?=(?:https?:)?/)", re.IGNORECASE)
 _MD_LINK_RE = re.compile(r"(!?)\[([^\]]*)\]\(\s*([^)\s]+)\s*\)")
+# Code in an answer: a fenced block (to the end of the text when it is not closed), or a span on one
+# line. Every client draws it as written, so what looks like a link in it is not one.
+_CODE_RE = re.compile(r"^([ \t]*)(`{3,})[^`\n]*$.*?(?:^\1? {0,3}\2`*[ \t]*$|\Z)|(?<!`)`[^`\n]+`(?!`)",
+                      re.M | re.S)
 _SERVABLE_PREFIXES = ("http://", "https://", "data:", "mailto:", "#", "/agent/files/")
 # A URL that claims to be an agent file/artifact. Any such target must match a file the run
 # actually produced — models otherwise invent plausible hosts/paths for a real internal path
@@ -162,10 +166,13 @@ def sanitize_answer_links(
     ``allowed_file_ids`` / ``allowed_urls`` come from the artifacts the run actually registered.
     When neither is supplied, only the path/scheme checks apply (no artifact verification).
     Prose mentioning "sandbox" and ordinary citation links (http(s), mailto:, #anchor) are kept.
+
+    Code is left as it is (stage 363). ``fns[0]('/agent/files/x')`` came out as ``fns0``, in code an
+    answer showed and in the command a user was asked to approve.
     """
     if not text:
         return text or ""
-    out = strip_sandbox_uris(strip_tool_markup(strip_inline_reasoning(text)))
+    out = strip_tool_markup(strip_inline_reasoning(text))
     ids = {str(i).lower() for i in (allowed_file_ids or []) if i}
     urls = {str(u) for u in (allowed_urls or []) if u}
     verifying = bool(ids or urls)
@@ -205,7 +212,11 @@ def sanitize_answer_links(
             return match.group(0)                    # ordinary citation link
         return match.group(0)
 
-    return _MD_LINK_RE.sub(_fix, out).strip()
+    parts, at = [], 0
+    for code in _CODE_RE.finditer(out):
+        parts += [_MD_LINK_RE.sub(_fix, strip_sandbox_uris(out[at:code.start()])), code.group(0)]
+        at = code.end()
+    return "".join([*parts, _MD_LINK_RE.sub(_fix, strip_sandbox_uris(out[at:]))]).strip()
 
 
 # ---------------------------------------------------------------------------

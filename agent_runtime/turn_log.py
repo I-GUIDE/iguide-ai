@@ -156,6 +156,9 @@ class TurnLog:
         #: The question this turn ends on, once a tool or the host has asked one
         #: (agent_runtime/ask_user.py). The loops stop calling the model when it is set.
         self.question: Optional[Dict[str, Any]] = None
+        #: The call the user approved in the message that began this turn. The single loop makes it,
+        #: as it was shown to them, before it asks the model anything (stage 363).
+        self.approved_call: Optional[Dict[str, Any]] = None
         self._lock = threading.RLock()
         self._seen_content: set = set()
         self._seen_errors: set = set()

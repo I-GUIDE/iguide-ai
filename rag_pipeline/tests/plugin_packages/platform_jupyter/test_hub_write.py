@@ -191,9 +191,9 @@ def test_a_restore_point_and_a_revert():
 
 def test_the_user_is_asked_before_an_overwrite_a_delete_or_a_revert_and_not_otherwise():
     q = pj.hub_write_question
-    assert "Overwrite work/a.ipynb" in q({"name": "hub_save", "args": {"source": "hub/work/a.ipynb", "to": "work/a.ipynb", "replace": True}})
-    assert "Delete old/a.ipynb" in q({"name": "hub_manage", "args": {"action": "delete", "path": "old/a.ipynb"}})
-    assert "Revert a.ipynb" in q({"name": "hub_manage", "args": {"action": "restore", "path": "a.ipynb"}})
+    assert "Overwrite `work/a.ipynb`" in q({"name": "hub_save", "args": {"source": "hub/work/a.ipynb", "to": "work/a.ipynb", "replace": True}})
+    assert "Delete `old/a.ipynb`" in q({"name": "hub_manage", "args": {"action": "delete", "path": "old/a.ipynb"}})
+    assert "Revert `a.ipynb`" in q({"name": "hub_manage", "args": {"action": "restore", "path": "a.ipynb"}})
     for args in ({"action": "mkdir", "path": "x"}, {"action": "rename", "path": "a", "to": "b"},
                  {"action": "duplicate", "path": "a"}, {"action": "checkpoint", "path": "a"}):
         assert q({"name": "hub_manage", "args": args}) is None

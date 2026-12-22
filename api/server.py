@@ -914,9 +914,13 @@ def agent_conversation_delete(memory_id):
             if result.get("deleted") and result.get("threadId"):
                 # The agent's durable log of the conversation goes with it (stage 135). Scoped
                 # while the owner is still set: the log is keyed by the owner's thread key.
-                from agent_runtime import conversation_log, thread_scope
+                from agent_runtime import code_loop, conversation_log, session_memory, thread_scope
 
-                conversation_log.delete(thread_scope.scoped(result["threadId"]))
+                thread_key = thread_scope.scoped(result["threadId"])
+                conversation_log.delete(thread_key)
+                # and so does this process's copy, which holds the turns' text too.
+                session_memory.forget(thread_key)
+                code_loop.THREADS.forget(thread_key)
                 turn_jobs.forget(user, result["threadId"])
         finally:
             identity.reset_user(token)

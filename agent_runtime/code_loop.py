@@ -622,7 +622,11 @@ class OwnPeerSession:
         self.own_checks: List[tuple] = []
 
     # -- the public face ------------------------------------------------------------------
-    def run(self, query: str, *, chat_history: Optional[List[Any]] = None) -> Any:
+    def run(self, query: str, *, chat_history: Optional[List[Any]] = None,
+            first_call: Optional[Dict[str, Any]] = None) -> Any:
+        """One run on *query*. ``first_call`` is a call the user has just approved: it is made as it
+        was approved, before the model is asked anything (stage 363). A model asked to repeat it can
+        change a character of it, and then the user is asked again, or leave it out."""
         from agent_runtime.executor_factory import PeerRun
         from agent_runtime.runtime_utils import extract_final_answer, extract_search_artifacts
 
@@ -644,6 +648,8 @@ class OwnPeerSession:
         history.append(_with_id(HumanMessage(content=query)))
         self._run_ids = {getattr(m, "id", None) for m in history[start:]}
         try:
+            if first_call:
+                self._make(history, first_call)
             self._loop(history, start)
         finally:
             # What ran is kept even when the run ends by Stop or a model failure: the next turn
@@ -656,6 +662,18 @@ class OwnPeerSession:
             self.turn_artifacts[key].extend(artifacts.get(key) or [])
         return PeerRun(resp={"messages": list(history)}, artifacts=artifacts,
                        answer=extract_final_answer(scoped) or "")
+
+    def _make(self, history: List[BaseMessage], call: Dict[str, Any]) -> None:
+        """A call that the host makes, kept in the history as one of the model's."""
+        from agent_runtime.streaming_trace import attach_streaming_callbacks
+
+        call = {"name": call.get("name"), "args": call.get("args") or {}, "type": "tool_call",
+                "id": f"call_{uuid.uuid4().hex[:24]}"}
+        self._issued.add(call["id"])
+        for make in (lambda: AIMessage(content="", tool_calls=[call], name=self.agent_name),
+                     lambda: self._run_call(call, attach_streaming_callbacks({}))):
+            history.append(_with_id(make()))
+            self._observe(history[-1])
 
     # -- the loop -------------------------------------------------------------------------
     def _loop(self, history: List[BaseMessage], start: int = 0) -> None:

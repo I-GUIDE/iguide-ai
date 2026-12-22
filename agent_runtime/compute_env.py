@@ -427,12 +427,14 @@ def make_tools() -> List[Any]:
 
 def approval(call: Dict[str, Any]) -> Optional[str]:
     """The question on the approval card for a ``request_network_host`` call."""
+    from agent_runtime.ask_user import code_span
+
     args = call.get("args") or {}
-    host = str(args.get("host") or "").strip()
-    reason = str(args.get("reason") or "").strip()[:300]
-    return (f"Let your code runs reach {host}? {reason}".strip()
-            + " It is added to your compute environment (Tools > Compute environment), where you "
-              "can remove it.")
+    reason = " ".join(str(args.get("reason") or "").split())[:300]
+    said = f" The agent's reason: \"{reason}\"" if reason else ""
+    return (f"Let your code runs reach {code_span(args.get('host'))}?{said}\n\n"
+            "It is added to your compute environment (Tools > Compute environment), where you can "
+            "remove it.")
 
 
 __all__ = ["EnvError", "LEVELS", "add_host", "add_key", "approval", "ceiling", "check_host",

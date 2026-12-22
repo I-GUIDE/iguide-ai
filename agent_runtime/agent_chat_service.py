@@ -367,7 +367,10 @@ def _run_turn(
     effective_thread_id = effective_thread_id or agent_thread_id
     # Track this turn's uploads in the session so later turns can still use them.
     append_session_files(agent_thread_id, normalized_file_ids)
-    persisted_to_opensearch = False
+    # And the turn itself, whether or not the store below saves it too (stage 363): the reply to a
+    # question is told by the last turn held here (ask_user), and a turn the store cannot save or
+    # give back stays in the conversation's context.
+    append_session_turn(agent_thread_id, user_input, answer)
     if use_persistent_memory and effective_memory_id:
         try:
             update_memory(
@@ -378,17 +381,10 @@ def _run_turn(
                 elements=[],
                 usage=turn_cost,
             )
-            persisted_to_opensearch = True
         except Exception as exc:
             logger.warning("Failed to persist agent chat turn for %s: %s", effective_memory_id, exc)
             if memory_warning is None:
                 memory_warning = f"persistent_memory_update_failed: {exc}"
-
-    # Always record the turn in session-local memory unless it was already
-    # durably persisted to OpenSearch, so follow-up turns keep their context
-    # within the process even when persistent memory is off (or unavailable).
-    if not persisted_to_opensearch:
-        append_session_turn(agent_thread_id, user_input, answer)
 
     response: Dict[str, Any] = {
         "answer": answer,
@@ -638,6 +634,9 @@ def _stream_turn(
     agent_thread_id = agent_thread_id or effective_thread_id
     # Track this turn's uploads in the session so later turns can still use them.
     append_session_files(agent_thread_id, normalized_file_ids)
+    # And the turn itself, saved below or not (see _run_turn). Before any event is sent, because a
+    # reader that goes away at one ends this function there.
+    append_session_turn(agent_thread_id, user_input, answer)
 
     # Beside the conversation, not inside it: the snapshot has a 5 MB cap and is fetched to
     # render a sidebar. Deliberately unable to fail the turn — save_turn_trace swallows its own
@@ -686,11 +685,8 @@ def _stream_turn(
                 },
             }
 
-    # Record the turn in session-local memory unless it was already durably
-    # persisted to OpenSearch, so follow-up turns keep their context within the
-    # process even when persistent memory is off (or unavailable).
     if not persisted_to_opensearch:
-        append_session_turn(agent_thread_id, user_input, answer)
+        # Kept only in the agent's own memory of the conversation, where it is already.
         yield {
             "event": "memory_saved",
             "data": {

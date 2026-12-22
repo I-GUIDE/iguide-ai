@@ -469,8 +469,10 @@ def _when(ctx: Any) -> bool:
 
 
 def approval(call: Dict[str, Any]) -> str:
+    from agent_runtime.ask_user import code_span
+
     args = call.get("args") or {}
-    path = str(args.get("path") or "the notebook")[:200]
+    path = code_span(args["path"]) if args.get("path") else "the notebook"
     upto = args.get("upto")
     which = "its code cells" if upto is None else f"its code cells up to cell {upto}"
     where = (f"{hub_host()}, as you" if jwt_mode() else
@@ -483,11 +485,13 @@ def hub_write_question(call: Dict[str, Any]) -> Optional[str]:
     """The question for a hub write that overwrites or removes, or None (stage 193.6). Making a
     folder, a copy, a new notebook or a restore point, a rename (it never overwrites) and a save to
     a free path are not asked: each adds, and can be undone from the same browser."""
+    from agent_runtime.ask_user import code_span
+
     name, args = call.get("name"), call.get("args") or {}
-    path = str(args.get("path") or "")[:200]
+    path = code_span(args.get("path"))
     if name == "hub_save" and args.get("replace"):
-        to = str(args.get("to") or "") or "its place"
-        return (f"Overwrite {to[:200]} on your JupyterHub with {str(args.get('source') or '')[:200]} "
+        to = code_span(args["to"]) if args.get("to") else "its place"
+        return (f"Overwrite {to} on your JupyterHub with {code_span(args.get('source'))} "
                 "from this conversation? The hub's current version is replaced.")
     if name == "hub_manage" and str(args.get("action") or "").lower() == "delete":
         return (f"Delete {path} from your JupyterHub? Unless the hub keeps a trash, it cannot be "

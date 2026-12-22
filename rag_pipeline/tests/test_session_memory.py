@@ -144,9 +144,10 @@ def test_no_session_record_when_thread_id_absent(monkeypatch):
     assert sm.get_session_history(None) == []
 
 
-def test_persistent_on_does_not_double_write_session(monkeypatch):
-    """When OpenSearch persistence succeeds, the turn is NOT also written to the
-    session store (avoids duplication); chat_history comes from the memory_doc."""
+def test_a_turn_the_store_saved_is_also_the_agents_own(monkeypatch):
+    """The agent keeps every turn itself, saved to the store or not (stage 363): the reply to a
+    question is told by the last turn it holds, and with saved turns left out no approval was ever
+    recognised. What the model reads still comes from the store, once."""
     record = []
     _stub_run_agent_query(monkeypatch, answer="A", record=record)
 
@@ -167,10 +168,9 @@ def test_persistent_on_does_not_double_write_session(monkeypatch):
         use_persistent_memory=True,
     )
     # chat_history sourced from OpenSearch memory_doc
-    assert {"role": "user", "content": "earlier"} in record[0]["chat_history"]
+    assert [m["content"] for m in record[0]["chat_history"]] == ["earlier", "prior-answer"]
     assert seen.get("updated") == "mem-1"
-    # session store left untouched
-    assert sm.get_session_history("mem-1") == []
+    assert sm.get_session_history("mem-1") == [{"userQuery": "follow up", "answer": "A"}]
 
 
 def test_stream_session_memory_preserved_when_persistent_off(monkeypatch):

@@ -54,6 +54,8 @@ PER_TURN = 25
 PER_TURN_BYPASS = 100
 #: The two levels: ``reads`` (stage 329) and ``bypass`` (stage 331).
 READS, BYPASS = "reads", "bypass"
+#: Where a command that names no folder runs.
+HOME = "your home folder"
 
 _ON: contextvars.ContextVar[str] = contextvars.ContextVar("auto_approve_on", default="")
 _PER_TURN: "weakref.WeakKeyDictionary[Any, Dict[str, Any]]" = weakref.WeakKeyDictionary()
@@ -103,18 +105,22 @@ def _turn() -> Optional[Dict[str, Any]]:
 
 
 def _folder(args: Mapping[str, Any]) -> str:
-    return str(args.get("cwd") or "").strip().strip("/") or "your home folder"
+    return str(args.get("cwd") or "").strip().strip("/") or HOME
 
 
 def question(command: str, folder: str, why: str, mode: str = READS) -> str:
-    shown = command if len(command) <= 600 else command[:600] + " …"
+    from agent_runtime.ask_user import code_block, code_span
+
     who = "Bypass" if mode == BYPASS else "Auto approval"
-    return (f"Run this command on your JupyterHub, as you, in {folder}?\n\n```sh\n{shown}\n```\n\n"
+    place = folder if folder == HOME else code_span(folder)
+    return (f"Run this command on your JupyterHub, as you, in {place}?\n\n{code_block(command, 'sh')}\n\n"
             f"{who} left this one to you: {why}.")
 
 
 def write_question(path: str) -> str:
-    return (f"Write {path} on your JupyterHub? Auto approval asks before a write there, because a "
+    from agent_runtime.ask_user import code_span
+
+    return (f"Write {code_span(path)} on your JupyterHub? Auto approval asks before a write there, because a "
             "file in that place changes what later commands run (a program on your PATH, a "
             "startup or configuration file, a repository's .git).")
 

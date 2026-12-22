@@ -6493,7 +6493,7 @@ def _initial_state(query: str, chat_history: Optional[List[Any]], thread_id: Opt
     # get the request it answers with it. Also where an approval the reply grants is recorded.
     from agent_runtime import ask_user
 
-    query = ask_user.resolved_query(query, thread_id) or query
+    query = ask_user.resolved_query(query, thread_id, log) or query
     initial = {
         "query": query,
         "chat_history": chat_history or [],

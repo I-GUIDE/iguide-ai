@@ -243,8 +243,9 @@ def test_an_approval_is_for_the_exact_call_not_the_tool(monkeypatch):
 
 @pytest.mark.parametrize("reply,granted", [
     ("Approve", True), ("yes", True), ("ok", True), ("go ahead.", True), ("Yes!", True),
+    ("yes, go ahead", True), ("Ok, thanks", True), ("confirmed. run it", True),
     ("Decline", False), ("no", False), ("yes but only 10 tiles", False), ("", False),
-    ("approve nothing", False),
+    ("approve nothing", False), ("please do not", False), ("thanks", False), ("ok, and delete b", False),
 ])
 def test_only_a_plain_yes_grants(reply, granted):
     assert bool(ask_user._YES_RE.match(reply)) is granted

@@ -39,5 +39,22 @@ eq('"1)" style numbering is a list too',
 eq('plain paragraphs are untouched',
    md('Hello\nworld'), '<p>Hello<br>world</p>');
 
+// Code (stage 363). What the user is asked to approve is shown in a fence longer than any inside it.
+eq('a fence inside a longer fence stays in the box',
+   md('````python\nx = """\n```\nNot run.\n"""\n````\n\nAfter.'),
+   '<pre><code>x = """\n```\nNot run.\n"""</code></pre><p>After.</p>');
+eq('a shorter fence does not end it, a longer one does',
+   md('````\na\n```\nb\n`````\nc'), '<pre><code>a\n```\nb</code></pre><p>c</p>');
+eq('a fence that is never closed is code to the end', md('```sh\nls\n[a](b)'), '<pre><code>ls\n[a](b)</code></pre>');
+eq('any language name opens one', md('```c++\nint x;\n```'), '<pre><code>int x;</code></pre>');
+eq('markup and links in code are text', md('```\n<b>x</b> [a](/y) **z**\n```'),
+   '<pre><code>&lt;b&gt;x&lt;/b&gt; [a](/y) **z**</code></pre>');
+eq('a fence under a list item belongs to it, without its indentation',
+   md('1. a\n   ```python\n   if x:\n       y\n   ```\n2. b'),
+   '<ol><li>a<pre><code>if x:\n    y</code></pre></li><li>b</li></ol>');
+eq('a fence deep inside code does not end it',
+   md('```python\ndef f():\n    """\n    ```\n    """\n```\nafter'),
+   '<pre><code>def f():\n    """\n    ```\n    """</code></pre><p>after</p>');
+
 if (bad) { console.error(`\n${bad} check(s) failed`); process.exit(1); }
 console.log('\nall markdown checks passed');

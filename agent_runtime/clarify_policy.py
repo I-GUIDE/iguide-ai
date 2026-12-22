@@ -129,6 +129,7 @@ def resolved_query(query: str, thread_id: Optional[str]) -> Optional[str]:
     them. Returns None when the previous turn was not the gate's question.
     """
     try:
+        from agent_runtime.runtime_utils import sanitize_answer_links
         from agent_runtime.session_memory import get_session_actions, get_session_history
 
         rows = [r for r in get_session_actions(thread_id) if r.get("tool") == "clarify"]
@@ -138,7 +139,8 @@ def resolved_query(query: str, thread_id: Optional[str]) -> Optional[str]:
     if not rows or not history:
         return None
     last = rows[-1]
-    if str(history[-1].get("answer") or "").strip() != str(last.get("question") or "").strip():
+    asked = sanitize_answer_links(str(last.get("question") or ""))      # as the answer was kept
+    if str(history[-1].get("answer") or "").strip() != asked.strip():
         return None                      # the gate's question was not the previous turn
     original = last.get("original_query") or history[-1].get("userQuery") or ""
     return (f"{original}\n\n(You asked the user: \"{last.get('question')}\" "

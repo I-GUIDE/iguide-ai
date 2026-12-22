@@ -178,7 +178,10 @@ def test_every_command_asks_the_user_and_names_the_command_and_folder():
 
     d = pj.PLUGIN.before_tool({"name": "hub_shell", "args": {"command": "rm -rf build", "cwd": "proj"}}, None)
     assert isinstance(d, Decision) and d.verdict == "ask"
-    assert "rm -rf build" in d.reason and "proj" in d.reason and "as you" in d.reason
+    assert "```sh\nrm -rf build\n```" in d.reason and "in `proj`?" in d.reason and "as you" in d.reason
+    # All of a long one, where a card used to stop after 600 characters (stage 363).
+    long = "\n".join(f"echo {i} >> notes.txt" for i in range(200)) + "\nrm -rf build"
+    assert long in pj.PLUGIN.before_tool({"name": "hub_shell", "args": {"command": long}}, None).reason
     assert pj.PLUGIN.before_tool({"name": "hub_read", "args": {"path": "proj/main.py"}}, None) is None
     assert pj.PLUGIN.before_tool({"name": "hub_edit", "args": {"path": "proj/main.py"}}, None) is None, \
         "an edit keeps a restore point instead of asking"
