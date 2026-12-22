@@ -12,7 +12,9 @@ Under test:
 - that a rewritten check file is reviewed, with its base version's failure excused;
 - that an image built from another lock is refused;
 - that the gate and the engine both use this, and only when a grader is configured;
-- and, where this checkout has its node_modules, one real grade with tsc and a real check.
+- that the page of a change is built in the same place, for a try (stage 349);
+- and, where this checkout has its node_modules, one real grade with tsc and a real check, and one
+  real build of a small page.
 """
 from __future__ import annotations
 
@@ -203,6 +205,55 @@ def test_the_container_has_no_network_and_a_read_only_tree():
     assert argv[-1].endswith("tsc --noEmit -p .") and f"{af.MODULES}/.bin" in argv[-1]
 
 
+# --- the page, for a try (stage 349) ---------------------------------------------------------
+
+def test_a_page_is_built_where_the_checks_run_and_writes_to_one_folder(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    out.mkdir()
+    monkeypatch.setattr(ag, "grading_user", lambda folder: f"4:5 for {folder.name}")
+    plain, building = (af.ContainerRunner("img").argv(Path("/w/app"), "node x", "n1", o) for o in (None, out))
+    assert "PAGE_OUT=/page" not in plain and [a for a in building if a not in plain] == [
+        "4:5 for out", f"{out}:/page:rw", "PAGE_OUT=/page"], "the folder is the user's it runs as, and all else is the same"
+
+    app = front(tmp_path, "tree", {f"map-ui-prototype/{k}": v for k, v in {**BASE_FILES, "node_modules/x/y.js": "1"}.items()})
+    asked = []
+
+    class Builder:
+        def run(self, tree, command, timeout, out=None):
+            asked.append((sorted(p.name for p in tree.iterdir()), command, out))
+            (out / "page.json").write_text("{}")
+            return 0, ""
+
+    monkeypatch.setattr(af, "runner", lambda: Builder())
+    work = tmp_path / "work"
+    work.mkdir()
+    assert af.build_page(app, work) == work / "page" == asked[0][2]
+    assert "package.json" in asked[0][0] and asked[0][1].startswith("node --input-type=module -e ")
+    assert "inlineDynamicImports" in asked[0][1]
+
+
+@pytest.mark.parametrize("answer, says", [
+    ((1, "src/App.tsx (3:1): Unexpected end of file\n"), "Unexpected end of file"), ((0, ""), "ended without a page")])
+def test_a_build_that_fails_says_what_it_said(tmp_path, monkeypatch, answer, says):
+    app = front(tmp_path, "tree", {f"map-ui-prototype/{k}": v for k, v in BASE_FILES.items()})
+    (tmp_path / "w").mkdir()
+    monkeypatch.setattr(af, "runner", lambda: type("R", (), {"run": lambda self, *a, **k: answer})())
+    with pytest.raises(RuntimeError, match=says):
+        af.build_page(app, tmp_path / "w")
+    monkeypatch.setattr(af, "runner", lambda: None)
+    with pytest.raises(RuntimeError, match=af.IMAGE_ENV):
+        af.build_page(app, tmp_path / "w")
+
+
+def test_which_files_the_page_is_made_from():
+    assert [p for p in ("map-ui-prototype/src/App.tsx", "map-ui-prototype/public/a.png", "map-ui-prototype/index.html",
+                        "map-ui-prototype/vite.config.ts", "map-ui-prototype/src/a.check.ts", "map-ui-prototype/README.md",
+                        "map-ui-prototype/package.json", "map-ui-prototype/scripts/check-shell.mjs", "agent_runtime/x.py",
+                        "map-ui-prototype") if af.builds(p)] == [
+        "map-ui-prototype/src/App.tsx", "map-ui-prototype/public/a.png", "map-ui-prototype/index.html",
+        "map-ui-prototype/vite.config.ts"]
+
+
 # --- the gate and the engine -----------------------------------------------------------------
 
 FRONT = {"map-ui-prototype/" + k: v for k, v in BASE_FILES.items()}
@@ -307,6 +358,61 @@ def test_a_real_grade_with_this_checkouts_packages(tmp_path, monkeypatch):
     out = af.grade(base, broken, [{"path": "src/shell/tabs.ts", "status": "M"}], runner=runner,
                    work_root=tmp_path / "w2", only=only)
     assert out["tsc"]["ok"] and out["failing"] == ["check:tabs"]
+
+
+SMALL_PAGE = {
+    "package.json": pkg(),
+    "vite.config.ts": "import { defineConfig } from 'vite';\nimport react from '@vitejs/plugin-react';\n"
+                      "export default defineConfig({ plugins: [react()] });\n",
+    "index.html": '<!doctype html><html><head><title>Small</title><script>first()</script></head><body><div id="root">'
+                  '</div><script type="module" src="/src/main.tsx"></script></body></html>',
+    "public/words.svg": "<svg/>",
+    "src/main.tsx": '''import './styles.css';
+import { late } from './late';
+const Late = () => import('./later').then((m) => m.drawSlowly());
+const work = new Worker(new URL('./adder.ts', import.meta.url), { type: 'module' });
+export const at = [location.href, window.location.search, new URL('/x', location.origin)];
+void Late(); late(work); fetch('https://tiles.example.net/{z}.png'); fetch('https://{s}.maps.example.net/1');
+''',
+    "src/late.ts": "export const late = (w: Worker) => w.postMessage(1);\n",
+    "src/later.ts": "export function drawSlowly() { return 'https://api.example.org/v1'; }\n",
+    "src/adder.ts": "onmessage = () => postMessage(location.href);\n",
+    "src/adder.check.ts": "fetch('https://only-a-check.example.org');\n",
+    "src/styles.css": "@import url('https://fonts.example.com/css'); p { color: red }\n",
+}
+
+
+@pytest.mark.skipif(not (REPO_ROOT / "map-ui-prototype/node_modules/.bin/vite").exists() or not shutil.which("node"),
+                    reason="needs this checkout's map-ui-prototype/node_modules and node")
+def test_a_real_page_is_one_script_that_loads_nothing_from_beside_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_MODE", "local")
+    monkeypatch.setattr(af, "runner", lambda: af.LocalRunner(REPO_ROOT / "map-ui-prototype/node_modules"))
+    app = front(tmp_path, "tree", {f"map-ui-prototype/{k}": v for k, v in SMALL_PAGE.items()})
+    (tmp_path / "w").mkdir()
+    out = af.build_page(app, tmp_path / "w")
+    page = json.loads((out / "page.json").read_text())
+    assert page["html"].startswith("<!doctype html>") and "first()" in page["html"] and '"root"' in page["html"]
+    assert "page.js" not in page["html"] and "page.css" not in page["html"], "the frame puts these in itself"
+    script = page["script"]
+    assert "drawSlowly" in script and "import(" not in script, "a part loaded later is in it, and names are kept"
+    assert "/assets/" not in script and 'URL.createObjectURL(new Blob(["const __page_location=self.location;' in script
+    assert "__page_location.href" in script and "__page_location.search" in script and "window.location" not in script
+    assert "color:red" in page["style"].replace(" ", "")
+    assert page["hosts"] == ["*.maps.example.net", "api.example.org", "fonts.example.com", "tiles.example.net"]
+    assert (out / "words.svg").read_text() == "<svg/>" and not (out / "index.html").exists()
+
+    for n, (name, text, says) in enumerate((
+            ("src/late.ts", "export const early = 1;\n", '"late" is not exported by "src/late.ts"'),
+            ("src/late.ts", "export const late = (;\n", "src/late.ts:1:21"),
+            ("vite.config.ts", "import nothing from './none';\nexport default nothing;\n", 'Could not resolve "./none"'))):
+        kept = (app / "map-ui-prototype" / name).read_text()
+        (app / "map-ui-prototype" / name).write_text(text)
+        (tmp_path / f"wrong{n}").mkdir()
+        with pytest.raises(RuntimeError) as why:
+            af.build_page(app, tmp_path / f"wrong{n}")
+        said = str(why.value)
+        assert says in said and len(said) < 1200 and str(tmp_path) not in said, said
+        (app / "map-ui-prototype" / name).write_text(kept)
 
 
 # --- the grading image builds from a clone (Stage G2.2) --------------------------------------------

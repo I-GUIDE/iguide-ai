@@ -1,18 +1,20 @@
 // The run's change, running (architecture stage 345). A second agent is made from the change and this
 // same page is opened on it, in a frame, so an admin can ask it something, press its buttons and see
-// what it draws before anyone merges it. The changed agent's code never runs in this page: what is
-// in the frame is the deployed page, and only what answers it is the change.
+// what it draws before anyone merges it. The changed code never runs in this page: what is in the
+// frame is the deployed page, which holds a changed page in a frame of its own (stage 349).
 import { useEffect, useRef, useState } from 'react';
 import { useShell } from '../../shell/ShellContext';
 import { type AdminJob, type TryState, getTry, startTry, stopTry } from './api';
 
 const GOING = new Set(['preparing', 'starting']);
 
-export function TryView({ job, shown }: { job: AdminJob; shown: boolean }) {
+export function TryView({ job, shown, onFix }: { job: AdminJob; shown: boolean; onFix(text: string): void }) {
   const shell = useShell();
   const shellRef = useRef(shell); shellRef.current = shell;
   const [trial, setTrial] = useState<TryState | null>(null);
   const [problem, setProblem] = useState('');
+  const [phone, setPhone] = useState(false);
+  const frame = useRef<HTMLIFrameElement>(null);
   const act = async (ask: typeof getTry) => {
     try { setTrial(await ask(shellRef.current.agentConfig(), job.id)); setProblem(''); }
     catch (e: any) { setProblem(String(e?.message || e)); }
@@ -25,6 +27,16 @@ export function TryView({ job, shown }: { job: AdminJob; shown: boolean }) {
     const timer = setInterval(() => void act(getTry), going ? 1500 : 15_000);
     return () => clearInterval(timer);
   }, [going, job.tree, job.state]);
+  // The changed page's own error, put in the message box for the admin to send.
+  useEffect(() => {
+    const hear = (e: MessageEvent) => {
+      if (e.origin === location.origin && e.source === frame.current?.contentWindow && e.data?.iguide === 'try' && e.data.fix) {
+        onFix(String(e.data.fix));
+      }
+    };
+    window.addEventListener('message', hear);
+    return () => window.removeEventListener('message', hear);
+  }, [onFix]);
 
   const address = `${location.pathname}?try=${job.id}`;
   const over = trial?.state === 'stopped' || trial?.state === 'failed';
@@ -37,12 +49,18 @@ export function TryView({ job, shown }: { job: AdminJob; shown: boolean }) {
           {trial.current === false
             ? <><span><strong>The change has moved on.</strong> The agent below is an earlier version of it.</span>
                 <button type="button" className="adm-link" onClick={() => void act(startTry)}>Try the new one</button></>
-            : <span>The agent below runs this change. Ask it something.</span>}
+            : <span>{trial.page === 'built' ? 'This is the changed page, with the changed agent.'
+                : trial.page === 'failed' ? <><strong>The changed page could not be built.</strong> Below is the deployed page on the changed agent.</>
+                : 'The agent below runs this change. Ask it something.'}</span>}
+          {trial.page === 'failed' && <button type="button" className="adm-link" onClick={() => onFix(
+            `The changed page does not build:\n${(trial.page_log || '').slice(0, 1500)}\nFind why and fix it.`)}>Ask for a fix</button>}
+          {trial.page === 'built' && <button type="button" className="adm-link adm-wide" onClick={() => setPhone(!phone)}>{phone ? 'Full width' : 'Phone width'}</button>}
           <a href={address} target="_blank" rel="noreferrer">Open in its own tab</a>
           <button type="button" className="adm-link" onClick={() => void act(stopTry)}>Stop</button>
         </div>
+        {trial.page === 'failed' && <details className="adm-try-log"><summary>What the build said</summary><pre className="tl-code">{trial.page_log}</pre></details>}
         {/* A new address for each start: the page in the frame belongs to one changed agent. */}
-        <iframe key={trial.started} src={address} title="The changed agent" />
+        <iframe key={trial.started} ref={frame} className={phone ? 'phone' : ''} src={address} title="The changed agent" />
       </>) : trial && (going ? (
         <div className="adm-ask"><p className="adm-now" role="status"><span className="tl-spinner" aria-hidden="true" />
           <span>{trial.state === 'preparing' ? 'Building the changed agent.' : 'Starting it.'} Usually under a minute.</span></p></div>

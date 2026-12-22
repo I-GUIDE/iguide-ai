@@ -88,8 +88,9 @@ const split = (v: string | null | undefined) => (v || '').split(',').map((x) => 
 /** The ids left out, from the build and from the address. */
 export function withoutIds(search: string = typeof location === 'undefined' ? '' : location.search): Set<string> {
   return new Set([
-    // A page that tries a change is one try, not a place to start others or to be notified from.
-    ...(TRY_RUN ? ['admin', 'notify'] : []),
+    // A page that tries a change is one try, not a place to start others or to be notified from. A
+    // changed page has its Admin section, with this one run to read: that may be what was changed.
+    ...(TRY_RUN ? [...(globalThis.origin === 'null' ? [] : ['admin']), 'notify'] : []),
     ...split(import.meta.env.VITE_UI_WITHOUT),
     ...split(new URLSearchParams(search).get('ui-without')),
   ]);

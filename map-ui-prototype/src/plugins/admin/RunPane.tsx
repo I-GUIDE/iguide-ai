@@ -1,7 +1,7 @@
 // One change, from what was asked to its pull request (architecture stages 174 and 347). The
 // conversation is on the right, as the chat's is; what the change came to is on the left: its files,
 // its checks, a live try and its proposal. While this pane is in front it takes the chat's place too.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { useStore } from '../../shell/store';
 import { openGraded, sendMessage, stopRun } from './api';
@@ -40,6 +40,7 @@ function Change({ id }: { id: string }) {
   // The page follows the change to what is next, until the admin picks a view themselves.
   const [picked, setPicked] = useState<View | null>(null);
   const [tried, setTried] = useState(false);
+  const [draft, setDraft] = useState<{ text: string } | null>(null);
   const [now, setNow] = useState(() => Date.now() / 1000);
   const moving = isMoving(state);
   useEffect(() => {
@@ -69,6 +70,7 @@ function Change({ id }: { id: string }) {
     talk: 'Conversation', files: `Files ${files.length}`, checks: `Checks${mark}`, try: 'Try it', propose: 'Pull request',
   };
   const shown = views.length ? [...(talk && left ? [] : ['talk' as const]), ...views] : [];
+  const fix = useCallback((text: string) => { setDraft({ text }); if (!talk) setPicked('talk'); }, [talk]);
   // What is said while it works leaves the admin's view as it is; a new round leads on by itself.
   const say = (text: string) => { if (!moving) setPicked(null); return act((cfg, run) => sendMessage(cfg, run, text)); };
 
@@ -84,7 +86,7 @@ function Change({ id }: { id: string }) {
       </header>
       {problem && <p className="adm-problem" role="status">{problem}</p>}
       <div className="adm-body">
-        {tried && job && <TryView job={job} shown={left === 'try'} />}
+        {tried && job && <TryView job={job} shown={left === 'try'} onFix={fix} />}
         {left && left !== 'try' && (
           <div className="adm-view" key={left}>
             {left === 'files' && <Files files={files} stale={stale} />}
@@ -92,7 +94,7 @@ function Change({ id }: { id: string }) {
             {left === 'propose' && job && <Propose job={job} state={state} into={about && `${about.repo} (branch ${about.base})`} onOpen={() => void act(openGraded)} />}
           </div>
         )}
-        <Conversation blocks={blocks} state={state} views={views} left={left} hidden={!talk} onView={setPicked}
+        <Conversation blocks={blocks} state={state} views={views} left={left} hidden={!talk} draft={draft} onView={setPicked}
                       onSay={say} onStop={() => void act(stopRun)} />
       </div>
     </div>

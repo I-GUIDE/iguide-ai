@@ -12,7 +12,8 @@ a graded dry run as it stands (stage 176).
 ``/agent/admin/changes/<id>/try`` is a second agent, started from the run's change so an admin can use
 it before anyone merges it (stage 345, ``agent_runtime/admin_try.py``): ``POST`` starts it, ``GET`` says
 where it stands and ``DELETE`` ends it. The page opens on it through ``.../try/agent/<path>``, which
-passes a request on to the changed agent and brings its answer back.
+passes a request on to the changed agent and brings its answer back. ``.../try/page/<name>`` is a file
+of the page as the change has it, where the change is to the page (stage 349).
 
 ``GET /agent/admin/github`` says whether the caller has connected their own GitHub account, ``POST
 /agent/admin/github/start`` ``{redirect}`` answers the GitHub address that connects it, ``POST
@@ -30,7 +31,7 @@ from __future__ import annotations
 import os
 from typing import Any, Callable, Optional, Tuple
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, jsonify, request, send_file
 
 Caller = Callable[[], Tuple[Optional[str], Any]]
 
@@ -161,6 +162,22 @@ def make_blueprint(caller: Caller) -> Blueprint:
             response.set_cookie("iguide_try", may_read, max_age=admin_try.LIFE_S, httponly=True, samesite="Strict",
                                 path=f"/agent/admin/changes/{job_id}/try/")
         return response, 202 if request.method == "POST" else 200
+
+    @bp.route("/agent/admin/changes/<job_id>/try/page/<path:name>", methods=["GET"])
+    def change_try_page(job_id, name):
+        """A file of the page as the change has it. The page itself is data here (``page.json``), and
+        what is opened from its address runs nothing: it is unreviewed code, on this origin."""
+        from agent_runtime import admin_try
+
+        owner, refused = caller()
+        if refused is not None:
+            return refused
+        path = admin_try.page_file(job_id, owner, name)
+        if path is None:
+            return jsonify({"error": "the changed page has no such file, or it is not open now"}), 404
+        response = send_file(path, max_age=0)
+        response.headers.extend(admin_try._HELD)
+        return response
 
     @bp.route("/agent/admin/changes/<job_id>/try/<path:rest>", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def change_try_relay(job_id, rest):

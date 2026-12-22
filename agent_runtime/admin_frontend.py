@@ -25,7 +25,8 @@ test cannot change what a later check reads. ``local`` uses this checkout's ``no
 and this machine's node, in local mode only. Unset, the frontend stays refused, as before.
 
 Not graded here: what the page does in a browser. ``python -m gis_harness.screenshots`` replays
-recorded turns through the page, but it needs a browser in the image (left for later).
+recorded turns through the page, but it needs a browser in the image (left for later). An admin uses
+the changed page before it is merged: ``build_page`` builds it in the same place, for a try (stage 349).
 """
 from __future__ import annotations
 
@@ -34,6 +35,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import tempfile
 from pathlib import Path
@@ -48,6 +50,7 @@ MODULES = "/opt/frontend/node_modules"
 LOCK = "package-lock.json"
 TSC = "tsc --noEmit -p ."
 CHECK_TIMEOUT_S = 300
+BUILD_TIMEOUT_S = 300
 TAIL = 3000
 
 #: Paths a frontend change may not touch, and why.
@@ -187,11 +190,14 @@ class LocalRunner:
         lock = self.modules.parent / LOCK
         return hashlib.sha256(lock.read_bytes()).hexdigest() if lock.is_file() else None
 
-    def run(self, tree: Path, command: str, timeout: int) -> Tuple[int, str]:
+    def run(self, tree: Path, command: str, timeout: int, out: Optional[Path] = None) -> Tuple[int, str]:
+        """``command`` in ``tree``: how it ended and the end of what it said. It may write to ``out``,
+        which it finds in ``PAGE_OUT``."""
         link = tree.parent / "node_modules"
         if not link.exists():
             link.symlink_to(self.modules, target_is_directory=True)
-        env = admin_gate.scrubbed_env({"PATH": f"{self.modules / '.bin'}{os.pathsep}{os.environ.get('PATH', '')}"})
+        env = admin_gate.scrubbed_env({"PATH": f"{self.modules / '.bin'}{os.pathsep}{os.environ.get('PATH', '')}",
+                                       "PAGE_OUT": str(out or "")})
         try:
             code, out, err = admin_gate.run_watched(["sh", "-c", command], timeout, cwd=str(tree), env=env)
         except Exception as exc:  # noqa: BLE001 - a timeout or a start failure is a failed check
@@ -207,8 +213,11 @@ class ContainerRunner:
         self.image = image
         self.isolation = f"a container of {image} with no network"
 
-    def argv(self, tree: Path, command: str, name: str) -> List[str]:
+    def argv(self, tree: Path, command: str, name: str, out: Optional[Path] = None) -> List[str]:
         user = (os.getenv("AGENT_ADMIN_TEST_USER") or "1000:1000").strip()
+        # What it writes is this process's to read, so the folder goes to the user it runs as.
+        written = [] if out is None else ["-v", f"{out}:/page:rw", "--env", "PAGE_OUT=/page"]
+        user = user if out is None else admin_gate.grading_user(out)
         return [
             "docker", "run", "--rm", "--init", "--name", name, "--label", f"{admin_gate.TREE_LABEL}={tree}",
             "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
@@ -217,7 +226,7 @@ class ContainerRunner:
             "--pids-limit", "512", "--memory", os.getenv("AGENT_ADMIN_TEST_MEMORY", "4g"),
             "--cpus", os.getenv("AGENT_ADMIN_TEST_CPUS", "4"),
             "--env", "HOME=/tmp", "--user", user,
-            "-v", f"{tree}:{APP}:ro", "--workdir", APP,
+            "-v", f"{tree}:{APP}:ro", *written, "--workdir", APP,
             "--entrypoint", "sh", self.image, "-c", f"PATH={MODULES}/.bin:$PATH; {command}",
         ]
 
@@ -233,9 +242,9 @@ class ContainerRunner:
             return 124, f"the check did not finish: {type(exc).__name__}: {exc}"
         return code, (out + err)[-TAIL:]
 
-    def run(self, tree: Path, command: str, timeout: int) -> Tuple[int, str]:
+    def run(self, tree: Path, command: str, timeout: int, out: Optional[Path] = None) -> Tuple[int, str]:
         name = f"admin-front-{os.urandom(6).hex()}"
-        return self._docker(self.argv(tree, command, name), name, timeout)
+        return self._docker(self.argv(tree, command, name, out), name, timeout)
 
     def lock_digest(self) -> Optional[str]:
         name = f"admin-front-{os.urandom(6).hex()}"
@@ -338,6 +347,32 @@ def grade(base_dir: Path, head_dir: Path, changed: Sequence[Dict[str, str]], *, 
             "excused": [r["name"] for r in base_rows if r["excused"]]}
 
 
+# --- the page, for a try ------------------------------------------------------------------------
+
+def builds(path: str) -> bool:
+    """Whether the page a browser loads is made from ``path`` (a path in the repository)."""
+    rel = path[len(FRONTEND) + 1:] if path.startswith(FRONTEND + "/") else ""
+    return bool(rel) and not is_check_file(rel) and rel != "package.json" and not rel.startswith("scripts/") \
+        and not rel.endswith(".md")
+
+
+def build_page(tree: Path, work: Path) -> Path:
+    """The folder under ``work`` with the page as ``tree`` (a changed checkout) has it: ``page.json``,
+    which is the page in one piece, and the files it has beside it. Raises ``RuntimeError`` with what
+    the build said. The change's build settings run as its tests do: isolated, without a secret."""
+    where = runner()
+    if where is None:
+        raise RuntimeError(f"no image is set to build the page in ({IMAGE_ENV})")
+    app, out = work / "page-source" / "app", work / "page"
+    _copy(tree / FRONTEND, app)
+    out.mkdir()
+    script = Path(__file__).with_name("admin_page_build.mjs").read_text(encoding="utf-8")
+    code, text = where.run(app, f"node --input-type=module -e {shlex.quote(script)}", BUILD_TIMEOUT_S, out=out)
+    if code != 0 or not (out / "page.json").is_file():
+        raise RuntimeError(text.strip() or "the build ended without a page")
+    return out
+
+
 def summary(result: Dict[str, Any]) -> str:
     if result.get("reason"):
         return result["reason"]
@@ -375,6 +410,6 @@ def export(repo: Path, commit: str, dest: Path) -> Path:
     return dest / FRONTEND
 
 
-__all__ = ["APP", "ContainerRunner", "FRONTEND", "IMAGE_ENV", "LocalRunner", "MODULES", "TSC", "checks_of",
-           "enabled", "export", "files_of", "grade", "is_check_file", "is_code", "own_check_reason",
+__all__ = ["APP", "ContainerRunner", "FRONTEND", "IMAGE_ENV", "LocalRunner", "MODULES", "TSC", "build_page",
+           "builds", "checks_of", "enabled", "export", "files_of", "grade", "is_check_file", "is_code", "own_check_reason",
            "package_reasons", "path_reason", "reasons", "runner", "summary"]

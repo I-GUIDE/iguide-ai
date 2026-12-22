@@ -92,6 +92,10 @@ export interface TryState {
   error?: string; log?: string; started?: number; round?: number;
   /** False once the run has gone on past the change this one runs. */
   current?: boolean;
+  /** The page as the change has it (stage 349): '' where the change leaves the page alone, and what
+   *  the build said where it `failed`. */
+  page?: '' | 'building' | 'built' | 'failed';
+  page_log?: string;
 }
 const tryRoute = (id: string) => `/agent/admin/changes/${encodeURIComponent(id)}/try`;
 export const getTry = (cfg: AgentConfig, id: string): Promise<TryState> => call(cfg, tryRoute(id));

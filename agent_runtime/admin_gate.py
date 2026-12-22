@@ -56,12 +56,14 @@ _PACKAGE_ID = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
 
 #: Whose review a path needs, whatever the scope. First match wins.
 PROTECTED: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
-    ("the admin gate", ("agent_runtime/admin_gate.py", "agent_runtime/admin_*.py", "api/admin_routes.py")),
+    ("the admin gate", ("agent_runtime/admin_*", "api/admin_routes.py")),
     ("identity", ("agent_runtime/identity.py", "gateway/signin.py")),
     ("deployment mode", ("agent_runtime/deployment_mode.py", "agent_runtime/platform_endpoints.py")),
     ("thread scoping", ("agent_runtime/thread_scope.py",)),
     ("the sandbox", ("agent_runtime/code_execution.py", "agent_runtime/sandboxed_*.py", "sandbox/*",
-                     "gateway/code_exec/*", "gateway/egress/*", "agent_runtime/fork_safe.py")),
+                     "gateway/code_exec/*", "gateway/egress/*", "agent_runtime/fork_safe.py",
+                     # What holds a page nobody reviewed, in the browser: a user's view, and a try's page.
+                     "map-ui-prototype/src/plugins/views/bridge.ts", "map-ui-prototype/src/tryFrame.ts")),
     ("the answer checks", ("agent_runtime/answer_checks.py", "agent_runtime/supervisor/graph.py",
                            "agent_runtime/turn_verdict.py", "agent_runtime/claim_checker.py",
                            "gateway/checks.py")),
@@ -1671,7 +1673,7 @@ def _own_tests_on_base(repo: Path, head: str, base_tree: Path, files: Sequence[s
 #: later change to that code. Matched on the file's name, under any test directory.
 GUARD_TESTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("the admin gate", ("test_admin_gate*.py", "test_admin_engine*.py", "test_admin_run*.py", "test_admin_try*.py",
-                        "test_admin_ask*.py")),
+                        "test_admin_ask*.py", "test_admin_frontend*.py")),
     ("identity", ("test_identity*.py", "test_signin*.py")),
     ("deployment mode", ("test_deployment_mode*.py", "test_platform_tier*.py", "test_platform_endpoints*.py")),
     ("thread scoping", ("test_thread_scope*.py",)),

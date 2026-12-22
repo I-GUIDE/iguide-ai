@@ -22,7 +22,7 @@ import httpx
 import pytest
 from flask import Flask
 
-from agent_runtime import admin_door, admin_run, admin_try, public_data_tools
+from agent_runtime import admin_door, admin_frontend, admin_gate, admin_run, admin_try, public_data_tools
 from api import admin_routes
 from rag_pipeline.tests import test_admin_run as runs
 
@@ -88,10 +88,10 @@ def until(done, seconds=20):
     return False
 
 
-def a_run(files=runs.PLUGIN, owner="admin-1"):
+def a_run(files=runs.PLUGIN, owner="admin-1", state="graded"):
     job = admin_run.start("Add a doubler plugin\nwith a test", owner, engine=runs.engine_writing(files), dry_run=True,
                           background=False)
-    assert job["state"] == "graded", job
+    assert job["state"] == state, job
     return job["id"]
 
 
@@ -178,6 +178,77 @@ def test_only_the_agents_own_routes_are_passed_on(source):
     assert ask(job, "agent/files/file_1/download")[2] == b"<script>1</script>"
     for path in ("health", "agent/admin/changes", "agent/../health", "agentic", "static/x"):
         assert ask(job, path) is None, path
+
+
+# --- a change to the page itself (stage 349) ------------------------------------------------------
+
+# Outside this run's scope, so it is graded as refused. A change that failed can be tried as well.
+PAGE = {**runs.PLUGIN, "map-ui-prototype/src/App.tsx": "export default 1;\n"}
+
+
+def test_a_changed_page_is_built_beside_the_agent_and_its_admin_section_has_this_run(source, monkeypatch, tmp_path):
+    def build(tree, work):
+        assert (tree / "map-ui-prototype/src/App.tsx").is_file(), "the page of the changed tree"
+        out = work / "page"
+        (out / "examples").mkdir(parents=True)
+        (out / "page.json").write_text('{"html": ""}')
+        (out / "examples" / "one.json").write_text("{}")
+        (out / "out.txt").symlink_to(tree / "api" / "server.py")
+        return out
+
+    monkeypatch.setattr(admin_frontend, "build_page", build)
+    job = a_run(PAGE, state="rejected")
+    seen = ready(job)
+    assert seen["page"] == "built" and seen["page_log"] == ""
+    assert admin_try.page_file(job, "admin-1", "page.json").read_text() == '{"html": ""}'
+    assert admin_try.page_file(job, "admin-1", "examples/one.json")
+    assert [admin_try.page_file(job, who, name) for who, name in (
+        ("admin-2", "page.json"), ("admin-1", "none.json"), ("admin-1", "examples"), ("admin-1", "out.txt"),
+        ("admin-1", "../tree/api/server.py"), ("admin-1", "/etc/hostname"))] == [None] * 6
+
+    # Its Admin section reads the try's own admin mode, which has the run being tried and no other.
+    assert ask(job, "agent/admin/changes")[2] == b"the changed agent's own admin mode"
+    assert ask(job, "agent/admin/changes", method="POST") is None, "and starts nothing there"
+    kept = admin_try._TRIES["admin-1"].root / "run" / "files" / "admin_runs"
+    assert sorted(p.name for p in kept.iterdir()) == [f"{job}.events.jsonl", f"{job}.json", f"{job}.patch"]
+    record = json.loads((kept / f"{job}.json").read_text())
+    assert record["owner"] == "local-admin" and record["task"].startswith("Add a doubler") and "admin-1" not in str(record)
+
+    admin_try.stop(job, "admin-1")
+    assert admin_try.page_file(job, "admin-1", "page.json") is None
+
+
+def test_a_page_that_does_not_build_says_so_and_the_agent_is_tried_without_it(source, monkeypatch):
+    def fails(tree, work):
+        raise RuntimeError("src/App.tsx (1:15): Expected an expression")
+
+    monkeypatch.setattr(admin_frontend, "build_page", fails)
+    job = a_run(PAGE, state="rejected")
+    seen = ready(job)
+    assert seen["page"] == "failed" and "Expected an expression" in seen["page_log"]
+    assert ask(job) and admin_try.page_file(job, "admin-1", "page.json") is None
+    assert ask(job, "agent/admin/changes") is None, "the deployed page is the one shown, and it has its own"
+
+    built = []
+    monkeypatch.setattr(admin_frontend, "build_page", lambda tree, work: built.append(tree))
+    other = a_run({**runs.PLUGIN, "map-ui-prototype/README.md": "x\n", "map-ui-prototype/src/words.check.ts": "// a check\n"},
+                  state="rejected")
+    assert ready(other)["page"] == "" and not built, "a change that leaves the page as it is builds none"
+
+
+def test_stop_ends_a_page_that_is_still_being_built(source, monkeypatch):
+    began = []
+
+    def slow(tree, work):
+        began.append(work)
+        admin_gate.run_watched(["sleep", "60"], 100)
+
+    monkeypatch.setattr(admin_frontend, "build_page", slow)
+    job = a_run(PAGE, state="rejected")
+    admin_try.start(job, "admin-1")
+    assert until(lambda: began) and admin_try.view(job, "admin-1")["page"] == "building"
+    admin_try.stop(job, "admin-1")
+    assert until(lambda: not began[0].exists(), 15), "the build ended with the try, and nothing is left of it"
 
 
 def test_a_change_that_does_not_start_says_why(source):
@@ -367,6 +438,29 @@ def page(source):
     refuse = lambda: (None, (json.dumps({"error": "admins only"}), 403))      # noqa: E731
     app.register_blueprint(admin_routes.make_blueprint(lambda: (who["owner"], None) if who["owner"] else refuse()))
     return app.test_client(), who
+
+
+def test_the_routes_give_a_changed_page_as_a_file_that_runs_nothing(page, monkeypatch):
+    def build(tree, work):
+        (work / "page").mkdir()
+        (work / "page" / "page.json").write_text("{}")
+        (work / "page" / "own.html").write_text("<script>1</script>")
+
+    monkeypatch.setattr(admin_frontend, "build_page", build)
+    client, who = page
+    job = a_run(PAGE, state="rejected")
+    at = f"/agent/admin/changes/{job}/try"
+    assert client.get(f"{at}/page/page.json").status_code == 404, "nothing is running yet"
+    client.post(at)
+    assert until(lambda: client.get(at).json["state"] == "ready")
+    got = client.get(f"{at}/page/own.html")
+    assert got.status_code == 200 and got.headers["Content-Security-Policy"] == "sandbox allow-downloads"
+    assert got.headers["X-Content-Type-Options"] == "nosniff" and "no-cache" in got.headers["Cache-Control"]
+    assert client.get(f"{at}/page/page.json").json == {} and client.get(f"{at}/page/none.js").status_code == 404
+    who["owner"] = "admin-2"
+    assert client.get(f"{at}/page/page.json").status_code == 404
+    who["owner"] = None
+    assert client.get(f"{at}/page/page.json").status_code == 403, "the browser's pass is for the agent's files alone"
 
 
 def test_the_routes_start_use_and_end_a_try(page):

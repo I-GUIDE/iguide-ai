@@ -1,7 +1,7 @@
 // A change as a conversation (architecture stage 347): what the admin asked, what was done about it,
 // what the engine reported and how the checks went, with the box that says more at its end. The
 // engine's steps are folded into one line each time; what it is doing now is under them.
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useGrow } from '../../components/useGrow';
 import { CONTINUABLE, STOPPABLE } from './api';
 import { type Block, type View, checkTitle, duration, isMoving, newest, plain, sentence, standing, tally } from './standing';
@@ -91,12 +91,20 @@ const READ: Record<string, string> = {
   grading: 'The checks stop for this',
 };
 
-function Say({ state, onSay, onStop }: { state: string; onSay(text: string): Promise<boolean>; onStop(): void }) {
+/** Words for the box that the admin did not type: they read them and send them, or not. */
+type Draft = { text: string } | null;
+
+function Say({ state, draft, onSay, onStop }: { state: string; draft: Draft; onSay(text: string): Promise<boolean>; onStop(): void }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const ask = ASK[state] || 'Say how to go on';
   useGrow(box, text || ask, 6);
+  useEffect(() => {
+    if (!draft) return;
+    setText((typed) => (typed.trim() ? `${typed.trimEnd()}\n${draft.text}` : draft.text));
+    box.current?.focus();
+  }, [draft]);
   const moving = isMoving(state);
   const heard = CONTINUABLE.has(state) || STOPPABLE.has(state);
   const send = async () => {
@@ -127,8 +135,8 @@ function Say({ state, onSay, onStop }: { state: string; onSay(text: string): Pro
   );
 }
 
-export function Conversation({ blocks, state, views, left, hidden, onSay, onStop, onView }: {
-  blocks: Block[]; state: string; hidden: boolean;
+export function Conversation({ blocks, state, views, left, hidden, draft, onSay, onStop, onView }: {
+  blocks: Block[]; state: string; hidden: boolean; draft: Draft;
   /** The views there are, and the one beside the conversation. */
   views: View[]; left: View | null;
   onSay(text: string): Promise<boolean>; onStop(): void; onView(view: View): void;
@@ -173,7 +181,7 @@ export function Conversation({ blocks, state, views, left, hidden, onSay, onStop
         })}
         {quiet && <p className="adm-now" role="status"><Spinner /><span>{standing(state).words}</span></p>}
       </div>
-      <Say state={state} onSay={(text) => { follow.current = true; return onSay(text); }} onStop={onStop} />
+      <Say state={state} draft={draft} onSay={(text) => { follow.current = true; return onSay(text); }} onStop={onStop} />
     </section>
   );
 }

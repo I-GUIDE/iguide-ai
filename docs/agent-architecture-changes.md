@@ -371,6 +371,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 346 | [An admin run goes on after a failed check and a restart](#stage-346) | 2026-12-22 | A run ended at its first failed check, with the output of the test that failed thrown away, and the admin had to read the reasons and write to the engine. A run whose server restarted stayed "working" for good and nothing could be done with it. The host now tells the engine which checks failed and what they printed, up to three times (`AGENT_ADMIN_AUTO_ROUNDS`), and a server that starts takes up the runs the last one left, from what they had written. Runs take turns (`AGENT_ADMIN_MAX_RUNS`, 2), Stop also ends a grade, and work that breaks off for any reason is kept. |
 | 347 | [The admin page follows the change](#stage-347) | 2026-12-22 | The page was laid out by what the server has. The section asked for a scope, a base and whether this was a dry run before the first change, and a run's page was its log: every tool call, with the state in a small tag and the next step in a different place for each state. A change is now one conversation in the chat's own look, with what it came to beside it: its files, its checks as they run, the change running, and its proposal. Every state says where it stands and what comes next. |
 | 348 | [The engine uses its own change, asks the admin, and hears them while it works](#stage-348) | 2026-12-22 | The engine never saw what it wrote in use: its tests passed, and whether a model picks the new tool was found out by the admin afterwards. It could not ask what only the admin can settle, and an admin who saw it go wrong could only stop it. `try_change` starts the agent from the files as they stand and sends it one message as a user would. `ask_admin` puts one question to the admin and ends the round. What the admin says while a run works comes with the engine's next tool result; said during the checks, it ends them. |
+| 349 | [An admin tries a change to the page itself](#stage-349) | 2026-12-22 | A try showed the deployed page on the changed agent, so a change to the page could be seen only after a merge and a deploy. The try now builds the page from the change and shows that. It is code nobody has reviewed, so it runs in a frame without an origin: it cannot read the admin's sign-in or act as them, and the deployed page asks for it only what a try may ask. An error in it is shown with a button that puts it in the run's message box, and a page that does not build says why. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -30694,4 +30695,80 @@ after the engine's last word, during the checks, over a restart, and to a run re
 second message starts no second round. `check:admin` holds where a message stands on the page and which answers a
 question offers.
 Full suites, run together: `rag_pipeline/tests` and `tests/` 7126 passed, 42 skipped, 0 failed. All 37 of
+the page's checks and `tsc` pass.
+
+## Stage 349 — An admin tries a change to the page itself {#stage-349}
+
+**Why.** It is the last of stage 348's "Not covered", and part of the user's request of 22 Dec that admins "make
+and verify new features in the admin mode without leaving the agent environemnt". The gate has graded changes to
+the page since stage 214 (`tsc` and the page's own checks), and nobody could look at one. A try opened the
+deployed page on the changed agent, so a new button was seen for the first time after a merge and a deploy.
+
+**The page is built from the change.** `admin_frontend.build_page` runs where the page is graded: the frontend
+image with no network, or this machine in local mode. The try's agent starts meanwhile.
+`agent_runtime/admin_page_build.mjs` uses the change's own Vite settings and puts the whole page in one script
+and one stylesheet. A change that leaves the page alone builds nothing, and shows the deployed page as before.
+
+**It runs in a frame without an origin** (`map-ui-prototype/src/tryFrame.ts`). The page is code nobody has
+reviewed, on the address where the admin is signed in. On the same origin it could read the admin's
+conversations, or open its own pull request. In a frame without an origin the browser gives it no cookie, no storage and no
+reach into the page around it. That also takes away what an ordinary page needs, so the frame's first script puts
+it back:
+
+| what the page uses | what it gets |
+|---|---|
+| `fetch` to the agent | asked by the deployed page around it, which holds the sign-in |
+| `localStorage`, `location`, the history | its own, which start as the page's do and are gone with it |
+| a picture or a download by address | fetched the same way and swapped in |
+| reload | the frame is loaded again |
+
+`asks` decides what goes through: the changed agent, the files built with the page, and what the deployed agent
+tells anyone about itself. Nothing it asks acts on the deployed agent. Its other requests are held to the hosts
+its source names, never this deployment's or the platform's, because a browser may add the admin's cookie to
+those. Pictures load from anywhere, as they do in the deployed page.
+
+Two other ways were rejected. Serving the page from the deployment's address gives it the admin's sign-in. A
+second address for tries needs a DNS name and a certificate for each deployment, and requests from an
+origin-less frame straight to the agent fail on the prototype server, which refuses their preflight at its
+password.
+
+**What goes wrong in it is shown.** An error the page reports is a line above it, with the page's own functions
+that it passed through, and "Ask for a fix" puts it in the run's message box for the admin to send. So does a
+page that does not build, with what the build said and where. The deployed page is shown then, on the changed
+agent. A host that was not loaded is named.
+
+**Its Admin section has one run,** the one being tried. The changed agent's store gets a copy of the run's own
+record, so a change to the admin page can be seen too, and none of the admin's other runs is handed to it.
+
+**The two frames are held paths** (`the sandbox`): `tryFrame.ts` here and `views/bridge.ts`, which holds a user's
+view (stage 139). A change to either is graded and then waits for the owner's review. `bridge.ts` was an ordinary
+page file until now. Admin mode's own patterns now cover every file it is made of (`agent_runtime/admin_*`),
+because the build script is not a `.py` file.
+
+**Checked in a browser** at 1500 and 390 px, with a scripted model, as processes and in containers, and once with
+the deployed page built for production. The change under test put a word count and a picture of its own under each
+answer; a second one had a button that throws. Seen working in the changed page: an answer with its steps, an
+upload, points and a raster on the map, the basemap, a download, Stop, a confirm, the clipboard, its Admin
+section. MapLibre starts its worker from a `data:` address where there is no origin, so the frame allows one, and
+such a worker was still refused a host the page does not name.
+
+| | time |
+|---|---|
+| the real page, built | 13 s, 4.5 MB |
+| from "Start it" to the changed page | 15 to 25 s |
+| Stop, while the page is built | 0.5 s until both containers are gone |
+
+**Not covered.**
+- The engine still cannot see the page it changes. It has `tsc` and the checks, and hears of an error only when
+  the admin sends it.
+- `XMLHttpRequest`, `EventSource` and `WebSocket` to the agent do not work in the frame. The page uses none.
+- Behind the code execution service there is no try yet, of the page or of the agent (stage 345).
+
+**Tests.** `test_admin_frontend.py`: a small page is really built, with its worker, its late import and its styles
+in one piece, and three ways of failing to build say what is wrong and where. `test_admin_try.py`: the page's files are served
+to the admin whose try it is and to nobody else, a page that does not build leaves the try running, Stop ends the
+build, and the try's Admin section has the one run. `check:try` runs the frame's first script from its text
+against the page around it: what may be asked, a stream, an abort from either side, a refused host, and what the
+page keeps.
+Full suites, run together: `rag_pipeline/tests` and `tests/` 7135 passed, 42 skipped, 0 failed. All 37 of
 the page's checks and `tsc` pass.

@@ -1588,7 +1588,8 @@ change says about itself:
   change cannot edit, delete or skip its way to a pass.
 - **If you add a path that grades, guards or deploys, add it to `PROTECTED`** in that file. A path
   missing from the list is a change nobody is asked to review.
-- **Protected paths come in two tiers** (stage 213). `HELD` labels (the sandbox, the answer checks,
+- **Protected paths come in two tiers** (stage 213). `HELD` labels (the sandbox, which includes the two
+  frames that hold unreviewed pages, `views/bridge.ts` and `tryFrame.ts`; the answer checks,
   the agents' instructions, the deployment, the dependency lock, the plugin host, the gateway) are
   graded like any core path and then held: the report's `held`, the pull request's "Needs review
   from" line, and the engine's write result name the owner. Everything else stays refused: what
@@ -1668,6 +1669,12 @@ second agent from it; the page opens on that agent at `?try=<run id>`, in the ru
   imports nothing of ours until it imports the changed agent.
 - A page that tries a change saves nothing in the browser (`TRY_RUN`). New browser storage on the page
   checks it, as `App.tsx` does.
+- **A change to the page is shown in a frame without an origin** (stage 349,
+  `map-ui-prototype/src/tryFrame.ts`, built by `agent_runtime/admin_page_build.mjs`), because it is
+  unreviewed code beside the admin's sign-in. Never give that frame `allow-same-origin`, and never
+  serve the changed page as a document from this origin. The frame's first script (`host`) is sent as
+  text, so it may use nothing defined outside it. Something new the page needs of its origin (another
+  kind of request to the agent, say) has to be added there, or it works deployed and not in a try.
 - In a deployment it needs `AGENT_ADMIN_TEST_IMAGE` and a Docker socket; behind the code execution
   service it is refused with the reason.
 

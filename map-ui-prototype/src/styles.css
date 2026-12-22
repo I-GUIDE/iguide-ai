@@ -1112,6 +1112,8 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .adm-try { display: flex; flex-direction: column; overflow: auto; }
 .adm-try.behind { position: absolute; inset: 0; visibility: hidden; }
 .adm-try iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: #fff; }
+.adm-try iframe.phone { width: 390px; max-width: 100%; margin: 0 auto; border: solid var(--line); border-width: 0 1px; }
+.adm-try-log { flex: none; padding: 8px 18px; border-bottom: 1px solid var(--line); }
 .adm-try-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 7px 18px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--line); }
 .adm-try-bar > span { flex: 1 1 200px; }
 .adm-try-bar strong { color: var(--ink); }
@@ -1174,6 +1176,12 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .try-strip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .try-strip small { font-size: 12px; }
 .try-strip.over { background: #fdf1ef; color: #7a271a; border-color: #f1c9c3; }
+.try-page { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+.try-page iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: #fff; }
+.try-note { display: flex; align-items: center; gap: 14px; padding: 7px 16px; font-size: 13px; background: #fdf1ef; color: #7a271a; border-bottom: 1px solid #f1c9c3; }
+.try-note p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.try-note small { font-size: 12px; opacity: .8; }
+.try-note button { flex: none; border: 0; padding: 0; background: none; box-shadow: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 
 @media (max-width: 760px) {
   /* The chat's fallback above hides the pane on a phone; a change has no chat to fall back to. */
@@ -1181,6 +1189,8 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
   .adm-head { grid-template-columns: minmax(0, 1fr); padding: 8px 14px; }
   .adm-head .seg { grid-column: 1; grid-row: auto; margin-top: 7px; }
   .adm-view { padding: 12px 14px 32px; }
+  .adm-try-bar > span { flex-basis: 100%; }
+  .adm-wide { display: none; }
 }
 
 /* Files waiting in the composer (user, 2026-12-03): a row inside the box, above the text. An

@@ -12,12 +12,16 @@ agent's image with no network, no capabilities and a read-only checkout, as the 
 answers on a Unix socket. In local mode it is a process of the developer's own, as the grade is
 there. The admin's credentials stop here: ``relay`` passes on neither a cookie nor a key.
 
+A change to the page itself is built as well (``_build_page``, stage 349), and the page is what a
+browser shows of the try: held in a frame without an origin, so it cannot act as the admin either.
+
 One try per admin and ``MAX_TRIES`` in all. A try ends when it is stopped, after ``IDLE_S`` without
 a request, after ``LIFE_S``, or when this process goes away (the boot watches the door). Nothing it
 stored is kept.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -34,7 +38,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 from urllib.parse import quote, urlsplit
 
-from agent_runtime import admin_door, admin_gate, admin_run, fork_safe
+from agent_runtime import admin_door, admin_frontend, admin_gate, admin_run, fork_safe, turn_control
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +73,10 @@ class Try:
     log: str = ""
     root: Optional[Path] = None
     container: str = ""
+    #: The page as the change has it: ``""`` where the change leaves it alone, ``building``, ``built``,
+    #: or ``failed``, with what the build said in ``page_log``.
+    page: str = ""
+    page_log: str = ""
     #: Lets the browser that started the try read the try's files, and nothing else: an image and a
     #: download link carry no API key.
     files_pass: str = field(default_factory=lambda: secrets.token_urlsafe(24))
@@ -140,8 +148,21 @@ def view(job_id: str, owner: str) -> Optional[Dict[str, Any]]:
     trial = _TRIES.get(owner)
     if trial is not None and trial.job == job_id:
         out.update(state=trial.state, error=trial.error, log=trial.log, round=trial.round,
-                   started=trial.started, current=trial.tree == record.get("tree"))
+                   started=trial.started, current=trial.tree == record.get("tree"),
+                   page=trial.page, page_log=trial.page_log)
     return out
+
+
+def page_file(job_id: str, owner: str, name: str) -> Optional[Path]:
+    """A file of the changed page, or None. The folder is the build's to write, so a link out of it is
+    no file of the page's."""
+    trial = _TRIES.get(owner)
+    if trial is None or trial.job != job_id or trial.state != "ready" or trial.page != "built":
+        return None
+    root = (Path(trial.root or "") / "page").resolve()
+    path = (root / name).resolve()
+    trial.used = time.time()
+    return path if path.is_relative_to(root) and path.is_file() else None
 
 
 def start(job_id: str, owner: str) -> Optional[Dict[str, Any]]:
@@ -339,9 +360,35 @@ def _switch_on(trial: Try, files: List[str]) -> None:
             client.put(f"/agent/tool-installs/{plugin}", json={"installed": True})
 
 
+def _own_run(trial: Try) -> None:
+    """The run itself, in the try's store: what a changed Admin page has to show there (stage 349).
+    It is the developer's own there, as everything in the try is."""
+    there = Path(trial.root or "") / "run" / "files" / "admin_runs"
+    there.mkdir(parents=True)
+    record = {**(admin_run.get(trial.job, trial.owner) or {}), "owner": "local-admin"}
+    (there / f"{trial.job}.json").write_text(json.dumps(record), encoding="utf-8")
+    for kept in (admin_run._events_path(trial.job), admin_run._patch_path(trial.job)):
+        if kept.is_file():
+            shutil.copyfile(kept, there / kept.name)
+
+
+def _build_page(trial: Try) -> None:
+    """Build the page while the agent starts. Without it the try is the deployed page on the changed
+    agent, and says so."""
+    root = Path(trial.root or "")
+    try:
+        with turn_control.bound(turn_control.TurnHandle(id=trial.job, owner=trial.owner, event=trial.over)):
+            admin_frontend.build_page(root / "tree", root)
+        trial.page = "built"
+    except BaseException as exc:  # noqa: BLE001 - a stop too: the try is over then
+        trial.page, trial.page_log = "failed", str(exc)[-LOG_CHARS:]
+    finally:
+        shutil.rmtree(root / "page-source", ignore_errors=True)
+
+
 def _run(trial: Try, build: Callable[[Path], List[str]]) -> None:
     """One try, from building it to clearing it away. Never raises: it ends in a state that says why."""
-    proc = door = None
+    proc = door = page = None
     try:
         _clear_leftovers()
         trial.root = Path(tempfile.mkdtemp(prefix="try-", dir=str(admin_run._work_root())))
@@ -349,8 +396,15 @@ def _run(trial: Try, build: Callable[[Path], List[str]]) -> None:
         if trial.over.is_set():
             return
         trial.state = "starting"
+        if any(admin_frontend.builds(path) for path in files):
+            trial.page = "building"
+            _own_run(trial)
+            page = threading.Thread(target=_build_page, args=(trial,), name=f"admin-try-page-{trial.job}", daemon=True)
+            page.start()
         proc, door = _launch(trial)
         _wait_until_ready(trial, proc)
+        if page is not None:
+            page.join()
         if trial.over.is_set():
             return
         _switch_on(trial, files)
@@ -371,6 +425,9 @@ def _run(trial: Try, build: Callable[[Path], List[str]]) -> None:
     finally:
         if trial.state != "failed":
             trial.state = "stopped"
+        trial.over.set()
+        if page is not None:
+            page.join()
         _end(trial, proc, door)
 
 
@@ -435,11 +492,13 @@ def relay(job_id: str, owner: str, method: str, path: str, query: str, headers: 
           body: bytes) -> Optional[Answer]:
     """One of the page's requests, answered by the changed agent. None when the admin has no try of
     this run that answers. Only the headers in ``_ASKED`` go through: the admin's sign-in and key are
-    this deployment's, and nothing the changed code should see."""
+    this deployment's, and nothing the changed code should see. A changed page may read the try's own
+    admin mode, which has this one run (``_own_run``), and start nothing there."""
     trial = _TRIES.get(owner)
     parts = path.split("/")
-    if (trial is None or trial.job != job_id or trial.state != "ready" or parts[0] != "agent"
-            or parts[1:2] == ["admin"] or ".." in parts):
+    if trial is None or trial.job != job_id or trial.state != "ready" or parts[0] != "agent" or ".." in parts:
+        return None
+    if parts[1:2] == ["admin"] and (method != "GET" or trial.page != "built"):
         return None
     import httpx
 
@@ -468,5 +527,5 @@ def relay(job_id: str, owner: str, method: str, path: str, query: str, headers: 
             [(k, v) for k, v in answer.headers.multi_items() if k.lower() in _ANSWERED] + list(_HELD), chunks())
 
 
-__all__ = ["container_argv", "environment", "files_pass", "no_place", "owner_by_pass", "printed", "relay", "start",
-           "stop", "view", "why_not"]
+__all__ = ["container_argv", "environment", "files_pass", "no_place", "owner_by_pass", "page_file", "printed", "relay",
+           "start", "stop", "view", "why_not"]
