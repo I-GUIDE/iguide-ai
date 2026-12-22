@@ -1,10 +1,34 @@
 // The engine's work, step by step (architecture stage 174): what it said, each call with what it
 // asked and what came back. The conversation folds these into one line and shows them when opened.
-import { callSummary, callVerb, resultSummary, type Row, type ToolRow } from './timeline';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { callSummary, callVerb, pictureOf, resultSummary, type Row, type ToolRow } from './timeline';
 import { markdownHtml } from './preview';
 
 export const Markdown = ({ text, className = '' }: { text: string; className?: string }) =>
   <div className={`md ${className}`} dangerouslySetInnerHTML={{ __html: markdownHtml(text) }} />;
+
+/** Reads a picture of the run that is shown. The server gives it to a signed-in request only. */
+export const Pictures = createContext<(name: string) => Promise<Blob>>(() => Promise.reject(new Error('no run is shown')));
+
+/** What the engine saw of the page (stage 350), small; pressed, it is as large as the window has room for. */
+export function Picture({ name }: { name: string }) {
+  const read = useContext(Pictures);
+  const [src, setSrc] = useState('');
+  const large = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    let made = '';
+    let gone = false;
+    read(name).then((blob) => { if (!gone) setSrc(made = URL.createObjectURL(blob)); }, () => { /* it was forgotten with its run */ });
+    return () => { gone = true; if (made) URL.revokeObjectURL(made); };
+  }, [read, name]);
+  if (!src) return null;
+  return (<>
+    <button type="button" className="adm-shot" title="See it larger" onClick={() => large.current?.showModal()}>
+      <img src={src} alt="The changed page, as the engine saw it" /></button>
+    <dialog ref={large} className="adm-large" aria-label="The changed page" onClick={() => large.current?.close()}>
+      <img src={src} alt="The changed page, as the engine saw it" /></dialog>
+  </>);
+}
 
 const json = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
 
@@ -20,13 +44,23 @@ function ToolBody({ row }: { row: ToolRow }) {
       case 'add_architecture_entry': return <Markdown className="tl-entry" text={String(a.text ?? '')} />;
       // The summary line already says all these asked for.
       case 'read_repo_file': case 'search_repo': case 'list_repo_files': case 'run_package_tests': case 'run_tests':
-      case 'check_change': case 'run_frontend_checks': case 'try_change': return null;
+      case 'check_change': case 'run_frontend_checks': case 'try_change': case 'open_page': return null;
       case 'ask_admin': return a.notes ? <Markdown className="tl-entry" text={String(a.notes)} /> : null;
       default: return Object.keys(a).length ? <pre className="tl-code">{json(a)}</pre> : null;
     }
   })();
   const answered = (() => {
     if (!r) return null;
+    if (row.name === 'open_page') {
+      const { picture, shows, error, errors, said, log, ok: _ok, finding: _finding, at: _at, seconds: _seconds, ...rest } = r;
+      const broke = (errors || []).map((e: { error: string; in: string }) => `${e.error}${e.in && ` (in ${e.in})`}`);
+      return <>
+        {picture && <Picture name={pictureOf(row)} />}
+        {error && <pre className="tl-code del said">{[...(broke.length ? broke : [error]), said, log].filter(Boolean).join('\n\n')}</pre>}
+        {Object.keys(rest).length > 0 && <pre className="tl-code">{json(rest)}</pre>}
+        {shows && <pre className="tl-code">{shows}</pre>}
+      </>;
+    }
     if (r.error) return <pre className="tl-code del">{r.log ? `${r.error}\n\n${r.log}` : json(r)}</pre>;
     switch (row.name) {
       case 'read_repo_file': return <pre className="tl-code">{String(r.text ?? '')}{r.more ? `\n… ${r.more}` : ''}</pre>;

@@ -187,17 +187,18 @@ PAGE = {**runs.PLUGIN, "map-ui-prototype/src/App.tsx": "export default 1;\n"}
 
 
 def test_a_changed_page_is_built_beside_the_agent_and_its_admin_section_has_this_run(source, monkeypatch, tmp_path):
-    def build(tree, work):
-        assert (tree / "map-ui-prototype/src/App.tsx").is_file(), "the page of the changed tree"
+    def build(app, work):
+        assert (app / "src/App.tsx").is_file(), "the page of the changed tree"
         out = work / "page"
         (out / "examples").mkdir(parents=True)
         (out / "page.json").write_text('{"html": ""}')
         (out / "examples" / "one.json").write_text("{}")
-        (out / "out.txt").symlink_to(tree / "api" / "server.py")
+        (out / "out.txt").symlink_to(app.parent / "api" / "server.py")
         return out
 
     monkeypatch.setattr(admin_frontend, "build_page", build)
     job = a_run(PAGE, state="rejected")
+    admin_run.keep_picture(admin_run._load(job, "admin-1"), b"what the engine saw")
     seen = ready(job)
     assert seen["page"] == "built" and seen["page_log"] == ""
     assert admin_try.page_file(job, "admin-1", "page.json").read_text() == '{"html": ""}'
@@ -210,7 +211,7 @@ def test_a_changed_page_is_built_beside_the_agent_and_its_admin_section_has_this
     assert ask(job, "agent/admin/changes")[2] == b"the changed agent's own admin mode"
     assert ask(job, "agent/admin/changes", method="POST") is None, "and starts nothing there"
     kept = admin_try._TRIES["admin-1"].root / "run" / "files" / "admin_runs"
-    assert sorted(p.name for p in kept.iterdir()) == [f"{job}.events.jsonl", f"{job}.json", f"{job}.patch"]
+    assert sorted(p.name for p in kept.iterdir()) == [f"{job}.{kind}" for kind in ("1.png", "events.jsonl", "json", "patch")]
     record = json.loads((kept / f"{job}.json").read_text())
     assert record["owner"] == "local-admin" and record["task"].startswith("Add a doubler") and "admin-1" not in str(record)
 

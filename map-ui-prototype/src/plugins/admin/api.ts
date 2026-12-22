@@ -20,7 +20,10 @@ export interface GateReport {
     rewritten_tests?: TestRun & { ok: boolean }; own_tests_on_base?: { ran?: boolean; fails_without_the_change?: boolean };
     harness?: { name: string; ok: boolean; summary: string; tail?: string }[];
   };
-  frontend?: { ok: boolean; reason?: string; tsc?: { ok: boolean; tail?: string }; base_checks?: PageCheck[]; own_checks?: PageCheck[] };
+  frontend?: { ok: boolean; reason?: string; tsc?: { ok: boolean; tail?: string }; base_checks?: PageCheck[]; own_checks?: PageCheck[];
+    /** The page itself, built, and `opened` where the server has a browser. `wrong`: each fault, with what was
+     *  said of it (stage 350). */
+    page?: { ok: boolean; opened: boolean; wrong: Record<string, string> } | null };
 }
 
 export interface AdminJob {
@@ -42,11 +45,12 @@ export const CONTINUABLE = new Set(['graded', 'rejected', 'failed', 'stopped', '
 /** The states in which a run can be stopped. */
 export const STOPPABLE = new Set(['queued', 'cloning', 'working', 'grading']);
 
-async function call(cfg: AgentConfig, path: string, init: RequestInit = {}): Promise<any> {
+async function call(cfg: AgentConfig, path: string, init: RequestInit = {}, as: 'json' | 'blob' = 'json'): Promise<any> {
   return withTokenRetry(async () => {
     const r = await fetch(absoluteUrl(path, cfg), {
       ...init, credentials: CREDENTIALS, headers: authHeaders(cfg, !!init.body),
     });
+    if (r.ok && as === 'blob') return r.blob();
     const body = await r.json().catch(() => null);
     if (!r.ok) throw Object.assign(new Error(body?.error || `HTTP ${r.status}`), { status: r.status });
     return body;
@@ -70,6 +74,10 @@ export const deleteJob = (cfg: AgentConfig, id: string): Promise<unknown> =>
 /** The run's timeline after event `after` (stage 174), with its state; `done` once it will not move. */
 export const getEvents = (cfg: AgentConfig, id: string, after: number): Promise<{ events: AdminEvent[]; state: string; done: boolean }> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/events?after=${after}`);
+
+/** What the page looked like when the engine opened it (stage 350). */
+export const getPicture = (cfg: AgentConfig, id: string, name: string): Promise<Blob> =>
+  call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/pictures/${encodeURIComponent(name)}`, {}, 'blob');
 
 /** The admin's next message: a run under way hears it as it works (stage 348), and an ended one goes on
  *  with the same change (stage 175). */

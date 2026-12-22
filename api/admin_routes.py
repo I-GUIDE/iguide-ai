@@ -14,6 +14,8 @@ it before anyone merges it (stage 345, ``agent_runtime/admin_try.py``): ``POST``
 where it stands and ``DELETE`` ends it. The page opens on it through ``.../try/agent/<path>``, which
 passes a request on to the changed agent and brings its answer back. ``.../try/page/<name>`` is a file
 of the page as the change has it, where the change is to the page (stage 349).
+``GET /agent/admin/changes/<id>/pictures/<name>`` is what the page looked like when the engine opened it
+(stage 350).
 
 ``GET /agent/admin/github`` says whether the caller has connected their own GitHub account, ``POST
 /agent/admin/github/start`` ``{redirect}`` answers the GitHub address that connects it, ``POST
@@ -140,6 +142,17 @@ def make_blueprint(caller: Caller) -> Blueprint:
             return jsonify({"error": "there is nothing to stop: the run has ended, or it is opening "
                                      "its pull request"}), 409
         return jsonify({"state": "stopping"}), 202
+
+    @bp.route("/agent/admin/changes/<job_id>/pictures/<name>", methods=["GET"])
+    def change_picture(job_id, name):
+        """What the page looked like when the engine opened it (stage 350)."""
+        owner, refused = caller()
+        if refused is not None:
+            return refused
+        path = admin_run.picture(job_id, owner, name)
+        if path is None:
+            return jsonify({"error": "no such picture"}), 404
+        return send_file(path, max_age=3600)
 
     @bp.route("/agent/admin/changes/<job_id>/try", methods=["GET", "POST", "DELETE"])
     def change_try(job_id):

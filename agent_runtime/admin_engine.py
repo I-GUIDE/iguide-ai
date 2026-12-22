@@ -201,6 +201,12 @@ user then reads. The agent starts again after each change to its code, which tak
 comes after the tests pass. When the agent answers a plain request without the new tool, the tool's name
 and description are what it chose by.
 """
+PAGE_PROMPT = """
+open_page opens the chat page as your files make it, in a browser with that agent behind it, does what you
+tell it to as a person would, and reads you what is then on the screen: a change to the page, a panel that a
+plugin declares, a result on the map. A page that throws, a control that nobody can reach and a text that is
+cut off show there and in no check.
+"""
 
 FRONTEND_REFUSED = "- The frontend (map-ui-prototype/) cannot be graded yet, so it is refused."
 FRONTEND_GRADED = """\
@@ -208,8 +214,9 @@ FRONTEND_GRADED = """\
   your code, with the base's tsconfig, package.json and check files put back first. A change to
   code under map-ui-prototype/src brings a check of its own: a src/**/*.check.ts (see the existing
   ones) run by a new check:* script in package.json, or a rewritten check file. package.json may
-  only gain check:* scripts; dependencies, the lock and tsconfig are refused. run_frontend_checks
-  runs all of it on the change as it stands."""
+  only gain check:* scripts; dependencies, the lock and tsconfig are refused. The page is then built
+  and opened: it gets a fixed answer to draw, every section of it is opened, and nothing of that may
+  throw or print an error (stage 350). run_frontend_checks runs all of it on the change as it stands."""
 
 
 def core_system_prompt() -> str:
@@ -734,7 +741,7 @@ class RepoTools:
     def run_frontend_checks(self) -> Dict[str, Any]:
         """Run tsc and the frontend's check:* scripts on the change as it now stands, as the gate
         will: the base's checks with the base's tsconfig, package.json and check files put back,
-        then the change's own new or rewritten checks."""
+        then the change's own new or rewritten checks. When they pass, the page is built and opened."""
         from agent_runtime import admin_frontend
 
         runner = self.frontend_runner or admin_frontend.runner()
@@ -1107,7 +1114,7 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
 
     if llm is None:
         llm = engine_llm()
-    from agent_runtime import admin_ask, admin_run, admin_try, runaway_reply
+    from agent_runtime import admin_ask, admin_browser, admin_frontend, admin_run, admin_try, runaway_reply
 
     emit = admin_run.emitter()          # read here, in the run's thread
     if runaway_reply.enabled():
@@ -1119,11 +1126,14 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
     admin, job = admin_ask.Admin(admin_run.listener()), admin_run.current_job()
     # Where no change can be tried, the engine has no such tool and is not told of one.
     changed = admin_ask.ChangedAgent(repo, job) if job is not None and not admin_try.no_place() else None
+    page = admin_ask.ChangedPage(repo, job, changed) if changed and admin_frontend.enabled() \
+        and not admin_browser.why_not() else None
+    theirs = (admin.ask_admin, *((changed.try_change,) if changed else ()), *((page.open_page,) if page else ()))
     session = code_loop.open_session(
-        llm=llm, tools=repo.tools((admin.ask_admin, *((changed.try_change,) if changed else ())), admin.hear),
+        llm=llm, tools=repo.tools(theirs, admin.hear),
         prepare=lambda found, **_: list(found),
         system_prompt_override=(core_system_prompt() if scope == "core" else SYSTEM_PROMPT) + ADMIN_PROMPT
-        + (TRY_PROMPT if changed else ""),
+        + (TRY_PROMPT if changed else "") + (PAGE_PROMPT if page else ""),
         thread_key=None, task=prompt,
         agent_name="admin_engine", step_limit=max_steps(),
         # Asked about a failed model request (stage 217): a provider's passing upstream error
@@ -1139,7 +1149,8 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
 
     session.observer = observe
     session.own_checks = [("admin_said", admin.last_word), (GATE_RULES_CHECK, gate_rules_check(repo)),
-                          *([("admin_not_tried", changed.not_tried)] if changed else [])]
+                          *([("admin_not_tried", changed.not_tried)] if changed else []),
+                          *([("admin_not_opened", page.not_opened)] if page else [])]
     from agent_runtime import turn_log
 
     # A run of its own, as a turn has: the repeat memo and the progress rule read this log.
@@ -1158,8 +1169,9 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
             broke = f"{type(exc).__name__}: {exc}"[:1000]
             messages = seen
         finally:
-            if changed is not None:
-                changed.close()
+            for other in (changed, page):
+                if other is not None:
+                    other.close()
     question = {} if stuck or broke else dict(getattr(log, "question", None) or {})
     answer = "" if stuck or broke else (extract_final_answer({"messages": messages}) or "").strip()
     if question.get("notes"):

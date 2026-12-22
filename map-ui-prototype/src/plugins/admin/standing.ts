@@ -178,6 +178,7 @@ export function tally(steps: Row[]): string {
   let searched = 0;
   let tested = 0;
   let tried = 0;
+  let opened = 0;
   for (const s of steps) {
     if (s.type !== 'tool') continue;
     const path = String(s.args.path ?? s.name);
@@ -186,10 +187,11 @@ export function tally(steps: Row[]): string {
     else if (/^(write|edit)_/.test(s.name) || s.name === 'add_architecture_entry') { if (s.result?.ok !== false) wrote.add(path); }
     else if (/tests|checks/.test(s.name)) tested += 1;
     else if (s.name === 'try_change') tried += 1;
+    else if (s.name === 'open_page') opened += 1;
   }
   return [read.size && `read ${count(read.size, 'file')}`, searched && `searched ${times(searched)}`,
     wrote.size && `wrote ${count(wrote.size, 'file')}`, tested && `ran tests ${times(tested)}`,
-    tried && `tried it ${times(tried)}`].filter(Boolean).join(', ');
+    tried && `tried it ${times(tried)}`, opened && `opened the page ${times(opened)}`].filter(Boolean).join(', ');
 }
 
 // --- the checks -------------------------------------------------------------------------------
@@ -256,9 +258,13 @@ export function checksOf(report: GateReport): Check[] {
   if (page) {
     const rows = [...(page.tsc ? [{ ...page.tsc, name: 'tsc' }] : []), ...(page.base_checks || []), ...(page.own_checks || [])];
     const bad = rows.filter((r) => !r.ok);
+    const itself = page.page;
+    const wrong = Object.entries(itself?.wrong || {});
+    const passed = `${count(rows.length - 1, 'check')} pass`;
     out.push({ key: 'frontend', title: checkTitle('frontend'), ok: page.ok,
-      says: page.reason || (bad.length ? `${bad.map((r) => r.name).join(', ')} failed` : `It builds, and ${count(rows.length - 1, 'check')} pass`),
-      detail: bad.map((r) => `${r.name}\n${r.tail || ''}`).join('\n\n') || undefined });
+      says: page.reason || (bad.length ? `${bad.map((r) => r.name).join(', ')} failed` : wrong.length ? plain(wrong.map(([what]) => what).join('; '))
+        : itself ? `It builds${itself.opened ? ' and opens' : ''}, and ${passed}` : passed),
+      detail: [...bad.map((r) => `${r.name}\n${r.tail || ''}`), ...wrong.map(([, said]) => said)].filter(Boolean).join('\n\n') || undefined });
   }
   return out;
 }

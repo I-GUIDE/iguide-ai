@@ -5,8 +5,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useGrow } from '../../components/useGrow';
 import { CONTINUABLE, STOPPABLE } from './api';
 import { type Block, type View, checkTitle, duration, isMoving, newest, plain, sentence, standing, tally } from './standing';
-import { Markdown, Step } from './steps';
-import { callSummary, callVerb } from './timeline';
+import { Markdown, Picture, Step } from './steps';
+import { callSummary, callVerb, lastPicture } from './timeline';
 
 const Spinner = () => <span className="tl-spinner" aria-hidden="true" />;
 
@@ -15,12 +15,14 @@ function Work({ block, live }: { block: Extract<Block, { type: 'work' }>; live: 
   const did = tally(block.steps);
   const words = [...block.steps].reverse().find((s) => s.type === 'say');
   const doing = block.steps.find((s) => s.type === 'tool' && !s.result);
+  const picture = lastPicture(block.steps);
   return (
     <div className="adm-work">
       <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
         <summary>{live ? 'Working' : `Worked for ${duration(block.until - block.from)}`}{did && `: ${did}`}</summary>
         {open && <div className="adm-steps">{block.steps.map((s) => <Step key={s.key} row={s} />)}</div>}
       </details>
+      {picture && !open && <Picture key={picture} name={picture} />}
       {live && !open && words?.type === 'say' && <Markdown text={words.text} />}
       {live && <p className="adm-now"><Spinner />{doing?.type === 'tool'
         ? <span>{callVerb(doing.name, true)} {callSummary(doing.name, doing.args)}</span> : <span>Thinking</span>}</p>}

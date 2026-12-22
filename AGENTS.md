@@ -1639,6 +1639,15 @@ printed; after the engine ran out of steps or its provider failed; and after a r
 - What the engine is told before a run ends (`own_checks`) is said once and refuses nothing.
 - A new tool of the engine's needs its words in `timeline.ts` (`VERBS`, `callSummary`, `resultSummary`).
 
+**A changed page is opened before anyone says it works** (`agent_runtime/admin_browser.py`, stage 350): by the
+engine (`open_page`, on the agent that `try_change` starts) and by the grade, in `AGENT_VIEW_CHECK_IMAGE`'s browser.
+- The grade has no agent, so the page gets a fixed answer (`admin_browser_run.TURN`). Something new that an answer
+  can carry goes in there, or the grade never draws it. An error the page prints fails a grade as one it throws does.
+- `admin_browser_run.py` runs in the browser's container. It may import nothing of ours.
+- A page's fault has a name of its own in a failed grade (`_failed_checks`). A run stops when the same names fail
+  twice (stage 346), so one name for all of them ends a run that is getting better.
+- A picture of the page is the run's (`admin_run.keep_picture`), and goes with it.
+
 **The engine's model reply is watched while it streams** (`agent_runtime/runaway_reply.py`, stage 305,
 the user's choice). At temperature 0 a Lumen reply can deliberate without end, never silent, so no
 timeout fires, and a retry of the same request loops the same way. A reply whose newest words

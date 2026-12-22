@@ -215,7 +215,7 @@ def test_a_page_is_built_where_the_checks_run_and_writes_to_one_folder(tmp_path,
     assert "PAGE_OUT=/page" not in plain and [a for a in building if a not in plain] == [
         "4:5 for out", f"{out}:/page:rw", "PAGE_OUT=/page"], "the folder is the user's it runs as, and all else is the same"
 
-    app = front(tmp_path, "tree", {f"map-ui-prototype/{k}": v for k, v in {**BASE_FILES, "node_modules/x/y.js": "1"}.items()})
+    app = front(tmp_path, "app", {**BASE_FILES, "node_modules/x/y.js": "1"})
     asked = []
 
     class Builder:
@@ -228,14 +228,14 @@ def test_a_page_is_built_where_the_checks_run_and_writes_to_one_folder(tmp_path,
     work = tmp_path / "work"
     work.mkdir()
     assert af.build_page(app, work) == work / "page" == asked[0][2]
-    assert "package.json" in asked[0][0] and asked[0][1].startswith("node --input-type=module -e ")
+    assert "package.json" in asked[0][0] and asked[0][1].startswith("exec node --input-type=module -e ")
     assert "inlineDynamicImports" in asked[0][1]
 
 
 @pytest.mark.parametrize("answer, says", [
     ((1, "src/App.tsx (3:1): Unexpected end of file\n"), "Unexpected end of file"), ((0, ""), "ended without a page")])
 def test_a_build_that_fails_says_what_it_said(tmp_path, monkeypatch, answer, says):
-    app = front(tmp_path, "tree", {f"map-ui-prototype/{k}": v for k, v in BASE_FILES.items()})
+    app = front(tmp_path, "app", BASE_FILES)
     (tmp_path / "w").mkdir()
     monkeypatch.setattr(af, "runner", lambda: type("R", (), {"run": lambda self, *a, **k: answer})())
     with pytest.raises(RuntimeError, match=says):
@@ -297,7 +297,10 @@ def test_the_gate_fails_when_a_base_check_fails(repo, monkeypatch):
                             "map-ui-prototype/package.json": new_pkg})
     report = ag.gate(repo, base, head, scope="core", targets=TARGETS, harness=False,
                      frontend_runner=Recorder(fail=["tabs.mjs"]))
-    assert report["verdict"] == "fail" and any("check:tabs" in r for r in report["reasons"])
+    assert report["verdict"] == "fail" and report["reasons"] == ["the frontend: check:tabs fails"], "and nothing of what passed"
+    wrong = {"tsc": {"ok": False}, "failing": ["check:tabs"], "page": {"wrong": {"it shows nothing": ""}}}
+    assert af.faults(wrong) == "tsc, check:tabs fail; it shows nothing"
+    assert af.faults({"ok": False, "reason": "another package-lock.json"}) == "another package-lock.json"
 
 
 def test_the_engine_can_run_the_frontend_checks_and_is_told_about_them(tmp_path, monkeypatch):
@@ -386,10 +389,10 @@ void Late(); late(work); fetch('https://tiles.example.net/{z}.png'); fetch('http
                     reason="needs this checkout's map-ui-prototype/node_modules and node")
 def test_a_real_page_is_one_script_that_loads_nothing_from_beside_it(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_MODE", "local")
-    monkeypatch.setattr(af, "runner", lambda: af.LocalRunner(REPO_ROOT / "map-ui-prototype/node_modules"))
-    app = front(tmp_path, "tree", {f"map-ui-prototype/{k}": v for k, v in SMALL_PAGE.items()})
+    packages = af.LocalRunner(REPO_ROOT / "map-ui-prototype/node_modules")
+    app = front(tmp_path, "app", SMALL_PAGE)
     (tmp_path / "w").mkdir()
-    out = af.build_page(app, tmp_path / "w")
+    out = af.build_page(app, tmp_path / "w", packages)
     page = json.loads((out / "page.json").read_text())
     assert page["html"].startswith("<!doctype html>") and "first()" in page["html"] and '"root"' in page["html"]
     assert "page.js" not in page["html"] and "page.css" not in page["html"], "the frame puts these in itself"
@@ -405,14 +408,14 @@ def test_a_real_page_is_one_script_that_loads_nothing_from_beside_it(tmp_path, m
             ("src/late.ts", "export const early = 1;\n", '"late" is not exported by "src/late.ts"'),
             ("src/late.ts", "export const late = (;\n", "src/late.ts:1:21"),
             ("vite.config.ts", "import nothing from './none';\nexport default nothing;\n", 'Could not resolve "./none"'))):
-        kept = (app / "map-ui-prototype" / name).read_text()
-        (app / "map-ui-prototype" / name).write_text(text)
+        kept = (app / name).read_text()
+        (app / name).write_text(text)
         (tmp_path / f"wrong{n}").mkdir()
         with pytest.raises(RuntimeError) as why:
-            af.build_page(app, tmp_path / f"wrong{n}")
+            af.build_page(app, tmp_path / f"wrong{n}", packages)
         said = str(why.value)
         assert says in said and len(said) < 1200 and str(tmp_path) not in said, said
-        (app / "map-ui-prototype" / name).write_text(kept)
+        (app / name).write_text(kept)
 
 
 # --- the grading image builds from a clone (Stage G2.2) --------------------------------------------

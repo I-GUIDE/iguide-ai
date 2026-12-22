@@ -3,11 +3,13 @@
 // its checks, a live try and its proposal. While this pane is in front it takes the chat's place too.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SegmentedControl } from '../../components/SegmentedControl';
+import { useShell } from '../../shell/ShellContext';
 import { useStore } from '../../shell/store';
-import { openGraded, sendMessage, stopRun } from './api';
+import { getPicture, openGraded, sendMessage, stopRun } from './api';
 import { Conversation } from './Conversation';
 import { runs, shownRun, useRun } from './runs';
 import { type View, ago, checkTitle, conversation, duration, isMoving, layout, newest, standing, titleOf, viewsOf } from './standing';
+import { Pictures } from './steps';
 import { buildRows, parseDiff } from './timeline';
 import { TryView } from './TryView';
 import { Checks, Files, Propose } from './views';
@@ -35,6 +37,9 @@ function useWidth() {
 
 function Change({ id }: { id: string }) {
   const { events, job, state, problem, act } = useRun(id);
+  const shell = useShell();
+  const cfg = useMemo(() => shell.agentConfig(), [shell.cfg]);
+  const picture = useCallback((name: string) => getPicture(cfg, id, name), [cfg, id]);
   const about = useStore(runs, (s) => s.about);
   const [ref, width] = useWidth();
   // The page follows the change to what is next, until the admin picks a view themselves.
@@ -94,8 +99,10 @@ function Change({ id }: { id: string }) {
             {left === 'propose' && job && <Propose job={job} state={state} into={about && `${about.repo} (branch ${about.base})`} onOpen={() => void act(openGraded)} />}
           </div>
         )}
-        <Conversation blocks={blocks} state={state} views={views} left={left} hidden={!talk} draft={draft} onView={setPicked}
-                      onSay={say} onStop={() => void act(stopRun)} />
+        <Pictures.Provider value={picture}>
+          <Conversation blocks={blocks} state={state} views={views} left={left} hidden={!talk} draft={draft} onView={setPicked}
+                        onSay={say} onStop={() => void act(stopRun)} />
+        </Pictures.Provider>
       </div>
     </div>
   );

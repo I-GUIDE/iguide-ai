@@ -92,7 +92,7 @@ const VERBS: Record<string, [string, string]> = {
   add_architecture_entry: ['Recording why', 'Recorded why'],
   run_package_tests: ['Testing', 'Tested'], run_tests: ['Testing', 'Tested'],
   check_change: ['Checking', 'Checked'], run_frontend_checks: ['Checking', 'Checked'],
-  try_change: ['Trying', 'Tried'], ask_admin: ['Asking you', 'Asked you'],
+  try_change: ['Trying', 'Tried'], open_page: ['Opening the page', 'Opened the page'], ask_admin: ['Asking you', 'Asked you'],
 };
 export function callVerb(name: string, running = false): string {
   return VERBS[name]?.[running ? 0 : 1] || name.replace(/_/g, ' ');
@@ -116,10 +116,28 @@ export function callSummary(name: string, args: Record<string, unknown>): string
     case 'check_change': return 'the rules that need no test run';
     case 'run_frontend_checks': return 'the page';
     case 'try_change': return `\u201c${str(args.message)}\u201d`;
+    case 'open_page': return [...(Array.isArray(args.steps) ? args.steps : []).map(stepSummary), args.part && `read \u201c${str(args.part)}\u201d`,
+      args.phone && 'at a phone\u2019s width'].filter(Boolean).join(', ');
     case 'ask_admin': return str(args.question);
     default: return Object.entries(args).map(([k, v]) => `${k}=${str(v).slice(0, 40)}`).join(', ');
   }
 }
+
+/** One thing done on the page: `click “Tools”`, `type “Urbana” into “Search”`. */
+const stepSummary = (step: Record<string, unknown>): string => Object.entries(step)
+  .map(([does, what]) => `${does.replace('_', ' ')} \u201c${str(what)}\u201d`).join(' ');
+
+/** The picture a step kept of the page, as the server names it (stage 350). */
+export const pictureOf = (row: Row): string => {
+  const made = row.type === 'tool' && row.name === 'open_page' ? (row.result?.value as { picture?: unknown } | null | undefined)?.picture : '';
+  return typeof made === 'string' ? made : '';
+};
+
+/** The picture of the last look in a stretch of work. An earlier one would show what is no longer so. */
+export const lastPicture = (rows: Row[]): string => {
+  const looks = rows.filter((r) => r.type === 'tool' && r.name === 'open_page' && r.result);
+  return looks.length ? pictureOf(looks[looks.length - 1]) : '';
+};
 
 /** What came back, in a few words. A refusal reads as its error. */
 export function resultSummary(name: string, value: unknown): string {
@@ -140,6 +158,7 @@ export function resultSummary(name: string, value: unknown): string {
       return r.summary || `${r.passed ?? 0} passed, ${r.failed ?? 0} failed`;
     case 'check_change': return r.ok ? 'in order' : (r.reasons || []).join('; ') || 'not in order';
     case 'try_change': return usedTools((r.calls || []).map((c: { tool: string }) => c.tool));
+    case 'open_page': return r.cut_off_at_an_edge?.length ? `cut off at an edge: ${r.cut_off_at_an_edge.join(', ')}` : 'no errors';
     case 'ask_admin': return '';
     default: return r.ok === false ? 'failed' : 'done';
   }

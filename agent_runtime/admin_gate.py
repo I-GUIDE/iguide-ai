@@ -1316,6 +1316,18 @@ def run_watched(argv: Sequence[str], timeout: float, **kwargs: Any) -> Tuple[int
         raise subprocess.TimeoutExpired(list(argv), timeout)
 
 
+def run_container(argv: Sequence[str], name: str, timeout: float) -> Tuple[int, str, str]:
+    """``run_watched`` for ``docker run --name <name>``. The container is ended as well when the wait is:
+    the end of Docker's CLI does not end it."""
+    from agent_runtime import fork_safe
+
+    try:
+        return run_watched(argv, timeout)
+    except BaseException:
+        fork_safe.run(["docker", "kill", name], capture_output=True)
+        raise
+
+
 def local_runner(tree: Path, argv: List[str], timeout: int) -> Tuple[int, str]:
     """``python <argv>`` inside ``tree`` with this interpreter and a scrubbed environment. The
     branch's code runs in this process's container, with its network: for a developer's machine
@@ -1404,17 +1416,12 @@ def container_argv(image: str, tree: Path, argv: List[str], name: str,
 
 def container_runner(image: str) -> Runner:
     """A runner that grades in a fresh container of ``image`` with no network."""
-    from agent_runtime import fork_safe
-
     def run(tree: Path, argv: List[str], timeout: int) -> Tuple[int, str]:
         name = f"admin-gate-{os.urandom(6).hex()}"
         try:
             user = grading_user(tree)
-            code, out, err = run_watched(container_argv(image, tree, argv, name, user), timeout + 30)
-        except BaseException as exc:  # noqa: BLE001 - a stop too: Docker's CLI ending does not end it
-            fork_safe.run(["docker", "kill", name], capture_output=True)
-            if not isinstance(exc, Exception):
-                raise
+            code, out, err = run_container(container_argv(image, tree, argv, name, user), name, timeout + 30)
+        except Exception as exc:  # noqa: BLE001 - a timeout or a start failure is a failed run
             return 124, f"the run did not finish: {type(exc).__name__}: {exc}"
         return code, out + err[-2000:]
 
@@ -1673,7 +1680,7 @@ def _own_tests_on_base(repo: Path, head: str, base_tree: Path, files: Sequence[s
 #: later change to that code. Matched on the file's name, under any test directory.
 GUARD_TESTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("the admin gate", ("test_admin_gate*.py", "test_admin_engine*.py", "test_admin_run*.py", "test_admin_try*.py",
-                        "test_admin_ask*.py", "test_admin_frontend*.py")),
+                        "test_admin_ask*.py", "test_admin_frontend*.py", "test_admin_browser*.py")),
     ("identity", ("test_identity*.py", "test_signin*.py")),
     ("deployment mode", ("test_deployment_mode*.py", "test_platform_tier*.py", "test_platform_endpoints*.py")),
     ("thread scoping", ("test_thread_scope*.py",)),
@@ -1924,7 +1931,7 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
         report["frontend"] = _grade_frontend(repo, base, head, front, frontend_runner, work_root)
         on_check("frontend", report["frontend"]["ok"])
         if not report["frontend"]["ok"]:
-            reasons.append("the frontend: " + admin_frontend.summary(report["frontend"]))
+            reasons.append("the frontend: " + admin_frontend.faults(report["frontend"]))
     if run and reasons and "tests" not in report:
         report["tests"] = {"skipped": "the change failed the gate before the tests"}
     report["verdict"] = "pass" if not reasons else "fail"
@@ -1936,7 +1943,7 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
 
 def _grade_frontend(repo: Path, base: str, head: str, front: Sequence[Dict[str, str]], runner: Any,
                     work_root: Optional[Path]) -> Dict[str, Any]:
-    """Stage 214: tsc and the base's frontend checks on the change, in ``admin_frontend``."""
+    """Stage 214: tsc, the base's frontend checks and the page itself, in ``admin_frontend``."""
     import tempfile
 
     from agent_runtime import admin_frontend
@@ -1983,6 +1990,8 @@ def _failed_checks(report: Dict[str, Any]) -> List[Dict[str, Any]]:
     front = report.get("frontend") or {}
     rows = [*((report.get("tests") or {}).get("harness") or []),
             *([{**front["tsc"], "name": "tsc"}] if front.get("tsc") else []),
+            *[{"name": f"the page: {what}", "tail": said}
+              for what, said in ((front.get("page") or {}).get("wrong") or {}).items()],
             *[r for r in front.get("base_checks") or [] if not r.get("excused")],
             *(front.get("own_checks") or [])]
     return [r for r in rows if not r.get("ok")]
@@ -2013,8 +2022,8 @@ def findings(report: Dict[str, Any], limit: int = 12_000) -> str:
     for part in ("base_suite", "rewritten_tests", "own_tests"):
         parts += [f"{f['test']} printed, at its end:\n{f['output']}"
                   for f in (tests.get(part) or {}).get("failures") or []]
-    parts += [f"{r['name']} printed, at its end:\n{r.get('tail') or r.get('summary') or ''}"
-              for r in _failed_checks(report)]
+    printed = [(r["name"], r.get("tail") or r.get("summary")) for r in _failed_checks(report)]
+    parts += [f"{name} printed, at its end:\n{said}" for name, said in printed if said]
     text = "\n\n".join(p for p in parts if p)
     return text if len(text) <= limit else text[:limit] + "\n(cut here)"
 

@@ -367,7 +367,7 @@ def _own_run(trial: Try) -> None:
     there.mkdir(parents=True)
     record = {**(admin_run.get(trial.job, trial.owner) or {}), "owner": "local-admin"}
     (there / f"{trial.job}.json").write_text(json.dumps(record), encoding="utf-8")
-    for kept in (admin_run._events_path(trial.job), admin_run._patch_path(trial.job)):
+    for kept in (admin_run._events_path(trial.job), admin_run._patch_path(trial.job), *admin_run.pictures(trial.job)):
         if kept.is_file():
             shutil.copyfile(kept, there / kept.name)
 
@@ -378,7 +378,7 @@ def _build_page(trial: Try) -> None:
     root = Path(trial.root or "")
     try:
         with turn_control.bound(turn_control.TurnHandle(id=trial.job, owner=trial.owner, event=trial.over)):
-            admin_frontend.build_page(root / "tree", root)
+            admin_frontend.build_page(root / "tree" / admin_frontend.FRONTEND, root)
         trial.page = "built"
     except BaseException as exc:  # noqa: BLE001 - a stop too: the try is over then
         trial.page, trial.page_log = "failed", str(exc)[-LOG_CHARS:]

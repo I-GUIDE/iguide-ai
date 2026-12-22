@@ -1,6 +1,6 @@
 // Admin mode's run pane, read from what the server recorded (stage 174). Run: npm run check:admin
 import { returnAddress, takeReturn } from './github';
-import { buildRows, callSummary, callVerb, parseDiff, resultSummary, runawayText, type AdminEvent } from './timeline';
+import { buildRows, callSummary, callVerb, lastPicture, parseDiff, pictureOf, resultSummary, runawayText, type AdminEvent } from './timeline';
 import { CONTINUABLE, FINAL, STOPPABLE, type AdminJob, type GateReport } from './api';
 import { ago, checksOf, conversation, duration, fitsBoth, groupJobs, isMoving, layout, newest, plain, sentence, standing, tally, titleOf, viewsOf, type Block } from './standing';
 
@@ -210,6 +210,17 @@ eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]
     [null, 'Not run: the change has to keep the rules above first'], [null, 'Not run: the change has to keep the rules above first']]);
   const page = checksOf({ reasons: [], tests: {}, frontend: { ok: false, tsc: { ok: true }, base_checks: [{ name: 'check:tabs', ok: false, tail: 'no' }] } }).pop();
   eq('the page\'s checks are one row', [page?.says, page?.detail], ['check:tabs failed', 'check:tabs\nno']);
+  const itself = (seen: object | null) => {
+    const row = checksOf({ reasons: [], tests: {}, frontend: { ok: !seen || (seen as { ok: boolean }).ok, tsc: { ok: true },
+      base_checks: [{ name: 'check:tabs', ok: true }, { name: 'check:map', ok: true }], page: seen as any } }).pop();
+    return [row?.ok, row?.says, row?.detail];
+  };
+  eq('what is said of the page is what was done with it', [itself(null), itself({ ok: true, opened: false, wrong: {} }), itself({ ok: true, opened: true, wrong: {} })],
+    [[true, '2 checks pass', null], [true, 'It builds, and 2 checks pass', null], [true, 'It builds and opens, and 2 checks pass', null]]);
+  eq('a page that breaks says how', itself({ ok: false, opened: true, wrong: { 'TypeError: x is not a function (in Panel)': '' } }),
+    [false, 'TypeError: x is not a function (in Panel)', null]);
+  eq('and one that does not build, what was said of it', itself({ ok: false, opened: false, wrong: { 'it does not build': 'src/App.tsx (1:1): no' } }),
+    [false, 'It does not build', 'src/App.tsx (1:1): no']);
 }
 
 {
@@ -240,6 +251,18 @@ eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]
     resultSummary('try_change', { ok: true, calls: [{ tool: 'double' }, { tool: 'double' }] }), resultSummary('try_change', { ok: true, calls: [] }),
     resultSummary('try_change', { ok: false, error: 'the changed agent did not start' })],
   ['Trying', '\u201cdouble 21\u201d', 'used double', 'used no tool', 'the changed agent did not start']);
+  const steps = [{ click: 'Tools' }, { type: 'Urbana', into: 'Search' }, { wait_for: 'Found' }];
+  eq('an opened page reads as what was done on it', [callVerb('open_page', true), callSummary('open_page', { steps, part: '.adm-head', phone: true }), callSummary('open_page', {})],
+    ['Opening the page', 'click \u201cTools\u201d, type \u201cUrbana\u201d into \u201cSearch\u201d, wait for \u201cFound\u201d, read \u201c.adm-head\u201d, at a phone\u2019s width', '']);
+  eq('and what it showed', [resultSummary('open_page', { ok: true, shows: '- button' }), resultSummary('open_page', { ok: true, cut_off_at_an_edge: ['Admin'] }),
+    resultSummary('open_page', { ok: false, error: 'the page broke: TypeError: x' })], ['no errors', 'cut off at an edge: Admin', 'the page broke: TypeError: x']);
+  const looks = buildRows([{ n: 1, t: 1, kind: 'say', calls: [{ id: 'a', name: 'open_page' }, { id: 'b', name: 'open_page' }, { id: 'c', name: 'try_change' }] },
+    { n: 2, t: 2, kind: 'result', id: 'a', ok: true, result: { ok: true, picture: '3.png' } }, { n: 3, t: 3, kind: 'result', id: 'c', ok: true, result: { picture: 'x' } }]);
+  eq('a look that kept a picture names it', looks.map(pictureOf), ['3.png', '', '']);
+  const broke = buildRows([{ n: 1, t: 1, kind: 'say', calls: [{ id: 'a', name: 'open_page' }, { id: 'b', name: 'open_page' }] },
+    { n: 2, t: 2, kind: 'result', id: 'a', ok: true, result: { ok: true, picture: '3.png' } }, { n: 3, t: 3, kind: 'result', id: 'b', ok: false, result: { ok: false, error: 'the page broke' } }]);
+  eq('the picture shown is the last look\'s, and none when that showed nothing', [lastPicture(looks), lastPicture(broke), lastPicture([])], ['3.png', '', '']);
+  eq('a stretch of work says how often the page was opened', tally(looks), 'tried it once, opened the page twice');
 }
 
 // --- stage 348: the admin while it works, and the engine's question ------------------------------

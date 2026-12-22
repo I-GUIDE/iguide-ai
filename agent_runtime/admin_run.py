@@ -234,6 +234,26 @@ def _events_path(job_id: str) -> Path:
     return _jobs_dir() / f"{job_id}.events.jsonl"
 
 
+def pictures(job_id: str) -> List[Path]:
+    """What the page looked like while the change was made, in the order it was opened (stage 350)."""
+    return sorted(_jobs_dir().glob(f"{job_id}.*.png"), key=lambda path: int(path.suffixes[0][1:]))
+
+
+def picture(job_id: str, owner: str, name: str) -> Optional[Path]:
+    """The kept picture ``name`` of a run of ``owner``'s, or None."""
+    if get(job_id, owner) is None:
+        return None
+    return next((path for path in pictures(job_id) if path.name == f"{job_id}.{name}"), None)
+
+
+def keep_picture(job: Job, data: bytes) -> str:
+    """Keep a picture with the run, and say what it is called."""
+    kept = pictures(job.id)
+    name = f"{int(kept[-1].suffixes[0][1:]) + 1 if kept else 1}.png"
+    (_jobs_dir() / f"{job.id}.{name}").write_bytes(data)
+    return name
+
+
 def _patch_path(job_id: str) -> Path:
     """The whole change as a patch, kept to carry it into a follow-up's clone (stage 175). The
     job's ``diff`` is for reading and may be cut; this is not."""
@@ -495,8 +515,9 @@ def _frontend_rule() -> str:
     from agent_runtime import admin_frontend
 
     if admin_frontend.enabled():
-        return ("The frontend (map-ui-prototype/) is graded by tsc and its check:* scripts (stage 214); "
-                "a code change there brings a check of its own, and run_frontend_checks runs them.")
+        return ("The frontend (map-ui-prototype/) is graded by tsc and its check:* scripts (stage 214), and the "
+                "page is built and opened; a code change there brings a check of its own, and "
+                "run_frontend_checks runs all of it.")
     return "The frontend cannot be graded here and is refused."
 
 
@@ -1297,7 +1318,7 @@ def forget(job_id: str, owner: str) -> Optional[bool]:
     try:
         if _load(job_id, owner).state == "opened":
             raise AdminRunConflict("this change was proposed; its run is the record of what was checked")
-        for path in (_jobs_dir() / f"{job_id}.json", _patch_path(job_id), _events_path(job_id)):
+        for path in (_jobs_dir() / f"{job_id}.json", _patch_path(job_id), _events_path(job_id), *pictures(job_id)):
             path.unlink(missing_ok=True)
     finally:
         held.close()

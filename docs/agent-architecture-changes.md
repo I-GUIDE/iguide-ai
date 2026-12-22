@@ -372,6 +372,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 347 | [The admin page follows the change](#stage-347) | 2026-12-22 | The page was laid out by what the server has. The section asked for a scope, a base and whether this was a dry run before the first change, and a run's page was its log: every tool call, with the state in a small tag and the next step in a different place for each state. A change is now one conversation in the chat's own look, with what it came to beside it: its files, its checks as they run, the change running, and its proposal. Every state says where it stands and what comes next. |
 | 348 | [The engine uses its own change, asks the admin, and hears them while it works](#stage-348) | 2026-12-22 | The engine never saw what it wrote in use: its tests passed, and whether a model picks the new tool was found out by the admin afterwards. It could not ask what only the admin can settle, and an admin who saw it go wrong could only stop it. `try_change` starts the agent from the files as they stand and sends it one message as a user would. `ask_admin` puts one question to the admin and ends the round. What the admin says while a run works comes with the engine's next tool result; said during the checks, it ends them. |
 | 349 | [An admin tries a change to the page itself](#stage-349) | 2026-12-22 | A try showed the deployed page on the changed agent, so a change to the page could be seen only after a merge and a deploy. The try now builds the page from the change and shows that. It is code nobody has reviewed, so it runs in a frame without an origin: it cannot read the admin's sign-in or act as them, and the deployed page asks for it only what a try may ask. An error in it is shown with a button that puts it in the run's message box, and a page that does not build says why. |
+| 350 | [The page is opened before anyone says it works](#stage-350) | 2026-12-22 | A change to the page was graded by `tsc` and the page's checks, and neither opens it: a page that goes blank at its first answer passed both, and the engine that wrote it could not see it. `open_page` opens the changed page in a browser on the changed agent, does what a person would, and reads the screen back to the engine; the admin sees the picture. The grade opens the page too, with a fixed answer to draw and every section opened, and a fault it finds goes back to the engine as a failed test does. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -30772,3 +30773,75 @@ against the page around it: what may be asked, a stream, an abort from either si
 page keeps.
 Full suites, run together: `rag_pipeline/tests` and `tests/` 7135 passed, 42 skipped, 0 failed. All 37 of
 the page's checks and `tsc` pass.
+
+## Stage 350 — The page is opened before anyone says it works {#stage-350}
+
+**Why.** It is the first of stage 349's "Not covered", and part of the user's request of 22 Dec that admin mode be
+"powerful and reliable". The gate graded a change to the page with `tsc` and the page's own checks. Neither opens
+it. A scripted engine added a line under each answer that read a list which some answers do not have. `tsc` passed,
+so did all 37 checks, and the page went blank at its first answer. The engine that wrote it could not see that
+either: it heard of an error only when an admin found it and sent it back (stage 349).
+
+**The engine opens the page** (`open_page`, `agent_runtime/admin_ask.py`). It names what to do first, as a person
+would: send a message and wait for the answer, click the words on a control, type, press a key, attach a file. The
+page is built from its files as they stand, and opens on the agent that `try_change` starts from the same files.
+Back comes text, because the engine's model reads nothing else:
+
+- what is on the screen, as headings, controls and words, or one part of the page with its place and size;
+- each error, with the page's own functions that it passed through;
+- what is cut off at an edge, what was printed as an error, which hosts could not be loaded;
+- where a step could not be done, the names of the controls that do show.
+
+It can open the page at a phone's width. A page that was changed and not opened is mentioned once before the run
+ends, as an untried change is (stage 348).
+
+**The admin sees a picture of it,** beside what the engine was doing, and larger on a click. Only the last look of
+a stretch of work is shown, and none when the page showed nothing. The pictures are kept with the run and go with it.
+
+**The grade opens it too** (`agent_runtime/admin_browser.py`), once `tsc` and the checks pass. There is no agent in
+a grade, so the page is given a fixed answer (`admin_browser_run.TURN`): a tool's call, a layer of the map and its
+file, a table, links, sources. Then every section is opened and every toggle pressed. An error, a step that cannot be
+done, or a page that shows nothing fails the change. What is wrong with the base's page too is not the change's.
+
+**Where it runs.** In the image that opens users' views (`AGENT_VIEW_CHECK_IMAGE`, stage 208), under the rules of a
+grade: no network, no capabilities, nothing writable, and for the engine the changed agent's socket as the one thing it
+can reach. Without that image a change to the page is still built by the grade, and the engine has no `open_page`.
+
+**What the first version got wrong.**
+
+- The grade's look opened the sections and asked nothing. The blank page above passed it, because it broke only at
+  an answer. Hence the fixed answer.
+- A failed grade's reason listed what passed beside what did not ("tsc passes; 36 of 37 base checks pass; ..."). It
+  now has the faults only, and each fault of the page has a name of its own. A run stops going on by itself when
+  the same checks fail twice (stage 346), and with one name for all of them, a second fault found after the first
+  was mended would have ended it.
+- In local mode Stop ended the shell a build was started in, and the build went on alone and wrote its folder again
+  after it was cleared. The build now takes the shell's place.
+
+**What it found on its first day.** With five sections, the left panel's last one (Admin) lay beyond the panel's edge
+with nothing to say so. The strip now shares the panel's width, and all five show at every width it has.
+
+**Checked in a browser** at 1500 and 390 px with a scripted model, as processes and in containers. In the first story
+the engine finds the blank page itself. In the second it reports that it is done without opening the page, the grade
+finds the fault, and the run goes on by itself and passes.
+
+| | time |
+|---|---|
+| the page, built | 10 to 11 s |
+| one look, without a message | 3 s |
+| the grade's look, with its answer and every section | 8 s |
+| the first story, from Start to passed, three looks | 109 s |
+| the second, with two rounds: as processes, in containers | 154 s, 185 s |
+| Stop, during a build or a look | 1.6 s, with nothing left running |
+
+**Not covered.**
+- No real model has used it. That is measured with the rest of admin mode's reliability.
+- The grade looks at one width, and at what the page does with a fixed answer, not with the changed agent.
+- An error that the page catches and does not print is not seen.
+- Behind the code execution service there is no browser, as there is no try (stage 345).
+
+**Tests.** `test_admin_browser.py`: what the engine reads of a look, what it is told when the page does not build or
+its agent does not start, when the page is built again, the limits, the mention before the end, the pictures and who
+may have them, the grade's faults and what is excused, and the container's arguments. Six of its cases open a small
+page in a real browser where `RUN_BROWSER_TESTS_IMAGE` names the image, and are skipped elsewhere.
+Full suites, run together: `rag_pipeline/tests` and `tests/` 7152 passed, 48 skipped, 0 failed. All 37 of the page's checks and `tsc` pass.

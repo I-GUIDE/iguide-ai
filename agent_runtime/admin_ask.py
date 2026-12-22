@@ -1,5 +1,5 @@
-"""Who the engine can ask before it says it is done: the agent it changed, and the admin (architecture
-stage 348).
+"""Who the engine can ask before it says it is done: the agent it changed, the page it changed, and the
+admin (architecture stages 348 and 350).
 
 **The changed agent.** A grade says a change breaks nothing. Whether it does what the admin asked shows
 only in use, and until this stage that began with the admin's own try, after the run. ``try_change``
@@ -9,21 +9,28 @@ chat page sends one. Back comes what a user would have had, and what a user does
 called, what each returned, and whether the plugin was there and was used. A tool whose tests pass and
 which no model picks is not a feature. Where no change can be tried, the engine has no such tool.
 
+**The changed page.** ``open_page`` opens the chat page as the files make it, in a browser with that agent
+behind it (``admin_browser``), does what a person would, and says what is on the screen and what broke.
+The engine's model reads text only. The admin gets the picture, beside what the engine was doing.
+
 **The admin.** They can speak while the engine works, and what they say comes to it with the next tool
 result (``Admin.hear``). ``ask_admin`` is the other direction: one question, for what only they can
 settle. It ends the round, as ``ask_user`` ends a turn, so nothing is held open while they think.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
+import shutil
+import tempfile
 import threading
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
-from agent_runtime import admin_try, ask_user, turn_control
+from agent_runtime import admin_browser, admin_frontend, admin_run, admin_try, ask_user, turn_control
 
 ASK_S = 300                          # one message, from sending it to its answer
 MAX_ASKS = 8                         # in a round of the engine
@@ -31,16 +38,28 @@ MAX_ATTACHED = 5
 #: What a result keeps of a turn. Together they stay under what the loop sends a model of one result
 #: (``code_loop.inline_chars``, 16,000 characters).
 ANSWER_CHARS, RESULT_CHARS, ARGS_CHARS, MAX_CALLS = 3000, 600, 300, 12
+MAX_OPENINGS, MAX_STEPS, SHOWN_CHARS = 12, 12, 8000
+STEPS = ("send", "click", "type", "into", "press", "attach", "wait_for")
 MAX_QUESTION, MAX_OPTIONS, MAX_OPTION = 600, 4, 120
 
 NOT_TRIED = (
     "Before the run ends: nothing has used the change as it now stands. try_change sends the changed "
     "agent a message a user would send and shows what it does with it. If that cannot show this change, "
     "say in your report how you know that it does what was asked.")
+NOT_OPENED = (
+    "Before the run ends: nobody has opened the page as it now stands. open_page shows what is on the screen "
+    "after the steps you give it, and what broke. If that cannot show this change, say in your report how you "
+    "know that it does what was asked.")
 ADMIN_SAID = (
     "Before the run ends: while you were working, the admin said:\n{said}\n"
     "If the change does not take account of it yet, that is what is left to do. If it does, finish with your "
     "report.")
+
+
+def _model() -> Dict[str, str]:
+    """The model admin mode works with, where the operator named one: the changed agent answers with it."""
+    return {name: os.environ[variable].strip() for name, variable in
+            (("provider", "AGENT_ADMIN_PROVIDER"), ("model", "AGENT_ADMIN_MODEL")) if (os.getenv(variable) or "").strip()}
 
 
 def _cut(text: Any, limit: int) -> str:
@@ -73,10 +92,9 @@ class ChangedAgent:
             return {"ok": False, "error": f"the changed agent was asked {MAX_ASKS} times in this round, which is "
                                           "the limit: go on with what its answers showed"}
         files = [self.repo.file(path) for path in (attach or [])[:MAX_ATTACHED]]
-        trial = self._started()
+        trial = self.ready()
         if trial.state != "ready":
-            return {"ok": False, "error": trial.error or "the changed agent did not start",
-                    "finding": "the agent does not run with this change", "log": trial.log[-3000:]}
+            return self.not_running(trial)
         self.asked += 1
         thread = conversation if conversation in self._maps else f"asked-{uuid.uuid4().hex[:8]}"
         got = self._turn(trial, text, thread, files)
@@ -98,6 +116,11 @@ class ChangedAgent:
             self._answers.append({"of": trial.tree, "message": text, "answer": _cut(got["answer"], 1500),
                                   "tools": [c["tool"] for c in got["calls"]], "seconds": got["seconds"]})
         return out
+
+    @staticmethod
+    def not_running(trial: admin_try.Try) -> Dict[str, Any]:
+        return {"ok": False, "error": trial.error or "the changed agent did not start",
+                "finding": "the agent does not run with this change", "log": trial.log[-3000:]}
 
     def shown(self) -> List[Dict[str, Any]]:
         """What it was asked and what it answered, by the code as it is now: what was asked of an earlier
@@ -123,7 +146,8 @@ class ChangedAgent:
         self.repo.copy_to(dest)
         return [row["path"] for row in self.repo.running_changes()]
 
-    def _started(self) -> admin_try.Try:
+    def start(self) -> admin_try.Try:
+        """The agent as the files now make it, which may not answer yet."""
         now, trial = self._made_from(), self._trial
         if trial is not None and trial.going() and not trial.over.is_set() and trial.tree == now:
             return trial
@@ -133,6 +157,11 @@ class ChangedAgent:
         self._thread = threading.Thread(target=admin_try._run, args=(trial, self._build),
                                         name=f"admin-ask-{self.job.id}", daemon=True)
         self._thread.start()
+        return trial
+
+    def ready(self) -> admin_try.Try:
+        """The agent as the files now make it, answering, or in the state it ended in."""
+        trial = self.start()
         while trial.state in ("preparing", "starting"):
             turn_control.raise_if_cancelled()
             time.sleep(turn_control.POLL_S)
@@ -144,11 +173,8 @@ class ChangedAgent:
         """One message and all that came of it. A turn that takes too long ends with its agent."""
         got: Dict[str, Any] = {"answer": "", "calls": [], "layers": [], "question": None, "error": "", "found": {}}
         on_map = self._maps.setdefault(thread, [])
-        body: Dict[str, Any] = {"userQuery": text, "threadId": thread, "agentDev": True, "mapState": {"layers": on_map}}
-        # The model admin mode works with, where the operator named one.
-        for name, variable in (("provider", "AGENT_ADMIN_PROVIDER"), ("model", "AGENT_ADMIN_MODEL")):
-            if (os.getenv(variable) or "").strip():
-                body[name] = os.environ[variable].strip()
+        body: Dict[str, Any] = {"userQuery": text, "threadId": thread, "agentDev": True,
+                                "mapState": {"layers": on_map}, **_model()}
         began = time.monotonic()
         try:
             with admin_try._client(trial, ASK_S) as client:
@@ -237,6 +263,111 @@ def _note(got: Dict[str, Any], on_map: List[Dict[str, Any]], name: str, data: Di
         got["error"] = str(data.get("error") or "the turn failed")[:600]
 
 
+class ChangedPage:
+    """The chat page that the engine's files make, opened in a browser with the changed agent behind it. It
+    is built when it is first opened, and again once a file it is made from has changed."""
+
+    def __init__(self, repo: Any, job: Any, agent: ChangedAgent) -> None:
+        self.repo, self.job, self.agent = repo, job, agent
+        self.opened = 0
+        self._seen: Dict[str, bool] = {}         # the pages that were opened, by what each was made from
+        self._folder: Optional[Path] = None      # the one that is built, and of what
+        self._of = ""
+
+    def open_page(self, steps: Optional[List[Dict[str, str]]] = None, part: str = "", phone: bool = False) -> Dict[str, Any]:
+        """Open the chat page as your files make it, in a browser with the changed agent behind it, and read
+        what is on the screen. steps: what to do first, in order, each one of {"send": "a message"} (waits for
+        the answer), {"click": "the words on it"}, {"type": "text", "into": "the words on the box"},
+        {"press": "Escape"}, {"attach": "a file's path in the repository"}, {"wait_for": "words"}. part: read one
+        part of the page only, by its CSS selector or the words on it, with where it is and its size in pixels;
+        of several that a selector fits, the last ones. phone: open it at a phone's width. Each call opens the
+        page anew. Returns the text and controls that show, the page's errors, and what is cut off at an edge.
+        The admin sees a picture of it."""
+        steps = list(steps or [])
+        for step in steps:
+            wrong = [key for key in step if key not in STEPS]
+            if wrong or not step or list(step) == ["into"]:
+                return {"ok": False, "error": f"a step is one of {', '.join(k for k in STEPS if k != 'into')}, as in "
+                                              f"{{\"click\": \"Tools\"}}; got {json.dumps(step, ensure_ascii=False)}"}
+        if len(steps) > MAX_STEPS:
+            return {"ok": False, "error": f"at most {MAX_STEPS} steps in one call"}
+        if self.opened >= MAX_OPENINGS:
+            return {"ok": False, "error": f"the page was opened {MAX_OPENINGS} times in this round, which is the "
+                                          "limit: go on with what it showed"}
+        told = [{**step, "attach": str(self.repo.file(step["attach"]))} if step.get("attach") else step for step in steps]
+        self.agent.start()                       # it gets ready while the page is built
+        try:
+            page = self._built()
+        except RuntimeError as exc:
+            return {"ok": False, "error": "the page does not build", "finding": "the page does not build",
+                    "said": str(exc)[-4000:]}
+        trial = self.agent.ready()
+        if trial.state != "ready":
+            return self.agent.not_running(trial)
+        self.opened += 1
+        trial.used = time.time()
+        saved = {"iguide-map-ui": json.dumps({"cfg": _model()})} if _model() else {}
+        seen = admin_browser.look(page, page.parent, agent=trial.socket(), steps=told, part=part, phone=phone, saved=saved)
+        trial.used = time.time()
+        if seen.get("error"):
+            return {"ok": False, "error": seen["error"]}
+        self._seen[self._of] = True
+        return self._told(steps, seen)
+
+    def _told(self, steps: List[Dict[str, str]], seen: Dict[str, Any]) -> Dict[str, Any]:
+        """What the engine is told of a look, and the picture kept for the admin."""
+        said = next((said for said in seen["steps"] if said), "") or seen.get("no_part", "")
+        out: Dict[str, Any] = {"ok": not seen["errors"] and not said}
+        if seen["errors"]:
+            out.update(error=f"the page broke: {seen['errors'][0]['error']}", finding="the page broke", errors=seen["errors"][:5])
+        elif said:
+            out.update(error=said, finding="a step could not be done")
+        if any(seen["steps"]):
+            out["stopped_at"] = steps[len(seen["steps"]) - 1]
+        out["shows"] = _cut(seen["shows"], SHOWN_CHARS)
+        if len(seen["shows"]) > SHOWN_CHARS:
+            out["note"] = "This is the beginning. Name a part of the page to read the rest."
+        for name, given in (("at", "at"), ("cut_off_at_an_edge", "cut_off"), ("console", "printed"),
+                            ("dialogs_accepted", "asked"), ("not_loaded_because_there_is_no_network_here", "not_loaded")):
+            if seen.get(given):
+                out[name] = seen[given][:8] if isinstance(seen[given], list) else seen[given]
+        out["seconds"] = seen["seconds"]
+        if seen.get("picture"):
+            out["picture"] = admin_run.keep_picture(self.job, base64.b64decode(seen["picture"]))
+        return out
+
+    def not_opened(self, _answer: str) -> Optional[str]:
+        """The engine's end-of-run check: it changed the page, and nobody has opened what it is now."""
+        if self.opened >= MAX_OPENINGS or not self._files() or self._made_from() in self._seen:
+            return None
+        return NOT_OPENED
+
+    def close(self) -> None:
+        if self._folder is not None:
+            shutil.rmtree(self._folder, ignore_errors=True)
+            self._folder, self._of = None, ""
+
+    def _files(self) -> List[Dict[str, str]]:
+        return [row for row in self.repo.working_changes() if admin_frontend.builds(row["path"])]
+
+    def _made_from(self) -> str:
+        return self.repo.fingerprint(self._files())
+
+    def _built(self) -> Path:
+        now = self._made_from()
+        if self._folder is None or self._of != now:
+            self.close()
+            self._folder = Path(tempfile.mkdtemp(prefix="admin-engine-page-", dir=str(self.repo.work_root)))
+            os.chmod(self._folder, 0o755)        # a container reads the page as another user
+            try:
+                admin_frontend.build_page(self.repo.work / admin_frontend.FRONTEND, self._folder)
+            except BaseException:
+                self.close()
+                raise
+            self._of = now
+        return self._folder / "page"
+
+
 class Admin:
     """The admin of the run, as the engine hears and asks them. ``listen`` answers with what they have
     said since it was last called (``admin_run.listener``)."""
@@ -277,4 +408,4 @@ class Admin:
         return {"ok": True, "asked": text, "note": "This round ends here. The admin's answer starts the next one."}
 
 
-__all__ = ["Admin", "ChangedAgent"]
+__all__ = ["Admin", "ChangedAgent", "ChangedPage"]

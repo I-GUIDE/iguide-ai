@@ -24,9 +24,12 @@ runs in a fresh container with no network, no capabilities and a read-only tree,
 test cannot change what a later check reads. ``local`` uses this checkout's ``node_modules``
 and this machine's node, in local mode only. Unset, the frontend stays refused, as before.
 
-Not graded here: what the page does in a browser. ``python -m gis_harness.screenshots`` replays
-recorded turns through the page, but it needs a browser in the image (left for later). An admin uses
-the changed page before it is merged: ``build_page`` builds it in the same place, for a try (stage 349).
+- **The page.** It is built, and where a browser is configured it is opened: it is given a fixed answer
+  to draw, and every section of it is opened (``admin_browser``, stage 350). What breaks of the base's
+  page too is not the change's.
+
+What a changed page does with the changed agent is not graded. The engine opens it on that agent, and
+an admin uses it before it is merged (``build_page`` builds it for both, in the same place).
 """
 from __future__ import annotations
 
@@ -231,14 +234,9 @@ class ContainerRunner:
         ]
 
     def _docker(self, argv: List[str], name: str, timeout: int) -> Tuple[int, str]:
-        from agent_runtime import fork_safe
-
         try:
-            code, out, err = admin_gate.run_watched(argv, timeout + 30)
-        except BaseException as exc:  # noqa: BLE001 - a stop too: Docker's CLI ending does not end it
-            fork_safe.run(["docker", "kill", name], capture_output=True)
-            if not isinstance(exc, Exception):
-                raise
+            code, out, err = admin_gate.run_container(argv, name, timeout + 30)
+        except Exception as exc:  # noqa: BLE001 - a timeout or a start failure is a failed check
             return 124, f"the check did not finish: {type(exc).__name__}: {exc}"
         return code, (out + err)[-TAIL:]
 
@@ -301,6 +299,8 @@ def grade(base_dir: Path, head_dir: Path, changed: Sequence[Dict[str, str]], *, 
           only: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     """Grade ``head_dir`` (the change's frontend) against ``base_dir`` (the base's). ``changed``
     is relative to the frontend. ``only`` limits the base's checks to those names (for tests)."""
+    from agent_runtime import admin_browser
+
     base_dir, head_dir = Path(base_dir), Path(head_dir)
     lock = base_dir / LOCK
     want = hashlib.sha256(lock.read_bytes()).hexdigest() if lock.is_file() else None
@@ -338,16 +338,19 @@ def grade(base_dir: Path, head_dir: Path, changed: Sequence[Dict[str, str]], *, 
         for name in mine:
             code, text = runner.run(own, head_checks[name], timeout)
             own_rows.append({"name": name, "ok": code == 0, "tail": _tail(text)})
+        failing = [r["name"] for r in base_rows if not r["ok"] and not r["excused"]]
+        failing += [f"{r['name']} (the change's version)" for r in own_rows if not r["ok"]]
+        page = None
+        if tsc["ok"] and not failing and (base_dir / "vite.config.ts").is_file():
+            page = admin_browser.opens(head_dir, base_dir, scratch / "page", runner)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    failing = [r["name"] for r in base_rows if not r["ok"] and not r["excused"]]
-    failing += [f"{r['name']} (the change's version)" for r in own_rows if not r["ok"]]
-    return {"ok": tsc["ok"] and not failing, "where": runner.isolation, "tsc": tsc,
-            "base_checks": base_rows, "own_checks": own_rows, "failing": failing,
+    return {"ok": tsc["ok"] and not failing and (page is None or page["ok"]), "where": runner.isolation, "tsc": tsc,
+            "base_checks": base_rows, "own_checks": own_rows, "failing": failing, "page": page,
             "excused": [r["name"] for r in base_rows if r["excused"]]}
 
 
-# --- the page, for a try ------------------------------------------------------------------------
+# --- the page itself ----------------------------------------------------------------------------
 
 def builds(path: str) -> bool:
     """Whether the page a browser loads is made from ``path`` (a path in the repository)."""
@@ -356,18 +359,19 @@ def builds(path: str) -> bool:
         and not rel.endswith(".md")
 
 
-def build_page(tree: Path, work: Path) -> Path:
-    """The folder under ``work`` with the page as ``tree`` (a changed checkout) has it: ``page.json``,
-    which is the page in one piece, and the files it has beside it. Raises ``RuntimeError`` with what
-    the build said. The change's build settings run as its tests do: isolated, without a secret."""
-    where = runner()
+def build_page(frontend: Path, work: Path, where: Any = None) -> Path:
+    """The folder under ``work`` with the page that ``frontend`` (its folder in a checkout) makes:
+    ``page.json``, which is the page in one piece, and the files it has beside it. Raises ``RuntimeError``
+    with what the build said. The change's build settings run as its tests do: isolated, without a secret."""
+    where = where or runner()
     if where is None:
         raise RuntimeError(f"no image is set to build the page in ({IMAGE_ENV})")
     app, out = work / "page-source" / "app", work / "page"
-    _copy(tree / FRONTEND, app)
+    _copy(frontend, app)
     out.mkdir()
     script = Path(__file__).with_name("admin_page_build.mjs").read_text(encoding="utf-8")
-    code, text = where.run(app, f"node --input-type=module -e {shlex.quote(script)}", BUILD_TIMEOUT_S, out=out)
+    # `exec`, because a stop ends the process that was started: without it that is a shell, and the build goes on.
+    code, text = where.run(app, f"exec node --input-type=module -e {shlex.quote(script)}", BUILD_TIMEOUT_S, out=out)
     if code != 0 or not (out / "page.json").is_file():
         raise RuntimeError(text.strip() or "the build ended without a page")
     return out
@@ -382,9 +386,22 @@ def summary(result: Dict[str, Any]) -> str:
         parts.append(f"{sum(r['ok'] for r in result['own_checks'])} of {len(result['own_checks'])} own checks pass")
     if result["failing"]:
         parts.append("failing: " + ", ".join(result["failing"]))
+    page = result.get("page")
+    if page:
+        parts.append("the page: " + "; ".join(page["wrong"]) if page["wrong"] else
+                     "the page builds and opens" if page["opened"] else "the page builds")
     if result["excused"]:
         parts.append("excused (rewritten): " + ", ".join(result["excused"]))
     return "; ".join(parts)
+
+
+def faults(result: Dict[str, Any]) -> str:
+    """What fails, and nothing of what does not: a failed grade's reason."""
+    if result.get("reason"):
+        return result["reason"]
+    names = [*([] if result["tsc"]["ok"] else ["tsc"]), *result["failing"]]
+    return "; ".join([*([", ".join(names) + (" fail" if names[1:] else " fails")] if names else []),
+                      *(result.get("page") or {}).get("wrong", ())])
 
 
 def export(repo: Path, commit: str, dest: Path) -> Path:
@@ -411,5 +428,5 @@ def export(repo: Path, commit: str, dest: Path) -> Path:
 
 
 __all__ = ["APP", "ContainerRunner", "FRONTEND", "IMAGE_ENV", "LocalRunner", "MODULES", "TSC", "build_page",
-           "builds", "checks_of", "enabled", "export", "files_of", "grade", "is_check_file", "is_code", "own_check_reason",
+           "builds", "checks_of", "enabled", "export", "faults", "files_of", "grade", "is_check_file", "is_code", "own_check_reason",
            "package_reasons", "path_reason", "reasons", "runner", "summary"]
