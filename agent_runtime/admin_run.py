@@ -43,7 +43,7 @@ import shutil
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -202,7 +202,7 @@ def list_jobs(owner: str, limit: int = 20) -> List[Dict[str, Any]]:
     for path in _jobs_dir().glob("*.json"):
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
-        except ValueError:
+        except (OSError, ValueError):      # deleted a moment ago, or not a record
             continue
         if record.get("owner") == owner:
             rows.append({k: record.get(k) for k in ("id", "task", "state", "verdict", "pr_url", "error", "dry_run", "scope",
@@ -744,7 +744,7 @@ def _refused(report: Dict[str, Any]) -> _Short:
     failing = admin_gate.failing(report)
     return _Short(
         "rejected", error, because="checks", failing=failing,
-        again=f"{len(failing)} check{'' if len(failing) == 1 else 's'} failed. The engine is told which, and what they printed.",
+        again=f"{len(failing)} check{'' if len(failing) == 1 else 's'} failed.",
         ask="The host graded this change and it did not pass:\n" + admin_gate.findings(report)
             + "\n\nFind the cause in the change and fix it. Never weaken a test to get past it. If a test "
               "fails for a reason that is not the change's, leave the change as it is and say so in your report.")
@@ -776,9 +776,9 @@ def _goes_on(job: Job, short: _Short) -> bool:
 #: How the engine's work can break off with something to go on from: what the timeline says of it, and
 #: what the engine is told when it goes on.
 BROKE_OFF = {
-    "step_limit": ("The engine ran out of steps before it finished.",
+    "step_limit": ("It ran out of steps before it finished.",
                    "You used all your steps before you finished."),
-    "no_report": ("The engine stopped without saying that it was done.",
+    "no_report": ("It stopped without saying that it was done.",
                   "Your work on this ended without a report."),
     "provider": ("The model's provider failed. It is asked again in a minute.",
                  "The model's provider failed while you were working on this."),
@@ -834,8 +834,9 @@ def _round(job: Job, engine: Engine, opener: "Opener", gate_kwargs: Dict[str, An
             raise _Short("rejected", _reasons(job.report))
         if not job.verdict:
             _set_state(job, "grading")
-            job.report = admin_gate.gate(work, job.base, job.head,
-                                         **{"work_root": folder, "scope": job.scope, **gate_kwargs})
+            job.report = admin_gate.gate(work, job.base, job.head, **{
+                "work_root": folder, "scope": job.scope,
+                "on_check": lambda name, ok=None: record_event(job, "checking", name=name, ok=ok), **gate_kwargs})
             job.verdict = job.report.get("verdict") or "fail"
             record_event(job, "graded", verdict=job.verdict, reasons=job.report.get("reasons") or [])
             if job.verdict != "pass":
@@ -1141,6 +1142,54 @@ def cannot_carry() -> str:
         return ("git is not installed where the agent runs, so a run cannot clone "
                 "or commit (the agent's image installs it since stage 168)")
     return ""
+
+
+def _checks_s() -> Optional[float]:
+    """How long the checks took the last time they ran here, on whoever's change: so that an admin
+    knows whether to wait a minute or half an hour. None before the first."""
+    stamped = []
+    for path in _jobs_dir().glob("*.json"):
+        with suppress(OSError):
+            stamped.append((path.stat().st_mtime, path))
+    for _, path in sorted(stamped, reverse=True):
+        try:
+            report = json.loads(path.read_text(encoding="utf-8")).get("report") or {}
+        except (OSError, ValueError):
+            continue
+        tests = report.get("tests") or {}
+        parts = [tests.get("base_suite"), tests.get("own_tests"), *(tests.get("harness") or []), report.get("frontend")]
+        took = sum(float(part.get("seconds") or 0) for part in parts if part)
+        if took:
+            return round(took, 1)
+    return None
+
+
+def about() -> Dict[str, Any]:
+    """What a change is proposed to here, whether it may touch the page (which needs a grader of its
+    own), how long the checks take, and why no change can be made, "" when one can."""
+    from agent_runtime import admin_frontend
+
+    try:
+        repo, why = repo_name(), cannot_carry()
+    except AdminRunError as exc:                 # misconfigured: said here, not at the first run
+        repo, why = "", str(exc)
+    return {"repo": repo, "base": base_branch(), "page": admin_frontend.enabled(), "checks_s": _checks_s(), "why_not": why}
+
+
+def forget(job_id: str, owner: str) -> Optional[bool]:
+    """Delete an ended run with its timeline and its change. None when there is no such run of
+    ``owner``'s. A run that opened a pull request stays: it is the record of what was proposed."""
+    if get(job_id, owner) is None:
+        return None
+    held = _claim(job_id)
+    try:
+        if _load(job_id, owner).state == "opened":
+            raise AdminRunConflict("this change was proposed; its run is the record of what was checked")
+        for path in (_jobs_dir() / f"{job_id}.json", _patch_path(job_id), _events_path(job_id)):
+            path.unlink(missing_ok=True)
+    finally:
+        held.close()
+    return True
 
 
 def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = None,

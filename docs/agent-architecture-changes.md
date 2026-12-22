@@ -369,6 +369,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 344 | [Rule-based answer checks always run](#stage-344) | 2026-12-22 | With answer validation off, production's setting, every check on a finished answer was off, including the ones that read only the turn's record and call no model. Over the archive's 462 scored turns those print on 37 wrong answers and 1 correct one; the model's audit prints on 1 wrong answer, 5 correct ones and a refusal. The setting now turns off only what asks a model or sends the work back. Wrong claims about the map or the embedding model, runs that disagree, reference recomputations and the code gate's findings are reported either way, and the gateway's judges no longer read the setting. |
 | 345 | [An admin tries a change before anyone merges it](#stage-345) | 2026-12-22 | A run ended with a grade, which says a change breaks nothing and not that it does what was asked. Finding that out took a merge and a deploy. "Try it" on the run's page now starts a second agent from the change, beside the deployed one, and opens the page on it. The changed agent gets no secret and no network, and asks for models, search, web and code runs through a door this deployment holds. The code execution service also stops a run whose agent has gone. |
 | 346 | [An admin run goes on after a failed check and a restart](#stage-346) | 2026-12-22 | A run ended at its first failed check, with the output of the test that failed thrown away, and the admin had to read the reasons and write to the engine. A run whose server restarted stayed "working" for good and nothing could be done with it. The host now tells the engine which checks failed and what they printed, up to three times (`AGENT_ADMIN_AUTO_ROUNDS`), and a server that starts takes up the runs the last one left, from what they had written. Runs take turns (`AGENT_ADMIN_MAX_RUNS`, 2), Stop also ends a grade, and work that breaks off for any reason is kept. |
+| 347 | [The admin page follows the change](#stage-347) | 2026-12-22 | The page was laid out by what the server has. The section asked for a scope, a base and whether this was a dry run before the first change, and a run's page was its log: every tool call, with the state in a small tag and the next step in a different place for each state. A change is now one conversation in the chat's own look, with what it came to beside it: its files, its checks as they run, the change running, and its proposal. Every state says where it stands and what comes next. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -30537,4 +30538,75 @@ states and taken up; a run too old, taken up too often, or held by another serve
 `test_admin_gate.py` has the failure output, the findings, the watched child and the containers;
 `test_deployment_contract.py` holds that the image names the hook and the front does not.
 Full suites, run together: `rag_pipeline/tests` and `tests/` 7106 passed, 42 skipped, 0 failed. All 37 of
+the page's checks and `tsc` pass.
+
+## Stage 347 — The admin page follows the change {#stage-347}
+
+**Why.** The user asked for it on 22 Dec: "The admin user interface also need some revision. Think about its
+logic to make it simple yet informative". The page had grown by a piece per stage (169, 174, 175, 176, 189,
+207, 345), each laid out by what the server had gained:
+
+- The section opened with 89 words on clones, engines, gates and base commits. Then came four settings (the
+  task, a scope, a base, a dry run switch), two buttons, and a GitHub block naming three environment variables.
+  An admin who wanted one thing changed had to read all of it to know what to leave alone.
+- A run's page was its log. The way on was in a different place for each state: a bar under the log, a second
+  bar under that, a tab, a button in the header. Nothing said which came first.
+- It stood beside the chat, so two conversations were on one screen, each with its own message box.
+
+**The logic now.** An admin describes a change, watches it, uses it, and decides. So a change is one
+conversation, and beside it is what the change came to.
+
+| part | what it holds |
+|---|---|
+| the section | one box and Start. What it may touch and where it starts from are one folded line, "Changes one plugin, starting from dev". The changes below are grouped by who they wait for: Working, For you, Earlier |
+| the head of a change | where it stands, since when, and one sentence on what comes next |
+| the conversation | what was asked, the work folded to a line ("Worked for 4 s: read 1 file, searched once, wrote 4 files"), what was said, each result as a card. The newest card offers the next step |
+| beside it | Files, Checks, Try it, Pull request. The one that matters in this state is in front until the admin picks another |
+
+- **`standing.ts` is the whole of the logic,** with no React in it, held by `npm run check:admin`: what each
+  state is called, what comes next, how the log reads as a conversation, which view is in front, and when two
+  columns fit (a view needs 440 px, a running agent 760, the conversation 400). Where they do not fit, the
+  conversation is one of the views.
+- **A change takes the chat's place** (`alone` on a `main` entry). The chat stays mounted, with its draft and
+  its place. Whatever needs the chat to be seen calls `shell.showChat()`: a conversation that is opened, a
+  question sent, a notice that is clicked.
+- **Nothing is proposed until the admin says so.** The dry run switch is gone: the page always asks for one,
+  and Open the pull request is a step after trying. The API is as it was.
+- **The checks are told one by one.** `gate` says when each part begins and ends (`on_check`), the run writes it
+  to its timeline (`checking`), and the page says which is running and how long they took the last time.
+- **A run can be put away** (`DELETE /agent/admin/changes/<id>`), with its change, its log and its try. Not while
+  it moves, and not once it was proposed: then it is the record of what was checked.
+- **The list says what a change is proposed to** (`about`: repository, branch, whether the page can be changed,
+  how long the checks take), and why none can be made here, before anything is typed.
+- Words the page no longer uses: engine, gate, scope, base, dry run, round.
+
+**Checked in a browser.** Changes in all eight states, at 1500, 1180 and 390 px, with no page error. And one
+change driven from the first word to the end at 1500 and at 390 px, with a real server, clone, gate and
+second agent and a scripted model that slips once:
+
+| after | what happened |
+|---|---|
+| 6 s | described, being written |
+| 24 s | its own test failed; it went on by itself |
+| 42 s | passed |
+| 59 s | the change was running and answered "south" |
+| 63 s | the admin asked for sixteen directions, with the running agent still in view |
+| 80 s | passed again; the running agent is named as an earlier version |
+| 97 s | the new one answered "south-south-west" |
+| 99 s | back in the chat, whose half-written message was there; the change deleted |
+
+**Found on the way.** `list_jobs` failed if a record went between being listed and being read. It could not
+happen before runs could be deleted.
+
+**Not covered.**
+- No admin has used it yet. What is above is one person's reading of the task and a scripted change.
+- A message can be sent only when a round ends, and the engine cannot ask. That is the next stage.
+- A file or a picture cannot be attached to a change.
+- Once a change is proposed, follow-ups go to GitHub.
+
+**Tests.** `test_admin_page.py` (5): the checks in the timeline of a real run, what the list says about the
+server with a right and a wrong setting, how long the checks took, putting a run away (another admin's, one
+that is moving, one that was proposed). `test_admin_gate.py` holds the order the parts are told in.
+`check:admin` holds the page's logic and `check:tabs` which tab gives way to the chat.
+Full suites, run together: `rag_pipeline/tests` and `tests/` 7111 passed, 42 skipped, 0 failed. All 37 of
 the page's checks and `tsc` pass.

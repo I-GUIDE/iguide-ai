@@ -68,6 +68,8 @@ export interface Shell {
   closeMain(key?: string): void;
   /** Hide the pane, keeping its tabs. */
   hideMain(): void;
+  /** Make sure the chat can be seen: a pane in front that takes its place (`alone`) gives way. */
+  showChat(): void;
   /** Close this entry's tab if it is in front; otherwise open it in front. */
   toggleMain(key?: string): void;
   /** True while the seam between the main pane and the chat is being dragged. */
@@ -184,6 +186,9 @@ export interface ShellSlotTypes {
      *  panel's state (a view's title); else `label`; else the key. */
     label?: string;
     useLabel?(instance?: string): string;
+    /** The pane has a conversation of its own, so it takes the chat's place while it is in front
+     *  (stage 347). The chat stays mounted; opening a conversation or asking something shows it. */
+    alone?: boolean;
     onResizeEnd?(): void;
     /** Called when its tab comes to the front, after layout: a panel laid out while hidden behind
      *  another tab (the map, when the seam moved) measures itself again. */

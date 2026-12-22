@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
 import { describeCall, type AgentQuestion } from '../question';
 import type { CodeProgress, FileRecord, ModelCatalogue, TraceLine } from '../agentClient';
@@ -8,6 +8,7 @@ import { groupedSources, sourceHref, sourceThumb, type SourceGroup } from '../an
 import { hiddenNote } from '../modelChoice';
 import { host } from '../shell/host';
 import { SlotList, useShell } from '../shell/ShellContext';
+import { useGrow } from './useGrow';
 import type { ComposerApi } from '../shell/plugin';
 
 /** A file the user attached to a message. `preview` is a blob URL for an image, made in this tab
@@ -604,37 +605,7 @@ export function ChatPanel(p: Props) {
     return () => ro.disconnect();
   }, []);
 
-  // Runs before paint, so a staged question that needs three lines is never shown at one and
-  // then jumped. Measured from the element's own computed style rather than from hardcoded
-  // pixels, so changing the composer's font or padding cannot silently move the ceiling.
-  useLayoutEffect(() => {
-    const el = taRef.current;
-    if (!el) return;
-    const cs = getComputedStyle(el);
-    const line = parseFloat(cs.lineHeight) || 22;
-    const max = line * COMPOSER_MAX_ROWS
-      + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-    const wasScrolledTo = el.scrollTop;
-    // Collapse first. scrollHeight on an element already tall enough reports the ELEMENT, not
-    // the content, so without this the box would only ever grow and never shrink back — most
-    // visibly after sending, when the text is gone but the height would remain.
-    el.style.height = 'auto';
-    const needed = el.scrollHeight;
-    el.style.height = `${Math.min(needed, max)}px`;
-    // Only scroll once the ceiling is actually reached; below it there is nothing to scroll and
-    // a permanent scrollbar steals a few pixels from the text on some platforms.
-    el.style.overflowY = needed > max ? 'auto' : 'hidden';
-    if (needed > max) {
-      // Measuring costs the scroll position: collapsing to `auto` removes the overflow, which
-      // zeroes scrollTop, and past the ceiling that leaves the caret off-screen BELOW. That is
-      // the same "cannot see what you are typing" the fixed height caused, just at the other
-      // end. Typing at the end is the common case and wants the bottom; an edit in the middle
-      // wants the view it already had.
-      const atEnd = el.selectionStart === el.value.length
-        && el.selectionEnd === el.value.length;
-      el.scrollTop = atEnd ? el.scrollHeight : wasScrolledTo;
-    }
-  }, [text]);
+  useGrow(taRef, text, COMPOSER_MAX_ROWS);
 
   const send = (t: string) => {
     const v = t.trim();

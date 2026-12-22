@@ -1,5 +1,5 @@
 // node check for the pane's tab rules (stage 209): npm run check:tabs
-import { baseKey, closeTab, instanceOf, openTab, tabKey, type Tabs } from './tabs';
+import { baseKey, closeTab, instanceOf, openTab, showChat, tabKey, type Tabs } from './tabs';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -35,6 +35,13 @@ eq('what it shows is read back whole, # and all', [instanceOf('notebook#x#1.ipyn
 const two = openTab(openTab(map, tabKey('notebook', 'a.ipynb')), tabKey('notebook', 'b.ipynb'));
 eq('two notebooks are two tabs', two.keys, ['map', 'notebook#a.ipynb', 'notebook#b.ipynb']);
 eq('the same notebook again is the same tab', openTab(two, tabKey('notebook', 'a.ipynb')).keys, two.keys);
+
+// Stage 347: a panel with a conversation of its own takes the chat's place while it is in front.
+const alone = (k: string) => k === 'admin-run';
+const admin = openTab(both, 'admin-run');
+eq('the chat is asked for: the last panel that leaves room for it comes forward', showChat(admin, alone), { ...admin, front: 'notebook' });
+eq('with no such panel the pane is hidden and keeps its tab', showChat(openTab(none, 'admin-run'), alone), { keys: ['admin-run'], front: 'admin-run', shown: false });
+eq('a chat that can be seen changes nothing', [showChat(both, alone) === both, showChat(none, alone) === none], [true, true]);
 
 console.log(failed ? `\n${failed} failed` : '\nall tab checks passed');
 if (failed) process.exit(1);

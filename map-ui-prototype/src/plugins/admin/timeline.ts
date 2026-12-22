@@ -7,7 +7,7 @@ export interface AdminEvent {
   n: number; t: number; kind: string;
   state?: string; error?: string; pr_url?: string; task?: string; dry_run?: boolean;
   text?: string; calls?: { id?: string; name?: string; args?: Record<string, unknown> }[];
-  id?: string; name?: string; ok?: boolean; result?: unknown;
+  id?: string; name?: string; ok?: boolean | null; result?: unknown;
   steps?: number; package?: string | null; written?: string[];
   verdict?: string; reasons?: string[]; head?: string; branch?: string; base?: string;
   round?: number; files?: string[]; partial?: boolean;
@@ -25,7 +25,10 @@ export type Row =
   | { type: 'check'; key: string; text: string; t: number }
   | { type: 'engine'; key: string; ok: boolean; steps: number; written: string[]; error?: string; t: number }
   | { type: 'graded'; key: string; verdict: string; reasons: string[]; t: number }
-  | { type: 'note'; key: string; text: string; t: number }
+  /** `because`: the run says this of itself to the admin (stage 346); without it, a detail. */
+  | { type: 'note'; key: string; text: string; t: number; because?: string }
+  /** A check of the grade, by its name in the gate's report: it begins, or ends with `ok` (stage 347). */
+  | { type: 'checking'; key: string; name: string; ok?: boolean; t: number }
   | { type: 'user'; key: string; text: string; round: number; t: number }
   | ToolRow;
 
@@ -61,13 +64,27 @@ export function buildRows(events: AdminEvent[]): Row[] {
     } else if (e.kind === 'promote') rows.push({ type: 'note', key, text: 'Opening the graded change as it stands: no engine and no grade run again', t: e.t });
     else if (e.kind === 'stop') rows.push({ type: 'note', key, text: 'Stop requested', t: e.t });
     // What the run says of itself: it waits for its turn, or goes on by itself and why (stage 346).
-    else if (e.kind === 'note' && e.text) rows.push({ type: 'note', key, text: e.text, t: e.t });
+    else if (e.kind === 'note' && e.text) rows.push({ type: 'note', key, text: e.text, t: e.t, because: e.because || 'said' });
+    else if (e.kind === 'checking' && e.name) rows.push({ type: 'checking', key, name: e.name, ok: e.ok ?? undefined, t: e.t });
     else if (e.kind === 'runaway') rows.push({ type: 'note', key, text: runawayText(e), t: e.t });
   }
   return rows;
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v));
+
+/** What a call does, as it runs and once it has. */
+const VERBS: Record<string, [string, string]> = {
+  read_repo_file: ['Reading', 'Read'], list_repo_files: ['Listing', 'Listed'], search_repo: ['Searching', 'Searched'],
+  write_package_file: ['Writing', 'Wrote'], write_file: ['Writing', 'Wrote'],
+  edit_package_file: ['Editing', 'Edited'], edit_file: ['Editing', 'Edited'],
+  add_architecture_entry: ['Recording why', 'Recorded why'],
+  run_package_tests: ['Testing', 'Tested'], run_tests: ['Testing', 'Tested'],
+  check_change: ['Checking', 'Checked'], run_frontend_checks: ['Checking', 'Checked'],
+};
+export function callVerb(name: string, running = false): string {
+  return VERBS[name]?.[running ? 0 : 1] || name.replace(/_/g, ' ');
+}
 
 /** What a call asked for, in a few words: the path it reads or writes, the pattern it searches. */
 export function callSummary(name: string, args: Record<string, unknown>): string {
@@ -79,10 +96,13 @@ export function callSummary(name: string, args: Record<string, unknown>): string
     }
     case 'list_repo_files': return `${str(args.directory) || '.'}${args.pattern ? ` matching ${str(args.pattern)}` : ''}`;
     case 'search_repo': return `/${str(args.pattern)}/ in ${str(args.directory) || '.'}${args.glob ? ` (${str(args.glob)})` : ''}`;
-    case 'write_package_file': return `${path} (${lineCount(str(args.content))} lines)`;
-    case 'edit_package_file': return path;
+    case 'write_package_file': case 'write_file': return `${path} (${lines(lineCount(str(args.content)))})`;
+    case 'edit_package_file': case 'edit_file': return path;
     case 'add_architecture_entry': return firstLine(str(args.text));
     case 'run_package_tests': return str(args.package) || 'the package';
+    case 'run_tests': return str(args.paths) || 'the tests near the change';
+    case 'check_change': return 'the rules that need no test run';
+    case 'run_frontend_checks': return 'the page';
     default: return Object.entries(args).map(([k, v]) => `${k}=${str(v).slice(0, 40)}`).join(', ');
   }
 }
@@ -99,10 +119,12 @@ export function resultSummary(name: string, value: unknown): string {
     }
     case 'list_repo_files': return `${r.count ?? 0} file${r.count === 1 ? '' : 's'}`;
     case 'search_repo': return `${r.count ?? (r.matches || []).length} match${(r.count ?? 0) === 1 ? '' : 'es'}`;
-    case 'write_package_file': return `${r.replaced ? 'replaced' : 'created'}, ${r.lines ?? '?'} lines`;
-    case 'edit_package_file': return 'edited';
+    case 'write_package_file': case 'write_file': return `${r.replaced ? 'replaced' : 'created'}, ${lines(r.lines ?? '?')}`;
+    case 'edit_package_file': case 'edit_file': return 'edited';
     case 'add_architecture_entry': return `appended ${r.appended_chars ?? '?'} characters`;
-    case 'run_package_tests': return r.summary || `${r.passed ?? 0} passed, ${r.failed ?? 0} failed`;
+    case 'run_package_tests': case 'run_tests': case 'run_frontend_checks':
+      return r.summary || `${r.passed ?? 0} passed, ${r.failed ?? 0} failed`;
+    case 'check_change': return r.ok ? 'in order' : (r.reasons || []).join('; ') || 'not in order';
     default: return r.ok === false ? 'failed' : 'done';
   }
 }
@@ -117,6 +139,7 @@ export function runawayText(e: AdminEvent): string {
     : `The model's reply ${why} without calling a tool (${size}): stopped, asking once more at the provider's default temperature`;
 }
 
+const lines = (n: number | string) => `${n} line${n === 1 ? '' : 's'}`;
 function lineCount(text: string): number {
   return text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0;
 }

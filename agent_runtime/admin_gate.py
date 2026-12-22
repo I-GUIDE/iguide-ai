@@ -1455,10 +1455,12 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
               targets: Sequence[str] = DEFAULT_TARGETS, runner: Optional[Runner] = None,
               timeout: int = 3600, work_root: Optional[Path] = None,
               harness: bool = True, own: Sequence[str] = (),
-              rewritten: Optional[Dict[str, List[str]]] = None) -> Dict[str, Any]:
+              rewritten: Optional[Dict[str, List[str]]] = None,
+              on_check: Callable[..., None] = lambda _name, _ok=None: None) -> Dict[str, Any]:
     """The base commit's suite on the branch's code, the package's own tests beside it, and the
     base commit's offline harness checks. ``work_root`` is where the tree is made: for a container
-    runner it must be a path the Docker host sees by the same name (the shared work root)."""
+    runner it must be a path the Docker host sees by the same name (the shared work root).
+    ``on_check(name)`` is told as each part begins, and ``on_check(name, ok)`` as it ends."""
     isolation = "as given by the caller"
     if runner is None:
         runner, isolation = default_runner()
@@ -1484,6 +1486,7 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
         _git(repo, "worktree", "add", "--detach", str(base_tree), base)
         own_git(base_tree)
         collect_targets = [t for t in base_targets if (base_tree / t).exists()]
+        on_check("base_suite")
         started = time.monotonic()
         code, text = runner(base_tree, [*PYTEST, *collect_targets, "--collect-only", "-q", *COLLECT_FLAGS], timeout)
         collected = collected_ids(text) if code == 0 else None
@@ -1507,6 +1510,8 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
             out["base_suite"].update(ok=False, verdict_reason="the base commit's tests could not be collected")
         else:
             _excuse_failing_on_base(out["base_suite"], base_tree, runner, timeout, nonce)
+        on_check("base_suite", out["base_suite"]["ok"])
+        on_check("own_tests")
         if own:
             started = time.monotonic()
             try:
@@ -1548,10 +1553,12 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
         else:
             out["own_tests"] = {"ok": False, "passed": 0, "failed": 0, "errors": 0,
                                 "summary": "the change has no tests of its own"}
+        on_check("own_tests", out["own_tests"]["ok"])
         out["harness"] = []
         for name, module_file, argv in (HARNESS_CHECKS if harness else ()):
             if not (tree / module_file).is_file():
                 continue                  # a base without that harness: nothing to run
+            on_check(name)
             started = time.monotonic()
             code, text = runner(tree, list(argv), timeout)
             lines = [ln for ln in text.strip().splitlines() if ln.strip()]
@@ -1559,6 +1566,7 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
                                    "summary": (lines[-1] if lines else "")[:200],
                                    **({"tail": text.strip()[-FAILURE_CHARS:]} if code else {}),
                                    "seconds": round(time.monotonic() - started, 1)})
+            on_check(name, code == 0)
     finally:
         try:
             _git(repo, "worktree", "remove", "--force", str(tree), check=False)
@@ -1849,7 +1857,7 @@ def scope_reasons(found: Dict[str, Any], scope: str, changed: Sequence[Dict[str,
 def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = True,
          targets: Sequence[str] = DEFAULT_TARGETS, runner: Optional[Runner] = None,
          timeout: int = 3600, work_root: Optional[Path] = None, harness: bool = True,
-         frontend_runner: Any = None) -> Dict[str, Any]:
+         frontend_runner: Any = None, on_check: Callable[..., None] = lambda _name, _ok=None: None) -> Dict[str, Any]:
     """The host's verdict on ``head`` as a change to ``base``: ``{verdict, reasons, ...}``.
 
     ``verdict`` is ``"pass"`` only when the change is inside ``scope``, carries its record of why,
@@ -1898,7 +1906,7 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
         report["tests"] = run_tests(repo, base, head, None if scope == "core" else found["package"],
                                     targets=targets, runner=runner, timeout=timeout, work_root=work_root,
                                     harness=harness, own=report.get("own_tests") or (),
-                                    rewritten=report.get("tests_rewritten"))
+                                    rewritten=report.get("tests_rewritten"), on_check=on_check)
         suite, own = report["tests"]["base_suite"], report["tests"]["own_tests"]
         if not suite["ok"]:
             reasons.append("the base commit's suite does not pass on this change: " + suite["summary"])
@@ -1909,7 +1917,9 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
                 reasons.append(f"the base commit's harness check {check['name']} does not pass on this "
                                f"change: {check['summary']}")
     if run and not reasons and scope == "core" and front:
+        on_check("frontend")
         report["frontend"] = _grade_frontend(repo, base, head, front, frontend_runner, work_root)
+        on_check("frontend", report["frontend"]["ok"])
         if not report["frontend"]["ok"]:
             reasons.append("the frontend: " + admin_frontend.summary(report["frontend"]))
     if run and reasons and "tests" not in report:

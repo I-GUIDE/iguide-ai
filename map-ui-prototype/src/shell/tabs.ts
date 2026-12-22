@@ -29,6 +29,14 @@ export function closeTab(t: Tabs, key: string): Tabs {
   return { keys, front: keys[Math.max(at - 1, 0)], shown: t.shown };
 }
 
+/** The chat is wanted, and the front tab may be one that takes its place (`alone`, stage 347): the
+ *  last tab that leaves room for it comes to the front, and with none the pane is hidden. */
+export function showChat(t: Tabs, alone: (key: string) => boolean): Tabs {
+  if (!t.shown || !t.front || !alone(t.front)) return t;
+  const beside = [...t.keys].reverse().find((k) => !alone(k));
+  return beside ? { ...t, front: beside } : { ...t, shown: false };
+}
+
 // One entry of the `main` slot can be open in several tabs, one per thing it shows (the notebook,
 // one tab per notebook): the tab's key is the entry's key, `#`, and what it shows (stage 212). The
 // entry is found by the part before the first `#`; the rest is handed to its component.

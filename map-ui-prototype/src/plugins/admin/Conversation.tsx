@@ -1,0 +1,160 @@
+// A change as a conversation (architecture stage 347): what the admin asked, what was done about it,
+// what the engine reported and how the checks went, with the box that says more at its end. The
+// engine's steps are folded into one line each time; what it is doing now is under them.
+import { useLayoutEffect, useRef, useState } from 'react';
+import { useGrow } from '../../components/useGrow';
+import { CONTINUABLE, STOPPABLE } from './api';
+import { type Block, type View, checkTitle, duration, isMoving, plain, sentence, standing, tally } from './standing';
+import { Markdown, Step } from './steps';
+import { callSummary, callVerb } from './timeline';
+
+const Spinner = () => <span className="tl-spinner" aria-hidden="true" />;
+
+function Work({ block, live }: { block: Extract<Block, { type: 'work' }>; live: boolean }) {
+  const [open, setOpen] = useState(false);
+  const did = tally(block.steps);
+  const words = [...block.steps].reverse().find((s) => s.type === 'say');
+  const doing = block.steps.find((s) => s.type === 'tool' && !s.result);
+  return (
+    <div className="adm-work">
+      <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+        <summary>{live ? 'Working' : `Worked for ${duration(block.until - block.from)}`}{did && `: ${did}`}</summary>
+        {open && <div className="adm-steps">{block.steps.map((s) => <Step key={s.key} row={s} />)}</div>}
+      </details>
+      {live && !open && words?.type === 'say' && <Markdown text={words.text} />}
+      {live && <p className="adm-now"><Spinner />{doing?.type === 'tool'
+        ? <span>{callVerb(doing.name, true)} {callSummary(doing.name, doing.args)}</span> : <span>Thinking</span>}</p>}
+    </div>
+  );
+}
+
+/** What the newest card offers: the one thing an admin most often does next. */
+type Offer = { label: string; act(): void };
+const Offers = ({ offers }: { offers?: Offer[] }) => (offers?.length
+  ? <p className="adm-offers">{offers.map((o) => <button key={o.label} type="button" onClick={o.act}>{o.label}</button>)}</p> : null);
+
+function Verdict({ block, beside, offers }: { block: Extract<Block, { type: 'checks' }>; beside: boolean; offers?: Offer[] }) {
+  if (!block.verdict) {
+    return beside ? <p className="adm-now"><Spinner /><span>Checking it</span></p> : (
+      <div className="adm-card">
+        <strong>Checking it</strong>
+        <ul className="adm-parts">{block.parts.map((p) => (
+          <li key={p.name} className={p.ok === undefined ? 'now' : p.ok ? 'ok' : 'no'}>{p.ok === undefined && <Spinner />}{checkTitle(p.name)}</li>
+        ))}</ul>
+      </div>);
+  }
+  const passed = block.verdict === 'pass';
+  return (
+    <div className={`adm-card ${passed ? 'good' : 'bad'}`}>
+      <strong>{standing(passed ? 'graded' : 'rejected').words}</strong>
+      {block.reasons.length > 0 && <ul>{block.reasons.map((r) => <li key={r}>{plain(r)}</li>)}</ul>}
+      <Offers offers={offers} />
+    </div>);
+}
+
+function End({ block, offers }: { block: Extract<Block, { type: 'end' }>; offers?: Offer[] }) {
+  const { state, pr_url: address } = block;
+  if (state === 'opened') {
+    return (
+      <div className="adm-card good">
+        <strong>Proposed</strong>
+        <p>It is a draft pull request, for a person to review and merge.{' '}
+          {address && <a href={address} target="_blank" rel="noreferrer">Open it on GitHub</a>}</p>
+      </div>);
+  }
+  const said = sentence(block.text);
+  if (state === 'graded') return <p className="adm-note">{said} The change that passed its checks is as it was.</p>;
+  return (
+    <div className={`adm-card ${standing(state).tone}`}>
+      <strong>{state === 'rejected' ? 'It is still the change that did not pass' : standing(state).words}</strong>
+      {state !== 'stopped' && <Markdown text={state === 'rejected' ? plain(block.text) : said} />}
+      <Offers offers={offers} />
+    </div>);
+}
+
+const ASK: Record<string, string> = {
+  graded: 'Ask for more. It is checked again.',
+  rejected: 'Say what to do about it',
+  needs_input: 'Your answer',
+};
+
+function Say({ state, onSay, onStop }: { state: string; onSay(text: string): Promise<boolean>; onStop(): void }) {
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  useGrow(box, text, 6);
+  const moving = isMoving(state);
+  const send = async () => {
+    if (!text.trim() || sending || moving) return;
+    setSending(true);
+    if (await onSay(text.trim())) setText('');
+    setSending(false);
+  };
+  if (!moving && !CONTINUABLE.has(state)) return <p className="adm-say-note">It is on GitHub now, so follow-ups go there.</p>;
+  return (
+    <div className="composer">
+      <div className="box">
+        <textarea ref={box} rows={1} value={text} disabled={sending} aria-label="Say something about this change"
+                  placeholder={moving ? 'You can say more when this is done' : ASK[state] || 'Say how to go on'}
+                  onChange={(e) => setText(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }} />
+        {moving ? (
+          <button type="button" className="circle stop" onClick={onStop} disabled={!STOPPABLE.has(state)}
+                  title="Stop. What was written is kept, and you can go on from it." aria-label="Stop">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+          </button>
+        ) : (
+          <button type="button" className="circle send" onClick={() => void send()} disabled={!text.trim() || sending} title="Send" aria-label="Send">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M7 11l5-5 5 5M12 6v12" /></svg>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function Conversation({ blocks, state, views, left, hidden, onSay, onStop, onView }: {
+  blocks: Block[]; state: string; hidden: boolean;
+  /** The views there are, and the one beside the conversation. */
+  views: View[]; left: View | null;
+  onSay(text: string): Promise<boolean>; onStop(): void; onView(view: View): void;
+}) {
+  // Follow the newest line, unless the reader has scrolled up to look.
+  const scroller = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && follow.current) el.scrollTop = el.scrollHeight;
+  }, [blocks, hidden]);
+  const last = blocks[blocks.length - 1];
+  const see = (view: View, label: string): Offer[] => (views.includes(view) && left !== view ? [{ label, act: () => onView(view) }] : []);
+  const say = (label: string, text: string): Offer[] => [{ label, act: () => { follow.current = true; void onSay(text); } }];
+  const offers: Record<string, () => Offer[]> = {
+    graded: () => [...see('try', 'Try it'), ...see('propose', 'Propose it')],
+    rejected: () => [...say('Let it try again', 'Try again: find why the check fails, and fix that.'), ...see('checks', 'See what failed')],
+    failed: () => say('Go on', 'Go on from where it broke off.'),
+    stopped: () => say('Go on', 'Go on from where you stopped.'),
+  };
+  const quiet = isMoving(state) && !(last?.type === 'work' && state === 'working') && last?.type !== 'checks';
+  return (
+    <section className="adm-talk" aria-label="Conversation about this change" hidden={hidden}>
+      <div className="transcript" ref={scroller} onScroll={(e) => {
+        const el = e.currentTarget;
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+      }}>
+        {blocks.map((b) => {
+          switch (b.type) {
+            case 'you': return <div key={b.key} className="row right"><div className="bubble user">{b.text}</div></div>;
+            case 'work': return <Work key={b.key} block={b} live={b === last && state === 'working'} />;
+            case 'said': return <Markdown key={b.key} text={b.text} />;
+            case 'checks': return <Verdict key={b.key} block={b} beside={left === 'checks'} offers={b === last ? offers[state]?.() : undefined} />;
+            case 'note': return <p key={b.key} className="adm-note">{b.text}</p>;
+            default: return <End key={b.key} block={b} offers={b === last ? offers[state]?.() : undefined} />;
+          }
+        })}
+        {quiet && <p className="adm-now" role="status"><Spinner /><span>{standing(state).words}</span></p>}
+      </div>
+      <Say state={state} onSay={(text) => { follow.current = true; return onSay(text); }} onStop={onStop} />
+    </section>
+  );
+}

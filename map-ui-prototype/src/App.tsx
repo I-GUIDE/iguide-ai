@@ -13,7 +13,7 @@ import {
   type TraceLine } from './agentClient';
 import { host } from './shell/host';
 import { MainPanes } from './shell/MainPanes';
-import { closeTab, openTab, type Tabs, baseKey } from './shell/tabs';
+import { closeTab, openTab, showChat as chatBeside, type Tabs, baseKey } from './shell/tabs';
 import { ShellProvider, SlotList } from './shell/ShellContext';
 import type { Shell, ShellFile, TurnCtx, TurnHooks, TurnRequest, UploadHooks } from './shell/plugin';
 import { AuthError, authMessage } from './auth';
@@ -73,7 +73,8 @@ const CHATS_SEGMENT = { id: CHATS, label: 'Chats', title: 'Conversations' };
 // Whether the left panel is shown on a first visit: on a wide window, yes; on one where it would
 // be a drawer over the chat, no. The platform build's header has no panel toggle (its History
 // button opens the panel on Chats), so it starts as it always looked, with no column.
-const panelShownByDefault = () => !isPlatformVariant && !matches(DRAWER_ALWAYS);
+// A change being tried in its run's pane (stage 347) has a page's width less the conversation beside it.
+const panelShownByDefault = () => !isPlatformVariant && !matches(DRAWER_ALWAYS) && !(TRY_RUN && window.parent !== window);
 
 // Everything in the saved record that is not the shell's own is a plugin's setting (the map's
 // `spatial`), kept under the key it always had so a returning visitor's choice still holds.
@@ -136,7 +137,7 @@ export default function App() {
     ?? (init.panelSection && host.keyed('tabs', init.panelSection) ? init.panelSection : CHATS));
   // A replay shows the panel as a first visit would, whatever this browser saved.
   const [panelOpen, setPanelOpen] = useState<boolean>(() =>
-    !!atLoad || (REPLAY_KEY ? panelShownByDefault() : init.panelOpen ?? panelShownByDefault()));
+    !!atLoad || (REPLAY_KEY || TRY_RUN ? panelShownByDefault() : init.panelOpen ?? panelShownByDefault()));
   // Where three columns do not fit, the panel is a drawer over the pane and the chat (stage 147),
   // with its own open state: closed until asked for, and never saved, so a drawer opened on a
   // phone does not come back docked over a desktop's map, and narrowing a window does not throw a
@@ -424,6 +425,7 @@ export default function App() {
       return;
     }
     foldIfNarrow();
+    host.shell().showChat();
     // Identity first: the next turn must continue the SAME agent conversation, and must
     // re-attach the files or the analysis tools will not even load.
     sessionIdRef.current = rec.id;
@@ -803,6 +805,7 @@ export default function App() {
   }, []);
   // Hide the pane, keeping its tabs, for the chat to take the width.
   const hideMain = useCallback(() => { mainRef.current = { ...mainRef.current, shown: false, open: false }; setMainShown(false); }, []);
+  const showChat = useCallback(() => apply(chatBeside(tabsNow(), (k) => !!host.keyed('main', baseKey(k))?.alone)), []);
   const toggleMain = useCallback((key?: string) => {
     const now = mainRef.current;
     const want = key && host.keyed('main', baseKey(key)) ? key : now.key;
@@ -854,6 +857,7 @@ export default function App() {
     });
     const trace: TraceLine[] = [];
     const ctl = new AbortController();
+    showChat();
     const turn: TurnCtx = { text: label, signal: ctl.signal, patch, shell: host.shell(),
                             addTrace: (t) => { trace.push(t); patch({ trace: [...trace] }); } };
     const parts: TurnHooks[] = [];
@@ -880,35 +884,39 @@ export default function App() {
     } finally {
       setBusy(false); setTurnsEnded((n) => n + 1);
     }
-  }, [asAgentConfig]);
+  }, [asAgentConfig, showChat]);
   const isResizing = useCallback(() => resizingRef.current, []);
   const setPref = useCallback((key: string, value: unknown) => setPrefs((p) => ({ ...p, [key]: value })), []);
   const reportDrawn = useCallback((ids: string[]) => setDrawnIds(ids), []);
   const hideSidebar = useCallback(() => showPanel(false), [showPanel]);
-  const ask = useCallback((text: string, send: boolean) =>
-    setDemoSeed((s) => ({ text, n: (s?.n ?? 0) + 1, send })), []);
+  const ask = useCallback((text: string, send: boolean) => {
+    showChat();
+    setDemoSeed((s) => ({ text, n: (s?.n ?? 0) + 1, send }));
+  }, [showChat]);
   const shell: Shell = useMemo(() => ({
     busy, mode, live: mode === 'live', demoMode, tokenMode, tab, mainOpen, mainKey, openMains: openKeys,
     signIn: exampleIdentity, cfg, files, readFile,
     setTab, hideSidebar, foldSidebarIfNarrow: foldIfNarrow, ask,
     newConversation: resetConversation, upload: onUpload,
     replay: REPLAY_KEY ? { meta: replayMeta, turnsEnded } : null,
-    openMain, closeMain, hideMain, toggleMain, isResizing,
+    openMain, closeMain, hideMain, showChat, toggleMain, isResizing,
     push: pushMsg, setBusy, runTool, threadId: () => threadRef.current,
     agentConfig: asAgentConfig, resolveUrl,
     pref: <T,>(key: string, fallback: T): T => (key in prefs ? (prefs[key] as T) : fallback),
     setPref, reportDrawn,
   }), [busy, mode, demoMode, tokenMode, tab, mainOpen, mainKey, openKeys, files, readFile, replayMeta, turnsEnded, prefs,
        exampleIdentity, cfg, setTab, hideSidebar, foldIfNarrow, ask, resetConversation, onUpload,
-       openMain, closeMain, hideMain, toggleMain, isResizing, pushMsg, runTool, asAgentConfig, resolveUrl, setPref, reportDrawn]);
+       openMain, closeMain, hideMain, showChat, toggleMain, isResizing, pushMsg, runTool, asAgentConfig, resolveUrl, setPref, reportDrawn]);
   host.publish(shell);
   const sidebar = host.keyed('tabs', tab);
   // Only a pane that exists can be open: without a plugin in `main` the page stays a chat page.
   const mapVisible = mainOpen && !!mainPane;
+  // A pane with a conversation of its own is in the chat's place, so there is no seam to drag.
+  const alone = mapVisible && !!mainPane?.alone;
   // The panel is a drawer where three columns do not fit: always at 760 px and below, and below
   // 1,018 px while the pane is open. Opening the map on a mid-width window therefore turns a
   // docked panel into a closed drawer, and closing it docks the panel again as it was.
-  const drawer = narrow.always || (mapVisible && narrow.withPane);
+  const drawer = narrow.always || (mapVisible && !alone && narrow.withPane);
   drawerRef.current = drawer;
   const shown = drawer ? drawerOpen : panelOpen;
   // A drawer that opens takes the focus, on its chosen section, so the keyboard is where the eye
@@ -937,7 +945,7 @@ export default function App() {
   return (
     <ShellProvider shell={shell}>
     <SlotList name="app.effects" />
-    <div className={`app ${mapVisible ? 'map-on' : 'chat-only'}${resizing ? ' resizing' : ''}${REPLAY_KEY ? ' replay-capture' : ''}`}>
+    <div className={`app ${mapVisible ? 'map-on' : 'chat-only'}${alone ? ' pane-alone' : ''}${resizing ? ' resizing' : ''}${REPLAY_KEY ? ' replay-capture' : ''}`}>
       {REPLAY_KEY && <ReplayStrip meta={replayMeta} verdict={replayVerdict} error={replayError} />}
       {TRY_RUN && <TryStrip run={TRY_RUN} cfg={cfg} />}
       <TopNav demoMode={demoMode || tokenMode || !!TRY_RUN} me={tokenMode ? me : null}
@@ -993,7 +1001,7 @@ export default function App() {
         {/* Only while there are two panes to divide. In chat-only the chat is a centred reading
             column, and a handle beside it is dead chrome that would also shift the `margin:0 auto`
             centring by half its width. */}
-        {mapVisible && (
+        {mapVisible && !alone && (
           <Splitter
             chatMin={CHAT_W_MIN} mapMin={MAP_W_MIN} defaultWidth={CHAT_W_DEFAULT}
             onResizeStart={() => { resizingRef.current = true; setResizing(true); }}

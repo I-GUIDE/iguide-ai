@@ -2,7 +2,8 @@
 
 ``POST /agent/admin/changes`` ``{task, base?, dryRun?, scope?}`` starts a run that ends in a draft pull request
 when the host's gate passes (a dry run ends graded, with the pull request it would open, stage 173) (``agent_runtime/admin_run.py``), and answers 202 with the job. ``GET
-/agent/admin/changes`` lists the caller's jobs and ``GET /agent/admin/changes/<id>`` reads one.
+/agent/admin/changes`` lists the caller's jobs, with what a change is proposed to here (``about``).
+``GET /agent/admin/changes/<id>`` reads one and ``DELETE`` forgets one that proposed nothing (stage 347).
 ``GET /agent/admin/changes/<id>/events?after=n`` is the run's live timeline (stage 174).
 ``POST /agent/admin/changes/<id>/messages`` ``{text}`` continues a finished run and ``POST
 /agent/admin/changes/<id>/stop`` stops one (stage 175). ``POST /agent/admin/changes/<id>/open`` opens
@@ -45,7 +46,7 @@ def make_blueprint(caller: Caller) -> Blueprint:
         if refused is not None:
             return refused
         if request.method == "GET":
-            return jsonify({"jobs": admin_run.list_jobs(owner)})
+            return jsonify({"jobs": admin_run.list_jobs(owner), "about": admin_run.about()})
         data = request.get_json(silent=True) or {}
         try:
             job = admin_run.start(str(data.get("task") or ""), owner, base=str(data.get("base") or ""),
@@ -55,11 +56,21 @@ def make_blueprint(caller: Caller) -> Blueprint:
             return jsonify({"error": str(exc)}), 400
         return jsonify(job), 202
 
-    @bp.route("/agent/admin/changes/<job_id>", methods=["GET"])
+    @bp.route("/agent/admin/changes/<job_id>", methods=["GET", "DELETE"])
     def change(job_id):
         owner, refused = caller()
         if refused is not None:
             return refused
+        if request.method == "DELETE":
+            from agent_runtime import admin_try
+
+            try:
+                gone = admin_run.forget(job_id, owner)
+            except admin_run.AdminRunConflict as exc:
+                return jsonify({"error": str(exc)}), 409
+            if gone:
+                admin_try.stop(job_id, owner)
+            return (jsonify({"deleted": job_id}), 200) if gone else (jsonify({"error": "no such job"}), 404)
         record = admin_run.get(job_id, owner)
         if record is None:
             return jsonify({"error": "no such job"}), 404

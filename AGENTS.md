@@ -1325,7 +1325,9 @@ upload are all registered in `src/plugins/map/index.tsx`.
   (`npm run check:tabs`). One entry can hold several tabs, keyed `entry#thing` (`tabKey`, stage
   212): the notebook has one per path, so compare `baseKey(shell.mainKey)` with an entry's key.
   What the agent makes comes to the front once a turn: a notebook it edits or runs, and the map
-  on its first layer. A notebook it only reads opens behind.
+  on its first layer. A notebook it only reads opens behind. An entry with a conversation of its own
+  declares `alone` (an admin run, stage 347) and takes the chat's place while it is in front. The chat
+  stays mounted behind it, so whatever needs the chat to be seen calls `shell.showChat()`.
 - **A section of the left panel is a plugin's too** (the `tabs` slot, stage 136; a section since
   stage 146). Tools (`src/plugins/tools/`, with the panels backend plugins declare), create mode
   (`src/plugins/create/`, stage 152: its toggle shows only where `GET /agent/plugins` lists the
@@ -1606,6 +1608,13 @@ change says about itself:
   refused (`UNGRADED`).
 
 The run around it is `agent_runtime/admin_run.py` (stage 168): a fresh clone, an engine edits it (the agent's own loop with a repository toolset, `agent_runtime/admin_engine.py`, stage 173; never a CLI, stage 171), the host commits, the gate grades, and only a pass is opened as a draft pull request against `dev` (a dry run stops at the grade, state `graded`, with the pull request it would open as `pr_preview`; every run records a timeline the admin page shows live beside the chat, `GET /agent/admin/changes/<id>/events`, stage 174; the engine's own test call also runs the base's tests that load every plugin together, found by `registry()` in the file, once its package's tests pass, stage 177; an ended run takes a follow-up that continues the same change from its kept patch and is graded again, and a working engine can be stopped, stage 175; a graded dry run opens as it stands, only when the rebuilt tree is the graded one, stage 176) (`POST /agent/admin/changes`: an admin in token mode; in dev mode an I-GUIDE account with the admin role, or the configured API key, stage 172; local mode). The GitHub token reaches git only through the environment; keep it out of every argv. An admin who connects their own GitHub account (a GitHub App's user token, `agent_runtime/github_link.py`, stage 207; off unless `AGENT_GITHUB_APP_CLIENT_ID`, `_CLIENT_SECRET` and `AGENT_GITHUB_LINK_KEY` are set) authors their runs' commits and pull requests; the shared `AGENT_ADMIN_GITHUB_TOKEN` is the fallback. The return from GitHub is finished by the page with its own sign-in, never by a redirect to the API, because the account is kept only for the admin who started. A deployment grades in a fresh container of the agent's image with no network (`AGENT_ADMIN_TEST_IMAGE`, stage 170), and refuses runs without it; the grade includes the base commit's `validators_bench --fixtures --check`.
+
+**The page follows the change, not what the server has** (stage 347, `map-ui-prototype/src/plugins/admin/`).
+`standing.ts` holds its logic with no React in it: what each state is called, what comes next, how the
+timeline reads as a conversation, which view is beside it. A new run state, event or check gets its
+words there, held by `check:admin`, or the page shows its raw name. Words an admin reads do not say
+engine, gate, scope, base or dry run. The page always asks for a dry run: opening the pull request is
+a step the admin takes after trying the change.
 
 **A run goes on by itself where the host can** (stage 346): after a failed check, with what each failing test
 printed; after the engine ran out of steps or its provider failed; and after a restart. At most

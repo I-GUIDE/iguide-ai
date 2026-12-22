@@ -289,17 +289,21 @@ def test_the_base_commits_harness_check_is_part_of_the_grade(tmp_path):
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "base")
     base, head = change(root, PLUGIN)
-    report = ag.gate(root, base, head)
+    told = []
+    report = ag.gate(root, base, head, on_check=lambda name, ok=None: told.append((name, ok)))
     assert report["verdict"] == "pass", report["reasons"]
     assert report["tests"]["harness"][0]["name"] == "validators_bench" and report["tests"]["harness"][0]["ok"]
+    assert told == [(name, ok) for name in ("base_suite", "own_tests", "validators_bench") for ok in (None, True)], \
+        "whoever waits hears of each part as it begins and as it ends (stage 347)"
     assert "not isolated" in report["tests"]["isolation"]
     assert "harness check `validators_bench`:** passed" in ag.render(report)
     breaker = {k.replace("doubler", "breaker"): v for k, v in PLUGIN.items()}
     git(root, "checkout", "-q", "main")
     base, head = change(root, breaker)
-    report = ag.gate(root, base, head)
+    report = ag.gate(root, base, head, on_check=lambda name, ok=None: told.append((name, ok)))
     assert report["verdict"] == "fail"
     assert any("harness check validators_bench does not pass" in r for r in report["reasons"])
+    assert told[-1] == ("validators_bench", False)
 
 
 

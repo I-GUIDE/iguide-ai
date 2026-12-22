@@ -12,7 +12,7 @@
 // is the one place to look.
 import { useEffect } from 'react';
 import { useShell } from '../../shell/ShellContext';
-import type { FrontendPlugin, PluginHost } from '../../shell/plugin';
+import type { FrontendPlugin, PluginHost, Shell } from '../../shell/plugin';
 import { createStore, useStore } from '../../shell/store';
 import { badgeTitle, bellTitle, noticeFor, shouldNotify, type Notice, type Permission } from './model';
 
@@ -40,14 +40,14 @@ function away(): boolean {
   return document.hidden || (typeof document.hasFocus === 'function' && !document.hasFocus());
 }
 
-function show(n: Notice, thread: string): void {
+function show(n: Notice, shell: Shell): void {
   store.set((s) => ({ ...s, count: s.count + 1, waiting: s.waiting || n.kind === 'approval' || n.kind === 'question' }));
   const N = api();
   if (!N || N.permission !== 'granted') return;
   try {
     // One per conversation: a newer notice replaces the one before it rather than stacking.
-    const note = new N(n.title, { body: n.body, tag: `iguide-agent-${thread}`, requireInteraction: n.kind === 'approval' });
-    note.onclick = () => { try { window.focus(); } catch { /* */ } note.close(); };
+    const note = new N(n.title, { body: n.body, tag: `iguide-agent-${shell.threadId()}`, requireInteraction: n.kind === 'approval' });
+    note.onclick = () => { try { window.focus(); shell.showChat(); } catch { /* */ } note.close(); };
   } catch { /* a browser that allows only service-worker notifications: the title still counts */ }
 }
 
@@ -115,7 +115,7 @@ export const plugin: FrontendPlugin = {
         const shell = h.shell();
         if (!n || !shouldNotify(shell.pref<boolean>(PREF, false) === true, document.hidden,
                                     typeof document.hasFocus !== 'function' || document.hasFocus(), !!shell.replay)) return;
-        show(n, shell.threadId());
+        show(n, shell);
       };
       return {
         request() { sent = true; },

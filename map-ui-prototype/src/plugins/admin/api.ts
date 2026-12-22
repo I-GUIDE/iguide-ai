@@ -1,12 +1,32 @@
 // Admin mode's routes (architecture stage 168): start a run, list the caller's runs, read one.
 import { type AgentConfig, CREDENTIALS, absoluteUrl, authHeaders } from '../../agentClient';
 import { withTokenRetry } from '../../auth';
+import type { AdminEvent } from './timeline';
+
+/** One run of tests in the gate's report. `failures` has the end of what the first few printed. */
+export interface TestRun {
+  ok?: boolean; passed?: number; failed?: number; errors?: number; summary?: string;
+  failing?: string[]; failures?: { test: string; output: string }[]; fail_on_base_too?: string[];
+}
+interface PageCheck { name: string; ok: boolean; tail?: string }
+/** What the gate found of a change (`admin_gate.gate`), as far as the page reads it. */
+export interface GateReport {
+  verdict?: string; reasons?: string[]; package?: string | null; changed?: { status: string; path: string }[];
+  /** What a person has to judge before it is merged. */
+  review?: string[];
+  doc?: { ok: boolean; reason?: string };
+  tests?: {
+    skipped?: string; base_suite?: TestRun & { ok: boolean }; own_tests?: TestRun & { ok: boolean };
+    rewritten_tests?: TestRun & { ok: boolean }; own_tests_on_base?: { ran?: boolean; fails_without_the_change?: boolean };
+    harness?: { name: string; ok: boolean; summary: string; tail?: string }[];
+  };
+  frontend?: { ok: boolean; reason?: string; tsc?: { ok: boolean; tail?: string }; base_checks?: PageCheck[]; own_checks?: PageCheck[] };
+}
 
 export interface AdminJob {
   id: string; task: string; state: string; verdict?: string; pr_url?: string; error?: string;
   branch?: string; base?: string; head?: string; created?: number; updated?: number;
-  report?: { reasons?: string[]; protected?: Record<string, string[]>; scope?: string; package?: string | null };
-  transcript?: string; dry_run?: boolean; pr_preview?: string; diff?: string;
+  report?: GateReport; dry_run?: boolean; pr_preview?: string; diff?: string;
   messages?: string[]; rounds?: number; tree?: string; promoted?: boolean; scope?: AdminScope;
 }
 
@@ -31,15 +51,19 @@ async function call(cfg: AgentConfig, path: string, init: RequestInit = {}): Pro
   });
 }
 
-export const listJobs = (cfg: AgentConfig): Promise<{ jobs: AdminJob[] }> => call(cfg, '/agent/admin/changes');
+/** Where a change is proposed to here, whether it may touch the page, and why none can be made
+ *  (empty when one can). */
+export interface About { repo: string; base: string; page: boolean; checks_s?: number | null; why_not: string }
+export const listJobs = (cfg: AgentConfig): Promise<{ jobs: AdminJob[]; about?: About }> => call(cfg, '/agent/admin/changes');
 export const getJob = (cfg: AgentConfig, id: string): Promise<AdminJob> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}`);
-export const startJob = (cfg: AgentConfig, task: string, base: string, dryRun = false,
-  scope: AdminScope = 'plugin'): Promise<AdminJob> =>
+/** Nothing is proposed until the admin says so on the run's page: the server calls that a dry run. */
+export const startJob = (cfg: AgentConfig, task: string, scope: AdminScope, base: string): Promise<AdminJob> =>
   call(cfg, '/agent/admin/changes', { method: 'POST',
-    body: JSON.stringify({ task, ...(base ? { base } : {}), ...(dryRun ? { dryRun: true } : {}),
-      ...(scope !== 'plugin' ? { scope } : {}) }) });
-import type { AdminEvent } from './timeline';
+    body: JSON.stringify({ task, scope, dryRun: true, ...(base ? { base } : {}) }) });
+/** Forget an ended run that proposed nothing, with the change it kept. */
+export const deleteJob = (cfg: AgentConfig, id: string): Promise<unknown> =>
+  call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
 /** The run's timeline after event `after` (stage 174), with its state; `done` once it will not move. */
 export const getEvents = (cfg: AgentConfig, id: string, after: number): Promise<{ events: AdminEvent[]; state: string; done: boolean }> =>

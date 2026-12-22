@@ -26,39 +26,37 @@ export function TryView({ job, shown }: { job: AdminJob; shown: boolean }) {
     return () => clearInterval(timer);
   }, [going, job.tree, job.state]);
 
-  const start = <button type="button" className="demoback" onClick={() => void act(startTry)}>
-    {trial?.state === 'none' ? 'Start it' : 'Start it again'}</button>;
   const address = `${location.pathname}?try=${job.id}`;
+  const over = trial?.state === 'stopped' || trial?.state === 'failed';
+  // Behind another view it stays, out of sight at full size: closing it would end the conversation in it.
   return (
-    <div className="admin-try" hidden={!shown && trial?.state !== 'ready'} style={shown ? undefined : { visibility: 'hidden' }}>
-      {problem && <div className="viewpane-errors" role="status">{problem}</div>}
+    <div className={`adm-try${shown ? '' : ' behind'}`} hidden={!shown && trial?.state !== 'ready'}>
+      {problem && <p className="adm-problem" role="status">{problem}</p>}
       {trial?.state === 'ready' ? (<>
-        <div className="admin-try-bar">
+        <div className="adm-try-bar">
           {trial.current === false
-            ? <><span><strong>The run has moved on.</strong> This is still the change as it was in round {trial.round}.</span>
-                <button type="button" className="demoback" onClick={() => void act(startTry)}>Try the new one</button></>
+            ? <><span><strong>The change has moved on.</strong> The agent below is an earlier version of it.</span>
+                <button type="button" className="adm-link" onClick={() => void act(startTry)}>Try the new one</button></>
             : <span>The agent below runs this change. Ask it something.</span>}
           <a href={address} target="_blank" rel="noreferrer">Open in its own tab</a>
-          <button type="button" className="demoback" onClick={() => void act(stopTry)}>Stop</button>
+          <button type="button" className="adm-link" onClick={() => void act(stopTry)}>Stop</button>
         </div>
         {/* A new address for each start: the page in the frame belongs to one changed agent. */}
-        <iframe key={trial.started} className="viewpane-frame" src={address} title="The changed agent" />
-      </>) : (
-        <div className="admin-try-start">
-          {trial && going && <p role="status"><span className="tl-spinner" aria-hidden="true" />{trial.state === 'preparing'
-            ? 'Building the changed agent…' : 'Starting the changed agent…'} Usually under a minute.</p>}
-          {trial && !going && (<>
-            <p>Use this change before anyone merges it: a second agent is started from it, beside the deployed
-              one, and this page opens on it. It has no conversations and files but those you give it, and keeps
-              nothing when it ends.</p>
-            {trial.missing.length > 0 && <p>It does not have {trial.missing.join(', ')}.</p>}
-            {trial.state === 'stopped' && <p>{trial.error || 'It was stopped.'}</p>}
-            {trial.state === 'failed' && <p className="tl-error">{trial.error}</p>}
-            {trial.why_not ? <p className="tl-error">{trial.why_not}</p> : <p>{start}</p>}
-            {trial.log && <details><summary>Its log</summary><pre className="tl-code">{trial.log}</pre></details>}
-          </>)}
+        <iframe key={trial.started} src={address} title="The changed agent" />
+      </>) : trial && (going ? (
+        <div className="adm-ask"><p className="adm-now" role="status"><span className="tl-spinner" aria-hidden="true" />
+          <span>{trial.state === 'preparing' ? 'Building the changed agent.' : 'Starting it.'} Usually under a minute.</span></p></div>
+      ) : (
+        <div className="adm-ask">
+          {over && <p className={trial.state === 'failed' ? 'tl-error' : ''}>{trial.error || 'It was stopped.'}</p>}
+          <p>Use the change before anyone merges it. A second agent starts with the change in it, and you use it here as a user
+            would. It begins with no conversations or files, and keeps nothing when it ends.</p>
+          {trial.missing.length > 0 && <p>It does not have {trial.missing.join(', ')}.</p>}
+          {trial.why_not ? <p className="tl-error">{trial.why_not}</p>
+            : <button type="button" className="adm-go" onClick={() => void act(startTry)}>{over ? 'Start it again' : 'Start it'}</button>}
+          {trial.log && <details><summary>What it printed</summary><pre className="tl-code">{trial.log}</pre></details>}
         </div>
-      )}
+      ))}
     </div>
   );
 }
