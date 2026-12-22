@@ -23,6 +23,10 @@ agent"). The front answers one route itself and forwards every other one:
     (``gateway/turns.py``), so the model proxy attributes the turn's calls by the gateway's own
     sign-in.
 
+    A turn whose page may leave it and come back (``turnKey``, ``gateway/turn_jobs.py``) is the
+    front's job: the relay runs to its end whoever reads, and the front answers
+    ``/agent/chat/turns``. The agent is never told the key.
+
 Storage (G3b, ``AGENT_GATEWAY_STORAGE=1``)
     Conversations, traces, file upload and download, examples and the admin usage routes are
     answered here, by the agent's own view functions (taken from ``api.server``'s URL map, so a
@@ -86,7 +90,7 @@ from typing import Any, Callable, Dict, Iterator, Optional
 import requests
 from flask import Flask, Response, jsonify, request, stream_with_context
 
-from gateway import agent_pool, checks, request_contract, signin
+from gateway import agent_pool, checks, request_contract, signin, turn_jobs
 
 logger = logging.getLogger("gateway.front")
 
@@ -123,7 +127,7 @@ def _install_cors() -> None:
     from flask_cors import CORS
 
     origins = request_contract.cors_allowed_origins()
-    resources = {r"/agent/chat/stream": {"origins": origins}}
+    resources = {r"/agent/chat/stream": {"origins": origins}, r"/agent/chat/turns(/.*)?$": {"origins": origins}}
     # The storage routes too, for when the front answers them. A forwarded response already
     # carries the agent's headers, and flask_cors leaves a response that has them alone.
     for prefix in (*STORAGE_PREFIXES, ACCOUNT_PREFIX):
@@ -211,7 +215,7 @@ def decide_turn(data: Dict[str, Any], user: Any) -> Dict[str, Any]:
     # gatewayMemory is the front's alone: a client's own copy would put words in the user's past.
     registry = plugins.registry()
     for key in ("chatOnly", "chat_only", "createMode", "create_mode", MEMORY_KEY,
-                *registry.request_fields()):
+                *turn_jobs.FIELDS, *registry.request_fields()):
         out.pop(key, None)
     out["chatOnly"] = chat_only
     if wants_create and not chat_only and not service_key and (
@@ -399,6 +403,10 @@ def chat_stream():
     except RuntimeError:
         return jsonify({"error": "Server misconfiguration: API key not set"}), 500
     data = request.get_json(silent=True) or {}
+    try:
+        key = turn_jobs.key_in(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     query = data.get("userQuery") if data.get("userQuery") is not None else data.get("user_input")
     if str(query or "").strip():
         refusal = request_contract._daily_limit_refusal(user)
@@ -421,8 +429,14 @@ def chat_stream():
     if request.headers.get("Origin"):
         headers["Origin"] = request.headers["Origin"]
     lease_stack = ExitStack()   # the user's agent, counted in flight until the response closes
+    job = turn_jobs.claim(key, user, data) if key else None
+    if job:
+        lease_stack.callback(job.drop)          # the turn did not begin: its key is free again
+    elif key:
+        return turn_jobs.reading(key, user)     # the same request, sent again
     agent_url, refusal = _user_agent_url(user, lease_stack, turn=True)
     if refusal:
+        lease_stack.close()
         return refusal
     try:
         upstream = _session().post(f"{agent_url}/internal/agent/chat/stream",
@@ -507,6 +521,9 @@ def chat_stream():
             upstream.close()
             lease_stack.close()
 
+    if job and upstream.ok:
+        job.run(relay)
+        return turn_jobs.reading(key, user)
     response = Response(stream_with_context(relay()), status=upstream.status_code,
                         headers=out_headers)
     # A response whose body is never read never runs relay's finally; this runs either way.
@@ -646,6 +663,7 @@ def main(argv: Optional[list] = None) -> None:
 
 _install_cors()
 _install_storage_routes()
+app.register_blueprint(turn_jobs.make_blueprint())
 
 __all__ = ["app", "decide_turn", "principal_header", "load_history", "cut_history", "write_record",
            "storage_enabled", "STORAGE_ENV", "signin_enabled", "SIGNIN_ENV", "main"]

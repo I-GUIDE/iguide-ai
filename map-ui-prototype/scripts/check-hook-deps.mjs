@@ -9,6 +9,8 @@
  *   runLive          omitted `snapshotSession` -> every turn skipped the server save and then
  *                                                 redrew the history from the local cache
  *
+ * (`snapshotSession` is `saveRecord` since stage 361, and a turn reads it through a ref.)
+ *
  * All three share a shape: the value is false/null on the first render and becomes real once
  * `/agent/ui-config` and `/agent/whoami` answer. A callback memoised before that keeps the
  * pre-identity world forever, and the symptom never points at the closure — it looks like a
@@ -26,7 +28,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const FILES = [join(here, '..', 'src', 'App.tsx')];
 
 // Values that are one thing before the deployment answers and another after.
-const WATCHED = ['tokenMode', 'demoMode', 'viewer', 'snapshotSession', 'refreshSessions',
+const WATCHED = ['tokenMode', 'demoMode', 'viewer', 'saveRecord', 'refreshSessions',
                  'restoreSession'];
 
 let problems = 0;

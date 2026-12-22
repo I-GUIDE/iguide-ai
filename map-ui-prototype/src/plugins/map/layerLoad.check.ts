@@ -4,7 +4,7 @@
  * screenshot can explain. On 2026-10-17 (round r59) the route GeoJSON held bare NaN, JSON.parse
  * threw "Unexpected token 'N'", an empty `catch {}` in onMapLayer swallowed it, and the answer
  * said the route was on a map that had nothing on it. The body below is the r59 shape. */
-import { loadLayerData, undrawnLine, type LayerLoad } from './layerLoad';
+import { inOrder, loadLayerData, undrawnLine, type LayerLoad } from './layerLoad';
 
 let bad = 0;
 const ok = (label: string, cond: boolean, got: unknown) => {
@@ -61,6 +61,22 @@ const inline = await loadLayerData(JSON.parse(route('[]')), undefined,
 ok('an inline layer draws without a fetch', 'fc' in inline, Object.keys(inline));
 const nothing = await loadLayerData(undefined, undefined, async () => { throw new Error('no'); });
 ok('an event with no data and no url is said', /no data/.test(problem(nothing)), problem(nothing));
+
+// A turn that is read again brings its layers in one moment, and each is still put where it was sent.
+const after = <T,>(ms: number, got: T) => new Promise<T>((r) => setTimeout(() => r(got), ms));
+const put: string[] = [];
+const next = inOrder(60);
+const say = (what: string) => put.push(what);
+await Promise.all([next(after(30, 'polygons'), say), next('points', say), next(null, () => say('points renamed')),
+                   next(Promise.reject(new Error('gone')), say).catch(() => {}), next('last', say)]);
+ok('what is ready first waits for what was sent before it, past one that fails',
+   put.join() === 'polygons,points,points renamed,last', put);
+put.length = 0;
+const stalled = next(after(200, 'stalled'), say);
+await next('small', say);
+ok('one that stalls does not hold the rest back', put.join() === 'small', put);
+await stalled;
+ok('  ...and is put when it comes', put.join() === 'small,stalled', put);
 
 if (bad) { console.error(`\n${bad} check(s) failed`); process.exit(1); }
 console.log('\nall layer-load checks passed');

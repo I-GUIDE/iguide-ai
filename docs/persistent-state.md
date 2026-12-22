@@ -29,6 +29,7 @@ library. The VM then ran `prototype` at `23cfd02`, which includes the extraction
 | User examples | the same volume, `/app/agent_chat_files/examples/` | examples users wrote for the Spatial Analysis tab: definitions, their data files, each user's "Shared with me" list | `owner_id` on the definition; share token; `published` (Stage 73) | only the owner's delete; capped at `AGENT_EXAMPLES_MAX_PER_USER` |
 | Code workspaces | `/tmp/iguide_codeexec`, bind-mounted | one working dir per conversation | keyed by conversation and caller (S9.15) | 72-hour TTL |
 | Conversation log | the files volume, `/app/agent_chat_files/conversation_log/` | what a conversation needs to continue: each loop thread's messages, its compaction, the turns, attached file ids and the ledger. On where `AGENT_CONVERSATION_LOG=1`, which `docker-compose.yml` sets (Stage 135) | the file is named by a digest of the owner's thread key (S9.15) | its conversation's delete; `AGENT_CONVERSATION_LOG_TTL_DAYS` (30) since the last write |
+| Turns' events | the files volume, `/app/agent_chat_files/turn_streams/` | what each turn told its page, numbered, so that a page can leave a turn and come back to it (Stage 361). Behind the gateway the front writes them | `owner` in the log's first line | its conversation's delete; 7 days after its last event |
 | Admin runs | the files volume, `/app/agent_chat_files/admin_runs/` | a change that an admin asked for: its record, the whole change as a patch, its timeline, pictures of the page, and the files that came with its messages (Stages 168 and 358) | `owner` in the record | that admin removing it from the list; one with a pull request stays |
 | Admins' GitHub accounts | the files volume, `/app/agent_chat_files/github_links/` | who each admin is on GitHub, and the tokens it issued for them, sealed with `AGENT_GITHUB_LINK_KEY` (Stage 207). Behind the gateway the front writes them and agent-api cannot open them (Stage 359) | `owner` in the record; the file is named by a digest of it | that admin disconnecting the account |
 | Browser cache | IndexedDB `iguide-map-ui` | the client's own copy | `ownerId` on the record | never (per browser) |
@@ -502,6 +503,21 @@ in `.env` turns it off.
 - **Where the delete runs matters under the gateway.** With `AGENT_GATEWAY_STORAGE=1` the front
   answers the delete route. It removes the log only if it shares this volume with the agent.
   Where it does not, the sweep is what removes it.
+
+### Turns' events (since 2026-12-22, Stage 361)
+
+`turn_streams/<key>.sse`, one file for each turn that the map UI asks for (`gateway/turn_jobs.py`). The key is an id
+that the page made and that the browser and the conversation's record keep until the reply is there.
+
+- **What it holds.** The events that the turn's response carried, each with its number: the trace, the layers'
+  descriptors, the answer. A first line says whose turn it is and of which conversation.
+- **Who can reach it.** The turn's own user, through `GET /agent/chat/turns/<key>/events`. Anyone else gets the 404 that an
+  unknown key gets.
+- **Who deletes it.** Deleting the conversation does, where the process that answers the delete may: behind a
+  gateway without `AGENT_GATEWAY_STORAGE` it is the agent, which cannot delete the front's files. A log that
+  was not written to for 7 days is swept, at most hourly, when the next turn begins.
+- **It is not the conversation.** The page saves the reply with its own record (section 1) once it has read
+  it, and the agent's memory never depended on it. Losing a log costs the page a reply that it has not read yet.
 
 ### User examples (since 2026-10-16, Stage 73)
 

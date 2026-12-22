@@ -130,6 +130,32 @@ in-memory) checkpointer and a decision about turn identity. Until then use stick
 publish the concurrent-session ceiling. Recoverability and cross-turn resumption look like the
 same feature and are not.
 
+**How many turns at once** ([stage 361](agent-architecture-changes.md#stage-361)):
+
+| Variable | Default | What it limits |
+|---|---|---|
+| `AGENT_MAX_TURNS` | 8 | turns that work at the same time; 0 is no limit |
+| `AGENT_MAX_TURNS_PER_USER` | 3 | the same, of one signed-in user |
+
+The other turns wait in order, and their pages say so. When 32 wait, the next is told that the agent is busy.
+Choose the numbers by what the machine and the model provider carry, not by the threads: the page's requests
+wait on at most 40 of the server's 64. A client that sends no `turnKey` is different. Its response holds a thread for as long as its
+turn works or waits. So with such clients and more than about 24 places, raise `--threads` too (the `CMD` of `rag_pipeline/Dockerfile`, and
+the `gateway` service's command in `docker-compose.yml`).
+
+**Before a restart, wait until no turn is under way.** A restart ends them all, though since stage 361 each page says so.
+
+```bash
+until curl -s http://127.0.0.1:3500/health | grep -Eq '"turns": ?\{"waiting": ?0, ?"working": ?0\}'; do sleep 5; done
+```
+
+```bash
+docker compose up -d --no-deps --force-recreate agent-api
+```
+
+The same count holds for a restart of the gateway's front, which relays these turns. Without `--no-deps` the services that
+agent-api depends on are recreated as well, and the outage is longer.
+
 ---
 
 ## 6. Verifying a deployment

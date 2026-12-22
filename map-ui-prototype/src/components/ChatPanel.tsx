@@ -47,6 +47,8 @@ export interface ChatMessage {
   layers?: { id: string; label: string; source: string }[];
   response?: any;
   streaming?: boolean;
+  /** While it streams: the turn's name at the server, by which a page that comes back reads it again (stage 361). */
+  turnKey?: string;
   /** The question this turn ended on, when it ended on one (question.ts). Its options are
    *  buttons while it is the last message; once the user has replied it is just text. */
   question?: AgentQuestion;

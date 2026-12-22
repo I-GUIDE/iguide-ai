@@ -219,7 +219,7 @@ def test_truncate_memory_keeps_the_first_entries(monkeypatch):
             return {"_source": {"chat_history": [{"userQuery": "a"}, {"userQuery": "b"},
                                                  {"userQuery": "c"}]}}
 
-        def update(self, index, id, body):
+        def update(self, index, id, body, retry_on_conflict=None):
             updates.append(body["doc"]["chat_history"])
 
     monkeypatch.setattr(mm, "_get_opensearch_client", lambda: Client())

@@ -79,12 +79,13 @@ setRefreshUrl('');
 
 // --- the local copies -------------------------------------------------------------------
 const records = [
-  { id: 'sess-a', memoryId: MID },          // the usual token-mode cache entry
-  { id: 'sess-b', memoryId: 'another' },
-  { id: MID, memoryId: null },              // keyed by the memoryId itself
-  { id: 'sess-c' },                          // never reached the server
+  { id: 'sess-a', memoryId: MID, threadId: 't-a' },      // the usual token-mode cache entry
+  { id: 'sess-b', memoryId: 'another', threadId: 't-b' },
+  { id: MID, memoryId: null, threadId: 't-c' },          // keyed by the memoryId itself
+  { id: 'sess-c', threadId: 't-d' },                     // never reached the server
+  { id: 'sess-d', memoryId: null, threadId: MID },       // left before its first reply had come
 ];
-eq('copies are found by memoryId, not only by key', localCopiesOf(records, MID), ['sess-a', MID]);
+eq('copies are found by memoryId, not only by key', localCopiesOf(records, MID), ['sess-a', MID, 'sess-d']);
 eq('an empty id matches nothing', localCopiesOf(records, ''), []);
 
 if (bad) { console.error(`${bad} check(s) failed`); process.exit(1); }

@@ -54,6 +54,32 @@ export async function loadLayerData(
   return { fc };
 }
 
+/** True once every promise has settled, false if `ms` passes first. */
+export async function settledWithin(ps: Promise<unknown>[], ms: number): Promise<boolean> {
+  if (!ps.length) return true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      Promise.allSettled(ps).then(() => true),
+      new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), ms); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Puts things on the map in the order they were sent, though their downloads run side by side (stage 361). Each waits
+ *  for those before it, but at most `ms`, so that one that stalls does not hold the rest back. */
+export function inOrder(ms: number): <T>(ready: T | Promise<T>, put: (got: T) => void) => Promise<void> {
+  let last: Promise<unknown> = Promise.resolve();
+  return (ready, put) => {
+    const before = settledWithin([last], ms);
+    const mine = Promise.all([ready, before]).then(([got]) => put(got));
+    last = Promise.allSettled([mine, before]);
+    return mine;
+  };
+}
+
 /** The trace line and answer-card note for a layer that did not draw. */
 export function undrawnLine(label: string, problem: string): string {
   return `map: ${label} could not be loaded (${problem}), so it is not on the map`;

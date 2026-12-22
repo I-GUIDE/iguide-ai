@@ -729,6 +729,12 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .chats-title { font-size: 13.5px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chats-meta { font-size: 11.5px; color: var(--muted); }
 .chats-deleting { padding: 0 10px; }
+/* A conversation that was left while its reply was running. */
+.chats-reply { font-weight: 600; color: var(--link); }
+.chats-reply.running::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px;
+  border-radius: 50%; background: #c99a06; animation: tl-pulse 1s ease-in-out infinite; }
+.chats-reply.cut { color: #b42318; }
+@media (prefers-reduced-motion: reduce) { .chats-reply.running::before { animation: none; } }
 .chats-del { border: 0; background: none; color: #9aa0a6; font-size: 16px; cursor: pointer;
   padding: 4px 10px; box-shadow: none; }
 .chats-del:hover:not(:disabled) { color: #b42318; background: none; }

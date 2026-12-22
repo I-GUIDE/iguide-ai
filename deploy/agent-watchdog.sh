@@ -10,7 +10,7 @@
 #
 #   * `restart: unless-stopped` restarts a container that EXITS. A wedged container never exits.
 #   * gunicorn's `--timeout 600` kills a worker stuck in a REQUEST, not one stuck in I/O
-#     inside a thread (the deployment runs `--threads 4`, one worker).
+#     inside a thread (the deployment runs one worker with many threads).
 #   * Docker records the health status and takes no action on it. That is by design; the
 #     restarting is somebody else's job. This script is that somebody.
 #
@@ -37,10 +37,10 @@ set -uo pipefail
 
 WATCH_CONTAINERS="${WATCH_CONTAINERS:-agent-api mcp-server embedding-server}"
 
-# How long a container must stay unhealthy before we restart it. Generous on purpose: a
-# streaming agent turn can occupy a worker thread for minutes, and with `--threads 4` four
-# concurrent long turns can make a HEALTHY service look unresponsive. Ten minutes of
-# continuous failure is pathological; two minutes is a busy afternoon.
+# How long a container must stay unhealthy before we restart it. Generous on purpose: a restart
+# ends every turn under way. Until stage 361 four long turns took all four threads and made a
+# HEALTHY service look unresponsive; now /health always has a thread, but a machine whose
+# processors are all busy can still answer late. Ten minutes of continuous failure is pathological.
 UNHEALTHY_SECONDS="${UNHEALTHY_SECONDS:-600}"
 
 # Flap guard. If restarting did not fix it, restarting again will not either — past this many

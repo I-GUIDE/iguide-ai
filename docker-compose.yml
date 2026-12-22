@@ -355,7 +355,7 @@ services:
     container_name: gateway
     logging: *journald-logging
     command: ["python", "-m", "gateway.own_secrets", "gateway",
-              "gunicorn", "--bind", "0.0.0.0:5080", "--threads", "8", "--timeout", "600",
+              "gunicorn", "--bind", "0.0.0.0:5080", "--threads", "64", "--timeout", "600",
               "--access-logfile", "-", "--error-logfile", "-", "gateway.front.server:app"]
     ports:
       - "127.0.0.1:3501:5080"

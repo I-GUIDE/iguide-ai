@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
-import { countsLine, filterByTitle, groupByDay } from '../chatList';
+import { countsLine, filterByTitle, groupByDay, REPLY } from '../chatList';
 import type { SessionSummary } from '../sessionStore';
 import { TRY_RUN } from '../tryRun';
 
@@ -11,10 +11,14 @@ import { TRY_RUN } from '../tryRun';
 // which differs in token mode. The list, its refresh, a new conversation and the delete itself are
 // the shell's (App.tsx); this draws them, and adds the search and the day groups.
 
+type Replies = Record<string, string>;
+
 interface Props {
   sessions: SessionSummary[];
   busy: boolean;
   tokenMode: boolean;
+  /** How turns stand at the server, by their keys; null when it cannot say. */
+  askReplies: (keys: string[]) => Promise<Replies | null>;
   isOpen: (id: string) => boolean;
   onOpen: (id: string) => void;
   onNew: () => void;
@@ -27,8 +31,32 @@ interface Props {
   onDelete: (id: string) => void;
 }
 
+/** How the replies stand that other conversations were left waiting for: asked while one is still running and the page
+ *  is being looked at. */
+function useReplies(keys: string, ask: Props['askReplies']): Replies {
+  const [replies, setReplies] = useState<Replies>({});
+  useEffect(() => {
+    if (!keys) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let over = false;
+    const look = async () => {
+      if (document.hidden) return;
+      const got = await ask(keys.split(','));
+      if (over) return;
+      if (got) setReplies(got);
+      clearTimeout(timer);
+      if (!got || Object.values(got).includes('running')) timer = setTimeout(look, 5000);
+    };
+    void look();
+    document.addEventListener('visibilitychange', look);
+    return () => { over = true; clearTimeout(timer); document.removeEventListener('visibilitychange', look); };
+  }, [keys, ask]);
+  return replies;
+}
+
 export function ChatsSection(p: Props) {
   const [query, setQuery] = useState('');
+  const replies = useReplies(p.sessions.filter((s) => s.turnKey && !p.isOpen(s.id)).map((s) => s.turnKey).join(','), p.askReplies);
   const shown = useMemo(() => filterByTitle(p.sessions, query), [p.sessions, query]);
   const groups = useMemo(() => groupByDay(shown), [shown]);
   return (
@@ -58,12 +86,17 @@ export function ChatsSection(p: Props) {
           <ul className="chats-list">
             {g.rows.map((s) => {
               const open = p.isOpen(s.id);
+              const reply = open || !s.turnKey ? undefined : replies[s.turnKey];
+              const running = open ? p.busy : reply === 'running';
               return (
                 <li key={s.id} className={`chats-row${open ? ' current' : ''}`}>
                   <button type="button" className="chats-open" onClick={() => p.onOpen(s.id)}
                           title={`${s.title}: open and continue`} aria-current={open ? 'true' : undefined}>
                     <span className="chats-title">{s.title}</span>
-                    <span className="chats-meta">{countsLine(s, g.group)}</span>
+                    <span className="chats-meta">
+                      {reply && <><span className={`chats-reply ${reply}`}>{REPLY[reply]}</span>{' · '}</>}
+                      {countsLine(s, g.group)}
+                    </span>
                   </button>
                   {p.confirmDelete === s.id ? (
                     <span className="chats-confirm" role="group" aria-label="Confirm delete">
@@ -76,8 +109,8 @@ export function ChatsSection(p: Props) {
                   ) : (
                     // A turn still running here ends with a save that would recreate it.
                     <button type="button" className="chats-del" aria-label={`Delete "${s.title}"`}
-                      disabled={p.busy && open}
-                      title={p.busy && open
+                      disabled={running}
+                      title={running
                         ? 'Wait for the answer to finish before deleting this conversation'
                         : 'Delete this conversation'}
                       onClick={() => p.onAskDelete(s.id)}>×</button>

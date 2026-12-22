@@ -8,8 +8,9 @@ import { SegmentedControl } from './components/SegmentedControl';
 import { isPlatformVariant } from './uiVariant';
 import { Splitter } from './components/Splitter';
 import {
-  streamChat, cancelTurn, uploadFiles, absoluteUrl, newThreadId, fetchModels, fetchUiConfig, fetchAgentFile,
-  type AgentConfig, type FileRecord, type ModelCatalogue,
+  streamChat, resumeTurn, cancelTurn, turnStates, uploadFiles, absoluteUrl, newThreadId, newTurnKey, fetchModels,
+  fetchUiConfig, fetchAgentFile,
+  type AgentConfig, type FileRecord, type ModelCatalogue, type StreamHandlers, type StreamResult,
   type TraceLine } from './agentClient';
 import { host } from './shell/host';
 import { MainPanes } from './shell/MainPanes';
@@ -28,7 +29,8 @@ import { layerVerdicts, type ReplayMeta } from './replay';
 import { TryStrip } from './components/TryStrip';
 import { TRY_RUN } from './tryRun';
 import {
-  deleteLocalCopies, deleteSession, listSessions, loadSession, newSessionId, rerenderMessages, saveSession, titleFor, withoutPageNotices,
+  closeUnread, deleteLocalCopies, deleteSession, listSessions, loadSession, newSessionId, NO_ANSWER, openHere, rememberOpen,
+  rerenderMessages, saveSession, titleFor, waitingFor, withoutPageNotices,
   type SessionSummary, type StoredSession,
 } from './sessionStore';
 
@@ -99,6 +101,53 @@ function loadCfg(): Saved {
 function readChatW(v: unknown): number {
   const n = Math.round(Number(v));
   return Number.isFinite(n) ? Math.max(n, CHAT_W_MIN) : CHAT_W_DEFAULT;
+}
+
+/** Whether conversations are kept here: a replayed recording is nobody's, and a try's (stage 345) is not kept. */
+const KEEPS = !REPLAY_KEY && !TRY_RUN;
+
+/** The conversation that a turn, an upload or a save belongs to. Opening another one replaces the object, so what is
+ *  still under way for this one goes on with its own ids and files, not with those of the one on screen. */
+interface Conversation {
+  /** Of its record in this browser. The server already owns the conversational memory, by `memoryId ?? threadId`; this
+   *  is the client remembering which conversations exist. */
+  id: string;
+  threadId: string;
+  memoryId: string | null;
+  /** EVERY file uploaded in it. `pending` is emptied once a turn attaches them server-side, but a RESTORED
+   *  conversation has to re-attach them all: the analysis tools only load when files are attached, so without this a
+   *  restored conversation loses the whole toolkit. */
+  fileIds: string[];
+  pending: string[];
+}
+const newConversation = (): Conversation => ({
+  id: newSessionId(), threadId: newThreadId(), memoryId: null, fileIds: [], pending: [] });
+
+/** A turn on the page (stage 361), or a panel button's run, which may go on beside one. The turn itself runs at the
+ *  server. */
+interface Turn {
+  conv: Conversation;
+  /** Its name at the server, by which it is read again. A panel button's run is no turn there and has none. */
+  key?: string;
+  /** The server's id for it, which Stop cancels. */
+  id?: string;
+  /** Whether the server has begun it, as far as the page knows. */
+  begun?: boolean;
+  /** The conversation as it is saved while the reply runs, and what was saved of it so far. */
+  rec?: StoredSession;
+  saved: Promise<unknown>;
+  stopped?: boolean;
+  /** The page shows another conversation now, and whatever still arrives for this one changes nothing on it. */
+  left?: boolean;
+  /** The page could not read on, though the turn may go on. Its record keeps the turn's name, to be read again. */
+  unread?: boolean;
+  /** Aborted when the page stops listening: the user pressed Stop, or left the conversation. */
+  ctl: AbortController;
+  parts: TurnHooks[];
+  trace: TraceLine[];
+  addTrace(line: TraceLine): void;
+  /** Change its message, or the one `back` before it. */
+  patch(up: Partial<ChatMessage>, back?: number): void;
 }
 
 export default function App() {
@@ -172,20 +221,9 @@ export default function App() {
     { role: 'agent', text: greeting() },
   ]);
 
-  const threadRef = useRef<string>(newThreadId());
-  // One local history record per conversation. The server already owns the conversational
-  // memory (keyed by memoryId); this is the client remembering which conversations exist.
-  const sessionIdRef = useRef<string>(newSessionId());
-  // EVERY file uploaded in this session. pendingFileIds is cleared once a turn attaches them
-  // server-side, but a RESTORED session has to re-attach them all: the analysis tools only
-  // load when files are attached, so without this a restored session loses the whole toolkit.
-  const sessionFileIds = useRef<string[]>([]);
+  const convRef = useRef<Conversation>(newConversation());
+  const turnRef = useRef<Turn | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const memoryRef = useRef<string | null>(null);
-  const pendingFileIds = useRef<string[]>([]);
-  const abortRef = useRef<AbortController | null>(null);
-  // The running turn's server id (the stream's first event), so Stop can end it there too.
-  const turnIdRef = useRef<string | null>(null);
   // file_id → filename, so a trace row says "Inspecting buildings.geojson", not the id.
   const fileNames = useRef(new Map<string, string>());
 
@@ -212,9 +250,11 @@ export default function App() {
   // stops at its next step. Aborting the fetch alone left both running for minutes. The abort
   // does not wait for the cancel call, so Stop is instant whatever the server answers.
   const stopTurn = useCallback(() => {
-    const id = turnIdRef.current;
-    if (id) void cancelTurn(asAgentConfig(), id);
-    abortRef.current?.abort();
+    const turn = turnRef.current;
+    if (!turn) return;
+    turn.stopped = true;
+    if (turn.id) void cancelTurn(asAgentConfig(), turn.id);     // without an id yet: as soon as it has one (`receive`)
+    turn.ctl.abort();
   }, [asAgentConfig]);
   // DEMO_MODE on the server: the API key is not enforced and the connection settings are hidden,
   // so a link can be handed to an audience without also handing them a credential to paste.
@@ -285,13 +325,14 @@ export default function App() {
     }
   }, [models, cfg.model, cfg.provider, demoMode, pushMsg]);
   // --- local chat history: snapshot, restore, continue ------------------------------
-  // Saved after each turn rather than on every keystroke: a turn is the unit a user would
+  // Saved when a turn is asked, with the turn's name in place of its answer, and again when it
+  // has ended (stage 361). Never on a keystroke or an event: a turn is the unit a user would
   // expect to come back to, and it keeps writes off the streaming path.
   //
   // This ref is assigned DURING RENDER, so it holds what React last rendered, not what was last
-  // set. snapshotSession reads it, which is why it runs from an effect after the commit (below),
-  // never straight from runLive. A plugin's part of the record (the map's layers) comes from its
-  // own store, which is current the moment it is set.
+  // set. An ended turn is saved from it, which is why that runs from an effect after the commit
+  // (below), never straight from the turn. A plugin's part of the record (the map's layers) comes
+  // from its own store, which is current the moment it is set.
   const messagesRef = useRef(messages); messagesRef.current = messages;
   /** Where the history list comes from.
    *
@@ -325,6 +366,7 @@ export default function App() {
           messageCount: c.messageCount ?? 0,
           layerCount: c.layerCount ?? 0,
           fileCount: c.fileCount ?? 0,
+          turnKey: c.turnKey ?? undefined,
         })));
         return;
       }
@@ -340,41 +382,49 @@ export default function App() {
     apply(await listSessions(viewerRef.current));
   }, [tokenMode, asAgentConfig]);
 
-  const snapshotSession = useCallback(() => {
-    const msgs = messagesRef.current;
-    if (!msgs.some((m) => m.role === 'user')) return;   // nothing worth listing yet
+  /** A conversation as it is saved, with the plugins' part of it as the page has it now. */
+  const recordOf = useCallback((conv: Conversation, msgs: ChatMessage[]): StoredSession => {
     const now = Date.now();
     const rec: StoredSession = {
-      id: sessionIdRef.current,
+      id: conv.id,
       title: titleFor(msgs),
       createdAt: now, updatedAt: now,
-      threadId: threadRef.current,
-      memoryId: memoryRef.current,
+      threadId: conv.threadId,
+      memoryId: conv.memoryId,
       // A notice is about the page, not the conversation: not saved, not counted.
       messages: msgs.filter((m) => !m.notice),
       layers: [],
-      fileIds: [...new Set(sessionFileIds.current)],
+      fileIds: [...new Set(conv.fileIds)],
       model: cfg.model, provider: cfg.provider,
     };
     for (const part of host.list('session')) Object.assign(rec, part.snapshot());
     rec.ownerId = viewerRef.current;
-    void loadSession(rec.id, viewerRef.current).then((prev) => {
-      if (prev) rec.createdAt = prev.createdAt;          // keep the original start time
-      return saveSession(rec);
-    }).then(() => {
-      // Server-side too, keyed by the agent's own memoryId so the record and the conversation
-      // it continues are the same thing. Local stays a cache; this is the copy that survives a
-      // new browser, and the one another device will read.
-      if (tokenMode && viewerRef.current && memoryRef.current) {
-        return putConversation(asAgentConfig(), memoryRef.current, rec).then(() => undefined);
-      }
-      return undefined;
-    }).then(() => refreshSessions());
-  }, [cfg.model, cfg.provider, tokenMode, asAgentConfig, refreshSessions]);
+    return rec;
+  }, [cfg.model, cfg.provider]);
 
-  // One snapshot per finished turn, taken after React commits the turn's last update.
+  const saveHere = useCallback(async (rec: StoredSession) => {
+    const prev = await loadSession(rec.id, viewerRef.current);
+    await saveSession(prev ? { ...rec, createdAt: prev.createdAt } : rec);      // keep the original start time
+  }, []);
+
+  /** Save a conversation in this browser and, in token mode, in the user's account, under the agent's own id for it
+   *  (`at`; null while the agent has none), so the record and the conversation it continues are the same thing. Local
+   *  stays a cache; the account's is the copy that survives a new browser, and the one another device will read. */
+  const saveRecord = useCallback(async (rec: StoredSession, at: string | null) => {
+    await saveHere(rec);
+    if (tokenMode && viewerRef.current && at) {
+      const stored = await putConversation(asAgentConfig(), at, rec);
+      if (stored && convRef.current.id === rec.id) rememberOpen(at);    // a reload opens the account's copy then
+    }
+    void refreshSessions();
+  }, [tokenMode, asAgentConfig, saveHere, refreshSessions]);
+  // Through a ref, for a turn outlives the render it was asked in, and one that was asked before
+  // /agent/ui-config answered would save with that render's `tokenMode: false`.
+  const records = useRef({ recordOf, saveRecord }); records.current = { recordOf, saveRecord };
+
+  // One save per finished turn, taken after React commits the turn's last update.
   //
-  // runLive's `finally` used to call snapshotSession itself. The turn's final patch (the
+  // runLive's `finally` used to save the conversation itself. The turn's final patch (the
   // answer's html, `streaming: false`) and any layer the artifact fallback adds are state
   // updates, and with createRoot React renders them on a later task, so the snapshot read the
   // refs above as they were BEFORE that render. S9.8 measured 5 of 6 turns storing their answer
@@ -383,11 +433,7 @@ export default function App() {
   // layer the fallback drew. `finally` now bumps this counter instead. Every update queued
   // before the bump is rendered no later than the bump, and this effect runs after that commit.
   const [turnsEnded, setTurnsEnded] = useState(0);
-  // Through a ref, not as a dependency: as a dependency, every change to snapshotSession's own
-  // inputs (a drawn region, a model switch, tokenMode once ui-config answers) would save again
-  // with no turn behind it. The ref still hands over the callback from the latest render, so
-  // the save sees this commit's tokenMode, not the one the turn started with.
-  const snapshotRef = useRef(snapshotSession); snapshotRef.current = snapshotSession;
+  const lastTurn = useRef<Turn | null>(null);
   // Once per value of the counter, not once per run of the effect. The counter is 0 on mount,
   // so StrictMode's double mount saves nothing. Fast Refresh re-runs every effect on an edit,
   // whatever its deps, and a plain `if (turnsEnded)` saved again each time: one comment edit
@@ -397,11 +443,165 @@ export default function App() {
   useEffect(() => {
     if (turnsEnded === savedTurns.current) return;
     savedTurns.current = turnsEnded;
-    if (REPLAY_KEY || TRY_RUN) return;   // a replayed recording is nobody's conversation, and a try is not kept
-    snapshotRef.current();
+    const turn = lastTurn.current;
+    const msgs = messagesRef.current;
+    if (!KEEPS || !turn || turn.unread || turn.conv !== convRef.current) return;
+    if (!msgs.some((m) => m.role === 'user')) return;   // nothing worth listing yet
+    const rec = records.current.recordOf(turn.conv, msgs);
+    void turn.saved.then(() => records.current.saveRecord(rec, rec.memoryId ?? (turn.begun ? rec.threadId : null)));
   }, [turnsEnded]);
 
-  const restoreSession = useCallback(async (id: string) => {
+  // ---- A turn on the page: put there, read to its end, ended, or left -------------------------
+  // What is under way on the page: the turn, and what panel buttons run beside it.
+  const running = useRef(new Set<Turn>());
+  /** Put a turn on the page. `open` is the transcript it is asked in; its message comes after that, or at `place`. */
+  const begin = useCallback((key: string | undefined, open: (now: ChatMessage[]) => ChatMessage[], place?: number): Turn => {
+    const trace: TraceLine[] = [];
+    let at = -1;
+    const turn: Turn = {
+      conv: convRef.current, key, ctl: new AbortController(), parts: [], trace, saved: Promise.resolve(),
+      patch: (up, back = 0) => {
+        if (!turn.left) setMessages((now) => now.map((m, i) => (i === at - back ? { ...m, ...up } : m)));
+      },
+      addTrace: (line) => { trace.push(line); turn.patch({ trace: [...trace] }); },
+    };
+    running.current.add(turn);
+    if (key) turnRef.current = turn;
+    setMessages((now) => {
+      const all = open(now);
+      at = place ?? all.length;
+      return [...all.slice(0, at), { role: 'agent', streaming: true, trace: [], turnKey: key }, ...all.slice(at + 1)];
+    });
+    setBusy(true);
+    return turn;
+  }, []);
+
+  /** Each plugin's part of a turn: what it adds to the request, the stream events it handles, and what the turn waits
+   *  for before it ends. */
+  const join = useCallback((turn: Turn, text: string) => {
+    // The signal ends the stream AND whatever a plugin started for the turn (the map's layer
+    // downloads). Only the stream was tied to it, so a stalled download could not be abandoned.
+    const ctx: TurnCtx = { text, key: turn.key, signal: turn.ctl.signal, addTrace: turn.addTrace,
+                           patch: (up) => turn.patch(up), shell: host.shell() };
+    for (const make of host.list('turn')) { const h = make(ctx); if (h) turn.parts.push(h); }
+  }, []);
+
+  /** Read a turn to its end and put its reply on the page. What the stream ended with, or null when it broke off. */
+  const receive = useCallback(async (turn: Turn, read: (h: StreamHandlers) => Promise<StreamResult>): Promise<StreamResult | null> => {
+    const { conv, parts, trace, addTrace, patch } = turn;
+    try {
+      const res = await read({
+        // A plugin that handles an event owns it (the map's map_layer and map_action).
+        onEvent: (name, payload) => {
+          if (turn.left) return false;
+          let claimed = false;
+          for (const h of parts) {
+            const handle = h.events?.[name];
+            if (handle) { handle(payload); claimed = true; }
+          }
+          return claimed;
+        },
+        onTrace: (l) => addTrace(l),
+        onToolCall: (name, args, phrase) => {
+          if (turn.left) return;
+          // What the call does, in words: the server's, from the plugin that binds the tool
+          // (stage 322), else the page's own table (toolPhrases) for an older server. The raw
+          // call stays on the row for debug mode.
+          addTrace({ text: phrase || describeToolCall(name, args, (id) => fileNames.current.get(id)),
+                     raw: `${name}(${short(args)})`, kind: 'tool' });
+          for (const h of parts) h.toolCall?.(name, args);
+        },
+        onToolResult: (name, parsed) => { if (!turn.left) for (const h of parts) h.toolResult?.(name, parsed); },
+        onFile: (files) => {
+          for (const r of files) if (r.file_id && r.filename) fileNames.current.set(r.file_id, r.filename);
+          patch({ artifacts: files });
+        },
+        onIds: ({ threadId, memoryId }) => { if (threadId) conv.threadId = threadId; if (memoryId) conv.memoryId = memoryId; },
+        onTurn: (id) => {
+          turn.id = id;
+          turn.begun = true;
+          const { rec } = turn;
+          if (turn.stopped) void cancelTurn(asAgentConfig(), id);
+          else if (rec) turn.saved = turn.saved.then(() => records.current.saveRecord(rec, rec.memoryId ?? rec.threadId));
+        },
+        // The turn ended on a question: its options become buttons on the card (ChatPanel).
+        onQuestion: (q) => patch({ question: q }),
+        onCodeProgress: (cp) => patch({ progress: cp.stage === 'finished' ? undefined : { ...cp, at: Date.now() } }),
+      });
+      // Refused before it ran: nothing of the conversation changed, and `runLive` puts it back.
+      if (turn.left || res.errorReason === 'rewind_refused') return res;
+      // A question's answer text lists its options, for a client that draws no buttons. This one
+      // draws them, so the card shows the question alone.
+      const shown = res.question?.options.length ? res.question.question : res.answer;
+      const html = res.error ? '' : renderMarkdown(shown || NO_ANSWER, resolveUrl);
+      patch({ html, markdown: res.error ? undefined : shown || undefined,
+              text: res.error ? `⚠ ${res.error}` : undefined, artifacts: res.downloads, response: res.response, trace: [...trace],
+              streaming: false, turnKey: undefined, progress: undefined });
+      // The stream ended with a result: each plugin does what it does with one (the map draws
+      // the geometry in it, and the turn's .geojson files when the agent placed no layer).
+      for (const h of parts) h.result?.(res);
+      return res;
+    } catch (e: any) {
+      const stopped = e?.name === 'AbortError';
+      turn.unread = !stopped && turn.begun;
+      // An auth refusal is not a failed request and must not read like one: "Request failed:
+      // Forbidden" tells someone nothing about what to do, and with the role gate starting at
+      // contributor this is the message most accounts will actually see.
+      const isAuth = !stopped && e instanceof AuthError;
+      const text = stopped
+        ? `⏹ Stopped. ${(firstMain()?.item as { stoppedNote?: string } | undefined)?.stoppedNote ?? 'Ask me something else.'}`
+        : isAuth ? authMessage(e) : `Request failed: ${e.message}`;
+      // The auth refusal is the ONE message here that carries a link — "[Sign in](…)" — so it
+      // goes through the markdown renderer. `patch({ text })` renders verbatim (ChatPanel puts
+      // it in a bare <p>), which showed people the literal "[Sign in](https://…)" and left
+      // nothing to click on the single message whose entire job is to be clicked.
+      //
+      // Only this branch. The others interpolate `e.message`, which is somebody else's string,
+      // and that must not reach dangerouslySetInnerHTML — whereas the refusal text is ours,
+      // from authMessage(), with the URL coming from the deployment's own /agent/ui-config.
+      patch({ ...(isAuth ? { html: renderMarkdown(text, resolveUrl) } : { text }),
+              streaming: false, turnKey: undefined, progress: undefined });
+      return null;
+    }
+  }, [asAgentConfig, resolveUrl]);
+
+  /** The turn ends when every plugin's part of it has (the map waits, with a bound, for its layers to draw), so that the
+   *  save this starts includes them, and `busy` keeps the composer from starting the next turn until then. Stop still
+   *  works while this waits. A turn whose conversation was left has nothing to end. */
+  const finish = useCallback(async (turn: Turn) => {
+    if (turn.left) return;
+    await Promise.all(turn.parts.map((h) => Promise.resolve(h.settle?.()).catch(() => undefined)));
+    if (turn.left) return;
+    running.current.delete(turn);
+    if (turnRef.current === turn) turnRef.current = null;
+    lastTurn.current = turn;
+    setBusy(running.current.size > 0); setTurnsEnded((n) => n + 1);
+  }, []);
+
+  /** The page stops listening to the turn under way, to show another conversation. The turn goes on at the server, and
+   *  its reply is there when its conversation is opened again. */
+  const leave = useCallback(() => {
+    for (const turn of running.current) { turn.left = true; turn.ctl.abort(); }
+    running.current.clear();
+    turnRef.current = null;
+    setBusy(false);
+  }, []);
+
+  /** Whether a History row is the conversation on screen. A row's id is the client's session id
+   *  in dev and demo but the server's in token mode, which is the thread's until a turn has said
+   *  the memoryId, so any of them may match. */
+  const isOpenConversation = useCallback((id: string) => {
+    const { id: here, threadId, memoryId } = convRef.current;
+    return id === here || id === threadId || id === memoryId;
+  }, []);
+
+  // Counts what the user opened, began or asked, so that a conversation that is slow to load does
+  // not take the place of what they did since.
+  const opened = useRef(0);
+  /** Open a saved conversation. `quiet`: the page does so by itself, so one that is gone is not news. */
+  const restoreSession = useCallback(async (id: string, quiet?: boolean) => {
+    const nth = ++opened.current;
+    if (running.current.size && isOpenConversation(id)) { foldIfNarrow(); host.shell().showChat(); return; }
     // Local first — it is a cache, and a hit avoids a round trip. In token mode fall back to
     // the server, which is where a conversation opened on another browser actually lives.
     //
@@ -414,7 +614,9 @@ export default function App() {
     // and went stale.
     let rec = await loadSession(id, viewerRef.current);
     if (!rec && tokenMode && viewerRef.current) rec = await getConversation(asAgentConfig(), id);
+    if (nth !== opened.current) return;
     if (!rec) {
+      if (quiet) return;
       // Never silent. A row the server listed but cannot produce is a real state — an agent
       // memory that predates client snapshots has no transcript to restore — and "nothing
       // happens on click" is the least debuggable way to express it.
@@ -426,46 +628,62 @@ export default function App() {
     }
     foldIfNarrow();
     host.shell().showChat();
+    leave();
     // Identity first: the next turn must continue the SAME agent conversation, and must
     // re-attach the files or the analysis tools will not even load.
-    sessionIdRef.current = rec.id;
-    threadRef.current = rec.threadId;
-    memoryRef.current = rec.memoryId ?? null;
-    sessionFileIds.current = [...(rec.fileIds || [])];
-    pendingFileIds.current = [...(rec.fileIds || [])];
-    setMessages(rerenderMessages(withoutPageNotices(rec.messages || []), resolveUrl));
+    const conv: Conversation = { id: rec.id, threadId: rec.threadId, memoryId: rec.memoryId ?? null,
+                                 fileIds: [...(rec.fileIds || [])], pending: [...(rec.fileIds || [])] };
+    convRef.current = conv;
+    rememberOpen(id);
+    const saved = closeUnread(withoutPageNotices(rec.messages || []));
+    setMessages(rerenderMessages(saved, resolveUrl));
+    // It was saved waiting for a reply, which is read from its start: the page keeps nothing of a
+    // turn but its name until it has ended.
+    const waiting = waitingFor(saved);
+    const turn = waiting ? begin(waiting.key, (now) => now, waiting.at) : null;
+    if (turn) turn.begun = true;
     // Each plugin brings back its part (the map re-fetches the layers). The transcript and the
     // map show what came back, so the page says nothing more unless a part could not come back
     // (stage 183.1). The "Continuing … — N messages, N layers restored" line it used to add was
     // saved with the conversation, one more on every reopen, and counted as a message.
     const missing: string[] = [];
     for (const part of host.list('session')) missing.push(...await part.restore(rec, host.shell()));
+    if (convRef.current !== conv) return;       // another one was opened meanwhile
     if (missing.length) {
       pushMsg({ role: 'agent', notice: true, text: `Not everything in this conversation could be brought back: ${missing.join(', ')}.` });
     }
-  }, [resolveUrl, pushMsg, tokenMode, asAgentConfig, foldIfNarrow]);
+    if (!turn) return;
+    join(turn, saved.filter((m) => m.role === 'user').pop()?.text || '');
+    await receive(turn, (h) => resumeTurn(waiting!.key, { threadId: conv.threadId, memoryId: conv.memoryId, signal: turn.ctl.signal },
+                                          asAgentConfig(), h));
+    await finish(turn);
+  }, [resolveUrl, pushMsg, tokenMode, asAgentConfig, foldIfNarrow, isOpenConversation, leave, begin, join, receive, finish]);
+
+  // A reload comes back to the conversation that was open, and to the reply it was waiting for,
+  // once it is known who is asking. Not over a message that was sent before that.
+  const reopened = useRef(!KEEPS);
+  useEffect(() => {
+    if (reopened.current || exampleIdentity === 'unknown') return;
+    reopened.current = true;
+    const id = openHere();
+    if (id && !messagesRef.current.some((m) => m.role === 'user')) void restoreSession(id, true);
+  }, [exampleIdentity, restoreSession]);
 
   const resetConversation = useCallback(() => {
-    sessionIdRef.current = newSessionId();
-    threadRef.current = newThreadId();
-    memoryRef.current = null;
-    sessionFileIds.current = [];
-    pendingFileIds.current = [];
+    opened.current += 1;
+    leave();
+    convRef.current = newConversation();
+    rememberOpen(null);
     for (const part of host.list('session')) part.reset(host.shell());
     setMainShown(false);
     setOpenKeys([]);
     setMessages([{ role: 'agent', text: "New conversation. Ask me anything." }]);
-  }, []);
+  }, [leave]);
 
   const startNewSession = useCallback(() => {
     resetConversation();
     foldIfNarrow();
   }, [resetConversation, foldIfNarrow]);
-
-  /** Whether a History row is the conversation on screen. A row's id is the client's session id
-   *  in dev and demo but the server's memoryId in token mode, so either may match. */
-  const isOpenConversation = useCallback((id: string) =>
-    id === sessionIdRef.current || (!!memoryRef.current && id === memoryRef.current), []);
 
   // Deleting from History. In token mode History is the SERVER's list, so the × used to remove
   // only this browser's copy (and by the wrong key: the row id is a memoryId, the local store is
@@ -506,18 +724,22 @@ export default function App() {
   // page, or another browser in token mode, may have saved a conversation since.
   useEffect(() => { if ((panelOpen || drawerOpen) && tab === CHATS) void refreshSessions(); }, [panelOpen, drawerOpen, tab, refreshSessions]);
 
-  // Files attached in the composer are uploaded when their message is sent, not when they are
-  // picked, so one attached by mistake can be removed first (user, 2026-12-03). Same endpoint and
-  // same `fileIds` on the turn as before; only the moment moved. Each plugin still sees the files
-  // first (the map previews a GeoJSON), now at send.
-  const uploadForTurn = useCallback(async (files: File[]): Promise<FileRecord[]> => {
+  const askReplies = useCallback((keys: string[]) => turnStates(asAgentConfig(), keys), [asAgentConfig]);
+
+  /** Each plugin sees the files first (the map previews a GeoJSON at once, before the upload). */
+  const showFiles = useCallback(async (files: File[]): Promise<UploadHooks[]> => {
     const parts: UploadHooks[] = [];
     for (const see of host.list('upload')) { const h = await see(files, host.shell()); if (h) parts.push(h); }
-    const recs: FileRecord[] = await uploadFiles(files, asAgentConfig(), threadRef.current);
+    return parts;
+  }, []);
+
+  /** Upload files into a conversation, whose next turn attaches them. */
+  const uploadInto = useCallback(async (conv: Conversation, files: File[], parts: UploadHooks[]): Promise<FileRecord[]> => {
+    const recs: FileRecord[] = await uploadFiles(files, asAgentConfig(), conv.threadId);
     for (const r of recs) if (r.file_id && r.filename) fileNames.current.set(r.file_id, r.filename);
-    pendingFileIds.current.push(...recs.map((r) => r.file_id));
-    sessionFileIds.current.push(...recs.map((r) => r.file_id));
-    for (const h of parts) h.uploaded?.(recs);
+    conv.pending.push(...recs.map((r) => r.file_id));
+    conv.fileIds.push(...recs.map((r) => r.file_id));
+    if (convRef.current === conv) for (const h of parts) h.uploaded?.(recs);
     return recs;
   }, [asAgentConfig]);
 
@@ -531,7 +753,8 @@ export default function App() {
 
   // ---- LIVE: drive the real agent over SSE, updating the map from events ----
   const runLive = useCallback(async (text: string, att?: Attaching[], edit?: EditRequest): Promise<boolean | void> => {
-    let agentIdx = -1;
+    opened.current += 1;
+    const conv = convRef.current;
     const fresh = (att || []).map((a) => ({ name: a.file.name, size: a.file.size,
                                             image: isImageFile(a.file), preview: a.preview }));
     // An edited message keeps the files of the original the user left in (stage 183).
@@ -540,49 +763,53 @@ export default function App() {
     // Editing an earlier message: the turns from it on are dropped here and on the server
     // (`rewindTo`, the number of turns kept), and their files leave the conversation unless kept.
     const before = messagesRef.current;
+    const { fileIds, pending } = conv;
     let rewindTo: number | undefined;
     if (edit) {
-      const plan = planEdit(before, edit.index, edit.keep, sessionFileIds.current, pendingFileIds.current);
+      const plan = planEdit(before, edit.index, edit.keep, fileIds, pending);
       rewindTo = plan.rewindTo;
-      sessionFileIds.current = plan.sessionFileIds;
-      pendingFileIds.current = plan.pendingFileIds;
+      conv.fileIds = plan.sessionFileIds;
+      conv.pending = plan.pendingFileIds;
       for (const part of host.list('session')) part.rewind?.(plan.dropped, plan.kept, edit.keep, host.shell());
     }
-    setMessages((prev) => {
-      const base = [...(edit ? prev.slice(0, edit.index) : prev), userMsg];
-      agentIdx = base.length;
-      return [...base, { role: 'agent', streaming: true, trace: [] }];
-    });
-    const patch = (up: Partial<ChatMessage>) => setMessages((prev) => { if (agentIdx < 0 || agentIdx >= prev.length) return prev; const n = prev.slice(); n[agentIdx] = { ...n[agentIdx], ...up }; return n; });
-    const trace: TraceLine[] = [];
-    const addTrace = (t: TraceLine) => { trace.push(t); patch({ trace: [...trace] }); };
-    // Stop aborts the stream AND whatever a plugin started for the turn (the map's layer
-    // downloads). Only the stream was tied to it, so a stalled download could not be abandoned.
-    const ctl = new AbortController();
-    // Each plugin's part of this turn: what it adds to the request, the stream events it
-    // handles, and what the turn waits for before it ends.
-    const turn: TurnCtx = { text, signal: ctl.signal, addTrace, patch, shell: host.shell() };
-    const parts: TurnHooks[] = [];
-    for (const make of host.list('turn')) { const h = make(turn); if (h) parts.push(h); }
-    setBusy(true);
+    const turn = begin(newTurnKey(), (now) => [...(edit ? now.slice(0, edit.index) : now), userMsg]);
+    join(turn, text);
     // The shell alone draws no layer, so a turn is chat-only unless a plugin says otherwise
     // (the map removes the flag and sends what is on it).
     const req: TurnRequest = { hints: [], opts: {}, extra: { chatOnly: true } };
-    for (const h of parts) h.request?.(req);
+    for (const h of turn.parts) h.request?.(req);
     // Context from the plugins rides along in the prompt (the API has no field for a drawn
     // region's geometry). The user bubble keeps the original text.
     const regionHint = req.hints.length ? `\n\n(${req.hints.join(' ')})` : '';
+    // The conversation is saved with the turn's name in place of the reply, so that a page that is
+    // closed or reloaded finds the reply again: before the turn is sent, and in the user's account
+    // once it has begun (`receive`). An edit is saved only then, for the server may refuse it.
+    const keep = (asked: ChatMessage) => {
+      if (!KEEPS) return;
+      const messages: ChatMessage[] = [...(edit ? before.slice(0, edit.index) : before), asked,
+                                       { role: 'agent', streaming: true, trace: [], turnKey: turn.key }];
+      // The plugins add what the page shows, which after an upload may be another conversation.
+      const rec = convRef.current === conv ? recordOf(conv, messages) : { ...turn.rec!, messages, fileIds: [...conv.fileIds] };
+      turn.rec = rec;
+      if (!edit) turn.saved = turn.saved.then(() => saveHere(rec));
+    };
+    keep(userMsg);
+    if (KEEPS && !edit) rememberOpen(conv.id);
+    // Not sent: the message goes back into the composer, if that still belongs to this conversation.
+    const back = () => (turn.left ? undefined : false);
     try {
-      abortRef.current = ctl;
       if (att && att.length) {
-        addTrace({ text: `Uploading ${att.length} file${att.length === 1 ? '' : 's'}…`, kind: 'node' });
+        turn.addTrace({ text: `Uploading ${att.length} file${att.length === 1 ? '' : 's'}…`, kind: 'node' });
         let recs: FileRecord[];
         try {
-          recs = await uploadForTurn(att.map((a) => a.file));
+          // When their message is sent, not when they are picked, so that a file attached by mistake
+          // can be removed first (user, 2026-12-03).
+          const files = att.map((a) => a.file);
+          recs = await uploadInto(conv, files, await showFiles(files));
         } catch (e: any) {
-          patch({ text: `⚠ The upload failed: ${e?.message || e}. Nothing was sent; your message and files are back in the box.`,
-                  streaming: false, trace: [...trace] });
-          return false;
+          turn.patch({ text: `⚠ The upload failed: ${e?.message || e}. Nothing was sent; your message and files are back in the box.`,
+                       streaming: false, turnKey: undefined });
+          return back();
         }
         // The user message learns its files' ids, so a reopened conversation can fetch the
         // thumbnails and the Files list can name them.
@@ -597,117 +824,31 @@ export default function App() {
           const r = recFor(a.name, k);
           return r ? { ...a, file_id: r.file_id, download_url: r.download_url } : a;
         })];
-        setMessages((prev) => {
-          const i = agentIdx - 1;
-          if (i < 0 || !prev[i] || prev[i].role !== 'user') return prev;
-          const n = prev.slice(); n[i] = { ...n[i], attachments: done }; return n;
-        });
+        turn.patch({ attachments: done }, 1);
+        keep({ ...userMsg, attachments: done });
       }
-      const res = await streamChat(text + regionHint, {
-        signal: ctl.signal,
-        threadId: threadRef.current, memoryId: memoryRef.current,
-        fileIds: pendingFileIds.current, agentDev: true,
-        ...req.opts,
-        extra: rewindTo === undefined ? req.extra : { ...req.extra, rewindTo },
-      }, asAgentConfig(), {
-        // A plugin that handles an event owns it (the map's map_layer and map_action).
-        onEvent: (name, payload) => {
-          let claimed = false;
-          for (const h of parts) {
-            const handle = h.events?.[name];
-            if (handle) { handle(payload); claimed = true; }
-          }
-          return claimed;
-        },
-        onTrace: (l) => addTrace(l),
-        onToolCall: (name, args, phrase) => {
-          // What the call does, in words: the server's, from the plugin that binds the tool
-          // (stage 322), else the page's own table (toolPhrases) for an older server. The raw
-          // call stays on the row for debug mode.
-          addTrace({ text: phrase || describeToolCall(name, args, (id) => fileNames.current.get(id)),
-                     raw: `${name}(${short(args)})`, kind: 'tool' });
-          for (const h of parts) h.toolCall?.(name, args);
-        },
-        onToolResult: (name, parsed) => { for (const h of parts) h.toolResult?.(name, parsed); },
-        onFile: (files) => {
-          for (const r of files) if (r.file_id && r.filename) fileNames.current.set(r.file_id, r.filename);
-          patch({ artifacts: files });
-        },
-        onIds: ({ threadId, memoryId }) => { if (threadId) threadRef.current = threadId; if (memoryId) memoryRef.current = memoryId; },
-        onTurn: (id) => { turnIdRef.current = id; },
-        // The turn ended on a question: its options become buttons on the card (ChatPanel).
-        onQuestion: (q) => patch({ question: q }),
-        onCodeProgress: (cp) => patch({ progress: cp.stage === 'finished' ? undefined : { ...cp, at: Date.now() } }),
+      const res = await receive(turn, (h) => {
+        if (turn.stopped) throw new DOMException('Stopped before it was sent', 'AbortError');
+        return streamChat(text + regionHint, {
+          signal: turn.ctl.signal, turnKey: turn.key,
+          threadId: conv.threadId, memoryId: conv.memoryId,
+          fileIds: conv.pending, agentDev: true,
+          ...req.opts,
+          extra: rewindTo === undefined ? req.extra : { ...req.extra, rewindTo },
+        }, asAgentConfig(), h);
       });
-      pendingFileIds.current = []; // attached to the thread server-side now
-      if (edit && res.errorReason === 'rewind_refused') {
+      if (res) conv.pending = []; // attached to the thread server-side now
+      if (edit && res?.errorReason === 'rewind_refused') {
         // Refused before it ran (a rewind the server could not do): the conversation is as it
         // was, so the transcript goes back too, and the edit back into the composer.
-        setMessages([...before, { role: 'agent', notice: true, text: `⚠ The message was not edited: ${res.error}` }]);
-        return false;
+        Object.assign(conv, { fileIds, pending });
+        if (!turn.left) setMessages([...before, { role: 'agent', notice: true, text: `⚠ The message was not edited: ${res.error}` }]);
+        return back();
       }
-      // A question's answer text lists its options, for a client that draws no buttons. This one
-      // draws them, so the card shows the question alone.
-      const shown = res.question?.options.length ? res.question.question : res.answer;
-      const html = res.error ? '' : renderMarkdown(shown || 'The reply ended before an answer arrived. Ask it again.', resolveUrl);
-      patch({ html, markdown: res.error ? undefined : shown || undefined,
-              text: res.error ? `⚠ ${res.error}` : undefined, artifacts: res.downloads, response: res.response, trace: [...trace], streaming: false, progress: undefined });
-      // The stream ended with a result: each plugin does what it does with one (the map draws
-      // the geometry in it, and the turn's .geojson files when the agent placed no layer).
-      for (const h of parts) h.result?.(res);
-    } catch (e: any) {
-      const stopped = e?.name === 'AbortError';
-      // An auth refusal is not a failed request and must not read like one: "Request failed:
-      // Forbidden" tells someone nothing about what to do, and with the role gate starting at
-      // contributor this is the message most accounts will actually see.
-      const isAuth = !stopped && e instanceof AuthError;
-      const text = stopped
-        ? `⏹ Stopped. ${(firstMain()?.item as { stoppedNote?: string } | undefined)?.stoppedNote ?? 'Ask me something else.'}`
-        : isAuth ? authMessage(e) : `Request failed: ${e.message}`;
-      // The auth refusal is the ONE message here that carries a link — "[Sign in](…)" — so it
-      // goes through the markdown renderer. `patch({ text })` renders verbatim (ChatPanel puts
-      // it in a bare <p>), which showed people the literal "[Sign in](https://…)" and left
-      // nothing to click on the single message whose entire job is to be clicked.
-      //
-      // Only this branch. The others interpolate `e.message`, which is somebody else's string,
-      // and that must not reach dangerouslySetInnerHTML — whereas the refusal text is ours,
-      // from authMessage(), with the URL coming from the deployment's own /agent/ui-config.
-      patch(isAuth
-        ? { html: renderMarkdown(text, resolveUrl), streaming: false, progress: undefined }
-        : { text, streaming: false, progress: undefined });
     } finally {
-      // The turn ends when every plugin's part of it has (the map waits, with a bound, for its
-      // layers to draw), so the snapshot this counter triggers includes them, and `busy` keeps
-      // the composer from starting the next turn until then. Stop still works while this waits,
-      // because abortRef is cleared only after it. History does too, and a conversation opened
-      // during the wait is the one this snapshot saves (S9.10, not fixed).
-      await Promise.all(parts.map((h) => Promise.resolve(h.settle?.()).catch(() => undefined)));
-      setBusy(false); abortRef.current = null; turnIdRef.current = null; setTurnsEnded((n) => n + 1);
+      await finish(turn);
     }
-    // runLive no longer calls snapshotSession, so it cannot hold a stale one. When it did,
-    // `snapshotSession` was first missing from these deps, and that single omission was the
-    // whole of "after I ask a question the wrong history shows up" — plus two things that
-    // looked unrelated.
-    //
-    // This callback was memoised on the first render, when `tokenMode` was still false
-    // (/agent/ui-config had not answered yet), so the `snapshotSession` it captured was the
-    // one built in that render — and IT captured `tokenMode: false` and the matching
-    // `refreshSessions`. Every turn therefore ended by: saving locally (fine), SKIPPING the
-    // server PUT because its `tokenMode` said this deployment has no users, and then
-    // refreshing the list through the local branch — which is why the history flipped to 30
-    // browser-local rows the moment a question finished.
-    //
-    // The two consequences that did not look like this bug: conversations never reached the
-    // server on their own, and the agent's own mid-turn memory was left snapshot-less, which
-    // is where the orphan `conversation-sess-...` documents came from.
-    //
-    // Third instance of this exact class in this file (`refreshSessions`/`viewer`,
-    // `restoreSession`/`tokenMode`, then this). The neighbouring long-lived reads use refs for
-    // the same reason; anything read inside a callback that outlives a render either goes in
-    // the deps or goes in a ref. Declaring it fixed every turn that STARTED after ui-config
-    // answered; the effect that now takes the snapshot reads the callback of the render that
-    // ends the turn, which also covers a turn already running when it answered.
-  }, [asAgentConfig, resolveUrl, uploadForTurn]);
+  }, [asAgentConfig, showFiles, uploadInto, recordOf, saveHere, begin, join, receive, finish]);
 
   // Offline mode is a plugin's (the map's deterministic mock). Without one, say so.
   const runLocal = useCallback(async (text: string) => {
@@ -750,24 +891,20 @@ export default function App() {
   }, [replayMeta, turnsEnded, drawnIds]);
 
   const onUpload = useCallback(async (files: File[]): Promise<FileRecord[]> => {
-    // Each plugin sees the files first (the map previews a GeoJSON at once, before the upload).
-    const parts: UploadHooks[] = [];
-    for (const see of host.list('upload')) { const h = await see(files, host.shell()); if (h) parts.push(h); }
+    const conv = convRef.current;
+    const say = (text: string) => { if (convRef.current === conv) pushMsg({ role: 'agent', text }); };
+    const parts = await showFiles(files);
     if (mode === 'live') {
       try {
-        const recs: FileRecord[] = await uploadFiles(files, asAgentConfig(), threadRef.current);
-        for (const r of recs) if (r.file_id && r.filename) fileNames.current.set(r.file_id, r.filename);
-        pendingFileIds.current.push(...recs.map((r) => r.file_id));
-        sessionFileIds.current.push(...recs.map((r) => r.file_id));
-        for (const h of parts) h.uploaded?.(recs);
-        pushMsg({ role: 'agent', text: `Uploaded ${recs.length} file(s) to the agent: ${recs.map((r) => r.filename).join(', ')}. They're attached to this conversation — ask me about them.` });
+        const recs = await uploadInto(conv, files, parts);
+        say(`Uploaded ${recs.length} file(s) to the agent: ${recs.map((r) => r.filename).join(', ')}. They're attached to this conversation — ask me about them.`);
         return recs;
-      } catch (e: any) { pushMsg({ role: 'agent', text: `Upload to agent failed: ${e.message}` }); }
+      } catch (e: any) { say(`Upload to agent failed: ${e.message}`); }
     } else {
-      pushMsg({ role: 'agent', text: parts.find((h) => h.offlineNote)?.offlineNote || `Loaded ${files.length} file(s).` });
+      say(parts.find((h) => h.offlineNote)?.offlineNote || `Loaded ${files.length} file(s).`);
     }
     return [];
-  }, [mode, asAgentConfig, pushMsg]);
+  }, [mode, showFiles, uploadInto, pushMsg]);
 
   // A message and the files waiting in the composer. Offline, the files go to the plugins the way
   // a picked file always did, then the message.
@@ -822,7 +959,7 @@ export default function App() {
   // this browser has seen: a plugin's view is told about the conversation it is opened in.
   const files = useCallback((): ShellFile[] => {
     const seen = new Map<string, ShellFile>();
-    for (const id of sessionFileIds.current) {
+    for (const id of convRef.current.fileIds) {
       const name = fileNames.current.get(id) || id;
       seen.set(id, { id, name, kind: 'upload' });
     }
@@ -849,42 +986,31 @@ export default function App() {
   // turn handlers, as a turn's would, so the map draws the layer it delivers and the line that
   // reports it carries the map's own record of what was added.
   const runTool = useCallback(async (pluginId: string, tool: string, args: Record<string, unknown>, label: string) => {
-    let idx = -1;
-    setMessages((prev) => { idx = prev.length; return [...prev, { role: 'agent', streaming: true, trace: [] }]; });
-    const patch = (up: Partial<ChatMessage>) => setMessages((prev) => {
-      if (idx < 0 || idx >= prev.length) return prev;
-      const n = prev.slice(); n[idx] = { ...n[idx], ...up }; return n;
-    });
-    const trace: TraceLine[] = [];
-    const ctl = new AbortController();
     showChat();
-    const turn: TurnCtx = { text: label, signal: ctl.signal, patch, shell: host.shell(),
-                            addTrace: (t) => { trace.push(t); patch({ trace: [...trace] }); } };
-    const parts: TurnHooks[] = [];
-    for (const make of host.list('turn')) { const h = make(turn); if (h) parts.push(h); }
-    setBusy(true);
+    const turn = begin(undefined, (now) => now);
+    join(turn, label);
+    const { threadId } = turn.conv;
     try {
-      let res = await runPanelTool(asAgentConfig(), pluginId, { tool, args, threadId: threadRef.current });
-      if (res.status === 'ask' && window.confirm(res.question)) {
-        res = await runPanelTool(asAgentConfig(), pluginId, { tool, args, threadId: threadRef.current, approve: true });
+      let res = await runPanelTool(asAgentConfig(), pluginId, { tool, args, threadId });
+      if (res.status === 'ask' && !turn.left && window.confirm(res.question)) {
+        res = await runPanelTool(asAgentConfig(), pluginId, { tool, args, threadId, approve: true });
       }
       let drawn = 0;
-      if (res.status === 'ran') {
+      if (res.status === 'ran' && !turn.left) {
         for (const ev of res.events) {
-          const h = parts.find((p) => p.events?.[ev.event]);
+          const h = turn.parts.find((p) => p.events?.[ev.event]);
           if (h) { h.events![ev.event](ev.data); if (ev.event === 'map_layer') drawn += 1; }
         }
-        for (const h of parts) await h.settle?.();
       }
-      patch({ text: describeRun(label, res, drawn), streaming: false });
+      turn.patch({ text: describeRun(label, res, drawn), streaming: false });
       return res;
     } catch (e: any) {
-      patch({ text: `⚠ ${label}: ${e?.message || e}`, streaming: false });
+      turn.patch({ text: `⚠ ${label}: ${e?.message || e}`, streaming: false });
       return null;
     } finally {
-      setBusy(false); setTurnsEnded((n) => n + 1);
+      await finish(turn);
     }
-  }, [asAgentConfig, showChat]);
+  }, [asAgentConfig, showChat, begin, join, finish]);
   const isResizing = useCallback(() => resizingRef.current, []);
   const setPref = useCallback((key: string, value: unknown) => setPrefs((p) => ({ ...p, [key]: value })), []);
   const reportDrawn = useCallback((ids: string[]) => setDrawnIds(ids), []);
@@ -900,7 +1026,7 @@ export default function App() {
     newConversation: resetConversation, upload: onUpload,
     replay: REPLAY_KEY ? { meta: replayMeta, turnsEnded } : null,
     openMain, closeMain, hideMain, showChat, toggleMain, isResizing,
-    push: pushMsg, setBusy, runTool, threadId: () => threadRef.current,
+    push: pushMsg, setBusy, runTool, threadId: () => convRef.current.threadId,
     agentConfig: asAgentConfig, resolveUrl,
     pref: <T,>(key: string, fallback: T): T => (key in prefs ? (prefs[key] as T) : fallback),
     setPref, reportDrawn,
@@ -981,7 +1107,7 @@ export default function App() {
           <div key={tab} className="sidepanel-body" role="tabpanel"
                aria-label={tab === CHATS ? 'Conversations' : sidebar?.label}>
             {tab === CHATS ? (
-              <ChatsSection sessions={sessions} busy={busy} tokenMode={tokenMode}
+              <ChatsSection sessions={sessions} busy={busy} tokenMode={tokenMode} askReplies={askReplies}
                 isOpen={isOpenConversation} onOpen={(id) => void restoreSession(id)} onNew={startNewSession}
                 confirmDelete={confirmDelete} deletingId={deletingId} deleteError={deleteError}
                 onAskDelete={(id) => { setDeleteError(null); setConfirmDelete(id); }}

@@ -8,6 +8,7 @@ import { parseQuestion, type AgentQuestion } from './question';
 import { AuthError, authErrorFrom, isAuthStatus, refreshAccessToken, setRefreshUrl, setSigninUrl,
   withTokenRetry } from './auth';
 import { TRY_RUN, tryPath } from './tryRun';
+import { NoSuchTurn, readTurn, Unavailable, type TurnSource } from './turnStream';
 export interface AgentConfig {
   endpoint: string;        // .../agent/chat/stream
   uploadEndpoint: string;  // .../agent/files/upload
@@ -153,6 +154,8 @@ export interface ConversationSummary {
   messageCount?: number;
   layerCount?: number;
   fileCount?: number;
+  /** The turn it was saved waiting for (`turnStates`). */
+  turnKey?: string | null;
 }
 
 /** THIS USER's conversations, from the server. Summaries only — never transcripts. */
@@ -344,22 +347,39 @@ export interface CodeProgress {
   outcome?: string;
 }
 
+/** A route of the agent beside the one that streams a turn. */
+const chatUrl = (path: string, cfg: AgentConfig): string => (/\/chat\/stream\/?$/.test(cfg.endpoint)
+  ? cfg.endpoint.replace(/\/stream\/?$/, path)
+  : absoluteUrl(`/agent/chat${path}`, cfg));
+
 /** Stop a running turn on the server: the sandbox container is killed and the agent stops at
  *  its next step. Aborting the fetch alone left both running for minutes. Never throws: Stop
  *  must always also abort locally, whatever this answers. */
 export async function cancelTurn(cfg: AgentConfig, turnId: string): Promise<boolean> {
   if (!turnId) return false;
-  const url = /\/chat\/stream\/?$/.test(cfg.endpoint)
-    ? cfg.endpoint.replace(/\/stream\/?$/, '/cancel')
-    : absoluteUrl('/agent/chat/cancel', cfg);
   try {
-    const r = await fetch(url, {
+    const r = await fetch(chatUrl('/cancel', cfg), {
       method: 'POST', headers: authHeaders(cfg, true), credentials: CREDENTIALS,
       body: JSON.stringify({ turnId }),
     });
     return r.ok;
   } catch {
     return false;
+  }
+}
+
+/** How turns stand at the server, by their keys: running, ended, or cut by a restart. One the server does not know
+ *  is not in the answer. Null when it cannot be asked. */
+export async function turnStates(cfg: AgentConfig, keys: string[]): Promise<Record<string, string> | null> {
+  try {
+    return await withTokenRetry(async () => {
+      const r = await fetch(chatUrl(`/turns?keys=${keys.slice(0, 50).join(',')}`, cfg),
+                            { headers: authHeaders(cfg, false), credentials: CREDENTIALS });
+      if (isAuthStatus(r.status)) throw await authErrorFrom(r);
+      return r.ok ? (await r.json()).turns ?? {} : null;
+    });
+  } catch {
+    return null;
   }
 }
 
@@ -424,10 +444,13 @@ export function fetchAgentFile(url: string, cfg: AgentConfig, init: RequestInit 
   return fetch(url, { ...init, headers: authHeaders(cfg, false), credentials: CREDENTIALS });
 }
 
-export function newThreadId(): string {
-  try { if (crypto?.randomUUID) return 'sess-' + crypto.randomUUID(); } catch { /* */ }
-  return 'sess-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+function newId(kind: string): string {
+  try { if (crypto?.randomUUID) return `${kind}-${crypto.randomUUID()}`; } catch { /* */ }
+  return `${kind}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 }
+export const newThreadId = (): string => newId('sess');
+/** Names one turn, so that it can be left and come back to (`StreamOpts.turnKey`). */
+export const newTurnKey = (): string => newId('turn');
 
 // Recursively harvest {file_id, filename, download_url} records from any payload shape.
 function collectDownloads(value: any, into: Map<string, FileRecord>): void {
@@ -477,12 +500,19 @@ async function describeError(res: Response): Promise<string> {
   catch { return `HTTP ${res.status}: ${raw || res.statusText}`; }
 }
 
-export interface StreamOpts {
-  fileIds?: string[];
+/** What reading a turn needs, whether it is sent or taken up again. */
+export interface TurnOpts {
   threadId: string;
   memoryId?: string | null;
-  agentDev?: boolean;
   signal?: AbortSignal;
+}
+
+export interface StreamOpts extends TurnOpts {
+  /** The turn's name. With one, the turn runs to its end at the server whether or not the page still reads it, and
+   *  `resumeTurn` reads it again (gateway/turn_jobs.py). Without one it ends with its connection. */
+  turnKey?: string;
+  fileIds?: string[];
+  agentDev?: boolean;
   conversationName?: string;
   includeMcpTools?: boolean;              // spatial toggle -> MCP geo tools on/off
   enabledSearchMethods?: string[] | null; // spatial toggle -> restrict retrieval tools
@@ -510,6 +540,7 @@ export async function streamChat(
     file_ids: (opts.fileIds || []).filter((id) => id && !id.startsWith('tmp:')),
     enabled_search_methods: opts.enabledSearchMethods ?? null,
     verbose: false,
+    ...(opts.turnKey ? { turnKey: opts.turnKey } : {}),
     ...(opts.extra || {}),
     // Only sent when chosen: absent model AND provider means the agent uses its configured
     // default (OpenAI gpt-4o here), which is what every older client does.
@@ -528,17 +559,38 @@ export async function streamChat(
   };
 
   // A thunk, not a Promise: a retry has to ISSUE a new POST, and a started request cannot be
-  // re-issued. Only an expired token retries — see withTokenRetry.
-  const body = await withTokenRetry(async () => {
-    const r = await fetch(cfg.endpoint, {
-      method: 'POST', headers: authHeaders(cfg, true), credentials: CREDENTIALS,
-      body: JSON.stringify(payload), signal: opts.signal,
-    });
-    if (isAuthStatus(r.status)) throw await authErrorFrom(r);
-    if (!r.ok || !r.body) throw new Error(await describeError(r));
-    return r.body;      // narrowed here; a Response would lose it crossing the await
-  });
+  // re-issued. An expired token retries (withTokenRetry), and so does a request that reached nobody,
+  // when the turn has a key (turnStream.ts).
+  const ask = (signal: AbortSignal) => withTokenRetry(async () => streamOf(await fetch(cfg.endpoint, {
+    method: 'POST', headers: authHeaders(cfg, true), credentials: CREDENTIALS,
+    body: JSON.stringify(payload), signal,
+  })));
+  return receive({ ask, read: opts.turnKey ? eventsOf(opts.turnKey, cfg) : undefined }, opts, h);
+}
 
+/** Read a turn that was sent before, from its first event, and on to its end if it is still running. */
+export function resumeTurn(key: string, opts: TurnOpts, cfg: AgentConfig, h: StreamHandlers): Promise<StreamResult> {
+  return receive({ read: eventsOf(key, cfg) }, opts, h);
+}
+
+/** A turn's numbered events after one of them, from the server's log of it. */
+const eventsOf = (key: string, cfg: AgentConfig) => (after: number, signal: AbortSignal) => withTokenRetry(async () => {
+  const r = await fetch(chatUrl(`/turns/${key}/events?after=${after}`, cfg),
+                        { headers: authHeaders(cfg, false), credentials: CREDENTIALS, signal });
+  if (r.status === 404) throw new NoSuchTurn();
+  return streamOf(r);
+});
+
+/** A response's stream, or the reason why there is none. */
+async function streamOf(r: Response): Promise<ReadableStream<Uint8Array>> {
+  if (isAuthStatus(r.status)) throw await authErrorFrom(r);
+  if (r.status >= 500) throw new Unavailable(await describeError(r));
+  if (!r.ok || !r.body) throw new Error(await describeError(r));
+  return r.body;      // narrowed here; a Response would lose it crossing the await
+}
+
+/** Read a turn to its end and hand each event to `h`. */
+async function receive(from: TurnSource, opts: TurnOpts, h: StreamHandlers): Promise<StreamResult> {
   const downloads = new Map<string, FileRecord>();
   // Tool calls whose result has not arrived. Only used to decide whether a result row has to
   // name its tool: with one call outstanding the indent under the call above is unambiguous,
@@ -551,12 +603,9 @@ export async function streamChat(
   // in full or not at all, and the counter resets when the batch drains.
   let batchWidth = 0;
   const state: StreamResult = { answer: '', response: null, downloads: [], threadId: opts.threadId, memoryId: opts.memoryId ?? undefined };
-  const reader = body.getReader();
-  const dec = new TextDecoder();
-  let buf = '';
+  let begun = false;
 
   const handleBlock = (block: string) => {
-    if (!block.trim()) return;
     let eventName = 'message';
     const dataLines: string[] = [];
     for (const line of block.split('\n')) {
@@ -691,6 +740,7 @@ export async function streamChat(
         break;
       }
       case 'turn':
+        begun = true;
         if (p.turn_id) h.onTurn?.(String(p.turn_id));
         break;
       // The model's own sentence beside its tool calls: what it is about to do and why. It
@@ -738,15 +788,10 @@ export async function streamChat(
     }
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let idx = buf.indexOf('\n\n');
-    while (idx !== -1) { handleBlock(buf.slice(0, idx)); buf = buf.slice(idx + 2); idx = buf.indexOf('\n\n'); }
-  }
-  if (buf.trim()) handleBlock(buf);
-
+  await readTurn(from, {
+    onBlock: handleBlock, signal: opts.signal, begun: () => begun,
+    onLost: () => h.onTrace?.({ text: 'The connection was lost. Trying again…', kind: 'warn' }),
+  });
   state.downloads = [...downloads.values()];
   return state;
 }

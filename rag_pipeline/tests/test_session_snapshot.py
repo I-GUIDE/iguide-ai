@@ -69,6 +69,47 @@ def test_a_conversation_comes_back_whole():
     assert got["model"] == "gpt-4o"
 
 
+def test_the_list_says_which_conversation_waits_for_a_reply():
+    """The page reads the running turn by this key, and marks the row until the reply was read."""
+    mid = as_user("alice", lambda: mm.create_memory("x"))
+    waiting = [{"role": "user", "text": "buffer the rivers"},
+               {"role": "agent", "streaming": True, "turnKey": "turn-0123456789abcdef"}]
+
+    def row():
+        return as_user("alice", lambda: mm.list_memories())[0]
+
+    as_user("alice", lambda: mm.save_session_snapshot(mid, a_conversation(messages=waiting)))
+    assert row()["turnKey"] == "turn-0123456789abcdef"
+    ran = {"role": "agent", "text": "Ran cell 3."}      # a panel's button, while the turn ran
+    as_user("alice", lambda: mm.save_session_snapshot(mid, a_conversation(messages=[*waiting, ran])))
+    assert row()["turnKey"] == "turn-0123456789abcdef"
+    as_user("alice", lambda: mm.save_session_snapshot(mid, a_conversation()))
+    assert row()["turnKey"] is None
+
+
+def test_the_page_and_the_turn_may_write_at_the_same_moment(store, monkeypatch):
+    """The page saves its transcript as a turn begins and when it has ended, and a short turn is
+    appended just then. OpenSearch refuses the write that comes second unless it may try again, and
+    a turn whose append was refused is missing from the agent's memory."""
+    from opensearchpy import ConflictError
+
+    write = store.update
+
+    def meets_another(*, retry_on_conflict=0, **kwargs):
+        if not retry_on_conflict:
+            raise ConflictError(409, "version_conflict_engine_exception", {})
+        return write(**kwargs)
+
+    monkeypatch.setattr(store, "update", meets_another)
+    mid = as_user("alice", lambda: mm.create_memory("x"))
+    as_user("alice", lambda: mm.save_session_snapshot(mid, a_conversation()))
+    as_user("alice", lambda: mm.update_memory(mid, "buffer the rivers", "m1", "Done.", []))
+    as_user("alice", lambda: mm.update_memory(mid, "and the lakes", "m2", "Done.", []))
+    as_user("alice", lambda: mm.truncate_memory(mid, 1))
+    assert [t["messageId"] for t in store.docs[mid]["chat_history"]] == ["m1"]
+    assert as_user("alice", lambda: mm.get_session_snapshot(mid))["messages"] == a_conversation()["messages"]
+
+
 def test_file_ids_survive():
     """Not cosmetic: the full file toolset attaches only `if input_file_ids`, so a conversation
 

@@ -145,5 +145,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
 # WEB_CONCURRENCY env var (or defaults to 1). Keep it at 1 unless persistent memory (OpenSearch)
 # is enabled — session memory + the LangGraph checkpointer are process-local, so >1 worker
 # without shared/persistent memory breaks multi-turn continuity. Threads are I/O concurrency
-# within each worker (they share process memory, so they don't affect that contract).
-CMD ["gunicorn", "--config", "deploy/gunicorn.conf.py", "--bind", "0.0.0.0:5002", "--threads", "4", "--timeout", "600", "--access-logfile", "-", "--error-logfile", "-", "api.server:app"]
+# within each worker (they share process memory, so they don't affect that contract). They are not
+# the limit on turns: a response that reads a turn holds one, and at most 40 turns work or wait
+# (agent_runtime/turn_control.py), so /health always has a thread left (stage 361).
+CMD ["gunicorn", "--config", "deploy/gunicorn.conf.py", "--bind", "0.0.0.0:5002", "--threads", "64", "--timeout", "600", "--access-logfile", "-", "--error-logfile", "-", "api.server:app"]

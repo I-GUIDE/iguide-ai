@@ -1607,7 +1607,8 @@ component.
 3. **Around a tool call.**
    - *Today.* `executor_factory.run_tool_with_memo`: guard, repeat memo, run, record, `after_tool`.
      (Until stage 141.) There is no time limit in this path. Individual tools carry their own (a code run has 180
-     seconds), and a tool that hangs holds one of the server's four threads.
+     seconds), and a tool that hangs holds one of the server's four threads (since stage 361, one of
+     the places for turns).
    - *What it changes.* Latency and availability more than accuracy: Overpass's serial retries
      took about 140 seconds to fail, and rs-embed has answered 200 while wedged. A bounded retry on
      a transient error also recovers tasks: stage 105 lost one of 23 to an Overpass 504.
@@ -1659,7 +1660,7 @@ component.
    - *What it changes.* Autonomy, more than any other point: long sweeps that report back, and
      goals that continue until met.
    - *Risk.* Turns nobody asked for spend a quota that is shared with production, need an identity
-     to run as, and hold server threads.
+     to run as, and take places from the turns that people wait for.
    - *Proposal.* Not in this round. It belongs with an agent per user and the gateway's credit
      limit. The first form would be a finished job's note joining the next turn the user starts,
      with no wake. The conversation log (stage 135) already carries that: a job appends an event,

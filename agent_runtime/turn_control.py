@@ -18,10 +18,16 @@ Three ways a cancellation takes effect:
 manager and the supervisor's containment wrappers all catch ``Exception`` and turn it into a
 recoverable observation, which for a cancellation would mean the agent carries on and tries
 something else. The two supervisor wrappers that catch ``BaseException`` re-raise it by name.
+
+**A turn has a place** (stage 361). At most ``AGENT_MAX_TURNS`` turns work at once, and at most
+``AGENT_MAX_TURNS_PER_USER`` of one signed-in user. The others wait in order
+(:func:`wait_for_place`), and :func:`end` gives a place back. A handle that never asked for one,
+as an admin run's, is not counted.
 """
 
 from __future__ import annotations
 
+import os
 import queue
 import threading
 import time
@@ -29,11 +35,15 @@ import uuid
 from contextlib import closing, contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
-from typing import Any, Dict, Generator, Iterator, Optional
+from typing import Any, Dict, Generator, Iterator, Optional, Tuple
 
 
 class TurnCancelled(BaseException):
     """The person who started this turn stopped it."""
+
+
+class TooManyTurns(RuntimeError):
+    """So many turns are waiting for a place that this one is not taken on."""
 
 
 @dataclass
@@ -43,6 +53,7 @@ class TurnHandle:
     started: float = field(default_factory=time.monotonic)
     event: threading.Event = field(default_factory=threading.Event)
     reason: Optional[str] = None
+    place: Optional[str] = None     # "waiting" for one, or "working" in one
 
     @property
     def cancelled(self) -> bool:
@@ -51,11 +62,15 @@ class TurnHandle:
 
 _TURNS: Dict[str, TurnHandle] = {}
 _LOCK = threading.Lock()
+_CHANGED = threading.Condition(_LOCK)     # a turn ended, was stopped, or took a place
 _CURRENT: ContextVar[Optional[TurnHandle]] = ContextVar("agent_turn_handle", default=None)
 # A turn left in the table by a crashed worker must not hold memory forever.
 _MAX_AGE_S = 6 * 3600
 # How often a call waited for by until_stopped looks at Stop.
 POLL_S = 0.2
+# How often a turn that waits for a place says so, and how many may wait.
+WAIT_S = 10.0
+MAX_WAITING = 32
 
 
 def begin(owner: Optional[str]) -> TurnHandle:
@@ -72,8 +87,70 @@ def begin(owner: Optional[str]) -> TurnHandle:
 def end(handle: Optional[TurnHandle]) -> None:
     if handle is None:
         return
-    with _LOCK:
+    with _CHANGED:
         _TURNS.pop(handle.id, None)
+        _CHANGED.notify_all()
+
+
+def _limits() -> Tuple[int, int]:
+    """How many turns may work at once, and how many of one user's. 0 is no limit."""
+    def number(name: str, default: int) -> int:
+        try:
+            return max(0, int(os.getenv(name) or default))
+        except ValueError:
+            return default
+
+    return number("AGENT_MAX_TURNS", 8), number("AGENT_MAX_TURNS_PER_USER", 3)
+
+
+def _has_room(owner: Optional[str]) -> bool:
+    each = _limits()[1]
+    return not (each and owner) or sum(
+        h.place == "working" and h.owner == owner for h in _TURNS.values()) < each
+
+
+def _is_next(handle: TurnHandle) -> bool:
+    """Whether a place is free, and *handle* is the first in line whose user has room for a turn."""
+    most = _limits()[0]
+    if most and sum(h.place == "working" for h in _TURNS.values()) >= most:
+        return False
+    return handle is next((h for h in _TURNS.values() if h.place == "waiting" and _has_room(h.owner)), None)
+
+
+def wait_for_place(handle: TurnHandle) -> Iterator[str]:
+    """Return once *handle*'s turn has a place. Until then, yield why it waits, every ``WAIT_S``.
+    Raises :class:`TurnCancelled` when it is stopped, and :class:`TooManyTurns` for a full line."""
+    with _CHANGED:
+        if sum(h.place == "waiting" for h in _TURNS.values()) >= MAX_WAITING:
+            raise TooManyTurns("The agent is busy: too many questions are waiting for a free place. "
+                               "Try again in a few minutes.")
+        handle.place = "waiting"
+    timeout = 0.0
+    while True:
+        with _CHANGED:
+            if _CHANGED.wait_for(lambda: handle.cancelled or _is_next(handle), timeout):
+                if handle.cancelled:
+                    raise TurnCancelled(handle.reason or "stopped by the user")
+                handle.place = "working"
+                _CHANGED.notify_all()       # there may be room for the next one too
+                return
+            before = [h for h in _TURNS.values() if h.place == "waiting"].index(handle)
+            why = ("Waiting for one of your other conversations to finish" if not _has_room(handle.owner)
+                   else "Waiting for a free place" + (f", {before} before you" if before else ""))
+        yield why
+        timeout = WAIT_S
+
+
+@contextmanager
+def in_place(owner: Optional[str]) -> Iterator[None]:
+    """A turn that nobody streams: wait for a place, and give it back."""
+    handle = begin(owner)
+    try:
+        for _why in wait_for_place(handle):
+            pass
+        yield
+    finally:
+        end(handle)
 
 
 @contextmanager
@@ -164,6 +241,8 @@ def request_cancel(turn_id: str, owner: Optional[str], *,
         return "not_yours"
     handle.reason = reason
     handle.event.set()
+    with _CHANGED:
+        _CHANGED.notify_all()
     return "cancelled"
 
 
@@ -172,5 +251,12 @@ def running() -> int:
         return len(_TURNS)
 
 
-__all__ = ["TurnCancelled", "TurnHandle", "begin", "bound", "cancel_requested", "current", "end",
-           "raise_if_cancelled", "request_cancel", "running", "until_stopped"]
+def places() -> Dict[str, int]:
+    """How many turns work, and how many wait: what a restart would cut."""
+    with _LOCK:
+        return {name: sum(h.place == name for h in _TURNS.values()) for name in ("working", "waiting")}
+
+
+__all__ = ["TooManyTurns", "TurnCancelled", "TurnHandle", "begin", "bound", "cancel_requested",
+           "current", "end", "in_place", "places", "raise_if_cancelled", "request_cancel", "running",
+           "until_stopped", "wait_for_place"]

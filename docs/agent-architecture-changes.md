@@ -383,6 +383,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 358 | [Files go along with a request for a change](#stage-358) | 2026-12-22 | A request for a change took words only, so a tool that reads somebody's table was written without a look at the table. Files now go along with a request or a message. The engine reads them: a text, a document, a table, a map layer. It puts one into the change only by a step of its own, and the report names it to whoever proposes and reviews the change |
 | 359 | [Admins' own GitHub accounts behind the gateway](#stage-359) | 2026-12-22 | Connecting a GitHub account needs a secret that the agent may not hold behind the gateway, so there every pull request could open only in one shared name. The gateway now keeps the accounts. It sends an admin's along with that admin's own requests, and the agent keeps in memory only a token that runs out |
 | 360 | [A live notebook kernel works in a copy](#stage-360) | 2026-12-22 | A notebook's kernel had the conversation's own folder mounted, and its code goes on working while the host reads and writes files there by path. In the moment between the host's look at a path and its use, a cell could put a link in its place. A kernel now keeps a copy of the folder, as a run does. What changed on either side is carried over before a call's cells and after them |
+| 361 | [A turn goes on without its page](#stage-361) | 2026-12-22 | Closing the tab, a reload or a lost connection ended a turn. And a turn held one of the server's four threads for as long as it ran, so with four of them the health check got no answer, which is how a server that was only busy came to be restarted. A turn now runs to its end whoever reads it, and its page finds it again. At most eight work at once, and the others wait in order |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -2225,7 +2226,8 @@ its download held. The Champaign layer was drawn on Savoy's map. The end-of-turn
 record, with that layer and the "Continuing…" line, and never wrote the Champaign conversation. A
 switch mid-stream does the same to the turn's messages: `patch` writes into the message at the
 turn's index in whatever list is on screen (read from the code). Closing it means holding the
-switch until the turn ends, or stopping the turn on a switch, which is a decision of its own.
+switch until the turn ends, or stopping the turn on a switch, which is a decision of its own. (Closed
+by [stage 361](#stage-361): the page leaves the turn, which goes on at the server.)
 
 ### Stage S9.11 A layer download that left its credentials behind
 
@@ -31292,3 +31294,72 @@ wrote since its last call is then lost, which before was in the conversation's f
 containers. `test_code_execution.py`: the package cache is not walked. Thirteen breaks made on purpose each failed a test; a
 fourteenth failed none, and the line it broke was not needed and is gone. Full suite: 7305 passed, 51 skipped, none failed. (It has no Jupyter kernel
 here, so the tests that need one ran by themselves: 66 passed.)
+
+## Stage 361 — A turn goes on without its page {#stage-361}
+
+**Why.** A turn lived in the response that streamed it. Closing the tab, a reload or a moment without a network ended it, although a
+run on JupyterHub may take 30 minutes. Opening another conversation meanwhile put the reply into that one (S9.10). And
+every response held one of the server's four threads until its turn was over. With four turns of a few minutes nothing else was
+answered, `/health` included, and after ten minutes of that the watchdog restarts the server, which ends those turns. This is the first
+of the design review's seven changes.
+
+**A turn is a job, at the server** (`gateway/turn_jobs.py`).
+
+- The page makes an id for each turn and sends it as `turnKey`. Such a turn runs to its end on a thread of its own. Its events go to
+  a numbered log in the file store, and a response only reads that log.
+- `GET /agent/chat/turns/<key>/events?after=N` reads it from any point. `GET /agent/chat/turns?keys=…` says which turns run, have
+  ended, or were cut.
+- The same request sent twice is one turn, so a page that does not know whether its question arrived sends it again.
+- The process that runs a turn holds a lock on its log. A log without an end that nobody holds was cut by a restart, and whoever
+  reads it is told that.
+- A log is for its owner only, as the conversation is. It goes with the conversation, or after 7 days.
+- Behind the gateway the front streams the turn, so the front has the job, and the agent is never told the key.
+- Nothing changes for a client that sends no key.
+
+**A turn has a place** (`turn_control.wait_for_place`). `AGENT_MAX_TURNS` (8) turns work at once, and `AGENT_MAX_TURNS_PER_USER` (3) of one
+signed-in user. The others wait in order. The page says what a turn waits for, and Stop ends the wait. Waiting has no time limit, but when 32
+turns wait already, the next is refused as busy. Both servers have 64 threads now, and at most 40 of them wait for turns, so
+one is always left for `/health`. It also says how many turns work and wait, which is what a restart would end.
+
+**The page comes back** (`turnStream.ts`, `App.tsx`).
+
+- It saves the conversation with the turn's key where the reply will be: in the browser before the question is sent, and in the user's
+  account once the turn has begun. Whoever opens the conversation then reads the turn from its start, in another browser too.
+  A reload comes back to it by itself.
+- After a lost connection it reads on from the last event that arrived, for as long as it is open.
+- Opening another conversation leaves the turn. In the Chats list its row says "Answering…", then "New answer" or "Interrupted".
+- An event may therefore be handled more than once, in another page. What a plugin does with one must come to the same, and the map
+  puts what it is sent in the order in which it was sent, whichever file arrives first.
+
+**Measured** with the server as it is deployed (gunicorn, one worker) and a stand-in model that takes 5 s, with all questions sent at the
+same moment. The time is the slowest answer of `/health` while they ran.
+
+| Questions | Before | Now |
+| --- | --- | --- |
+| 4 | 7.8 s | 0.04 s |
+| 12 | none within 10 s | 0.2 s |
+| 40 | | 0.3 s; all answered, the last after 34 s |
+| 60 | | 0.8 s; 40 answered, 20 told that the agent is busy |
+
+**Seen** in a browser, with the built page and the agent on one origin as nginx serves them, at 1,400 and 390 pixels wide. First in local mode,
+then for a signed-in user behind the gateway, with its storage and an agent without secrets. A reply came through a reload, a closed tab,
+another conversation opened meanwhile, a dropped connection, an upload left half-way, an edited message, a panel button pressed beside
+it, and a sign-in that ended. A restart of the agent or of the front was said on the page. Another account saw nothing of it.
+The drive found one fault: a turn that waited for a place did not say so, because the page shows a status only with a message. It has one now.
+
+**What it leaves.**
+
+- A restart still ends the turns under way. Their pages say so, and the question can be asked again.
+- A signed-in user who closes the page within about a second of asking has a conversation that the account's list does not show. A reload
+  of that tab finds it.
+- An answer that nobody opened for 7 days is only in the agent's own memory of the conversation.
+- The line that a panel button's run adds is not added to a conversation that was left meanwhile. The ledger has the run.
+- Deleting a conversation in dev or demo mode is the browser's alone, so the logs of its turns stay for their 7 days. The same goes for a gateway
+  without its storage, where the agent cannot delete what the front wrote.
+
+**Tests.** `test_gateway_turn_jobs.py`: the log, the agent's routes, and the front with a stand-in agent. `test_turn_places.py`: the line.
+`check:turnstream`: a reader whose connection breaks. `npm run browser:turns`: the page, in a browser, with a stand-in agent. It shares
+`scripts/servedPage.ts` with the two browser checks there were. Forty-three breaks made on purpose each failed a test in the end. Eight of
+them failed none at first, and the tests that they showed to be missing are there now. Full suite: 7343 passed, 51 skipped, and one failed:
+`test_gateway_own_secrets.py` reads every constant of the gateway that is named like a secret, and `KEY_FIELDS` was. It is `FIELDS` now,
+and that file and the gateway's others pass.

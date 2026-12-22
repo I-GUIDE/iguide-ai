@@ -73,6 +73,8 @@ npm run check:slots    # the slot registry's rules
 npm run check:chats    # the Chats list: the title search and the Today / Yesterday / Earlier groups
 npm run check:shell    # the shell reaches no plugin code by a static import
 npm run check:views    # what goes into a view's frame, and what one message from it may do
+npm run check:turnstream  # a turn's events over as many connections as it takes
+npm run browser:turns  # in a browser: a turn goes on without its page, and the page finds it again
 VITE_UI_WITHOUT=map npm run build     # a chat page; or add ?ui-without=map to the address
                                       # several: ?ui-without=map,tools,workflows
 ```

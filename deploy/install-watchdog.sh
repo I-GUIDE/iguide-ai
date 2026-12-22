@@ -25,9 +25,8 @@ if [ ! -f /etc/default/iguide-agent-watchdog ]; then
 # Which containers the watchdog acts on.
 WATCH_CONTAINERS="agent-api mcp-server embedding-server"
 
-# Continuous unhealthy time before a restart. Long on purpose: with gunicorn --threads 4, a
-# handful of concurrent streaming turns can make a healthy agent look unresponsive, and
-# restarting then would kill live user turns.
+# Continuous unhealthy time before a restart. Long on purpose: a machine whose processors are all
+# busy can make a healthy agent answer late, and restarting then would kill live user turns.
 UNHEALTHY_SECONDS=600
 
 # Flap guard: past this many restarts in the window, stop and leave it down for a human.

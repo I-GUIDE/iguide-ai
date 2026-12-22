@@ -21,11 +21,12 @@ from agent_runtime import deployment_mode, identity, platform_endpoints
 from agent_runtime.strict_json import strict_dumps, strict_json_bytes
 from agent_runtime.client_profile import (requested_validation, reset_chat_only, reset_validation,
                                           set_chat_only, set_validation)
-from agent_runtime import create_mode, single_loop
+from agent_runtime import create_mode, single_loop, turn_control
 from api import internal_routes as _internal_routes  # gateway G3a; inert unless AGENT_GATEWAY_TOKEN is set
 # Gateway G3e: who the caller is, and what a chat request means, live in the gateway
 # (gateway/signin.py, gateway/request_contract.py) and are imported back, so the routes below
 # read as they did. A new sign-in or request rule goes there, not here.
+from gateway import turn_jobs
 from gateway.request_contract import (DEMO_MODEL_DEFAULT, DEMO_PROVIDER_DEFAULT,  # noqa: F401
                                       PERSISTENT_MEMORY_ENV, _assert_chat_memory_owner,
                                       _client_may_choose_the_model, _coalesce, _cors_origins, cors_allowed_origins,
@@ -506,6 +507,8 @@ def _classify_stream_error(exc: BaseException) -> dict:
     text = f"{type(exc).__name__}: {exc}"
     low = str(exc).lower()
 
+    if type(exc).__name__ == "TooManyTurns":            # agent_runtime/turn_control.py
+        return {"code": "busy", "retryable": True, "error": str(exc)}
     if type(exc).__name__ == "ClaudeCliUnavailable" or "re-authenticate" in low or (
             "401" in low and "auth" in low):
         return {"code": "llm_unauthenticated", "retryable": False,
@@ -577,8 +580,11 @@ def health():
             service:
               type: string
               example: rag-pipeline
+            turns:
+              type: object
+              description: How many turns work now, and how many wait for a place. A restart cuts them.
     """
-    return jsonify({"status": "healthy", "service": "rag-pipeline"}), 200
+    return jsonify({"status": "healthy", "service": "rag-pipeline", "turns": turn_control.places()}), 200
 
 
 # Read relative to the repository root, which is /app in the agent-api image, so the page is a
@@ -911,6 +917,7 @@ def agent_conversation_delete(memory_id):
                 from agent_runtime import conversation_log, thread_scope
 
                 conversation_log.delete(thread_scope.scoped(result["threadId"]))
+                turn_jobs.forget(user, result["threadId"])
         finally:
             identity.reset_user(token)
         if not result["deleted"]:
@@ -1621,6 +1628,8 @@ def run_panel_tool(plugin_id: str):
     return jsonify(out)
 
 
+# The turns a page left, read again from any point (stage 361).
+app.register_blueprint(turn_jobs.make_blueprint())
 # Gateway G3a: the internal turn route, present only with AGENT_GATEWAY_TOKEN set.
 app.register_blueprint(_internal_routes.make_blueprint(lambda: agent_chat_stream()))
 
@@ -2721,7 +2730,6 @@ def agent_chat_cancel():
         return jsonify({"error": "Server misconfiguration: API key not set"}), 500
     data = request.get_json(silent=True) or {}
     turn_id = str(data.get("turnId") or data.get("turn_id") or "").strip()
-    from agent_runtime import turn_control
     outcome = turn_control.request_cancel(
         turn_id, getattr(_request_user, "id", None) if _request_user else None)
     if outcome == "cancelled":
@@ -2772,6 +2780,10 @@ def agent_chat_stream():
       is auto-generated. Reuse the returned `memoryId`/`threadId` on later turns for continuity —
       otherwise each call starts a new, history-less conversation.
     - `conversationName`: `"agent-chat"` (name given to an auto-created memory).
+    - `turnKey`: none, and the turn ends when its client goes away. With a key (16 to 64 letters,
+      digits, `-` or `_`, new for each turn) it runs to its end, its events carry their numbers
+      (`id:`), and `GET /agent/chat/turns/<turnKey>/events?after=<number>` goes on from there.
+      The same request sent twice is one turn.
     - `recentK`: null = include ALL recorded turns; `0` = ignore history this turn.
     - `usePersistentMemory`: `true` (read/write OpenSearch-backed memory).
     - `toolStrategy`: `"granular"`.
@@ -3230,7 +3242,6 @@ def agent_chat_stream():
         if _stream_validation is False:
             logger.info("Validation off for this turn: no model audits the answer")
 
-        @stream_with_context
         def generate():
             error_emitted = False
             stream_session_token = set_file_store_session(normalized.get("thread_id"))
@@ -3412,7 +3423,9 @@ def agent_chat_stream():
                     if event_name == "status":
                         stage = payload.get("status") or payload.get("stage")
                         if stage:
-                            yield _sse_event("status", {"status": _humanize_stage(stage)})
+                            # `message` is what the map UI shows of a status: that the turn waits.
+                            yield _sse_event("status", {"status": _humanize_stage(stage),
+                                                        **({"message": payload["message"]} if payload.get("message") else {})})
                         continue
 
                     if event_name == "memory_loaded":
@@ -3494,8 +3507,9 @@ def agent_chat_stream():
                 single_loop.reset_requested(stream_loop_token)
                 stream_plugin_request_undo()
                 create_mode.reset(stream_create_token)
-        return Response(
-            generate(),
+        # A turn whose page may leave it and come back runs on its own thread (gateway/turn_jobs.py).
+        return turn_jobs.respond(data, _request_user, generate) or Response(
+            stream_with_context(generate()),
             mimetype="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",

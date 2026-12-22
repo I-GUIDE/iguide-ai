@@ -14,8 +14,14 @@ export const mapSession: SessionHooks = {
   }),
 
   async restore(rec, shell) {
-    // As at upload time: each upload counts as drawn, so a later turn that lists it does not
-    // bring back a second copy of it through the artifact fallback.
+    // Another conversation may be opened while this one's layers are fetched.
+    const shown = ++refs.shown;
+    const left = () => refs.shown !== shown;
+    // What counts as drawn is what this conversation brings back, so a turn that is read again
+    // (stage 361) draws what it drew before. As at upload time, that includes each upload: a later
+    // turn that lists it does not bring back a second copy of it through the artifact fallback.
+    refs.loadedArtifacts.clear();
+    refs.layerSourceFiles.clear();
     for (const id of rec.fileIds || []) refs.layerSourceFiles.add(id);
     setLayers([]);
     refs.autoRevealed = false;
@@ -36,8 +42,10 @@ export const mapSession: SessionHooks = {
       }
       try {
         const res = await fetchAgentFile(shell.resolveUrl(url), shell.agentConfig());
+        if (left()) return [];
         if (!res.ok) continue;
         const fc = await res.json();
+        if (left()) return [];
         if (!fc || !Array.isArray(fc.features) || !fc.features.length) continue;
         restored.push({ ...(l as any), data: fc } as LayerArtifact);
         // Back on the map, so it counts as drawn, as a live layer does. The set starts empty in
@@ -70,6 +78,7 @@ export const mapSession: SessionHooks = {
 
   // The shell closes the pane itself; this clears what was on it.
   reset() {
+    refs.shown += 1;
     refs.uploadContext = '';
     mapStore.set((s) => ({ ...s, layers: [], drawnRegion: null }));
     refs.autoRevealed = false;

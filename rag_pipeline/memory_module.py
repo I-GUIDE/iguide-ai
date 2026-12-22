@@ -330,7 +330,7 @@ def list_memories(owner_id: Optional[str] = None, *, limit: int = 50) -> List[Di
                 }},
                 "sort": [{"updatedAt": {"order": "desc", "unmapped_type": "date"}}],
                 "_source": ["conversationName", "owner_id", "createdAt", "updatedAt", "threadId",
-                            "messageCount", "layerCount", "fileCount"],
+                            "messageCount", "layerCount", "fileCount", "turnKey"],
             },
         )
     except Exception as err:  # noqa: BLE001
@@ -340,7 +340,7 @@ def list_memories(owner_id: Optional[str] = None, *, limit: int = 50) -> List[Di
     # not a guarantee, and the field this must never leak — chat_history — is the whole
     # transcript. Naming the summary keys means a new field cannot leak by simply existing.
     summary_keys = ("conversationName", "owner_id", "createdAt", "updatedAt", "threadId",
-                    "messageCount", "layerCount", "fileCount")
+                    "messageCount", "layerCount", "fileCount", "turnKey")
     out: List[Dict[str, Any]] = []
     for hit in (response.get("hits", {}) or {}).get("hits", []) or []:
         source = hit.get("_source") or {}
@@ -377,6 +377,11 @@ def _snapshot_max_bytes() -> int:
         return int(raw) if raw else _SNAPSHOT_MAX_BYTES_DEFAULT
     except ValueError:
         return _SNAPSHOT_MAX_BYTES_DEFAULT
+
+# A conversation's document has two writers, and they can meet: the page saves its transcript as a turn
+# begins and when it has ended, and the turn itself is appended. Each writes fields of its own, so a
+# write that lost the race is simply made again.
+_CONFLICTS = 3
 
 # Server-owned: a client that sends these is ignored, not obeyed.
 _SNAPSHOT_RESERVED = {"owner_id", "chat_history", "createdAt", "updatedAt", "_id"}
@@ -462,6 +467,10 @@ def save_session_snapshot(memory_id: str, snapshot: Mapping[str, Any]) -> Dict[s
                        ("fileCount", "fileIds")):
         value = clean.get(key)
         patch[field] = len(value) if isinstance(value, (list, tuple)) else 0
+    # The turn this conversation was saved waiting for, so that the list can say which reply is still
+    # running (gateway/turn_jobs.py). Null once it was saved with the reply.
+    patch["turnKey"] = next((m["turnKey"] for m in reversed(clean.get("messages") or [])
+                             if isinstance(m, Mapping) and m.get("streaming") and m.get("turnKey")), None)
     # `refresh="wait_for"` because the caller's very next action is to LIST. OpenSearch is
     # near-real-time: an indexed document is not searchable until the next refresh, a second by
     # default, so the client saved a conversation, immediately re-listed, and got back the list
@@ -472,7 +481,7 @@ def save_session_snapshot(memory_id: str, snapshot: Mapping[str, Any]) -> Dict[s
     try:
         # The legacy object is cleared in the same write: null is accepted by any field, and a
         # conversation saved since M8.77 then holds one copy of its record, not two.
-        client.update(index=MEMORY_INDEX, id=memory_id, refresh="wait_for",
+        client.update(index=MEMORY_INDEX, id=memory_id, refresh="wait_for", retry_on_conflict=_CONFLICTS,
                       body={"doc": {**patch, LEGACY_SNAPSHOT_FIELD: None}})
     except NotFoundError:
         owner = _current_owner()
@@ -754,7 +763,7 @@ def update_memory(
             owner = _current_owner()
             if owner:
                 patch["owner_id"] = owner
-        client.update(index=MEMORY_INDEX, id=memory_id, body={"doc": patch})
+        client.update(index=MEMORY_INDEX, id=memory_id, body={"doc": patch}, retry_on_conflict=_CONFLICTS)
     except Exception as err:
         logger.error("Error updating memory %s: %s", memory_id, err)
         raise
@@ -774,7 +783,7 @@ def truncate_memory(memory_id: str, keep: int) -> int:
     keep = max(0, int(keep))
     if len(chat_history) <= keep:
         return 0
-    client.update(index=MEMORY_INDEX, id=memory_id,
+    client.update(index=MEMORY_INDEX, id=memory_id, retry_on_conflict=_CONFLICTS,
                   body={"doc": {"chat_history": chat_history[:keep], "updatedAt": _now()}})
     return len(chat_history) - keep
 

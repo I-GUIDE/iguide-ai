@@ -2,7 +2,7 @@
 // a check can run it.
 import type { ToolSwitches } from '../../toolSwitches';
 
-export interface Ran { command: string; why: string; by: string }
+export interface Ran { command: string; why: string; by: string; /** The turn it ran in. */ turn?: string }
 
 /** How much the user lets run without asking (stage 331): `reads` runs commands that only read,
  *  `bypass` almost every command. Sent as the request's `autoApprove`. */

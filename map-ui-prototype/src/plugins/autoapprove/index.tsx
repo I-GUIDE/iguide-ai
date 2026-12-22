@@ -138,16 +138,22 @@ export const plugin: FrontendPlugin = {
     h.add('app.effects', { Component: Availability });
     h.add('composer.buttons', { Component: AutoButton }, { order: 26 });
     h.add('composer.top', { Component: AutoBanner });
-    h.add('turn', () => ({
-      // Sent only while the user has it on for this conversation.
-      request(req) { const level = levelHere(store.get()); if (level) req.extra.autoApprove = level; },
-      events: {
-        auto_approved(payload: unknown) {
-          const entry = ranEntry(payload);
-          if (!entry) return;
-          store.set((s) => ({ ...s, ran: { ...s.ran, [s.thread]: [...(s.ran[s.thread] || []), entry] } }));
+    h.add('turn', ({ key, shell }) => {
+      const thread = shell.threadId();
+      const list = (next: (ran: Ran[]) => Ran[]) =>
+        store.set((s) => ({ ...s, ran: { ...s.ran, [thread]: next(s.ran[thread] || []) } }));
+      // A turn that a page comes back to says again what ran in it.
+      if (key) list((ran) => ran.filter((r) => r.turn !== key));
+      return {
+        // Sent only while the user has it on for this conversation.
+        request(req) { const level = levelHere(store.get()); if (level) req.extra.autoApprove = level; },
+        events: {
+          auto_approved(payload: unknown) {
+            const entry = ranEntry(payload);
+            if (entry) list((ran) => [...ran, { ...entry, turn: key }]);
+          },
         },
-      },
-    }));
+      };
+    });
   },
 };

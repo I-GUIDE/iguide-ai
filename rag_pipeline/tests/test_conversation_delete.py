@@ -176,8 +176,10 @@ def test_the_owner_deletes_their_conversation(store):
 
 def test_the_agents_own_log_of_it_goes_too_and_nobody_elses(store, monkeypatch, tmp_path):
     """Stage 135: the agent keeps a durable log per conversation, keyed by the owner's thread
-    key. Deleting the conversation deletes that log, and only that one."""
-    from agent_runtime import conversation_log, thread_scope
+    key. Deleting the conversation deletes that log, and only that one. The same holds for the events
+    of its turns (stage 361)."""
+    from agent_runtime import conversation_log, identity, thread_scope
+    from gateway import turn_jobs
 
     monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path))
     monkeypatch.setenv(conversation_log.ENV, "1")
@@ -189,11 +191,14 @@ def test_the_agents_own_log_of_it_goes_too_and_nobody_elses(store, monkeypatch, 
     assert keys[ALICE] != keys[BOB]
     for key in keys.values():
         conversation_log.append(key, "turn", {"userQuery": "secret question", "answer": "a"})
+    for who, name in ((ALICE, "a-turn-of-alice-s"), (BOB, "a-turn-of-bob-s-1")):
+        turn_jobs.claim(name, identity.User(id=who, role=4), {"threadId": "thread-7"})._close()
     res = client_as(ALICE).delete(f"/agent/conversations/{mid}")
     assert res.status_code == 200
     assert res.get_json() == {"deleted": True, "memoryId": mid, "traces": 2}   # the reply is unchanged
     assert not conversation_log.path_for(keys[ALICE]).exists()
     assert conversation_log.path_for(keys[BOB]).exists()
+    assert [p.stem for p in (tmp_path / "turn_streams").iterdir()] == ["a-turn-of-bob-s-1"]
 
 
 def test_it_is_gone_from_the_list_at_once(store):

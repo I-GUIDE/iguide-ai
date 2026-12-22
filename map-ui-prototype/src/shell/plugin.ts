@@ -109,7 +109,10 @@ export interface ComposerApi {
 /** One turn, as the plugins taking part in it see it. */
 export interface TurnCtx {
   text: string;
-  /** Aborted when the user stops the turn. */
+  /** The turn's name at the server. A turn that a page comes back to is read from its first event again, under the
+   *  same name (stage 361), and its hooks are made anew. Missing for a panel button's run. */
+  key?: string;
+  /** Aborted when the user stops the turn, or opens another conversation. */
   signal: AbortSignal;
   addTrace(line: TraceLine): void;
   /** Change the turn's message. A plugin's own field is read back by its answer section. */

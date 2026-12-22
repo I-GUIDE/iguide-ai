@@ -119,7 +119,7 @@ def run_agent_query(
     web_utils.begin_turn()  # reset the per-turn open-web budget (see note in the streaming path)
     # The streaming path collects model calls inside trace_context; this one has none, so it
     # collects them here, or a blocking /agent/chat turn would report no cost.
-    with usage_collection():
+    with turn_control.in_place(identity.current_user_id()), usage_collection():
         final_state = graph.invoke(
             {
                 "query": query,
@@ -194,31 +194,44 @@ def stream_agent_query_events(
     # The handle Stop cancels (turn_control). Its id goes to the client first thing, so a Stop
     # pressed at any point after the stream opens can name the turn.
     turn = turn_control.begin(identity.current_user_id())
-    yield {"event": "turn", "data": {"turn_id": turn.id}}
-    yield {
-        "event": "status",
-        "data": {
-            "stage": "started",
-            "thread_id": effective_thread_id or thread_id,
-            "tool_strategy": tool_strategy,
-        },
-    }
-    # Advertise the agents that will ACTUALLY run. There is one orchestration path, and it
-    # executes search/analyze/code peers — the agents-as-tools names it used to be able to
-    # advertise instead went with that arm.
-    available_agent_names = ["search", "analyze", "code"]
-    skill_registry = SkillRegistry.discover(skill_roots)
-    yield {
-        "event": "status",
-        "data": {
-            "stage": "initialized",
-            "thread_id": effective_thread_id or thread_id,
-            "tool_strategy": tool_strategy,
-            "available_agents": available_agent_names,
-            "available_skills": skill_registry.catalog(),
-        },
-    }
-    yield {"event": "status", "data": {"stage": "orchestration_agent_started"}}
+    try:
+        yield {"event": "turn", "data": {"turn_id": turn.id}}
+        told = None
+        for why in turn_control.wait_for_place(turn):
+            yield ({"event": "status", "data": {"status": why, "message": why}} if why != told
+                   else {"event": "keepalive", "data": {}})
+            told = why
+        yield {
+            "event": "status",
+            "data": {
+                "stage": "started",
+                "thread_id": effective_thread_id or thread_id,
+                "tool_strategy": tool_strategy,
+            },
+        }
+        # Advertise the agents that will ACTUALLY run. There is one orchestration path, and it
+        # executes search/analyze/code peers — the agents-as-tools names it used to be able to
+        # advertise instead went with that arm.
+        available_agent_names = ["search", "analyze", "code"]
+        skill_registry = SkillRegistry.discover(skill_roots)
+        yield {
+            "event": "status",
+            "data": {
+                "stage": "initialized",
+                "thread_id": effective_thread_id or thread_id,
+                "tool_strategy": tool_strategy,
+                "available_agents": available_agent_names,
+                "available_skills": skill_registry.catalog(),
+            },
+        }
+        yield {"event": "status", "data": {"stage": "orchestration_agent_started"}}
+    except BaseException as exc:
+        # Stopped, or its reader gone, before the work began: its place goes back.
+        turn_control.end(turn)
+        if not isinstance(exc, turn_control.TurnCancelled):
+            raise
+        yield {"event": "cancelled", "data": {"turn_id": turn.id, "reason": str(exc)}}
+        return
 
     outbox: "queue.Queue[Dict[str, Any]]" = queue.Queue()
     worker_error: List[BaseException] = []

@@ -1288,6 +1288,25 @@ module-level comments for the current, dated state rather than trusting a value 
 `docs/persistent-state.md` is the reference for what each store holds and who reclaims it,
 companion to the history below.
 
+## A turn runs without its page
+
+A streamed request that names a `turnKey` is a job (`gateway/turn_jobs.py`, stage 361). It runs to its end
+whoever reads it, its events go to a numbered log, and the page reads that log from any point
+(`map-ui-prototype/src/turnStream.ts`), after a reload or a lost connection too.
+
+- **What the page has to know is an event of the stream.** A page that comes back has nothing but the
+  log. And a reader that goes away tells the turn nothing: only Stop ends it (`turn_control`).
+- **An event may be handled again, in another page, with all the others of its turn at once.** A page
+  plugin that adds something for an event replaces what the same turn added before (`TurnCtx.key`,
+  as `autoapprove` does), and one that loads something for it keeps the order (`inOrder`, the map).
+- **What runs a turn takes a place for it** (`turn_control.in_place`), or it escapes `AGENT_MAX_TURNS`.
+  A turn that waits is told so by a `status` event with a `message`; the page shows no other status.
+- **A response that stays open holds one of its server's 64 threads.** Bound how many there can be, as
+  `MAX_READERS` does, so that `/health` always has one; before that the watchdog restarted a server
+  that was only busy.
+- `npm run browser:turns` drives the page through all of it. Run it after a change to how `App.tsx`
+  handles a turn, to `turnStream.ts` or to `sessionStore.ts`; no `check:*` script opens the page.
+
 ## The page is a shell, and the map is a plugin
 
 `map-ui-prototype/src/shell/` is a chat page with named slots (stage 134). Everything about a kind
@@ -1471,6 +1490,8 @@ route to the agent unchanged.
   a signed-in user (or local mode), never on a chat-only turn or a service-key call.
 - **A relayed turn is attributed by `gateway/turns.py`,** and the model proxy prefers it to the
   agent's header (`attribution` in each call record).
+- **A turn that its page may leave is the front's job** (stage 361). The front strips the `turnKey`, so
+  the agent streams to it as to any client, and a restart of the front cuts what it relays.
 
 **G3b, storage** (`AGENT_GATEWAY_STORAGE=1` on the front, Stage G3b). The front answers the storage
 routes (conversations, traces, files, examples, admin usage) with the agent's own view functions,
@@ -1763,8 +1784,10 @@ evidence with it. `journalctl -u iguide-agent-watchdog` is every decision it has
 needs the container recreated, and that hard-stops every open SSE stream — an agent turn runs for
 tens of seconds to minutes. Switching the default model on 2026-10-02 cut off eight live turns:
 four 502s and four 200 streams truncated mid-answer, across the prod platform backend and real
-users, with nothing reported until a user complained hours later. Two habits prevent it. Check
-for streams in flight first — recent `POST /agent/chat/stream` lines in the nginx access log, or
+users, with nothing reported until a user complained hours later. Two habits prevent it. Wait until
+no turn is under way: `curl -s http://127.0.0.1:3500/health` counts them (`turns`: how many work, and
+how many wait for a place), and since stage 361 the page of one that was cut says so. A server from
+before that has no count; look for recent `POST /agent/chat/stream` lines in the nginx access log, or
 `Streaming agent chat` in the agent's journal without a matching `chat_traces` PUT. And use
 `docker compose up -d --no-deps --force-recreate agent-api`: without `--no-deps`, the same
 command also recreated `mcp-server` and `embedding-server`, and agent-api then waited on their

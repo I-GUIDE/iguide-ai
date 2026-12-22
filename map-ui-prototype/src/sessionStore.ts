@@ -21,6 +21,7 @@ import type { FeatureCollection } from 'geojson';
 import type { LayerArtifact } from './contracts';
 import type { ChatMessage } from './components/ChatPanel';
 import { renderMarkdown } from './markdown';
+import { TRY_RUN } from './tryRun';
 
 const DB_NAME = 'iguide-map-ui';
 const DB_VERSION = 1;
@@ -64,6 +65,8 @@ export type SessionSummary = Pick<StoredSession,
   messageCount: number;
   layerCount: number;
   fileCount: number;
+  /** The turn it waits for, if it was saved before the reply had come (`waitingFor`). */
+  turnKey?: string;
 };
 
 function open(): Promise<IDBDatabase> {
@@ -159,6 +162,38 @@ export function rerenderMessages(messages: ChatMessage[],
   });
 }
 
+/** What a reply says that never came. */
+export const NO_ANSWER = 'The reply ended before an answer arrived. Ask it again.';
+
+/** The turn whose reply a saved conversation still waits for, and the place of that reply: the last one that was saved
+ *  while it streamed. What a panel button ran meanwhile stands after it. */
+export function waitingFor(messages: ChatMessage[]): { key: string; at: number } | undefined {
+  for (let at = messages.length - 1; at >= 0; at--) {
+    const { streaming, turnKey } = messages[at];
+    if (streaming && turnKey) return { key: turnKey, at };
+  }
+  return undefined;
+}
+
+/** A saved transcript whose unfinished replies say so, except the one that can still be read. Pages before stage 361
+ *  saved some without a turn's name (S9.8), and they reopened as "thinking…" for ever. */
+export function closeUnread(messages: ChatMessage[]): ChatMessage[] {
+  const open = waitingFor(messages)?.at;
+  return messages.map((m, i) => (m.streaming && i !== open
+    ? { ...m, streaming: false, turnKey: undefined, progress: undefined, text: m.text || NO_ANSWER } : m));
+}
+
+/** The conversation this tab shows, which a reload comes back to. A tab's own: a new one starts anew. The page that
+ *  tries a change is a frame of this tab, and leaves it alone. */
+const OPEN_HERE = 'iguide-open-conversation';
+export function openHere(): string | null {
+  try { return sessionStorage.getItem(OPEN_HERE); } catch { return null; }
+}
+export function rememberOpen(id: string | null): void {
+  if (TRY_RUN) return;
+  try { if (id) sessionStorage.setItem(OPEN_HERE, id); else sessionStorage.removeItem(OPEN_HERE); } catch { /* a reload starts anew */ }
+}
+
 /** First user message, trimmed — the same thing a person would call the conversation. */
 export function titleFor(messages: ChatMessage[]): string {
   const first = messages.find((m) => m.role === 'user' && (m.text || '').trim());
@@ -212,6 +247,7 @@ export async function listSessions(viewer?: string | null): Promise<SessionSumma
         messageCount: (s.messages || []).length,
         layerCount: (s.layers || []).length,
         fileCount: (s.fileIds || []).length,
+        turnKey: waitingFor(s.messages || [])?.key,
       }))
       .sort((a, b) => b.updatedAt - a.updatedAt);
   } catch (err) {
@@ -247,11 +283,12 @@ export async function deleteSession(id: string): Promise<void> {
 
 /** Which local records are copies of one server conversation. In token mode a History row's id
  *  is the server's `memoryId`, but this store is keyed by the client's own session id and keeps
- *  the memoryId as a field, so deleting by the row's id alone removed nothing at all. */
-export function localCopiesOf(records: Pick<StoredSession, 'id' | 'memoryId'>[],
+ *  the memoryId as a field, so deleting by the row's id alone removed nothing at all. One whose
+ *  first reply never came back has no memoryId yet: the server knows it by its thread. */
+export function localCopiesOf(records: Pick<StoredSession, 'id' | 'memoryId' | 'threadId'>[],
                               memoryId: string): string[] {
   if (!memoryId) return [];
-  return records.filter((r) => r.id === memoryId || r.memoryId === memoryId).map((r) => r.id);
+  return records.filter((r) => [r.id, r.memoryId, r.threadId].includes(memoryId)).map((r) => r.id);
 }
 
 /** Remove this browser's copies of a server conversation, after the server has deleted it. */

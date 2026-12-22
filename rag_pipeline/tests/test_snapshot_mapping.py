@@ -53,7 +53,7 @@ class TypedFakeOpenSearch(FakeOpenSearch):
         self._accept(body)
         super().index(index=index, id=id, body=json.loads(json.dumps(body)), refresh=refresh)
 
-    def update(self, *, index, id, body, refresh=None):
+    def update(self, *, index, id, body, refresh=None, retry_on_conflict=None):
         if id in self.docs:
             self._accept(body["doc"])
         super().update(index=index, id=id, body=json.loads(json.dumps(body)), refresh=refresh)

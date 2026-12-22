@@ -59,5 +59,18 @@ eq('links resolve through resolveUrl',
    out[6].html, '<p><a href="https://agent.example/agent/files/f1/download" target="_blank" rel="noopener noreferrer">map</a></p>');
 eq('nothing is added or dropped', out.length, saved.length);
 
+// A conversation that was left while its reply was running (stage 361).
+const waiting: ChatMessage = { role: 'agent', streaming: true, trace: [], turnKey: 'turn-0123456789abcdef' };
+const asked: ChatMessage = { role: 'user', text: 'q' };
+const ran: ChatMessage = { role: 'agent', text: 'Ran cell 3.', streaming: false };
+eq('one that was left waits for its turn', store.waitingFor([asked, waiting]), { key: waiting.turnKey, at: 1 });
+eq('  ...whose reply keeps its place before what a button ran meanwhile', store.waitingFor([asked, waiting, ran])?.at, 1);
+eq('  ...and stays open', store.closeUnread([asked, waiting, ran]), [asked, waiting, ran]);
+eq('one that has its reply waits for none', store.waitingFor(saved), undefined);
+const nameless: ChatMessage = { role: 'agent', streaming: true, trace: [] };
+eq('a reply that nothing can read any more says so, wherever it stands',
+   store.closeUnread([asked, nameless, asked, { ...waiting, streaming: false }, asked, nameless]).map((m) => m.text ?? m.streaming),
+   ['q', store.NO_ANSWER, 'q', false, 'q', store.NO_ANSWER]);
+
 if (bad) { console.error(`\n${bad} check(s) failed`); process.exit(1); }
 console.log('\nall restore checks passed');

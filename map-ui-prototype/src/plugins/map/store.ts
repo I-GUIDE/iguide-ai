@@ -35,6 +35,9 @@ export const refs = {
   pendingFit: null as FeatureCollection | null,
   // The last fit we asked for, so it can be re-applied once the container settles (below).
   lastFit: null as { fc: FeatureCollection; at: number } | null,
+  // Counts the conversations shown on it, so that what was fetched for one is not put on the map of
+  // the next.
+  shown: 0,
   // Vector artifacts already put on the map by the fallback, by file.
   loadedArtifacts: new Set<string>(),
   // Set when a turn delivers a layer through the map_layer event. The agent has then

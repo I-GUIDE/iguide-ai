@@ -6,7 +6,7 @@ import { fetchAgentFile, type FileRecord } from '../../agentClient';
 import { describeMapAction, mapStateOf, parseMapAction } from './layerHost';
 import { ruleActions } from './layerRules';
 import { refreshRules, rulesNow } from './ruleStore';
-import { loadLayerData, undrawnLine } from './layerLoad';
+import { inOrder, loadLayerData, settledWithin, undrawnLine, type LayerLoad } from './layerLoad';
 import { bboxToFC } from './mapFit';
 import type { Shell, TurnCtx, TurnHooks } from '../../shell/plugin';
 import { extractFeatures, parseMapLayer, type MapLayerEvent } from './events';
@@ -30,19 +30,8 @@ const CHAT_ONLY_METHODS = ['keyword_search', 'semantic_search', 'neo4j_search', 
 // a stalled download, and Stop could not end it.
 const LAYER_WAIT_MS = 20_000;
 
-/** True once every promise has settled, false if `ms` passes first. */
-async function settledWithin(ps: Promise<unknown>[], ms: number): Promise<boolean> {
-  if (!ps.length) return true;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      Promise.allSettled(ps).then(() => true),
-      new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), ms); }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
+// How long a layer, or a change to one, waits for what the agent sent before it.
+const ORDER_WAIT_MS = 5_000;
 
 // Vector artifacts (a .geojson the agent WROTE, e.g. from execute_code) belong on the
 // interactive map, not just in a download list. Fetch and add each one once. Static
@@ -112,6 +101,17 @@ export function mapTurn(turn: TurnCtx): TurnHooks {
   // downloading when the stream ended, and the end-of-turn snapshot was taken without it.
   // Each download is kept here, and `settle` waits for them before the turn ends.
   const layerLoads: Promise<unknown>[] = [];
+  // What the turn does to the map happens in the order the agent sent it, however long a layer
+  // takes to download. A turn that is read again brings all of it in one moment (stage 361):
+  // layers piled up in the order their downloads ended, and a change to one came before it. None
+  // of it happens to the map of another conversation. First come the rules of the plugins
+  // installed now (stage 220), which act on each layer.
+  const { shown } = refs;
+  const next = inOrder(ORDER_WAIT_MS);
+  void next(refreshRules(shell.agentConfig()), () => {});
+  const then = <T,>(ready: T | Promise<T>, put: (got: T) => void) => {
+    layerLoads.push(next(ready, (got) => { if (refs.shown === shown) put(got); }));
+  };
   // The agent's first layer of the turn brings the map's tab to the front (stage 212), the way a
   // notebook it edits does. Once a turn: switch to another tab and its next layer stays behind.
   let fronted = false;
@@ -133,9 +133,7 @@ export function mapTurn(turn: TurnCtx): TurnHooks {
     }
   };
 
-  const drawLayer = async (layer: MapLayerEvent) => {
-    refs.mapLayerDelivered = true;
-    if (layer.url) refs.layerSourceFiles.add(fileKey(layer.url));
+  const drawLayer = (layer: MapLayerEvent, loaded: LayerLoad | null) => {
     // A raster (embedding PCA image, segmentation mask) is an IMAGE draped over its
     // footprint. It must be handled before the GeoJSON path below, which would try to
     // parse the PNG as JSON, fail, and silently deliver nothing.
@@ -159,9 +157,7 @@ export function mapTurn(turn: TurnCtx): TurnHooks {
     // way it can fail to draw is SAID, in the trace and on the answer card: an empty
     // `catch {}` here once swallowed a JSON.parse error on a file holding NaN, and the
     // answer beside the empty map said the route was on it (r59, 2026-10-17).
-    const loaded = await loadLayerData(layer.geojson, layer.url,
-      (u) => fetchAgentFile(shell.resolveUrl(u), shell.agentConfig(), { signal: turn.signal }));
-    if ('aborted' in loaded) return;
+    if (!loaded || 'aborted' in loaded) return;
     if ('problem' in loaded) {
       const line = undrawnLine(layer.label || 'a layer', loaded.problem);
       undrawn.push(line);
@@ -225,36 +221,43 @@ export function mapTurn(turn: TurnCtx): TurnHooks {
       delete req.extra.chatOnly;
       // What is on the map now, so the agent can show, hide or reorder it (stage 117).
       req.extra.mapState = mapStateOf(layersNow());
-      // The rules of the plugins installed now, ready before this turn's first layer arrives.
-      void refreshRules(shell.agentConfig());
     },
     events: {
       map_layer: (p) => {
         const layer = parseMapLayer(p);
         if (!layer) return;
         if (!fronted) { fronted = true; turn.shell.openMain('map'); }
-        layerLoads.push(drawLayer(layer));
+        refs.mapLayerDelivered = true;
+        if (layer.url) refs.layerSourceFiles.add(fileKey(layer.url));
+        then(layer.render === 'raster' && layer.url && layer.bounds ? null
+          : loadLayerData(layer.geojson, layer.url,
+              (u) => fetchAgentFile(shell.resolveUrl(u), shell.agentConfig(), { signal: turn.signal })),
+          (loaded) => drawLayer(layer, loaded));
       },
       // The agent changed layers already on the map (agent_runtime/map_control.py).
       map_action: (p) => {
         const a = parseMapAction(p);
         if (!a) return;
-        turn.addTrace({ text: describeMapAction(a, layersNow()), kind: 'tool' });
-        if (a.action === 'zoom_to') { if ('ids' in a && a.ids[0]) fitLayer(a.ids[0]); return; }
-        changeLayers(a);
+        then(null, () => {
+          turn.addTrace({ text: describeMapAction(a, layersNow()), kind: 'tool' });
+          if (a.action === 'zoom_to') { if ('ids' in a && a.ids[0]) fitLayer(a.ids[0]); return; }
+          changeLayers(a);
+        });
       },
     },
-    toolCall: drawFromToolArgs,
+    toolCall: (name, args) => then(null, () => drawFromToolArgs(name, args)),
     toolResult(name, parsed) {
       const fc = extractFeatures(parsed);
-      if (fc.features.length) putLayer({ kind: 'geojson', id: `live-${name}`, source: 'kb', label: `${name} (preview)`, data: fc, style: { fill: [124, 58, 237, 180], line: [255, 255, 255, 255], pointRadius: 6, lineWidth: 2 } });
+      if (fc.features.length) then(null, () => putLayer({ kind: 'geojson', id: `live-${name}`, source: 'kb', label: `${name} (preview)`, data: fc, style: { fill: [124, 58, 237, 180], line: [255, 255, 255, 255], pointRadius: 6, lineWidth: 2 } }));
     },
     result(res) {
       // Reconcile with authoritative terminal result.
       const authoritative = extractFeatures(res.response);
       if (authoritative.features.length) {
-        putLayer({ kind: 'geojson', id: 'agent-results', source: 'kb', label: 'Agent results', data: authoritative, style: { fill: [124, 58, 237, 220], line: [255, 255, 255, 255], pointRadius: 7, lineWidth: 2 }, fitBounds: true });
-        fitView(authoritative);
+        then(null, () => {
+          putLayer({ kind: 'geojson', id: 'agent-results', source: 'kb', label: 'Agent results', data: authoritative, style: { fill: [124, 58, 237, 220], line: [255, 255, 255, 255], pointRadius: 7, lineWidth: 2 }, fitBounds: true });
+          fitView(authoritative);
+        });
       }
       // Only when the agent did NOT place a layer itself. Its downloads join the map_layer ones
       // rather than being awaited here. The await put the fallback's layers before the turn

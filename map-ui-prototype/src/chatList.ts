@@ -47,6 +47,9 @@ export function groupByDay<T extends Pick<SessionSummary, 'updatedAt'>>(rows: T[
     .map((g) => ({ group: g, rows: by.get(g)!.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)) }));
 }
 
+/** What a row says of the reply its conversation was left waiting for, by how the turn stands (`turnStates`). */
+export const REPLY: Record<string, string> = { running: 'Answering…', ended: 'New answer', cut: 'Interrupted' };
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The line under a row's title: "2 messages · 1 layer". An earlier conversation leads with its
