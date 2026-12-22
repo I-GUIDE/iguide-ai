@@ -466,6 +466,11 @@ the single loop (`step_context`, stage 140), answers a failed model request of t
 (`on_request_error`, stage 142) and checks the answer (`turn_end_check`). It may also declare stream
 events it sends (`Plugin.events`, stage 138). New attach points are for the single loop only.
 
+- **The core names no plugin's tool and imports no plugin's module**
+  (`rag_pipeline/tests/test_core_boundary.py`, stage 366). That test lists the core's modules, and the
+  places that still do, which may only get fewer. Ask what the tool's manifest declares, or let its
+  plugin do it through one of these points. A new module that every turn needs goes on the list, with
+  what it is for.
 - **Text for the prompt is a plugin's section, not a line appended in `single_loop.py` or a peer's
   builder.** `plugins.with_sections(prompt, ctx)` is what the single loop and both peers call. A
   section is asked for only while its plugin's gate is open, so it cannot describe tools the turn

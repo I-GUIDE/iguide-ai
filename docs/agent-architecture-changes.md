@@ -388,6 +388,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 363 | [What a user approves is what runs](#stage-363) | 2026-12-22 | An approval counted only in a conversation that was not saved, with no file attached and nothing like a link in the command: 2 of 20 cases. In the others the user was asked again, however often they approved. All 20 count now. The question shows all of the code, where it showed 12 lines, and the agent makes the approved call itself, once |
 | 364 | [The chat fits a phone](#stage-364) | 2026-12-22 | Each plugin's button beside the message box took room from the text. On a phone, five of them left it 36 pixels, and with a sixth Send was off the screen. The text and Send go on a row of their own where the room is short |
 | 365 | [A release's rules are in its profile](#stage-365) | 2026-12-22 | What a release allows had no setting (sharing off, invited people, named creators and moderators), or one of about forty environment variables that each service read for itself. The deployment's profile now says who may use the agent, make tools, share them and review them, and holds the limits. A process whose environment says otherwise does not start. Who has no access asks for it on the page, and admins answer in a list of people |
+| 366 | [The core's boundary is a list and a test](#stage-366) | 2026-12-22 | Nothing said which modules are the agent's core, and nothing kept plugins' tools out of them. A test now lists the core's modules, the 40 places where the core still names a plugin's tool, and the 25 where it imports a module from outside. The last two lists can only get shorter |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31531,3 +31532,35 @@ that is no number came back as a programmer's error. Both are fixed.
 read back through the code that uses it, a conflict, and what the two release profiles give to whom. `test_gateway_secrets.py`: the front takes the request of someone
 it refuses elsewhere. `check:toolcontrols`, `check:auth` and `check:admin`: the page. Forty breaks made on purpose each failed a test in the end. Three failed none at
 first: two have tests now, and one was a line that did nothing, which is gone.
+
+## Stage 366 — The core's boundary is a list and a test {#stage-366}
+
+**Why.** The design review's fifth change. A small core with everything else a plugin has been the direction since 1 December, and a test held one part of it: no
+route names the map. Which modules are the core was written nowhere. The least visible part is in `supervisor/graph.py`, which holds the frozen old agents and
+also most of what the single loop does once it has an answer. So the core could take on a plugin's tool unnoticed, and nobody could say what stays when the old
+agents go.
+
+**What.** `rag_pipeline/tests/test_core_boundary.py` holds three things.
+
+- **The core's modules**, 60 of them, each with what it is for. Ten more modules hold older code too, and of these only what the single loop uses counts. The
+  test finds that by following names from one definition to the next, and stops where the old agents begin.
+- **Where the core names a plugin's tool**: 40 places, each with its tools. For 14 a flag on the tool's manifest would do, 14 are text that the tool's plugin
+  can give, and 6 are about a plugin's own results (the map's, the embedding models', the web's). Four go with the old agents or with the platform's chat-only
+  client. Two stay, because asking the user is the core's own.
+- **Where the core imports a module from outside it**: 25 places, listed in the same way.
+
+The last two lists are exact. A new name or import fails, and the message says what to do instead. An entry that is no longer true fails too, so the lists can only
+get shorter. Comments and docstrings do not count. A new module that every turn needs goes on the first list.
+
+**No code moved.** What a flag or a plugin can take over may go one place at a time. The shared modules are taken apart once, when the old agents are deleted, and
+`python -m rag_pipeline.tests.test_core_boundary` prints what stays of each: of `supervisor/graph.py`, 225 of 282 definitions and 4,246 of 5,781 lines.
+
+**For admin mode.** A change that adds a plugin has nothing to do here. A change to the core that adds a name or an import fails its checks, and the engine reads
+what to do instead. Where the name is right all the same, the change edits the list. That is a changed test, so a person reviews it.
+
+**Ways not taken.** A ready-made import checker works by module, so `supervisor/graph.py` would be all core or none of it, and it does not see a tool's name in a
+string. A count for each module instead of a list by definition would let a second use in the same file pass.
+
+**Tests.** Eighteen changes were tried on purpose. The fifteen that cross the boundary each failed: a new name or import, one in a route, one that the loop comes
+to use in the old agents' part, an entry that is no longer true. The three that do not cross it passed: a docstring, a definition that nothing uses, and a plain
+word in a sentence.

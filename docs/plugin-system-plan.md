@@ -1711,7 +1711,9 @@ been caught by opening the page headless with a fake bridge and reporting its co
    "done when" line also names `agent_runtime/supervisor/`, which holds the frozen peers and the
    checks this plan keeps closed ("the checks outside the loop"), so it stays there until the peers
    retire. Still in the core: the checks
-   after the answer is written (`_correct_artifact_claims`), which the frozen peers share.* Map delivery, map control, the map-claim check and the
+   after the answer is written (`_correct_artifact_claims`), which the frozen peers share. Since stage 366 a
+   test lists every place where the core still names a plugin's tool or imports its module
+   (`rag_pipeline/tests/test_core_boundary.py`), and the lists can only get shorter.* Map delivery, map control, the map-claim check and the
    "no map here" note move behind the attach points of step 3. "Chat-only" becomes "the map plugin
    is not loaded" and stops being a check in the core.
 5. **The single loop as the default,** after its outstanding measurement (knowledge-search turns),
