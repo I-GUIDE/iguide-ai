@@ -80,6 +80,14 @@ def test_extends_merges_key_by_key(tmp_path):
     assert [Path(p).name for p in got.paths] == ["top.json", "mid.json", "base.json"]
 
 
+def test_what_an_admin_s_change_may_touch_is_a_rule_of_the_deployment(tmp_path):
+    """Stage 355. All that can be graded, unless the profile says one plugin."""
+    assert prof.NONE.admin_scope == "core" and prof.load(str(_write(tmp_path, "says_nothing", {}))).admin_scope == "core"
+    _write(tmp_path, "release", {"admin": {"scope": "plugin"}})
+    assert prof.load(str(_write(tmp_path, "beta", {"extends": "release.json"}))).admin_scope == "plugin"
+    assert prof.load(str(_write(tmp_path, "dev", {"extends": "release.json", "admin": {"scope": "core"}}))).admin_scope == "core"
+
+
 def test_a_later_enabled_list_starts_again(tmp_path):
     _write(tmp_path, "base", {"plugins": {"disabled": ["osm"]}})
     top = _write(tmp_path, "top", {"extends": "base.json", "plugins": {"enabled": ["map"]}})
@@ -104,6 +112,9 @@ def test_the_environment_leaves_out_more_on_top_of_the_profile(monkeypatch, tmp_
     ({"plugins": {"disabled": "map"}}, "list of plugin ids"),
     ({"tools": {"embed_zones": {"timeout": 9}}}, "takes retries, timeout_s"),
     ({"tools": {"embed_zones": {"timeout_s": -1}}}, "0 or more"),
+    ({"admin": {"scope": "plugins"}}, "admin takes scope, plugin or core"),
+    ({"admin": {"scopes": "plugin"}}, "admin takes scope"),
+    ({"admin": "plugin"}, "admin takes scope"),
     ("{not json", "not valid JSON"),
     ([1, 2], "JSON object"),
 ])

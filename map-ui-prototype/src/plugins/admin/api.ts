@@ -30,13 +30,10 @@ export interface AdminJob {
   id: string; task: string; state: string; verdict?: string; pr_url?: string; error?: string;
   branch?: string; base?: string; head?: string; created?: number; updated?: number;
   report?: GateReport; dry_run?: boolean; pr_preview?: string; diff?: string;
-  messages?: string[]; rounds?: number; tree?: string; promoted?: boolean; scope?: AdminScope;
+  messages?: string[]; rounds?: number; tree?: string; promoted?: boolean;
   /** What the engine asked the changed agent, as the change now stands, and what it answered (stage 348). */
   tried?: { message: string; answer: string; tools: string[]; seconds: number }[];
 }
-
-/** What a run may change (stage 189): one plugin package, or the agent's own code. */
-export type AdminScope = 'plugin' | 'core';
 
 /** A run's states that will not change any more. */
 export const FINAL = new Set(['opened', 'graded', 'rejected', 'failed', 'stopped', 'needs_input']);
@@ -57,16 +54,16 @@ async function call(cfg: AgentConfig, path: string, init: RequestInit = {}, as: 
   });
 }
 
-/** Where a change is proposed to here, whether it may touch the page, and why none can be made
- *  (empty when one can). */
-export interface About { repo: string; base: string; page: boolean; checks_s?: number | null; why_not: string }
+/** Where a change is proposed to here, what it may touch at most (stage 355: one plugin, or the agent's own
+ *  code too, and this page where `page`), and why none can be made (empty when one can). */
+export interface About { repo: string; base: string; scope: 'plugin' | 'core'; page: boolean; checks_s?: number | null; why_not: string }
 export const listJobs = (cfg: AgentConfig): Promise<{ jobs: AdminJob[]; about?: About }> => call(cfg, '/agent/admin/changes');
 export const getJob = (cfg: AgentConfig, id: string): Promise<AdminJob> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}`);
 /** Nothing is proposed until the admin says so on the run's page: the server calls that a dry run. */
-export const startJob = (cfg: AgentConfig, task: string, scope: AdminScope, base: string): Promise<AdminJob> =>
+export const startJob = (cfg: AgentConfig, task: string, base: string): Promise<AdminJob> =>
   call(cfg, '/agent/admin/changes', { method: 'POST',
-    body: JSON.stringify({ task, scope, dryRun: true, ...(base ? { base } : {}) }) });
+    body: JSON.stringify({ task, dryRun: true, ...(base ? { base } : {}) }) });
 /** Forget an ended run that proposed nothing, with the change it kept. */
 export const deleteJob = (cfg: AgentConfig, id: string): Promise<unknown> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}`, { method: 'DELETE' });

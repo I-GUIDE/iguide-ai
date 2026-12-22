@@ -101,7 +101,7 @@ def test_a_change_in_scope_is_committed_graded_and_opened(source):
     assert job["state"] == "opened" and job["verdict"] == "pass"
     assert job["pr_url"].endswith("/pull/7") and job["branch"].startswith("admin/add-a-doubler-plugin-")
     assert not seen["env_file"], "the clone carries no untracked file"
-    assert "ONE plugin package" in seen["prompt"] and "Add a doubler plugin" in seen["prompt"]
+    assert "Any file outside the refused paths may change" in seen["prompt"] and "Add a doubler plugin" in seen["prompt"]
     branch, files = opened[0]
     assert branch == job["branch"]
     assert sorted(files) == sorted([*PLUGIN, "docs/agent-architecture-changes.md"]), \
@@ -110,8 +110,7 @@ def test_a_change_in_scope_is_committed_graded_and_opened(source):
     assert record["state"] == "opened" and record["head"] and record["transcript"]
     assert ar.get(job["id"], "admin-2") is None, "a job is its owner's"
     assert ar.list_jobs("admin-1")[0]["id"] == job["id"] and ar.list_jobs("admin-2") == []
-    assert ar.list_jobs("admin-1")[0]["scope"] == "plugin", \
-        "the page tags a run by its scope from the list (stage 190.2)"
+    assert record["scope"] == "core", "nobody was asked what the change would touch (stage 355)"
 
 
 def test_a_change_outside_its_scope_is_rejected_and_opens_nothing(source):
@@ -120,7 +119,7 @@ def test_a_change_outside_its_scope_is_rejected_and_opens_nothing(source):
                    engine=engine_writing({**PLUGIN, "agent_runtime/identity.py": "OPEN = True\n"}),
                    opener=lambda j, w: opened.append(1) or "x", background=False)
     assert job["state"] == "rejected" and job["verdict"] == "fail" and not opened
-    assert "outside the plugin scope" in job["error"] and "agent_runtime/identity.py" in job["error"]
+    assert "agent_runtime/identity.py: protected (identity)" in job["error"]
     listed, = ar.list_jobs("admin-1")
     assert listed["state"] == "rejected" and listed["error"] == job["error"], \
         "the admin's page shows why from the list (stage 169)"
@@ -211,8 +210,8 @@ def _client(monkeypatch, mode):
 def test_local_mode_starts_a_job_and_reads_it_back(source, monkeypatch):
     server, client = _client(monkeypatch, "local")
     started = []
-    monkeypatch.setattr(ar, "start", lambda task, owner, base="", dry_run=False, scope="plugin":
-                        started.append((task, owner, base, dry_run) + ((scope,) if scope != "plugin" else ()))
+    monkeypatch.setattr(ar, "start", lambda task, owner, base="", dry_run=False, scope="core":
+                        started.append((task, owner, base, dry_run) + ((scope,) if scope else ()))
                         or {"id": "abcdef123456", "state": "queued", "task": task})
     resp = client.post("/agent/admin/changes", json={"task": "Add a doubler plugin"})
     assert resp.status_code == 202 and resp.get_json()["id"] == "abcdef123456"
@@ -220,8 +219,8 @@ def test_local_mode_starts_a_job_and_reads_it_back(source, monkeypatch):
     client.post("/agent/admin/changes", json={"task": "t", "dryRun": True})
     client.post("/agent/admin/changes", json={"task": "t", "dryRun": "yes"})
     assert [s[3] for s in started[1:]] == [True, False], "only a JSON true asks for a dry run"
-    client.post("/agent/admin/changes", json={"task": "t", "scope": "core"})
-    assert started[-1][4:] == ("core",), "the scope reaches the run (stage 189)"
+    client.post("/agent/admin/changes", json={"task": "t", "scope": "plugin"})
+    assert started[-1][4:] == ("plugin",), "one that asks for less gets less (stage 189)"
     assert client.get("/agent/admin/changes/ffffffffffff").status_code == 404
 
 

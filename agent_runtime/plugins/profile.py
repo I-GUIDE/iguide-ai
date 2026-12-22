@@ -13,13 +13,16 @@ reads ``deploy/profiles/prototype.json``)::
       "about": "the team's prototype server",
       "extends": "base",
       "plugins": {"disabled": ["subagents"]},
-      "tools": {"embed_zones": {"timeout_s": 900}}
+      "tools": {"embed_zones": {"timeout_s": 900}},
+      "admin": {"scope": "plugin"}
     }
 
 - ``plugins`` has ``enabled`` (the complete list) or ``disabled`` (left out of everything), not
   both. An id that names no plugin stops the boot (``PluginRegistry`` raises), as it always did.
 - ``tools`` sets ``timeout_s`` and ``retries`` per tool, over what the tool's plugin declares;
   ``AGENT_TOOL_TIMEOUTS`` and ``AGENT_TOOL_RETRIES`` still win over the profile.
+- ``admin`` sets what a change made in admin mode may touch at most (``scope``, stage 355): ``plugin``
+  is one plugin package and its tests; ``core``, the default, is all that the gate can grade.
 - ``extends`` names a profile this one builds on. Config merges key by key: a mapping merges into
   the base's, anything else replaces it. For the plugins, the nearest ``enabled`` list is the
   complete list, and every ``disabled`` from there up the stack is left out of it. A cycle, a missing file, invalid JSON or an unknown key
@@ -44,9 +47,11 @@ ENV = "AGENT_PROFILE"
 ROOT = Path(__file__).resolve().parents[2]
 DIRECTORY = ROOT / "deploy" / "profiles"
 
-_KEYS = {"name", "about", "extends", "plugins", "tools"}
+_KEYS = {"name", "about", "extends", "plugins", "tools", "admin"}
 _PLUGIN_KEYS = {"enabled", "disabled"}
 _TOOL_KEYS = {"timeout_s", "retries"}
+#: What an admin's change may touch at most, the narrower first (stage 355).
+ADMIN_SCOPES = ("plugin", "core")
 
 
 @dataclass(frozen=True)
@@ -58,6 +63,7 @@ class Profile:
     enabled: Optional[Tuple[str, ...]] = None
     disabled: Tuple[str, ...] = ()
     tools: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    admin_scope: str = ADMIN_SCOPES[-1]
 
     def tool(self, name: str) -> Mapping[str, Any]:
         return self.tools.get(name) or {}
@@ -110,6 +116,9 @@ def _read(path: Path) -> Dict[str, Any]:
         for key, value in settings.items():
             if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
                 raise PluginError(f"profile {path}: tools.{name}.{key} must be a number, 0 or more")
+    admin = raw.get("admin", {})
+    if not isinstance(admin, dict) or set(admin) - {"scope"} or admin.get("scope", "core") not in ADMIN_SCOPES:
+        raise PluginError(f"profile {path}: admin takes scope, {' or '.join(ADMIN_SCOPES)}")
     return raw
 
 
@@ -155,6 +164,7 @@ def load(ref: str) -> Profile:
         enabled=tuple(enabled) if enabled is not None else None,
         disabled=tuple(disabled),
         tools={k: dict(v) for k, v in (merged.get("tools") or {}).items()},
+        admin_scope=(merged.get("admin") or {}).get("scope") or ADMIN_SCOPES[-1],
     )
 
 
@@ -164,4 +174,4 @@ def current() -> Profile:
     return load(ref) if ref else NONE
 
 
-__all__ = ["DIRECTORY", "ENV", "NONE", "Profile", "current", "load"]
+__all__ = ["ADMIN_SCOPES", "DIRECTORY", "ENV", "NONE", "Profile", "current", "load"]

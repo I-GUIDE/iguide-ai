@@ -38,6 +38,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from agent_runtime import admin_gate, fork_safe
+from agent_runtime.plugins.profile import ADMIN_SCOPES
 
 logger = logging.getLogger(__name__)
 
@@ -45,9 +46,6 @@ PROVIDER_ENV = "AGENT_ADMIN_PROVIDER"
 MODEL_ENV = "AGENT_ADMIN_MODEL"
 STEPS_ENV = "AGENT_ADMIN_MAX_STEPS"
 DEFAULT_STEPS = 60
-#: What a run may change (stage 189): one plugin package, or the agent's own code outside the
-#: protected paths. The gate grades a job in the scope it was started with.
-SCOPES = ("plugin", "core")
 REWRITTEN_TEST_NOTE = (
     "an existing test: the change is held for a person's review. The gate still runs the base's "
     "version of this file; its failures are listed for the reviewer, not counted, and your version "
@@ -79,13 +77,8 @@ REGISTRY_MARK = "registry()"
 _NUMBERED_HEADING = re.compile(r"^#+\s*Stage\s+\d+\b.*$", re.MULTILINE | re.IGNORECASE)
 REGISTRY_TESTS_DIR = "rag_pipeline/tests"
 
-SYSTEM_PROMPT = """\
-You change a clone of the I-GUIDE agent's repository to do one task, with the tools you are given:
-list, read and search any file; write and edit files of ONE plugin package and its tests; append an
-entry to the architecture doc; and run the package's tests. You cannot run a shell, git or anything
-on the network.
-
-What a change looks like:
+#: How a plugin package is made, for either scope.
+PACKAGE = """\
 - agent_runtime/plugins/packages/<id>/__init__.py defines PLUGIN. Packages there are found by
   themselves; nothing else needs registering. agent_runtime/plugins/manifest.py (class Plugin) lists
   every field; agent_runtime/plugins/packages/context_overflow/ is the smallest package, and
@@ -115,6 +108,16 @@ What a change looks like:
 - Tests go in rag_pipeline/tests/plugin_packages/<id>/test_<id>.py, with an empty __init__.py
   beside them. Import the package (from agent_runtime.plugins.packages.<id> import PLUGIN) and test
   what its functions return.
+"""
+
+SYSTEM_PROMPT = """\
+You change a clone of the I-GUIDE agent's repository to do one task, with the tools you are given:
+list, read and search any file; write and edit files of ONE plugin package and its tests; append an
+entry to the architecture doc; and run the package's tests. You cannot run a shell, git or anything
+on the network.
+
+What a change looks like:
+""" + PACKAGE + """\
 - The architecture entry, appended with add_architecture_entry, is a section:
 
     ## <Short title of the change>
@@ -178,12 +181,16 @@ is held for its owner's review: make it only when the task needs it, and say whi
 core_footprint, the lines of core code outside the plugin packages and the tests that the change
 adds and removes; your report says why each core file had to change.
 
+A plugin package:
+""" + PACKAGE + """\
+
 When write_file refuses a path the task needs, stop and say which path and why. Do not change
 another file in its place: the task asked for that file, and a substitute is a different change.
 
 Read AGENTS.md's parts that the task touches, and the code, before writing. Large files are
 cheaper to search than to read whole. run_tests with no paths runs your new tests and the base's
-tests that name a module you changed; fix what fails. check_change reads the change with the gate's
+tests that name a module you changed, and after a change to a plugin package the base's tests that load
+every plugin together; fix what fails. check_change reads the change with the gate's
 rules that need no test run; the host runs it again when you finish. The gate then runs the whole
 base suite. When you are done, say in a few lines what you changed and what the tests showed.
 """
@@ -289,8 +296,8 @@ class RepoTools:
 
     def __init__(self, work: Path, *, runner: Optional[admin_gate.Runner] = None,
                  work_root: Optional[Path] = None, scope: str = "plugin") -> None:
-        if scope not in SCOPES:
-            raise ValueError(f"scope must be one of {', '.join(SCOPES)}")
+        if scope not in ADMIN_SCOPES:
+            raise ValueError(f"scope must be one of {', '.join(ADMIN_SCOPES)}")
         self.scope = scope
         self.work = Path(work).resolve()
         self.runner = runner
@@ -451,9 +458,9 @@ class RepoTools:
         return out
 
     def write_file(self, path: str, content: str) -> Dict[str, Any]:
-        """Create or replace a file of the repository: not a protected path and not the frontend.
-        A test_*.py under rag_pipeline/tests/ or tests/ may be new or rewritten; a rewritten one is
-        held for a person's review."""
+        """Create or replace a file of the repository. A path this change may not touch is refused, with
+        the reason. A test_*.py under rag_pipeline/tests/ or tests/ may be new or rewritten; a rewritten
+        one is held for a person's review."""
         rel = self._rel(path)
         self._writable_core(rel)
         return self._review_note(rel, self._write(rel, content))
@@ -500,7 +507,8 @@ class RepoTools:
     def run_tests(self, paths: str = "") -> Dict[str, Any]:
         """Run tests on a copy of the repository as it now stands: the test files or directories
         named (space-separated), or with none named, the change's own new tests and the base's
-        tests that name a module it changed. The gate runs the whole base suite."""
+        tests that name a module it changed. When they pass and the change touches a plugin package, the
+        base's tests that load every plugin together run too. The gate runs the whole base suite."""
         named = [p for p in re.split(r"[\s,]+", str(paths or "").strip()) if p]
         targets = []
         for p in named:
@@ -528,6 +536,8 @@ class RepoTools:
         if named and added:
             out["also_ran"] = added
             out["why_also"] = "the base's tests that name a module this change touched"
+        if out["ok"] and self.packages():
+            self._with_every_plugin(out, "these tests")
         if not out["ok"]:
             out["finding"] = "the tests ran and did not all pass"
         elif set(related) <= set(targets):
@@ -877,15 +887,6 @@ class RepoTools:
                 continue
         return found
 
-    def _package_digest(self, pkg: str) -> str:
-        digest = hashlib.sha256()
-        for root in (admin_gate.PACKAGES_DIR, admin_gate.PACKAGE_TESTS_DIR):
-            base = self.work / root / pkg
-            for path in sorted(base.rglob("*")) if base.is_dir() else ():
-                if path.is_file() and "__pycache__" not in path.parts:
-                    digest.update(str(path.relative_to(self.work)).encode() + b"\0" + path.read_bytes() + b"\0")
-        return digest.hexdigest()
-
     def run_package_tests(self, package: str = "") -> Dict[str, Any]:
         """Run the package's tests on a copy of the repository as it now stands. When they pass,
         the base commit's tests that load every plugin together run on the same copy."""
@@ -895,50 +896,41 @@ class RepoTools:
         tests = f"{admin_gate.PACKAGE_TESTS_DIR}/{pkg}"
         if not (self.work / tests).is_dir():
             return {"ok": False, "error": f"there are no tests yet: write them under {tests}/"}
-        runner, isolation = (self.runner, "as given") if self.runner else admin_gate.default_runner()
-        root = Path(self.work_root) if self.work_root else None
-        if root is not None:
-            root.mkdir(parents=True, exist_ok=True)
-        scratch = Path(tempfile.mkdtemp(prefix="admin-engine-", dir=str(root) if root else None))
-        registry: Optional[Dict[str, Any]] = None
-        try:
-            tree = scratch / "tree"
-            self.copy_to(tree)
-            code, text = runner(tree, [*admin_gate.PYTEST, tests, *admin_gate.PYTEST_FLAGS], TEST_TIMEOUT_S)
-            parsed = admin_gate.parse_pytest(text, code)
-            if parsed["ok"]:
-                registry = self._run_registry_tests(pkg, runner, tree)
-        finally:
-            shutil.rmtree(scratch, ignore_errors=True)
-        out = {**parsed, "package": pkg, "where": isolation, "output": text[-OUTPUT_TAIL:]}
-        if registry is not None:
-            out["registry_tests"] = registry
-            if not registry["ok"]:
-                out["ok"] = False
-                out["summary"] = (f"the package's own tests: {parsed['summary']}; the base's tests "
-                                  f"that load every plugin together: {registry['summary']}")
+        code, text, isolation = self._run_on_copy([tests])
+        out = {**admin_gate.parse_pytest(text, code), "package": pkg, "where": isolation, "output": text[-OUTPUT_TAIL:]}
+        if out["ok"]:
+            self._with_every_plugin(out, "the package's own tests")
         if not out["ok"]:
             # The tests ran: what failed is what they found, not a fault of this call
             # (``turn_log.parse_result``'s ``finding``, stage 187.1).
             out["finding"] = "the tests ran and did not all pass"
         return out
 
-    def _run_registry_tests(self, pkg: str, runner: admin_gate.Runner, tree: Path) -> Dict[str, Any]:
+    def _with_every_plugin(self, out: Dict[str, Any], which: str) -> None:
+        """Into ``out``, a run of tests that passed: the base's tests that load every plugin together, which
+        a package's own tests cannot stand in for."""
+        found = out["registry_tests"] = self._run_registry_tests()
+        if not found["ok"]:
+            out["ok"] = False
+            out["summary"] = (f"{which}: {out['summary']}; the base's tests that load every plugin "
+                              f"together: {found['summary']}")
+
+    def _run_registry_tests(self) -> Dict[str, Any]:
         files = self.registry_tests()
         if not files:
             return {"ok": True, "summary": "the base has no test that loads every plugin", "files": 0}
-        key = self._package_digest(pkg)
+        key = self.fingerprint(self.running_changes())
         seen = self._registry_seen.get(key)
         if seen is not None:
-            return {**seen, "repeat": "the package has not changed since this ran; the earlier result"}
+            return {**seen, "repeat": "the change's code has not changed since this ran; the earlier result"}
         started = time.monotonic()
-        code, text = runner(tree, [*admin_gate.PYTEST, *files, *admin_gate.PYTEST_FLAGS], TEST_TIMEOUT_S)
+        code, text, _ = self._run_on_copy(files)
         parsed = admin_gate.parse_pytest(text, code)
         result: Dict[str, Any] = {
             "ok": parsed["ok"], "passed": parsed["passed"], "failed": parsed["failed"],
             "errors": parsed["errors"], "failing": parsed["failing"], "summary": parsed["summary"],
             "files": len(files), "seconds": round(time.monotonic() - started, 1),
-            "about": "the base commit's tests that build the whole plugin registry, with this package in it",
+            "about": "the base commit's tests that build the whole plugin registry, with this change in it",
         }
         if not parsed["ok"]:
             result["output"] = text[-OUTPUT_TAIL:]

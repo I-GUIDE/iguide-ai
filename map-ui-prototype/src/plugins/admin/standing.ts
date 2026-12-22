@@ -2,7 +2,7 @@
 // it stands and what to do next, its place in the list, the conversation made of its timeline, the
 // checks made of the gate's report, and which of the pane's views fit. Pure functions, held by
 // `npm run check:admin`.
-import type { AdminJob, GateReport, TestRun } from './api';
+import type { About, AdminJob, GateReport, TestRun } from './api';
 import type { Row } from './timeline';
 
 // --- where it stands --------------------------------------------------------------------------
@@ -39,6 +39,12 @@ export function sentence(error: string): string {
 
 /** What a change is called: the first line of what was asked. */
 export const titleOf = (job?: { task?: string }): string => (job?.task || '').trim().split('\n')[0] || 'A change';
+
+/** What a request cannot ask for on this server, said before one is written: '' where there is no such thing. */
+export function limitOf(about?: Pick<About, 'scope' | 'page'>): string {
+  if (about?.scope === 'plugin') return 'On this server a change adds or changes one plugin, and nothing else.';
+  return about && !about.page ? 'On this server a change cannot touch this page.' : '';
+}
 
 export type Group = 'Working' | 'For you' | 'Earlier';
 const GROUPS: Group[] = ['Working', 'For you', 'Earlier'];
@@ -215,6 +221,7 @@ export function plain(reason: string): string {
     .replace(/the base commit's harness check (\S+) does not pass on this change: .*/,
       (_all, name: string) => `${checkTitle(name).replace(/^The/, 'the')}: ${harness(false).replace(/^T/, 't')}`)
     .replace(/^the frontend: /, 'the page: ')
+    .replace(/^outside the (plugin|core) scope: /, 'it may not change ')
     .replace(PYTEST, (_all, passed, failed, errors) => counts({ passed: +passed, failed: +failed, errors: +errors }))
     .replace(/^./, (c) => c.toUpperCase());
 }
@@ -223,6 +230,24 @@ function counts(run: TestRun): string {
   const bad = (run.failed || 0) + (run.errors || 0);
   const good = `${(run.passed || 0).toLocaleString('en-US')} passed`;
   return bad ? `${bad.toLocaleString('en-US')} failed, ${good}` : good;
+}
+
+/** Where a change's files are, in words, the code first. Nobody chose beforehand what it would touch (stage 355). */
+const PLACES: [RegExp, string][] = [
+  [/^(rag_pipeline\/)?tests\/|\.check\.ts$/, 'tests'], [/^agent_runtime\/plugins\/packages\/([^/]+)\/.*/, 'the plugin $1'],
+  [/^map-ui-prototype\//, 'this page'], [/^skills\//, 'skills'], [/^docs\/|\.md$/, 'documents'],
+];
+const SHOWN = ["the agent's own code", 'this page', 'the plugin', 'skills', 'tests', 'documents'];
+export function placesOf(paths: string[]): string {
+  const found = new Map<string, number>();
+  for (const path of paths) {
+    const place = PLACES.find(([rx]) => rx.test(path));
+    const name = !place ? SHOWN[0] : place[1].includes('$1') ? path.replace(place[0], place[1]) : place[1];
+    found.set(name, (found.get(name) || 0) + 1);
+  }
+  const rank = (name: string) => SHOWN.findIndex((s) => name.startsWith(s));
+  const rows = [...found].sort(([a], [b]) => rank(a) - rank(b));
+  return count(paths.length, 'file') + (rows.length ? `: ${rows.map(([name, n]) => (rows.length > 1 ? `${name} (${n})` : name)).join(', ')}` : '');
 }
 
 /** One check: `ok` is null when it did not run. `detail` is what it printed, where that was kept. */
@@ -236,15 +261,14 @@ export function checksOf(report: GateReport): Check[] {
   const why = doc && !doc.ok ? doc.reason || 'It adds no entry to the record of changes.' : '';
   // The rules come first, and the tests run only on a change that keeps them.
   const broken = !tests || tests.skipped ? reasons.filter((r) => r !== why) : [];
-  const files = count((report.changed || []).length, 'file');
   out.push({ key: 'scope', title: 'What it touches', ok: !broken.length,
-    says: broken.map(plain).join(' ') || (report.package ? `${files}, in the plugin ${report.package}` : files) });
+    says: broken.map(plain).join(' ') || placesOf((report.changed || []).map((r) => r.path)) });
   if (doc) out.push({ key: 'doc', title: 'The record of why it was made', ok: doc.ok, says: plain(why) || 'It adds its entry' });
   const ran = (key: string, run: TestRun | undefined, more = '') => {
     if (!run) { out.push({ key, title: checkTitle(key), ok: null, says: 'Not run: the change has to keep the rules above first' }); return; }
     const said = (run.failures || []).map((f) => `${f.test}\n${f.output}`);
     const named = (run.failing || []).filter((t) => !(run.failures || []).some((f) => f.test === t));
-    out.push({ key, title: checkTitle(key), ok: !!run.ok, says: (run.passed || run.failed || run.errors ? counts(run) : run.summary || '') + more,
+    out.push({ key, title: checkTitle(key), ok: !!run.ok, says: (run.passed || run.failed || run.errors ? counts(run) : plain(run.summary || '')) + more,
       detail: [...said, ...(named.length ? [named.join('\n')] : [])].join('\n\n') || undefined });
   };
   const without = tests?.base_suite?.fail_on_base_too?.length || 0;

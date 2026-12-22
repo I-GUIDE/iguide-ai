@@ -37,8 +37,8 @@ def test_the_timeline_says_which_check_runs(source, monkeypatch):  # noqa: F811
 def test_the_list_says_what_a_change_is_proposed_to(page, grades, monkeypatch):  # noqa: F811
     client, _ = page
     at = "/agent/admin/changes"
-    assert client.get(at).json["about"] == {"repo": "example/repo", "base": "dev", "page": False,
-                                            "checks_s": None, "why_not": ""}
+    assert client.get(at).json["about"] == {"repo": "example/repo", "base": "dev", "scope": "core",
+                                            "page": False, "checks_s": None, "why_not": ""}
     timed = grade()
     timed["tests"]["base_suite"]["seconds"] = 61.0
     timed["tests"].update(own_tests={"ok": True, "seconds": 2.5}, harness=[{"name": "validators_bench", "seconds": 1.0}])

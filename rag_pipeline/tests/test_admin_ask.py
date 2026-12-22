@@ -77,7 +77,7 @@ def chat():
         yield event("result", answer=json.dumps({"pid": os.getpid(), **body}))
     return Response(answer(), mimetype="text/event-stream")
 '''
-WRITES = [*(("write_package_file", {"path": p, "content": t}) for p, t in PLUGIN.items()),
+WRITES = [*(("write_file", {"path": p, "content": t}) for p, t in PLUGIN.items()),
           ("add_architecture_entry", {"text": ENTRY})]
 
 
@@ -162,9 +162,9 @@ def test_what_using_it_shows_that_a_test_does_not(source):  # noqa: F811
 def test_the_agent_starts_again_when_its_code_changed_and_only_then(source):  # noqa: F811
     job = a_run(an_engine(
         *WRITES, ("try_change", {"message": "draw", "attach": [TEST]}),
-        ("edit_package_file", {"path": TEST, "old": "double(21) == 42", "new": "double(4) == 8"}),
+        ("edit_file", {"path": TEST, "old": "double(21) == 42", "new": "double(4) == 8"}),
         lambda sent: ("try_change", {"message": "hello", "conversation": last(sent[:-2])["conversation"]}),
-        ("write_package_file", {"path": INIT, "content": "def double(x):\n    return 2 * x\n"}),
+        ("write_file", {"path": INIT, "content": "def double(x):\n    return 2 * x\n"}),
         lambda sent: ("try_change", {"message": "hello", "conversation": last(sent[:-2])["conversation"]}),
         "Done."))
     first, same, anew = tries(job)
@@ -181,8 +181,8 @@ def test_the_agent_starts_again_when_its_code_changed_and_only_then(source):  # 
 
 def test_a_change_the_agent_does_not_start_with_shows_why(source):  # noqa: F811
     slip = {"path": INIT, "content": PLUGIN[INIT] + "raise RuntimeError('a slip in the change')\n"}
-    job = a_run(an_engine(*WRITES, ("write_package_file", slip), ("try_change", {"message": "double 2"}),
-                          ("write_package_file", {"path": INIT, "content": PLUGIN[INIT]}),
+    job = a_run(an_engine(*WRITES, ("write_file", slip), ("try_change", {"message": "double 2"}),
+                          ("write_file", {"path": INIT, "content": PLUGIN[INIT]}),
                           ("try_change", {"message": "double 2"}), "Done."))
     broken, fine = tries(job)
     assert not broken["ok"] and broken["finding"] == "the agent does not run with this change"
@@ -280,7 +280,7 @@ def test_what_the_admin_says_comes_with_the_next_result(source):  # noqa: F811
 def test_nothing_the_admin_said_is_left_unheard_at_the_end(source):  # noqa: F811
     """Said after the engine was done, and before the checks began."""
     first = an_engine(*WRITES, ("try_change", {"message": "double 1"}), "Done.")
-    then = an_engine(("write_package_file", {"path": INIT, "content": "def double(x):\n    return 2 * x\n"}),
+    then = an_engine(("write_file", {"path": INIT, "content": "def double(x):\n    return 2 * x\n"}),
                      ("try_change", {"message": "double 1"}), "Done.")
 
     def engine(work, prompt):
@@ -309,7 +309,7 @@ def test_a_message_during_the_checks_ends_them(source, monkeypatch):  # noqa: F8
     monkeypatch.setattr(admin_gate, "gate", gate)
     monkeypatch.setattr(ar, "pr_body", lambda job: "the pull request")
     engine = an_engine(*WRITES, ("try_change", {"message": "double 1"}), "Done.",
-                       ("write_package_file", {"path": INIT, "content": "def double(x):\n    return 2 * x\n"}), "Done.")
+                       ("write_file", {"path": INIT, "content": "def double(x):\n    return 2 * x\n"}), "Done.")
     job = a_run(engine, background=True)
     assert until(lambda: graded)
     said = ar.follow_up(job["id"], "admin-1", "Two times x")

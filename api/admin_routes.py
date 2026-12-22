@@ -54,7 +54,7 @@ def make_blueprint(caller: Caller) -> Blueprint:
         try:
             job = admin_run.start(str(data.get("task") or ""), owner, base=str(data.get("base") or ""),
                                   dry_run=data.get("dryRun") is True,
-                                  scope=str(data.get("scope") or "plugin"))
+                                  scope=str(data.get("scope") or ""))
         except admin_run.AdminRunError as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(job), 202

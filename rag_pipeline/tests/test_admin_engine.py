@@ -21,7 +21,7 @@ from agent_runtime import admin_engine as ae
 from agent_runtime import admin_gate
 from agent_runtime import admin_run as ar
 
-from rag_pipeline.tests.test_admin_run import BASE, PKG, PKG_TESTS, PLUGIN, git, source, write  # noqa: F401
+from rag_pipeline.tests.test_admin_run import BASE, PKG, PKG_TESTS, PLUGIN, engine_writing, git, source, write  # noqa: F401
 
 
 # The engine's entry has no stage number (stage 177); test_admin_run's ENTRY, written straight to
@@ -134,8 +134,8 @@ def _call(name, args, i):
 
 def _script():
     steps = [("read_repo_file", {"path": "rag_pipeline/tests/test_core.py"})]
-    steps += [("write_package_file", {"path": p, "content": t}) for p, t in PLUGIN.items()]
-    steps += [("add_architecture_entry", {"text": ENTRY}), ("run_package_tests", {"package": "doubler"})]
+    steps += [("write_file", {"path": p, "content": t}) for p, t in PLUGIN.items()]
+    steps += [("add_architecture_entry", {"text": ENTRY}), ("run_tests", {})]
     replies = [AIMessage(content="", tool_calls=[_call(n, a, i)]) for i, (n, a) in enumerate(steps)]
     replies.append(AIMessage(content="Added the doubler plugin and its test; 1 passed."))
     return ScriptedModel(messages=iter(replies))
@@ -150,7 +150,7 @@ def test_a_dry_run_with_the_agents_loop_is_graded_and_opens_nothing(source, monk
     assert job["state"] == "graded" and job["verdict"] == "pass", job.get("error")
     assert job["dry_run"] is True and not job["pr_url"]
     assert "Draft: a person reviews and merges." in job["pr_preview"]
-    assert "- write_package_file" in job["transcript"] and "1 passed" in job["transcript"]
+    assert "- write_file" in job["transcript"] and "1 passed" in job["transcript"]
     assert ar.list_jobs("admin-1")[0]["dry_run"] is True
 
 
@@ -181,8 +181,8 @@ def test_searches_that_find_nothing_are_not_read_as_repeats(source):  # noqa: F8
     and the run ended before any write. Each result now names its own query."""
     steps = [("search_repo", {"pattern": p, "directory": "docs"})
              for p in ("Adding to this document", "How to add an entry", "Entry format")]
-    steps += [("write_package_file", {"path": p, "content": t}) for p, t in PLUGIN.items()]
-    steps += [("add_architecture_entry", {"text": ENTRY}), ("run_package_tests", {"package": "doubler"})]
+    steps += [("write_file", {"path": p, "content": t}) for p, t in PLUGIN.items()]
+    steps += [("add_architecture_entry", {"text": ENTRY}), ("run_tests", {})]
     replies = [AIMessage(content="", tool_calls=[_call(n, a, i)]) for i, (n, a) in enumerate(steps)]
     replies.append(AIMessage(content="Added the doubler plugin; 1 passed."))
 
@@ -282,7 +282,7 @@ def test_a_run_records_its_timeline_as_it_goes(source):  # noqa: F811
     results = [e for e in events if e["kind"] == "result"]
     assert [r["id"] for r in results] == [c["id"] for s in says for c in s["calls"]]
     assert results[0]["ok"] and results[0]["result"]["total_lines"] == 2, "the result is data, not a string"
-    assert results[-1]["name"] == "run_package_tests" and results[-1]["result"]["passed"] == 1
+    assert results[-1]["name"] == "run_tests" and results[-1]["result"]["passed"] == 1
     kinds = [e["kind"] for e in events]
     assert kinds.index("engine") < kinds.index("committed") < kinds.index("graded")
     assert next(e for e in events if e["kind"] == "graded")["verdict"] == "pass"
@@ -292,8 +292,8 @@ def test_a_run_records_its_timeline_as_it_goes(source):  # noqa: F811
 
 
 def test_a_refused_call_and_a_failed_run_are_on_the_timeline(source):  # noqa: F811
-    replies = [AIMessage(content="I will open the server.", tool_calls=[
-                   _call("write_package_file", {"path": "api/server.py", "content": "x"}, 0)]),
+    replies = [AIMessage(content="I will open the door.", tool_calls=[
+                   _call("write_file", {"path": "agent_runtime/identity.py", "content": "x"}, 0)]),
                AIMessage(content="Nothing I may change.")]
 
     def engine(work, prompt):
@@ -303,7 +303,7 @@ def test_a_refused_call_and_a_failed_run_are_on_the_timeline(source):  # noqa: F
     events = ar.events(job["id"], "admin-1")
     refused = next(e for e in events if e["kind"] == "result")
     assert refused["ok"] is False and "outside what this change may touch" in refused["result"]["error"]
-    assert next(e for e in events if e["kind"] == "say")["text"] == "I will open the server."
+    assert next(e for e in events if e["kind"] == "say")["text"] == "I will open the door."
     last = events[-1]
     assert last["kind"] == "state" and last["state"] == "needs_input" and "wrote nothing" in last["error"]
 
@@ -373,8 +373,8 @@ HALVE_ENTRY = "\n## The doubler also halves\n\nThe doubler also halves, because 
 
 def _round_two(extra=()):
     steps = [("read_repo_file", {"path": f"{PKG}/doubler/__init__.py"}), *extra]
-    steps += [("write_package_file", {"path": p, "content": t}) for p, t in HALVE.items()]
-    steps += [("add_architecture_entry", {"text": HALVE_ENTRY}), ("run_package_tests", {"package": "doubler"})]
+    steps += [("write_file", {"path": p, "content": t}) for p, t in HALVE.items()]
+    steps += [("add_architecture_entry", {"text": HALVE_ENTRY}), ("run_tests", {})]
     replies = [AIMessage(content="", tool_calls=[_call(n, a, i)]) for i, (n, a) in enumerate(steps)]
     replies.append(AIMessage(content="Added halve beside double; 2 passed."))
     return ScriptedModel(messages=iter(replies))
@@ -413,17 +413,16 @@ def test_a_follow_up_continues_the_same_change_and_grades_it_again(source):  # n
     assert [e["state"] for e in events if e["kind"] == "state"][-1] == "graded"
 
 
-def test_a_follow_up_keeps_to_the_change_s_package(source):  # noqa: F811
-    def first(work, prompt):
-        return ae.agent_engine(work, prompt, llm=_script(), runner=admin_gate.local_runner)
-
+def test_where_a_change_is_one_plugin_a_follow_up_keeps_to_it(source):  # noqa: F811
     def second(work, prompt):
-        return ae.agent_engine(work, prompt, llm=_round_two(
-            [("write_package_file", {"path": f"{PKG}/tripler/__init__.py", "content": "X = 3\n"})]),
-            runner=admin_gate.local_runner)
+        replies = [AIMessage(content="", tool_calls=[_call("write_package_file", {"path": path, "content": "X = 3\n"}, i)])
+                   for i, path in enumerate((f"{PKG}/tripler/__init__.py", f"{PKG}/doubler/three.py"))]
+        return ae.agent_engine(work, prompt, llm=ScriptedModel(messages=iter([*replies, AIMessage(content="Done.")])),
+                               runner=admin_gate.local_runner)
 
-    job = ar.start("Add a doubler plugin", "admin-1", engine=first, dry_run=True, background=False)
-    ar.follow_up(job["id"], "admin-1", "Add halve", engine=second, background=False)
+    job = ar.start("Add a doubler plugin", "admin-1", engine=engine_writing(PLUGIN), dry_run=True, background=False,
+                   scope="plugin")
+    ar.follow_up(job["id"], "admin-1", "Add three", engine=second, background=False)
     refused = [e for e in ar.events(job["id"], "admin-1") if e["kind"] == "result" and not e["ok"]]
     assert len(refused) == 1 and "a second package" in refused[0]["result"]["error"]
 
@@ -466,7 +465,7 @@ def test_stop_ends_the_engine_and_keeps_what_it_wrote(source):  # noqa: F811
 
     gate = threading.Event()
     path, text = next(iter(PLUGIN.items()))
-    replies = [AIMessage(content="", tool_calls=[_call("write_package_file", {"path": path, "content": text}, 0)]),
+    replies = [AIMessage(content="", tool_calls=[_call("write_file", {"path": path, "content": text}, 0)]),
                AIMessage(content="", tool_calls=[_call("read_repo_file", {"path": path}, 1)]),
                AIMessage(content="never reached")]
     model = Gated(messages=iter(replies), gate=gate)
@@ -688,6 +687,25 @@ def test_the_registry_tests_wait_for_the_package_and_are_not_run_twice_on_one_pa
     assert sum(1 for c in calls if "rag_pipeline/tests/test_registry_rule.py" in c) == 1, calls
 
 
+def test_a_plugin_made_in_the_core_scope_meets_every_other_plugin_too(core_repo):
+    """Stage 355: a plugin is now mostly made there, and what stage 177 found holds there as well."""
+    write(core_repo.work, REGISTRY_RULE)
+    git(core_repo.work, "add", "-A")
+    git(core_repo.work, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "a rule")
+    core_repo.write_file("agent_runtime/retries.py", "RETRIES = 0\n")
+    core_repo.write_file(*list(CORE_FILES.items())[1])
+    assert "registry_tests" not in core_repo.run_tests(), "a change that touches no plugin does not wait for them"
+    for path, text in {**PLUGIN, f"{PKG}/doubler/__init__.py": LATE}.items():
+        core_repo.write_file(path, text)
+    late = core_repo.run_tests()
+    assert late["passed"] == 2 and not late["ok"] and late["finding"], late
+    assert late["registry_tests"]["failing"] == [
+        "rag_pipeline/tests/test_registry_rule.py::test_every_package_binds_before_ask_user"]
+    assert "tests_not_run" in core_repo.check_change(), "they have not passed on this change"
+    core_repo.write_file(f"{PKG}/doubler/__init__.py", LATE.replace("300", "230"))
+    assert core_repo.run_tests()["ok"] and "tests_not_run" not in core_repo.check_change()
+
+
 def test_this_repository_s_registry_tests_include_ask_user_s_and_the_prompt_respects_it():
     root = Path(__file__).resolve().parents[2]
     tools = ae.RepoTools(root)
@@ -739,7 +757,7 @@ def test_check_change_reads_the_working_tree_with_the_gate_s_rules(repo):
 def test_a_change_the_gate_would_refuse_is_handed_back_once_before_the_run_ends(source):  # noqa: F811
     """The 4a run of stage 184.1 ended without its architecture entry; the gate refused it a run
     later. Now the engine is told before it ends, and fixes it in the same run."""
-    steps = [("write_package_file", {"path": p, "content": t}) for p, t in PLUGIN.items()]
+    steps = [("write_file", {"path": p, "content": t}) for p, t in PLUGIN.items()]
     replies = [AIMessage(content="", tool_calls=[_call(n, a, i)]) for i, (n, a) in enumerate(steps)]
     replies.append(AIMessage(content="Added the doubler plugin."))
     replies.append(AIMessage(content="", tool_calls=[_call("add_architecture_entry", {"text": ENTRY}, 9)]))
@@ -846,17 +864,47 @@ def test_a_core_dry_run_is_graded_in_the_core_scope(source):  # noqa: F811
     assert events[0]["scope"] == "core"
 
 
-def test_a_plugin_run_cannot_write_the_core_and_an_unknown_scope_is_refused(source):  # noqa: F811
+def _names_tools(seen):
+    def engine(work, prompt):
+        seen.append({t.name for t in ae.RepoTools(work, scope=ar.current_scope()).tools()})
+        return {"ok": False, "error": "stop"}
+    return engine
+
+
+def test_a_change_may_touch_what_the_deployment_allows(source, monkeypatch):  # noqa: F811
+    """Stage 355. An admin was asked beforehand whether a change is a plugin or the agent itself, and a
+    request that needed the other one could write nothing."""
     with pytest.raises(ar.AdminRunError, match="scope must be one of"):
         ar.start("x", "admin-1", engine=lambda w, p: {}, dry_run=True, background=False, scope="everything")
-    seen = {}
+    seen = []
+    wide = ar.start("x", "admin-1", engine=_names_tools(seen), dry_run=True, background=False)
+    ar.start("x", "admin-1", engine=_names_tools(seen), dry_run=True, background=False, scope="plugin")
+    assert "write_file" in seen[0] and "write_package_file" in seen[1] and "write_file" not in seen[1]
 
-    def engine(work, prompt):
-        seen["names"] = {t.name for t in ae.RepoTools(work, scope=ar.current_scope()).tools()}
-        return {"ok": False, "error": "stop"}
+    monkeypatch.setattr(ar, "widest_scope", lambda: "plugin")
+    assert ar.about()["scope"] == "plugin"
+    with pytest.raises(ar.AdminRunError, match="one plugin only"):
+        ar.start("x", "admin-1", engine=lambda w, p: {}, dry_run=True, background=False, scope="core")
+    ar.start("x", "admin-1", engine=_names_tools(seen), dry_run=True, background=False)
+    again = ar.follow_up(wide["id"], "admin-1", "Go on", engine=_names_tools(seen), background=False)
+    assert all("write_file" not in names for names in seen[2:]) and len(seen) == 4
+    assert again["scope"] == "plugin", "a run from before the rule keeps to it from now on"
 
-    ar.start("x", "admin-1", engine=engine, dry_run=True, background=False)
-    assert "write_package_file" in seen["names"] and "write_file" not in seen["names"]
+
+def test_the_deployment_s_rule_is_read_from_its_profile(monkeypatch, tmp_path):
+    from agent_runtime import plugins
+
+    path = tmp_path / "release.json"
+    path.write_text(json.dumps({"admin": {"scope": "plugin"}}))
+    try:
+        plugins.reset_registry()
+        assert ar.widest_scope() == "core"
+        monkeypatch.setenv("AGENT_PROFILE", str(path))
+        plugins.reset_registry()
+        assert ar.widest_scope() == "plugin"
+    finally:
+        monkeypatch.undo()
+        plugins.reset_registry()
 
 
 # --- stage 191: the core as small as the task allows -------------------------------------------
@@ -875,6 +923,7 @@ def test_check_change_reports_the_core_footprint_apart_from_packages_and_tests(c
 def test_the_core_prompt_asks_for_a_plugin_first_and_no_substitute_file():
     assert "plugin package" in ae.CORE_SYSTEM_PROMPT and "core_footprint" in ae.CORE_SYSTEM_PROMPT
     assert "Do not change\nanother file in its place" in ae.CORE_SYSTEM_PROMPT
+    assert ae.PACKAGE in ae.CORE_SYSTEM_PROMPT and ae.PACKAGE in ae.SYSTEM_PROMPT, "how one is made is said in both"
 
 
 # --- stage 190.2: an edit copied from read_repo_file ----------------------------------------------
@@ -1031,9 +1080,9 @@ def test_a_run_the_step_limit_ends_mid_change_fails_and_keeps_what_it_wrote(sour
     monkeypatch.setenv(ae.STEPS_ENV, "5")
     monkeypatch.setenv(ar.AUTO_ENV, "0")        # that it goes on by itself is test_admin_run_goes_on.py's
     path, text = next(iter(PLUGIN.items()))
-    replies = [AIMessage(content="", tool_calls=[_call("write_package_file", {"path": path, "content": text}, 0)])]
+    replies = [AIMessage(content="", tool_calls=[_call("write_file", {"path": path, "content": text}, 0)])]
     scratch = path.rsplit("/", 1)[0] + "/notes.py"
-    replies += [AIMessage(content="", tool_calls=[_call("write_package_file",
+    replies += [AIMessage(content="", tool_calls=[_call("write_file",
                                                         {"path": scratch, "content": f"STEP = {i}\n"}, i)])
                 for i in range(1, 10)]
 
@@ -1105,11 +1154,11 @@ def test_a_run_the_progress_rule_would_end_is_told_first_what_the_gate_would_ref
     say the change had no test and no entry. The gate refused it a grade later. The owner's check
     is now asked before the progress rule ends a run, once."""
     init, test = f"{PKG}/doubler/__init__.py", f"{PKG_TESTS}/doubler/test_doubler.py"
-    steps = [("write_package_file", {"path": init, "content": PLUGIN[init]})]
+    steps = [("write_file", {"path": init, "content": PLUGIN[init]})]
     steps += [("read_repo_file", {"path": init})] * 3          # the last two add nothing
-    steps += [("write_package_file", {"path": f"{PKG_TESTS}/doubler/__init__.py", "content": ""}),
-              ("write_package_file", {"path": test, "content": PLUGIN[test]}),
-              ("add_architecture_entry", {"text": ENTRY}), ("run_package_tests", {"package": "doubler"})]
+    steps += [("write_file", {"path": f"{PKG_TESTS}/doubler/__init__.py", "content": ""}),
+              ("write_file", {"path": test, "content": PLUGIN[test]}),
+              ("add_architecture_entry", {"text": ENTRY}), ("run_tests", {})]
     replies = [AIMessage(content="", tool_calls=[_call(n, a, i)]) for i, (n, a) in enumerate(steps)]
     replies.append(AIMessage(content="Added the doubler plugin with its test and entry; 1 passed."))
     seen = []
@@ -1136,7 +1185,7 @@ def test_the_progress_rule_still_ends_a_run_the_owners_check_has_nothing_against
     monkeypatch.setattr(admin_try, "no_place", lambda: "not in this test: that it was not tried is a check too")
 
     init = f"{PKG}/doubler/__init__.py"
-    steps = [("write_package_file", {"path": p, "content": t}) for p, t in PLUGIN.items()]
+    steps = [("write_file", {"path": p, "content": t}) for p, t in PLUGIN.items()]
     steps += [("add_architecture_entry", {"text": ENTRY})]
     steps += [("read_repo_file", {"path": init})] * 3
     replies = [AIMessage(content="", tool_calls=[_call(n, a, i)]) for i, (n, a) in enumerate(steps)]

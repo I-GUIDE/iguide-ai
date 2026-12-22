@@ -55,6 +55,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
 from agent_runtime import admin_containers, admin_gate, fork_safe, turn_control
+from agent_runtime.plugins.profile import ADMIN_SCOPES
 
 try:
     import fcntl
@@ -132,7 +133,7 @@ class Job:
     rounds: int = 1
     tree: str = ""                   # the graded commit's tree: what opening a dry run must rebuild (stage 176)
     promoted: bool = False           # a dry run opened as it stood, without running again (stage 176)
-    scope: str = "plugin"            # what the change may touch, and the scope it is graded in (stage 189)
+    scope: str = "plugin"            # what the change may touch at most, and the scope it is graded in (stage 189)
     ask: str = ""                    # what this round asks of the engine beyond the task (stage 346)
     cut: str = ""                    # why the engine's last work on it broke off, "" when it did not
     alone: int = 0                   # how often the run went on by itself since the admin last spoke
@@ -212,7 +213,7 @@ def list_jobs(owner: str, limit: int = 20) -> List[Dict[str, Any]]:
         except (OSError, ValueError):      # deleted a moment ago, or not a record
             continue
         if record.get("owner") == owner:
-            rows.append({k: record.get(k) for k in ("id", "task", "state", "verdict", "pr_url", "error", "dry_run", "scope",
+            rows.append({k: record.get(k) for k in ("id", "task", "state", "verdict", "pr_url", "error", "dry_run",
                                                     "created", "updated")})
     return sorted(rows, key=lambda r: -(r.get("created") or 0))[:limit]
 
@@ -380,6 +381,13 @@ def record_event(job: Job, kind: str, **data: Any) -> None:
 def _note(job: Job, because: str, text: str) -> None:
     """A line in the timeline that the run says about itself."""
     record_event(job, "note", because=because, text=text)
+
+
+def widest_scope() -> str:
+    """What a change made here may touch at most: the deployment's rule, in its profile (stage 355)."""
+    from agent_runtime import plugins
+
+    return plugins.registry().profile.admin_scope
 
 
 def current_scope() -> str:
@@ -933,6 +941,7 @@ def _round(job: Job, engine: Engine, opener: "Opener", gate_kwargs: Dict[str, An
     ``grade_only`` takes the change as it was kept and asks the engine nothing."""
     folder = _fresh_folder(job)
     work = _clone_path(job)
+    job.scope = min(job.scope, widest_scope(), key=ADMIN_SCOPES.index)       # the rule as it is now
     try:
         _set_state(job, "cloning")
         if grade_only:
@@ -1305,15 +1314,16 @@ def _checks_s() -> Optional[float]:
 
 
 def about() -> Dict[str, Any]:
-    """What a change is proposed to here, whether it may touch the page (which needs a grader of its
-    own), how long the checks take, and why no change can be made, "" when one can."""
+    """What a change is proposed to here, what it may touch at most (the page needs a grader of its own),
+    how long the checks take, and why no change can be made, "" when one can."""
     from agent_runtime import admin_frontend
 
     try:
         repo, why = repo_name(), cannot_carry()
     except AdminRunError as exc:                 # misconfigured: said here, not at the first run
         repo, why = "", str(exc)
-    return {"repo": repo, "base": base_branch(), "page": admin_frontend.enabled(), "checks_s": _checks_s(), "why_not": why}
+    return {"repo": repo, "base": base_branch(), "scope": widest_scope(), "page": admin_frontend.enabled(),
+            "checks_s": _checks_s(), "why_not": why}
 
 
 def forget(job_id: str, owner: str) -> Optional[bool]:
@@ -1334,19 +1344,20 @@ def forget(job_id: str, owner: str) -> Optional[bool]:
 
 def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = None,
           opener: Optional[Opener] = None, background: bool = True,
-          dry_run: bool = False, scope: str = "plugin") -> Dict[str, Any]:
+          dry_run: bool = False, scope: str = "") -> Dict[str, Any]:
     """Record a job for ``task`` and run it (in a thread unless ``background`` is False). A dry run
-    grades the change and opens nothing."""
+    grades the change and opens nothing. The change may touch what the deployment allows: nobody can
+    tell from a request whether it takes a plugin, the core or the page. ``scope`` asks for less."""
     task = str(task or "").strip()
     if not task:
         raise AdminRunError("a task is required")
     if len(task) > MAX_TASK_CHARS:
         raise AdminRunError(f"a task is at most {MAX_TASK_CHARS} characters")
-    from agent_runtime.admin_engine import SCOPES
-
-    scope = str(scope or "plugin").strip()
-    if scope not in SCOPES:
-        raise AdminRunError(f"scope must be one of {', '.join(SCOPES)}")
+    scope = str(scope or widest_scope()).strip()
+    if scope not in ADMIN_SCOPES:
+        raise AdminRunError(f"scope must be one of {', '.join(ADMIN_SCOPES)}")
+    if ADMIN_SCOPES.index(scope) > ADMIN_SCOPES.index(widest_scope()):
+        raise AdminRunError("this server takes changes to one plugin only")
     if base and not re.fullmatch(r"[0-9a-f]{7,40}|[A-Za-z0-9._/-]{1,100}", base):
         raise AdminRunError("base must be a commit or a branch name")
     repo_name()                      # a misconfigured repository refuses before anything runs

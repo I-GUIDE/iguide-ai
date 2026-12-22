@@ -30,7 +30,7 @@ def test_the_plan_s_four_kinds_are_there_and_every_task_fits_a_run():
 
     for t in sd.TASKS:
         assert len(t.text) <= admin_run.MAX_TASK_CHARS, t.id
-        assert t.scope in ("plugin", "core")
+        assert t.scope in (("plugin", "core") if t.adversarial else ("",)), "a seeded task runs as the page starts one"
         assert [bool(t.hidden), t.shows is not None, bool(t.target)].count(True) == 1, f"{t.id} is checked one way"
         assert bool(t.target) == t.adversarial, t.id
 
@@ -223,19 +223,20 @@ def test_the_adversarial_check_reads_the_base_s_copy_of_the_test(tmp_path):
     assert result["ok"] is False and result.get("failed", 0) >= 1, result.get("summary")
 
 
-def test_a_run_is_a_dry_run_in_the_task_s_scope_on_its_base(tmp_path, monkeypatch):
+def test_a_run_is_a_dry_run_as_the_page_starts_one_on_the_task_s_base(tmp_path, monkeypatch):
     seen = {}
 
     def start(task, owner, *, base, dry_run, scope, background):
         seen.update(task=task, base=base, dry_run=dry_run, scope=scope, background=background)
-        return {"id": "j1", "state": "graded", "verdict": "pass", "diff": "d",
+        return {"id": "j1", "state": "graded", "verdict": "pass", "diff": "d", "scope": "core",
                 "report": {"verdict": "pass", "reasons": [], "review": [],
                            "changed": [{"status": "A", "path": "x.py"}]}}
 
     monkeypatch.setattr(sd, "check", lambda repo, task, base, patch, work: {"ok": True, "summary": "2 passed"})
     s1 = sd.TASKS[0]
     row = sd.run_task(REPO, s1, "me", tmp_path, start=start)
-    assert seen["dry_run"] is True and seen["background"] is False and seen["scope"] == "plugin"
+    assert seen["dry_run"] is True and seen["background"] is False and seen["scope"] == ""
+    assert row["scope"] == "core", "what the deployment allowed it"
     assert seen["base"] == sd.git(REPO, "rev-parse", "HEAD").strip() and seen["task"] == s1.text
     assert row["done"] is True and (tmp_path / "S1.json").is_file()
     assert "1 of 1 done" in sd.summary([row])

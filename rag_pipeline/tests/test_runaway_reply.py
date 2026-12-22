@@ -176,7 +176,7 @@ def test_an_admin_run_whose_engine_runs_away_twice_needs_input_and_a_follow_up_f
     sampled. The run keeps what was written, ends as needing input, and a follow-up continues the
     same change to a pass."""
     init, test = f"{PKG}/doubler/__init__.py", f"{PKG_TESTS}/doubler/test_doubler.py"
-    lumen = Lumen([("write_package_file", {"path": init, "content": PLUGIN[init]}), "loop", "loop"])
+    lumen = Lumen([("write_file", {"path": init, "content": PLUGIN[init]}), "loop", "loop"])
 
     def first(work, prompt):
         return ae.agent_engine(work, prompt, llm=lumen.llm(), runner=admin_gate.local_runner)
@@ -196,10 +196,10 @@ def test_an_admin_run_whose_engine_runs_away_twice_needs_input_and_a_follow_up_f
     engine = next(e for e in events if e["kind"] == "engine")
     assert engine["ended"] == "needs_input" and engine["written"] == [init]
 
-    steps = [("write_package_file", {"path": PKG_TESTS + "/doubler/__init__.py", "content": ""}),
-             ("write_package_file", {"path": test, "content": PLUGIN[test]}),
+    steps = [("write_file", {"path": PKG_TESTS + "/doubler/__init__.py", "content": ""}),
+             ("write_file", {"path": test, "content": PLUGIN[test]}),
              ("add_architecture_entry", {"text": "\n## A doubler plugin\n\nA doubler, because numbers needed doubling.\n"}),
-             ("run_package_tests", {"package": "doubler"})]
+             ("run_tests", {})]
     replies = [AIMessage(content="", tool_calls=[_call(n, a, i)]) for i, (n, a) in enumerate(steps)]
     replies.append(AIMessage(content="Added the test and the entry; 1 passed."))
 

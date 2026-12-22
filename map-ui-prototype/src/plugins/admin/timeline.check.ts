@@ -2,7 +2,7 @@
 import { returnAddress, takeReturn } from './github';
 import { buildRows, callSummary, callVerb, lastPicture, parseDiff, pictureOf, resultSummary, runawayText, type AdminEvent } from './timeline';
 import { CONTINUABLE, FINAL, STOPPABLE, type AdminJob, type GateReport } from './api';
-import { ago, checksOf, conversation, duration, fitsBoth, groupJobs, isMoving, layout, newest, plain, sentence, standing, tally, titleOf, viewsOf, type Block } from './standing';
+import { ago, checksOf, conversation, duration, fitsBoth, groupJobs, isMoving, layout, limitOf, newest, placesOf, plain, sentence, standing, tally, titleOf, viewsOf, type Block } from './standing';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -191,22 +191,32 @@ eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]
     plain("the change's own tests: 0 passed, 0 failed, 1 errors, 0 skipped (pytest's report)"),
     plain("the base commit's harness check validators_bench does not pass on this change: 3 cases differ"),
     plain('the frontend: tsc fails'),
+    plain("outside the core scope: agent_runtime/identity.py: protected (identity), it needs its owner's review"),
   ], ["The agent's own tests: 2 failed, 40 passed", "The change's own tests: 1 failed, 0 passed",
-    'The answer checks: they judge the recorded turns differently now', 'The page: tsc fails']);
+    'The answer checks: they judge the recorded turns differently now', 'The page: tsc fails',
+    "It may not change agent_runtime/identity.py: protected (identity), it needs its owner's review"]);
 
-  const report: GateReport = { verdict: 'fail', reasons: ['x'], package: 'doubler', changed: [{ status: 'A', path: 'a' }, { status: 'M', path: 'b' }],
+  const report: GateReport = { verdict: 'fail', reasons: ['x'], package: 'doubler', changed: [{ status: 'A', path: 'agent_runtime/plugins/packages/doubler/__init__.py' }],
     doc: { ok: true }, tests: {
       base_suite: { ok: false, passed: 7064, failed: 2, errors: 0, failing: ['t1', 't2'], failures: [{ test: 't1', output: 'boom' }], fail_on_base_too: ['t2'] },
       own_tests: { ok: true, passed: 3, failed: 0, errors: 0 }, own_tests_on_base: { ran: true, fails_without_the_change: false },
       harness: [{ name: 'validators_bench', ok: true, summary: '| the last line of a table | 1 |' }] } };
   eq('the checks a person reads, in the order they ran', checksOf(report).map((c) => [c.title, c.ok, c.says]), [
-    ['What it touches', true, '2 files, in the plugin doubler'], ['The record of why it was made', true, 'It adds its entry'],
+    ['What it touches', true, '1 file: the plugin doubler'], ['The record of why it was made', true, 'It adds its entry'],
     ["The agent's own tests", false, '2 failed, 7,064 passed. One fails without the change too'],
     ["The change's tests", true, '3 passed. They pass without the change too, so they may not test it'],
     ['The answer checks', true, 'They judge the recorded turns as before']]);
+  eq('what it touches, by where the files are', [
+    placesOf(['docs/a.md', 'AGENTS.md', 'rag_pipeline/tests/test_x.py', 'agent_runtime/plugins/packages/doubler/__init__.py', 'tests/test_y.py',
+      'api/server.py', 'map-ui-prototype/src/App.tsx', 'map-ui-prototype/src/x.check.ts', 'skills/s/SKILL.md', 'agent_runtime/plugins/host.py']),
+    placesOf(['docs/a.md', 'docs/b.md']), placesOf([])],
+  ["10 files: the agent's own code (2), this page (1), the plugin doubler (1), skills (1), tests (3), documents (2)", '2 files: documents', '0 files']);
+  eq('what a request cannot ask for here', [limitOf(undefined), limitOf({ scope: 'core', page: true }), limitOf({ scope: 'core', page: false }),
+    limitOf({ scope: 'plugin', page: true })], ['', '', 'On this server a change cannot touch this page.',
+    'On this server a change adds or changes one plugin, and nothing else.']);
   eq('a failed check keeps what it printed, and names the rest', checksOf(report)[2].detail, 't1\nboom\n\nt2');
   const outside = checksOf({ verdict: 'fail', reasons: ['outside the plugin scope: api/x.py', 'no entry'], changed: [], doc: { ok: false, reason: 'no entry' }, tests: { skipped: 's' } });
-  eq('a change that broke a rule ran no tests', outside.map((c) => [c.ok, c.says]), [[false, 'Outside the plugin scope: api/x.py'], [false, 'No entry'],
+  eq('a change that broke a rule ran no tests', outside.map((c) => [c.ok, c.says]), [[false, 'It may not change api/x.py'], [false, 'No entry'],
     [null, 'Not run: the change has to keep the rules above first'], [null, 'Not run: the change has to keep the rules above first']]);
   const page = checksOf({ reasons: [], tests: {}, frontend: { ok: false, tsc: { ok: true }, base_checks: [{ name: 'check:tabs', ok: false, tail: 'no' }] } }).pop();
   eq('the page\'s checks are one row', [page?.says, page?.detail], ['check:tabs failed', 'check:tabs\nno']);

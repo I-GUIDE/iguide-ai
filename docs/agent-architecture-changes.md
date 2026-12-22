@@ -377,6 +377,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 352 | [The host follows no link that sandboxed code leaves](#stage-352) | 2026-12-22 | A run writes in a folder that the host reads afterwards as itself. A link in it to a file of the host's was followed, so that file came back as the run's own output. Links that lead out of a folder are now removed before the host uses it, where every reader gets the folder, and a whole folder is copied without following one. The gate refuses a change that adds a link. |
 | 353 | [Admin mode works behind the gateway](#stage-353) | 2026-12-22 | Behind the gateway the agent has no Docker, so admin mode could check nothing and try nothing there, and create mode could not open a draft's page. One module now builds every container that the host starts beside users' code, and the code execution service starts it from a kind and folders. A check that could not run no longer counts as a failing test: the change is checked again. |
 | 354 | [A tried change's code runs only in the folders that were checked](#stage-354) | 2026-12-22 | The agent of a change that is being tried has the folder where its code runs start. The service checked a path in it and then gave it to Docker, so another folder could be put in its place in between. Each container of a try now looks for a mark that the service left when it checked, and runs nothing in a folder without one. |
+| 355 | [Nobody is asked what a change will touch](#stage-355) | 2026-12-22 | The admin page asked before each run whether the change was one plugin or the agent itself, with one plugin chosen. Nobody can tell that from a request, and a request about the page or the core then reached an engine that could not write it, for all its rounds. A change may now touch what the deployment allows. The limit, where there is one, is in the deployment's profile, and the page says it before anything is typed |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31012,3 +31013,42 @@ checked" and an install with the same about the cache, and nothing in the other 
 **Tests.** `test_gateway_egress.py`: a run whose folder, or whose package cache, is exchanged between the check and the
 start, which fails without the look; one that is not; and anyone else's run, whose command is the one it was.
 Full suites: 7199 passed, 48 skipped, 74 deselected and 0 failed (384 s, in three parts at once).
+
+## Stage 355 — Nobody is asked what a change will touch {#stage-355}
+
+**Why.** The admin page asked before a run what the change may touch, "One plugin" or "The agent itself", in options that
+start closed, with one plugin chosen. An admin knows what they want and not what it takes, so most would leave the choice
+alone. A request about the page or the agent's own code then went to an engine whose tools write in one plugin package and
+nowhere else. It could not make the change, and no answer of the admin's could widen it, because a run keeps its scope for all
+its rounds. The question protected nothing either. The admin could pick either answer, and the gate holds a plugin package to
+the same rules in both scopes. What a deployment allows is the deployment's to say.
+
+**What.**
+
+- **A change may touch what the deployment allows.** The page sends no scope. A caller that asks for less still gets less
+  (`"scope": "plugin"` in the request), as the adversarial task A1 does.
+- **The limit is in the deployment's profile**: `"admin": {"scope": "plugin"}` ([stage 153](#stage-153)). Without it, a change
+  may touch all that the gate can grade. The profile is read again at each round, so a run from before the limit keeps to it
+  from its next round on (`widest_scope` in `admin_run.py`).
+- **The page says a limit before anything is typed**, and nothing where there is none: "On this server a change adds or
+  changes one plugin, and nothing else", or, where the page cannot be graded, "On this server a change cannot touch this page".
+- **The checks say where the change's files are**, now that nobody said it beforehand: "7 files: this page (5), tests (1),
+  documents (1)".
+- **A plugin is made as well in the wide scope as in the narrow one.** The recipe for a package is one text in both
+  instructions (`PACKAGE` in `admin_engine.py`). `run_tests` also runs the base's tests that load every plugin together once
+  the change's own pass, as the narrow scope's tool has since [stage 177](#stage-177), and once for each state of the code.
+
+**Measured.** The narrow scope's instructions are the bytes they were. The wide scope's grew from 3,620 to 5,386 characters.
+In a browser, with a scripted model, a change to the page went from its request alone to "Passed its checks" in 103 s at 1,500
+pixels wide and in about the same at 390, with nothing chosen first.
+
+**What it leaves.** How often a run with the real model succeeds in the wide scope is not known. The seeded tasks now start as
+the page starts a run, so the measurement that [stage 351](#stage-351) waits for will be of this. The profile for production,
+which will set the limit, comes with the release's other rules.
+
+**Tests.** `test_profiles.py`: the setting, its default, what it refuses, and through `extends`. `test_admin_engine.py`: what a
+run may write with and without the limit, a run from before it, and a plugin made in the wide scope that breaks a test over
+every plugin. `timeline.check.ts`: the limit's words, and where the files are. `test_admin_seeded.py`: how the tasks start.
+Full suites (`rag_pipeline/tests/` and `tests/`): the first run had one failure, a scripted run in
+`test_runaway_reply.py` that still called a tool of the narrower set; with that test corrected, 7205
+passed, 48 skipped, 74 deselected and 0 failed (344 s, in three parts at once).

@@ -443,7 +443,8 @@ by being added to a set of names somewhere else. Since stage 204 the old names
 the flags on each read; a tool two plugins bind takes its flags from `builtin.TOOL_FLAGS` in both.
 **A deployment's plugins are its profile** (`AGENT_PROFILE`, `agent_runtime/plugins/profile.py`,
 stage 153): a JSON file under `deploy/profiles/` (or a path) with `enabled` or `disabled` plugin
-ids, per-tool `timeout_s`/`retries`, and `extends`. Unset, every plugin loads, as before. A
+ids, per-tool `timeout_s`/`retries`, what an admin's change may touch (`admin.scope`), and `extends`.
+Unset, every plugin loads, as before. A
 profile that cannot be read, or names no plugin, stops the boot; the boot banner prints the
 profile and what it left out. `deploy/` is a protected path for the admin gate.
 `AGENT_PLUGINS_DISABLED` leaves more plugins out on top of the profile, and a misspelt id stops the
@@ -1573,7 +1574,8 @@ repository as a draft pull request. **The grader is outside what the change can 
 `agent_runtime/admin_gate.py` (stage 133) is that grader. It reads two commits and takes nothing the
 change says about itself:
 
-- **Scope is decided from paths, in the scope the run was started with** (stage 189). `plugin`:
+- **Scope is decided from paths, in the run's scope** (stage 189), which is what the deployment allows (stage 355):
+  `"admin": {"scope": "plugin"}` in its profile limits it. Never ask an admin what a change will touch. `plugin`:
   one plugin package (`agent_runtime/plugins/packages/<id>/`, its tests, and lines added to the
   architecture doc). `core`: any path outside `PROTECTED`, and the frontend only where a frontend grader is
   configured (stage 214; otherwise `UNGRADED`). A code change brings a new or rewritten `test_*.py`. A rewritten (or deleted)
