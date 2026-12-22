@@ -26,7 +26,8 @@ library. The VM then ran `prototype` at `23cfd02`, which includes the extraction
 | Conversations | OpenSearch index `chat_memory` | agent memory + the client's view | `owner_id` on the document | only its owner's delete (S9.13), which leaves a tombstone (S9.14) |
 | Turn traces | OpenSearch index `chat_traces` | raw events, one document per turn | `owner_id`, via the conversation | deleted with their conversation (S9.13) |
 | Files | Docker volume at `/app/agent_chat_files` | uploads, outputs, QGIS jobs | `owner_id` in the record | `AGENT_FILE_RETENTION_DAYS` (**disabled**) |
-| User examples | the same volume, `/app/agent_chat_files/examples/` | examples users wrote for the Spatial Analysis tab: definitions, their data files, each user's "Shared with me" list | `owner_id` on the definition; share token; `published` (Stage 73) | only the owner's delete; capped at `AGENT_EXAMPLES_MAX_PER_USER` |
+| User examples | the same volume, `/app/agent_chat_files/examples/` | examples users wrote for the Workflows section: definitions, their data files, each user's "Shared with me" list | `owner_id` on the definition; share token; everyone reads the version a moderator approved (Stages 73 and 367) | only the owner's delete; capped at `AGENT_EXAMPLES_MAX_PER_USER` |
+| Users' skills, tools and subagents | the files volume, `/app/agent_chat_files/skills/` | what users made or fetched, each version's files, who installed what, reports to moderators, notices to owners (Stages 115 and 367) | the same three as for examples | only the owner's delete; capped at `AGENT_SKILLS_MAX_PER_USER` |
 | Code workspaces | `/tmp/iguide_codeexec`, bind-mounted | one working dir per conversation | keyed by conversation and caller (S9.15) | 72-hour TTL |
 | Conversation log | the files volume, `/app/agent_chat_files/conversation_log/` | what a conversation needs to continue: each loop thread's messages, its compaction, the turns, attached file ids and the ledger. On where `AGENT_CONVERSATION_LOG=1`, which `docker-compose.yml` sets (Stage 135) | the file is named by a digest of the owner's thread key (S9.15) | its conversation's delete; `AGENT_CONVERSATION_LOG_TTL_DAYS` (30) since the last write |
 | Turns' events | the files volume, `/app/agent_chat_files/turn_streams/` | what each turn told its page, numbered, so that a page can leave a turn and come back to it (Stage 361). Behind the gateway the front writes them | `owner` in the log's first line | its conversation's delete; 7 days after its last event |
@@ -522,19 +523,42 @@ that the page made and that the browser and the conversation's record keep until
 
 ### User examples (since 2026-10-16, Stage 73)
 
-`examples/` on the same volume holds the examples users author for the map UI's Spatial Analysis
-tab (`agent_runtime/user_examples.py`). These are not file-store records:
+`examples/` on the same volume holds the examples users author for the map UI's Workflows
+section (`agent_runtime/user_examples.py`). These are not file-store records:
 
 ```
-examples/defs/<ex_id>.json       definition: owner_id, title, steps, files, share_token, published
-examples/files/<ex_id>/<name>    its data files
-examples/shared/<digest>.json    one user's "Shared with me" list (sha256 of the user id)
+examples/defs/<ex_id>.json                  definition: owner_id, title, steps, files, share_token, and its listing
+examples/files/<ex_id>/<name>               its data files
+examples/versions/<ex_id>/<n>/about.json    an earlier version that is listed or waits, with files/ beside it
+examples/shared/<digest>.json               one user's "Shared with me" list (sha256 of the user id)
 ```
 
 The retention sweep does not touch it: it walks `uploads/` and `outputs/` only. Running an
 example uploads copies of its files into the runner's own conversation, as ordinary `uploads/`
-records owned by the runner. Deleting an example removes its definition and files. Copies already
+records owned by the runner. Deleting an example removes its definition, files and versions. Copies already
 uploaded into conversations stay, like any upload.
+
+### Users' skills, tools and subagents (since 2026-11-30, Stage 115)
+
+`skills/` on the same volume (`agent_runtime/user_skills.py`). Who sees an item, of these and of the examples
+above, is one rule (`agent_runtime/catalogue.py`, Stage 367).
+
+```
+skills/defs/<sk_id>.json                      the record: owner_id, share_token, its listing, its latest version's fields
+skills/versions/<sk_id>/<version>/<name>/     each version's files
+skills/versions/<sk_id>/<version>/about.json  an earlier version's own fields (Stage 367)
+skills/installs/<digest>.json                 what one user installed, and at which version
+skills/shared/<digest>.json                   one user's "shared with me" list
+skills/reports/<id>.json                      why people reported an item, an example too, each with a digest of who did
+skills/notices/<digest>.json                  what one user was told of their own items, the last 50
+```
+
+- **Which versions stay:** the latest, the one that is listed, the one that waits for a moderator, and every one that
+  somebody installed.
+- **Records from before Stage 367 are read as they are.** A listed item stays listed, and waits in the moderators' queue as
+  one that nobody has read. What an admin had published as an example counts as approved.
+- **Going back to a release from before Stage 367:** it shows a listed skill at its latest version, approved or not. An
+  example whose latest version is not the approved one is not listed there.
 
 ---
 

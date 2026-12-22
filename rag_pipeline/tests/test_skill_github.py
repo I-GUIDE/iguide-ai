@@ -25,7 +25,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import api.server as server  # noqa: E402
-from agent_runtime import identity, skill_sources, user_skills  # noqa: E402
+from agent_runtime import catalogue, identity, skill_sources, user_skills  # noqa: E402
+from rag_pipeline.tests.moderation import listed  # noqa: E402
 
 SECRET = "s" * 64
 COOKIE = "jwt-access-token-dev"
@@ -198,7 +199,7 @@ def test_a_newer_commit_is_offered_never_applied_and_installers_keep_theirs(gith
     alice = identity.User(id=ALICE, role=4)
     bob = identity.User(id=BOB, role=4)
     record = user_skills.create_from_github(alice, "acme/skills", path="skills/flood-depth")
-    user_skills.set_public(alice, record["id"], True)
+    listed(alice, record["id"])
     user_skills.install(bob, record["id"])
     assert user_skills.github_check(alice, record["id"])["changed"] is False
 
@@ -231,7 +232,7 @@ def test_an_unlicensed_repositorys_skill_is_private_only(github):
     with pytest.raises(user_skills.Invalid, match="no licence"):
         user_skills.share(alice, record["id"])
     with pytest.raises(user_skills.Invalid, match="no licence"):
-        user_skills.set_public(alice, record["id"], True)
+        catalogue.ask(alice, record["id"])
     assert user_skills.installed_roots(alice), "it still works for its owner"
 
 

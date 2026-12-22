@@ -17,6 +17,8 @@ from typing import Any, Callable, Optional, Tuple
 
 from flask import Blueprint, Response, jsonify, request
 
+from api.catalogue_routes import refusal
+
 logger = logging.getLogger(__name__)
 
 Caller = Callable[[], Tuple[Any, Optional[Any]]]
@@ -25,19 +27,9 @@ Caller = Callable[[], Tuple[Any, Optional[Any]]]
 def make_blueprint(caller: Caller) -> Blueprint:
     """The skill routes. *caller* returns ``(user, None)`` or ``(None, response)``, as
     ``api.server._examples_caller`` does."""
-    from agent_runtime import skill_sources, user_skills
+    from agent_runtime import catalogue, skill_sources, user_skills
 
     bp = Blueprint("skills", __name__)
-
-    def error(exc: Exception):
-        if isinstance(exc, user_skills.SignInRequired):
-            return jsonify({"error": str(exc), "reason": "skills_need_sign_in"}), 403
-        if isinstance(exc, user_skills.NotOpen):
-            return jsonify({"error": str(exc), "reason": "not_open_to_you"}), 403
-        body = {"error": str(exc)}
-        if isinstance(exc, user_skills.Invalid) and exc.issues:
-            body["issues"] = exc.issues
-        return jsonify(body), exc.status
 
     def guarded(handler):
         def wrapper(*args, **kwargs):
@@ -47,7 +39,7 @@ def make_blueprint(caller: Caller) -> Blueprint:
             try:
                 return handler(user, *args, **kwargs)
             except user_skills.SkillStoreError as exc:
-                return error(exc)
+                return refusal(exc)
             except skill_sources.SourceError as exc:
                 return jsonify({"error": str(exc), "reason": "github"}), exc.status
             except Exception as exc:  # noqa: BLE001
@@ -76,24 +68,25 @@ def make_blueprint(caller: Caller) -> Blueprint:
     @bp.route("/agent/skills", methods=["GET", "POST"])
     @guarded
     def skills(user):
-        """GET: ``{mine, installed, market, canCreate, canShare, notOpen, asked, limits}``. POST: store a new
+        """GET: ``{mine, installed, market, lost, canCreate, canShare, notOpen, asked, limits}``. POST: store a new
         skill (a zip as ``file``, or ``skillMd`` text), installed for its owner; 201 with the skill."""
         if request.method == "GET":
             groups = user_skills.list_for(user)
             from agent_runtime import access, subagents
 
             return jsonify({**{k: [user_skills.view(r, user) for r in v] for k, v in groups.items()},
+                            "lost": user_skills.lost(user),
                             "canCreate": access.may(user, "create"), "canShare": access.may(user, "share"),
                             # Why not, for someone signed in who may not, and what they asked an admin for
                             # (stage 365).
                             "notOpen": access.refusals(user), "asked": access.asked(getattr(user, "id", None)),
                             "limits": user_skills.limits(),
-                            # Whether the Reports queue and the Verify button are this caller's.
-                            "canModerate": user_skills.is_moderator(user),
+                            # Whether the moderators' queue is this caller's (stage 367).
+                            "canModerate": catalogue.is_moderator(user),
                             # Whether an installed subagent definition is used at all here.
                             "subagentsEnabled": subagents.enabled(),
-                            # Unread notices, and for a moderator the reports waiting (stage 291).
-                            **user_skills.notices(user)})
+                            # Unread notices, and for a moderator how many items wait (stage 291).
+                            **catalogue.notices(user)})
         record = user_skills.create(user, submitted_files())
         logger.info("Skill %s created (%s)", record["id"], record.get("name"))
         return jsonify(user_skills.view(record, user, full=True)), 201
@@ -172,8 +165,9 @@ def make_blueprint(caller: Caller) -> Blueprint:
     def view_page(user, skill_id):
         """The page of an installed plugin's view (stage 139), for the frame the map UI shows it
         in. JSON, never served as a document: the page must not have an address of its own on
-        this origin, where it would run signed in as the user."""
-        return jsonify(user_skills.view_page(user, skill_id))
+        this origin, where it would run signed in as the user. ``?version=`` names the one a
+        moderator is deciding about."""
+        return jsonify(user_skills.view_page(user, skill_id, request.args.get("version")))
 
     @bp.route("/agent/skills/<skill_id>/export", methods=["GET"])
     @guarded
@@ -186,8 +180,8 @@ def make_blueprint(caller: Caller) -> Blueprint:
     @bp.route("/agent/skills/<skill_id>/install", methods=["POST", "DELETE"])
     @guarded
     def install(user, skill_id):
-        """POST ``{version?}``: install for the caller, pinned to that version (the latest by
-        default). DELETE: uninstall."""
+        """POST ``{version?}``: install for the caller, pinned to that version (the one they are
+        shown by default). DELETE: uninstall."""
         if request.method == "DELETE":
             user_skills.uninstall(user, skill_id)
             return jsonify({"uninstalled": skill_id})
@@ -252,60 +246,15 @@ def make_blueprint(caller: Caller) -> Blueprint:
         record = user_skills.open_shared(user, (data or {}).get("token"))
         return jsonify(user_skills.view(record, user, full=True))
 
-    @bp.route("/agent/skills/<skill_id>/publish", methods=["POST", "DELETE"])
-    @guarded
-    def publish(user, skill_id):
-        """The owner lists the skill in the market (the checks run again) or unlists it."""
-        record = user_skills.set_public(user, skill_id, request.method == "POST")
-        return jsonify(user_skills.view(record, user))
-
-    @bp.route("/agent/skills/<skill_id>/takedown", methods=["POST", "DELETE"])
-    @guarded
-    def takedown(user, skill_id):
-        """A moderator removes a skill from everyone but its owner, or restores it."""
-        record = user_skills.set_taken_down(user, skill_id, request.method == "POST")
-        return jsonify({"id": record["id"], "takenDown": bool(record.get("taken_down"))})
-
-    # --- reports, the moderators' queue and the Verified badge (stage 224) ----------------------
-
-    def body():
-        data = request.get_json(silent=True) or {}
-        return data if isinstance(data, dict) else {}
-
-    @bp.route("/agent/skills/<skill_id>/report", methods=["POST"])
-    @guarded
-    def report(user, skill_id):
-        """POST ``{reason}``: report an item someone else made to the moderators."""
-        record = user_skills.report(user, skill_id, str(body().get("reason") or ""))
-        return jsonify(user_skills.view(record, user))
-
-    @bp.route("/agent/skills/reports", methods=["GET"])
-    @guarded
-    def reports(user):
-        """For a moderator: ``{items: [{skill, open, reports: [{reason, at}]}]}``; 404 otherwise."""
-        return jsonify({"items": user_skills.reports_queue(user)})
-
-    @bp.route("/agent/skills/<skill_id>/reports/resolve", methods=["POST"])
-    @guarded
-    def resolve_reports(user, skill_id):
-        """POST ``{action: dismiss|takedown}``: a moderator closes the item's open reports."""
-        return jsonify(user_skills.resolve_reports(user, skill_id, str(body().get("action") or "")))
-
     @bp.route("/agent/skills/notices/read", methods=["POST"])
     @guarded
     def notices_read(user):
         """POST ``{ids?}``: mark the caller's own notices read, those named or all (stage 291)."""
         user_skills._require_user(user)
-        ids = body().get("ids")
+        data = request.get_json(silent=True)
+        ids = data.get("ids") if isinstance(data, dict) else None
         ids = [str(i) for i in ids] if isinstance(ids, list) else None
-        return jsonify({"read": user_skills.mark_notices_read(user, ids)})
-
-    @bp.route("/agent/skills/<skill_id>/verify", methods=["POST", "DELETE"])
-    @guarded
-    def verify(user, skill_id):
-        """A moderator verifies a public item at its current version, or removes the badge."""
-        record = user_skills.set_verified(user, skill_id, request.method == "POST")
-        return jsonify({"id": record["id"], "verified": user_skills.is_verified(record)})
+        return jsonify({"read": catalogue.mark_notices_read(user, ids)})
 
     return bp
 

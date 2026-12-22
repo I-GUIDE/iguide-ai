@@ -1266,11 +1266,11 @@ def agent_examples():
     responses:
       200:
         description: >-
-          GET: `{ mine, shared, published, canCreate, canShare, canPublish, limits }`. Each example is
+          GET: `{ mine, shared, published, canCreate, canShare, canModerate, limits }`. Each example is
           `{ id, source: "user", title, blurb, category, tags, steps: [{label, prompt}],
-          files: [{name, bytes, url}], mine, visibility: private|link|published, published,
-          shareToken? (owner only), createdAt, updatedAt }`. Outside token mode only the
-          published examples are listed and `canCreate` is false.
+          files: [{name, bytes, url}], mine, visibility: private|link|published, published, version,
+          shareToken? and listing? (owner only), createdAt, updatedAt }`, as the version this caller is
+          shown. Outside token mode only the published examples are listed and `canCreate` is false.
       201:
         description: >-
           POST: the new example. Multipart with the definition as JSON in the `example` field
@@ -1295,7 +1295,7 @@ def agent_examples():
                 **{k: [user_examples.view(e, user) for e in v] for k, v in groups.items()},
                 "canCreate": user is not None,
                 "canShare": access.may(user, "share"),
-                "canPublish": user is not None and user_examples.is_admin(user),
+                "canModerate": access.may(user, "moderate"),
                 "limits": user_examples.limits(),
             })
         data, uploads = _example_form()
@@ -1358,7 +1358,7 @@ def agent_example(example_id):
 @app.route('/agent/examples/<example_id>/files/<name>', methods=['GET'])
 def agent_example_file(example_id, name):
     """
-    One data file of an example the caller can see, as an attachment.
+    One data file of an example the caller can see, as an attachment; `version` names an earlier version.
 
     The map UI fetches these and uploads them into the runner's own conversation through
     `/agent/files/upload`, exactly as it does a built-in example's static files, so the agent's
@@ -1380,7 +1380,7 @@ def agent_example_file(example_id, name):
     if refused:
         return refused
     try:
-        path = user_examples.file_path(example_id, name, user)
+        path = user_examples.file_path(example_id, name, user, request.args.get("version"))
     except user_examples.ExampleError as exc:
         return _example_error(exc)
     resp = send_file(path, as_attachment=True, download_name=name,
@@ -1479,7 +1479,8 @@ def agent_example_forget(example_id):
 @app.route('/agent/examples/<example_id>/copy', methods=['POST'])
 def agent_example_copy(example_id):
     """
-    Copy an example the caller can see into their own examples (private, files included).
+    Copy an example the caller can see into their own examples (private, files included). `version` names
+    another one than they are shown: a moderator copies the version they decide about, to run it.
     ---
     tags:
       - agent
@@ -1497,40 +1498,8 @@ def agent_example_copy(example_id):
     if refused:
         return refused
     try:
-        example = user_examples.copy(user, example_id)
+        example = user_examples.copy(user, example_id, request.args.get("version"))
         return jsonify(user_examples.view(example, user)), 201
-    except user_examples.ExampleError as exc:
-        return _example_error(exc)
-
-
-@app.route('/agent/examples/<example_id>/publish', methods=['POST', 'DELETE'])
-def agent_example_publish(example_id):
-    """
-    Publish to everyone (POST, admins only) or unpublish (DELETE, an admin or the owner).
-
-    An admin is a caller whose platform role is at or below `AGENT_EXAMPLES_PUBLISH_ROLE`
-    (default 2, Admin; lower is more privileged).
-    ---
-    tags:
-      - agent
-    responses:
-      200:
-        description: The example.
-      403:
-        description: The caller may not publish (or unpublish) it.
-      404:
-        description: No such example, or not one this caller may see.
-    """
-    from agent_runtime import user_examples
-
-    user, refused = _examples_caller()
-    if refused:
-        return refused
-    try:
-        example = user_examples.set_published(user, example_id, request.method == "POST")
-        logger.info("Example %s %s", example_id,
-                    "published" if example["published"] else "unpublished")
-        return jsonify(user_examples.view(example, user))
     except user_examples.ExampleError as exc:
         return _example_error(exc)
 
@@ -1603,6 +1572,10 @@ app.register_blueprint(_access_blueprint(_signed_in, _require_admin))
 from api.skill_routes import make_blueprint as _skills_blueprint  # noqa: E402
 
 app.register_blueprint(_skills_blueprint(_personal_caller))
+# What users share with everyone, of any kind, and the moderators' queue (stage 367).
+from api.catalogue_routes import make_blueprint as _catalogue_blueprint  # noqa: E402
+
+app.register_blueprint(_catalogue_blueprint(_personal_caller))
 # A user's own rules (stage 119), the same way.
 from api.rules_routes import make_blueprint as _rules_blueprint  # noqa: E402
 

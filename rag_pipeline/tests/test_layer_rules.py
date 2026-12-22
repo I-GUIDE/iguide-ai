@@ -13,7 +13,8 @@ import json
 
 import pytest
 
-from agent_runtime import identity, sandboxed_plugins as sp, user_skills
+from agent_runtime import catalogue, identity, sandboxed_plugins as sp, user_skills
+from rag_pipeline.tests.moderation import listed
 
 ALICE = identity.User(id="http://cilogon.org/serverE/users/137206", role=4)
 BOB = identity.User(id="http://cilogon.org/serverE/users/999999", role=4)
@@ -78,7 +79,7 @@ def test_a_rule_with_no_condition_applies_to_every_layer():
 def test_rules_are_kept_graded_as_checked_data_and_can_be_listed():
     record = user_skills.create(ALICE, package())
     assert record["verification"]["data_only"] is True and record["verification"]["grade"] == 2
-    user_skills.set_public(ALICE, record["id"], True)       # data the host read is listable
+    catalogue.ask(ALICE, record["id"])                      # data the host read is listable
     card = user_skills.view(record, ALICE)
     assert card["layerRules"][0]["group"] == "OpenStreetMap"
 
@@ -87,9 +88,10 @@ def test_the_listing_carries_the_rules_of_the_installed_version():
     """An edit does not move another user's install (stage 115), so the rules the page applies are
     read from the version installed, never the record's latest."""
     record = user_skills.create(ALICE, package())
-    user_skills.set_public(ALICE, record["id"], True)
+    listed(ALICE, record["id"])
     user_skills.install(BOB, record["id"])
     user_skills.update(ALICE, record["id"], package([{"group": "Everything"}]))
+    listed(ALICE, record["id"])
     bob = next(i for i in user_skills.list_for(BOB)["installed"] if i["id"] == record["id"])
     shown = user_skills.view(bob, BOB)
     assert shown["updateAvailable"] is True

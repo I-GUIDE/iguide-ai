@@ -1,9 +1,9 @@
 """Examples users author for the Spatial Analysis tab (architecture stage 73).
 
 The rules under test: only a signed-in user creates; only the owner edits, deletes or shares; a
-share link reaches signed-in users until it is revoked; only an admin publishes; every refusal of
-an example the caller may not see is a 404, never a 403; and the limits hold without leaving
-partial files behind. Offline: the store is a temporary directory and identity is a locally
+share link reaches signed-in users until it is revoked; every refusal of an example the caller may
+not see is a 404, never a 403; and the limits hold without leaving partial files behind. How one is
+listed for everyone is one rule for all kinds of items (test_catalogue.py). Offline: the store is a temporary directory and identity is a locally
 signed JWT.
 """
 from __future__ import annotations
@@ -20,6 +20,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import api.server as server  # noqa: E402
+from agent_runtime import identity  # noqa: E402
+from rag_pipeline.tests.moderation import listed  # noqa: E402
 
 SECRET = "s" * 64
 COOKIE = "jwt-access-token-dev"
@@ -42,7 +44,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setenv("JWT_ACCESS_TOKEN_NAME", COOKIE)
     for var in ("DEMO_MODE", "AGENT_CHAT_API_KEY", "AGENT_TOKEN_STRICT", "AGENT_TOKEN_VERIFY",
                 "AGENT_MIN_ROLE", "AGENT_EXAMPLES_MAX_PER_USER", "AGENT_EXAMPLES_MAX_FILES",
-                "AGENT_EXAMPLES_MAX_MB", "AGENT_EXAMPLES_MAX_STEPS", "AGENT_EXAMPLES_PUBLISH_ROLE"):
+                "AGENT_EXAMPLES_MAX_MB", "AGENT_EXAMPLES_MAX_STEPS"):
         monkeypatch.delenv(var, raising=False)
     return tmp_path / "store"
 
@@ -99,7 +101,7 @@ def test_the_owner_lists_it_and_nobody_else_does():
     ex = made(client_as(ALICE))
     mine = client_as(ALICE).get("/agent/examples").get_json()
     assert [e["id"] for e in mine["mine"]] == [ex["id"]]
-    assert mine["canCreate"] is True and mine["canPublish"] is False
+    assert mine["canCreate"] is True and mine["canModerate"] is False
     theirs = client_as(BOB).get("/agent/examples").get_json()
     assert theirs["mine"] == theirs["shared"] == theirs["published"] == []
 
@@ -125,7 +127,8 @@ def test_a_step_with_no_label_is_labelled_by_its_question():
 
 def test_outside_token_mode_nobody_can_create_but_published_examples_list(monkeypatch):
     admin_ex = made(client_as(ADMIN, role=2))
-    assert client_as(ADMIN, role=2).post(f"/agent/examples/{admin_ex['id']}/publish").status_code == 200
+    # A moderator's own is listed as soon as they ask, and an admin is one.
+    assert client_as(ADMIN, role=2).post(f"/agent/catalogue/{admin_ex['id']}/listing").status_code == 200
     monkeypatch.setenv("AGENT_MODE", "dev")
     anon = client_as()
     listing = anon.get("/agent/examples").get_json()
@@ -152,7 +155,8 @@ def test_another_user_gets_404_for_every_route_on_a_private_example():
                 bob.get(f"/agent/examples/{eid}/files/counts.csv"),
                 bob.post(f"/agent/examples/{eid}/share"),
                 bob.post(f"/agent/examples/{eid}/copy"),
-                bob.delete(f"/agent/examples/{eid}/publish")):
+                bob.post(f"/agent/catalogue/{eid}/listing"),
+                bob.delete(f"/agent/catalogue/{eid}/listing")):
         assert res.status_code == 404, res.request.path
     # ...and the answer is the one an id that never existed gets.
     assert bob.get("/agent/examples/ex_0000000000000000").get_json() == bob.get(f"/agent/examples/{eid}").get_json()
@@ -287,57 +291,35 @@ def test_a_shared_example_is_copied_into_the_viewers_own_examples(env):
 
 # --- publishing ------------------------------------------------------------------------------
 
-def test_only_an_admin_publishes_and_then_everyone_sees_it():
-    alice = client_as(ALICE)
+def test_a_published_example_is_everyones_to_see_and_its_owners_alone_to_change():
+    alice, carol = client_as(ALICE), client_as(CAROL)
     eid = made(alice)["id"]
-    assert alice.post(f"/agent/examples/{eid}/publish").status_code == 403   # owner, role 4
-    admin = client_as(ADMIN, role=2)
-    # An admin publishes what they can see; a private example of someone else is not that.
-    assert admin.post(f"/agent/examples/{eid}/publish").status_code == 404
-    token = alice.post(f"/agent/examples/{eid}/share").get_json()["shareToken"]
-    admin.post("/agent/examples/open", json={"token": token})
-    res = admin.post(f"/agent/examples/{eid}/publish")
-    assert res.status_code == 200 and res.get_json()["visibility"] == "published"
-    assert admin.get("/agent/examples").get_json()["canPublish"] is True
-
-    carol = client_as(CAROL)
-    listing = carol.get("/agent/examples").get_json()
-    assert [e["id"] for e in listing["published"]] == [eid]
+    listed(identity.User(id=ALICE, role=4), eid)
+    assert [e["id"] for e in carol.get("/agent/examples").get_json()["published"]] == [eid]
     assert carol.get(f"/agent/examples/{eid}/files/tracts.geojson").status_code == 200
-    # In one group only: the admin who opened the link sees it as published, not also shared.
-    admin_listing = admin.get("/agent/examples").get_json()
-    assert [e["id"] for e in admin_listing["published"]] == [eid] and admin_listing["shared"] == []
-    # Published and still the owner's alone to change.
-    assert carol.put(f"/agent/examples/{eid}", json=definition(title="x")).status_code == 404
-    assert carol.delete(f"/agent/examples/{eid}/publish").status_code == 403
-
-
-def test_the_publish_role_is_configurable(monkeypatch):
-    monkeypatch.setenv("AGENT_EXAMPLES_PUBLISH_ROLE", "4")
-    alice = client_as(ALICE)
-    eid = made(alice)["id"]
-    assert alice.post(f"/agent/examples/{eid}/publish").status_code == 200
-
-
-def test_an_owners_edit_unpublishes_and_the_owner_can_withdraw():
-    alice, admin = client_as(ALICE), client_as(ADMIN, role=2)
-    eid = made(alice)["id"]
+    # In one group only: who opened its link too sees it as published, not also shared.
     token = alice.post(f"/agent/examples/{eid}/share").get_json()["shareToken"]
-    admin.post("/agent/examples/open", json={"token": token})
-    admin.post(f"/agent/examples/{eid}/publish")
-    edited = alice.put(f"/agent/examples/{eid}", json=definition(title="Changed after approval")).get_json()
-    assert edited["published"] is False and edited["unpublishedByEdit"]
-    assert client_as(CAROL).get("/agent/examples").get_json()["published"] == []
-
-    admin.post(f"/agent/examples/{eid}/publish")
-    assert alice.delete(f"/agent/examples/{eid}/publish").get_json()["published"] is False
+    carol.post("/agent/examples/open", json={"token": token})
+    listing = carol.get("/agent/examples").get_json()
+    assert [e["id"] for e in listing["published"]] == [eid] and listing["shared"] == []
+    assert carol.put(f"/agent/examples/{eid}", json=definition(title="x")).status_code == 404
+    assert carol.delete(f"/agent/catalogue/{eid}/listing").status_code == 404
 
 
-def test_an_admin_editing_their_own_published_example_keeps_it_published():
-    admin = client_as(ADMIN, role=2)
-    eid = made(admin)["id"]
-    admin.post(f"/agent/examples/{eid}/publish")
-    assert admin.put(f"/agent/examples/{eid}", json=definition(title="y")).get_json()["published"] is True
+def test_the_files_of_a_listed_example_are_served_as_they_were_approved():
+    alice, carol = client_as(ALICE), client_as(CAROL)
+    eid = made(alice)["id"]
+    listed(identity.User(id=ALICE, role=4), eid)
+    before = carol.get(f"/agent/examples/{eid}/files/counts.csv").data
+    alice.put(f"/agent/examples/{eid}", data={"example": json.dumps(definition(keepFiles=[])),
+                                              "files": [(io.BytesIO(b"newer"), "counts.csv")]},
+              content_type="multipart/form-data")
+    assert alice.get(f"/agent/examples/{eid}/files/counts.csv").data == b"newer"
+    # The page's link names the version, and a link without one means the version this caller is shown.
+    link = next(f["url"] for f in carol.get(f"/agent/examples/{eid}").get_json()["files"] if f["name"] == "counts.csv")
+    assert link.endswith("?version=1") and carol.get(link).data == before
+    assert carol.get(f"/agent/examples/{eid}/files/counts.csv").data == before
+    assert carol.get(f"/agent/examples/{eid}/files/counts.csv?version=2").status_code == 404
 
 
 # --- limits ----------------------------------------------------------------------------------

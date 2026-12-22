@@ -389,6 +389,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 364 | [The chat fits a phone](#stage-364) | 2026-12-22 | Each plugin's button beside the message box took room from the text. On a phone, five of them left it 36 pixels, and with a sixth Send was off the screen. The text and Send go on a row of their own where the room is short |
 | 365 | [A release's rules are in its profile](#stage-365) | 2026-12-22 | What a release allows had no setting (sharing off, invited people, named creators and moderators), or one of about forty environment variables that each service read for itself. The deployment's profile now says who may use the agent, make tools, share them and review them, and holds the limits. A process whose environment says otherwise does not start. Who has no access asks for it on the page, and admins answer in a list of people |
 | 366 | [The core's boundary is a list and a test](#stage-366) | 2026-12-22 | Nothing said which modules are the agent's core, and nothing kept plugins' tools out of them. A test now lists the core's modules, the 40 places where the core still names a plugin's tool, and the 25 where it imports a module from outside. The last two lists can only get shorter |
+| 367 | [What users share goes by one rule](#stage-367) | 2026-12-22 | An owner listed a skill or a tool for everyone alone, a workflow needed an admin, and each kind had its own code and words. Now everyone sees the version a moderator approved, for skills, tools, subagents and workflows. Moderators read what waits in one queue, with what it changes. Two faults went with the old code: a renamed skill left its installers, and an owner's edit changed what others' installed copies did. Packages can name their format |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31564,3 +31565,54 @@ string. A count for each module instead of a list by definition would let a seco
 **Tests.** Eighteen changes were tried on purpose. The fifteen that cross the boundary each failed: a new name or import, one in a route, one that the loop comes
 to use in the old agents' part, an entry that is no longer true. The three that do not cross it passed: a docstring, a definition that nothing uses, and a plain
 word in a sentence.
+
+## Stage 367 — What users share goes by one rule {#stage-367}
+
+**Why.** The design review's sixth change. Users share four kinds of things: skills, tools, subagents and workflows. An owner listed the first three for everyone
+alone, and an edit of a listed one was in the market at once, because nothing is active for anyone until they install it. A workflow needed an admin, and lost its
+place with each edit. Each kind had its own states, routes and words, and what a moderator read came after everyone had it (stages 224 and 297). The maintainer
+decided on 2026-12-22 that a moderator reads first.
+
+**Two faults were in the old code.** An item's record describes its latest version, and it was read where another version was meant.
+
+- When an owner renamed a skill, everyone who had installed it lost it without a word. Their version's folder has the old name, and the new one was looked for.
+- An owner's edit changed what others' installed copies did: which tools a guard watches, whether an answer check runs. The install held on to the code and not to
+  what the package declares.
+
+**The rule** is in `agent_runtime/catalogue.py`: *everyone sees the version a moderator approved.*
+
+- An owner asks for their item to be listed, as it is now. The host's checks run then, and again when a moderator approves.
+- An edit is a new version and waits like the first. Everyone goes on seeing the approved one.
+- Two requests need no wait: for a version that was approved before, and for a moderator's own item.
+- A moderator approves, sends back with a reason, closes reports, takes down or restores. The answer names the version they read, and is refused when another one
+  waits by now.
+- A version that was taken down does not come back with the one that replaces it.
+- A share link stays its owner's own decision, and shows the latest version. A tool's page still opens for others only at an approved version (stage 297).
+
+So there is no Verified badge any more, and no setting that turns approval off. Who moderates is the right of stage 365, for workflows too, which had a role of
+their own (`AGENT_EXAMPLES_PUBLISH_ROLE`, gone).
+
+**One queue** has all four kinds, with what people reported first. A moderator reads an item whole in a pane that takes the chat's place, after what it changes for
+everyone, with the answers always in view. They can try it: a tool is installed for their own turns, a workflow is copied. The owner reads what was decided in
+the moderator's words. Someone whose installed tool was taken down, or is not shared any more, reads its name and why it stopped. Before, it was just gone.
+
+**An item is read as one of its versions** (`_at`): a turn takes the one that is installed, everyone is shown the listed one, and its owner the latest. An earlier
+version's own fields are kept beside its files. A version that was replaced before this stage has none, and they are read from its files.
+
+**A package can say its format:** `format` in `plugin.json`, in `AGENT.md` and in a workflow, and `iguide-format` under `metadata` in `SKILL.md`, because the Agent
+Skills format takes no other field. There is one format so far. A package of a later one is refused with that as the only reason, and one that a newer release
+stored is shown and not run.
+
+**From before.** What was listed stays listed, and waits in the queue as something nobody has read. What a moderator had verified, and what an admin had published
+as a workflow, counts as approved.
+
+**What it does not do.** The review also asked for a card in the platform's catalogue for each shared item. The platform has no way yet for the agent to make one.
+Reading every version is work for the moderators, so a release opens sharing once there are two. With sharing off, only a moderator's own workflow can be listed.
+
+**Ways not taken.** Taking a listed item away while its new version waits is what workflows did, and it punishes an owner for a fix. A switch for approval would
+keep both rules alive. A queue for each kind would show a moderator four places to look.
+
+**Tests.** `test_catalogue.py` holds the rule with the same tests for a skill and for a workflow. In a browser an owner, a moderator and someone who had installed the
+tool went through all of it, at the width of a desktop and of a phone. Sixty mistakes were made on purpose, fifty in the rule and ten in what the page says of it, and
+each fails a test. Two had not at first. One showed a line that nothing needed, which is gone, and the other a missing test: an item that is changed while it waits
+keeps its place in the queue.

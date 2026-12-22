@@ -189,8 +189,8 @@ export interface ShellSlotTypes {
      *  panel's state (a view's title); else `label`; else the key. */
     label?: string;
     useLabel?(instance?: string): string;
-    /** The pane has a conversation of its own, so it takes the chat's place while it is in front
-     *  (stage 347). The chat stays mounted; opening a conversation or asking something shows it. */
+    /** The pane has a conversation of its own, or needs the width to be read, so it takes the chat's place
+     *  while it is in front (stage 347). The chat stays mounted; opening a conversation or asking something shows it. */
     alone?: boolean;
     onResizeEnd?(): void;
     /** Called when its tab comes to the front, after layout: a panel laid out while hidden behind

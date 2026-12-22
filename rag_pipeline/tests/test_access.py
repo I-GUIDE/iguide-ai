@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import api.server as server  # noqa: E402
 from agent_runtime import access, create_mode, identity, plugin_prefs, plugins, user_skills  # noqa: E402
+from rag_pipeline.tests.moderation import listed  # noqa: E402
 
 SECRET = "s" * 64
 COOKIE = "jwt-access-token-dev"
@@ -267,23 +268,25 @@ def test_sharing_takes_the_right_and_unsharing_does_not(monkeypatch):
     skill = alice.post("/agent/skills", json={"skillMd": SKILL}).get_json()["id"]
     example = alice.post("/agent/examples", json=EXAMPLE).get_json()["id"]
     assert alice.post(f"/agent/skills/{skill}/share").status_code == 200
-    assert alice.post(f"/agent/skills/{skill}/publish").status_code == 200
+    assert alice.post(f"/agent/catalogue/{skill}/listing").status_code == 200
     assert alice.post(f"/agent/examples/{example}/share").status_code == 200
+    assert alice.post(f"/agent/catalogue/{example}/listing").status_code == 200
     monkeypatch.setenv("AGENT_SHARE_ROLE", "2")
     assert alice.get("/agent/skills").get_json()["canShare"] is False
     assert alice.get("/agent/examples").get_json()["canShare"] is False
-    for url in (f"/agent/skills/{skill}/share", f"/agent/skills/{skill}/publish", f"/agent/examples/{example}/share"):
+    for url in (f"/agent/skills/{skill}/share", f"/agent/catalogue/{skill}/listing",
+                f"/agent/examples/{example}/share", f"/agent/catalogue/{example}/listing"):
         assert alice.post(url).status_code == 403, url
         assert alice.delete(url).status_code == 200, url
     access.name(ALICE, ["share"])
-    assert alice.post(f"/agent/skills/{skill}/publish").status_code == 200
+    assert alice.post(f"/agent/catalogue/{skill}/listing").status_code == 200
 
 
 def test_turning_sharing_off_withholds_what_was_shared(monkeypatch):
     alice, bob = client_as(ALICE), client_as(BOB)
     skill = alice.post("/agent/skills", json={"skillMd": SKILL}).get_json()["id"]
     link = alice.post(f"/agent/skills/{skill}/share").get_json()["shareToken"]
-    alice.post(f"/agent/skills/{skill}/publish")
+    listed(user(ALICE), skill)
     bob.post(f"/agent/skills/{skill}/install")
     example = alice.post("/agent/examples", json=EXAMPLE).get_json()["id"]
     example_link = alice.post(f"/agent/examples/{example}/share").get_json()["shareToken"]
@@ -310,11 +313,11 @@ def test_turning_sharing_off_withholds_what_was_shared(monkeypatch):
 def test_a_moderator_can_be_named(monkeypatch):
     alice, bob = client_as(ALICE), client_as(BOB)
     skill = alice.post("/agent/skills", json={"skillMd": SKILL}).get_json()["id"]
-    alice.post(f"/agent/skills/{skill}/publish")
-    assert bob.post(f"/agent/skills/{skill}/takedown").status_code == 404
+    waiting = {"action": "approve", "version": alice.post(f"/agent/catalogue/{skill}/listing").get_json()["version"]}
+    assert bob.post(f"/agent/catalogue/{skill}/review", json=waiting).status_code == 404
     access.name(BOB, ["moderate"])
     assert bob.get("/agent/skills").get_json()["canModerate"] is True
-    assert bob.post(f"/agent/skills/{skill}/takedown").status_code == 200
+    assert bob.post(f"/agent/catalogue/{skill}/review", json=waiting).status_code == 200
 
 
 def test_create_mode_is_no_part_of_the_turns_of_someone_who_may_not_create(monkeypatch):

@@ -15,6 +15,7 @@ import json
 import pytest
 
 from agent_runtime import identity, panel_run, sandboxed_plugins as sp, session_memory, user_skills
+from rag_pipeline.tests.moderation import listed
 
 ALICE = identity.User(id="http://cilogon.org/serverE/users/137206", role=4)
 BOB = identity.User(id="http://cilogon.org/serverE/users/999999", role=4)
@@ -98,13 +99,13 @@ def test_a_package_may_be_only_a_panel_and_runs_nothing(monkeypatch):
     panel = {**PANEL, "elements": [PANEL["elements"][0], PANEL["elements"][1], PANEL["elements"][3]]}
     record = user_skills.create(ALICE, package(panel, tool=None))
     assert record["verification"]["data_only"] is True and record["verification"]["grade"] == 2
-    user_skills.set_public(ALICE, record["id"], True)
+    listed(ALICE, record["id"])
     assert user_skills.view(record, ALICE)["panel"]["title"] == "Buffer"
 
 
 def test_the_card_carries_the_panel_of_the_installed_version():
     record = user_skills.create(ALICE, package())
-    user_skills.set_public(ALICE, record["id"], True)
+    listed(ALICE, record["id"])
     user_skills.install(BOB, record["id"])
     renamed = {**PANEL, "title": "Buffer v2"}
     user_skills.update(ALICE, record["id"], package(renamed))
@@ -159,7 +160,7 @@ def test_someone_who_has_not_installed_it_runs_nothing(monkeypatch):
     runs = []
     _fake_sandbox(monkeypatch, runs)
     record = user_skills.create(ALICE, package())
-    user_skills.set_public(ALICE, record["id"], True)
+    listed(ALICE, record["id"])
     with pytest.raises(panel_run.PanelRunError) as err:
         _press(BOB, record["id"], {"distance_m": "1"})
     assert err.value.status == 404 and runs == []
@@ -181,7 +182,7 @@ def test_a_user_s_button_uses_the_panel_of_the_installed_version(monkeypatch):
     runs = []
     _fake_sandbox(monkeypatch, runs)
     record = user_skills.create(ALICE, package())
-    user_skills.set_public(ALICE, record["id"], True)
+    listed(ALICE, record["id"])
     user_skills.install(BOB, record["id"])
     pinned = {**PANEL, "elements": [PANEL["elements"][0], {**PANEL["elements"][2], "args": {"distance_m": 10}}]}
     user_skills.update(ALICE, record["id"], package(pinned))

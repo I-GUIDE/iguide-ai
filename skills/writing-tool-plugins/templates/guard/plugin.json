@@ -1,4 +1,5 @@
 {
+  "format": 1,
   "name": "long-buffer-guard",
   "description": "Asks the user before a buffer wider than 50 km is drawn. A template guard: replace the rule and keep the shape.",
   "license": "MIT",

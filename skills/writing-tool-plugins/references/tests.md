@@ -40,7 +40,7 @@ with the value `run` returned.
 |---|---|
 | 1 | A case passes on a result the source repository itself reports (`references/sources.md`) |
 | 2 | Every case passes, and at least one checks a value |
-| 3 | Every case runs, but none checks a value. It can be kept and cannot be listed |
+| 3 | Every case runs, but none checks a value. It can be kept, and it cannot be listed for everyone |
 
 A failing case refuses the plugin. Cover the ordinary call and at least one refusal, such as a bad
 argument or a file of the wrong kind.

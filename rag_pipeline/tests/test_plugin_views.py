@@ -3,7 +3,7 @@ sandboxed frame (architecture stage 139).
 
 What is held here is the server's half: the declaration is checked so the install card tells the
 truth, the page is served as JSON and never as a document, to its author at any version and to
-anyone else only at a version a moderator reviewed (stage 297), and create mode can start, check
+anyone else only at a version a moderator approved (stage 297), and create mode can start, check
 and submit one. What the
 frame blocks is the browser's to show and is measured there (the stage's entry); what one message
 from the frame may do is `npm run check:views`.
@@ -16,7 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from agent_runtime import create_mode, identity, sandboxed_plugins as sp, user_skills
+from agent_runtime import catalogue, create_mode, identity, sandboxed_plugins as sp, user_skills
+from rag_pipeline.tests import moderation
+from rag_pipeline.tests.moderation import listed
 
 ALICE = identity.User(id="http://cilogon.org/serverE/users/137206", role=4)
 BOB = identity.User(id="http://cilogon.org/serverE/users/999999", role=4)
@@ -126,7 +128,7 @@ def test_a_view_is_kept_ungraded_and_its_card_says_what_installing_allows():
     card = user_skills.view(record, ALICE, full=True)
     assert card["view"] == {"title": "CSV editor", "entry": "view.html", "capabilities": [
         {"id": "files.read", "allows": sp.VIEW_CAPABILITIES["files.read"]},
-        {"id": "files.save", "allows": sp.VIEW_CAPABILITIES["files.save"]}], "reviewed": False}
+        {"id": "files.save", "allows": sp.VIEW_CAPABILITIES["files.save"]}]}
     assert card["viewSource"] == PAGE.decode(), "the card shows the page that will run"
 
 
@@ -170,72 +172,71 @@ def test_the_page_and_what_it_may_do_come_from_the_same_installed_version():
     assert "v2" not in page["html"] and page["capabilities"] == ["files.read", "files.save"]
 
 
-def test_a_plugin_with_a_view_can_be_shared_and_listed_with_its_view_held():
+def test_someone_sent_a_link_opens_the_view_only_at_a_version_a_moderator_approved():
     """Stage 297. Before, sharing or listing one was refused outright, so a view could never reach
     anyone but its author. A view-only plugin runs no code to test, so its grade 3 does not stop
     the listing: the moderator's review is its check."""
     record = user_skills.create(ALICE, package())
-    token = user_skills.share(ALICE, record["id"])
-    assert user_skills.set_public(ALICE, record["id"], True)["public"] is True
-    user_skills.open_shared(BOB, token)
+    user_skills.open_shared(BOB, user_skills.share(ALICE, record["id"]))
     user_skills.install(BOB, record["id"])
-    # Installed, but its version is not reviewed: the page does not open in Bob's browser.
-    with pytest.raises(user_skills.NotFound, match="moderator reviewed"):
+
+    def held(user):
+        return user_skills.view(user_skills.get(user, record["id"]), user)["view"].get("held")
+
+    with pytest.raises(user_skills.NotFound, match="moderator approved"):
         user_skills.view_page(BOB, record["id"])
-    seen = user_skills.view(user_skills._read_def(record["id"]), BOB)["view"]
-    assert seen["held"] is True and seen["reviewed"] is False and seen["reviewable"] is False
+    assert held(BOB) is True
     # The author's own page is never held.
-    assert user_skills.view_page(ALICE, record["id"])["html"] == PAGE.decode()
-    assert "held" not in user_skills.view(user_skills._read_def(record["id"]), ALICE)["view"]
-
-
-def test_a_moderator_reviews_the_view_and_then_it_opens_for_installers():
-    record = user_skills.create(ALICE, package())
-    user_skills.set_public(ALICE, record["id"], True)
-    user_skills.install(BOB, record["id"])
-    # The moderator opens the latest version to review it, without installing it.
-    seen = user_skills.view(user_skills._read_def(record["id"]), MOD)["view"]
-    assert seen["reviewable"] is True
-    page = user_skills.view_page(MOD, record["id"])
-    assert page["review"] is True and page["html"] == PAGE.decode()
-    user_skills.set_verified(MOD, record["id"], True)
-    page = user_skills.view_page(BOB, record["id"])
-    assert page["html"] == PAGE.decode() and page["review"] is False
-    # An edit is a new version: the badge goes, but Bob keeps the reviewed version he installed.
+    assert user_skills.view_page(ALICE, record["id"])["html"] == PAGE.decode() and held(ALICE) is None
+    listed(ALICE, record["id"])
+    assert user_skills.view_page(BOB, record["id"])["html"] == PAGE.decode() and held(BOB) is False
+    # An edit is a new version, which the link reaches at once. Bob keeps the one he installed, until he
+    # takes the newer one that nobody approved.
     user_skills.update(ALICE, record["id"], package(page=PAGE + b"<p>v2</p>"))
     assert "v2" not in user_skills.view_page(BOB, record["id"])["html"]
-    # Updating moves him to the unreviewed version, and the view is held again.
     user_skills.install(BOB, record["id"])
-    with pytest.raises(user_skills.NotFound, match="moderator reviewed"):
+    with pytest.raises(user_skills.NotFound, match="moderator approved"):
         user_skills.view_page(BOB, record["id"])
 
 
-def test_removing_the_badge_or_a_takedown_withdraws_the_review():
+def test_a_moderator_opens_the_view_they_decide_about_without_installing_it():
     record = user_skills.create(ALICE, package())
-    user_skills.set_public(ALICE, record["id"], True)
+    first = catalogue.ask(ALICE, record["id"])["version"]
+    page = user_skills.view_page(MOD, record["id"], first)
+    assert page["review"] is True and page["preview"] is False and page["html"] == PAGE.decode()
+    moderation.approve(record["id"])
     user_skills.install(BOB, record["id"])
-    user_skills.set_verified(MOD, record["id"], True)
+    assert user_skills.view_page(BOB, record["id"])["review"] is False
+    user_skills.update(ALICE, record["id"], package(page=PAGE + b"<p>v2</p>"))
+    second = catalogue.ask(ALICE, record["id"])["version"]
+    assert "v2" in user_skills.view_page(MOD, record["id"], second)["html"]
+    for version in (None, first, second):          # to anyone else it is the first one, or nothing
+        try:
+            assert "v2" not in user_skills.view_page(BOB, record["id"], version)["html"]
+        except user_skills.NotFound:
+            assert version == second
+
+
+def test_a_takedown_withdraws_the_approval_of_a_view():
+    record = user_skills.create(ALICE, package())
+    listed(ALICE, record["id"])
+    user_skills.open_shared(BOB, user_skills.share(ALICE, record["id"]))
+    user_skills.install(BOB, record["id"])
     assert user_skills.view_page(BOB, record["id"])
-    user_skills.set_verified(MOD, record["id"], False)
-    with pytest.raises(user_skills.NotFound):
-        user_skills.view_page(BOB, record["id"])
-    user_skills.set_verified(MOD, record["id"], True)
-    user_skills.set_taken_down(MOD, record["id"], True)
-    user_skills.set_taken_down(MOD, record["id"], False)
-    assert not user_skills._read_def(record["id"]).get("view_reviewed"), "a restore is not a review"
-    with pytest.raises(user_skills.NotFound):
+    moderation.taken_down(record["id"])
+    catalogue.decide(MOD, record["id"], "restore")
+    with pytest.raises(user_skills.NotFound, match="moderator approved"):      # a restore is not a review
         user_skills.view_page(BOB, record["id"])
 
 
-def test_nobody_else_opens_an_unlisted_view_and_a_moderator_only_a_listed_one():
+def test_nobody_else_opens_a_view_that_does_not_wait_and_is_not_listed():
     record = user_skills.create(ALICE, package())
     for who in (BOB, MOD):
         with pytest.raises(user_skills.NotFound):
             user_skills.view_page(who, record["id"])
-    token = user_skills.share(ALICE, record["id"])
-    user_skills.open_shared(MOD, token)
+    user_skills.open_shared(MOD, user_skills.share(ALICE, record["id"]))
     with pytest.raises(user_skills.NotFound):
-        user_skills.view_page(MOD, record["id"])        # reached by a link is not listed
+        user_skills.view_page(MOD, record["id"])        # reached by a link: nobody asked them to review it
 
 
 def test_a_plugin_without_a_view_has_no_page():

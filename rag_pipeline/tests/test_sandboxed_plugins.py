@@ -20,7 +20,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent_runtime import identity, plugins, sandboxed_plugins as sp, user_skills
+from agent_runtime import catalogue, identity, plugins, sandboxed_plugins as sp, user_skills
+from rag_pipeline.tests.moderation import listed, taken_down
 
 ALICE = "http://cilogon.org/serverE/users/137206"
 BOB = "http://cilogon.org/serverE/users/999999"
@@ -157,29 +158,19 @@ def test_a_grade_three_plugin_is_kept_but_not_listed(local):
     rec = user_skills.create(user(ALICE), package(**{"tests.json": json.dumps([{"args": {"text": "x"}}]).encode()}))
     assert rec["verification"]["grade"] == 3
     with pytest.raises(user_skills.Invalid, match="grade 3"):
-        user_skills.set_public(user(ALICE), rec["id"], True)
+        catalogue.ask(user(ALICE), rec["id"])
 
 
-def test_updating_a_listed_plugin_to_grade_three_unlists_it(local):
-    # set_public re-runs the listing checks; an update must not slip a grade-3 version past them.
+def test_a_listed_plugin_edited_to_grade_three_stays_as_it_was_for_everyone(local):
+    """Stage 343: an update must not slip a version past the check that a listing has to pass."""
     rec = user_skills.create(user(ALICE), package())
-    user_skills.set_public(user(ALICE), rec["id"], True)
-    assert user_skills.get(user(ALICE), rec["id"])["public"] is True
-    updated = user_skills.update(
+    listed(user(ALICE), rec["id"])
+    edited = user_skills.update(
         user(ALICE), rec["id"], package(**{"tests.json": json.dumps([{"args": {"text": "x"}}]).encode()}))
-    assert updated["verification"]["grade"] == 3
-    assert updated["public"] is False                      # auto-unlisted, not silently kept listed
-    assert user_skills.get(user(ALICE), rec["id"])["public"] is False
+    assert edited["verification"]["grade"] == 3
+    assert user_skills.get(user(BOB), rec["id"])["verification"]["grade"] == 2
     with pytest.raises(user_skills.Invalid, match="grade 3"):
-        user_skills.set_public(user(ALICE), rec["id"], True)
-
-
-def test_updating_a_listed_plugin_to_another_passing_version_stays_listed(local):
-    rec = user_skills.create(user(ALICE), package())
-    user_skills.set_public(user(ALICE), rec["id"], True)
-    updated = user_skills.update(user(ALICE), rec["id"], package(**{"tests.json": json.dumps(
-        [{"args": {"text": "a b"}, "expect": {"count": 2, "first": "a"}}]).encode()}))
-    assert updated["verification"]["grade"] == 2 and updated["public"] is True
+        catalogue.ask(user(ALICE), rec["id"])
 
 
 def test_a_draft_waits_for_its_owner_to_install_it(local):
@@ -193,7 +184,7 @@ def test_a_draft_waits_for_its_owner_to_install_it(local):
 
 def test_two_installed_tools_of_one_name_are_refused(local):
     a = user_skills.create(user(ALICE), package())
-    user_skills.set_public(user(ALICE), a["id"], True)
+    listed(user(ALICE), a["id"])
     user_skills.create(user(BOB), package(manifest={"name": "word-count-b"}))
     with pytest.raises(user_skills.Conflict, match="tool is named"):
         user_skills.install(user(BOB), a["id"])
@@ -286,13 +277,12 @@ def test_a_public_tool_plugin_reaches_only_installers_and_a_takedown_removes_it(
             identity.reset_user(token)
 
     item = user_skills.create(user(ALICE), package())
-    user_skills.set_public(user(ALICE), item["id"], True)
+    listed(user(ALICE), item["id"])
     assert "count_words_tool" in tools_of(ALICE)
     assert "count_words_tool" not in tools_of(BOB), "public is not installed"
     user_skills.install(user(BOB), item["id"])
     assert "count_words_tool" in tools_of(BOB)
-    user_skills.set_taken_down(identity.User(id="http://cilogon.org/serverE/users/3", role=3),
-                               item["id"], True)
+    taken_down(item["id"])
     assert "count_words_tool" not in tools_of(BOB), "a takedown reaches the installer's next turn"
     assert user_skills.list_for(user(BOB))["market"] == []
 

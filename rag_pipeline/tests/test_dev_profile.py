@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from agent_runtime import identity, plugin_prefs, plugins, rules, thread_scope, user_skills
+from agent_runtime import catalogue, identity, plugin_prefs, plugins, rules, thread_scope
 
 ALICE = identity.User(id="http://cilogon.org/serverE/users/137206", role=4)
 
@@ -40,7 +40,7 @@ def test_where_it_applies(monkeypatch, mode, key, name, expected):
     got = identity.personal_user()
     assert (got.id if got else None) == expected
     if got:
-        assert got.role == identity.DEV_USER_ROLE and not user_skills.is_moderator(got)
+        assert got.role == identity.DEV_USER_ROLE and not catalogue.is_moderator(got)
 
 
 def test_it_is_never_an_identity():

@@ -543,15 +543,25 @@ reaches every installer. The `skills` plugin puts installed roots BEFORE the dep
 discovery lets a later root win a name and a shipped skill must never be shadowed. The routes are
 a blueprint in `api/skill_routes.py`, not in `api/server.py`. A skill can also come from a public GitHub repository
 (`agent_runtime/skill_sources.py`, stage 116), fetched by the agent process, pinned to a commit, and
-private-only when neither the repository nor the skill names a licence. Anyone who can see
-someone else's item may report it (stage 224). The report keeps the reporter only as a digest, and
-moderators get the reasons, never who sent them. A moderator's Verified badge covers one version
-while the item is listed: an edit, unlisting or a takedown ends it. The listing itself is
-version-checked the same way (stage 343): `set_public` and `update` share one `_listing_block`, so a
-new version that may not be listed (a plugin graded 3, an unlicensed repo copy) unlists the item
-rather than slipping past the gate that an update once bypassed. What a moderator does to an
-item is a notice to its owner (stage 291), written by the change itself (`_notify_owner`), and it
-never carries the reports' reasons or who sent them; a new moderator action notifies the same way.
+private-only when neither the repository nor the skill names a licence.
+
+**What users share goes by one rule, in `agent_runtime/catalogue.py`** (stage 367), for skills, tools,
+subagents and workflows: everyone sees the version a moderator approved. The two stores (`user_skills`,
+`user_examples`) keep the items, and answer to the names in that module's docstring.
+
+- **Read an item as one of its versions** (`_at`, `catalogue.shown`), never from its record. The record
+  describes the latest version, while someone else has another one installed or is shown the listed one.
+  Read from the record, a skill left its installers when its owner renamed it, and an owner's edit
+  changed what others' installed guards did.
+- An edit is a new version, and it waits like the first. What may be listed at all is a store's
+  `_check_listable`, which runs when the owner asks and again when a moderator approves.
+- A moderator's answer names the version they read, and is refused when another one waits by now.
+- Nobody is shown who reported something, and only moderators read why. A notice to an owner carries the
+  moderator's words, never a reporter's. A new action of theirs needs its words in `_NOTICE_TEXT`.
+- **A package says its format** (`format`, or `iguide-format` under a SKILL.md's `metadata`). Raise
+  `catalogue.FORMAT` only when an older release would misread what a newer one writes.
+- The stand-in user of a local or dev run is no moderator. `AGENT_SKILLS_MODERATOR_ROLE=1000` makes
+  everyone one there, to try the queue.
 
 **A user's tool plugin runs only in the sandbox** (`agent_runtime/sandboxed_plugins.py`, stage 121):
 `plugin.json`, `tool.py` with `run(args, files)`, and `tests.json`, which the host runs in the
@@ -1370,8 +1380,8 @@ upload are all registered in `src/plugins/map/index.tsx`.
   for the capabilities its manifest declares (`files.read`, `files.save`, `composer.stage`; one
   list in `bridge.ts` and in `sandboxed_plugins.VIEW_CAPABILITIES`, held equal by a test). The page
   is served as JSON (`GET /agent/skills/<id>/view`), never as a document on this origin: to its
-  author at any version, to anyone else who installed it only at a version a moderator reviewed
-  (verifying records the review, stage 297), and to a moderator reviewing a listed one. The host's helper
+  author at any version, to anyone else who installed it only at a version a moderator approved, and
+  to a moderator at the version they decide about (stages 297 and 367). The host's helper
   in the frame reports the view's uncaught errors (type `error`, no capability needed, lines
   counted from the author's first line), and the pane shows them as text with a button that puts
   a fix request in the composer (stage 154).

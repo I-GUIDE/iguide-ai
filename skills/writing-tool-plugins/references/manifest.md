@@ -2,6 +2,7 @@
 
 ```json
 {
+  "format": 1,
   "name": "feature-summary",
   "description": "What the package is for, in a sentence or two.",
   "license": "MIT",
@@ -20,6 +21,7 @@
 
 | Field | Rule |
 |---|---|
+| `format` | The version of this package format, which is 1. An agent that reads only older ones refuses the package and says why. Without it, 1 |
 | `name` | Lowercase letters, digits and single hyphens, at most 64 characters |
 | `description` | 1 to 1024 characters |
 | `license` | The licence the code is offered under. Leave `""` when you cannot grant one |

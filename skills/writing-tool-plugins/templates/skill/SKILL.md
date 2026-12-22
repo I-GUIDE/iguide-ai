@@ -3,6 +3,7 @@ name: county-tract-embeddings
 description: Use when the user asks for satellite embeddings of the census tracts in a named US county, averaged per tract and drawn on the map.
 metadata:
   tags: embeddings, census, tracts
+  iguide-format: "1"
 ---
 
 # Tract embeddings for a county

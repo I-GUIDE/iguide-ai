@@ -10,6 +10,7 @@ name: source-reader
 description: Reads the knowledge base for one question and reports what the sources say. Use for a reading task that would crowd the main conversation.
 tools: agent_kb_search, get_kb_block
 max_steps: 8
+format: 1
 ---
 
 The instructions the helper works by, in plain prose.
@@ -21,6 +22,7 @@ The instructions the helper works by, in plain prose.
 | `description` | Required, at most 1024 characters. The main agent reads it to decide when to use the helper |
 | `tools` | Optional. Up to 40 tool names, comma-separated. A name this agent does not have is ignored |
 | `max_steps` | Optional. A whole number from 1 to 50. The deployment's own cap still applies |
+| `format` | The version of this file format, which is 1. An agent that reads only older ones refuses the definition and says why |
 | `model` | Ignored. A subagent runs on the turn's own model |
 | instructions | Required, under the front matter, at most 8000 characters |
 

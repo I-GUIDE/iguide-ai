@@ -320,3 +320,7 @@ Without `AGENT_PROFILE` nothing changes: every plugin, contributors use the agen
 **Letting people in.** Someone without access presses "No access" at the top of the page and writes who they are. An admin sees the request in the Admin section,
 under People, and allows or declines it. There an admin also names somebody for making tools or for reviewing, sets what one person may spend in a day,
 and takes them off again. The list is `access/people.json` in the file store.
+
+**What people list for everyone** waits until a moderator approves it (stage 367): every skill, tool, subagent and workflow, and every new version of
+one. Moderators are content moderators and above, and the people an admin named for reviewing. They find what waits in the Tools section, under Review,
+and what people reported with it. So before a release opens sharing, name the moderators. With sharing off, only workflows can be listed, and only by moderators.

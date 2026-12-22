@@ -2,11 +2,11 @@
 //
 // They live on the agent server under the author's account (/agent/examples), so they follow the
 // author to another browser. Private until shared: the owner can make a link that other
-// signed-in users open, and an admin can publish one to everyone. Running one is the same as
-// running a built-in example: its files are fetched and uploaded into a NEW conversation through
-// the ordinary upload route, so they land in the runner's own file store.
+// signed-in users open, or ask to have it listed for everyone (catalogue.ts, stage 367). Running
+// one is the same as running a built-in example: its files are fetched and uploaded into a NEW
+// conversation through the ordinary upload route, so they land in the runner's own file store.
 import { type AgentConfig, CREDENTIALS, absoluteUrl, authHeaders } from './agentClient';
-import { authErrorFrom, isAuthStatus, withTokenRetry } from './auth';
+import { type Kind, type Standing, storeCall as call } from './catalogue';
 import type { DemoCase, DemoStep } from './demos';
 
 export type Visibility = 'private' | 'link' | 'published';
@@ -19,7 +19,7 @@ export interface ExamplePlugin {
   id: string;
   available: boolean;
   name?: string;
-  kind?: 'skill' | 'plugin' | 'agent';
+  kind?: Kind;
   author?: string;
   installed?: boolean;
   on?: boolean;
@@ -41,11 +41,15 @@ export interface UserExample extends Omit<DemoCase, 'files'> {
   files: UserExampleFile[];
   mine: boolean;
   visibility: Visibility;
+  /** Whether everyone sees it: the version a moderator approved, which may be an earlier one than its owner has. */
   published: boolean;
+  version?: string;
   /** Only on the owner's own examples. */
   shareToken?: string | null;
-  /** Set when the owner's edit took a published example back to unpublished. */
-  unpublishedByEdit?: string;
+  takenDown?: boolean;
+  listing?: Standing;
+  /** The caller has an open report on it. */
+  reportedByMe?: boolean;
   copiedFrom?: string;
   /** The plugins it needs (stage 225); naming one installs nothing. Absent from an older agent. */
   plugins?: ExamplePlugin[];
@@ -62,7 +66,8 @@ export interface ExampleListing {
   canCreate: boolean;
   /** Whether they may share one by link (stage 365); absent from an older agent, where everyone may. */
   canShare?: boolean;
-  canPublish: boolean;
+  /** The caller is a moderator. */
+  canModerate?: boolean;
   limits: ExampleLimits;
 }
 
@@ -179,24 +184,6 @@ export function withoutShareToken(href: string = location.href): string {
 
 // --- the API --------------------------------------------------------------------------------
 
-async function call(cfg: AgentConfig, path: string, init: RequestInit = {}, json = false): Promise<any> {
-  return withTokenRetry(async () => {
-    const r = await fetch(absoluteUrl(path, cfg), {
-      ...init, credentials: CREDENTIALS, headers: authHeaders(cfg, json),
-    });
-    // A refusal with an example-specific reason is the server saying "nobody to own this with",
-    // not an expired session; only the session ones go to the sign-in flow.
-    if (isAuthStatus(r.status)) {
-      const copy = r.clone();
-      const body = await copy.json().catch(() => null);
-      if (body?.reason !== 'examples_need_sign_in') throw await authErrorFrom(r);
-    }
-    const body = await r.json().catch(() => null);
-    if (!r.ok) throw new Error(body?.error || `HTTP ${r.status}`);
-    return body;
-  });
-}
-
 const enc = encodeURIComponent;
 
 /** Null when the server could not be asked, which must not read as "you have none". */
@@ -233,12 +220,9 @@ export function forgetSharedExample(cfg: AgentConfig, id: string): Promise<unkno
   return call(cfg, `/agent/examples/${enc(id)}/shared`, { method: 'DELETE' });
 }
 
-export function copyExample(cfg: AgentConfig, id: string): Promise<UserExample> {
-  return call(cfg, `/agent/examples/${enc(id)}/copy`, { method: 'POST' });
-}
-
-export function setPublished(cfg: AgentConfig, id: string, on: boolean): Promise<UserExample> {
-  return call(cfg, `/agent/examples/${enc(id)}/publish`, { method: on ? 'POST' : 'DELETE' });
+/** A copy of the caller's own. A moderator names the *version* they decide about. */
+export function copyExample(cfg: AgentConfig, id: string, version?: string): Promise<UserExample> {
+  return call(cfg, `/agent/examples/${enc(id)}/copy${version ? `?version=${enc(version)}` : ''}`, { method: 'POST' });
 }
 
 /** The example's files as File objects, fetched from the agent with the page's credentials, so

@@ -14,6 +14,7 @@ name: county-tract-embeddings
 description: Use when the user asks for ... (what the request looks like, so a later one matches)
 metadata:
   tags: embeddings, census
+  iguide-format: "1"
 ---
 
 1. `tool_name(arg=...)`. What it returns that the next step needs.
@@ -26,7 +27,7 @@ Check before answering: a value from this conversation's answer that a re-run mu
 |---|---|
 | `name` | Lowercase letters, digits and single hyphens, at most 64 characters. Not the name of a skill this deployment ships |
 | `description` | Required, at most 1024 characters. Say when to use it: the agent decides from this alone |
-| `metadata` | Optional. Names to plain values: `tags: a, b` is one comma-separated value, not a list |
+| `metadata` | Optional. Names to plain values: `tags: a, b` is one comma-separated value, not a list. `iguide-format` is the version of this format for this agent, `"1"` |
 | `allowed-tools` | Optional, space-separated. It never grants a tool, so the steps should name the tools |
 | other fields | Warned about: other agents refuse a skill with a field the format does not define |
 

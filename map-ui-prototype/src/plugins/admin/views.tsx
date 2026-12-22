@@ -1,6 +1,7 @@
 // What a change came to, beside its conversation (architecture stage 347): its files, its checks, and
 // the pull request that proposes it, with what became of that on GitHub (stage 357).
 import { useState } from 'react';
+import { DiffLines } from '../../components/DiffLines';
 import { useStore } from '../../shell/store';
 import type { AdminJob, Pull, Said } from './api';
 import { AccountLine, useGitHub } from './github';
@@ -25,9 +26,7 @@ export function Files({ files, stale }: { files: DiffFile[]; stale: boolean }) {
             {file.isNew && <span className="df-new">new</span>}
             <span className="df-add">+{file.added}</span><span className="df-del">−{file.removed}</span>
           </summary>
-          <pre className="df-lines">{file.lines.map((l, i) => (
-            <span key={i} className={`df-${l.kind}`}>{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : l.kind === 'ctx' ? ' ' : ''}{l.text}{'\n'}</span>
-          ))}</pre>
+          <DiffLines lines={file.lines} />
         </details>
       ))}
     </div>

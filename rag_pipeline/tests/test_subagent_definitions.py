@@ -16,6 +16,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
 from agent_runtime import create_mode, identity, plugins, subagents, turn_log, user_skills
+from rag_pipeline.tests.moderation import listed
 
 ALICE = identity.User(id="http://cilogon.org/serverE/users/137206", role=4)
 BOB = identity.User(id="http://cilogon.org/serverE/users/999999", role=4)
@@ -79,7 +80,7 @@ def test_the_store_keeps_shares_and_installs_it():
     assert full["skillMd"].startswith("---\nname: hydrology-reviewer") and full["agent"]["max_steps"] == 5
     assert [d["name"] for d in user_skills.installed_agents(ALICE)] == ["hydrology-reviewer"]
     assert user_skills.installed_agents(BOB) == []
-    user_skills.set_public(ALICE, rec["id"], True)
+    listed(ALICE, rec["id"])
     user_skills.install(BOB, rec["id"])
     theirs = user_skills.installed_agents(BOB)
     assert theirs[0]["instructions"].startswith("You review hydrology analyses")

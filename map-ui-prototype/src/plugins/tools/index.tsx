@@ -18,6 +18,8 @@ import type { ComponentType } from 'react';
 import { fetchPlugins, type PluginList, type PluginRow } from '../../agentClient';
 import { DeclaredPanel } from '../../components/DeclaredPanel';
 import { PluginPanel } from '../../components/PluginPanel';
+import { ReviewPane } from '../../components/ReviewPane';
+import { REVIEW, openRow, review } from '../../components/reviewQueue';
 import { addAnswerResult, answerBlocksOf, panelPlace, type AnswerBlock, type PanelDecl, type PanelElement } from '../../panels';
 import { host } from '../../shell/host';
 import { useShell } from '../../shell/ShellContext';
@@ -239,6 +241,9 @@ export const plugin: FrontendPlugin = {
       opensAtLoad: () => !!skillTokenFrom(),
     }, { key: TAB, order: 10 });
     h.add('composer.above', { Component: OpenPanel });
+    // What a moderator reads before everyone sees it (stage 367).
+    h.add('main', { Component: ReviewPane, useLabel: () => useStore(review, (s) => openRow(s)?.name) || 'Review', alone: true },
+      { key: REVIEW, order: 70 });
     // A user's own plugin may declare a panel (stage 222): opened from its row, drawn above the
     // composer like a built-in's. The listing carries the panel of the version installed.
     h.add('tools.item.actions', {

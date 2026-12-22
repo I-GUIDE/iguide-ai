@@ -2,6 +2,7 @@
 // functions, so `npm run check:admin` holds them without a page: the run's events made into the
 // rows of a timeline (each tool call beside the result that answers it), a one-line reading of a
 // call and of its result, and the change's unified diff split into files.
+import type { DiffLine } from '../../components/DiffLines';
 
 export interface AdminEvent {
   n: number; t: number; kind: string;
@@ -191,7 +192,6 @@ function firstLine(text: string): string {
   return line.replace(/^#+\s*/, '').slice(0, 90);
 }
 
-export interface DiffLine { kind: 'add' | 'del' | 'ctx' | 'hunk' | 'meta'; text: string }
 export interface DiffFile { path: string; added: number; removed: number; isNew: boolean; lines: DiffLine[] }
 
 /** A `git diff --stat --patch` split into files. The stat before the first file is dropped: the

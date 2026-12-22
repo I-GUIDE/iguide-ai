@@ -3,8 +3,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentConfig } from '../agentClient';
 import { DEMOS, demoBytes, demosByCategory, formatBytes, nextStep, type DemoCase } from '../demos';
 import { type ExampleDraft, type ExampleListing, type UserExample, copyExample, createExample, deleteExample,
-  forgetSharedExample, isUserExample, listExamples, openSharedExample, pluginsToOffer, setPublished, shareExample, shareLink,
+  forgetSharedExample, isUserExample, listExamples, openSharedExample, pluginsToOffer, shareExample, shareLink,
   unshareExample, updateExample } from '../userExamples';
+import { KIND_WORD, ownersLine } from '../catalogue';
+import { OwnerButtons, ReportButton, TakeDownButton } from './CatalogueButtons';
 import { ExampleEditor } from './ExampleEditor';
 import { installSkill, setSkillOn } from '../skills';
 
@@ -35,8 +37,6 @@ type Editor = null | { mode: 'new' } | { mode: 'edit'; id: string };
 
 const EXPLAIN_FILES = 'Inspect and explain the files uploaded.';
 
-const VISIBILITY_LABEL = { private: 'Private', link: 'Shared by link', published: 'Published' } as const;
-
 function keyOf(c: AnyCase): string {
   return `${isUserExample(c) ? 'u' : 'b'}:${c.id}`;
 }
@@ -44,7 +44,7 @@ function keyOf(c: AnyCase): string {
 function CaseCard({ c, onOpen, badge }: { c: AnyCase; onOpen: () => void; badge?: string }) {
   return (
     <button type="button" className="democard" onClick={onOpen} title={c.blurb}>
-      <span className="demotitle">{c.title}{badge && <span className="exbadge">{badge}</span>}</span>
+      <span className="demotitle">{c.title}{badge && <>{' '}<span className="exbadge">{badge}</span></>}</span>
       {c.blurb && <span className="demoblurb">{c.blurb}</span>}
       <span className="demometa">
         {c.steps.length} step{c.steps.length > 1 ? 's' : ''} ·{' '}
@@ -60,8 +60,8 @@ function CaseCard({ c, onOpen, badge }: { c: AnyCase; onOpen: () => void; badge?
 //
 // Two kinds of example sit here. The built-in ones are a generated catalogue (demos.ts). The
 // others are written by users and stored on the agent server (userExamples.ts): "My examples"
-// and "Shared with me" are listed above the built-in ones, and an example an admin published
-// is filed under its category beside them.
+// and "Shared with me" are listed above the built-in ones, and one that everyone sees, because a
+// moderator approved it (stage 367), is filed under its category beside them.
 export function DemoPanel(p: Props) {
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
@@ -79,6 +79,10 @@ export function DemoPanel(p: Props) {
     ? (openKey.startsWith('u:') ? userCases.find((c) => `u:${c.id}` === openKey)
       : DEMOS.find((d) => `b:${d.id}` === openKey)) ?? null
     : null;
+
+  // What its owner reads about an example of theirs, and may press.
+  const line = (c: UserExample) => ownersLine({ kind: 'workflow', ...c },
+    { share: listing?.canShare !== false, moderate: !!listing?.canModerate });
 
   const refresh = useCallback(async () => {
     if (!p.live || p.identity === 'unknown') return null;
@@ -170,7 +174,7 @@ export function DemoPanel(p: Props) {
       await refresh();
       setEditor(null);
       choose(`u:${saved.id}`);
-      if (saved.unpublishedByEdit && !saved.published) setNotice('Saved. It is no longer published; an admin can publish it again.');
+      if (saved.listing?.listed && !saved.listing.current) setNotice('Saved. Everyone sees the version before it until this one is listed too.');
       return null;
     } catch (e: any) {
       return e?.message || String(e);
@@ -207,7 +211,7 @@ export function DemoPanel(p: Props) {
               <div className="democards">
                 {listing.mine.map((c) => (
                   <CaseCard key={c.id} c={c} onOpen={() => choose(keyOf(c))}
-                            badge={c.visibility === 'private' ? undefined : VISIBILITY_LABEL[c.visibility]} />
+                            badge={line(c).chip === 'private' ? undefined : line(c).chip} />
                 ))}
               </div>
             ) : (
@@ -247,12 +251,13 @@ export function DemoPanel(p: Props) {
   const next = nextStep(open, done);
   const user = isUserExample(open) ? open : null;
   const inShared = !!user && !!listing?.shared.some((c) => c.id === user.id);
+  const mine = user?.mine ? line(user) : null;
   return (
     <div className="demopanel" aria-label={`Workflow: ${open.title}`}>
       <div className="demonav">
         <button type="button" className="demoback" onClick={() => { choose(null); setNotice(''); }}>← All examples</button>
       </div>
-      <p className="demoeyebrow">{open.category}{user && ` · ${user.mine ? VISIBILITY_LABEL[user.visibility] : user.published ? 'Community' : 'Shared with you'}`}</p>
+      <p className="demoeyebrow">{open.category}{user && ` · ${mine ? mine.chip : user.published ? 'Community' : 'Shared with you'}`}</p>
       <h2 className="democasetitle">{open.title}</h2>
       {open.blurb && <p className="demoblurb democaseblurb">{open.blurb}</p>}
 
@@ -275,7 +280,7 @@ export function DemoPanel(p: Props) {
                             setNotice('Sharing stopped. The old link no longer opens this example.');
                           })}>Stop sharing</button>
                 </>
-              ) : listing?.canShare !== false && (
+              ) : listing?.canShare !== false && !user.takenDown && (
                 <button type="button" className="demoback" disabled={acting}
                         onClick={() => act(async () => {
                           const r = await shareExample(p.cfg, user.id);
@@ -283,6 +288,8 @@ export function DemoPanel(p: Props) {
                           await copyLink(r.shareToken);
                         })}>Share</button>
               )}
+              <OwnerButtons cfg={p.cfg} id={user.id} name={`“${user.title}”`} line={mine!} busy={acting}
+                            act={(run) => void act(async () => { const said = await run(); await refresh(); setNotice(said); })} />
               {confirmDelete ? (
                 <span className="exconfirm">Delete it for good?
                   <button type="button" className="demoback exdanger" disabled={acting}
@@ -317,17 +324,17 @@ export function DemoPanel(p: Props) {
                       setNotice(`Removed "${user.title}" from your list.`);
                     })}>Remove from my list</button>
           )}
-          {(listing?.canPublish || (user.mine && user.published)) && (
-            <button type="button" className="demoback" disabled={acting}
-                    title={user.published ? 'Take it off everyone\'s list' : 'List it for everyone, beside the built-in examples'}
-                    onClick={() => act(async () => {
-                      await setPublished(p.cfg, user.id, !user.published);
-                      await refresh();
-                      setNotice(user.published ? 'Unpublished.' : 'Published: everyone now sees it under its category.');
-                    })}>{user.published ? 'Unpublish' : 'Publish'}</button>
+          {!user.mine && p.identity === 'signed-in' && (
+            <ReportButton cfg={p.cfg} id={user.id} name={`“${user.title}”`} reported={user.reportedByMe} busy={acting}
+                          onDone={(said) => { void refresh(); setNotice(said); }} />
+          )}
+          {!user.mine && user.published && listing?.canModerate && (
+            <TakeDownButton cfg={p.cfg} id={user.id} name={`“${user.title}”`} busy={acting}
+                            onDone={(said) => { choose(null); void refresh(); setNotice(said); }} />
           )}
         </section>
       )}
+      {mine?.says && <p className="demohint">{mine.says}</p>}
       {notice && <p className="exnotice" role="status">{notice}</p>}
       {copied && <input className="exlink" readOnly value={copied} aria-label="Share link"
                         onFocus={(e) => e.currentTarget.select()} />}
@@ -356,7 +363,6 @@ export function DemoPanel(p: Props) {
         // What the example needs (stage 225). Opening it offers each missing one; installing stays
         // the viewer's own act, one press each, and is for their own turns only.
         const offer = pluginsToOffer(user.plugins);
-        const KIND: Record<string, string> = { skill: 'skill', plugin: 'tool', agent: 'subagent' };
         const installAll = () => act(async () => {
           for (const x of offer.install) await installSkill(p.cfg, x.id);
           for (const x of offer.switchOn) await setSkillOn(p.cfg, x.id, true);
@@ -376,7 +382,7 @@ export function DemoPanel(p: Props) {
             <ul className="explugins">
               {(user.plugins || []).map((x) => (
                 <li key={x.id}>
-                  {x.available ? <span className="exp-name"><code>{x.name}</code> {KIND[x.kind || ''] || ''}{x.author ? ` · by ${x.author}` : ''}</span>
+                  {x.available ? <span className="exp-name"><code>{x.name}</code> {x.kind ? KIND_WORD[x.kind] : ''}{x.author ? ` · by ${x.author}` : ''}</span>
                     : <span className="exp-name muted">a tool not available to you</span>}
                   {x.available && !x.installed && (
                     <button type="button" className="demoexplain" disabled={acting}

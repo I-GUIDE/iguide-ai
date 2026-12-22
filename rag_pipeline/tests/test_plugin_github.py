@@ -14,6 +14,7 @@ import zipfile
 import pytest
 
 from agent_runtime import identity, sandboxed_plugins as sp, skill_sources, user_skills
+from rag_pipeline.tests.moderation import listed
 from rag_pipeline.tests.test_sandboxed_plugins import LocalExecutor, package
 from rag_pipeline.tests.test_skill_github import (ALICE, BOB, SHA1, SHA2, FakeGitHub,  # noqa: F401
                                                   env)
@@ -55,7 +56,7 @@ def test_a_tool_plugin_from_a_repository_is_pinned_and_a_later_commit_waits_for_
     assert record["kind"] == "plugin" and record["verification"]["grade"] == 2
     assert record["source"]["commit"] == SHA1 and record["source"]["repo"] == "acme/skills"
     assert local.calls, "the repository's plugin was tested here before it was kept"
-    user_skills.set_public(alice, record["id"], True)
+    listed(alice, record["id"])
     user_skills.install(bob, record["id"])
 
     changed = package(**{"tool.py": package()["tool.py"] + b" # v2\n"})

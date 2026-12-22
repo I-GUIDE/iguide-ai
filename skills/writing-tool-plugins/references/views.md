@@ -68,8 +68,9 @@ sees whether it works. Say that plainly when you hand it over, and say what you 
 
 ## Who can use it
 
-Only its author, for now. A plugin with a view cannot be shared by link or listed: the page would
-run in another person's browser, and shared plugins are not reviewed yet.
+Its author, at every version. For anyone else the page would run in their browser, so it opens for
+them only at a version a moderator approved, which is what listing it for everyone takes. Someone
+who got it by link has its tools until then, and not its page.
 
 ## After submitting
 

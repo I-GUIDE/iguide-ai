@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import type { AgentConfig } from '../agentClient';
 import { DEMO_CATEGORIES, formatBytes } from '../demos';
+import { KIND_WORD, ownersLine } from '../catalogue';
 import { type SkillView, listSkills } from '../skills';
 import { type ExampleDraft, type ExampleLimits, type UserExample, draftFrom, draftProblem, emptyDraft,
   moveStep } from '../userExamples';
@@ -17,7 +18,6 @@ interface Props {
   cfg?: AgentConfig;
 }
 
-const KIND_LABEL: Record<string, string> = { skill: 'skill', plugin: 'tool', agent: 'subagent' };
 
 // The "New example" / "Edit example" form: what the example is, its data, and its steps in order.
 // A step is a question sent to the agent exactly as written, so the label is only what the list
@@ -140,7 +140,7 @@ export function ExampleEditor(p: Props) {
                 <li key={s.id}><label className="tool-switch">
                   <input type="checkbox" checked={draft.plugins.includes(s.id)}
                          onChange={(e) => togglePlugin(s.id, e.target.checked)} />
-                  <span><code>{s.name}</code> {KIND_LABEL[s.kind] || s.kind}{s.mine ? ` · ${s.visibility}` : ` · by ${s.author}`}</span>
+                  <span><code>{s.name}</code> {KIND_WORD[s.kind]}{s.mine ? ` · ${ownersLine(s, { share: false, moderate: false }).chip}` : ` · by ${s.author}`}</span>
                 </label></li>
               ))}
               {named.map((x) => (

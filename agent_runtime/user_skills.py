@@ -7,12 +7,16 @@ them per user, versions them by content, and decides who may see and use each on
 
 **Listed is not installed.** Seeing a skill and having it in one's agent are two decisions:
 
-- **Visibility** is the owner's: private (the default), link (signed-in users who open the
-  owner's link), or public (everyone, in the market). Going public re-runs the checks.
+- **Who sees it**: its owner alone (the default), signed-in users who open the owner's link, or
+  everyone, in the market, at the version a moderator approved (``agent_runtime/catalogue.py``).
 - **Installed** is each user's own, for themselves. A skill is in a user's turns only if they
   installed it, pinned to the version they installed. A new version reaches them only when they
   install it again. The owner's own skill is installed for them when they create it, and follows
   their edits.
+
+**A version is described by its own fields.** A record says what its latest version is: its name, its
+tool, what its hooks guard. Someone else can have an earlier version installed, or be shown the one that is
+listed, so everything about those is read through ``_at``, which gives the record as that version is.
 
 Revoking a link, making a skill private, deleting it, or a moderator's takedown removes it from
 every installer's next turn: ``installed_roots`` checks visibility at the turn, not at install.
@@ -22,8 +26,9 @@ files and conversations do.
 
 Where it lives: ``<AGENT_FILE_STORAGE_ROOT>/skills/``, beside the examples::
 
-    defs/<skill_id>.json                          the record
+    defs/<skill_id>.json                          the record, with its latest version's fields
     versions/<skill_id>/<version>/<name>/...      each version's files, a skill directory
+    versions/<skill_id>/<version>/about.json      an earlier version's own fields
     installs/<user digest>.json                   one user's installs
     shared/<user digest>.json                     one user's "shared with me" list
 
@@ -40,19 +45,14 @@ import os
 import re
 import secrets
 import shutil
-import threading
-import time
 import zipfile
-from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
-from typing import Any, BinaryIO, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, BinaryIO, Dict, Iterator, List, Mapping, Optional, Tuple
 
-try:  # POSIX only; on Windows the in-process lock is all there is
-    import fcntl
-except ImportError:  # pragma: no cover - not exercised on the deployment
-    fcntl = None  # type: ignore[assignment]
-
-from agent_runtime import access
+from agent_runtime import access, catalogue
+from agent_runtime.catalogue import (Conflict, Invalid, LimitReached, NotFound, NotOpen, OneWriter, SignInRequired,
+                                     StoreError as SkillStoreError, digest as _digest, now as _now,
+                                     read_json as _read_json, write_json as _write_json)
 from agent_runtime.file_store import storage_root
 
 logger = logging.getLogger(__name__)
@@ -72,7 +72,6 @@ CHUNK = 1024 * 1024
 
 _ID_RE = re.compile(r"^sk_[0-9a-f]{12}$")
 _VERSION_RE = re.compile(r"^[0-9a-f]{16}$")
-_LOCK = threading.RLock()
 
 
 def _int_env(name: str, default: int) -> int:
@@ -100,41 +99,6 @@ def limits() -> Dict[str, int]:
             "descriptionChars": MAX_DESCRIPTION}
 
 
-# --- errors -------------------------------------------------------------------------------
-
-class SkillStoreError(Exception):
-    status = 400
-
-
-class Invalid(SkillStoreError):
-    status = 400
-
-    def __init__(self, message: str, issues: Optional[List[Dict[str, str]]] = None) -> None:
-        super().__init__(message)
-        self.issues = list(issues or [])
-
-
-class NotFound(SkillStoreError):
-    status = 404
-
-
-class SignInRequired(SkillStoreError):
-    status = 403
-
-
-class NotOpen(SkillStoreError):
-    """Signed in, without the right this takes (``access``, stage 365)."""
-    status = 403
-
-
-class Conflict(SkillStoreError):
-    status = 409
-
-
-class LimitReached(SkillStoreError):
-    status = 413
-
-
 # --- storage ------------------------------------------------------------------------------
 
 def _root() -> Path:
@@ -149,10 +113,6 @@ def _dir(name: str) -> Path:
     return path
 
 
-def _digest(user_id: str) -> str:
-    return hashlib.sha256(str(user_id).encode("utf-8")).hexdigest()[:32]
-
-
 def _def_path(skill_id: str) -> Path:
     if not _ID_RE.match(str(skill_id or "")):
         raise NotFound("unknown skill")
@@ -165,33 +125,7 @@ def _version_dir(skill_id: str, version: str) -> Path:
     return _root() / "versions" / skill_id / version
 
 
-@contextmanager
-def _locked() -> Iterator[None]:
-    """One writer at a time: threads by the lock, gunicorn workers by flock on a lock file."""
-    with _LOCK:
-        if fcntl is None:
-            yield
-            return
-        with open(_root() / ".lock", "a+") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
-
-
-def _write_json(path: Path, value: Any) -> None:
-    """Atomic: a reader sees the old file or the new one, never half of one."""
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=True, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
-
-
-def _read_json(path: Path, default: Any) -> Any:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
-        return default
+_locked = OneWriter(lambda: _root() / ".lock")
 
 
 def _read_def(skill_id: str) -> Dict[str, Any]:
@@ -199,6 +133,10 @@ def _read_def(skill_id: str) -> Dict[str, Any]:
     if not isinstance(record, dict):
         raise NotFound("unknown skill")
     return record
+
+
+def _write_def(record: Mapping[str, Any]) -> None:
+    _write_json(_def_path(record["id"]), record)
 
 
 def _all_defs() -> List[Dict[str, Any]]:
@@ -210,8 +148,59 @@ def _all_defs() -> List[Dict[str, Any]]:
     return out
 
 
-def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+# --- one version of an item ------------------------------------------------------------------
+
+_ABOUT = "about.json"
+
+#: What belongs to a version and not to the item: all that ``_apply`` sets, how its tests went, and where
+#: its files came from.
+_VERSION_FIELDS = frozenset({
+    "kind", "tool", "entry", "hooks", "provenance", "view", "layer_rules", "panel", "agents", "skills", "network",
+    "agent", "format", "name", "description", "version", "files", "bytes", "issues", "license", "compatibility",
+    "updated_at", "verification", "source"})
+
+
+def _version_files(skill_id: str, version: Any) -> Path:
+    """The directory with a version's files, named as that version is. It is the only one in the version's
+    folder, so it is found without asking the record, whose name can be another by now."""
+    base = _version_dir(skill_id, version)
+    found = next((c for c in base.iterdir() if c.is_dir()), None) if base.is_dir() else None
+    if found is None:
+        raise NotFound("unknown skill version")
+    return found
+
+
+def _read_files(skill_id: str, version: Any) -> Dict[str, bytes]:
+    base = _version_files(skill_id, version)
+    return {p.relative_to(base).as_posix(): p.read_bytes() for p in sorted(base.rglob("*")) if p.is_file()}
+
+
+def _at(record: Dict[str, Any], version: Any) -> Dict[str, Any]:
+    """The record as its *version* is: the item's own fields (whose it is, what a moderator decided) with
+    that version's name, tool, hooks and the rest."""
+    version = str(version or "")
+    if version != record.get("version"):
+        record = _read_def(record["id"])     # *record* may be an earlier version itself
+    if version == record.get("version"):
+        return record
+    about = _read_json(_version_dir(record["id"], version) / _ABOUT, None)
+    if about is None:
+        # Replaced before stage 367, when nothing wrote this down: its files say it, but for how its tests went.
+        files, about = _read_files(record["id"], version), {}
+        _apply(about, check(files), files, version)
+        about["updated_at"] = None
+    return {**{k: v for k, v in record.items() if k not in _VERSION_FIELDS}, **about}
+
+
+def _keep_fields(record: Mapping[str, Any]) -> None:
+    """Write down what the record says of its version, which an edit is about to replace."""
+    _write_json(_version_dir(record["id"], record["version"]) / _ABOUT,
+                {k: v for k, v in record.items() if k in _VERSION_FIELDS})
+
+
+def _contents(record: Mapping[str, Any], version: Any) -> Dict[str, Path]:
+    base = _version_files(record["id"], version)
+    return {p.relative_to(base).as_posix(): p for p in base.rglob("*") if p.is_file()}
 
 
 # --- reading a submission -------------------------------------------------------------------
@@ -410,6 +399,11 @@ def _check_agent(files: Mapping[str, bytes]) -> Dict[str, Any]:
     name = str(front.get("name") or "").strip()
     description = str(front.get("description") or "").strip()
     result.update(name=name, description=description)
+    problem = catalogue.format_problem(front.get("format"))
+    if problem:
+        error(problem)      # its other fields may mean something else to the release that wrote it
+        return result
+    result["format"] = front.get("format")
     if not name or len(name) > MAX_NAME or not NAME_RE.match(name):
         error(f"the name {name!r} is not valid: up to {MAX_NAME} lowercase letters, digits and "
               "single hyphens")
@@ -503,6 +497,13 @@ def _check_skill(files: Mapping[str, bytes]) -> Dict[str, Any]:
     name = str(front.get("name") or "").strip()
     description = str(front.get("description") or "").strip()
     result.update(name=name, description=description, frontmatter=front)
+    metadata = front.get("metadata")
+    wanted = metadata.get("iguide-format") if isinstance(metadata, dict) else None
+    problem = catalogue.format_problem(wanted)
+    if problem:
+        error(problem)
+        return result
+    result["format"] = wanted
     if not name:
         error("the front matter has no name")
     elif len(name) > MAX_NAME or not NAME_RE.match(name):
@@ -517,7 +518,6 @@ def _check_skill(files: Mapping[str, bytes]) -> Dict[str, Any]:
     compatibility = front.get("compatibility")
     if compatibility is not None and len(str(compatibility)) > MAX_COMPATIBILITY:
         error(f"compatibility has more than {MAX_COMPATIBILITY} characters")
-    metadata = front.get("metadata")
     if metadata is not None and not (isinstance(metadata, dict)
                                      and all(not isinstance(v, (dict, list)) for v in metadata.values())):
         error("metadata must be a map of names to plain values")
@@ -611,10 +611,6 @@ def _require_user(user: Any, right: str = "") -> str:
     return uid
 
 
-def is_moderator(user: Any) -> bool:
-    return access.may(user, "moderate")
-
-
 def _is_owner(record: Mapping[str, Any], user: Any) -> bool:
     uid = _uid(user)
     return bool(uid) and record.get("owner_id") == uid
@@ -639,12 +635,23 @@ def _withheld(record: Mapping[str, Any]) -> bool:
     return bool(record.get("taken_down")) or access.off("share")
 
 
+#: Listed or not, nobody but its owner sees a tool while sharing is off (``_withheld``).
+LISTED_WITHOUT_SHARING = False
+
+
 def _can_view(record: Mapping[str, Any], user: Any) -> bool:
+    """Whether *user* may see it, and have it in their turns. A moderator can try what waits for them."""
     if _is_owner(record, user):
         return True
     if _withheld(record):
         return False
-    return bool(record.get("public")) or _reached_by_link(record, user)
+    return (bool(record.get("public")) or _reached_by_link(record, user)
+            or (bool(record.get("asked")) and catalogue.is_moderator(user)))
+
+
+def _shown(record: Dict[str, Any], user: Any, version: Any = None) -> Dict[str, Any]:
+    entry = _install_of(_uid(user) or "", record["id"]) or {}
+    return catalogue.shown(record, user, version, installed=entry.get("version"))
 
 
 def visibility(record: Mapping[str, Any]) -> str:
@@ -708,7 +715,7 @@ def set_on(user: Any, skill_id: str, on: bool) -> Dict[str, Any]:
         else:
             entry["off"] = True
         _save_installs(uid, entries)
-    return record
+    return _shown(record, user)
 
 
 def set_runs_on(user: Any, skill_id: str, where: str) -> Dict[str, Any]:
@@ -725,21 +732,22 @@ def set_runs_on(user: Any, skill_id: str, where: str) -> Dict[str, Any]:
         raise Invalid(f"a plugin runs in {', '.join([sandboxed_plugins.SANDBOX, *sorted(sandboxed_plugins.RUNNERS)])}")
     with _locked():
         record = _visible(skill_id, user)
-        if record.get("kind") != "plugin" or not record.get("tool"):
-            raise Invalid(f"{record.get('name')!r} has no tool to run")
-        if where != sandboxed_plugins.SANDBOX and not _is_owner(record, user):
-            raise Invalid(f"{record.get('name')!r} is someone else's plugin, so it runs in the sandbox, "
-                          "where the network it declared is all it reaches")
         entries = _installs(uid)
         entry = next((e for e in entries if e.get("id") == skill_id), None)
+        have = _at(record, entry["version"]) if entry else record
+        if have.get("kind") != "plugin" or not have.get("tool"):
+            raise Invalid(f"{have.get('name')!r} has no tool to run")
+        if where != sandboxed_plugins.SANDBOX and not _is_owner(record, user):
+            raise Invalid(f"{have.get('name')!r} is someone else's plugin, so it runs in the sandbox, "
+                          "where the network it declared is all it reaches")
         if entry is None:
-            raise Conflict(f"{record.get('name')!r} is not installed; install it first")
+            raise Conflict(f"{have.get('name')!r} is not installed; install it first")
         if where == sandboxed_plugins.SANDBOX:
             entry.pop("runs_on", None)
         else:
             entry["runs_on"] = where
         _save_installs(uid, entries)
-    return record
+    return _shown(record, user)
 
 
 def set_plugin_hosts(user: Any, skill_id: str, hosts: Any) -> Dict[str, Any]:
@@ -754,9 +762,12 @@ def set_plugin_hosts(user: Any, skill_id: str, hosts: Any) -> Dict[str, Any]:
         raise Invalid("send the list of hosts to allow for this plugin")
     with _locked():
         record = _visible(skill_id, user)
-        declared = list(((record.get("network") or {}).get("hosts")) or [])
-        if record.get("kind") != "plugin" or not declared:
-            raise Invalid(f"{record.get('name')!r} declares no network hosts to allow")
+        entries = _installs(uid)
+        entry = next((e for e in entries if e.get("id") == skill_id), None)
+        have = _at(record, entry["version"]) if entry else record
+        declared = _hosts(have)
+        if have.get("kind") != "plugin" or not declared:
+            raise Invalid(f"{have.get('name')!r} declares no network hosts to allow")
         clean: List[str] = []
         for raw in hosts:
             try:
@@ -764,20 +775,18 @@ def set_plugin_hosts(user: Any, skill_id: str, hosts: Any) -> Dict[str, Any]:
             except compute_env.EnvError as exc:
                 raise Invalid(str(exc)) from None
             if host not in declared:
-                raise Invalid(f"{host} is not a host {record.get('name')!r} declared; it declared "
+                raise Invalid(f"{host} is not a host {have.get('name')!r} declared; it declared "
                               f"{', '.join(declared)}")
             if host not in clean:
                 clean.append(host)
-        entries = _installs(uid)
-        entry = next((e for e in entries if e.get("id") == skill_id), None)
         if entry is None:
-            raise Conflict(f"{record.get('name')!r} is not installed; install it first")
+            raise Conflict(f"{have.get('name')!r} is not installed; install it first")
         if clean:
             entry["allow_hosts"] = sorted(clean)
         else:
             entry.pop("allow_hosts", None)
         _save_installs(uid, entries)
-    return record
+    return _shown(record, user)
 
 
 # --- the client's view ------------------------------------------------------------------------
@@ -786,11 +795,8 @@ def _installed_manifest(record: Mapping[str, Any], install: Mapping[str, Any]) -
     """The manifest of the version *install* pinned, read from that version's own files: an edit
     does not move another user's install, so what the page is handed must not be the record's
     latest. None when it cannot be read."""
-    if record.get("kind") != "plugin":
-        return None
     try:
-        base = _version_dir(record["id"], str(install.get("version") or "")) / str(record.get("name") or "")
-        files = {"plugin.json": (base / "plugin.json").read_bytes()}
+        files = {"plugin.json": (_version_files(record["id"], install.get("version")) / "plugin.json").read_bytes()}
     except (OSError, NotFound):
         return None
     from agent_runtime import sandboxed_plugins
@@ -834,8 +840,8 @@ def installed_panel(user: Any, skill_id: str) -> Tuple[Dict[str, Any], Dict[str,
     install = _install_of(uid, skill_id) if uid else None
     if not install:
         raise NotFound(skill_id)
-    record = _read_def(skill_id)
-    if record.get("kind") != "plugin" or not _can_view(record, user):
+    record = _at(_visible(skill_id, user), install.get("version"))
+    if record.get("kind") != "plugin":
         raise NotFound(skill_id)
     return record, install, _installed_panel(record, install)
 
@@ -845,33 +851,53 @@ NETWORK_CARD = ("Its code fetches from these hosts. Installing it allows none of
                 "one only if your network settings already allow it, or after you approve it.")
 
 
+def _hosts(record: Mapping[str, Any]) -> List[str]:
+    return list((record.get("network") or {}).get("hosts") or [])
+
+
 def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[str, Any]:
-    """What a client is sent. The owner's id never leaves the server (a platform id is a CILogon
-    URL, which names a person), and only the owner sees the share token."""
+    """What a client is sent, about the version *record* is: ``get`` and ``list_for`` give each caller the
+    one they may see. The owner's id never leaves the server (a platform id is a CILogon URL, which
+    names a person), and only the owner sees the share token."""
     uid = _uid(user)
     mine = _is_owner(record, user)
     install = _install_of(uid, record["id"]) if uid else None
-    latest = record.get("version")
+    version = record.get("version")
+    # What someone installed has its own name, tool and hosts, whatever the version shown here has.
+    have = record
+    if install:
+        try:
+            have = _at(record, install.get("version"))
+        except NotFound:
+            pass
     out: Dict[str, Any] = {
         "id": record["id"], "kind": record.get("kind") or "skill", "name": record.get("name"),
         "description": record.get("description"), "author": record.get("author") or "",
-        "version": latest, "mine": mine, "visibility": visibility(record),
+        "version": version, "mine": mine, "visibility": visibility(record), "format": record.get("format") or 1,
         "installed": bool(install),
         # Installed and switched on for the caller's turns (stage 185); false when not installed.
-        "on": bool(install) and not install.get("off"),
+        "on": bool(install) and not install.get("off") and _may_run(record, user, install),
         "installedVersion": (install or {}).get("version"),
-        "updateAvailable": bool(install) and install.get("version") != latest,
+        "updateAvailable": bool(install) and install.get("version") != version,
         "files": [_with_language(f) for f in record.get("files") or []], "bytes": record.get("bytes") or 0,
         "license": record.get("license") or "", "compatibility": record.get("compatibility") or "",
         "issues": record.get("issues") or [], "source": record.get("source") or {"kind": "upload"},
         "createdAt": record.get("created_at"), "updatedAt": record.get("updated_at"),
     }
-    out["verified"] = is_verified(record)
+    if have.get("name") != record.get("name"):
+        out["installedAs"] = have.get("name")
+    if install and not _may_run(record, user, install):
+        out["stopped"] = True
+    if catalogue.format_problem(record.get("format")):
+        out["problem"] = catalogue.format_problem(record.get("format"))
     if mine:
         out["shareToken"] = record.get("share_token")
         out["takenDown"] = bool(record.get("taken_down"))
-    elif uid:
-        out["reportedByMe"] = reported_by(user, record["id"])
+        out["listing"] = catalogue.standing(record)
+    else:
+        out["reviewed"] = catalogue.approved(record, version)
+        if uid:
+            out["reportedByMe"] = catalogue.reported_by(user, record["id"])
     if out["kind"] == "agent":
         out["agent"] = record.get("agent") or {}
         out["draft"] = bool(record.get("draft"))
@@ -901,44 +927,42 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
             out["agents"] = record["agents"]
         if record.get("skills"):
             out["skills"] = record["skills"]
-        if record.get("network"):
-            out["network"] = {"hosts": list(record["network"].get("hosts") or []),
-                              "allows": NETWORK_CARD}
+        if record.get("network") or have.get("network"):
+            out["network"] = {"hosts": _hosts(record), "allows": NETWORK_CARD}
             if install:
-                # The caller's grants for this plugin and what each declared host reaches now
-                # (stage 193.12), for the plugin's settings page.
+                # For the plugin's settings page (stage 193.12): the hosts of the version they installed,
+                # which can be others, their grants for it and what each host reaches now.
                 from agent_runtime.sandboxed_plugins import run_network
 
                 grants = list(install.get("allow_hosts") or [])
-                out["network"]["allowed"] = grants
+                out["network"].update(installed=_hosts(have), allowed=grants)
                 try:
-                    out["network"]["status"] = run_network({"network": record["network"]}, grants)[1]
+                    out["network"]["status"] = run_network({"network": have.get("network") or {}}, grants)[1]
                 except Exception:  # noqa: BLE001 - the page can show the hosts without it
                     logger.debug("network status for %s", record.get("id"), exc_info=True)
-        if record.get("view"):
+        # A row opens the view of what is installed; in full, the item is read at the version shown.
+        v = (record if full else have).get("view")
+        if v:
             from agent_runtime.sandboxed_plugins import VIEW_CAPABILITIES
 
-            v = record["view"]
             # Each capability with the words for it, so the card says what installing allows.
             out["view"] = {"title": v.get("title") or "", "entry": v.get("entry") or "",
                            "capabilities": [{"id": c, "allows": VIEW_CAPABILITIES.get(c, c)}
                                             for c in v.get("capabilities") or []]}
-            # Stage 297: whose browser the page may run in. Its author's always; anyone else's
-            # only at a version a moderator reviewed. A moderator may open a listed one to review.
-            out["view"]["reviewed"] = _view_reviewed(record, (install or {}).get("version") or latest)
+            # Stage 297: whose browser the page may run in. Its author's always, and anyone else's
+            # only at a version a moderator approved.
             if not mine:
-                out["view"]["held"] = bool(install) and not _view_reviewed(record, install.get("version"))
-                out["view"]["reviewable"] = (is_moderator(user) and bool(record.get("public"))
-                                             and not record.get("taken_down"))
+                out["view"]["held"] = bool(install) and not catalogue.approved(record, install.get("version"))
     if full:
         try:
-            out["skillMd"] = _skill_md_text(record["id"], latest, record.get("name") or "")
+            out["skillMd"] = _skill_md_text(record["id"], version)
         except NotFound:
             out["skillMd"] = ""
         if out["kind"] == "plugin":
             # What will run, shown whole before anyone installs it (plan: the card shows the code).
-            base = _version_dir(record["id"], latest) / str(record.get("name") or "")
-            for key, rel in (("pluginJson", "plugin.json"), ("entrySource", record.get("entry") or "tool.py"),
+            base = _version_files(record["id"], version)
+            out["entry"] = record.get("entry") or "tool.py"
+            for key, rel in (("pluginJson", "plugin.json"), ("entrySource", out["entry"]),
                              ("testsJson", "tests.json"),
                              ("viewSource", (record.get("view") or {}).get("entry") or "")):
                 if not rel:
@@ -949,9 +973,8 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
     return out
 
 
-def _skill_md_text(skill_id: str, version: str, name: str) -> str:
-    base = _version_dir(skill_id, version) / name
-    found = {c.name.lower(): c for c in (base.iterdir() if base.is_dir() else []) if c.is_file()}
+def _skill_md_text(skill_id: str, version: str) -> str:
+    found = {c.name.lower(): c for c in _version_files(skill_id, version).iterdir() if c.is_file()}
     for wanted in ("skill.md", AGENT_FILE.lower()):
         if wanted in found:
             return found[wanted].read_text(encoding="utf-8")
@@ -989,8 +1012,9 @@ def _referenced_versions(skill_id: str) -> set:
 
 
 def _prune_versions(record: Mapping[str, Any]) -> None:
-    """Keep the latest version and every version someone has installed."""
-    keep = {record.get("version")} | _referenced_versions(record["id"])
+    """Keep the latest version, the one that is listed, the one that waits, and all that someone installed."""
+    keep = {record.get("version"), catalogue.listed_version(record), catalogue.waiting(record),
+            *_referenced_versions(record["id"])}
     base = _root() / "versions" / record["id"]
     for child in base.iterdir() if base.is_dir() else []:
         if child.is_dir() and _VERSION_RE.match(child.name) and child.name not in keep:
@@ -1000,6 +1024,7 @@ def _prune_versions(record: Mapping[str, Any]) -> None:
 def _apply(record: Dict[str, Any], checked: Mapping[str, Any], files: Mapping[str, bytes],
            version: str) -> None:
     record["kind"] = checked.get("kind") or "skill"
+    record["format"] = int(checked.get("format") or 1)
     if record["kind"] == "plugin":
         record["tool"] = (checked.get("tool") or {}).get("name") or ""
         record["entry"] = checked.get("entry") or "tool.py"
@@ -1044,7 +1069,7 @@ def _verify(checked: Mapping[str, Any], files: Mapping[str, bytes]) -> Optional[
         return None
     if not checked.get("runs_code", True) and checked.get("view"):
         # A view: a page the host does not run, so there is no test to pass. Grade 3, the
-        # grade of something nobody checked a value of. It cannot be listed either way.
+        # grade of something nobody checked a value of.
         return {"grade": 3, "ran_at": _now(), "cases": [], "view_only": True}
     if not checked.get("runs_code", True):
         # Only layer rules (stage 220) or a panel (stage 222): data, every value of which the host
@@ -1117,7 +1142,7 @@ def create(user: Any, files: Mapping[str, bytes], *, author: str = "",
             record["verification"] = verification
         if draft:
             record["draft"] = True
-        _write_json(_def_path(skill_id), record)
+        _write_def(record)
         if install:
             entries = [e for e in _installs(uid) if e.get("id") != skill_id]
             entries.append({"id": skill_id, "version": version, "installed_at": _now(), "own": True})
@@ -1129,7 +1154,7 @@ def update(user: Any, skill_id: str, files: Mapping[str, bytes],
            *, source: Optional[Mapping[str, Any]] = None,
            keep_own_install: bool = False) -> Dict[str, Any]:
     """A new version. Installers keep the version they installed; the owner's own install moves
-    to the new one, since they made it. A public skill stays public only if it passes again.
+    to the new one, since they made it. A listed skill stays listed at the version that was approved.
 
     ``keep_own_install`` is for a version the owner did not write themselves (create mode's fix
     to a tool they already installed, stage 139): it is stored as the latest, and the owner's
@@ -1145,19 +1170,17 @@ def update(user: Any, skill_id: str, files: Mapping[str, bytes],
                 for r in _all_defs()):
             raise Conflict(f"you already have a skill named {checked['name']!r}")
         version = _store_version(skill_id, checked["name"], files)
+        _keep_fields(record)
+        if record.get("public"):
+            record["listed_version"] = catalogue.listed_version(record)
+        # Nothing of the version it replaces, but for where its files come from unless that is new too.
+        record = {k: v for k, v in record.items() if k not in _VERSION_FIELDS or k == "source"}
         _apply(record, checked, files, version)
         if verification is not None:
             record["verification"] = verification
         if source:
             record["source"] = dict(source)
-        if record.get("public") and _listing_block(record):
-            # A listed item whose new version no longer qualifies is unlisted: set_public re-runs
-            # these checks when the owner lists, and an update must not slip a grade-3 (or now
-            # unlicensed) version past them into the market. The badge is already dropped by
-            # is_verified's version pin; drop the listing's own vouch too.
-            record["public"] = False
-            record.pop("verified_version", None)
-        _write_json(_def_path(skill_id), record)
+        _write_def(record)
         if not keep_own_install:
             entries = _installs(uid)
             for entry in entries:
@@ -1173,24 +1196,29 @@ def delete(user: Any, skill_id: str) -> None:
     with _locked():
         record = _owned(skill_id, user)
         _def_path(record["id"]).unlink(missing_ok=True)
-        _reports_path(record["id"]).unlink(missing_ok=True)
+        catalogue.forget(record["id"])
         shutil.rmtree(_root() / "versions" / record["id"], ignore_errors=True)
         uid = _uid(user)
         if uid:
             _save_installs(uid, [e for e in _installs(uid) if e.get("id") != skill_id])
 
 
-def get(user: Any, skill_id: str) -> Dict[str, Any]:
-    return _visible(skill_id, user)
+def get(user: Any, skill_id: str, version: Any = None) -> Dict[str, Any]:
+    """An item as the caller may see it: at the version they are shown, or at *version* where they may read
+    that one (``catalogue.shown``). A moderator also reads what was reported and what was taken down."""
+    record = _read_def(skill_id)
+    if not _can_view(record, user) and not catalogue.moderator_may_read(record, user):
+        raise NotFound("unknown skill")
+    return _shown(record, user, version)
 
 
 def file_bytes(user: Any, skill_id: str, path: str, version: Optional[str] = None) -> bytes:
     """One file of a skill the caller can see, for reading before installing."""
-    record = _visible(skill_id, user)
+    record = get(user, skill_id, version)
     clean = _clean_path(path)
     if clean is None:
         raise NotFound("unknown file")
-    base = (_version_dir(skill_id, version or record["version"]) / record["name"]).resolve()
+    base = _version_files(skill_id, record["version"]).resolve()
     target = (base / clean).resolve()
     if base not in target.parents or not target.is_file():
         raise NotFound("unknown file")
@@ -1199,57 +1227,65 @@ def file_bytes(user: Any, skill_id: str, path: str, version: Optional[str] = Non
 
 def export_zip(user: Any, skill_id: str, version: Optional[str] = None) -> Tuple[str, bytes]:
     """The skill as a zip of its directory, the layout other agents read."""
-    record = _visible(skill_id, user)
-    base = _version_dir(skill_id, version or record["version"]) / record["name"]
-    if not base.is_dir():
-        raise NotFound("unknown skill version")
+    record = get(user, skill_id, version)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(base.rglob("*")):
-            if path.is_file():
-                archive.write(path, f"{record['name']}/{path.relative_to(base).as_posix()}")
+        for path, content in _read_files(skill_id, record["version"]).items():
+            archive.writestr(f"{record['name']}/{path}", content)
     return f"{record['name']}.zip", buffer.getvalue()
 
 
 def list_for(user: Any) -> Dict[str, List[Dict[str, Any]]]:
-    """``mine``, ``installed`` (others' skills this user installed) and ``market`` (public skills
-    of others). A caller with no identity sees the market only."""
+    """``mine``, ``installed`` (others' skills this user installed) and ``market`` (listed skills
+    of others), each at the version the caller is shown. A caller with no identity sees the market only."""
     uid = _uid(user)
     records = _all_defs()
     installed_ids = {e.get("id") for e in _installs(uid)} if uid else set()
     mine = [r for r in records if uid and r.get("owner_id") == uid]
-    installed = [r for r in records if r["id"] in installed_ids and r.get("owner_id") != uid
+    installed = [_shown(r, user) for r in records if r["id"] in installed_ids and r.get("owner_id") != uid
                  and _can_view(r, user)]
-    market = [r for r in records if r.get("public") and not _withheld(r) and r.get("owner_id") != uid]
+    market = [_shown(r, user) for r in records if r.get("public") and not _withheld(r) and r.get("owner_id") != uid]
     return {"mine": mine, "installed": installed, "market": market}
 
 
+def lost(user: Any) -> List[Dict[str, Any]]:
+    """What *user* installed and can have no more, by the name they knew it by, so that a tool does not
+    leave their turns without a word. Nothing else of it is theirs to read now."""
+    uid, out = _uid(user), []
+    for entry in _installs(uid) if uid else ():
+        name, record = entry.get("name"), {}
+        try:
+            record = _read_def(entry["id"])
+            if _can_view(record, user):
+                continue
+            name = name or _at(record, entry.get("version")).get("name")
+        except NotFound:
+            pass        # its owner deleted it
+        if name:
+            out.append({"id": entry["id"], "name": name, "takenDown": bool(record.get("taken_down"))})
+    return out
+
+
 def install(user: Any, skill_id: str, version: Optional[str] = None) -> Dict[str, Any]:
-    """Install a skill the caller can see, pinned to *version* (the latest by default)."""
+    """Install a skill the caller can see, pinned to the version they are shown, or to *version* where they
+    may read that one."""
     uid = _require_user(user)
     with _locked():
-        record = _visible(skill_id, user)
-        version = version or record["version"]
-        if not _version_dir(skill_id, version).is_dir():
-            raise NotFound("unknown skill version")
-        taken = {r.get("name") for r in _all_defs()
-                 if r["id"] != skill_id and _install_of(uid, r["id"]) and _can_view(r, user)}
-        if record.get("name") in taken:
+        record = _shown(_visible(skill_id, user), user, version)
+        others = [r for r, _, _ in _installed(user, off=True) if r["id"] != skill_id]
+        if record.get("name") in {r.get("name") for r in others}:
             raise Conflict(f"you already have a skill named {record['name']!r} installed; "
                            "uninstall it first")
         if record.get("name") in _builtin_skill_names():
             raise Conflict(f"{record['name']!r} is the name of a skill this deployment ships")
         if record.get("kind") == "agent" and record.get("name") in _builtin_agent_names():
             raise Conflict(f"{record['name']!r} is the name of a subagent this deployment ships")
-        if record.get("kind") == "plugin" and record.get("tool"):
-            clash = [r for r in _all_defs() if r["id"] != skill_id and r.get("tool") == record["tool"]
-                     and _install_of(uid, r["id"]) and _can_view(r, user)]
-            if clash:
-                raise Conflict(f"you already have a plugin whose tool is named {record['tool']!r} "
-                               "installed; uninstall it first")
+        if record.get("kind") == "plugin" and record.get("tool") in {r.get("tool") for r in others if r.get("tool")}:
+            raise Conflict(f"you already have a plugin whose tool is named {record['tool']!r} "
+                           "installed; uninstall it first")
         previous = _install_of(uid, skill_id) or {}
         entries = [e for e in _installs(uid) if e.get("id") != skill_id]
-        entry = {"id": skill_id, "version": version, "installed_at": _now(),
+        entry = {"id": skill_id, "name": record.get("name"), "version": record["version"], "installed_at": _now(),
                  "own": _is_owner(record, user)}
         if previous.get("off"):
             entry["off"] = True  # an update moves the version, not the user's switch (stage 185)
@@ -1257,8 +1293,8 @@ def install(user: Any, skill_id: str, version: Optional[str] = None) -> Dict[str
         _save_installs(uid, entries)
         if record.get("draft") and _is_owner(record, user):
             # The owner read the draft create mode submitted and installed it: that is the approval.
-            record["draft"] = False
-            _write_json(_def_path(skill_id), record)
+            _write_def({**_read_def(skill_id), "draft": False})
+            record = {**record, "draft": False}
     return record
 
 
@@ -1274,22 +1310,14 @@ def uninstall(user: Any, skill_id: str) -> None:
 
 
 VIEW_HELD = ("this plugin's view is a page its author wrote, which would run in your browser. It "
-             "opens for someone else only at a version a moderator reviewed, and the version you "
-             "installed has not been reviewed yet. Its tools work meanwhile")
+             "opens for someone else only at a version a moderator approved, and the version you "
+             "installed has not been approved yet. Its tools work meanwhile")
 
 
-def _view_reviewed(record: Mapping[str, Any], version: Any) -> bool:
-    """A moderator reviewed this version's view (stage 297). An edit is a new version, and a
-    takedown forgets every review."""
-    return bool(version) and not record.get("taken_down") \
-        and str(version) in (record.get("view_reviewed") or [])
-
-
-def view_page(user: Any, skill_id: str) -> Dict[str, Any]:
-    """The page of a plugin's view: ``{title, capabilities, html, version, preview}``, read from
+def view_page(user: Any, skill_id: str, version: Any = None) -> Dict[str, Any]:
+    """The page of a plugin's view: ``{title, capabilities, html, version, preview, review}``, read from
     its own manifest. Its author opens it at any version; anyone else who installed it, only at a
-    version a moderator reviewed (``VIEW_HELD``, stage 297); a moderator opens a listed one's latest
-    version to review it.
+    version a moderator approved (``VIEW_HELD``, stage 297); a moderator opens the one they decide about.
 
     Installed, it is the version the caller installed. Not installed, the author gets their latest
     version marked ``preview`` (stage 167; decided 2026-12-02): a page create mode just wrote can
@@ -1298,35 +1326,27 @@ def view_page(user: Any, skill_id: str) -> Dict[str, Any]:
     previews only their own work."""
     uid = _require_user(user)
     with _locked():
-        record = _visible(skill_id, user)
-        if record.get("kind") != "plugin" or not record.get("view"):
-            raise NotFound("this plugin has no view")
-        mine = _is_owner(record, user)
-        entry = _install_of(uid, skill_id)
+        record = get(user, skill_id, version)
+        installed = (_install_of(uid, skill_id) or {}).get("version")
         review = False
-        if not mine:
-            if entry and _view_reviewed(record, entry.get("version")):
-                pass
-            elif is_moderator(user) and record.get("public") and not record.get("taken_down"):
-                entry, review = None, True       # the latest, which is what a badge would cover
-            elif entry:
-                raise NotFound(VIEW_HELD)
-            else:
-                raise NotFound("this plugin has no view you can open")
-        version = str(entry["version"]) if entry else str(record.get("version") or "")
-        if not version:
-            raise NotFound("this plugin has no version to open")
-        base = _version_dir(skill_id, version) / str(record.get("name") or "")
-        files = {p.relative_to(base).as_posix(): p.read_bytes()
-                 for p in sorted(base.rglob("*")) if p.is_file()} if base.is_dir() else {}
+        if _is_owner(record, user):
+            version = version or installed
+        elif installed and version in (None, installed) and catalogue.approved(record, installed):
+            version = installed
+        elif catalogue.moderator_may_read(record, user, record["version"]):
+            version, review = record["version"], True
+        else:
+            raise NotFound(VIEW_HELD if installed else "this plugin has no view you can open")
+        files = _read_files(skill_id, version or record["version"])
+        record = _at(record, version or record["version"])
     from agent_runtime import sandboxed_plugins
 
     found = sandboxed_plugins.view_of(files)
     if found is None:
         raise NotFound("this version of the plugin has no view")
-    return {"id": skill_id, "name": record.get("name"), "version": version,
+    return {"id": skill_id, "name": record.get("name"), "version": record["version"],
             "title": found["title"], "capabilities": found["capabilities"], "html": found["html"],
-            "preview": not entry, "review": review}
+            "preview": not installed and not review, "review": review}
 
 
 def _unlicensed_repo_copy(record: Mapping[str, Any]) -> bool:
@@ -1362,7 +1382,7 @@ def share(user: Any, skill_id: str, *, rotate: bool = False) -> str:
             raise Invalid(UNLICENSED)
         if rotate or not record.get("share_token"):
             record["share_token"] = secrets.token_urlsafe(18)
-            _write_json(_def_path(skill_id), record)
+            _write_def(record)
         return record["share_token"]
 
 
@@ -1371,7 +1391,7 @@ def unshare(user: Any, skill_id: str) -> None:
     with _locked():
         record = _owned(skill_id, user)
         record["share_token"] = None
-        _write_json(_def_path(skill_id), record)
+        _write_def(record)
 
 
 def open_shared(user: Any, token: str) -> Dict[str, Any]:
@@ -1395,282 +1415,15 @@ GRADE3_NOT_LISTABLE = ("a plugin whose tests check no value (grade 3) can be kep
                        "but not listed; add an expected value to a test")
 
 
-def _listing_block(record: Mapping[str, Any]) -> Optional[str]:
-    """Why the stored current version may not be listed, or None. `set_public` raises it when the
-    owner lists; `update` re-checks it so a new version cannot stay listed after it stops
-    qualifying (the Verified badge is already version-pinned by `is_verified`; the listing was
-    not). The one rule, read from the record both call, so the two cannot drift."""
-    if record.get("taken_down"):
-        return "a moderator took this skill down; it cannot be listed"
+def _check_listable(record: Dict[str, Any]) -> None:
+    """Refuse with ``Invalid`` a version that the host's checks do not let everyone have. They run when its
+    owner asks for the listing, and again when a moderator approves it."""
+    _refuse_unless_ok(check(_read_files(record["id"], record["version"])))
     if _unlicensed_repo_copy(record):
-        return UNLICENSED
-    ver = record.get("verification") or {}
-    if record.get("kind") == "plugin" and ver.get("grade") not in (1, 2) and not ver.get("view_only"):
-        return GRADE3_NOT_LISTABLE
-    return None
-
-
-def set_public(user: Any, skill_id: str, public: bool) -> Dict[str, Any]:
-    """The owner lists or unlists a skill. Listing re-runs the checks on the stored files."""
-    _require_user(user, "share" if public else "")
-    with _locked():
-        record = _owned(skill_id, user)
-        if public:
-            base = _version_dir(skill_id, record["version"]) / record["name"]
-            files = {p.relative_to(base).as_posix(): p.read_bytes()
-                     for p in sorted(base.rglob("*")) if p.is_file()}
-            checked = check(files)
-            _refuse_unless_ok(checked)
-            record["issues"] = checked["issues"]
-            block = _listing_block(record)
-            if block:
-                raise Invalid(block)
-        record["public"] = bool(public)
-        if not public:
-            # A badge vouches for what a moderator saw listed; relisting asks for it again.
-            record.pop("verified_version", None)
-        _write_json(_def_path(skill_id), record)
-    return record
-
-
-def set_taken_down(user: Any, skill_id: str, taken_down: bool, *,
-                   after_reports: bool = False) -> Dict[str, Any]:
-    """A moderator removes a skill from everyone but its owner, installers included."""
-    if not is_moderator(user):
-        raise NotFound("unknown skill")
-    with _locked():
-        record = _read_def(skill_id)
-        changed = bool(record.get("taken_down")) != bool(taken_down)
-        record["taken_down"] = bool(taken_down)
-        if taken_down:
-            record["public"] = False
-            record.pop("verified_version", None)
-            record.pop("view_reviewed", None)    # a takedown forgets every review of its view
-        _write_json(_def_path(skill_id), record)
-        if changed:
-            _notify_owner(record, "taken_down" if taken_down else "restored",
-                          after_reports=after_reports)
-    return record
-
-
-# --- reports, the moderators' queue and the Verified badge (stage 224) ----------------------
-
-REPORT_MAX_CHARS = 500
-RESOLUTIONS = ("dismiss", "takedown")
-
-
-def _reports_path(skill_id: str) -> Path:
-    _def_path(skill_id)  # the id's own check
-    return _dir("reports") / f"{skill_id}.json"
-
-
-def _reports(skill_id: str) -> List[Dict[str, Any]]:
-    value = _read_json(_reports_path(skill_id), [])
-    return [e for e in value if isinstance(e, dict)] if isinstance(value, list) else []
-
-
-def _open_reports(skill_id: str) -> List[Dict[str, Any]]:
-    return [e for e in _reports(skill_id) if not e.get("closed_at")]
-
-
-def reported_by(user: Any, skill_id: str) -> bool:
-    uid = _uid(user)
-    return bool(uid) and any(e.get("by") == _digest(uid) for e in _open_reports(skill_id))
-
-
-def report(user: Any, skill_id: str, reason: str) -> Dict[str, Any]:
-    """Anyone signed in who can see an item, and does not own it, reports it with a reason. One
-    open report per user per item: a second replaces the first. The reporter is kept as a digest,
-    only to find their own report again; no one is shown who reported."""
-    uid = _require_user(user)
-    reason = " ".join(str(reason or "").split())
-    if not reason:
-        raise Invalid("say why you are reporting it")
-    if len(reason) > REPORT_MAX_CHARS:
-        raise Invalid(f"a report is at most {REPORT_MAX_CHARS} characters")
-    with _locked():
-        record = _visible(skill_id, user)
-        if _is_owner(record, user):
-            raise Invalid("you cannot report your own; unlist or delete it instead")
-        by = _digest(uid)
-        entries = [e for e in _reports(skill_id) if e.get("closed_at") or e.get("by") != by]
-        entries.append({"by": by, "reason": reason, "at": _now(), "version": record.get("version")})
-        _write_json(_reports_path(skill_id), entries)
-    return record
-
-
-def _require_moderator(user: Any) -> None:
-    if not is_moderator(user):
-        raise NotFound("unknown skill")
-
-
-def reports_queue(user: Any) -> List[Dict[str, Any]]:
-    """For a moderator: every item with open reports, the most reported first, then the oldest.
-    Each report is its reason and time, never its reporter."""
-    _require_moderator(user)
-    items = []
-    for path in sorted(_dir("reports").glob("sk_*.json")):
-        skill_id = path.stem
-        open_ = _open_reports(skill_id)
-        if not open_:
-            continue
-        try:
-            record = _read_def(skill_id)
-        except NotFound:
-            continue
-        items.append({"skill": {**view(record, user), "takenDown": bool(record.get("taken_down"))},
-                      "open": len(open_),
-                      "reports": [{"reason": e.get("reason") or "", "at": e.get("at") or ""}
-                                  for e in sorted(open_, key=lambda e: str(e.get("at") or ""))]})
-    items.sort(key=lambda i: (-i["open"], i["reports"][0]["at"]))
-    with _locked():
-        _write_json(_moderator_path(user), {"seen_at": _now()})
-    return items
-
-
-def resolve_reports(user: Any, skill_id: str, action: str) -> Dict[str, Any]:
-    """A moderator closes an item's open reports: ``dismiss`` keeps it as it is, ``takedown``
-    takes it down from everyone but its owner. A later report opens the queue again."""
-    _require_moderator(user)
-    if action not in RESOLUTIONS:
-        raise Invalid(f"action must be one of {list(RESOLUTIONS)}")
-    _read_def(skill_id)
-    record = (set_taken_down(user, skill_id, True, after_reports=True)
-              if action == "takedown" else None)
-    with _locked():
-        entries = _reports(skill_id)
-        closed = 0
-        for e in entries:
-            if not e.get("closed_at"):
-                e["closed_at"], e["outcome"] = _now(), action
-                closed += 1
-        _write_json(_reports_path(skill_id), entries)
-    record = record or _read_def(skill_id)
-    return {"id": skill_id, "closed": closed, "takenDown": bool(record.get("taken_down"))}
-
-
-def is_verified(record: Mapping[str, Any]) -> bool:
-    """The badge holds for the version a moderator verified, while it is listed."""
-    return bool(record.get("public")) and not record.get("taken_down") \
-        and bool(record.get("verified_version")) and record.get("verified_version") == record.get("version")
-
-
-def set_verified(user: Any, skill_id: str, on: bool) -> Dict[str, Any]:
-    """A moderator verifies a public item at its current version, or removes the badge. An edit
-    makes a new version the badge does not cover."""
-    _require_moderator(user)
-    with _locked():
-        record = _read_def(skill_id)
-        was = is_verified(record)
-        if on:
-            if not record.get("public") or record.get("taken_down"):
-                raise Invalid("only a public item can be verified")
-            record["verified_version"] = record.get("version")
-            record["verified_at"] = _now()
-            if record.get("view"):
-                # Verifying covers the view too: the moderator could open it (view_page). A review
-                # outlives the badge (unlisting, a newer version), because it is about these bytes.
-                reviewed = [v for v in record.get("view_reviewed") or [] if v != record.get("version")]
-                record["view_reviewed"] = [*reviewed, str(record.get("version"))][-20:]
-        else:
-            record.pop("verified_version", None)
-            record.pop("verified_at", None)
-            # Removing the badge withdraws the review of that version's view as well.
-            record["view_reviewed"] = [v for v in record.get("view_reviewed") or []
-                                       if v != str(record.get("version"))]
-        _write_json(_def_path(skill_id), record)
-        if was != is_verified(record):
-            _notify_owner(record, "verified" if on else "badge_removed")
-    return record
-
-
-# --- notices to an owner and to moderators (stage 291) -------------------------------------
-#
-# An owner is told when a moderator changes what others see of their item: a takedown, a
-# restore, the Verified badge given or removed. The notice names the item and what happened,
-# never who reported it or why: reasons are the moderators' (stage 224), and a reason can name
-# its writer. A moderator is told how many reports came in since they last read the queue.
-# Both are read with the listing, so the page needs no second request. Nothing is sent outside
-# the agent: a notice waits in the store until its owner reads it.
-
-NOTICES_KEPT = 50
-
-_NOTICE_TEXT = {
-    "taken_down": "A moderator took down {name}{why}. Only you see it now: it left the market, and "
-                  "those who installed it lose it on their next turn.",
-    "restored": "A moderator restored {name}. It is not listed; list it again to put it back in "
-                "the market.",
-    "verified": "A moderator verified {name}. The badge holds until it is edited, unlisted or "
-                "taken down.",
-    "badge_removed": "A moderator removed the Verified badge from {name}.",
-}
-
-
-def _notices_path(user_id: str) -> Path:
-    return _dir("notices") / f"{_digest(user_id)}.json"
-
-
-def _moderator_path(user: Any) -> Path:
-    return _dir("moderators") / f"{_digest(_require_user(user))}.json"
-
-
-def _notices_of(user_id: str) -> List[Dict[str, Any]]:
-    value = _read_json(_notices_path(user_id), [])
-    return [n for n in value if isinstance(n, dict)] if isinstance(value, list) else []
-
-
-def _notify_owner(record: Mapping[str, Any], kind: str, *, after_reports: bool = False) -> None:
-    """Called under the store's lock, by the change it reports."""
-    owner = record.get("owner_id")
-    if not owner:
-        return
-    name = str(record.get("name") or record.get("id"))
-    text = _NOTICE_TEXT[kind].format(name=name,
-                                     why=" after reports from other users" if after_reports else "")
-    entries = _notices_of(owner)
-    entries.append({"id": f"nt_{secrets.token_hex(6)}", "at": _now(), "kind": kind,
-                    "skill": {"id": record.get("id"), "name": name}, "text": text})
-    _write_json(_notices_path(owner), entries[-NOTICES_KEPT:])
-
-
-def _moderation(user: Any) -> Dict[str, int]:
-    seen = str((_read_json(_moderator_path(user), {}) or {}).get("seen_at") or "")
-    open_items = new = 0
-    for path in _dir("reports").glob("sk_*.json"):
-        open_ = _open_reports(path.stem)
-        open_items += bool(open_)
-        new += sum(1 for e in open_ if str(e.get("at") or "") > seen)
-    return {"open": open_items, "new": new}
-
-
-def notices(user: Any) -> Dict[str, Any]:
-    """The caller's unread notices, newest first, and for a moderator the reports waiting."""
-    uid = _uid(user)
-    if not uid:
-        return {"notices": [], "unread": 0}
-    unread = [n for n in reversed(_notices_of(uid)) if not n.get("read_at")]
-    out: Dict[str, Any] = {"notices": unread, "unread": len(unread)}
-    if is_moderator(user):
-        out["moderation"] = _moderation(user)
-    return out
-
-
-def mark_notices_read(user: Any, ids: Optional[List[str]] = None) -> int:
-    """Mark the caller's own notices read: those named, or all. Returns how many changed."""
-    uid = _uid(user)
-    if not uid:
-        return 0
-    wanted = None if ids is None else {str(i) for i in ids}
-    with _locked():
-        entries = _notices_of(uid)
-        changed = 0
-        for n in entries:
-            if not n.get("read_at") and (wanted is None or n.get("id") in wanted):
-                n["read_at"] = _now()
-                changed += 1
-        if changed:
-            _write_json(_notices_path(uid), entries)
-    return changed
+        raise Invalid(UNLICENSED)
+    tests = record.get("verification") or {}
+    if record.get("kind") == "plugin" and tests.get("grade") not in (1, 2) and not tests.get("view_only"):
+        raise Invalid(GRADE3_NOT_LISTABLE)
 
 
 # --- a GitHub repository as the source (stage 116) ------------------------------------------
@@ -1731,114 +1484,87 @@ def github_update(user: Any, skill_id: str) -> Dict[str, Any]:
 
 # --- what a turn loads ----------------------------------------------------------------------
 
+def _may_run(record: Mapping[str, Any], user: Any, entry: Mapping[str, Any]) -> bool:
+    """Whether the version *user* installed may still run for them. Once an item was taken down and restored,
+    only what a moderator approved since: the version that was taken down does not come back with the one
+    that replaced it."""
+    return (not record.get("restored_at") or catalogue.approved(record, entry.get("version"))
+            or _is_owner(record, user) or _reached_by_link(record, user))
+
+
+def _installed(user: Any, *, off: bool = False) -> Iterator[Tuple[Dict[str, Any], Dict[str, Any], Path]]:
+    """What *user* installed and may still have, as ``(record, install, directory)`` of the version they
+    installed; with *off*, also what they switched off. Visibility is checked here, at the turn."""
+    uid = _uid(user)
+    for entry in (_installs(uid) if off else _active(uid)) if uid else ():
+        try:
+            record = _visible(entry["id"], user)
+            directory = _version_files(entry["id"], entry.get("version"))
+            if _may_run(record, user, entry):
+                record = _at(record, entry["version"])
+                # Kept by a newer release than this one, which would misread it.
+                if not catalogue.format_problem(record.get("format")):
+                    yield record, entry, directory
+        except NotFound:
+            continue
+
+
 def installed_roots(user: Any) -> List[Path]:
     """The skill roots for *user*'s turn: the pinned version of every skill they installed and
     may still see. A root holds one skill directory, which ``SkillRegistry.discover`` reads."""
-    uid = _uid(user)
-    if not uid:
-        return []
     roots: List[Path] = []
-    for entry in _active(uid):
-        try:
-            record = _read_def(entry["id"])
-        except NotFound:
-            continue
-        if not _can_view(record, user):
-            continue
-        try:
-            base = _version_dir(record["id"], str(entry.get("version") or ""))
-        except NotFound:
-            continue
-        if record.get("kind") == "plugin":
+    for record, _, directory in _installed(user):
+        if record.get("kind") != "plugin":
+            roots.append(directory.parent)
+        elif record.get("skills") and (directory / "skills").is_dir():
             # A plugin's own directory holds no SKILL.md; the skills it carries (stage 234) are
             # one root, which holds only the declared ones (the check refuses any other).
-            if record.get("skills") and (base / str(record.get("name") or "") / "skills").is_dir():
-                roots.append(base / str(record.get("name") or "") / "skills")
-            continue
-        if (base / str(record.get("name") or "")).is_dir():
-            roots.append(base)
+            roots.append(directory / "skills")
     return roots
 
 
 def installed_agents(user: Any) -> List[Dict[str, Any]]:
     """The subagent definitions *user* installed and may still see, each read from the version they
-    installed (stage 130): ``{name, description, instructions, tools, max_steps, author}``."""
-    uid = _uid(user)
-    if not uid:
-        return []
+    installed (stage 130): ``{name, description, instructions, tools, max_steps, author}``. With those a
+    tool plugin carries (stage 234)."""
     out: List[Dict[str, Any]] = []
-    for entry in _active(uid):
-        try:
-            record = _read_def(entry["id"])
-            if record.get("kind") != "agent" or not _can_view(record, user):
-                continue
-            text = _skill_md_text(record["id"], str(entry.get("version") or ""), str(record.get("name") or ""))
-        except NotFound:
-            continue
-        checked = _check_agent(files_from_agent_md(text))
-        if not checked["ok"]:
-            continue
-        spec = checked["agent"]
-        out.append({"name": checked["name"], "description": checked["description"],
-                    "instructions": spec["instructions"], "tools": spec["tools"],
-                    "max_steps": spec["max_steps"], "author": record.get("author") or ""})
-    # The definitions a tool plugin carries (stage 234), read from the version installed.
-    for record, files in installed_plugins(user):
-        for row in record.get("agents") or []:
-            raw = files.get(f"agents/{row.get('name')}/{AGENT_FILE}")
-            if raw is None:
-                continue
-            checked = _check_agent({AGENT_FILE: raw})
-            if not checked["ok"]:
-                continue
-            spec = checked["agent"]
-            out.append({"name": checked["name"], "description": checked["description"],
-                        "instructions": spec["instructions"], "tools": spec["tools"],
-                        "max_steps": spec["max_steps"], "author": record.get("author") or "",
-                        "plugin": record.get("name") or ""})
-    return out
+    for record, _, directory in _installed(user):
+        if record.get("kind") == "agent":
+            found = [(f, {}) for f in directory.iterdir() if f.name.lower() == AGENT_FILE.lower()]
+        else:
+            found = [(directory / "agents" / str(row.get("name")) / AGENT_FILE, {"plugin": record.get("name") or ""})
+                     for row in record.get("agents") or [] if record.get("kind") == "plugin"]
+        for path, where in found:
+            checked = _check_agent({AGENT_FILE: path.read_bytes()}) if path.is_file() else {"ok": False}
+            if checked["ok"]:
+                spec = checked["agent"]
+                out.append({"name": checked["name"], "description": checked["description"],
+                            "instructions": spec["instructions"], "tools": spec["tools"],
+                            "max_steps": spec["max_steps"], "author": record.get("author") or "", **where})
+    # Of two with one name the first is used: one the user installed for itself, before one a plugin carries.
+    return sorted(out, key=lambda found: "plugin" in found)
 
 
 def has_installed_plugins(user: Any) -> bool:
     """Whether *user* has a tool plugin installed: the user_plugins gate's question, without
     reading any plugin's files."""
-    uid = _uid(user)
-    if not uid:
-        return False
-    for entry in _active(uid):
-        try:
-            if _read_def(entry["id"]).get("kind") == "plugin":
-                return True
-        except NotFound:
-            continue
-    return False
+    return any(record.get("kind") == "plugin" for record, _, _ in _installed(user))
 
 
 def installed_plugins(user: Any) -> List[Tuple[Dict[str, Any], Dict[str, bytes]]]:
-    """The sandboxed tool plugins *user* installed and may still see, each with the files of the
-    version they installed (stage 121). Visibility is checked here, at the turn."""
-    uid = _uid(user)
-    if not uid:
-        return []
+    """The sandboxed tool plugins *user* installed and may still see, each as the version they
+    installed is, with its files (stage 121)."""
     out: List[Tuple[Dict[str, Any], Dict[str, bytes]]] = []
-    for entry in _active(uid):
-        try:
-            record = _read_def(entry["id"])
-            if record.get("kind") != "plugin" or not _can_view(record, user):
-                continue
-            base = _version_dir(record["id"], str(entry.get("version") or "")) / str(record.get("name") or "")
-        except NotFound:
+    for record, entry, _ in _installed(user):
+        if record.get("kind") != "plugin":
             continue
-        if not base.is_dir():
-            continue
-        files = {p.relative_to(base).as_posix(): p.read_bytes() for p in sorted(base.rglob("*")) if p.is_file()}
         # Where the caller chose its calls to run (stage 193.11), on a copy: the record is shared.
         # Asked again here, so a plugin that is no longer the caller's goes back to the sandbox.
         if entry.get("runs_on") and _is_owner(record, user):
             record = {**record, "runs_on": entry["runs_on"]}
         if entry.get("allow_hosts"):
             record = {**record, "allow_hosts": list(entry["allow_hosts"])}
-        out.append((record, files))
+        out.append((record, _read_files(record["id"], entry["version"])))
     return out
 
 
@@ -1847,7 +1573,7 @@ __all__ = [
     "create_from_github", "github_check", "github_update",
     "AGENT_FILE", "Conflict", "Invalid", "LimitReached", "NotFound", "SignInRequired", "SkillStoreError",
     "check", "content_version", "create", "delete", "export_zip", "file_bytes", "files_from_skill_md",
-    "files_from_zip", "get", "install", "installed_roots", "is_moderator", "limits", "list_for",
-    "open_shared", "set_on", "set_plugin_hosts", "set_public", "set_runs_on", "set_taken_down", "share", "uninstall", "unshare", "update",
+    "files_from_zip", "get", "install", "installed_roots", "limits", "list_for",
+    "open_shared", "set_on", "set_plugin_hosts", "set_runs_on", "share", "uninstall", "unshare", "update",
     "view", "visibility",
 ]

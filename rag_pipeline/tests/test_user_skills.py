@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import api.server as server  # noqa: E402
 from agent_runtime import identity, user_skills  # noqa: E402
 from agent_runtime.skills import SkillRegistry  # noqa: E402
+from rag_pipeline.tests.moderation import listed  # noqa: E402
 
 SECRET = "s" * 64
 COOKIE = "jwt-access-token-dev"
@@ -138,13 +139,13 @@ def test_in_token_mode_an_anonymous_caller_is_refused_at_sign_in():
 
 def test_a_mode_that_identifies_nobody_sees_the_market_and_cannot_store(monkeypatch):
     skill = made(client_as(ALICE))
-    client_as(ALICE).post(f"/agent/skills/{skill['id']}/publish")
+    listed(user(ALICE), skill["id"])
     monkeypatch.setenv("AGENT_MODE", "dev")
     res = client_as().post("/agent/skills", json={"skillMd": SKILL_MD})
     assert res.status_code == 403 and res.get_json()["reason"] == "skills_need_sign_in"
-    listed = client_as().get("/agent/skills").get_json()
-    assert listed["mine"] == [] and listed["canCreate"] is False
-    assert [s["id"] for s in listed["market"]] == [skill["id"]]
+    listing = client_as().get("/agent/skills").get_json()
+    assert listing["mine"] == [] and listing["canCreate"] is False
+    assert [s["id"] for s in listing["market"]] == [skill["id"]]
 
 
 @pytest.mark.parametrize("front,needle", [
@@ -204,26 +205,26 @@ def test_a_private_skill_is_a_404_to_everyone_else():
                 bob.get(f"/agent/skills/{skill['id']}/export"),
                 bob.get(f"/agent/skills/{skill['id']}/files/SKILL.md"),
                 bob.delete(f"/agent/skills/{skill['id']}"),
-                bob.post(f"/agent/skills/{skill['id']}/publish")):
+                bob.post(f"/agent/catalogue/{skill['id']}/listing")):
         assert res.status_code == 404, res.get_json()
 
 
 def test_listed_is_not_installed():
     skill = made(client_as(ALICE))
-    assert client_as(ALICE).post(f"/agent/skills/{skill['id']}/publish").status_code == 200
+    listed(user(ALICE), skill["id"])
     market = client_as(BOB).get("/agent/skills").get_json()["market"]
     assert [s["id"] for s in market] == [skill["id"]] and market[0]["installed"] is False
     assert names_in_turn(BOB) == set(), "public is not installed"
     assert client_as(BOB).post(f"/agent/skills/{skill['id']}/install").status_code == 200
     assert names_in_turn(BOB) == {"flood-depth"}
-    listed = client_as(BOB).get("/agent/skills").get_json()
-    assert [s["id"] for s in listed["installed"]] == [skill["id"]]
+    listing = client_as(BOB).get("/agent/skills").get_json()
+    assert [s["id"] for s in listing["installed"]] == [skill["id"]]
 
 
 def test_an_install_is_pinned_and_an_edit_waits_for_the_installer():
     alice = client_as(ALICE)
     skill = made(alice)
-    alice.post(f"/agent/skills/{skill['id']}/publish")
+    listed(user(ALICE), skill["id"])
     bob = client_as(BOB)
     bob.post(f"/agent/skills/{skill['id']}/install")
     first = skill["version"]
@@ -233,6 +234,8 @@ def test_an_install_is_pinned_and_an_edit_waits_for_the_installer():
     assert res.status_code == 200
     second = res.get_json()["version"]
     assert second != first
+    assert bob.get(f"/agent/skills/{skill['id']}").get_json()["updateAvailable"] is False, "it waits for a moderator too"
+    listed(user(ALICE), skill["id"])
     view = bob.get(f"/agent/skills/{skill['id']}").get_json()
     assert view["installedVersion"] == first and view["updateAvailable"] is True
     bob_root = roots_for(BOB)[0]
@@ -260,11 +263,11 @@ def test_a_link_reaches_signed_in_users_until_it_is_revoked():
 def test_unlisting_and_deleting_remove_it_from_installers():
     alice = client_as(ALICE)
     skill = made(alice)
-    alice.post(f"/agent/skills/{skill['id']}/publish")
+    listed(user(ALICE), skill["id"])
     client_as(BOB).post(f"/agent/skills/{skill['id']}/install")
-    alice.delete(f"/agent/skills/{skill['id']}/publish")
+    alice.delete(f"/agent/catalogue/{skill['id']}/listing")
     assert names_in_turn(BOB) == set()
-    alice.post(f"/agent/skills/{skill['id']}/publish")
+    alice.post(f"/agent/catalogue/{skill['id']}/listing")
     assert names_in_turn(BOB) == {"flood-depth"}
     assert alice.delete(f"/agent/skills/{skill['id']}").status_code == 200
     assert names_in_turn(BOB) == set() and names_in_turn(ALICE) == set()
@@ -273,22 +276,22 @@ def test_unlisting_and_deleting_remove_it_from_installers():
 def test_a_moderator_takes_a_skill_down_from_everyone_but_its_owner():
     alice = client_as(ALICE)
     skill = made(alice)
-    alice.post(f"/agent/skills/{skill['id']}/publish")
+    listed(user(ALICE), skill["id"])
     client_as(BOB).post(f"/agent/skills/{skill['id']}/install")
-    assert client_as(BOB).post(f"/agent/skills/{skill['id']}/takedown").status_code == 404
-    res = client_as(MODERATOR, role=3).post(f"/agent/skills/{skill['id']}/takedown")
-    assert res.status_code == 200 and res.get_json()["takenDown"] is True
+    down = f"/agent/catalogue/{skill['id']}/review", {"action": "take_down"}
+    assert client_as(BOB).post(down[0], json=down[1]).status_code == 404
+    res = client_as(MODERATOR, role=3).post(down[0], json=down[1])
+    assert res.status_code == 200 and [r["id"] for r in res.get_json()["takenDown"]] == [skill["id"]]
     assert names_in_turn(BOB) == set()
     assert client_as(BOB).get("/agent/skills").get_json()["market"] == []
     assert alice.get(f"/agent/skills/{skill['id']}").get_json()["takenDown"] is True
-    assert alice.post(f"/agent/skills/{skill['id']}/publish").status_code == 400
+    assert alice.post(f"/agent/catalogue/{skill['id']}/listing").status_code == 400
 
 
 def test_two_installed_skills_cannot_share_a_name():
     a = made(client_as(ALICE))
-    client_as(ALICE).post(f"/agent/skills/{a['id']}/publish")
-    b = made(client_as(BOB))
-    client_as(BOB).post(f"/agent/skills/{b['id']}/publish")
+    listed(user(ALICE), a["id"])
+    made(client_as(BOB))
     res = client_as(BOB).post(f"/agent/skills/{a['id']}/install")
     assert res.status_code == 409 and "uninstall it first" in res.get_json()["error"]
 

@@ -3,6 +3,7 @@ name: source-reader
 description: Reads the knowledge base for one question and reports what the sources say, with their titles. Use for a reading task that would crowd the main conversation.
 tools: agent_kb_search, get_kb_block
 max_steps: 8
+format: 1
 ---
 
 You read the knowledge base to answer one question you are handed.

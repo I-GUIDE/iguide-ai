@@ -132,6 +132,7 @@ function SkillSettings({ cfg, id }: { cfg: AgentConfig; id: string }) {
     finally { setBusy(false); }
   };
   const net = skill.network;
+  const hosts = net?.installed ?? net?.hosts ?? [];
   const allowed = new Set(net?.allowed || []);
   const status = net?.status;
   const hostState = (h: string): string => {
@@ -186,12 +187,12 @@ function SkillSettings({ cfg, id }: { cfg: AgentConfig; id: string }) {
               : 'In the sandbox, because it is someone else\'s plugin: there the network it declared is all it reaches.'}</p>
         </Section>
       )}
-      {net && net.hosts.length > 0 && (
+      {hosts.length > 0 && (
         <Section title="Network">
           <p className="plugin-when">It declared these hosts. Allowing one here lets this plugin reach it, and nothing else does;
             it never goes past your own network level or the deployment's.</p>
           <ul className="psettings-list">
-            {net.hosts.map((h) => (
+            {hosts.map((h) => (
               <li key={h} className="psettings-host">
                 <code>{h}</code>
                 {skill.installed && (

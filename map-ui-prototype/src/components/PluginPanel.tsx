@@ -10,7 +10,10 @@ import { host } from '../shell/host';
 import { rowControl, shows } from '../toolControls';
 import { type ToolSwitches, fetchToolSwitches, setToolInstall, setToolSwitch } from '../toolSwitches';
 import { DeclaredPanel } from './DeclaredPanel';
+import type { SkillListing } from '../skills';
 import { ComputeEnvSection } from './ComputeEnvSection';
+import { ReviewSection } from './ReviewSection';
+import { review } from './reviewQueue';
 import { RulesSection } from './RulesSection';
 import { SegmentedControl } from './SegmentedControl';
 import { SkillsSection } from './SkillsSection';
@@ -36,8 +39,16 @@ const LOADED_WIDGETS = { has: (name: string) => !!host.keyed('panel.widgets', na
 // the helpers that only shape the turn, an installed Market built-in (with Uninstall beside it),
 // and each of the user's own skills, tools and subagents. The deployment's guards and checks are
 // listed last, under "Always on", with the reason (`rowControl`, src/toolControls.ts).
+//
+// A moderator has a third list, Review: what waits for an answer before everyone sees it, workflows
+// included, and what people reported (stage 367).
 
-type SubTab = 'installed' | 'market';
+type SubTab = 'installed' | 'market' | 'review';
+const TAB: Record<SubTab, { is: string; filter: string }> = {
+  installed: { is: 'Installed tools', filter: 'Filter installed tools' },
+  market: { is: 'Tool market', filter: 'Filter the Market' },
+  review: { is: 'Waiting for a moderator', filter: '' },
+};
 
 // A plugin's panel opens from its row. Which plugins have one, and what it is, comes from each
 // manifest (row.panel, stage 118): this file keeps no list of plugin ids.
@@ -271,9 +282,13 @@ function MarketBuiltins({ list, cfg, live, query = '' }: Pick<Props, 'list' | 'c
 
 export function PluginPanel(p: Props) {
   const [chosen, setSub] = useState<SubTab>('installed');
+  const waiting = useStore(review, (s) => s.waiting);
+  const heard = useCallback((l: SkillListing) => review.set((s) => ({ ...s, waiting: l.canModerate ? l.toReview ?? 0 : null })), []);
+  const tabs: { id: SubTab; label: string }[] = [{ id: 'installed', label: 'Installed' }];
   // Where nobody shares and nothing is offered to install, there is no Market to go to (stage 365).
-  const market = p.list?.market !== false;
-  const sub = market ? chosen : 'installed';
+  if (p.list?.market !== false) tabs.push({ id: 'market', label: 'Market' });
+  if (waiting !== null && p.live) tabs.push({ id: 'review', label: waiting ? `Review (${waiting})` : 'Review' });
+  const sub = tabs.some((t) => t.id === chosen) ? chosen : 'installed';
   // One filter over whichever list is shown (stage 193.13); it stays when switching lists.
   const [query, setQuery] = useState('');
   const filtering = query.trim() !== '';
@@ -295,12 +310,12 @@ export function PluginPanel(p: Props) {
           should not scroll away with it. The section's name is on the panel's control above, and
           the panel is hidden from the top bar (stage 146), so this holds the control alone. */}
       <div className="pluginhead">
-        {market && <SegmentedControl className="sub" label="Tools" value={sub} onChange={setSub}
-          items={[{ id: 'installed', label: 'Installed' }, { id: 'market', label: 'Market' }]} />}
-        <input type="search" className="tool-filter" value={query} onChange={(e) => setQuery(e.target.value)}
-               placeholder={sub === 'installed' ? 'Filter installed tools' : 'Filter the Market'}
-               aria-label={sub === 'installed' ? 'Filter installed tools' : 'Filter the Market'}
-               onKeyDown={(e) => { if (e.key === 'Escape') setQuery(''); }} />
+        {tabs.length > 1 && <SegmentedControl className="sub" label="Tools" value={sub} onChange={setSub} items={tabs} />}
+        {sub !== 'review' && (
+          <input type="search" className="tool-filter" value={query} onChange={(e) => setQuery(e.target.value)}
+                 placeholder={TAB[sub].filter} aria-label={TAB[sub].filter}
+                 onKeyDown={(e) => { if (e.key === 'Escape') setQuery(''); }} />
+        )}
       </div>
       {standIn && (
         <p className="plugin-when skill-note standin-note" role="status">
@@ -308,11 +323,11 @@ export function PluginPanel(p: Props) {
           its key shares these skills, tools, rules and switches.
         </p>
       )}
-      <div role="tabpanel" aria-label={sub === 'installed' ? 'Installed tools' : 'Tool market'}>
-        {sub === 'installed' ? (
+      <div role="tabpanel" aria-label={TAB[sub].is}>
+        {sub === 'review' ? <ReviewSection cfg={p.cfg} /> : sub === 'installed' ? (
           <>
             <h3 className="plugin-section">Your skills and tools</h3>
-            <SkillsSection cfg={p.cfg} live={p.live} where="installed" query={query}
+            <SkillsSection cfg={p.cfg} live={p.live} where="installed" query={query} onListing={heard}
                            sharedToken={p.skillToken} onSharedTokenUsed={p.onSkillTokenUsed} />
             {/* Rules and the compute environment are not plugins: out of the way while filtering, and not
                 there where the deployment leaves out what applies them. */}
@@ -338,7 +353,7 @@ export function PluginPanel(p: Props) {
             <h3 className="plugin-section">Admin tools</h3>
             <MarketBuiltins list={p.list} cfg={p.cfg} live={p.live} query={query} />
             <h3 className="plugin-section">Skills and tools</h3>
-            <SkillsSection cfg={p.cfg} live={p.live} where="market" query={query} />
+            <SkillsSection cfg={p.cfg} live={p.live} where="market" query={query} onListing={heard} />
           </>
         )}
       </div>

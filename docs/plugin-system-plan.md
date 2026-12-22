@@ -424,22 +424,22 @@ conversation only.
 
 ### The plugin gallery
 
-Users share plugins publicly, as they share Spatial Analysis examples (decided 2026-11-30). The
-store already follows `user_examples.py`, so the gallery reuses its three visibilities, with one
-change: the owner, not an admin, makes a plugin public.
+Users share plugins publicly, as they share Spatial Analysis examples (decided 2026-11-30). One rule covers
+skills, tools, subagents and workflows: everyone sees the version a moderator approved (decided 2026-12-22,
+[stage 367](agent-architecture-changes.md#stage-367)). Until then an owner listed a plugin alone, and only an
+admin could publish an example.
 
 | Visibility | Who sees it | Who sets it |
 |---|---|---|
 | Private | the owner | the default |
 | Link | signed-in users who open the owner's link; revoking the link takes it back from all of them | the owner |
-| Public | everyone, in the gallery | the owner, after the host's checks pass again |
-| Verified (a badge on a public plugin) | everyone | a moderator: role 3, Content moderator, or lower |
+| Listed | everyone, in the gallery, at the version that was approved | the owner asks, after the host's checks pass; a moderator approves |
 
 **Why a plugin needs more care than an example.** An example is a set of prompts its runner reads
 and runs once. A plugin's description enters the prompt of every later turn, and its code runs
 whenever the model picks it. So the gallery separates two things an example treats as one:
 
-- **Listed** means anyone can read it. The owner decides that.
+- **Listed** means anyone can read it. The owner asks for that, and a moderator reads it first.
 - **Installed** means it is active in one user's agent. Only that user decides that, for
   themselves.
 
@@ -449,13 +449,12 @@ whenever the model picks it. So the gallery separates two things an example trea
 - **The gallery page shows everything the model will read:** the description verbatim, the code,
   the tests with the host's results, the author, the version hash, and what the plugin can touch
   (the sandbox: no network, and only the files a call passes to it).
-- **An install is pinned to a hash.** It never updates on its own. A new version shows its diff
-  and needs the installer's approval again. `user_examples.py` already unpublishes an example
-  when it is edited (`unpublished_by_edit`); this is the same rule.
+- **An install is pinned to a hash.** It never updates on its own. A new version waits for a moderator,
+  who reads what it changes. Then it is offered to who installed the one before, and they press Update.
 - **Names are `author/name`.** A plugin cannot shadow a built-in tool or another author's plugin.
 - **A takedown reaches every installer.** A moderator, or the owner, removing a plugin removes it
-  from every installer's next turn, as revoking an example's link does.
-- **Any user can report a plugin.** Reports go to moderators.
+  from every installer's next turn, as revoking an example's link does. The page tells them.
+- **Any user can report a plugin.** Reports go to moderators, who find them first in their queue.
 - **Create mode searches the gallery first,** so the agent offers an existing plugin before
   writing a duplicate.
 - **An example can name the plugins it needs.** Running it offers to install them. (Built for
@@ -501,6 +500,9 @@ pin, reports and takedown reduce that. They do not remove it. Two further measur
   text.
 
 **Done when:**
+- everyone sees only a version that a moderator approved, before and after an edit;
+  (holds: `test_catalogue.py`, for skills and workflows: `test_what_an_owner_asks_for_is_listed_only_when_a_moderator_approved_it`,
+  `test_an_edit_changes_nothing_for_others_until_it_is_approved_too`)
 - a public plugin is absent from the turn of a user who has not installed it;
   (holds: `test_sandboxed_plugins.py::test_a_public_tool_plugin_reaches_only_installers_and_a_takedown_removes_it`,
   [stage 245](agent-architecture-changes.md#stage-245); for skills, `test_user_skills.py::test_listed_is_not_installed`)
@@ -589,12 +591,12 @@ decides what a turn binds, never a skill.
 upload of a zip or pasted `SKILL.md`, private/link/public visibility, pinned installs, export,
 moderator takedown, the Tools tab's Skills sections (the Plugins tab before stage 125) (Installed, Market, share links), and the
 GitHub source ([stage 116](agent-architecture-changes.md#stage-116)). Create mode followed
-([stage 122](agent-architecture-changes.md#stage-122)), and reports, a moderators' queue and the
-Verified badge ([stage 224](agent-architecture-changes.md#stage-224)), and notices
-([stage 291](agent-architecture-changes.md#stage-291)): an owner is told when a moderator takes their item
-down, restores it, verifies it or removes its badge (never who reported it or why), and a moderator sees
-how many reports came in since they last read the queue. Both are shown in the page only; nothing is
-sent by mail.
+([stage 122](agent-architecture-changes.md#stage-122)), and reports and a moderators' queue
+([stage 224](agent-architecture-changes.md#stage-224)), and notices
+([stage 291](agent-architecture-changes.md#stage-291)): an owner is told what a moderator decided about their
+item (never who reported it or why), and a moderator sees how many items wait. Both are shown in the page only;
+nothing is sent by mail. Since [stage 367](agent-architecture-changes.md#stage-367) the queue holds the listings
+that wait too, and the Verified badge is gone: a moderator read every version that is listed.
 
 **Five ways to get a skill:**
 
@@ -1930,12 +1932,12 @@ test. The base's suite is still the grade, and the change brings new tests of it
 - The admin engine's runaway reply (stage 285's A1 loop): interrupt it on repetition, ask once more at the provider's default temperature, then stop the run as "needs input" (2026-12-05). Built in [stage 305](agent-architecture-changes.md#stage-305).
 - On a chat-only turn with answer validation off, the "no map in this view" correction still runs (2026-12-05): it is a text check that costs no model call, and production runs with validation off. Built in [stage 293](agent-architecture-changes.md#stage-293), in the agent and in the gateway's judge.
 - Every rule-based answer check always runs, and the validation setting turns off only the model's audit and the rework it asks for (2026-12-22). Built in [stage 344](agent-architecture-changes.md#stage-344).
+- A public listing waits for a moderator, for skills, tools, subagents and workflows alike (2026-12-22). The recommendation here had been no wait, because nothing is active for anyone until they install it. Built in [stage 367](agent-architecture-changes.md#stage-367).
 
 **Open:**
 
 | Decision | Recommended |
 |---|---|
-| Does a public listing wait for a moderator? | No. It goes live once the host's checks pass, because nothing is active for anyone until they install it. Moderators take down and verify afterwards. This differs from examples, which an admin publishes. |
 | Are skills a separate item from plugins, shipped first in Phase 2? | Yes. A skill runs no code on the host, the format is shared with other agents, and the fixes to read it are small. See [Skills](#skills). |
 | Do subagents ship in Phase 2? | The mechanism does, with create mode's reading of a repository or paper as its first use, off by default. Shareable definitions follow skills. See [Subagents](#subagents). |
 | Is an agent per user the long-term architecture? | Build the gateway (G1 to G3, beside Phase 2) regardless, since it removes shared secrets from the agent. Decide on an agent per user after measuring it on the VM. See [Plugins in the loop](#plugins-in-the-loop-an-agent-per-user-and-the-gateway). |

@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent_runtime import create_mode, identity, plugins, sandboxed_plugins as sp, single_loop, user_skills
+from rag_pipeline.tests.moderation import listed
 
 ALICE = "http://cilogon.org/serverE/users/137206"
 TOOL_PY = "def run(args, files):\n    return {'double': args['x'] * 2}\n"
@@ -197,7 +198,7 @@ def test_gallery_search_finds_own_and_public_tools_and_not_private_ones_of_other
     hits = create_mode.gallery_search(alice, "double a number")
     assert [h["name"] for h in hits] == ["doubler"] and hits[0]["by"] == "you" and hits[0]["verified_grade"] == 2
     assert create_mode.gallery_search(alice, "triples") == [], "another user's private tool is not found"
-    user_skills.set_public(bob, theirs["id"], True)
+    listed(bob, theirs["id"])
     found = create_mode.gallery_search(alice, "triples numbers")
     assert found and found[0]["name"] == "tripler" and found[0]["installed"] is False
     assert create_mode.gallery_search(alice, "a") == [], "no usable word"

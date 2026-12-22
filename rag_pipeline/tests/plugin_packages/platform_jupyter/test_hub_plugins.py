@@ -21,6 +21,7 @@ from agent_runtime.code_execution import session_workspace_dir
 from agent_runtime.plugins.packages import platform_jupyter as pj
 from agent_runtime.plugins.packages.platform_jupyter import hub_auth, hub_plugins
 from agent_runtime.plugins.packages.platform_jupyter.hub import HubError
+from rag_pipeline.tests.moderation import listed
 
 ALICE = "http://cilogon.org/serverE/users/137206"
 BOB = "http://cilogon.org/serverE/users/999999"
@@ -101,7 +102,7 @@ def test_only_the_owner_moves_a_plugin_and_only_once_installed():
     assert "runs_on" not in user_skills.installed_plugins(user(ALICE))[0][0]
 
     theirs = user_skills.create(user(BOB), package(name="bobs-count", tool="bobs_count_tool"))
-    user_skills.set_public(user(BOB), theirs["id"], True)
+    listed(user(BOB), theirs["id"])
     with pytest.raises(user_skills.Conflict, match="not installed"):
         user_skills.set_runs_on(user(ALICE), theirs["id"], "sandbox")
     user_skills.install(user(ALICE), theirs["id"])

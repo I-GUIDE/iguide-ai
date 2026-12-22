@@ -21,6 +21,7 @@ import pytest
 
 import api.server as server
 from agent_runtime import identity, user_examples, user_skills
+from rag_pipeline.tests.moderation import listed, taken_down
 
 SECRET = "s" * 64
 COOKIE = "jwt-access-token-dev"
@@ -66,7 +67,7 @@ def u(uid):
 def skill(owner=ALICE, name="flood-depth", public=True):
     record = user_skills.create(u(owner), user_skills.files_from_skill_md(SKILL_MD.format(name=name)))
     if public:
-        user_skills.set_public(u(owner), record["id"], True)
+        listed(u(owner), record["id"])
     return record
 
 
@@ -79,7 +80,7 @@ def definition(**over):
 def test_an_example_names_the_plugins_it_needs_and_the_viewer_sees_whether_they_have_them():
     s = skill()
     ex = user_examples.create(u(ALICE), definition(plugins=[s["id"]]))
-    user_examples.set_published(identity.User(id=ALICE, role=1), ex["id"], True)
+    listed(u(ALICE), ex["id"])
     seen = user_examples.view(user_examples.get(u(BOB), ex["id"]), u(BOB))["plugins"]
     assert seen == [{"id": s["id"], "available": True, "name": "flood-depth", "kind": "skill",
                      "author": user_skills.view(s, u(BOB))["author"], "installed": False, "on": False}]
@@ -125,7 +126,7 @@ def test_a_plugin_the_viewer_cannot_see_is_named_to_nobody():
     there and not available to him."""
     own = skill(public=False, name="private-depth")
     ex = user_examples.create(u(ALICE), definition(plugins=[own["id"]]))
-    user_examples.set_published(identity.User(id=ALICE, role=1), ex["id"], True)
+    listed(u(ALICE), ex["id"])
     seen = user_examples.view(user_examples.get(u(BOB), ex["id"]), u(BOB))["plugins"]
     assert seen == [{"id": own["id"], "available": False}]
     assert "private-depth" not in json.dumps(user_examples.view(ex, u(BOB)))
@@ -134,7 +135,7 @@ def test_a_plugin_the_viewer_cannot_see_is_named_to_nobody():
 def test_a_deleted_or_taken_down_plugin_becomes_unavailable():
     s = skill()
     ex = user_examples.create(u(ALICE), definition(plugins=[s["id"]]))
-    user_skills.set_taken_down(identity.User(id="http://cilogon.org/serverE/users/3", role=3), s["id"], True)
+    taken_down(s["id"])
     assert user_examples.view(ex, u(BOB))["plugins"] == [{"id": s["id"], "available": False}]
     user_skills.delete(u(ALICE), s["id"])
     assert user_examples.view(ex, u(ALICE))["plugins"] == [{"id": s["id"], "available": False}]
@@ -149,7 +150,7 @@ def test_a_copy_keeps_the_plugins_the_copier_can_see():
     shown = skill()
     hidden = skill(public=False, name="private-depth")
     ex = user_examples.create(u(ALICE), definition(plugins=[shown["id"], hidden["id"]]))
-    user_examples.set_published(identity.User(id=ALICE, role=1), ex["id"], True)
+    listed(u(ALICE), ex["id"])
     copied = user_examples.copy(u(BOB), ex["id"])
     assert copied["plugins"] == [shown["id"]]
 

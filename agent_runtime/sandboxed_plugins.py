@@ -4,7 +4,7 @@ of plugin"; architecture stage 121).
 A sandboxed tool plugin is a directory, the same layout in the store, a zip or a GitHub repository::
 
     plugin.json         name, description, the tool's name, description and parameters,
-                        its requirements and licence
+                        its requirements and licence, and the format it is written in
     tool.py             def run(args: dict, files: dict) -> dict
     tests.json          [{"name", "args", "files", "expect"}], cases the host runs
     tests/...           files the cases use
@@ -35,6 +35,8 @@ import json
 import logging
 import re
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+
+from agent_runtime import catalogue
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +109,11 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
     name = str(m.get("name") or "").strip()
     description = str(m.get("description") or "").strip()
     out.update(name=name, description=description, license=str(m.get("license") or "").strip())
+    problem = catalogue.format_problem(m.get("format"))
+    if problem:
+        error(problem)      # its other fields may mean something else to the release that wrote it
+        return out
+    out["format"] = m.get("format")
     if not NAME_RE.match(name) or len(name) > 64:
         error(f"name {name!r} is not valid: lowercase letters, digits and single hyphens")
     if not description or len(description) > MAX_DESCRIPTION:

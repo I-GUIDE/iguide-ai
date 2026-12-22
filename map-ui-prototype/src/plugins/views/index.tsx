@@ -29,9 +29,8 @@ export const plugin: FrontendPlugin = {
       label: (item) => viewAction(item),
       async run(item, shell) {
         // The server gives the page of the version this user installed, its author's latest as a
-        // preview before it is installed (stage 167), or a listed one's latest to a moderator
-        // reviewing it (stage 297).
-        const page = await getViewPage(shell.agentConfig(), item.id);
+        // preview before it is installed (stage 167), or the one a moderator decides about.
+        const page = await getViewPage(shell.agentConfig(), item.id, item.review);
         viewStore.set({ page });
         shell.openMain(KEY);
         shell.foldSidebarIfNarrow();

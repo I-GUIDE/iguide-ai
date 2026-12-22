@@ -2,12 +2,11 @@
 //
 // A skill is a SKILL.md and its files in the Agent Skills format, stored per user on the agent
 // (agent_runtime/user_skills.py). The rules live there: who may see a skill, the checks, the
-// version an install is pinned to. This module only asks and reports what it was told.
+// version an install is pinned to. This module only asks and reports what it was told. Listing an
+// item for everyone, reports and the moderators' review are in catalogue.ts (stage 367).
 
 import { type AgentConfig, CREDENTIALS, absoluteUrl, authHeaders } from './agentClient';
-import { authErrorFrom, isAuthStatus, withTokenRetry } from './auth';
-
-export interface SkillIssue { level: 'error' | 'warning'; message: string }
+import { type Issue, type Notice, type Standing, storeCall as call } from './catalogue';
 
 export interface PluginVerification {
   grade?: 1 | 2 | 3 | null; ran_at?: string; cases?: { name: string; ok: boolean }[];
@@ -44,23 +43,25 @@ export interface SkillView {
   /** Submitted by create mode and not yet installed by its owner. */
   draft?: boolean;
   pluginJson?: string;
+  /** The file its tool's code is in, and that code. */
+  entry?: string;
   entrySource?: string;
   testsJson?: string;
   /** A view the plugin carries (stage 139): a page of its author's, shown in a sandboxed frame,
-   *  and what it may ask the app to do. Only its author can open it. */
+   *  and what it may ask the app to do. */
   view?: {
     title: string; entry: string; capabilities: { id: string; allows: string }[];
-    /** A moderator reviewed the view at the caller's version (stage 297). */
-    reviewed?: boolean;
-    /** Installed by someone else at a version nobody reviewed: its page does not open for them. */
+    /** Installed by someone else at a version no moderator approved: its page does not open for them. */
     held?: boolean;
-    /** The caller is a moderator and it is listed: they may open its latest version to review it. */
-    reviewable?: boolean;
   };
+  /** Set by the page of a moderator's review: the version they decide about, whose view they may open. */
+  review?: string;
   /** The hosts a tool plugin's code fetches from (stage 254): declared, never granted by
    *  installing; `allows` is the server's sentence for the card. */
   network?: {
     hosts: string[]; allows: string;
+    /** The hosts the installed version declares, which can be others. */
+    installed?: string[];
     /** Declared hosts the user allowed for this plugin only (stage 193.12). */
     allowed?: string[];
     /** What each declared host reaches now, for the user who installed it. */
@@ -81,7 +82,8 @@ export interface SkillView {
   description: string;
   /** A handle derived from the owner's id; the id itself never leaves the server. */
   author: string;
-  /** The latest version: the first 16 hex digits of a hash over the skill's files. */
+  /** The version shown, the first 16 hex digits of a hash over its files: the latest for its owner and by
+   *  link, and for everyone else the one that is listed. */
   version: string;
   mine: boolean;
   visibility: 'private' | 'link' | 'public';
@@ -91,7 +93,11 @@ export interface SkillView {
   on?: boolean;
   /** The version this user installed, which an edit does not move. */
   installedVersion?: string | null;
+  /** The name the installed version has, where this one has another. */
+  installedAs?: string;
   updateAvailable: boolean;
+  /** A moderator took down the version the caller installed, so it is in none of their turns. */
+  stopped?: boolean;
   /** Where a tool plugin's calls run for this user: `sandbox`, or a runner such as `hub`, their
    *  own JupyterHub server (stage 193.11). Elsewhere than the sandbox only for their own plugin. */
   runsOn?: string;
@@ -102,12 +108,16 @@ export interface SkillView {
   bytes: number;
   license?: string;
   compatibility?: string;
-  issues: SkillIssue[];
+  issues: Issue[];
+  /** Why this agent cannot run it: it was made for a newer one. */
+  problem?: string;
   /** Owner only. */
   shareToken?: string | null;
   takenDown?: boolean;
-  /** A moderator verified this version while it is listed (stage 224). An edit ends it. */
-  verified?: boolean;
+  listing?: Standing;
+  /** For everyone else: whether a moderator approved this version. Not so for one that was listed before
+   *  that was the rule, or that came by link. */
+  reviewed?: boolean;
   /** The caller has an open report on it; absent for its owner and for nobody signed in. */
   reportedByMe?: boolean;
   /** The SKILL.md text, on a single skill's view. */
@@ -134,7 +144,7 @@ export interface GithubPreview {
   license: string;
   /** Each skill's own licence (stage 257): its licence file, its front matter, or the repository's;
    *  `shareable` only for a licence the host recognises as open. */
-  skills: { path: string; name: string; description: string; ok: boolean; issues: SkillIssue[]; url: string;
+  skills: { path: string; name: string; description: string; ok: boolean; issues: Issue[]; url: string;
             license?: string; license_file?: string; shareable?: boolean }[];
 }
 
@@ -144,6 +154,8 @@ export interface SkillListing {
   mine: SkillView[];
   installed: SkillView[];
   market: SkillView[];
+  /** What the caller installed and can have no more: taken down, or not shared any more. */
+  lost?: { id: string; name: string; takenDown: boolean }[];
   canCreate: boolean;
   /** Whether they may share what they made; absent from an older agent, where everyone may. */
   canShare?: boolean;
@@ -151,47 +163,15 @@ export interface SkillListing {
    *  asked for and wait for an answer about (stage 365). */
   notOpen?: Record<string, { why: string; ask: boolean }>;
   asked?: string;
-  /** The caller is a moderator: the Market shows the reports queue and Verify (stage 224). */
+  /** The caller is a moderator, and how many items wait for one. */
   canModerate?: boolean;
+  toReview?: number;
   limits?: Record<string, number>;
   /** Whether this deployment uses subagents at all; an installed definition is idle when not. */
   subagentsEnabled?: boolean;
-  /** The caller's unread notices, newest first (stage 291). */
-  notices?: SkillNotice[];
+  /** The caller's unread notices, newest first (stage 291), about their workflows too. */
+  notices?: Notice[];
   unread?: number;
-  /** For a moderator: items with open reports, and reports since they last read the queue. */
-  moderation?: { open: number; new: number };
-}
-
-/** What a moderator did to one of the caller's items. Never who reported it, or why. */
-export interface SkillNotice {
-  id: string;
-  at: string;
-  kind: 'taken_down' | 'restored' | 'verified' | 'badge_removed';
-  skill: { id: string; name: string };
-  text: string;
-}
-
-/** A refusal that carries the checks' reasons, so the panel can list them. */
-export class SkillRefused extends Error {
-  constructor(message: string, readonly issues: SkillIssue[] = []) { super(message); }
-}
-
-async function call(cfg: AgentConfig, path: string, init: RequestInit = {}, json = false): Promise<any> {
-  return withTokenRetry(async () => {
-    const r = await fetch(absoluteUrl(path, cfg), {
-      ...init, credentials: CREDENTIALS, headers: authHeaders(cfg, json),
-    });
-    // "Nobody to own this with" (a mode that identifies nobody) is not an expired session; only
-    // the session refusals go to the sign-in flow.
-    if (isAuthStatus(r.status)) {
-      const body = await r.clone().json().catch(() => null);
-      if (body?.reason !== 'skills_need_sign_in') throw await authErrorFrom(r);
-    }
-    const body = await r.json().catch(() => null);
-    if (!r.ok) throw new SkillRefused(body?.error || `HTTP ${r.status}`, body?.issues || []);
-    return body;
-  });
 }
 
 const enc = encodeURIComponent;
@@ -212,14 +192,14 @@ export interface ViewPage {
   id: string; name: string; version: string; title: string; capabilities: string[]; html: string;
   /** The author's own latest version, not installed (stage 167). */
   preview?: boolean;
-  /** Opened by a moderator to review it, not installed (stage 297). */
+  /** Opened by a moderator who decides about it (stage 297). */
   review?: boolean;
 }
 
 /** The page of a plugin's view: the version the caller installed, or, for its author, the latest
- *  version as a preview before installing it. */
-export async function getViewPage(cfg: AgentConfig, id: string): Promise<ViewPage> {
-  return call(cfg, `/agent/skills/${enc(id)}/view`);
+ *  version as a preview before installing it. A moderator names the *version* they decide about. */
+export async function getViewPage(cfg: AgentConfig, id: string, version?: string): Promise<ViewPage> {
+  return call(cfg, `/agent/skills/${enc(id)}/view${version ? `?version=${enc(version)}` : ''}`);
 }
 
 /** A new skill from a zip of its directory, or from pasted SKILL.md text. */
@@ -231,6 +211,14 @@ export async function createSkill(cfg: AgentConfig, source: File | string, asAge
   const fd = new FormData();
   fd.append('file', source, source.name);
   return call(cfg, '/agent/skills', { method: 'POST', body: fd });
+}
+
+/** The text of one of its files, at the version shown. */
+export async function getSkillFile(cfg: AgentConfig, id: string, path: string, version: string): Promise<string> {
+  const url = `/agent/skills/${enc(id)}/files/${path.split('/').map(enc).join('/')}?version=${enc(version)}`;
+  const r = await fetch(absoluteUrl(url, cfg), { credentials: CREDENTIALS, headers: authHeaders(cfg, false) });
+  if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+  return (r.headers.get('Content-Type') || '').startsWith('text/') ? r.text() : 'This file is data, not text.';
 }
 
 /** What a fetch from a GitHub repository would bring; stores nothing. */
@@ -281,10 +269,6 @@ export async function setSkillHosts(cfg: AgentConfig, id: string, hosts: string[
   return call(cfg, `/agent/skills/${enc(id)}/hosts`, { method: 'PUT', body: JSON.stringify({ hosts }) }, true);
 }
 
-export async function setSkillPublic(cfg: AgentConfig, id: string, on: boolean): Promise<SkillView> {
-  return call(cfg, `/agent/skills/${enc(id)}/publish`, { method: on ? 'POST' : 'DELETE' });
-}
-
 /** The share link's token, made on first use. */
 export async function shareSkill(cfg: AgentConfig, id: string): Promise<string> {
   const body = await call(cfg, `/agent/skills/${enc(id)}/share`, { method: 'POST', body: '{}' }, true);
@@ -326,34 +310,6 @@ export function withoutSkillToken(href: string = location.href): string {
   const u = new URL(href);
   u.searchParams.delete(SKILL_SHARE_PARAM);
   return u.toString();
-}
-
-// --- reports, the moderators' queue and the Verified badge (stage 224) ------------------------
-
-/** One item in the moderators' queue. A report is its reason and time; the server never says who. */
-export interface ReportItem {
-  skill: SkillView;
-  open: number;
-  reports: { reason: string; at: string }[];
-}
-
-export const REPORT_MAX_CHARS = 500;
-
-export async function reportSkill(cfg: AgentConfig, id: string, reason: string): Promise<SkillView> {
-  return call(cfg, `/agent/skills/${enc(id)}/report`, { method: 'POST', body: JSON.stringify({ reason }) }, true);
-}
-
-export async function listReports(cfg: AgentConfig): Promise<ReportItem[]> {
-  const body = await call(cfg, '/agent/skills/reports');
-  return Array.isArray(body?.items) ? body.items : [];
-}
-
-export async function resolveReports(cfg: AgentConfig, id: string, action: 'dismiss' | 'takedown'): Promise<{ closed: number; takenDown: boolean }> {
-  return call(cfg, `/agent/skills/${enc(id)}/reports/resolve`, { method: 'POST', body: JSON.stringify({ action }) }, true);
-}
-
-export async function setSkillVerified(cfg: AgentConfig, id: string, on: boolean): Promise<{ verified: boolean }> {
-  return call(cfg, `/agent/skills/${enc(id)}/verify`, { method: on ? 'POST' : 'DELETE' });
 }
 
 /** Mark the caller's notices read: those named, or all (stage 291). */

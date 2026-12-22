@@ -1,24 +1,25 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import type { AgentConfig } from '../agentClient';
-import { host } from '../shell/host';
-import { useShell } from '../shell/ShellContext';
-import type { Shell } from '../shell/plugin';
+import { type Issue, type Notice, StoreRefused, ownersLine } from '../catalogue';
 import { NotOpen } from './AskAccess';
+import { OwnerButtons, ReportButton, TakeDownButton } from './CatalogueButtons';
+import { ItemActions } from './ItemActions';
+import { Issues, ItemDetail } from './ItemDetail';
 import { RUNNER_LABEL, openSettings } from './PluginSettings';
 import { matches, skillTexts } from '../toolFilter';
 import { SegmentedControl } from './SegmentedControl';
 import {
-  type GithubPreview, type ReportItem, type SkillIssue, type SkillListing, type SkillNotice, type SkillView, REPORT_MAX_CHARS,
-  SkillRefused, checkGithub, createSkill, deleteSkill, getSkill, importGithub, installSkill, listReports,
-  listSkills, markNoticesRead, openSharedSkill, previewGithub, reportSkill, resolveReports, setSkillPublic, setSkillVerified,
-  shareSkill, skillExportUrl, skillShareUrl, uninstallSkill, setSkillOn, setSkillRunsOn, unshareSkill, updateFromGithub,
+  type GithubPreview, type SkillListing, type SkillView, checkGithub, createSkill, deleteSkill, getSkill, importGithub,
+  installSkill, listSkills, markNoticesRead, openSharedSkill, previewGithub, shareSkill, skillExportUrl, skillShareUrl,
+  uninstallSkill, setSkillOn, setSkillRunsOn, unshareSkill, updateFromGithub,
 } from '../skills';
 
 // Skills in the Tools tab (architecture stage 115). Installed shows the user's own skills and
-// the ones they installed; Market shows public skills of others. Listed is not installed: a skill
-// reaches the user's agent only from Installed, pinned to the version they installed. The rules
-// are the server's (agent_runtime/user_skills.py); this draws what it says and asks it to act.
+// the ones they installed; Market shows the versions of others' that a moderator approved (stage
+// 367). Listed is not installed: a skill reaches the user's agent only from Installed, pinned to
+// the version they installed. The rules are the server's (agent_runtime/user_skills.py); this
+// draws what it says and asks it to act.
 
 type Where = 'installed' | 'market';
 
@@ -31,18 +32,11 @@ interface Props {
   /** A share token from the page's address, opened once. */
   sharedToken?: string | null;
   onSharedTokenUsed?: () => void;
+  /** Told what the server listed, each time. */
+  onListing?: (l: SkillListing) => void;
 }
 
 const short = (v?: string | null) => (v ? v.slice(0, 7) : '');
-
-function Issues({ issues }: { issues: SkillIssue[] }) {
-  if (!issues.length) return null;
-  return (
-    <ul className="skill-issues">
-      {issues.map((i, n) => <li key={n} className={`is-${i.level}`}>{i.level}: {i.message}</li>)}
-    </ul>
-  );
-}
 
 function GradeBadge({ v }: { v?: { grade?: number | null; view_only?: boolean } }) {
   const g = v?.grade;
@@ -52,73 +46,33 @@ function GradeBadge({ v }: { v?: { grade?: number | null; view_only?: boolean } 
   return <span className={`plugin-kind grade-${g ?? 'none'}`} title="What the host found when it ran the plugin's own tests in the sandbox">{text}</span>;
 }
 
-function VerifiedBadge() {
-  return <span className="plugin-state skill-verified" title="A moderator read this version and verified it. An edit makes a new version the badge does not cover.">verified</span>;
-}
-
-/** Reporting an item someone else made (stage 224): a reason, sent to the moderators. */
-function ReportForm({ skill, cfg, onDone, onCancel }: {
-  skill: SkillView; cfg: AgentConfig; onDone: (note: string) => void; onCancel: () => void;
-}) {
-  const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const send = async () => {
-    setBusy(true); setError('');
-    try {
-      await reportSkill(cfg, skill.id, reason);
-      onDone(`Reported ${skill.name} to the moderators. They see your reason, not your name.`);
-    } catch (e: any) { setError(String(e?.message || e)); }
-    finally { setBusy(false); }
-  };
-  return (
-    <div className="skill-form skill-report">
-      <label className="declpanel-field">
-        {skill.reportedByMe ? 'You reported this. A new reason replaces your earlier one.' : `Why are you reporting ${skill.name}?`}
-        <textarea rows={3} maxLength={REPORT_MAX_CHARS} value={reason} onChange={(e) => setReason(e.target.value)}
-                  placeholder="What is wrong with it: it does not do what it says, it is unsafe, it copies someone else's work…" />
-      </label>
-      {error && <p className="skill-error" role="alert">{error}</p>}
-      <div className="skill-actions">
-        <button type="button" className="demoback" disabled={busy || !reason.trim()} onClick={send}>
-          {busy ? 'Sending…' : 'Send report'}</button>
-        <button type="button" className="demoback" onClick={onCancel}>Cancel</button>
-      </div>
-    </div>
-  );
-}
-
 function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, canModerate, canShare }: {
   skill: SkillView; cfg: AgentConfig; onChanged: (note?: string) => void;
   open: boolean; onToggle: () => void; where: Where; subagentsOff?: boolean; canModerate?: boolean; canShare: boolean;
 }) {
-  const shell = useShell();
   const [detail, setDetail] = useState<SkillView | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
-  const [reporting, setReporting] = useState(false);
 
   useEffect(() => {
     if (!open || detail) return;
     getSkill(cfg, skill.id).then(setDetail).catch((e) => setNote(String(e?.message || e)));
   }, [open, detail, cfg, skill.id]);
 
-  const act = async (run: () => Promise<unknown>, done?: string) => {
+  const attempt = async (run: () => Promise<void>) => {
     setBusy(true); setNote('');
-    try { await run(); onChanged(done); } catch (e: any) { setNote(String(e?.message || e)); }
+    try { await run(); } catch (e: any) { setNote(String(e?.message || e)); }
     finally { setBusy(false); }
   };
+  const act = (run: () => Promise<unknown>, done?: string) => attempt(async () => { await run(); onChanged(done); });
 
-  const copyLink = async () => {
-    setBusy(true); setNote('');
-    try {
-      const url = skillShareUrl(await shareSkill(cfg, skill.id));
-      try { await navigator.clipboard.writeText(url); setNote(`Link copied: ${url}`); }
-      catch { setNote(`Share this link: ${url}`); }
-      onChanged();
-    } catch (e: any) { setNote(String(e?.message || e)); }
-    finally { setBusy(false); }
-  };
+  const copyLink = () => attempt(async () => {
+    const url = skillShareUrl(await shareSkill(cfg, skill.id));
+    try { await navigator.clipboard.writeText(url); setNote(`Link copied: ${url}`); }
+    catch { setNote(`Share this link: ${url}`); }
+    onChanged();
+  });
+  const line = skill.mine ? ownersLine(skill, { share: canShare, moderate: !!canModerate }) : null;
 
   return (
     <li className={`plugin-row skill-row${skill.takenDown || (skill.installed && skill.on === false) ? ' is-off' : ''}`}>
@@ -136,10 +90,9 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
         {skill.view && <span className="plugin-state skill-tool" title={`A page of its author's, shown in a frame that has no network and no access to this app. It may: ${skill.view.capabilities.map((c) => c.allows).join('; ') || 'only show what is written in it'}.`}>view</span>}
         {skill.draft && <span className="plugin-state skill-update" title="Submitted by create mode; read it, then install it">draft</span>}
         {skill.kind === 'plugin' && <GradeBadge v={skill.verification} />}
-        {skill.verified && <VerifiedBadge />}
-        {skill.mine
-          ? <span className={`plugin-kind skill-vis is-${skill.visibility}`}>{skill.visibility}</span>
+        {line ? <span className={`plugin-kind skill-vis is-${line.chip.replace(/ /g, '-')}`}>{line.chip}</span>
           : <span className="plugin-kind">by {skill.author}</span>}
+        {skill.reviewed === false && <span className="plugin-state skill-update" title={skill.visibility === 'public' ? 'It was listed before moderators read every version, and none has read this one yet' : 'No moderator has read this version. Whoever sent you the link made it theirs to share'}>not reviewed</span>}
         {/* Installed rows say on or off with their switch (stage 185); the chip is for the Market. */}
         {skill.installed && where !== 'installed' && <span className="plugin-state is-on">installed</span>}
         {skill.updateAvailable && <span className="plugin-state skill-update">update</span>}
@@ -163,15 +116,17 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
           </a>{skill.source.license ? ` · ${skill.source.license}` : ' · no licence'}
         </div>
       )}
-      {skill.takenDown && <div className="plugin-when">A moderator took this skill down. Only you can see it.</div>}
-      {skill.view && skill.mine && skill.visibility !== 'private' && (
-        <div className="plugin-when">
-          {skill.view.reviewed ? 'A moderator reviewed this version\'s view: it opens for the people who install it.'
-            : 'Its view opens for other people only once a moderator reviews this version; its tools work meanwhile.'}
-        </div>
+      {line?.says && <div className="plugin-when">{line.says}</div>}
+      {skill.problem && <div className="plugin-when">Not in your turns: {skill.problem}.</div>}
+      {skill.stopped && (
+        <div className="plugin-when">A moderator took down the version you installed, so it is not in your turns.{skill.updateAvailable && ' Update it to have the one they approved since.'}</div>
+      )}
+      {skill.installedAs && <div className="plugin-when">The version you installed is called <code>{skill.installedAs}</code>.</div>}
+      {skill.view && skill.shareToken && !(skill.listing?.listed && skill.listing.current) && (
+        <div className="plugin-when">Whoever has your link can use its tool. Its view opens for them once a moderator approves this version.</div>
       )}
       {skill.view?.held && (
-        <div className="plugin-when">Its view opens once a moderator reviews the version you installed; its tools work meanwhile.</div>
+        <div className="plugin-when">Its view opens once a moderator approves the version you installed. Its tool works meanwhile.</div>
       )}
       <div className="skill-actions">
         <button type="button" className="demoback" aria-expanded={open} onClick={onToggle}>
@@ -217,65 +172,31 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
           <button type="button" className="demoback" disabled={busy}
                   onClick={() => act(() => uninstallSkill(cfg, skill.id), `Uninstalled ${skill.name}.`)}>Uninstall</button>
         )}
-        {/* What other frontend plugins can do with an item (the views plugin opens a plugin's
-            view): once it is installed, or, for its author, before (a preview, stage 167). Each
-            action's label decides; null shows nothing. */}
-        {(skill.installed || skill.mine || skill.view?.reviewable) && host.slots.entries('tools.item.actions').map((e, i) => {
-          const action = e.item as { label(s: SkillView): string | null; run(s: SkillView, shell: Shell): Promise<void> | void };
-          const label = action.label(skill);
-          return label ? (
-            <button key={`${e.plugin}:${i}`} type="button" className="demoback plugin-open" disabled={busy}
-                    onClick={async () => {
-                      setBusy(true); setNote('');
-                      try { await action.run(skill, shell); } catch (err: any) { setNote(String(err?.message || err)); }
-                      finally { setBusy(false); }
-                    }}>{label}</button>
-          ) : null;
-        })}
-        {!skill.mine && !reporting && (
-          <button type="button" className="demoback" disabled={busy}
-                  title="Tell the moderators what is wrong with it"
-                  onClick={() => { setReporting(true); setNote(''); }}>{skill.reportedByMe ? 'Reported · edit' : 'Report'}</button>
-        )}
-        {canModerate && skill.visibility === 'public' && (
-          <button type="button" className="demoback" disabled={busy}
-                  title={skill.verified ? 'Remove the badge from this version' : `Verify version ${short(skill.version)}: you read it and it does what it says`}
-                  onClick={() => act(() => setSkillVerified(cfg, skill.id, !skill.verified),
-                                     skill.verified ? `Removed the badge from ${skill.name}.` : `Verified ${skill.name} at ${short(skill.version)}.`)}>
-            {skill.verified ? 'Remove badge' : 'Verify'}</button>
+        {/* Its view: once it is installed, or, for its author, before (a preview, stage 167). */}
+        <ItemActions item={skill} busy={busy} attempt={attempt} />
+        {!skill.mine && (
+          <ReportButton cfg={cfg} id={skill.id} name={skill.name} reported={skill.reportedByMe} busy={busy} onDone={onChanged} />
         )}
         {skill.mine && skill.source?.kind === 'github' && (
-          <button type="button" className="demoback" disabled={busy} onClick={async () => {
-            setBusy(true); setNote('');
-            try {
-              const c = await checkGithub(cfg, skill.id);
-              if (!c.changed) setNote(c.note || `Up to date with ${skill.source?.repo} @ ${short(c.latest)}.`);
-              else if (window.confirm(`${skill.source?.repo} has a newer version at ${short(c.latest)}. `
-                + 'Take it as a new version? People who installed this skill keep theirs until they update.')) {
-                await updateFromGithub(cfg, skill.id);
-                onChanged(`${skill.name} now matches ${short(c.latest)}.`);
-              } else setNote(`A newer version is at ${short(c.latest)}; nothing was changed.`);
-            } catch (e: any) { setNote(String(e?.message || e)); }
-            finally { setBusy(false); }
-          }}>Check for updates</button>
+          <button type="button" className="demoback" disabled={busy} onClick={() => attempt(async () => {
+            const c = await checkGithub(cfg, skill.id);
+            if (!c.changed) setNote(c.note || `Up to date with ${skill.source?.repo} @ ${short(c.latest)}.`);
+            else if (window.confirm(`${skill.source?.repo} has a newer version at ${short(c.latest)}. `
+              + 'Take it as a new version? People who installed this skill keep theirs until they update.')) {
+              await updateFromGithub(cfg, skill.id);
+              onChanged(`${skill.name} now matches ${short(c.latest)}.`);
+            } else setNote(`A newer version is at ${short(c.latest)}; nothing was changed.`);
+          })}>Check for updates</button>
         )}
         {skill.mine && (
           <>
-            {/* A plugin with a view can be shared and listed (stage 297); its page opens for
-                someone else only at a version a moderator reviewed, which the server enforces
-                (user_skills.view_page). */}
-            {canShare && <button type="button" className="demoback" disabled={busy} onClick={copyLink}>Copy link</button>}
-            {skill.visibility === 'link' && (
+            {canShare && !skill.takenDown && <button type="button" className="demoback" disabled={busy} onClick={copyLink}>Copy link</button>}
+            {skill.shareToken && (
               <button type="button" className="demoback" disabled={busy}
                       onClick={() => act(() => unshareSkill(cfg, skill.id), 'Link revoked.')}>Revoke link</button>
             )}
-            {(canShare || skill.visibility === 'public') && (
-              <button type="button" className="demoback" disabled={busy || skill.takenDown}
-                      onClick={() => act(() => setSkillPublic(cfg, skill.id, skill.visibility !== 'public'),
-                                         skill.visibility === 'public' ? 'Unlisted.' : 'Listed in the market.')}>
-                {skill.visibility === 'public' ? 'Unlist' : 'List in market'}
-              </button>
-            )}
+            <OwnerButtons cfg={cfg} id={skill.id} name={skill.name} line={line!} busy={busy}
+                          act={(run) => void attempt(async () => onChanged(await run()))} />
             <a className="demoback" href={skillExportUrl(cfg, skill.id)} download>Download</a>
             <button type="button" className="demoback danger" disabled={busy}
                     onClick={() => {
@@ -286,94 +207,14 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
           </>
         )}
       </div>
-      {reporting && <ReportForm skill={skill} cfg={cfg} onCancel={() => setReporting(false)}
-                                onDone={(m) => { setReporting(false); onChanged(m); }} />}
       {note && <div className="plugin-when skill-note" role="status">{note}</div>}
       {open && (
         <div className="skill-detail">
-          {!detail ? <p className="plugin-when">Loading…</p> : (
-            <>
-              <Issues issues={detail.issues || []} />
-              <div className="plugin-when">
-                {detail.files.length} file{detail.files.length === 1 ? '' : 's'}:{' '}
-                {detail.files.map((f) => (f.language ? `${f.path} (${f.language})` : f.path)).join(', ')}
-                {detail.license ? ` · licence ${detail.license}` : ''}
-                {detail.compatibility ? ` · ${detail.compatibility}` : ''}
-              </div>
-              {detail.kind === 'plugin' ? (
-                <>
-                  {/* What will run, whole: the manifest, the code, and the tests with what the host found. */}
-                  {detail.verification?.cases?.length ? (
-                    <ul className="skill-issues">
-                      {detail.verification.cases.map((c) => (
-                        <li key={c.name} className={c.ok ? 'is-ok' : 'is-error'}>{c.ok ? 'passed' : 'failed'}: {c.name}</li>
-                      ))}
-                    </ul>
-                  ) : null}
-                  {detail.verification?.reproduces?.claims?.length ? (
-                    <ul className="skill-issues">
-                      {detail.verification.reproduces.claims.map((c) => {
-                        const r = detail.verification!.reproduces!;
-                        const where = r.paper ? `its copy of the paper ${r.paper.slice(0, 12)}`
-                          : `${c.path} of ${r.repo} at ${(r.commit || '').slice(0, 10)}`;
-                        return (
-                          <li key={c.case} className="is-ok"
-                              title={`The host read ${where} and found these words; the test "${c.case}" checks that number and passes.`}>
-                            reproduces {r.paper ? 'the paper' : c.path}: “{c.quote}”
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  ) : null}
-                  {detail.verification?.not_reproduced ? (
-                    <div className="plugin-when" title="The host's label: it checked that no test claims a number the source reports.">{detail.verification.not_reproduced}</div>
-                  ) : null}
-                  {detail.verification?.reproduction_unchecked ? (
-                    <div className="plugin-when">A claim to reproduce its source was not checked: {detail.verification.reproduction_unchecked}</div>
-                  ) : null}
-                  {detail.provenance?.from ? (
-                    <div className="plugin-when" title="As its author declared it. The host verified the tests above, not this statement.">
-                      Made from {detail.provenance.from === 'conversation' ? 'a conversation' : `a ${detail.provenance.from}`}
-                      {detail.provenance.repo ? ` · ${detail.provenance.repo}` : ''}
-                      {detail.provenance.commit ? ` @ ${detail.provenance.commit.slice(0, 10)}` : ''}
-                      {detail.provenance.path ? ` · ${detail.provenance.path}` : ''}
-                      {detail.provenance.doi ? ` · doi ${detail.provenance.doi}` : ''}
-                      {detail.provenance.note ? `. ${detail.provenance.note}` : ''}
-                    </div>
-                  ) : null}
-                  {detail.network?.hosts.length ? (
-                    <>
-                      <div className="plugin-when">{detail.network.allows}</div>
-                      <ul className="skill-issues">
-                        {detail.network.hosts.map((h) => <li key={h} className="is-warning"><code>{h}</code></li>)}
-                      </ul>
-                    </>
-                  ) : null}
-                  {detail.view ? (
-                    <>
-                      <div className="plugin-when">
-                        Its view, “{detail.view.title}”, is a page its author wrote. It runs in a frame with no
-                        network and no access to this app or your sign-in. Installing lets it:
-                      </div>
-                      <ul className="skill-issues">
-                        {detail.view.capabilities.length
-                          ? detail.view.capabilities.map((c) => <li key={c.id} className="is-warning">{c.allows} <code>{c.id}</code></li>)
-                          : <li className="is-ok">nothing outside itself</li>}
-                      </ul>
-                    </>
-                  ) : null}
-                  <div className="plugin-when">plugin.json</div>
-                  <pre className="skill-md">{detail.pluginJson}</pre>
-                  {detail.entrySource ? <><div className="plugin-when">code</div><pre className="skill-md">{detail.entrySource}</pre></> : null}
-                  {detail.testsJson ? <><div className="plugin-when">tests.json</div><pre className="skill-md">{detail.testsJson}</pre></> : null}
-                  {detail.viewSource ? <><div className="plugin-when">the view's page ({detail.view?.entry})</div><pre className="skill-md">{detail.viewSource}</pre></> : null}
-                  {detail.skillMd ? <><div className="plugin-when">SKILL.md</div><pre className="skill-md">{detail.skillMd}</pre></> : null}
-                </>
-              ) : (
-                /* The whole SKILL.md (or AGENT.md), because it is what the model will read once this is installed. */
-                <pre className="skill-md">{detail.skillMd}</pre>
-              )}
-            </>
+          {!detail ? <p className="plugin-when">Loading…</p> : <ItemDetail detail={detail} cfg={cfg} />}
+          {detail && canModerate && !skill.mine && skill.visibility === 'public' && (
+            <div className="skill-actions">
+              <TakeDownButton cfg={cfg} id={skill.id} name={skill.name} busy={busy} onDone={onChanged} />
+            </div>
           )}
         </div>
       )}
@@ -381,56 +222,9 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
   );
 }
 
-/** The moderators' queue (stage 224): items with open reports, the most reported first. A
- *  moderator dismisses the reports or takes the item down; either closes them. */
-function ReportsQueue({ cfg, onChanged }: { cfg: AgentConfig; onChanged: (note?: string) => void }) {
-  const [items, setItems] = useState<ReportItem[] | null>(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const load = useCallback(() => {
-    listReports(cfg).then((i) => { setItems(i); setError(''); }).catch((e) => setError(String(e?.message || e)));
-  }, [cfg]);
-  useEffect(() => { load(); }, [load]);
-  const act = async (run: () => Promise<unknown>, done: string) => {
-    setBusy(true); setError('');
-    try { await run(); load(); onChanged(done); } catch (e: any) { setError(String(e?.message || e)); }
-    finally { setBusy(false); }
-  };
-  if (error) return <p className="skill-error" role="alert">{error}</p>;
-  if (!items) return <p className="pluginempty">Loading reports…</p>;
-  if (!items.length) return <p className="plugin-when">No open reports.</p>;
-  return (
-    <ul className="plugin-rows" aria-label="Reports">
-      {items.map(({ skill, open, reports }) => (
-        <li key={skill.id} className={`plugin-row skill-row${skill.takenDown ? ' is-off' : ''}`}>
-          <div className="plugin-head">
-            <code className="plugin-id">{skill.name}</code>
-            {skill.verified && <VerifiedBadge />}
-            <span className="plugin-kind">by {skill.author || 'unknown'}</span>
-            <span className={`plugin-kind skill-vis is-${skill.visibility}`}>{skill.takenDown ? 'taken down' : skill.visibility}</span>
-            <span className="plugin-state skill-update">{open} report{open === 1 ? '' : 's'}</span>
-          </div>
-          <div className="plugin-about">{skill.description}</div>
-          <ul className="skill-issues">
-            {reports.map((r, i) => <li key={i} className="is-warning">{r.reason} <span className="muted">· {r.at.slice(0, 10)}</span></li>)}
-          </ul>
-          <div className="skill-actions">
-            {!skill.takenDown && (
-              <button type="button" className="demoback danger" disabled={busy}
-                      onClick={() => act(() => resolveReports(cfg, skill.id, 'takedown'),
-                                         `Took ${skill.name} down. Only its owner sees it now; installers lose it on their next turn.`)}>Take down</button>
-            )}
-            <button type="button" className="demoback" disabled={busy}
-                    onClick={() => act(() => resolveReports(cfg, skill.id, 'dismiss'), `Dismissed the reports on ${skill.name}.`)}>Dismiss</button>
-          </div>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/** An owner's notices (stage 291): what a moderator did to their items. Read with the listing. */
-function Notices({ cfg, notices, onChanged }: { cfg: AgentConfig; notices: SkillNotice[]; onChanged: (note?: string) => void }) {
+/** An owner's notices (stage 291): what a moderator decided about their items, workflows too. Read with
+ *  the listing. */
+function Notices({ cfg, notices, onChanged }: { cfg: AgentConfig; notices: Notice[]; onChanged: (note?: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   if (!notices.length) return null;
@@ -447,8 +241,8 @@ function Notices({ cfg, notices, onChanged }: { cfg: AgentConfig; notices: Skill
       </p>
       <ul className="skill-issues">
         {notices.map((n) => (
-          <li key={n.id} className={n.kind === 'taken_down' ? 'is-warning' : ''}>
-            {n.text} <span className="muted">· {n.at.slice(0, 10)}</span>{' '}
+          <li key={n.id} className={['taken_down', 'sent_back'].includes(n.kind) ? 'is-warning' : ''}>
+            {n.text}{n.reason && ` They wrote: “${n.reason}”`} ({n.at.slice(0, 10)}){' '}
             <button type="button" className="demoback" disabled={busy} onClick={() => read([n.id])}>Got it</button>
           </li>
         ))}
@@ -531,7 +325,7 @@ function AddSkill({ cfg, canShare, onAdded }: { cfg: AgentConfig; canShare: bool
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [issues, setIssues] = useState<SkillIssue[]>([]);
+  const [issues, setIssues] = useState<Issue[]>([]);
   // The pasted text is a subagent definition (AGENT.md, stage 130), not a SKILL.md.
   const [asAgent, setAsAgent] = useState(false);
 
@@ -546,7 +340,7 @@ function AddSkill({ cfg, canShare, onAdded }: { cfg: AgentConfig; canShare: bool
       onAdded(`Added ${made.name}. It is installed for you, and ${canShare ? 'private until you share it' : 'only you see it'}.`);
     } catch (e: any) {
       setError(String(e?.message || e));
-      if (e instanceof SkillRefused) setIssues(e.issues);
+      if (e instanceof StoreRefused) setIssues(e.issues);
     } finally { setBusy(false); }
   };
   const close = () => { setOpen(false); setError(''); setIssues([]); };
@@ -592,7 +386,7 @@ function AddSkill({ cfg, canShare, onAdded }: { cfg: AgentConfig; canShare: bool
   );
 }
 
-export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed, query = '' }: Props) {
+export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed, onListing, query = '' }: Props) {
   const [listing, setListing] = useState<SkillListing | null | undefined>(undefined);
   const [openId, setOpenId] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -601,8 +395,8 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
   const refresh = useCallback((msg?: string) => {
     if (msg !== undefined) setNote(msg);
     if (!live) { setListing(null); return; }
-    listSkills(cfg).then(setListing);
-  }, [cfg, live]);
+    listSkills(cfg).then((l) => { setListing(l); if (l) onListing?.(l); });
+  }, [cfg, live, onListing]);
 
   useEffect(() => { refresh(); }, [refresh, where]);
 
@@ -638,23 +432,15 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
     return (
       <>
         {note && <p className="plugin-when skill-note" role="status">{note}</p>}
-        {listing.canModerate && (
-          <>
-            <p className="plugintally">Reports to moderate
-              {(listing.moderation?.new || 0) > 0 && <span className="plugin-state skill-update"> {listing.moderation!.new} new</span>}</p>
-            <ReportsQueue cfg={cfg} onChanged={refresh} />
-            <p className="plugintally">Listed</p>
-          </>
-        )}
         {listing.market.length && !market.length ? <p className="pluginempty">Nothing listed matches “{query.trim()}”.</p>
           : listing.market.length ? <ul className="plugin-rows">{market.map(row)}</ul> : (
           <div className="pluginempty">
             <p><strong>No shared skills yet.</strong></p>
-            <p>Skills people list publicly appear here, to read in full and install. Installing one
-              adds it to your agent only, at the version you installed.</p>
+            <p>What people list for everyone appears here, once a moderator approved it, to read in full
+              and install. Installing one adds it to your agent only, at the version you installed.</p>
           </div>
         )}
-        <p className="plugin-foot">Skills and tools people listed publicly. A tool is listed only after the host ran its tests and they checked a value. A view opens for the people who install it only at a version a moderator reviewed.</p>
+        <p className="plugin-foot">Skills and tools people listed for everyone. A moderator read and approved each version you see here{market.some((s) => s.reviewed === false) ? ', but for one that says “not reviewed”' : ''}, and the host ran the tests of each tool.</p>
       </>
     );
   }
@@ -688,6 +474,20 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
         return shown.length ? <ul className="plugin-rows">{shown.map(row)}</ul>
           : <p className="pluginempty">None of your skills or tools match “{query.trim()}”.</p>;
       })()}
+      {!!listing.lost?.length && (
+        <ul className="plugin-rows" aria-label="Not in your turns any more">
+          {listing.lost.filter((x) => matches(query, [x.name])).map((x) => (
+            <li key={x.id} className="plugin-row is-off">
+              <div className="plugin-head"><code className="plugin-id">{x.name}</code></div>
+              <div className="plugin-when">{x.takenDown ? 'A moderator took it down' : 'It is not shared any more'}, so it is not in your turns.</div>
+              <div className="skill-actions">
+                <button type="button" className="demoback" title="Take it off this list"
+                        onClick={() => uninstallSkill(cfg, x.id).then(() => refresh(''), (e) => setNote(String(e?.message || e)))}>Remove</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </>
   );
 }

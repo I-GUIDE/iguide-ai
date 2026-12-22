@@ -11,8 +11,8 @@ Three ways to see one, and only these:
 - **link**: the owner made a share link. Another signed-in user who opens the link gets the
   example in their "Shared with me" list. That entry remembers the token it was opened with, so
   revoking the link (which drops the token) takes the example away from everyone it reached.
-- **published**: an admin (role at or below ``AGENT_EXAMPLES_PUBLISH_ROLE``, default 2 =
-  Admin) published it, and it is listed for every caller, beside the built-in examples.
+- **listed**: a moderator approved it (``agent_runtime/catalogue.py``), and every caller sees that
+  version beside the built-in examples. An edit is a new version, which waits until it is approved too.
 
 Anything else answers as if the id did not exist (``NotFound``, a 404), as files and
 conversations do: a 403 would confirm the id and make the routes an enumeration oracle.
@@ -20,9 +20,10 @@ conversations do: a 403 would confirm the id and make the routes an enumeration 
 Where it lives: ``<AGENT_FILE_STORAGE_ROOT>/examples/``, on the same volume as the file store,
 so it survives a rebuild and works in every mode, local included::
 
-    defs/<example_id>.json        the definition
-    files/<example_id>/<name>     its data files
-    shared/<user digest>.json     one user's "Shared with me" list
+    defs/<example_id>.json                 the definition, as its latest version is
+    files/<example_id>/<name>              that version's data files
+    versions/<example_id>/<version>/       an earlier version that is listed or waits: about.json, files/
+    shared/<user digest>.json              one user's "Shared with me" list
 
 The data files are NOT file-store records. Running an example uploads them into the runner's
 own conversation through the ordinary upload route, so the file store's owner and conversation
@@ -31,27 +32,22 @@ not read before.
 """
 from __future__ import annotations
 
-import hashlib
-import json
 import os
 import re
 import secrets
 import shutil
-import threading
-import time
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, BinaryIO, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, BinaryIO, Dict, Iterable, List, Optional, Tuple
 
 from werkzeug.utils import secure_filename
 
-try:  # POSIX only; on Windows the in-process lock is all there is
-    import fcntl
-except ImportError:  # pragma: no cover - not exercised on the deployment
-    fcntl = None  # type: ignore[assignment]
-
-from agent_runtime import access
+from agent_runtime import access, catalogue
+from agent_runtime.catalogue import (Invalid, LimitReached, NotFound, NotOpen, OneWriter, SignInRequired,
+                                     StoreError, digest as _digest, now as _now, read_json as _read_json,
+                                     write_json as _write_json)
 from agent_runtime.file_store import storage_root
+
+ExampleError = StoreError
 
 # --- limits -------------------------------------------------------------------------------
 # Every limit is an env var so a deployment can move it without a release. The defaults are
@@ -96,47 +92,15 @@ def max_bytes() -> int:
     return _int_env("AGENT_EXAMPLES_MAX_MB", 100) * 1024 * 1024
 
 
-def publish_role() -> int:
-    """The role an admin needs to publish (lower is more privileged, as the platform counts)."""
-    return _int_env("AGENT_EXAMPLES_PUBLISH_ROLE", 2)
-
-
 def limits() -> Dict[str, int]:
     return {"maxExamples": max_examples_per_user(), "maxSteps": max_steps(),
             "maxFiles": max_files(), "maxBytes": max_bytes()}
 
 
-# --- errors -------------------------------------------------------------------------------
-
-class ExampleError(Exception):
-    status = 400
-
-
-class Invalid(ExampleError):
-    status = 400
-
-
-class NotFound(ExampleError):
-    status = 404
-
-
-class Forbidden(ExampleError):
-    """Only for what the CALLER may do (publish), never for whether an example exists."""
-    status = 403
-
-
-class SignInRequired(Forbidden):
-    """The deployment identified nobody (dev, demo, a service caller): nothing to own with."""
-
-
-class LimitReached(ExampleError):
-    status = 413
-
-
 # --- paths and locking -----------------------------------------------------------------------
 
 _ID_RE = re.compile(r"^ex_[0-9a-f]{16}$")
-_LOCK = threading.Lock()
+_VERSION_RE = re.compile(r"^[1-9][0-9]{0,8}$")
 
 
 def _root() -> Path:
@@ -158,8 +122,7 @@ def _files_dir(example_id: str) -> Path:
 def _shared_path(user_id: str) -> Path:
     path = _root() / "shared"
     path.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha256(str(user_id).encode("utf-8")).hexdigest()[:32]
-    return path / f"{digest}.json"
+    return path / f"{_digest(user_id)}.json"
 
 
 def _def_path(example_id: str) -> Path:
@@ -168,50 +131,102 @@ def _def_path(example_id: str) -> Path:
     return _defs_dir() / f"{example_id}.json"
 
 
-@contextmanager
-def _locked() -> Iterator[None]:
-    """One writer at a time: threads by the lock, gunicorn workers by flock on a lock file."""
-    with _LOCK:
-        if fcntl is None:
-            yield
-            return
-        with open(_root() / ".lock", "a+") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+_locked = OneWriter(lambda: _root() / ".lock")
 
 
-def _write_json(path: Path, value: Any) -> None:
-    """Atomic: a reader sees the old file or the new one, never half of one."""
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=True, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+def _numbered(example: Dict[str, Any]) -> Dict[str, Any]:
+    """A definition from before versions (stage 367) as its first: what an admin published was approved by that."""
+    if "version" not in example:
+        example.update(version="1", format=1, kind="workflow", public=bool(example.get("published")))
+        example.setdefault("plugins", [])
+        if example["public"]:
+            example.update(listed_version="1", approved=["1"])
+    return example
 
 
 def _read_def(example_id: str) -> Dict[str, Any]:
-    path = _def_path(example_id)
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise NotFound("unknown example") from None
-    except ValueError:
-        raise NotFound("unknown example") from None
+    example = _read_json(_def_path(example_id), None)
+    if not isinstance(example, dict):
+        raise NotFound("unknown example")
+    return _numbered(example)
+
+
+def _write_def(example: Dict[str, Any]) -> None:
+    # `published` is what a release from before stage 367 reads, and it shows everyone the latest version. So
+    # it is only told of a listing while that is the version a moderator approved.
+    latest = catalogue.listed_version(example) == example["version"]
+    _write_json(_def_path(example["id"]), {**example, "published": latest})
 
 
 def _all_defs() -> List[Dict[str, Any]]:
-    out = []
-    for path in _defs_dir().glob("ex_*.json"):
+    out = (_read_json(path, None) for path in _defs_dir().glob("ex_*.json"))
+    return [_numbered(e) for e in out if isinstance(e, dict) and _ID_RE.match(str(e.get("id")))]
+
+
+# --- one version of an example -------------------------------------------------------------
+
+_VERSION_FIELDS = ("title", "description", "category", "tags", "steps", "plugins", "format", "files", "version",
+                   "updated_at")
+
+
+def _version_dir(example_id: str, version: Any) -> Path:
+    if not _ID_RE.match(str(example_id or "")) or not _VERSION_RE.match(str(version or "")):
+        raise NotFound("unknown version")
+    return _root() / "versions" / example_id / str(version)
+
+
+def _at(example: Dict[str, Any], version: Any) -> Dict[str, Any]:
+    """The example as its *version* is. An ``earlier`` one has its fields and its files elsewhere."""
+    version = str(version or "")
+    if version != example.get("version"):
+        example = _read_def(example["id"])     # *example* may be an earlier version itself
+    if version == example.get("version"):
+        return example
+    about = _read_json(_version_dir(example["id"], version) / "about.json", None)
+    if about is None:
+        raise NotFound("unknown version")
+    return {**example, **about, "earlier": True}
+
+
+def _folder(example: Dict[str, Any]) -> Path:
+    if example.get("earlier"):
+        return _version_dir(example["id"], example["version"]) / "files"
+    return _files_dir(example["id"])
+
+
+def _contents(example: Dict[str, Any], version: Any) -> Dict[str, Any]:
+    """What a moderator compares: the text of a version, and its data files."""
+    shown = _at(example, version)
+    steps = [f"{n}. {s['label']}\n{s['prompt']}\n" for n, s in enumerate(shown.get("steps") or [], 1)]
+    told = [f"Title: {shown.get('title')}", f"Category: {shown.get('category')}",
+            f"Tags: {', '.join(shown.get('tags') or [])}", f"Tools: {', '.join(shown.get('plugins') or [])}", "",
+            shown.get("description") or "", "", *steps]
+    return {"the workflow": "\n".join(told).encode("utf-8"),
+            **{f["name"]: _folder(shown) / f["name"] for f in shown.get("files") or []}}
+
+
+def _keep_version(example: Dict[str, Any]) -> None:
+    """Keep the version an edit replaces, while everyone sees it or it waits for a moderator. Its files are
+    linked, not copied: an edit puts new ones in their place and never writes into one."""
+    if example["version"] not in (catalogue.listed_version(example), catalogue.waiting(example)):
+        return
+    kept = _version_dir(example["id"], example["version"])
+    shutil.rmtree(kept, ignore_errors=True)
+    (kept / "files").mkdir(parents=True)
+    for f in example.get("files") or []:
         try:
-            out.append(json.loads(path.read_text(encoding="utf-8")))
-        except Exception:  # noqa: BLE001 - one unreadable definition must not hide the rest
-            continue
-    return out
+            os.link(_files_dir(example["id"]) / f["name"], kept / "files" / f["name"])
+        except OSError:      # a file system without links
+            shutil.copy2(_files_dir(example["id"]) / f["name"], kept / "files" / f["name"])
+    _write_json(kept / "about.json", {k: example[k] for k in _VERSION_FIELDS if k in example})
 
 
-def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+def _prune_versions(example: Dict[str, Any]) -> None:
+    keep = (catalogue.listed_version(example), catalogue.waiting(example))
+    base = _root() / "versions" / example["id"]
+    for child in base.iterdir() if base.is_dir() else []:
+        if child.name not in keep:
+            shutil.rmtree(child, ignore_errors=True)
 
 
 # --- validation ---------------------------------------------------------------------------
@@ -233,6 +248,9 @@ def validate_definition(data: Any) -> Dict[str, Any]:
     """The fields a user may set, cleaned. Raises ``Invalid`` naming the first bad field."""
     if not isinstance(data, dict):
         raise Invalid("the example must be a JSON object")
+    problem = catalogue.format_problem(data.get("format"))
+    if problem:
+        raise Invalid(problem)
     title = _text(data.get("title"), "title", MAX_TITLE, required=True)
     description = _text(data.get("description", data.get("blurb")), "description", MAX_DESCRIPTION)
     # Free text, not a fixed list: the categories live in the client (DEMO_CATEGORIES), and a
@@ -277,7 +295,12 @@ def validate_definition(data: Any) -> Dict[str, Any]:
     if len(plugins) > MAX_PLUGINS:
         raise Invalid(f"at most {MAX_PLUGINS} plugins")
     return {"title": title, "description": description, "category": category,
-            "tags": tags, "steps": steps, "plugins": plugins}
+            "tags": tags, "steps": steps, "plugins": plugins, "format": int(data.get("format") or 1)}
+
+
+def _check_listable(example: Dict[str, Any]) -> None:
+    """The host's checks before everyone can have it: it may have been kept under other limits."""
+    validate_definition(example)
 
 
 def _check_plugins(user: Any, plugins: Iterable[str]) -> None:
@@ -325,21 +348,13 @@ def _uid(user: Any) -> Optional[str]:
     return str(value) if value else None
 
 
-def is_admin(user: Any) -> bool:
-    role = getattr(user, "role", None)
-    return isinstance(role, int) and not isinstance(role, bool) and role <= publish_role()
-
-
 def _is_owner(example: Dict[str, Any], user: Any) -> bool:
     uid = _uid(user)
     return bool(uid) and example.get("owner_id") == uid
 
 
 def _shared_list(user_id: str) -> List[Dict[str, Any]]:
-    try:
-        value = json.loads(_shared_path(user_id).read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
-        return []
+    value = _read_json(_shared_path(user_id), [])
     return [e for e in value if isinstance(e, dict)] if isinstance(value, list) else []
 
 
@@ -352,8 +367,15 @@ def _reached_by_link(example: Dict[str, Any], user: Any) -> bool:
                for e in _shared_list(uid))
 
 
+#: One that is listed is for everyone, so a release can bring workflows its moderators wrote and share no others.
+LISTED_WITHOUT_SHARING = True
+
+
 def _can_view(example: Dict[str, Any], user: Any) -> bool:
-    return bool(example.get("published")) or _is_owner(example, user) or _reached_by_link(example, user)
+    if _is_owner(example, user) or example.get("taken_down"):
+        return _is_owner(example, user)
+    return (bool(example.get("public")) or _reached_by_link(example, user)
+            or (bool(example.get("asked")) and catalogue.is_moderator(user)))
 
 
 def _owned(example_id: str, user: Any) -> Dict[str, Any]:
@@ -366,16 +388,18 @@ def _owned(example_id: str, user: Any) -> Dict[str, Any]:
 
 
 def visibility(example: Dict[str, Any]) -> str:
-    if example.get("published"):
+    if example.get("public"):
         return "published"
     return "link" if example.get("share_token") else "private"
 
 
-def view(example: Dict[str, Any], user: Any) -> Dict[str, Any]:
-    """What a client is sent. The owner's id never leaves the server (a platform id is a CILogon
-    URL, which names a person), and only the owner sees the share token."""
+def view(example: Dict[str, Any], user: Any, *, full: bool = False) -> Dict[str, Any]:
+    """What a client is sent, about the version *example* is; it is always whole. The owner's id never
+    leaves the server (a platform id is a CILogon URL, which names a person), and only the owner sees
+    the share token."""
     mine = _is_owner(example, user)
     eid = example["id"]
+    at = f"?version={example['version']}" if example.get("earlier") else ""
     body = {
         "id": eid,
         "source": "user",
@@ -387,18 +411,21 @@ def view(example: Dict[str, Any], user: Any) -> Dict[str, Any]:
         # The plugins it needs (stage 225), resolved for this viewer. Naming one installs nothing.
         "plugins": _plugins_view(example, user),
         "files": [{"name": f["name"], "bytes": int(f.get("bytes") or 0),
-                   "url": f"/agent/examples/{eid}/files/{f['name']}"}
+                   "url": f"/agent/examples/{eid}/files/{f['name']}{at}"}
                   for f in example.get("files") or []],
         "mine": mine,
         "visibility": visibility(example),
-        "published": bool(example.get("published")),
+        "published": bool(example.get("public")),
+        "version": example["version"],
+        "format": example.get("format") or 1,
         "createdAt": example.get("created_at"),
         "updatedAt": example.get("updated_at"),
     }
     if mine:
-        body["shareToken"] = example.get("share_token")
-        if example.get("unpublished_by_edit"):
-            body["unpublishedByEdit"] = example["unpublished_by_edit"]
+        body.update(shareToken=example.get("share_token"), takenDown=bool(example.get("taken_down")),
+                    listing=catalogue.standing(example))
+    elif _uid(user):
+        body["reportedByMe"] = catalogue.reported_by(user, eid)
     if example.get("copied_from"):
         body["copiedFrom"] = example["copied_from"]
     return body
@@ -467,15 +494,13 @@ def _prune_files(example_id: str, keep: Iterable[str]) -> None:
             path.unlink(missing_ok=True)
 
 
-def file_path(example_id: str, name: str, user: Any) -> Path:
-    """A data file of an example the caller can see."""
-    example = _read_def(example_id)
-    if not _can_view(example, user):
-        raise NotFound("unknown example")
+def file_path(example_id: str, name: str, user: Any, version: Any = None) -> Path:
+    """A data file of an example the caller can see, of the version they are shown or may read."""
+    example = get(user, example_id, version)
     if name not in {f["name"] for f in example.get("files") or []}:
         raise NotFound("unknown file")
-    path = (_files_dir(example_id) / name).resolve()
-    if path.parent != _files_dir(example_id).resolve() or not path.is_file():
+    path = (_folder(example) / name).resolve()
+    if path.parent != _folder(example).resolve() or not path.is_file():
         raise NotFound("unknown file")
     return path
 
@@ -487,7 +512,7 @@ def _require_user(user: Any, right: str = "") -> str:
     if not uid:
         raise SignInRequired("sign in to create or change your own examples")
     if right and not access.may(user, right):
-        raise Forbidden(access.refusal(right))
+        raise NotOpen(access.refusal(right))
     return uid
 
 
@@ -507,37 +532,34 @@ def create(user: Any, data: Any, uploads: Iterable[Tuple[str, BinaryIO]] = ()) -
             shutil.rmtree(_files_dir(example_id), ignore_errors=True)
             raise
         now = _now()
-        example = {"id": example_id, "owner_id": uid, **clean, "files": files,
-                   "share_token": None, "published": False,
+        example = {"id": example_id, "owner_id": uid, "kind": "workflow", "version": "1", **clean,
+                   "files": files, "share_token": None, "public": False,
                    "created_at": now, "updated_at": now}
-        _write_json(_def_path(example_id), example)
+        _write_def(example)
     return example
 
 
 def update(user: Any, example_id: str, data: Any, keep_files: Optional[Iterable[str]] = None,
            uploads: Iterable[Tuple[str, BinaryIO]] = ()) -> Dict[str, Any]:
     """Replace the editable fields. ``keep_files`` names the existing files to keep (None keeps
-    all); ``uploads`` adds or replaces files.
-
-    Editing a published example unpublishes it unless the editor may publish: an admin approved
-    what it said, and an edit afterwards would otherwise change what everyone sees without that
-    approval."""
+    all); ``uploads`` adds or replaces files. A change is a new version: one that is listed or waits
+    for a moderator stays as it was."""
     _require_user(user)
+    uploads = list(uploads)
     clean = validate_definition(data)
     _check_plugins(user, clean["plugins"])
     with _locked():
         example = _owned(example_id, user)
         current = list(example.get("files") or [])
         kept = current if keep_files is None else [f for f in current if f["name"] in set(keep_files)]
+        if kept == current and not uploads and all(example.get(k) == v for k, v in clean.items()):
+            return example
+        _keep_version(example)
         files = _store_files(example_id, kept, uploads)
         _prune_files(example_id, [f["name"] for f in files])
-        example.update(clean)
-        example["files"] = files
-        example["updated_at"] = _now()
-        if example.get("published") and not is_admin(user):
-            example["published"] = False
-            example["unpublished_by_edit"] = example["updated_at"]
-        _write_json(_def_path(example_id), example)
+        example.update(clean, files=files, version=str(int(example["version"]) + 1), updated_at=_now())
+        _write_def(example)
+        _prune_versions(example)
     return example
 
 
@@ -545,30 +567,36 @@ def delete(user: Any, example_id: str) -> None:
     with _locked():
         _owned(example_id, user)
         _def_path(example_id).unlink(missing_ok=True)
+        catalogue.forget(example_id)
         shutil.rmtree(_files_dir(example_id), ignore_errors=True)
+        shutil.rmtree(_root() / "versions" / example_id, ignore_errors=True)
 
 
-def get(user: Any, example_id: str) -> Dict[str, Any]:
+def get(user: Any, example_id: str, version: Any = None) -> Dict[str, Any]:
+    """An example as the caller may see it: at the version they are shown, or at *version* where they may
+    read that one (``catalogue.shown``)."""
     example = _read_def(example_id)
-    if not _can_view(example, user):
+    if not _can_view(example, user) and not catalogue.moderator_may_read(example, user):
         raise NotFound("unknown example")
-    return example
+    return catalogue.shown(example, user, version)
 
 
 def list_for(user: Any) -> Dict[str, List[Dict[str, Any]]]:
-    """Three groups, each example in exactly one: mine, then published, then shared with me.
-    A shared entry whose link was revoked, or whose example was deleted, is left out."""
+    """Three groups, each example in exactly one: mine, then published (listed), then shared with me, at the
+    version the caller is shown. A shared entry whose link was revoked, or whose example was deleted, is
+    left out."""
     uid = _uid(user)
-    defs = {e["id"]: e for e in _all_defs() if isinstance(e.get("id"), str)}
+    defs = {e["id"]: e for e in _all_defs()}
     mine = [e for e in defs.values() if uid and e.get("owner_id") == uid]
-    published = [e for e in defs.values() if e.get("published") and e not in mine]
+    published = [e for e in defs.values() if e.get("public") and e not in mine]
     shared = []
     if uid:
         for entry in _shared_list(uid):
             example = defs.get(entry.get("id"))
-            if (example and example not in mine and example not in published
+            if (example and example not in mine and example not in published and not example.get("taken_down")
                     and _reached_by_link(example, user)):
                 shared.append(example)
+    published = [catalogue.shown(e, user) for e in published]
     newest = lambda e: e.get("updated_at") or ""  # noqa: E731
     return {"mine": sorted(mine, key=newest, reverse=True),
             "published": sorted(published, key=newest, reverse=True),
@@ -584,7 +612,7 @@ def share(user: Any, example_id: str, *, rotate: bool = False) -> str:
         if rotate or not example.get("share_token"):
             example["share_token"] = secrets.token_urlsafe(18)
             example["updated_at"] = _now()
-            _write_json(_def_path(example_id), example)
+            _write_def(example)
         return example["share_token"]
 
 
@@ -594,7 +622,7 @@ def unshare(user: Any, example_id: str) -> None:
         if example.get("share_token"):
             example["share_token"] = None
             example["updated_at"] = _now()
-            _write_json(_def_path(example_id), example)
+            _write_def(example)
 
 
 def open_shared(user: Any, token: str) -> Dict[str, Any]:
@@ -607,7 +635,7 @@ def open_shared(user: Any, token: str) -> Dict[str, Any]:
     with _locked():
         example = next((e for e in _all_defs() if e.get("share_token")
                         and secrets.compare_digest(str(e["share_token"]), token)), None)
-        if example is None:
+        if example is None or (example.get("taken_down") and not _is_owner(example, user)):
             raise NotFound("this link does not open an example; it may have been revoked")
         if example.get("owner_id") != uid:
             entries = [e for e in _shared_list(uid) if e.get("id") != example["id"]]
@@ -636,10 +664,11 @@ def _sees_plugin(user: Any, pid: str) -> bool:
         return False
 
 
-def copy(user: Any, example_id: str) -> Dict[str, Any]:
-    """A private copy, owned by the caller, of an example they can see (files included)."""
-    source = get(user, example_id)
-    folder = _files_dir(example_id)
+def copy(user: Any, example_id: str, version: Any = None) -> Dict[str, Any]:
+    """A private copy, owned by the caller, of an example they can see (files included), or of *version* of
+    it: a moderator runs the one they decide about."""
+    source = get(user, example_id, version)
+    folder = _folder(source)
     handles = []
     try:
         for f in source.get("files") or []:
@@ -655,27 +684,5 @@ def copy(user: Any, example_id: str) -> Dict[str, Any]:
             handle.close()
     with _locked():
         example["copied_from"] = example_id
-        _write_json(_def_path(example["id"]), example)
-    return example
-
-
-def set_published(user: Any, example_id: str, published: bool) -> Dict[str, Any]:
-    """Publish (admins only) or unpublish (admins, or the owner withdrawing their own)."""
-    _require_user(user)
-    with _locked():
-        example = _read_def(example_id)
-        admin = is_admin(user)
-        if not _can_view(example, user):
-            raise NotFound("unknown example")
-        if published and not admin:
-            raise Forbidden("only an admin can publish an example to everyone")
-        if not published and not (admin or _is_owner(example, user)):
-            raise Forbidden("only an admin or the example's owner can unpublish it")
-        example["published"] = bool(published)
-        if published:
-            example["published_at"] = _now()
-            example["published_by"] = _uid(user)
-            example.pop("unpublished_by_edit", None)
-        example["updated_at"] = _now()
-        _write_json(_def_path(example_id), example)
+        _write_def(example)
     return example

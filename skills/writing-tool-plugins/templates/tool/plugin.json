@@ -1,4 +1,5 @@
 {
+  "format": 1,
   "name": "feature-summary",
   "description": "Counts the features of a GeoJSON file and reports their geometry types and bounding box. A template: replace the method and keep the shape.",
   "license": "MIT",

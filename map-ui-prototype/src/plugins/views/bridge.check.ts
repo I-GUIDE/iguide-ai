@@ -101,11 +101,11 @@ eq('an answer names the request it answers', [answer(7, { files: [] }), refusal(
 const v = (o: object) => ({ kind: 'plugin', view: {}, ...o });
 eq('the author opens it installed and previews it otherwise',
    [viewAction(v({ mine: true, installed: true })), viewAction(v({ mine: true }))], ['Open its view', 'Preview its view']);
-eq('someone else opens it only when their version is reviewed',
-   [viewAction(v({ installed: true })), viewAction(v({ installed: true, view: { held: true } }))], ['Open its view', null]);
-eq('a moderator reviews a listed one, installed or not',
-   [viewAction(v({ view: { reviewable: true } })), viewAction(v({ installed: true, view: { held: true, reviewable: true } }))],
-   ['Review its view', 'Review its view']);
+eq('someone else opens it only when their version is approved',
+   [viewAction(v({ installed: true })), viewAction(v({ installed: true, view: { held: true } })), viewAction(v({}))], ['Open its view', null, null]);
+eq('a moderator opens the one they decide about, installed or not',
+   [viewAction(v({ review: 'a1' })), viewAction(v({ review: 'a1', installed: true, view: { held: true } }))],
+   ['Open its view', 'Open its view']);
 eq('no view, no button', [viewAction({ kind: 'plugin', mine: true }), viewAction({ kind: 'skill', view: {} } as any)], [null, null]);
 
 if (failed) { console.error(`\n${failed} failed`); process.exit(1); }

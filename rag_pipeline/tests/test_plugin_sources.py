@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent_runtime import (create_mode, identity, plugin_sources as ps, sandboxed_plugins as sp,
+from agent_runtime import (catalogue, create_mode, identity, plugin_sources as ps, sandboxed_plugins as sp,
                            skill_sources, user_skills)
 
 ALICE = identity.User(id="http://cilogon.org/serverE/users/137206", role=4)
@@ -220,7 +220,7 @@ def test_at_submit_the_host_stamps_the_repository_and_its_licence(monkeypatch):
                              "commit": COMMIT, "license": "", "url": got["url"]}
     user_skills.install(ALICE, rec["id"])
     with pytest.raises(user_skills.Invalid, match="no licence"):
-        user_skills.set_public(ALICE, rec["id"], True)
+        catalogue.ask(ALICE, rec["id"])
     with pytest.raises(user_skills.Invalid, match="no licence"):
         user_skills.share(ALICE, rec["id"])
 
@@ -237,7 +237,7 @@ def test_a_licensed_source_can_be_listed(monkeypatch):
         identity.reset_user(token)
     assert done["ok"] and "sharing" not in done
     user_skills.install(ALICE, done["submitted"])
-    assert user_skills.set_public(ALICE, done["submitted"], True)["public"] is True
+    assert catalogue.ask(ALICE, done["submitted"])["asked"]
 
 
 def test_a_quote_s_rounding_holds_at_its_boundary_at_any_magnitude():
