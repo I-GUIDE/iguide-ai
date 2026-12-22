@@ -15,6 +15,13 @@ import { Icon } from '../notebook/icons';
 import { notes } from '../notebook/model';
 import { loadPanel, nbStore } from '../notebook/store';
 
+declare module '../../sessionStore' {
+  interface StoredSession {
+    /** The conversation's code runs on the user's JupyterHub. */
+    codeOnHub?: boolean;
+  }
+}
+
 function HubFilesSidebar() {
   const shell = useShell();
   const hubPanel = useStore(nbStore, (s) => s.hubPanel);
@@ -36,7 +43,9 @@ function HubFilesSidebar() {
 //
 // A toggle on the composer: while it is on for a conversation, each turn sends `codeOnHub`, and
 // the agent runs that conversation's code on the user's JupyterHub (hub_run_code, each run asked)
-// instead of the sandbox. Only the user's toggle chooses it; the agent cannot.
+// instead of the sandbox. Only the user's toggle chooses it; the agent cannot. It is saved with the
+// conversation (stage 362). Before that a reload switched it off without a word: the code went to the
+// sandbox again, and a run the user had just approved had no tool to make it.
 
 interface CodeOnHub { byThread: Record<string, boolean>; thread: string }
 export const codeOnHub = createStore<CodeOnHub>({ byThread: {}, thread: '' });
@@ -87,5 +96,13 @@ export const plugin: FrontendPlugin = {
     h.add('composer.top', { Component: CodeOnHubBanner });
     // Sent only while the user has it on for this conversation.
     h.add('turn', () => ({ request(req) { if (onHub(codeOnHub.get())) req.extra.codeOnHub = true; } }));
+    h.add('session', {
+      snapshot: () => (onHub(codeOnHub.get()) ? { codeOnHub: true } : {}),
+      async restore(rec) {
+        codeOnHub.set((s) => ({ ...s, byThread: { ...s.byThread, [rec.threadId]: rec.codeOnHub === true } }));
+        return [];
+      },
+      reset() { /* a new conversation is a new thread, for which it is off */ },
+    });
   },
 };

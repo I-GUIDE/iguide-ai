@@ -32,6 +32,10 @@ refuse to start while it still holds one of the secrets the gateway holds for it
 ``X-Iguide-Github`` on an admin's own request brings theirs: ``{"owner": ..., "account": {...}}``, with
 ``null`` for an account when they have connected none. It is believed on the same terms as the principal.
 
+**Stage 362, a user's JupyterHub.** The agent has no platform sign-in of a caller's to present to the
+hub. ``X-Iguide-Hub`` brings a ticket with which it can ask the front for their hub token
+(``gateway/hub_tokens.py``). It stays on the caller (``identity.User.ticket``), read on the same terms.
+
 **G3b, history pushed in.** When the gateway answers storage, the body also carries
 ``gatewayMemory``: ``{memoryId, history, loadError}``, the conversation the gateway loaded after its
 own ownership check. The service reads the history from there instead of the store
@@ -64,6 +68,7 @@ TOKEN_ENV = "AGENT_GATEWAY_TOKEN"
 TOKEN_HEADER = "X-Iguide-Gateway-Token"
 PRINCIPAL_HEADER = "X-Iguide-Principal"
 ACCOUNT_HEADER = "X-Iguide-Github"
+HUB_HEADER = "X-Iguide-Hub"
 # G3b: the history the gateway loaded, in the turn's body, and the record it takes back.
 MEMORY_KEY = "gatewayMemory"
 RECORD_EVENT = "gateway_turn_record"
@@ -149,7 +154,8 @@ def forwarded_caller() -> Optional[ForwardedCaller]:
     return _FORWARDED.get()
 
 
-def _token_ok() -> bool:
+def token_ok() -> bool:
+    """Whether this request carries the token that the gateway and its agents share."""
     want = (os.getenv(TOKEN_ENV) or "").strip()
     got = (request.headers.get(TOKEN_HEADER) or "").strip()
     return bool(want) and hmac.compare_digest(want.encode(), got.encode())
@@ -183,9 +189,10 @@ def parse_refusal(data: Any) -> Optional[Exception]:
     return identity.TokenInvalid("the gateway refused this caller")
 
 
-def parse_principal(raw: Optional[str]) -> Any:
-    """A ``User`` from the header, or None. A malformed header is refused, never read as
-    anonymous: an unparseable principal is a gateway bug, not a caller with no identity."""
+def parse_principal(raw: Optional[str], ticket: Optional[str] = None) -> Any:
+    """A ``User`` from the header, with the ``ticket`` that came beside it, or None. A malformed header
+    is refused, never read as anonymous: an unparseable principal is a gateway bug, not a caller with no
+    identity."""
     from agent_runtime import identity
 
     text = (raw or "").strip()
@@ -197,7 +204,7 @@ def parse_principal(raw: Optional[str]) -> Any:
     role = data.get("role")
     if isinstance(role, bool) or not isinstance(role, int):
         raise ValueError("principal role must be an integer")
-    return identity.User(id=str(data["id"]), role=role)
+    return identity.User(id=str(data["id"]), role=role, ticket=ticket or "")
 
 
 def make_blueprint(stream_view: Callable[[], Response]) -> Blueprint:
@@ -209,10 +216,10 @@ def make_blueprint(stream_view: Callable[[], Response]) -> Blueprint:
 
     @bp.route("/internal/agent/chat/stream", methods=["POST"])
     def internal_chat_stream():
-        if not _token_ok():
+        if not token_ok():
             abort(404)
         try:
-            user = parse_principal(request.headers.get(PRINCIPAL_HEADER))
+            user = parse_principal(request.headers.get(PRINCIPAL_HEADER), request.headers.get(HUB_HEADER))
         except (ValueError, TypeError) as exc:
             logger.error("gateway sent an unreadable principal: %s", exc)
             abort(400)
@@ -240,13 +247,13 @@ def make_blueprint(stream_view: Callable[[], Response]) -> Blueprint:
         gateway's token; with a wrong or missing one the request is a 404, whatever the route."""
         if request.path.startswith("/internal/") or PRINCIPAL_HEADER not in request.headers:
             return None
-        if not _token_ok():
+        if not token_ok():
             abort(404)
         try:
             data = json.loads((request.headers.get(PRINCIPAL_HEADER) or "null").strip() or "null")
             error = parse_refusal(data)
             user = None if error is not None else parse_principal(
-                request.headers.get(PRINCIPAL_HEADER))
+                request.headers.get(PRINCIPAL_HEADER), request.headers.get(HUB_HEADER))
             if ACCOUNT_HEADER in request.headers:
                 from agent_runtime import github_link
 
@@ -302,4 +309,5 @@ def _with_turn_record(inner: Iterable[Any], pushed: "pushed_memory.PushedTurn") 
 
 __all__ = ["TOKEN_ENV", "TOKEN_HEADER", "PRINCIPAL_HEADER", "MEMORY_KEY", "RECORD_EVENT",
            "REWOUND_EVENT", "NO_SECRETS_ENV", "SECRET_NAMES", "held_secrets", "assert_no_secrets", "ForwardedCaller", "enabled",
-           "forwarded_caller", "parse_principal", "parse_refusal", "refusal_header", "make_blueprint"]
+           "forwarded_caller", "parse_principal", "parse_refusal", "refusal_header", "make_blueprint", "token_ok",
+           "HUB_HEADER"]

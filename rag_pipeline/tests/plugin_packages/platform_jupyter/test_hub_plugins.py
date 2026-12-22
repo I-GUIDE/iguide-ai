@@ -235,6 +235,24 @@ def test_the_hub_runner_puts_the_inputs_beside_the_harness_brings_outputs_back_a
     assert got.backend == "hub" and got.error is None
 
 
+def test_what_it_wrote_and_could_not_be_copied_back_is_an_error(env, monkeypatch):
+    # The call's folder is removed at its end, so nobody would find it later (stage 362).
+    hub = ShellHub(env.tmp)
+
+    def shell(h, cmd, cwd, secs):
+        if not cmd.startswith("rm -rf"):
+            monkeypatch.setattr(hub, "list_dir", refused)
+            return {"ok": True, "exit": 0, "stdout": "", "stderr": ""}
+        return hub.shell(cmd, cwd, secs)
+
+    def refused(path):
+        raise HubError("the hub answered 403")
+
+    monkeypatch.setattr(hub_plugins, "shell", shell)
+    got = hub_plugins.run("print(1)", [], [], SESSION, "t", 10, hub=hub)
+    assert "could not be copied back" in got.error and "403" in got.error
+
+
 def test_a_hub_that_cannot_be_reached_is_an_error_result_not_a_crash(monkeypatch):
     def refuse():
         raise HubError("signed out")
@@ -275,6 +293,7 @@ def test_a_users_own_plugin_on_a_real_hub(monkeypatch):
         assert got.error is None and rows and rows[0]["result"] == {"count": 3}, (got.error, got.stderr)
         assert [a["filename"] for a in got.artifacts] == ["words.txt"]
         hub = hub_plugins._hub()
+        hub.ensure_server()             # exists() counts a server it cannot reach as a yes
         assert not hub.exists(f"iguide-agent/{ws.name}/plugin-runs"), "nothing left on the hub"
     finally:
         file_store.reset_session(session)

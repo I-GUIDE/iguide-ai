@@ -158,6 +158,9 @@ services:
       # Per-run work dirs live here; the SAME absolute path is bind-mounted from the
       # host (below) so the host daemon can mount each run's dir into the sandbox.
       - AGENT_CODE_EXEC_WORK_ROOT=${AGENT_CODE_EXEC_WORK_ROOT:-/tmp/iguide_codeexec}
+      # Where the gateway's front is. The agent asks it for a user's JupyterHub token (stage 362), and only
+      # for a request that came through it, so without the gateway this is never read.
+      - AGENT_GATEWAY_URL=http://gateway:5080
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     env_file:
       - .env

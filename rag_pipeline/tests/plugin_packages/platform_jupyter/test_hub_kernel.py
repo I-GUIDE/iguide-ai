@@ -18,6 +18,7 @@ from agent_runtime import file_store, identity, live_kernels
 from agent_runtime.code_execution import LocalSubprocessExecutor, session_workspace_dir
 from agent_runtime.plugins.packages import notebook as nbp
 from agent_runtime.plugins.packages.platform_jupyter import hub_kernel
+from agent_runtime.plugins.packages.platform_jupyter.hub import HubError
 
 SESSION = "conv-hubkernel"
 
@@ -196,6 +197,30 @@ def test_the_hub_kernel_is_for_local_and_dev_mode_with_the_hub_configured(monkey
     assert "local and dev mode only" in hub_kernel.allowed()
     with pytest.raises(live_kernels.KernelUnavailable, match="local and dev mode only"):
         hub_kernel.launch(session_workspace_dir(SESSION), "a.ipynb", hub_factory=lambda *a: None)
+
+
+def test_a_kernel_goes_on_with_the_hub_token_its_user_has_now(monkeypatch):
+    """It lives longer than the token it was started with, which the hub's own calls need (stage 362)."""
+    from agent_runtime.plugins.packages import platform_jupyter as pj
+
+    hub = FakeHub(FakeWS(kernel_like))
+    hub.url, hub.user, hub.token = "http://hub", "alice", "first"
+    ch = hub_kernel.HubChannel(hub, "f/a.ipynb")
+    now = [("http://hub", "alice", "second")]
+    monkeypatch.setattr(pj, "settings", lambda: now[0])
+    ch.send(json.dumps({"op": "interrupt"}))
+    assert hub.token == "second" and hub.calls[-1] == "interrupt"
+    for other in (("http://hub", "bob", "theirs"), ("http://elsewhere", "alice", "x"), None):
+        now[0] = other
+        ch.send(json.dumps({"op": "interrupt"}))
+        assert hub.token == "second"
+
+    def refused():
+        raise HubError("sign in again")
+
+    monkeypatch.setattr(pj, "settings", refused)
+    ch.send(json.dumps({"op": "shutdown"}))
+    assert hub.token == "second" and hub.calls[-1] == "end sess-1"
 
 
 def test_the_launcher_puts_each_conversation_in_its_own_folder(monkeypatch):

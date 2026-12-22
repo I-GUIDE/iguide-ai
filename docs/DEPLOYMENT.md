@@ -261,3 +261,35 @@ Install it on this repository only, and generate a client secret.
 **Protect the branch that changes go into**, with a rule on GitHub that asks for a review. A token can do what both the App and the person may do, and
 whoever may write contents may push to a branch, or merge into it, unless a rule stops them. Admin mode does neither, but the
 rule holds whatever this code does.
+
+## 10. JupyterHub, as each user
+
+With these settings the agent works on the platform's JupyterHub in the account of whoever is asking: their files, commands, notebook
+kernels and environments (stages 193 and 362). A deployment without them has none of it. Nobody configures an account or a token. The
+user's platform sign-in signs in at the hub, and the hub makes a token for that user's own server, which ends after an hour.
+
+| In `.env` | Value |
+|---|---|
+| `AGENT_PLATFORM_JUPYTER_URL` | the hub's address, such as `https://jupyter.example.org`. It has to be https |
+| `AGENT_PLATFORM_JUPYTER_AUTH` | `jwt` |
+| `AGENT_PLATFORM_JUPYTER_JWT_COOKIE` | the cookie that the hub reads the platform's token from, where it is not the platform's own (`JWT_ACCESS_TOKEN_NAME`) |
+| `AGENT_NOTEBOOK_KERNEL` | `hub`, for notebooks to run there too. Without it they run in the sandbox |
+
+- **Behind the gateway** the front signs in at the hub, and the agent asks it for the token (`AGENT_GATEWAY_URL`, which compose sets). So
+  the front needs the first three as well, and has them where both read `.env`. It also has to reach the hub over the network, as the agent does.
+- **With an agent per user**, `AGENT_POOL_ENV` has to list all of these that are set, and `AGENT_GATEWAY_URL`, which the front then needs too.
+- **The hub** has to accept the platform's token (its JWT authenticator), and let a user make a token that lasts an hour. JupyterHub does
+  unless `token_expires_in_max_seconds` is set lower.
+- `AGENT_PLATFORM_JUPYTER_USER` and `AGENT_PLATFORM_JUPYTER_TOKEN` are the other way: one account that everybody shares, for a test
+  account. The tools that work on files and run code refuse it outside local and dev mode.
+
+**To check it**, open the page signed in, and then the Hub section of the left panel. It lists the user's own home.
+
+**For the security review.** On the hub, code and commands have the user's files and the hub's network, which the sandbox does not give them.
+They are written by a model that may have read untrusted text. What stands between is a question to the user, with all of the code or
+command, before each run (`hub_shell`, `hub_run_code`, and any file replaced or deleted). Look at these:
+
+- that question, and that what runs is what was shown (stage 363);
+- the switch "Code on JupyterHub", which moves a conversation's code there;
+- `auto_approve`, a plugin that a user may install, which answers that question for commands it takes for harmless, or for almost all at
+  the level that the user confirms. `AGENT_PLUGINS_DISABLED=auto_approve` leaves it out.

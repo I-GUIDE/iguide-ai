@@ -47,13 +47,19 @@ Answer checks (G3c, ``AGENT_GATEWAY_CHECKS=1``)
     record behind it. The stored answer (G3b) gets the same correction.
 
 Every other route (``/agent/*``, ``/query``, ``/query/batch``)
-    Forwarded unchanged, credentials included, so the agent decides them exactly as today.
+    Forwarded unchanged, credentials included, so the agent decides them exactly as today. With sign-in
+    for every route (below) the caller's platform sign-in is not among them.
 
 Sign-in for every route (G3d, ``AGENT_GATEWAY_SIGNIN=1``)
     The front signs the caller in on forwarded routes too, with the agent's own ``_require_user``,
     and sends the result (a user, nobody, or the refusal) with the gateway's token. The agent
     believes it and verifies no token, so it needs no signing secret. ``/agent/whoami`` reports on
     the token itself, so the front answers it. The API-key gate stays where each route runs it.
+    The token stops here (``_without_sign_in``): it can act as its user anywhere on the platform.
+
+A user's JupyterHub (stage 362, with the hub's address and ``AGENT_PLATFORM_JUPYTER_AUTH=jwt`` here)
+    What the agent gets instead, for the hub, is a ticket with each request of a signed-in caller. It asks
+    the front with it for the user's own hub token when a hub tool needs one (``gateway/hub_tokens.py``).
 
 Admins' GitHub accounts (stage 359, with sign-in on and the GitHub App's settings here)
     The front answers ``/agent/admin/github`` and keeps the accounts, so the agent holds neither the App's
@@ -90,7 +96,7 @@ from typing import Any, Callable, Dict, Iterator, Optional
 import requests
 from flask import Flask, Response, jsonify, request, stream_with_context
 
-from gateway import agent_pool, checks, request_contract, signin, turn_jobs
+from gateway import agent_pool, checks, hub_tokens, request_contract, signin, turn_jobs
 
 logger = logging.getLogger("gateway.front")
 
@@ -116,7 +122,10 @@ _REWOUND_MARK = ("event: " + REWOUND_EVENT + "\n").encode()
 _HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
         "transfer-encoding", "upgrade", "host", "content-length"}
 
-_OWN_HEADERS = {"x-iguide-gateway-token", "x-iguide-principal", "x-iguide-github"}
+_OWN_HEADERS = {"x-iguide-gateway-token", "x-iguide-principal", "x-iguide-github", "x-iguide-hub"}
+
+# The cookies that the agent sets itself, and reads (api/admin_routes.py).
+_AGENT_COOKIES = {"iguide_try"}
 
 app = Flask(__name__)
 
@@ -230,6 +239,17 @@ def principal_header(user: Any) -> str:
     if user is None:
         return "null"
     return json.dumps({"id": str(user.id), "role": int(user.role)})
+
+
+def _without_sign_in(headers: Dict[str, str]) -> None:
+    """Take the caller's platform sign-in out of what goes to the agent: every cookie that is not the
+    agent's own (the platform's refresh token is one too), and a JWT as the Bearer. A key stays, for the
+    agent's key gate."""
+    kept = [c.strip() for c in headers.pop("Cookie", "").split(";") if c.partition("=")[0].strip() in _AGENT_COOKIES]
+    if kept:
+        headers["Cookie"] = "; ".join(kept)
+    if headers.get("Authorization", "").count(".") == 2:
+        del headers["Authorization"]
 
 
 def _turn_id_in(buf: bytes) -> Optional[str]:
@@ -425,7 +445,7 @@ def chat_stream():
             body[MEMORY_KEY] = memory
     headers = {"Content-Type": "application/json",
                "X-Iguide-Gateway-Token": (os.getenv("AGENT_GATEWAY_TOKEN") or "").strip(),
-               "X-Iguide-Principal": principal_header(user)}
+               "X-Iguide-Principal": principal_header(user), **hub_tokens.along(user)}
     if request.headers.get("Origin"):
         headers["Origin"] = request.headers["Origin"]
     lease_stack = ExitStack()   # the user's agent, counted in flight until the response closes
@@ -581,7 +601,7 @@ def forward(rest: Optional[str]):
         # G3d: the front signs the caller in, with the agent's own function, and the agent
         # believes the result instead of verifying a token. A refusal is forwarded too, and the
         # agent's route answers it as its own.
-        from agent_runtime import identity
+        from agent_runtime import deployment_mode, identity
         from api import internal_routes
 
         try:
@@ -589,8 +609,11 @@ def forward(rest: Optional[str]):
             principal = principal_header(user)
         except identity.IdentityError as exc:
             principal = internal_routes.refusal_header(exc)
+        if not deployment_mode.is_dev():        # there, admin mode reads the token on the agent (stage 172)
+            _without_sign_in(headers)
         headers["X-Iguide-Gateway-Token"] = (os.getenv("AGENT_GATEWAY_TOKEN") or "").strip()
         headers["X-Iguide-Principal"] = principal
+        headers.update(hub_tokens.along(user))
         if _WITH_ACCOUNT.fullmatch(f"{request.method} {rest}") and accounts_enabled():
             owner, refused = _agent()._admin_mode_caller()
             if refused is None:
@@ -664,6 +687,7 @@ def main(argv: Optional[list] = None) -> None:
 _install_cors()
 _install_storage_routes()
 app.register_blueprint(turn_jobs.make_blueprint())
+app.register_blueprint(hub_tokens.make_blueprint())
 
 __all__ = ["app", "decide_turn", "principal_header", "load_history", "cut_history", "write_record",
            "storage_enabled", "STORAGE_ENV", "signin_enabled", "SIGNIN_ENV", "main"]

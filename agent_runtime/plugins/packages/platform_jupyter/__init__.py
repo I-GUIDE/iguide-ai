@@ -1,4 +1,4 @@
-"""Test a notebook on the platform's JupyterHub, as a dedicated test account (architecture stage 193).
+"""Test a notebook on the platform's JupyterHub (architecture stage 193), and work there (from 193.3 on).
 
 The maintainer's ask (2026-12-04): reuse the platform's JupyterHub, have the agent test a notebook
 there, "with a dedicated test account". The sandbox (``notebook_run``, stage 192) is where a
@@ -21,18 +21,20 @@ One tool, ``notebook_test_on_platform``, on a notebook in the conversation's wor
    culler.
 
 Every call asks the user first (``before_tool``): the cells run on the platform's infrastructure,
-with its network, in an account other conversations share.
+with its network.
 
-Configured by the deployment, off unless all three are set:
+Configured by the deployment, off unless ``AGENT_PLATFORM_JUPYTER_URL`` is set, the hub's base URL
+(``https://jupyter.example.org``), with one of two ways to sign in there:
 
-- ``AGENT_PLATFORM_JUPYTER_URL``: the hub's base URL (``https://jupyter.example.org``);
-- ``AGENT_PLATFORM_JUPYTER_USER``: the dedicated test account's hub user name;
-- ``AGENT_PLATFORM_JUPYTER_TOKEN``: an API token of that account, scoped to its own server
+- ``AGENT_PLATFORM_JUPYTER_AUTH=jwt``: as each signed-in user, in their own account (``hub_auth``, stages
+  193.7 and 362);
+- ``AGENT_PLATFORM_JUPYTER_USER`` and ``AGENT_PLATFORM_JUPYTER_TOKEN``: one dedicated test account, which
+  every conversation shares, and an API token of that account, scoped to its own server
   (``servers!user=<name>``, ``access:servers!user=<name>``, ``read:users!user=<name>``). A
   deployment secret: never in the repository, and listed in ``SECRET_NAMES`` so a no-secrets
   agent refuses to start while holding it.
 
-The token goes only to the configured host, in a header, with redirects off, and is never in a
+A token goes only to the configured host, in a header, with redirects off, and is never in a
 result or an error (``hub.Hub._scrub``). The account is the platform's, so its files persist
 between runs; nothing this tool uploads outlives its run unless the cleanup itself fails, which
 the result says.
@@ -63,7 +65,7 @@ START_SECONDS = 300            # the account's server becoming ready
 _FILE_ID = re.compile(r"file_[0-9a-f]{12}")
 
 
-def _hub_url() -> str:
+def hub_url() -> str:
     url = os.environ.get("AGENT_PLATFORM_JUPYTER_URL", "").strip().rstrip("/")
     if not url:
         return ""
@@ -81,7 +83,7 @@ def jwt_mode() -> bool:
 def configured() -> bool:
     """Whether this deployment reaches a hub at all. Cheap and the same for every caller, so the
     gates and the catalog (built as nobody) ask this, never ``settings()``."""
-    if not _hub_url():
+    if not hub_url():
         return False
     if jwt_mode():
         return True
@@ -93,7 +95,7 @@ def settings() -> Optional[Tuple[str, str, str]]:
     """``(url, user, token)`` to act with, or None. One configured account; or, in JWT mode, the
     signed-in caller's own hub account and a token minted for it (``hub_auth``). Raises HubError
     when the hub refuses the caller's sign-in."""
-    url = _hub_url()
+    url = hub_url()
     if not url:
         return None
     if jwt_mode():
@@ -109,7 +111,7 @@ def settings() -> Optional[Tuple[str, str, str]]:
 
 
 def hub_host() -> str:
-    return urlsplit(_hub_url()).hostname or ""
+    return urlsplit(hub_url()).hostname or ""
 
 
 # --- uploads ----------------------------------------------------------------------------------
@@ -408,7 +410,7 @@ def make_platform_jupyter_tools(session_id: Optional[str], input_file_ids: Optio
         out: Dict[str, Any] = {
             "ok": bool(report["ran"]) and report["error"] is None and not report.get("timed_out")
             and not report.get("hub_error"),
-            "path": rel, "where": f"{urlsplit(url).hostname}, as the test account {user}",
+            "path": rel, "where": f"{urlsplit(url).hostname}, as {'the user' if jwt_mode() else 'the test account'} {user}",
             "kernel": report["kernel"], "cells_total": len(nb["cells"]), "upto": upto,
             "ran": [cell_view(i, nb["cells"][i]) for i in report["ran"]],
             "error": report["error"], "seconds": report["seconds"], "cleanup": report["cleanup"],
@@ -435,7 +437,8 @@ def make_platform_jupyter_tools(session_id: Optional[str], input_file_ids: Optio
         description=(
             "Test a notebook in the working directory on the platform's JupyterHub, where it will "
             "be published: a fresh kernel there runs its code cells from the top (all, or up to "
-            "cell `upto`) with the hub's own packages and network, as a dedicated test account. "
+            "cell `upto`) with the hub's own packages and network, as "
+            f"{'the user' if jwt_mode() else 'a dedicated test account'}. "
             "Files in the working directory or the conversation that the cells name are uploaded "
             "beside it, and removed afterwards. The outputs are written into the notebook and the "
             "result gives each cell's outputs in short and the first error with its cell index. "
@@ -443,7 +446,7 @@ def make_platform_jupyter_tools(session_id: Optional[str], input_file_ids: Optio
             "notebook; this is the final check that it runs on the platform. `timeout_seconds`: "
             "the whole run, at most 1800."),
     )]
-    # The account's files, read-only (stage 193.4): local and dev mode, as the hub kernel.
+    # The account's files and what works in it: whoever may have a kernel there (hub_kernel.allowed).
     from . import hub_files as _hub_files
     from .hub_kernel import allowed
 
@@ -684,9 +687,9 @@ PLUGIN = Plugin(
            "hub_run_code": ToolFlags(idempotent=False, executes_code=True),
            "hub_conda_kernel": ToolFlags(idempotent=False)},
     panel=PANEL,
-    about="testing a notebook on the platform's JupyterHub as a dedicated test account; each run "
-          "is approved by the user",
+    about="testing a notebook on the platform's JupyterHub, and working with the user's files there; "
+          "what runs or replaces something is approved by the user",
     summary="testing a notebook on the platform's JupyterHub, where it will be published",
     summary_order=156,
-    enabled_by="AGENT_PLATFORM_JUPYTER_URL, _USER and _TOKEN, code execution, in the single loop",
+    enabled_by="AGENT_PLATFORM_JUPYTER_URL, with _AUTH=jwt or _USER and _TOKEN, code execution, in the single loop",
 )

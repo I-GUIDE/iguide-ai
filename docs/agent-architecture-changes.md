@@ -384,6 +384,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 359 | [Admins' own GitHub accounts behind the gateway](#stage-359) | 2026-12-22 | Connecting a GitHub account needs a secret that the agent may not hold behind the gateway, so there every pull request could open only in one shared name. The gateway now keeps the accounts. It sends an admin's along with that admin's own requests, and the agent keeps in memory only a token that runs out |
 | 360 | [A live notebook kernel works in a copy](#stage-360) | 2026-12-22 | A notebook's kernel had the conversation's own folder mounted, and its code goes on working while the host reads and writes files there by path. In the moment between the host's look at a path and its use, a cell could put a link in its place. A kernel now keeps a copy of the folder, as a run does. What changed on either side is carried over before a call's cells and after them |
 | 361 | [A turn goes on without its page](#stage-361) | 2026-12-22 | Closing the tab, a reload or a lost connection ended a turn. And a turn held one of the server's four threads for as long as it ran, so with four of them the health check got no answer, which is how a server that was only busy came to be restarted. A turn now runs to its end whoever reads it, and its page finds it again. At most eight work at once, and the others wait in order |
+| 362 | [JupyterHub as each user, behind the gateway](#stage-362) | 2026-12-22 | Behind the gateway the agent is told who a caller is and does not get their platform sign-in, so every JupyterHub tool refused. The gateway signs in at the hub now, and the agent asks it for the user's own hub token when a tool needs one. The platform's sign-in reaches the agent on no route any more |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -22022,7 +22023,7 @@ in AS the caller, with the token the caller already presented, and needs no secr
   1. `GET /hub/login` with the JWT in the hub's cookie;
   2. `GET /hub/api/user`;
   3. `POST /hub/api/users/<name>/tokens` with the session's `_xsrf`, for at most an hour and never
-     past the JWT's own `exp`.
+     past the JWT's own `exp`. (Since [stage 362](#stage-362) for an hour, whatever is left of the JWT.)
 
   The hub token is kept in this process per hub and platform user, and renewed two minutes before
   it expires. The JWT goes only to the configured hub, and never into a result, error or log.
@@ -22085,7 +22086,7 @@ folders). Nothing was written to the hub.
   accepts the platform's access token. The dev tier's hub and cookie are not measured.
 - With the gateway (G3) in front, the agent receives `X-Iguide-Principal`, not the token, so there
   is no credential to sign in with. The front would have to forward it, or mint the hub token
-  itself.
+  itself. (It makes the hub token itself since [stage 362](#stage-362).)
 - `delete_to_trash` and terminals are as in 193.6.
 
 ## Stage 193.8 — A hub project worked on in place, and a kernel selector {#stage-193-8}
@@ -31363,3 +31364,61 @@ The drive found one fault: a turn that waited for a place did not say so, becaus
 them failed none at first, and the tests that they showed to be missing are there now. Full suite: 7343 passed, 51 skipped, and one failed:
 `test_gateway_own_secrets.py` reads every constant of the gateway that is named like a secret, and `KEY_FIELDS` was. It is `FIELDS` now,
 and that file and the gateway's others pass.
+
+## Stage 362 — JupyterHub as each user, behind the gateway {#stage-362}
+
+**Why.** The hub's tools work in the account of the user who asks: that user's platform sign-in signs in at the hub (stage 193.7). Behind the
+gateway the agent gets a caller's id and role, and no sign-in, so every one of these tools refused. The design review's second change asks
+for the gateway to make the hub token.
+
+**What.**
+
+- The front signs in at the hub, and the hub makes a token for that user's own server (`gateway/hub_tokens.py`). The agent asks the front for it
+  when a hub tool runs, and keeps none.
+- It asks with a **ticket**: the caller's id and platform token, sealed with a key that only the front's process has. The front sends one along with each
+  request of a signed-in caller. So an agent can ask only for users whose requests it was given, and it cannot read a ticket.
+- **The platform's sign-in stops at the front, on every route.** Before, the routes that are only forwarded gave the agent all of the user's cookies, the
+  platform's refresh token among them. In dev mode they still do, because admin mode reads the sign-in on the agent there (stage 172).
+- The token lasts an hour, whatever is left of the platform sign-in, and is renewed when less than 35 minutes are left. Stage 193.7 let it end with the
+  sign-in, though not before five minutes. That was wrong: a run may take 30 minutes and copies its files back afterwards.
+- The token may do what this plugin does and no more: say who its user is, start and stop their server, and work in it. Before, it could do all that
+  the user can at the hub.
+- A notebook's kernel lives longer than a token. It goes on with the token of whoever sends to it now, when that is the same user.
+- **"Code on JupyterHub" is saved with the conversation.** The page only remembered it, so after a reload the conversation's code went to the sandbox
+  without a word, and a run that the user had just approved ended in "not a valid tool". Auto approval is not saved, on purpose: after a
+  reload it asks again.
+
+**Ways not taken.** The user's id instead of a ticket: all agents share one gateway token, so any of them could have asked for any user. The hub token
+sent along with every request: that is four requests to the hub for each user's first message, and tokens for users who never use it. A
+key made from the gateway's token: the agents have that one.
+
+**Measured** on a local hub, with a run of 330 s that began 45 s before the platform sign-in ended:
+
+| | Before, without the gateway | Now | Now, through the gateway |
+| --- | --- | --- | --- |
+| The run | ended well | ended well | ended well |
+| The file it wrote | missing, and the result did not say so | came back | came back |
+
+**Found by that.** A folder of the hub that could not be listed after a run was passed over in silence. The result names it now (`not_copied`). For
+a user's own tool, whose folder on the hub is removed after the call, it is an error.
+
+**Seen** on two local hubs, JupyterHub 4.0.2, which the platform's reports, and 6.3.0, with two users at the same moment and an agent without secrets.
+Each saw their own files, was asked with all of the code, got the file that their run wrote, worked in a notebook on their own kernel, and ran their own
+tool there. The page was 1,400 and 390 pixels wide. Listing the files of both took 0.5 to 0.8 s.
+
+**What it leaves.**
+
+- The platform's own hub has not been tried this way, which takes a user's sign-in.
+- A turn whose first use of the hub comes after the platform sign-in has ended is told to sign in again.
+- A ticket ends after two hours, and with the front's process. A restart of the front also ends the turn that it streams.
+- A hub token that a user revokes on the hub's page is still handed out until it is renewed. One that is good outlives a sign-out from the
+  platform by up to an hour.
+- A hub that allows tokens of less than an hour only (`token_expires_in_max_seconds`) refuses.
+- Whoever works on the hub all day gets a new token about every 25 minutes. The hub's page lists each as "I-GUIDE agent" until it ends.
+
+`docs/DEPLOYMENT.md`, section 10, has the settings, and what a security review should look at.
+
+**Tests.** `test_gateway_hub.py`: the front, the agent and a hub as three servers. `test_hub_auth.py`, `test_hub_kernel.py`, `test_hub_run.py` and
+`test_hub_plugins.py`. The opt-in tests that sign in at a real hub passed on both. `check:hubfiles`: the switch. Twenty breaks made on purpose each failed
+a test in the end. One failed none at first, and has a test now. The full
+suite on stages 362 to 364 together: 7,427 passed, 51 skipped, none failed.

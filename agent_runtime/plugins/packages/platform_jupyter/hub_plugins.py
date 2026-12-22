@@ -103,9 +103,9 @@ def run(code: str, input_files: List[Dict[str, str]], requirements: List[str], s
             hub.put_file(f"{root}/{dest}", Path(spec["source"]).read_bytes())
             sent.add(dest)
         hub.put_file(f"{root}/{SCRIPT}", code.encode("utf-8"))
-        before = _walk(hub, root)
+        before, _ = _walk(hub, root)
         ran = shell(hub, command(requirements), root, timeout)
-        after = _walk(hub, root)
+        after, unseen = _walk(hub, root)
         out_dir = (ws / "plugin_out" / label) if ws is not None else Path(tempfile.mkdtemp(prefix="hubplugin-"))
         total = 0
         for rel in sorted(r for r, stamp in after.items() if before.get(r) != stamp and r not in sent):
@@ -129,6 +129,8 @@ def run(code: str, input_files: List[Dict[str, str]], requirements: List[str], s
             error = f"the plugin did not finish on your JupyterHub within {timeout} s"
         elif ran.get("exit") not in (0, None):
             error = f"the plugin exited with {ran.get('exit')} on your JupyterHub"
+        elif unseen:
+            error = f"the plugin ran on your JupyterHub, and what it wrote could not be copied back: {unseen[0]}"
         return ExecResult(exit_code=ran.get("exit"), stdout=ran.get("stdout", ""), stderr=ran.get("stderr", ""),
                           timed_out=bool(ran.get("timed_out")), error=error, artifacts=artifacts, backend=NAME,
                           installed=list(requirements))

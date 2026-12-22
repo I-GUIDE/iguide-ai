@@ -39,7 +39,7 @@ class Hub:
                  sleep: Callable[[float], None] = time.sleep) -> None:
         self.url = url.rstrip("/")
         self.user = user
-        self._token = token
+        self.token = token
         self._http = http
         self._ws_connect = ws_connect
         self._sleep = sleep
@@ -48,10 +48,10 @@ class Hub:
     # --- transport ---------------------------------------------------------------------------
 
     def _headers(self) -> Dict[str, str]:
-        return {"Authorization": f"token {self._token}"}
+        return {"Authorization": f"token {self.token}"}
 
     def _scrub(self, text: Any) -> str:
-        return str(text or "").replace(self._token, "[token]") if self._token else str(text or "")
+        return str(text or "").replace(self.token, "[token]") if self.token else str(text or "")
 
     def request(self, method: str, url: str, *, body: Any = None, ok: Tuple[int, ...] = (200, 201, 202, 204),
                 timeout: float = 60) -> Any:

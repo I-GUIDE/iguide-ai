@@ -136,6 +136,27 @@ def test_inputs_go_beside_the_code_and_what_it_writes_comes_back_with_a_file_id(
     assert got["stdout"] == "1 row\n" and got["where"].endswith(root)
 
 
+@pytest.mark.parametrize("many", [False, True])
+def test_what_could_not_be_looked_at_after_the_run_is_said(monkeypatch, many):
+    # With a hub token that ended during a run of five minutes, its files were missing without a word (stage 362).
+    def effect(hub, root):
+        if many:
+            monkeypatch.setattr(hub_run, "WALK_LIMIT", 1)
+            hub.make_dir(f"{root}/deeper")
+        else:
+            monkeypatch.setattr(hub, "list_dir", refused)
+        return {"ok": True, "exit": 0, "stdout": "", "stderr": ""}
+
+    def refused(path):
+        raise HubError("the hub answered 403")
+
+    fake = FakeHub(effect)
+    monkeypatch.setattr(hub_run, "shell", lambda hub, cmd, cwd, secs: fake.effect(hub, cwd))
+    got = hub_run.run_code(fake, SESSION, "print(1)")
+    assert got["ok"] and got["outputs"] == [] and len(got["not_copied"]) == 1
+    assert ("deeper" if many else "403") in got["not_copied"][0]
+
+
 REAL = {k: os.environ.get(f"AGENT_TEST_JUPYTERHUB_JWT_{k}", "") for k in ("URL", "SECRET")}
 
 

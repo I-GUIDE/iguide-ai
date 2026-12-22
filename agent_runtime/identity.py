@@ -114,6 +114,9 @@ class User:
     #: it again: signing in to the platform's JupyterHub as this user (stage 193.7). Never in a
     #: repr, a comparison or ``to_dict``; empty when the caller came some other way.
     credential: str = field(default="", repr=False, compare=False)
+    #: Behind the gateway, in place of ``credential``: what the front sent with this caller's request, for
+    #: asking it for their hub token (stage 362). Nothing else can be done with it. Never shown either.
+    ticket: str = field(default="", repr=False, compare=False)
 
     def to_dict(self) -> dict:
         # ``roleName`` is absent, not null, for a number the scale does not name — so a client

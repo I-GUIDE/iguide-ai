@@ -1049,7 +1049,9 @@ are the hub's; the result and the pane say so. The hub home's files are read wit
 (stage 193.6): an overwrite, a delete and a revert ask first (`hub_write_question`), and no producer
 hard-codes `overwrite=True` on the downloads it offers. With `AGENT_PLATFORM_JUPYTER_AUTH=jwt` (stage 193.7) the hub is reached
 as each signed-in caller: their own platform JWT (`User.credential`, never logged) signs in at the
-hub and mints a one-hour hub token for them (`hub_auth.py`); no shared hub token is configured. A project on
+hub and mints a one-hour hub token for them (`hub_auth.py`); no shared hub token is configured. Behind the gateway the
+front does that, and the agent asks it (stage 362). So reach the hub through `platform_jupyter.settings()` only, and ask
+again for what outlives an hour, as a kernel does (`HubChannel._sign_in_again`). A project on
 the hub is worked on in place (stage 193.8, `hub_project.py`): `hub_read`/`hub_write`/`hub_edit` keep
 a restore point before each change, `hub_shell` runs a command over a kernel in its folder and asks
 the user every time (no panel button runs one), and the hub kernel starts the kernel the notebook
@@ -1545,6 +1547,11 @@ still holds a secret from starting. `docker-compose.gateway-secrets.yml` wires a
   account (`X-Iguide-Github`, read in `api/internal_routes.py` only) with those of their requests that may push, open or read a
   pull request. A new route that does one of these goes into `_WITH_ACCOUNT` (`gateway/front/server.py`), or it runs there
   without an account. The agent keeps what it is sent in memory: never write it to a file, a log or a run's record.
+- **The platform's sign-in stops at the front** (stage 362, `_without_sign_in`). It can act as its user anywhere on the
+  platform. On every route the agent gets of the caller's cookies only its own, so one that the agent sets goes into
+  `_AGENT_COOKIES`, or it never comes back. For the user's JupyterHub the agent gets a ticket (`User.ticket`), with which it
+  asks the front for their hub token (`gateway/hub_tokens.py`). Another service that wants the platform's sign-in is
+  reached the same way: the front signs in, and the agent gets a token that is good for that service alone.
 
 **G3e, the code moved** (Stage G3e). Who the caller is (`gateway/signin.py`) and what a chat
 request means (`gateway/request_contract.py`: the normaliser, the persistence switch, the turn's

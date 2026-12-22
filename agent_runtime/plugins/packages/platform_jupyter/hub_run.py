@@ -60,15 +60,18 @@ def folder_for(workspace: Path) -> str:
     return f"{FOLDER}/{Path(workspace).name}"
 
 
-def _walk(hub: Hub, root: str) -> Dict[str, Tuple[str, int]]:
-    """``{path relative to root: (last_modified, size)}`` of the files under ``root``."""
+def _walk(hub: Hub, root: str) -> Tuple[Dict[str, Tuple[str, int]], List[str]]:
+    """``{path relative to root: (last_modified, size)}`` of the files under ``root``, and what could not
+    be looked at, because a file that a run wrote there is otherwise missing without a word (stage 362)."""
     seen: Dict[str, Tuple[str, int]] = {}
+    unseen: List[str] = []
     todo = [root]
     while todo and len(seen) < WALK_LIMIT:
         folder = todo.pop()
         try:
             entries = hub.list_dir(folder)
-        except HubError:
+        except HubError as exc:
+            unseen.append(f"what is in {folder}: {exc}")
             continue
         for e in entries:
             path = str(e.get("path") or "")
@@ -76,7 +79,9 @@ def _walk(hub: Hub, root: str) -> Dict[str, Tuple[str, int]]:
                 todo.append(path)
             elif path.startswith(root + "/"):
                 seen[path[len(root) + 1:]] = (str(e.get("last_modified") or ""), int(e.get("size") or 0))
-    return seen
+    if todo:
+        unseen.append(f"what is in {todo[0]}, and maybe in more folders: only the first {WALK_LIMIT} files were looked at")
+    return seen, unseen
 
 
 def run_code(hub: Hub, session: str, code: str, timeout_seconds: Optional[int] = None,
@@ -100,13 +105,12 @@ def run_code(hub: Hub, session: str, code: str, timeout_seconds: Optional[int] =
         _parents(hub, f"{root}/{rel}")
         hub.put_file(f"{root}/{rel}", path.read_bytes())
     hub.put_file(f"{root}/{SCRIPT}", str(code).encode("utf-8"))
-    before = _walk(hub, root)
+    before, _ = _walk(hub, root)
     ran = shell(hub, f"python {SCRIPT}", root, seconds)
-    after = _walk(hub, root)
+    after, skipped = _walk(hub, root)
     # Made or changed by the run: an input sent and left alone has the stamp it had before.
     changed = sorted(rel for rel, stamp in after.items() if rel != SCRIPT and before.get(rel) != stamp)
     outputs: List[Dict[str, Any]] = []
-    skipped: List[str] = []
     total = 0
     for rel in changed:
         size = after[rel][1]

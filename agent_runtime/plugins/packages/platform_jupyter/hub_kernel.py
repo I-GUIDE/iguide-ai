@@ -7,8 +7,8 @@ hub: the account's single-user server is started if needed, a session is opened 
 its own for the conversation, and the kernel's websocket carries the same messages
 (``notebook.protocol`` reads both). Interrupt and restart are the server's REST calls.
 
-Chosen with ``AGENT_NOTEBOOK_KERNEL=hub`` and the plugin's three ``AGENT_PLATFORM_JUPYTER_*``
-settings, in local and dev mode only. Measured against a local JupyterHub 6.2.0 (stage 193.3):
+Chosen with ``AGENT_NOTEBOOK_KERNEL=hub`` and the plugin's ``AGENT_PLATFORM_JUPYTER_*`` settings. One
+configured account is for local and dev mode only. Measured against a local JupyterHub 6.2.0 (stage 193.3):
 the notebook tools ran unchanged, a warm call took 0.06 s, an interrupted cell kept the kernel's
 state, and a restart answered in 0.4 to 1.3 s (12 of 12) once it waited as below.
 
@@ -60,7 +60,20 @@ class HubChannel(live_kernels.KernelChannel):
             [{"bridge": "ready", "kernel": kernel, "cwd": folder, "where": "hub"}])
         self._closed = False
 
+    def _sign_in_again(self) -> None:
+        """A kernel lives longer than the hub token it was started with, which interrupting, restarting and
+        ending it need. So it goes on with the token of whoever sends to it now, when they are the same."""
+        from . import settings
+
+        try:
+            got = settings()
+        except HubError:
+            return
+        if got and got[:2] == (self.hub.url, self.hub.user):
+            self.hub.token = got[2]
+
     def send(self, text: str) -> None:
+        self._sign_in_again()
         msg = json.loads(text)
         op = msg.get("op") if isinstance(msg, dict) else None
         if op == "interrupt":
@@ -158,7 +171,7 @@ def allowed() -> Optional[str]:
     if jwt_mode():
         # Each user as themselves (stage 193.7): any mode, for a caller who signed in to the platform.
         user = identity.current_user()
-        if not (user and getattr(user, "credential", "")):
+        if not (user and (user.credential or user.ticket)):
             return "the hub is reached as you, and this request carries no platform sign-in"
         return None
     if current_mode() not in (LOCAL, DEV):

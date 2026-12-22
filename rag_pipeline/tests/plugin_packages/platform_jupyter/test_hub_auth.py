@@ -1,5 +1,6 @@
 """Reaching the platform's JupyterHub as each signed-in user, with the platform's own JWT (stage
-193.7): sign in at the hub with the caller's token, mint a hub token for that user, keep it.
+193.7): sign in at the hub with the caller's token, mint a hub token for that user, keep it. Behind the
+gateway (stage 362) the front does it, and the agent asks it: ``test_gateway_hub.py`` has the two together.
 
 Offline against a fake hub session. Against a hub with ``jupyterhub-jwtauthenticator-v2``, opt in
 with ``AGENT_TEST_JUPYTERHUB_JWT_URL`` and ``AGENT_TEST_JUPYTERHUB_JWT_SECRET`` (the secret the
@@ -95,7 +96,9 @@ def test_the_caller_signs_in_with_their_platform_token_and_gets_their_own_hub_to
         "the platform's token goes in the cookie the hub reads, to the configured hub only"
     mint = fake.calls[-1]
     assert mint[1] == f"{URL}/hub/api/users/carol/tokens" and mint[2]["xsrf"] == "x"
-    assert 300 <= mint[2]["json"]["expires_in"] <= 3600
+    assert mint[2]["json"]["expires_in"] == 3600
+    assert mint[2]["json"]["scopes"] == ["read:users!user", "servers!user", "access:servers!user"], \
+        "their own server and nothing else, whatever they may do on the hub"
 
 
 def test_a_hub_that_sets_no_xsrf_at_login_is_asked_for_its_home_page_first():
@@ -116,10 +119,11 @@ def test_a_hub_token_is_kept_per_user_and_renewed_before_it_expires():
     token = as_caller()
     try:
         assert hub_auth.for_caller(URL, session_factory=fake, clock=lambda: now[0])[1] == "hubtoken-1"
-        now[0] += 1800
+        now[0] += 20 * 60
         assert hub_auth.for_caller(URL, session_factory=fake, clock=lambda: now[0])[1] == "hubtoken-1", "kept"
-        now[0] += 3600
-        assert hub_auth.for_caller(URL, session_factory=fake, clock=lambda: now[0])[1] == "hubtoken-2", "renewed"
+        now[0] += 10 * 60
+        assert hub_auth.for_caller(URL, session_factory=fake, clock=lambda: now[0])[1] == "hubtoken-2", \
+            "renewed while 30 minutes are left, because a run that begins now may take as long"
     finally:
         identity.reset_user(token)
     other = as_caller(uid="http://cilogon.org/serverE/users/8")
@@ -128,6 +132,39 @@ def test_a_hub_token_is_kept_per_user_and_renewed_before_it_expires():
             "another platform user never gets the first one's token"
     finally:
         identity.reset_user(other)
+
+
+def test_a_token_that_is_still_good_is_used_when_the_platform_sign_in_has_ended():
+    fake, now = FakeHub(), [1000.0]
+    token = as_caller()
+    ask = lambda: hub_auth.for_caller(URL, session_factory=fake, clock=lambda: now[0])[1]  # noqa: E731
+    try:
+        assert ask() == "hubtoken-1"
+        fake.accept = False
+        fake.cookies.clear()
+        now[0] += 50 * 60
+        assert ask() == "hubtoken-1"
+        now[0] += 9.5 * 60
+        with pytest.raises(HubError, match="did not accept the platform sign-in"):
+            ask()
+    finally:
+        identity.reset_user(token)
+
+
+def test_behind_the_gateway_the_agent_signs_in_nowhere_itself(monkeypatch):
+    fake = FakeHub()
+    token = identity.set_user(identity.User(id="u", role=4, ticket="sealed"))
+    try:
+        assert hub_kernel.allowed() is None
+        monkeypatch.delenv(hub_auth.FRONT_ENV, raising=False)
+        with pytest.raises(HubError, match="AGENT_GATEWAY_URL does not say where"):
+            hub_auth.for_caller(URL, session_factory=fake)
+        monkeypatch.setenv(hub_auth.FRONT_ENV, "http://127.0.0.1:9")
+        with pytest.raises(HubError, match="did not answer"):
+            hub_auth.for_caller(URL, session_factory=fake)
+    finally:
+        identity.reset_user(token)
+    assert fake.calls == []
 
 
 def test_the_cookie_is_the_platform_tiers_unless_the_deployment_names_the_hubs(monkeypatch):
@@ -169,7 +206,7 @@ def test_jwt_mode_is_for_any_mode_with_a_signed_in_caller_and_the_gate_is_the_sa
 
 
 def test_the_token_never_shows_in_a_user_s_repr_equality_or_dict():
-    u = identity.User(id="u", role=4, credential="secret.jwt.value")
+    u = identity.User(id="u", role=4, credential="secret.jwt.value", ticket="secret-ticket")
     assert "secret" not in repr(u) and "secret" not in json.dumps(u.to_dict())
     assert u == identity.User(id="u", role=4), "the same caller with or without the token"
 

@@ -3,23 +3,26 @@
 The I-GUIDE platform's hub signs users in with the platform's own JWT (CILogon, then the platform),
 through a JWT authenticator: measured on jupyter.i-guide.io, ``/hub/login`` with no token
 redirects to the platform's sign-in page, as ``jupyterhub-jwtauthenticator-v2`` does with
-``auth_url``. The agent already receives that same JWT from each caller in token mode (the
-``jwt-access-token`` cookie on ``.i-guide.io``), so it can sign in to the hub AS the caller:
+``auth_url``. In token mode each caller presents that same JWT (the ``jwt-access-token`` cookie on
+``.i-guide.io``), so it can sign in to the hub AS the caller (``held``):
 
 1. ``GET /hub/login`` with the caller's JWT in the cookie the hub reads; the hub answers with its
    own session cookies, or redirects to the platform's sign-in when it refuses the token;
 2. ``GET /hub/api/user`` with that session says who the hub thinks this is;
-3. ``POST /hub/api/users/<name>/tokens`` (with the session's ``_xsrf``) mints an API token scoped
-   to that user's own server, for at most an hour and never past the JWT's own expiry.
+3. ``POST /hub/api/users/<name>/tokens`` (with the session's ``_xsrf``) makes a hub token for that
+   user's own server, for an hour.
 
-The hub token is kept in this process only, per hub and per platform user, until shortly before it
-expires. No secret is configured for this: ``AGENT_PLATFORM_JUPYTER_AUTH=jwt`` with
-``AGENT_PLATFORM_JUPYTER_URL``. The JWT is sent only to that host, and never appears in a result,
-an error or a log line.
+The hub token is kept in this process only, per hub and per platform user. No secret is configured
+for this: ``AGENT_PLATFORM_JUPYTER_AUTH=jwt`` with ``AGENT_PLATFORM_JUPYTER_URL``. The JWT is sent only
+to that host, and never appears in a result, an error or a log line.
+
+**Behind the gateway** (stage 362) the agent has no JWT to sign in with. The front signs in, with
+``held``, and the agent asks it for the hub token (``gateway/hub_tokens.py``).
 """
 from __future__ import annotations
 
 import hashlib
+import os
 import threading
 import time
 from typing import Dict, Optional, Tuple
@@ -27,27 +30,19 @@ from urllib.parse import quote, urlsplit
 
 from .hub import HubError
 
-TOKEN_SECONDS = 3600           # the most a minted hub token lives
-RENEW_BEFORE = 120             # renewed this long before it would expire
+FRONT_ENV = "AGENT_GATEWAY_URL"          # where the agent reaches the gateway's front
+FRONT_PATH = "/internal/hub-token"
+TOKEN_SECONDS = 3600
+#: A token with less than this left is renewed first. What begins with a token needs it to the end: a
+#: run may take 30 minutes and then copies its files back, and a kernel is ended after 30 idle ones.
+RENEW_BEFORE = 35 * 60
+#: All that this plugin does on the hub: the user's own server, and what runs in it.
+SCOPES = ["read:users!user", "servers!user", "access:servers!user"]
 _LOCK = threading.Lock()
 _CACHE: Dict[str, Tuple[str, str, float]] = {}   # key -> (hub user, hub token, expires at)
 
 
-def _expiry(jwt_token: str) -> Optional[float]:
-    """The JWT's own ``exp``, read without verifying (the hub verifies; this only bounds the hub
-    token's life)."""
-    try:
-        import jwt
-
-        exp = jwt.decode(jwt_token, options={"verify_signature": False}).get("exp")
-        return float(exp) if exp else None
-    except Exception:  # noqa: BLE001 - an unreadable token is the hub's to refuse
-        return None
-
-
 def cookie_name() -> str:
-    import os
-
     from agent_runtime import identity
 
     return (os.environ.get("AGENT_PLATFORM_JUPYTER_JWT_COOKIE") or identity.cookie_name()).strip()
@@ -58,33 +53,67 @@ def _key(url: str, user_id: str) -> str:
 
 
 def forget() -> None:
-    """Drop every kept hub token (tests, and a hub that refused one)."""
+    """Drop every kept hub token (tests)."""
     with _LOCK:
         _CACHE.clear()
 
 
 def for_caller(url: str, *, session_factory=None, clock=time.time) -> Optional[Tuple[str, str]]:
     """``(hub user name, hub API token)`` for the signed-in caller, or None when there is no
-    caller or the caller came without a platform token. Raises HubError when the hub refuses."""
+    caller or the caller came without a platform sign-in. Raises HubError when the hub refuses."""
     from agent_runtime import identity
 
     user = identity.current_user()
-    credential = getattr(user, "credential", "") if user else ""
-    if not credential:
+    if user is not None and user.ticket:
+        return _from_the_gateway(user.ticket)
+    if user is None or not user.credential:
         return None
-    key = _key(url, user.id)
-    now = clock()
+    return held(url, user.id, user.credential, session_factory=session_factory, clock=clock)
+
+
+def _from_the_gateway(ticket: str) -> Tuple[str, str]:
+    """Asked for each call and kept nowhere here: the front keeps it."""
+    import requests
+
+    front = (os.environ.get(FRONT_ENV) or "").strip().rstrip("/")
+    if not front:
+        raise HubError(f"the gateway signs you in to the hub, and {FRONT_ENV} does not say where it is")
+    try:
+        with requests.Session() as session:
+            session.trust_env = False      # the front is on the internal network; no proxy, no .netrc
+            answer = session.post(
+                front + FRONT_PATH, data=ticket, allow_redirects=False,
+                headers={"X-Iguide-Gateway-Token": (os.environ.get("AGENT_GATEWAY_TOKEN") or "").strip()},
+                timeout=(10, 130))         # a first sign-in is four requests to the hub, of 30 s at most
+        got = answer.json() if answer.headers.get("Content-Type", "").startswith("application/json") else {}
+    except (requests.RequestException, ValueError) as exc:
+        raise HubError(f"the gateway, which signs you in to the hub, did not answer ({type(exc).__name__})") from None
+    if answer.status_code != 200:
+        raise HubError(str(got.get("error") or f"the gateway made no hub sign-in (HTTP {answer.status_code})"))
+    return str(got["user"]), str(got["token"])
+
+
+def held(url: str, user_id: str, credential: str, *, session_factory=None, clock=time.time) -> Tuple[str, str]:
+    """``(hub user name, hub API token)`` for the platform user ``user_id``, whose JWT is ``credential``. The
+    token kept for them, or a new one."""
+    key, now = _key(url, user_id), clock()
     with _LOCK:
         hit = _CACHE.get(key)
-    if hit and hit[2] - RENEW_BEFORE > now:
+    left = hit[2] - now if hit else 0
+    if hit and left > RENEW_BEFORE:
         return hit[0], hit[1]
-    name, token, expires = _sign_in(url, credential, session_factory, now)
+    try:
+        name, token = _sign_in(url, credential, session_factory)
+    except HubError:
+        if hit and left > 60:       # the JWT may have ended since; what it gave is still good
+            return hit[0], hit[1]
+        raise
     with _LOCK:
-        _CACHE[key] = (name, token, expires)
+        _CACHE[key] = (name, token, now + TOKEN_SECONDS)
     return name, token
 
 
-def _sign_in(url: str, credential: str, session_factory, now: float) -> Tuple[str, str, float]:
+def _sign_in(url: str, credential: str, session_factory) -> Tuple[str, str]:
     import requests
 
     session = session_factory() if session_factory else requests.Session()
@@ -108,13 +137,13 @@ def _sign_in(url: str, credential: str, session_factory, now: float) -> Tuple[st
         if me.status_code != 200:
             raise HubError(f"the hub at {host} signed in but would not say who as (HTTP {me.status_code})")
         name = str(me.json().get("name") or "")
-        jwt_left = (_expiry(credential) or now + TOKEN_SECONDS) - now
-        life = int(max(300, min(TOKEN_SECONDS, jwt_left)))
+        # An hour, whatever is left of the JWT (stage 362). Bounded by it, a run that began near its end
+        # lost the hub before its files were copied back.
         minted = session.post(f"{url}/hub/api/users/{quote(name)}/tokens",
-                              json={"note": "I-GUIDE agent", "expires_in": life},
+                              json={"note": "I-GUIDE agent", "expires_in": TOKEN_SECONDS, "scopes": SCOPES},
                               headers=same_origin, timeout=30)
         if minted.status_code not in (200, 201):
             raise HubError(f"the hub at {host} did not issue a token for {name} (HTTP {minted.status_code})")
-        return name, str(minted.json()["token"]), now + life
+        return name, str(minted.json()["token"])
     except requests.RequestException as exc:
         raise HubError(f"the hub at {host} could not be reached to sign in ({type(exc).__name__})") from None

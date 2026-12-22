@@ -7,9 +7,8 @@ Two read-only operations, for the agent as tools and for the page as the hub bro
   ``hub/<its path on the hub>`` (so the notebook tools, the pane and code runs can use it), and
   offered as a download. Nothing on the hub is changed.
 
-The hub is read through the Jupyter contents API of the account's own server, with the plugin's
-token (stage 193). Like the hub kernel (193.3), local and dev mode only, until the platform says
-how each user's token reaches the agent.
+The hub is read through the Jupyter contents API of the account's own server, with the token of
+``platform_jupyter.settings``. Bound for whoever may have a kernel there (``hub_kernel.allowed``).
 """
 from __future__ import annotations
 
