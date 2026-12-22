@@ -14,6 +14,10 @@ service reads and writes the store exactly as before.
 
 The record holds exactly the arguments the service would have passed to the two writes, so the
 gateway's write is the agent's write made in another process.
+
+A rewind (an edited earlier message, stage 183) is decided here and stored there: ``rewindTo`` says
+the gateway will cut its store to that many turns, the agent cuts its own stores and this copy, and
+the internal route tells the gateway at once (stage 340).
 """
 from __future__ import annotations
 
@@ -36,6 +40,16 @@ class PushedTurn:
     checked: Optional[str] = None
     trace: Optional[Dict[str, Any]] = None
     memory: Optional[Dict[str, Any]] = None
+    # The turns the gateway will keep if the agent rewinds (stage 340), and whether it has.
+    rewind_to: Optional[int] = None
+    rewound: bool = False
+
+    def rewind(self) -> int:
+        """Keep the history's first ``rewind_to`` turns. Returns how many went."""
+        dropped = len(self.history[self.rewind_to:])
+        self.history = self.history[:self.rewind_to]
+        self.rewound = True
+        return dropped
 
     def record(self) -> Optional[Dict[str, Any]]:
         """What the gateway writes, or None when the turn wrote nothing."""
@@ -76,7 +90,8 @@ def from_envelope(value: Any) -> Optional[PushedTurn]:
     return PushedTurn(memory_id=str(memory_id) if memory_id else None,
                       history=[h for h in history if isinstance(h, dict)],
                       load_error=str(error) if error else None,
-                      checked=str(checked) if checked else None)
+                      checked=str(checked) if checked else None,
+                      rewind_to=value.get("rewindTo"))
 
 
 def owner_checked(memory_id: Any) -> bool:

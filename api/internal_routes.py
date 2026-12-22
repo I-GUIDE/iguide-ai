@@ -35,6 +35,11 @@ own ownership check. The service reads the history from there instead of the sto
 the gateway as the stream's last event, ``gateway_turn_record``, which the gateway writes and never
 relays. Without ``gatewayMemory`` the agent reads and writes the store itself, as before. Only this
 route reads the key; the public route ignores it, and the gateway strips a client's own copy.
+
+**Stage 340, a rewind.** ``gatewayMemory.rewindTo`` on a turn that edits an earlier message: the
+gateway will cut its store to that many turns once the agent has rewound. The agent says so with
+``gateway_turn_rewound``, the stream's first event, because the record at the end never comes when
+the client goes away. A refused edit sends no such event, and nothing is cut.
 """
 from __future__ import annotations
 
@@ -57,6 +62,7 @@ PRINCIPAL_HEADER = "X-Iguide-Principal"
 # G3b: the history the gateway loaded, in the turn's body, and the record it takes back.
 MEMORY_KEY = "gatewayMemory"
 RECORD_EVENT = "gateway_turn_record"
+REWOUND_EVENT = "gateway_turn_rewound"
 _ENV_TOKEN = "iguide.gateway.forwarded_token"
 
 
@@ -263,8 +269,12 @@ def _with_turn_record(inner: Iterable[Any], pushed: "pushed_memory.PushedTurn") 
     The history must be set while the stream RUNS, not while the view returns: the service reads
     it from inside the generator, which the server iterates after this route has returned."""
     token = pushed_memory.push(pushed)
+    told = False
     try:
         for chunk in inner:
+            if pushed.rewound and not told:
+                told = True
+                yield f"event: {REWOUND_EVENT}\ndata: {{}}\n\n"
             yield chunk
     finally:
         try:
@@ -281,5 +291,5 @@ def _with_turn_record(inner: Iterable[Any], pushed: "pushed_memory.PushedTurn") 
 
 
 __all__ = ["TOKEN_ENV", "TOKEN_HEADER", "PRINCIPAL_HEADER", "MEMORY_KEY", "RECORD_EVENT",
-           "NO_SECRETS_ENV", "SECRET_NAMES", "held_secrets", "assert_no_secrets", "ForwardedCaller", "enabled",
+           "REWOUND_EVENT", "NO_SECRETS_ENV", "SECRET_NAMES", "held_secrets", "assert_no_secrets", "ForwardedCaller", "enabled",
            "forwarded_caller", "parse_principal", "parse_refusal", "refusal_header", "make_blueprint"]

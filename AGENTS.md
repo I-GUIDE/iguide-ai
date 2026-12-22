@@ -1440,6 +1440,10 @@ writes the record the agent sends back as the stream's last event, `gateway_turn
   or write of a conversation in `stream_agent_chat_events` goes through `pushed_memory` like the
   two that are there, or G3d breaks it.
 - **`gatewayMemory` is read only by the internal route,** and the front strips a client's copy.
+- **An edited earlier message is cut in both places** (stage 340). The agent decides, cuts what it
+  keeps and says so in the stream's first event, `gateway_turn_rewound`; the front then cuts the
+  stored conversation, to the number in the user's own request. Neither side alone is enough: a new
+  store of per-conversation state on the front needs its cut there.
 
 **G3c, the gateway's judges** (`AGENT_GATEWAY_CHECKS=1` on the front, `gateway/checks.py`, Stage
 G3c). The relayed answer is checked against the gateway's own records: its chat-only decision, the

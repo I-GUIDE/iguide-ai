@@ -361,6 +361,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 337 | [Stop ends a model call that is in flight](#stage-337) | 2026-12-22 | Stop was read between steps, so a model call already waiting ran to its time limit first. Against a provider that never answers, with a 20 s limit, the stream ended 37.5 s after Stop, two more model requests went out, and the user got a full answer to a question they had stopped. At the default 240 s that is up to eight minutes. `turn_control.until_stopped` reads the call on a helper thread while the turn watches Stop: 0.2 s, and no request after it. It wraps both calls of the OpenAI-compatible client, 64 lines, and changes nothing outside a turn. The abandoned request runs to its own limit, unread; Claude's client is not covered. |
 | 338 | [Each gateway service starts with its own secrets only](#stage-338) | 2026-12-22 | Compose gives the gateway's services the same files, so each of the six held every secret in them. The egress proxy, which untrusted code connects to, held the key that signs the platform's tokens; the fetch proxy, which reads any web page, held the token with which a caller names any user to the agent. Each is now started through `gateway/own_secrets.py`, which takes out every variable named like a secret that the service's row does not list, and then becomes the service. Given fifteen secrets, five services each held all fifteen; now 4, 2, 1, 5 and 2. The egress proxy held nine of nine, now two. The operator still fills in one `gateway.env`. |
 | 339 | [A removed layer no longer counts as on the map](#stage-339) | 2026-12-22 | The ledger recorded each layer a tool drew and never learned that one was gone, although the page sends its layers with every request. After a user removed a layer, the model was told it was still there and not to add it again, an answer claiming it passed the map check, and one saying how to put it back was "corrected". Rows now keep the ids of the layers they drew, and `map_control.on_page` reads them against the page: a row names only what is still there, by its name there, and says so when its layer is gone. A client that sends no map state sees no change. Nine lines in `graph.py`. |
+| 340 | [An earlier message can be edited behind the gateway](#stage-340) | 2026-12-22 | With the gateway holding the conversations (`AGENT_GATEWAY_STORAGE=1`), every edit of an earlier message was refused. The agent now decides and cuts what it keeps, says so in the stream's first event, and the gateway cuts the stored conversation before the client sees any of the turn. The gateway uses the conversation and the number from the user's own request, never the agent's. A refused edit cuts nothing. A cut the store refuses is tried again with the turn's record, and the turn is not written after the turns it replaces. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -18917,6 +18918,7 @@ answers it as an `invalid_request` error with `reason: "rewind_refused"` and the
 - **`peers_loop`**: the turn runs on the peers. Their LangGraph checkpoints are not in the log and
   are not cut, and the peers are frozen (2026-12-01).
 - **`gateway_memory`**: the gateway holds the history (G3b). The gateway, not the agent, writes it.
+  (Since [Stage 340](#stage-340) this is refused only when the gateway does not say it will cut.)
 - **`not_recorded`**: the marks do not line up with `k`. Mark `k` must say that `k` turns came
   before it. This happens for turns from before this stage, after a restart with the log off, or
   when the history and the marks disagree.
@@ -30073,3 +30075,60 @@ The reading is in `map_control`, not in `graph.py`, which changes by nine lines.
   kept out of what the model is sent.
 
 Full suites, run together: `rag_pipeline/tests` and `tests/` 6999 passed, 42 skipped, 0 failed.
+
+## Stage 340 — An earlier message can be edited behind the gateway {#stage-340}
+
+**Why.** With the gateway holding the conversations (G3b, `AGENT_GATEWAY_STORAGE=1`), every edit of an
+earlier message was refused: "This conversation's history is kept by the gateway, which cannot rewind
+it yet." Stage 183 refused it because the conversation is then in two processes. The agent has the
+marks, the loop's messages, the ledger and the files, and the gateway has the stored history. What
+works without the gateway has to work behind it before the gateway can be switched on for users.
+
+**What.**
+
+- **The gateway says it will cut.** `gatewayMemory.rewindTo` goes with a turn whose request has
+  `rewindTo`, and with no other.
+- **The agent decides, as before.** It refuses while another turn runs, on the peers, and when its
+  marks do not line up. Otherwise it cuts its own stores and the history it was given, and the
+  stream's first event is `gateway_turn_rewound`.
+- **The gateway takes that event out of the stream and cuts its store** (`cut_history`), before the
+  client sees any of the turn.
+
+**Why in this order.**
+
+- *Not before the agent has decided.* Without the gateway the store is cut first, and a failure
+  refuses the edit. The gateway cannot know whether the agent will accept. A store cut for an edit
+  that is then refused has lost the user's turns.
+- *Not with the turn's record.* The record is the stream's last event, and it never comes when the
+  client goes away. The agent has cut its own stores by then.
+- *A cut the store refused is tried again with the record,* and the turn is written only if it then
+  succeeds. An edit written after the turns it replaces would bring them back into the next turn's
+  history. If both tries fail, the user sees the warning of any failed write and the stored
+  conversation stays as it was before the edit.
+
+**The agent's word is only the moment.** Which conversation is cut, and to how many turns, come from
+the request the gateway received and the conversation it loaded for it. On a turn that asked for no
+edit the event does nothing.
+
+**A gateway from before this stage still gets the refusal,** because it sends no `rewindTo`. The way
+this repository says to redeploy recreates `agent-api` alone, so a new agent behind an old gateway
+is a real case. Without the field the agent would cut its stores and the old gateway would not.
+
+The page did not change. A turn that edits nothing is relayed by the code that relayed it before.
+
+**Verified.**
+
+- `test_gateway_rewind.py`, 17 cases. The agent's own turn route and chat service run behind the
+  real front, over HTTP, on process memory and on the conversation log. Only the model's run and the
+  search cluster are stand-ins. An edit is made in both places, and so is the next one. A refused
+  edit cuts nothing. An edit the user walks away from is cut in both places. A cut the store refuses
+  once is made with the record, and one it keeps refusing never puts the edit after the old turns.
+  The agent's word alone cuts nothing. The event is found however the stream is split. The agent
+  never opens the store. All 17 fail on stage 336.1's code.
+- In the real page, with the agent and the front as separate processes, a stub model and a fake
+  search cluster. Three questions were asked, then the second was edited with its pencil. On stage
+  336.1's code the page put the transcript back with the refusal. On this code the page, the stored
+  history and the page's saved copy each hold the first question and the edited one, and the loop's
+  request to the model held nothing else. The agent asked the cluster for no conversation.
+
+Full suites, run together: `rag_pipeline/tests` and `tests/` 7038 passed, 42 skipped, 0 failed.

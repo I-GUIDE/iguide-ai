@@ -32,6 +32,9 @@ Storage (G3b, ``AGENT_GATEWAY_STORAGE=1``)
     pushes the history into the turn (``gatewayMemory``). The agent leaves the two writes it would
     have made and sends them back as the stream's last event, which the front writes and does not
     relay (``api/internal_routes.py``). With the flag unset these routes are forwarded, as in G3a.
+    When the user edits an earlier message (``rewindTo``), the agent says first that it has cut its
+    own stores, and the front then cuts the stored conversation (stage 340). The agent's word is only
+    the moment: which conversation, and how many turns stay, are the front's own.
 
 Answer checks (G3c, ``AGENT_GATEWAY_CHECKS=1``)
     The relayed stream passes through ``gateway/checks.py``. The final answer is judged against the
@@ -71,7 +74,7 @@ import logging
 import os
 import threading
 from contextlib import ExitStack
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Callable, Dict, Iterator, Optional
 
 import requests
 from flask import Flask, Response, jsonify, request, stream_with_context
@@ -93,6 +96,8 @@ SIGNIN_ROUTES = ("/agent/whoami",)
 MEMORY_KEY = "gatewayMemory"            # api/internal_routes.MEMORY_KEY
 RECORD_EVENT = "gateway_turn_record"    # api/internal_routes.RECORD_EVENT
 _RECORD_MARK = ("event: " + RECORD_EVENT + "\n").encode()
+REWOUND_EVENT = "gateway_turn_rewound"  # api/internal_routes.REWOUND_EVENT
+_REWOUND_MARK = ("event: " + REWOUND_EVENT + "\n").encode()
 
 # Hop-by-hop headers (RFC 9110 7.6.1) are the connection's, never forwarded.
 _HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
@@ -263,16 +268,57 @@ def load_history(data: Dict[str, Any], user: Any):
             return {"memoryId": normalized.get("memory_id"), "loadError": str(exc)}, {}, None
         # "checked": the id whose ownership the front just asserted, so the agent does not read
         # the store to assert it again (G3d: it holds no credential for that store).
-        return {"memoryId": memory_id, "history": list((doc or {}).get("chat_history") or []),
-                "checked": normalized.get("memory_id") or normalized.get("thread_id")}, {}, None
+        memory = {"memoryId": memory_id, "history": list((doc or {}).get("chat_history") or []),
+                  "checked": normalized.get("memory_id") or normalized.get("thread_id")}
+        if normalized.get("rewind_to") is not None:
+            memory["rewindTo"] = normalized["rewind_to"]     # cut here once the agent has (340)
+        return memory, {}, None
     finally:
         identity.reset_user(token)
 
 
-def write_record(record: Dict[str, Any], user: Any) -> Optional[str]:
+def cut_history(memory: Dict[str, Any]) -> bool:
+    """Keep the stored conversation's first ``rewindTo`` turns: the user edited an earlier message
+    and the agent has cut its own stores. False when the store refused; ``write_record`` then tries
+    again, because a turn appended to an uncut history would bring the dropped ones back."""
+    from rag_pipeline import memory_module
+
+    try:
+        memory_module.truncate_memory(memory["memoryId"], memory["rewindTo"])
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Conversation %s could not be rewound: %s", memory["memoryId"], exc)
+        return False
+
+
+def _after_rewound(chunks: Iterator[bytes], cut: Callable[[], None]) -> Iterator[bytes]:
+    """``chunks`` without the agent's ``gateway_turn_rewound`` event; ``cut`` runs when it comes.
+    It is the stream's first event or there is none, so nothing after the start is held back."""
+    head: Optional[bytes] = b""
+    for chunk in chunks:
+        if head is None:
+            yield chunk
+            continue
+        head += chunk
+        if head.startswith(_REWOUND_MARK):
+            if b"\n\n" not in head:
+                continue
+            cut()
+            head = head.partition(b"\n\n")[2]
+        elif _REWOUND_MARK.startswith(head):
+            continue
+        if head:
+            yield head
+        head = None
+    if head:
+        yield head
+
+
+def write_record(record: Dict[str, Any], user: Any, *,
+                 uncut: Optional[Dict[str, Any]] = None) -> Optional[str]:
     """The turn's two writes, as the agent would have made them. Returns the warning the agent
     would have sent when the conversation write fails; the trace write swallows its own errors
-    there too."""
+    there too. ``uncut``: the turn's memory when its rewind has not reached the store yet."""
     from agent_runtime import identity
     from rag_pipeline import memory_module
 
@@ -285,6 +331,8 @@ def write_record(record: Dict[str, Any], user: Any) -> Optional[str]:
             memory_module.save_turn_trace(memory_id, **record["trace"])
         if isinstance(record.get("memory"), dict):
             try:
+                if uncut:
+                    memory_module.truncate_memory(uncut["memoryId"], uncut["rewindTo"])
                 memory_module.update_memory(memory_id, **record["memory"])
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Failed to persist agent chat turn for %s: %s", memory_id, exc)
@@ -371,13 +419,24 @@ def chat_stream():
     if checks.enabled():
         judge = checks.StreamJudge(checks.facts_for(body, data), request_contract._sse_event)
 
+    memory = body.get(MEMORY_KEY) or {}
+
     def relay() -> Iterator[bytes]:
         seen = b""
         registered = False
         pending = b""            # bytes held back: at most a partial record marker
         record_raw = None        # from the record's marker to the end of the stream
+        uncut = None             # this turn's memory while its rewind has not reached the store
+        chunks = upstream.iter_content(chunk_size=None)
+
+        def cut() -> None:
+            nonlocal uncut
+            uncut = None if cut_history(memory) else memory
+
+        if memory.get("rewindTo") is not None:
+            chunks = _after_rewound(chunks, cut)
         try:
-            for chunk in upstream.iter_content(chunk_size=None):
+            for chunk in chunks:
                 if not chunk:
                     continue
                 if record_raw is not None:
@@ -418,7 +477,7 @@ def chat_stream():
                         held = record.get(part)
                         if isinstance(held, dict) and isinstance(held.get("answer"), str):
                             held["answer"] = checks.correct(held["answer"], judge.facts)
-                warning = write_record(record, user) if record else \
+                warning = write_record(record, user, uncut=uncut) if record else \
                     "persistent_memory_update_failed: the turn's record was unreadable"
                 if warning:
                     # The agent sends this as a warning, which its route words as a status.
@@ -556,5 +615,5 @@ def main(argv: Optional[list] = None) -> None:
 _install_cors()
 _install_storage_routes()
 
-__all__ = ["app", "decide_turn", "principal_header", "load_history", "write_record",
+__all__ = ["app", "decide_turn", "principal_header", "load_history", "cut_history", "write_record",
            "storage_enabled", "STORAGE_ENV", "signin_enabled", "SIGNIN_ENV", "main"]

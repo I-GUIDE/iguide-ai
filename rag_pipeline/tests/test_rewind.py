@@ -5,9 +5,10 @@ its first ``k`` turns, and every store the agent keeps per conversation is cut b
 the history the turn reads, the files and ledger rows of the dropped turns, and the single
 loop's message history (which starts uncompacted). It works from this process's marks with the
 conversation log off, and from the log's marks after a restart with it on. Refused, with a
-reason, while another turn of the conversation runs, on the peers, when the gateway holds the
-history, and when the marks do not line up with ``k``. A persistent history is cut first; when
-that fails, nothing local is cut.
+reason, while another turn of the conversation runs, on the peers, when a gateway holds the
+history and does not say it will cut it, and when the marks do not line up with ``k``. A persistent
+history is cut first; when that fails, nothing local is cut. ``test_gateway_rewind.py`` has the
+gateway's half.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 import agent_runtime.agent_chat_service as acs
 from agent_runtime import code_loop, conversation_log, rewind, session_memory as sm, single_loop
+from agent_runtime.pushed_memory import PushedTurn
 from gateway.request_contract import _normalize_agent_chat_request
 
 
@@ -143,7 +145,7 @@ def test_refused_while_another_turn_of_the_conversation_runs(monkeypatch):
     assert [t["userQuery"] for t in sm.get_session_history("conv")] == ["one"], "nothing was cut"
 
 
-def test_refused_on_the_peers_and_when_the_gateway_holds_the_history(monkeypatch):
+def test_refused_on_the_peers_and_when_the_gateway_cannot_cut_the_history(monkeypatch):
     agent = Agent(monkeypatch)
     agent.turn("one")
     token = single_loop.set_requested("peers")
@@ -153,9 +155,15 @@ def test_refused_on_the_peers_and_when_the_gateway_holds_the_history(monkeypatch
         assert got.value.reason == "peers_loop"
     finally:
         single_loop.reset_requested(token)
-    with pytest.raises(rewind.RewindRefused) as got:
-        rewind.rewind("conv", 0, pushed=object())
-    assert got.value.reason == "gateway_memory"
+    # A gateway from before stage 340 does not say it will cut its store; a store that could not
+    # be read when the turn began cannot be cut either.
+    for pushed, reason in ((PushedTurn("conv"), "gateway_memory"),
+                           (PushedTurn("conv", rewind_to=1), "gateway_memory"),
+                           (PushedTurn("conv", load_error="store down"), "history_unavailable")):
+        with pytest.raises(rewind.RewindRefused) as got:
+            rewind.rewind("conv", 0, pushed=pushed)
+        assert got.value.reason == reason and not pushed.rewound
+    assert [t["userQuery"] for t in sm.get_session_history("conv")] == ["one"], "nothing was cut"
 
 
 def test_refused_when_the_turns_cannot_be_lined_up(monkeypatch):

@@ -16,9 +16,14 @@ What is refused, with the reason, rather than half done:
 
 * a turn of this conversation is still running;
 * the turn runs on the peers, whose LangGraph checkpoints are not cut;
-* the gateway holds the conversation (G3b), because it writes the history, not the agent;
+* the history cannot be read or cut where it is stored, or a gateway that holds it does not say it
+  will cut it (one from before stage 340);
 * the marks do not line up with the client's count, which happens for turns from before this
   stage, after a restart with the log off, or when the history and the marks disagree.
+
+When the gateway holds the conversation (G3b), the agent still decides: it cuts its own stores and
+the copy pushed into the turn, and the gateway, told so on the turn's stream, cuts its store (stage
+340). A refused rewind leaves the gateway's store as it was.
 
 The dropped turns' files leave the file store's lookups for the conversation (stage 183.1); their
 records stay, so a printed download link still resolves. Left as they are, and said in the
@@ -122,7 +127,10 @@ def rewind(thread_id: Optional[str], keep: int, *, others_running: int = 0,
     if not single_loop.selected():
         raise RewindRefused("Editing an earlier message needs the single loop; this turn runs on "
                             "the peers, whose history cannot be cut.", "peers_loop")
-    if pushed is not None:
+    if pushed is not None and pushed.load_error:
+        raise RewindRefused("The conversation's history could not be rewound: "
+                            f"{pushed.load_error}", "history_unavailable")
+    if pushed is not None and pushed.rewind_to != keep:
         raise RewindRefused("This conversation's history is kept by the gateway, which cannot "
                             "rewind it yet.", "gateway_memory")
     marks, from_log = _marks(thread_id)
@@ -133,7 +141,7 @@ def rewind(thread_id: Optional[str], keep: int, *, others_running: int = 0,
             "restarted without its conversation log.", "not_recorded")
     mark = marks[keep]
     dropped_history = 0
-    if persistent and memory_id:
+    if persistent and memory_id and pushed is None:
         from rag_pipeline.memory_module import truncate_memory
 
         try:
@@ -156,6 +164,9 @@ def rewind(thread_id: Optional[str], keep: int, *, others_running: int = 0,
     else:
         truncate_to_mark(thread_id, keep)
         THREADS.cut(thread_id, mark.get("streams") or {})
+    if pushed is not None:
+        # Last, so the gateway is told only of a rewind that was made.
+        dropped_history = pushed.rewind()
     hidden = _hide_dropped_files(file_session, files_before, get_session_files(thread_id),
                                  mark.get("at"), attached)
     dropped_turns = len(marks) - keep
