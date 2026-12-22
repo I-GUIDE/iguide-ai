@@ -51,6 +51,11 @@ Sign-in for every route (G3d, ``AGENT_GATEWAY_SIGNIN=1``)
     believes it and verifies no token, so it needs no signing secret. ``/agent/whoami`` reports on
     the token itself, so the front answers it. The API-key gate stays where each route runs it.
 
+Admins' GitHub accounts (stage 359, with sign-in on and the GitHub App's settings here)
+    The front answers ``/agent/admin/github`` and keeps the accounts, so the agent holds neither the App's
+    secret nor the key they are sealed with. An admin's account goes to the agent with their own requests, and
+    only with those that may push, open or read a pull request (``_WITH_ACCOUNT``).
+
 An agent per user (stage 277, ``AGENT_GATEWAY_AGENT_PER_USER=1``, needs ``AGENT_GATEWAY_SIGNIN=1``)
     A signed-in caller's turn and forwarded routes go to that user's own agent, started and
     reclaimed by ``gateway/agent_pool.py``. A caller the front cannot name goes to the shared agent, and
@@ -73,6 +78,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 from contextlib import ExitStack
 from typing import Any, Callable, Dict, Iterator, Optional
@@ -94,6 +100,8 @@ STORAGE_PREFIXES = ("/agent/conversations", "/agent/files", "/agent/examples",
 SIGNIN_ENV = "AGENT_GATEWAY_SIGNIN"
 # With sign-in on (G3d), identity routes the front answers itself, as it answers storage.
 SIGNIN_ROUTES = ("/agent/whoami",)
+ACCOUNT_PREFIX = "/agent/admin/github"
+_WITH_ACCOUNT = re.compile(r"POST admin/changes(/\w+/\w+)?|GET admin/changes/\w+/pull(/.*)?")
 MEMORY_KEY = "gatewayMemory"            # api/internal_routes.MEMORY_KEY
 RECORD_EVENT = "gateway_turn_record"    # api/internal_routes.RECORD_EVENT
 _RECORD_MARK = ("event: " + RECORD_EVENT + "\n").encode()
@@ -104,7 +112,7 @@ _REWOUND_MARK = ("event: " + REWOUND_EVENT + "\n").encode()
 _HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
         "transfer-encoding", "upgrade", "host", "content-length"}
 
-_OWN_HEADERS = {"x-iguide-gateway-token", "x-iguide-principal"}
+_OWN_HEADERS = {"x-iguide-gateway-token", "x-iguide-principal", "x-iguide-github"}
 
 app = Flask(__name__)
 
@@ -118,7 +126,7 @@ def _install_cors() -> None:
     resources = {r"/agent/chat/stream": {"origins": origins}}
     # The storage routes too, for when the front answers them. A forwarded response already
     # carries the agent's headers, and flask_cors leaves a response that has them alone.
-    for prefix in STORAGE_PREFIXES:
+    for prefix in (*STORAGE_PREFIXES, ACCOUNT_PREFIX):
         resources[prefix + r"(/.*)?$"] = {"origins": origins}
     for route in SIGNIN_ROUTES:
         resources[route] = {"origins": origins}
@@ -133,6 +141,12 @@ def storage_enabled() -> bool:
 
 def signin_enabled() -> bool:
     return (os.getenv(SIGNIN_ENV) or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def accounts_enabled() -> bool:
+    from agent_runtime import github_link
+
+    return signin_enabled() and github_link.available()
 
 
 def _agent_url() -> str:
@@ -519,6 +533,8 @@ def _install_storage_routes() -> None:
             kind, on = "storage:", storage_enabled
         elif rule.rule in SIGNIN_ROUTES:
             kind, on = "signin:", signin_enabled      # G3d: who the caller is, said by the front
+        elif rule.rule.startswith(ACCOUNT_PREFIX):
+            kind, on = "account:", accounts_enabled
         else:
             continue
         methods = sorted((rule.methods or set()) - {"HEAD", "OPTIONS"})
@@ -540,7 +556,7 @@ def health():
 @app.route("/query/batch", methods=["POST", "OPTIONS"], defaults={"rest": None})
 def forward(rest: Optional[str]):
     """Any other public route, passed to the agent unchanged and streamed back."""
-    # The gateway's own two headers are never a client's to send.
+    # The gateway's own headers are never a client's to send.
     headers = {k: v for k, v in request.headers.items()
                if k.lower() not in _HOP and k.lower() not in _OWN_HEADERS}
     user = None
@@ -558,6 +574,12 @@ def forward(rest: Optional[str]):
             principal = internal_routes.refusal_header(exc)
         headers["X-Iguide-Gateway-Token"] = (os.getenv("AGENT_GATEWAY_TOKEN") or "").strip()
         headers["X-Iguide-Principal"] = principal
+        if _WITH_ACCOUNT.fullmatch(f"{request.method} {rest}") and accounts_enabled():
+            owner, refused = _agent()._admin_mode_caller()
+            if refused is None:
+                from agent_runtime import github_link
+
+                headers["X-Iguide-Github"] = json.dumps({"owner": owner, "account": github_link.along(owner)})
     # The agent reads the caller's address for the chat-only sources rule; keep the one nginx set,
     # or name the caller the front saw, never the front itself.
     headers["X-Real-IP"] = request.headers.get("X-Real-IP") or (request.remote_addr or "")

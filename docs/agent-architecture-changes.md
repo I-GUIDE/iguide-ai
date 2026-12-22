@@ -381,6 +381,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 356 | [The checks of a change run at the same time](#stage-356) | 2026-12-22 | Each check began when the one before had ended, and the agent's own tests ran in one process, so a change waited about a quarter of an hour for its answer. The checks now begin together, each in a tree of its own, and the tests run in as many parts as the machine has room for. Here an answer came after 6 minutes instead of 17. What fails anywhere is in the one answer the engine gets |
 | 357 | [A change goes on after its pull request is open](#stage-357) | 2026-12-22 | A proposed change was final for admin mode, so what came back from its review had to be done outside the agent. The page now shows what became of the pull request: comments, GitHub's checks, a conflict, a commit of somebody else's. An admin hands any of it to the engine, the result is checked like the first version, and it goes on the same pull request as its next commit |
 | 358 | [Files go along with a request for a change](#stage-358) | 2026-12-22 | A request for a change took words only, so a tool that reads somebody's table was written without a look at the table. Files now go along with a request or a message. The engine reads them: a text, a document, a table, a map layer. It puts one into the change only by a step of its own, and the report names it to whoever proposes and reviews the change |
+| 359 | [Admins' own GitHub accounts behind the gateway](#stage-359) | 2026-12-22 | Connecting a GitHub account needs a secret that the agent may not hold behind the gateway, so there every pull request could open only in one shared name. The gateway now keeps the accounts. It sends an admin's along with that admin's own requests, and the agent keeps in memory only a token that runs out |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31192,3 +31193,55 @@ Nothing removes the files by age.
 that comes later, nine kinds of files that are read and two that are not, names, limits, where a copy may go, and the data for a
 change's tests. `timeline.check.ts`: the words on the page, and a message with and without files. Four rules, broken on
 purpose, each failed a test. Full suite: 7280 passed, 48 skipped, none failed.
+
+## Stage 359 — Admins' own GitHub accounts behind the gateway {#stage-359}
+
+**Why.** A change opens as the admin who asked for it (stage 207), through a GitHub App whose secret the agent needs. In the arrangement
+for production the agent may hold no secret, and `AGENT_GATEWAY_NO_SECRETS=1` refuses to start one that has the App's. So
+there nobody could connect an account, and a change could be opened only with the shared token, in one name for everybody.
+Stage 207 left this for the gateway.
+
+**What.**
+
+- **The gateway keeps the accounts.** With sign-in on and the App's three settings in `gateway.env`, the front answers
+  `/agent/admin/github` with the agent's own view functions, as it answers storage. The App's secret, the key that seals the
+  accounts and the refresh tokens never reach the agent.
+- **An account goes along with that admin's own requests**, and only with those that may push, open or read a pull request
+  (`_WITH_ACCOUNT` in `gateway/front/server.py`). It is their name on GitHub and a token that ends after at most eight hours. The agent
+  believes the header (`X-Iguide-Github`) as it believes who is asking: with the gateway's token, in `api/internal_routes.py`.
+- **The agent keeps it in memory only** (`github_link.take`). A request that brings no account takes the last one away, so a
+  disconnected account is gone with the next request.
+- Whether a pull request can open without an account is now said with the list of changes (`about.shared_token`), because only
+  the agent knows it.
+
+**Why a token is sent, and the push is not made at the gateway.** The push needs a clone, the kept change and its commit. All of
+admin mode would have to move with it. A token that runs out, sent when its owner asks for something, is the least a push needs.
+
+**Found on the way.**
+
+- When GitHub did not answer while a pull request was opened, the page showed the program's own words ("ConnectionError: …"). It now
+  says that GitHub did not answer. Opening it again finishes it, and nothing is pushed twice, since the commit is the same one.
+- After the sealing key was changed, an admin's next pull request failed with an error that had no words in it. The page now says
+  that the account cannot be used, and it can be connected again.
+- An admin's change could touch the module that keeps the accounts, and the place where the agent takes the gateway's word for who
+  is asking. Both are now refused, as `identity.py` was.
+- How to register the App stood only in stage 207. `docs/DEPLOYMENT.md` section 9 has it now, checked against GitHub's pages.
+
+**Seen** at 1,500 and at 390 pixels wide, with the front and the agent as two processes, the agent as a user of its own without one secret,
+the checks in containers of the code service, and a stand-in for GitHub. An admin connected an account, made a change, opened it,
+and went on with it after the agent had been started again. The pull request and both commits were in their name. Disconnecting
+revoked the token. A second admin had an account of their own, and somebody who is no admin saw none of it. No token was in a log, in
+the file store or in the agent's environment.
+
+**What it leaves.**
+
+- No App is registered yet, so nobody has signed in with the real GitHub.
+- Until it runs out, code in the agent's process could use the token for what both the App and the admin may do. That is why
+  `docs/DEPLOYMENT.md` asks for a rule on the branch that changes go into.
+- After a restart the agent knows no account until that admin's next such request. A run that goes on by itself in between is
+  committed as the admin agent, and in the admin's name once they open it.
+
+**Tests.** `test_gateway_github.py`: the front and the agent as two servers, with each request that brings an account and each that does not, a
+token refreshed at the gateway, a disconnected account, and headers from somebody else. `test_github_link.py`: a changed key.
+`test_admin_pull.py`: an opening that was cut and asked for again. Six breaks made on purpose each failed a test. Full
+suite: 7293 passed, 48 skipped, none failed.

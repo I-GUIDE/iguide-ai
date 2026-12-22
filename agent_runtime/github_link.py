@@ -27,6 +27,9 @@ What holds it together:
 - **One refresh at a time per admin.** GitHub rotates the refresh token on every refresh, so two
   concurrent refreshes would leave one holding a dead token. A file lock on the record serialises
   them across workers.
+- **Behind the gateway the accounts are the gateway's** (stage 359). It holds the App's secret and the link
+  key, and sends an admin's account (``along``) with those of that admin's own requests that may need it. The
+  agent keeps it in memory only (``take``): who they are, and a token that runs out within eight hours.
 """
 from __future__ import annotations
 
@@ -40,7 +43,7 @@ import secrets
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, Iterator, Optional, Tuple
 from urllib.parse import urlencode, urlsplit
 
 logger = logging.getLogger(__name__)
@@ -144,7 +147,12 @@ def _seal(value: str) -> str:
 
 
 def _open(value: str) -> str:
-    return _fernet().decrypt(value.encode()).decode()
+    from cryptography.fernet import InvalidToken
+
+    try:
+        return _fernet().decrypt(value.encode()).decode()
+    except InvalidToken as exc:
+        raise GitHubLinkError("it was kept under another key") from exc
 
 
 # --- GitHub ---------------------------------------------------------------------------------------
@@ -275,7 +283,7 @@ def status(owner: str) -> Dict[str, Any]:
 def identity(owner: str) -> Optional[Dict[str, str]]:
     """``{login, name, email}`` for ``owner``'s connected account (the email is GitHub's no-reply
     address for that account), or None."""
-    record = _read(owner) if available() else None
+    record = _SENT.get(str(owner)) or (_read(owner) if available() else None)
     if not record or not record.get("login"):
         return None
     login, gid = record["login"], int(record.get("github_id") or 0)
@@ -286,25 +294,50 @@ def identity(owner: str) -> Optional[Dict[str, str]]:
 def token_for(owner: str) -> Optional[str]:
     """A live access token for ``owner``, refreshed if it is about to run out; None when they have
     not connected an account, or it can no longer be refreshed."""
-    if not available():
-        return None
+    sent = _SENT.get(str(owner))
+    token, until = (sent.get("token"), sent.get("until")) if sent else _live(owner) if available() else (None, 0)
+    return token if token and float(until or 0) > time.time() else None
+
+
+def _live(owner: str) -> Tuple[Optional[str], float]:
+    """``owner``'s access token from the record, refreshed if it is about to run out, and until when it is good."""
     with _locked(owner):
-        record = _read(owner)
-        if not record:
-            return None
-        now = time.time()
-        if float(record.get("access_expires") or 0) - REFRESH_MARGIN > now:
-            return _open(record["access"])
-        if not record.get("refresh") or float(record.get("refresh_expires") or 0) <= now:
-            return None
+        record, now = _read(owner) or {}, time.time()
         try:
-            body = _token_call({"grant_type": "refresh_token", "refresh_token": _open(record["refresh"])})
-        except GitHubLinkError:
-            logger.warning("github_link: %s's GitHub token could not be refreshed", owner)
-            return None
-        record.update(_sealed_tokens(body, now))
-        _write(owner, record)
-        return str(body["access_token"])
+            if float(record.get("access_expires") or 0) - REFRESH_MARGIN <= now:
+                if not record.get("refresh") or float(record.get("refresh_expires") or 0) <= now:
+                    return None, 0
+                body = _token_call({"grant_type": "refresh_token", "refresh_token": _open(record["refresh"])})
+                record.update(_sealed_tokens(body, now))
+                _write(owner, record)
+            return _open(record["access"]), float(record["access_expires"])
+        except (GitHubLinkError, OSError) as exc:        # refused, no answer, or the link key was changed
+            logger.warning("github_link: %s's GitHub account could not be used: %s", owner, exc)
+            return None, 0
+
+
+# --- behind the gateway (stage 359) ---------------------------------------------------------------
+
+#: What the gateway sent of each admin's account. In memory only, so a restart forgets it until their next request.
+_SENT: Dict[str, Dict[str, Any]] = {}
+
+
+def along(owner: str) -> Optional[Dict[str, Any]]:
+    """The gateway's side: what goes with ``owner``'s request, their account and a live token for it. None when
+    they have connected none."""
+    record = _read(owner)
+    if not record:
+        return None
+    token, until = _live(owner)
+    return {**{k: record.get(k) for k in ("login", "name", "github_id")}, "token": token, "until": until}
+
+
+def take(owner: str, account: Optional[Dict[str, Any]]) -> None:
+    """The agent's side: keep what came with ``owner``'s request, or forget them when nothing is connected."""
+    if account:
+        _SENT[str(owner)] = dict(account)
+    else:
+        _SENT.pop(str(owner), None)
 
 
 def unlink(owner: str) -> Dict[str, Any]:
@@ -323,5 +356,5 @@ def unlink(owner: str) -> Dict[str, Any]:
     return status(owner)
 
 
-__all__ = ["CLIENT_ID_ENV", "CLIENT_SECRET_ENV", "KEY_ENV", "GitHubLinkError", "available", "finish",
-           "identity", "start", "status", "token_for", "unavailable_reason", "unlink"]
+__all__ = ["CLIENT_ID_ENV", "CLIENT_SECRET_ENV", "KEY_ENV", "GitHubLinkError", "along", "available", "finish",
+           "identity", "start", "status", "take", "token_for", "unavailable_reason", "unlink"]

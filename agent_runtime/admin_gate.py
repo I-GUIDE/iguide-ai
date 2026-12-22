@@ -65,8 +65,10 @@ _PACKAGE_ID = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
 
 #: Whose review a path needs, whatever the scope. First match wins.
 PROTECTED: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
-    ("the admin gate", ("agent_runtime/admin_*", "api/admin_routes.py")),
-    ("identity", ("agent_runtime/identity.py", "gateway/signin.py")),
+    # With the admins' GitHub accounts, which are what a change is pushed and opened with.
+    ("the admin gate", ("agent_runtime/admin_*", "agent_runtime/github_link.py", "api/admin_routes.py")),
+    # The last is where the agent takes the gateway's word for who is asking.
+    ("identity", ("agent_runtime/identity.py", "gateway/signin.py", "api/internal_routes.py")),
     ("deployment mode", ("agent_runtime/deployment_mode.py", "agent_runtime/platform_endpoints.py")),
     ("thread scoping", ("agent_runtime/thread_scope.py",)),
     ("the sandbox", ("agent_runtime/code_execution.py", "agent_runtime/sandboxed_*.py", "sandbox/*",
@@ -1745,7 +1747,7 @@ GUARD_TESTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("the admin gate", ("test_admin_gate*.py", "test_admin_engine*.py", "test_admin_run*.py", "test_admin_try*.py",
                         "test_admin_ask*.py", "test_admin_frontend*.py", "test_admin_browser*.py",
                         "test_admin_containers*.py", "test_admin_page*.py", "test_admin_pull*.py",
-                        "test_admin_files*.py")),
+                        "test_admin_files*.py", "test_github_link*.py")),
     ("identity", ("test_identity*.py", "test_signin*.py")),
     ("deployment mode", ("test_deployment_mode*.py", "test_platform_tier*.py", "test_platform_endpoints*.py")),
     ("thread scoping", ("test_thread_scope*.py",)),

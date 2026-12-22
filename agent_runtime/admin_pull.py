@@ -57,7 +57,7 @@ def _auth_env(token: str) -> Dict[str, str]:
 
 
 def _ask(method: str, path: str, token: str, **kwargs: Any) -> Any:
-    """One request to GitHub about the repository, and its answer."""
+    """One request to GitHub about the repository, and its answer. No answer is an ``OSError``, as requests' errors are."""
     import requests
 
     headers = {"Accept": "application/vnd.github+json", **({"Authorization": f"Bearer {token}"} if token else {})}
@@ -77,21 +77,24 @@ def propose(job: "ar.Job", work: Path) -> str:
         job.pull = has
         try:                                          # the change is there, which is what counts
             said = _ask("patch", f"pulls/{number(job)}", token, json={"body": ar.pr_body(job)}).status_code
-        except OSError:                               # requests' errors are OSErrors
+        except OSError:
             said = 0
         if not 200 <= said < 300:
             ar._note(job, "github", "The pull request has this version, but GitHub did not take its new description"
                      + (f": HTTP {said}." if said else "."))
         return job.pr_url
     first = job.task.strip().splitlines()[0][:70] if job.task.strip() else "change"
-    said = _ask("post", "pulls", token, json={
-        "title": f"Admin mode: {first}", "head": job.branch, "base": job.into or ar.base_branch(),
-        "body": ar.pr_body(job), "draft": True})
-    found = said.json() if said.status_code < 300 else None
-    if said.status_code == 422:
-        there = _ask("get", "pulls", token, params={
-            "head": f"{ar.repo_name().split('/')[0]}:{job.branch}", "state": "all"})
-        found = (there.json() or [None])[0] if there.status_code == 200 else None
+    try:
+        said = _ask("post", "pulls", token, json={
+            "title": f"Admin mode: {first}", "head": job.branch, "base": job.into or ar.base_branch(),
+            "body": ar.pr_body(job), "draft": True})
+        found = said.json() if said.status_code < 300 else None
+        if said.status_code == 422:
+            there = _ask("get", "pulls", token, params={
+                "head": f"{ar.repo_name().split('/')[0]}:{job.branch}", "state": "all"})
+            found = (there.json() or [None])[0] if there.status_code == 200 else None
+    except OSError as exc:
+        raise ar.AdminRunError("GitHub did not answer. Open it again in a moment") from exc
     if not found:
         raise ar.AdminRunError(f"GitHub refused the pull request: HTTP {said.status_code} {said.text[:300]}")
     job.pull = has

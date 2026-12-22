@@ -200,6 +200,16 @@ def test_a_refresh_github_refuses_or_an_expired_refresh_token_gives_none(github,
         "a dead refresh token is not sent"
 
 
+def test_an_account_kept_under_another_key_is_not_used_and_can_be_connected_again(github, monkeypatch):
+    _link()
+    monkeypatch.setenv(gl.KEY_ENV, Fernet.generate_key().decode())
+    assert gl.token_for("admin-1") is None and gl.along("admin-1")["token"] is None
+    with pytest.raises(ar.AdminRunError, match="connect it again"):
+        ar._opening_token("admin-1")
+    assert gl.unlink("admin-1")["linked"] is False and _link()["linked"] is True
+    assert gl.token_for("admin-1") == "ghu_access_2"
+
+
 def test_unlinking_revokes_and_forgets(github):
     _link()
     assert gl.unlink("admin-1")["linked"] is False
@@ -291,9 +301,13 @@ def test_the_routes_link_status_and_unlink_for_the_caller(github, monkeypatch):
     import api.server as server
 
     monkeypatch.setenv("AGENT_MODE", "local")
+    monkeypatch.delenv(ar.TOKEN_ENV, raising=False)
     client = server.app.test_client()
     got = client.get("/agent/admin/github").get_json()
-    assert got["available"] is True and got["linked"] is False and "sharedToken" in got
+    assert got["available"] is True and got["linked"] is False
+    assert client.get("/agent/admin/changes").get_json()["about"]["shared_token"] is False
+    monkeypatch.setenv(ar.TOKEN_ENV, "ghp_shared")
+    assert client.get("/agent/admin/changes").get_json()["about"]["shared_token"] is True
     url = client.post("/agent/admin/github/start", json={"redirect": RETURN}).get_json()["url"]
     done = client.post("/agent/admin/github/finish", json={"code": "c", "state": _state(url)})
     assert done.status_code == 200 and done.get_json()["login"] == "ada"

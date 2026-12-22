@@ -164,6 +164,20 @@ def test_a_follow_up_is_graded_and_then_put_on_the_same_pull_request(github):
         assert "@bo" not in text and "#4" not in text, "said again there, it would call people and close things"
 
 
+def test_an_opening_that_was_cut_after_its_push_is_finished_when_it_is_asked_again(github, monkeypatch):
+    answer = github.answer
+    monkeypatch.setattr(github, "answer", lambda method, *a, **k: (_ for _ in ()).throw(OSError("cut")))
+    job = ar.start("Add a doubler plugin", "admin-1", engine=engine_writing(PLUGIN), dry_run=True, background=False)
+    ar.open_graded(job["id"], "admin-1", background=False)
+    cut = ar.get(job["id"])
+    assert cut["state"] == "graded" and "GitHub did not answer" in cut["error"], cut["error"]
+    there = github.tip(cut["branch"])
+    monkeypatch.setattr(github, "answer", answer)
+    ar.open_graded(job["id"], "admin-1", background=False)
+    job = ar.get(job["id"])
+    assert job["state"] == "opened" and github.tip() == there == job["head"], job["error"]
+
+
 def test_what_a_later_round_is_told_again_of_a_long_message_is_its_beginning(github):
     job = goes_on(proposed(github), "Name it. " + "x" * 9000, editing(INIT, "double(x):\n    return x", "double(n):\n    return n"))
     seen = []

@@ -612,8 +612,8 @@ def _opening_token(owner: str) -> str:
 
         token = github_link.token_for(owner)
         if not token:
-            raise AdminRunError("your GitHub account could not be used (its sign-in ran out); "
-                                "connect it again on the admin page")
+            raise AdminRunError("your GitHub account could not be used: its sign-in ran out, or GitHub did not "
+                                "answer. Try again, or connect it again on the admin page")
         return token
     token = (os.getenv(TOKEN_ENV) or "").strip()
     if not token:
@@ -1335,7 +1335,8 @@ def _checks_s() -> Optional[float]:
 
 def about() -> Dict[str, Any]:
     """What a change is proposed to here, what it may touch at most (the page needs a grader of its own),
-    how long the checks take, and why no change can be made, "" when one can."""
+    how long the checks take, why no change can be made, "" when one can, and whether a pull request opens for
+    an admin who has connected no account."""
     from agent_runtime import admin_frontend
 
     try:
@@ -1343,7 +1344,7 @@ def about() -> Dict[str, Any]:
     except AdminRunError as exc:                 # misconfigured: said here, not at the first run
         repo, why = "", str(exc)
     return {"repo": repo, "base": base_branch(), "scope": widest_scope(), "page": admin_frontend.enabled(),
-            "checks_s": _checks_s(), "why_not": why}
+            "checks_s": _checks_s(), "why_not": why, "shared_token": bool((os.getenv(TOKEN_ENV) or "").strip())}
 
 
 def forget(job_id: str, owner: str) -> Optional[bool]:

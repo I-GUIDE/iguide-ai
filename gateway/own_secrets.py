@@ -35,9 +35,10 @@ READS: Dict[str, Tuple[str, ...]] = {
     # The knowledge base's cluster.
     "search-proxy": _SEARCH,
     "fetch-proxy": ("AGENT_PUBLIC_FETCH_SERVICE_TOKEN",),
-    # The front: sign-in, the key gates, the agent's internal route, the conversation store.
+    # The front: sign-in, the key gates, the agent's internal route, the conversation store, admins'
+    # GitHub accounts.
     "gateway": ("JWT_ACCESS_TOKEN_SECRET", "AGENT_CHAT_API_KEY", "AGENT_CHAT_ONLY_KEYS",
-                "AGENT_GATEWAY_TOKEN") + _SEARCH,
+                "AGENT_GATEWAY_TOKEN", "AGENT_GITHUB_APP_CLIENT_SECRET", "AGENT_GITHUB_LINK_KEY") + _SEARCH,
     "code-exec": ("AGENT_CODE_EXEC_SERVICE_TOKEN", "AGENT_CODE_EXEC_EGRESS_SECRET"),
     # The secret that signs a run's login, and the half of users' keys that opens them.
     "egress-proxy": ("AGENT_CODE_EXEC_EGRESS_SECRET", "AGENT_CODE_EXEC_EGRESS_KEYS_PRIVATE"),

@@ -65,7 +65,7 @@ export function told(said: Record<string, string>, files: File[] = []): RequestI
 
 /** Where a change is proposed to here, what it may touch at most (stage 355: one plugin, or the agent's own
  *  code too, and this page where `page`), and why none can be made (empty when one can). */
-export interface About { repo: string; base: string; scope: 'plugin' | 'core'; page: boolean; checks_s?: number | null; why_not: string }
+export interface About { repo: string; base: string; scope: 'plugin' | 'core'; page: boolean; checks_s?: number | null; why_not: string; shared_token?: boolean }
 export const listJobs = (cfg: AgentConfig): Promise<{ jobs: AdminJob[]; about?: About }> => call(cfg, '/agent/admin/changes');
 export const getJob = (cfg: AgentConfig, id: string): Promise<AdminJob> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}`);
@@ -136,7 +136,7 @@ export const stopTry = (cfg: AgentConfig, id: string): Promise<TryState> => call
 /** The caller's own GitHub account (stage 207): pull requests open as them once it is connected. */
 export interface GitHubAccount {
   available: boolean; linked: boolean; reason?: string; login?: string; linkedAt?: number;
-  refreshExpires?: number; sharedToken?: boolean;
+  refreshExpires?: number;
 }
 export const getGitHub = (cfg: AgentConfig): Promise<GitHubAccount> => call(cfg, '/agent/admin/github');
 /** The GitHub address that connects the account and comes back to `redirect`. */

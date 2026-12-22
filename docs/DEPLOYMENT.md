@@ -198,11 +198,40 @@ code connects to, does not hold the model keys.
   sets another number. Users' turns come first where both want the processors.
 - **A deployment can hold admin mode to plugins** (stage 355): `"admin": {"scope": "plugin"}` in the profile that
   `AGENT_PROFILE` names. Without it, an admin's change may touch all that can be checked. The page says which.
-- **The GitHub account that opens pull requests** (the App's, or the shared token's) needs contents and pull requests, read and
-  write. To show GitHub's own checks on the admin page, and what a failed one printed, it needs checks and actions, read
-  (stage 357).
 - **Users' own keys need a key pair.** `python -m gateway.egress.keys` prints one. The private half
   goes in `gateway.env` and the public half in `.env`. Compose already names where the egress proxy
   writes the CA bundle runs trust (`AGENT_CODE_EXEC_EGRESS_CA`, a bind at `/var/lib/iguide-egress-ca`
   shared by `egress-proxy` and `code-exec`); without that shared path the proxy exits at startup once
   the private half is set. Leave both as compose ships them.
+
+## 9. The GitHub account that opens pull requests
+
+Admin mode proposes a change as a draft pull request. With a GitHub App registered for the deployment, each admin connects their own
+account on the admin page, and the pull request opens in their name (stages 207 and 359). Without one, only the shared
+`AGENT_ADMIN_GITHUB_TOKEN` can open one, in one name for everybody. With neither, a change can be made, checked and tried, and not
+proposed.
+
+**Registering the App** needs somebody who owns the GitHub organization, or whom it lets manage its apps: the organization's Settings,
+Developer settings, GitHub Apps, New GitHub App.
+
+| Field | What to give |
+|---|---|
+| Callback URL | the address the page is opened at, without what follows a `?`, such as `https://agent.example.org/`. It has to match to the last character. Up to 10, one for each address |
+| Expire user authorization tokens | on, as it is by default. A token then ends after 8 hours, and an account not used for 6 months has to be connected again |
+| Request user authorization (OAuth) during installation | off. The admin page asks |
+| Webhook, Active | off. Nothing here listens |
+| Repository permissions | Contents and Pull requests: read and write. Checks and Actions: read, to show GitHub's own checks and what a failed one printed |
+| Where can this GitHub App be installed? | Only on this account. Then only members of the organization can connect, so an admin has to be one |
+
+Install it on this repository only, and generate a client secret.
+
+**Three settings**, in `gateway.env` where agent-api holds no secrets ([section 8](#8-the-gateways-services-and-their-secrets)), and in `.env` elsewhere:
+
+- `AGENT_GITHUB_APP_CLIENT_ID` and `AGENT_GITHUB_APP_CLIENT_SECRET`, from the App's page.
+- `AGENT_GITHUB_LINK_KEY`, which the accounts are sealed with at rest. Make one with
+  `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. After it is changed, each admin has to
+  connect again.
+
+**Protect the branch that changes go into**, with a rule on GitHub that asks for a review. A token can do what both the App and the person may do, and
+whoever may write contents may push to a branch, or merge into it, unless a rule stops them. Admin mode does neither, but the
+rule holds whatever this code does.

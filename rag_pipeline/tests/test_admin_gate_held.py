@@ -40,6 +40,8 @@ REFUSED_PATHS = {
     "agent_runtime/admin_gate.py": "the admin gate",
     "agent_runtime/admin_run.py": "the admin gate",
     "api/admin_routes.py": "the admin gate",
+    "agent_runtime/github_link.py": "the admin gate",
+    "api/internal_routes.py": "identity",
     "agent_runtime/identity.py": "identity",
     "gateway/signin.py": "identity",
     "agent_runtime/deployment_mode.py": "deployment mode",
@@ -87,6 +89,7 @@ def test_a_test_guarding_a_held_path_is_a_rewritten_test(path):
 
 
 @pytest.mark.parametrize("path", ["rag_pipeline/tests/test_admin_gate.py",
+                                  "rag_pipeline/tests/test_github_link.py",
                                   "rag_pipeline/tests/test_identity.py",
                                   "rag_pipeline/tests/test_thread_scope.py",
                                   "tests/test_gis_harness.py"])

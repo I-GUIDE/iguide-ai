@@ -9,6 +9,7 @@ import type { AgentConfig } from '../../agentClient';
 import { useShell } from '../../shell/ShellContext';
 import { createStore, useStore } from '../../shell/store';
 import { type GitHubAccount, finishGitHub, getGitHub, startGitHub, unlinkGitHub } from './api';
+import { runs } from './runs';
 import { problemOf } from './standing';
 
 const MARK = 'iguide.admin.github';
@@ -40,12 +41,14 @@ export function takeReturn(): boolean {
 const github = createStore<{ account: GitHubAccount | null; note: string; busy: boolean }>({ account: null, note: '', busy: false });
 let asked = false;
 
-export interface GitHubLink { account: GitHubAccount | null; note: string; busy: boolean; connect(): void; disconnect(): void }
+/** `shared`: whether a pull request opens without an account too, from the server's own. Undefined until that is known. */
+export interface GitHubLink { account: GitHubAccount | null; shared?: boolean; note: string; busy: boolean; connect(): void; disconnect(): void }
 
 export function useGitHub(): GitHubLink {
   const shell = useShell();
   const shellRef = useRef(shell); shellRef.current = shell;
   const now = useStore(github, (s) => s);
+  const shared = useStore(runs, (s) => s.about?.shared_token);
   const act = async (ask: (cfg: AgentConfig) => Promise<GitHubAccount | null>) => {
     github.set((s) => ({ ...s, busy: true, note: '' }));
     try {
@@ -61,7 +64,7 @@ export function useGitHub(): GitHubLink {
     void act((cfg) => (back ? finishGitHub(cfg, back.code, back.state) : getGitHub(cfg)));
   }, []);
   return {
-    ...now,
+    ...now, shared,
     connect: () => void act(async (cfg) => {
       const { url } = await startGitHub(cfg, returnAddress());
       try { window.sessionStorage.setItem(MARK, '1'); } catch { /* the return is then ignored */ }
@@ -74,16 +77,16 @@ export function useGitHub(): GitHubLink {
 
 /** Whose name a pull request opens in, in one line. The server's own reason for having no accounts
  *  is for whoever runs it, so it is the tooltip. */
-export function AccountLine({ github: { account, note, busy, connect, disconnect } }: { github: GitHubLink }) {
-  if (!account) return note ? <p className="adm-line" role="status">{note}</p> : null;
-  const shared = account.sharedToken ? 'It opens from this server\'s shared account.' : 'Without an account, no pull request can be opened.';
+export function AccountLine({ github: { account, shared, note, busy, connect, disconnect } }: { github: GitHubLink }) {
+  if (!account || shared === undefined) return note ? <p className="adm-line" role="status">{note}</p> : null;
   return (
     <p className="adm-line">
       {account.linked ? <>Pull requests open as <strong>@{account.login}</strong>.{' '}
         <button type="button" className="adm-link" disabled={busy} onClick={disconnect}>Disconnect</button></>
         : account.available ? <><button type="button" className="adm-link" disabled={busy} onClick={connect}>Connect your GitHub account</button>{' '}
-          to open pull requests as yourself. {shared}</>
-          : <span title={account.reason}>{account.sharedToken ? 'Pull requests open from this server\'s shared account.'
+          to open pull requests as yourself. {shared ? 'Until then they open from this server\'s shared account.'
+            : 'Without an account, no pull request can be opened.'}</>
+          : <span title={account.reason}>{shared ? 'Pull requests open from this server\'s shared account.'
             : 'This server has no GitHub account set up yet, so it cannot open pull requests.'}</span>}
       {note && <span role="status"> {note}</span>}
     </p>

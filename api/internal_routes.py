@@ -28,6 +28,10 @@ in the agent on these routes, on the forwarded key. ``AGENT_GATEWAY_NO_SECRETS=1
 refuse to start while it still holds one of the secrets the gateway holds for it
 (``held_secrets``).
 
+**Stage 359, an admin's GitHub account.** The gateway keeps the accounts (``agent_runtime/github_link.py``).
+``X-Iguide-Github`` on an admin's own request brings theirs: ``{"owner": ..., "account": {...}}``, with
+``null`` for an account when they have connected none. It is believed on the same terms as the principal.
+
 **G3b, history pushed in.** When the gateway answers storage, the body also carries
 ``gatewayMemory``: ``{memoryId, history, loadError}``, the conversation the gateway loaded after its
 own ownership check. The service reads the history from there instead of the store
@@ -59,6 +63,7 @@ logger = logging.getLogger(__name__)
 TOKEN_ENV = "AGENT_GATEWAY_TOKEN"
 TOKEN_HEADER = "X-Iguide-Gateway-Token"
 PRINCIPAL_HEADER = "X-Iguide-Principal"
+ACCOUNT_HEADER = "X-Iguide-Github"
 # G3b: the history the gateway loaded, in the turn's body, and the record it takes back.
 MEMORY_KEY = "gatewayMemory"
 RECORD_EVENT = "gateway_turn_record"
@@ -242,8 +247,13 @@ def make_blueprint(stream_view: Callable[[], Response]) -> Blueprint:
             error = parse_refusal(data)
             user = None if error is not None else parse_principal(
                 request.headers.get(PRINCIPAL_HEADER))
-        except (ValueError, TypeError) as exc:
-            logger.error("gateway sent an unreadable principal: %s", exc)
+            if ACCOUNT_HEADER in request.headers:
+                from agent_runtime import github_link
+
+                sent = json.loads(request.headers[ACCOUNT_HEADER])
+                github_link.take(sent["owner"], sent["account"])
+        except (KeyError, ValueError, TypeError) as exc:
+            logger.error("gateway sent an unreadable principal or account: %s", exc)
             abort(400)
         # The route runs its own API-key gate on the forwarded key: the gateway did not run it.
         request.environ[_ENV_TOKEN] = _FORWARDED.set(

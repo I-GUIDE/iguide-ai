@@ -24,7 +24,8 @@ of the page as the change has it, where the change is to the page (stage 349).
 /agent/admin/github/start`` ``{redirect}`` answers the GitHub address that connects it, ``POST
 /agent/admin/github/finish`` ``{code, state}`` is posted by the page when GitHub sends the browser
 back, and ``DELETE /agent/admin/github`` forgets it (stage 207). A connected admin's pull requests are
-opened as them (``agent_runtime/github_link.py``).
+opened as them (``agent_runtime/github_link.py``). Behind the gateway the front answers these three routes,
+because the accounts are kept there (stage 359).
 
 Who may: a signed-in admin (role 2 or lower) in token mode; in dev mode an I-GUIDE account with the
 admin role, or the configured API key (stage 172); the developer in local mode. Never demo mode. The caller is decided in
@@ -33,7 +34,6 @@ are handed theirs.
 """
 from __future__ import annotations
 
-import os
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from flask import Blueprint, Response, jsonify, request, send_file
@@ -257,9 +257,7 @@ def make_blueprint(caller: Caller) -> Blueprint:
             return refused
         if request.method == "DELETE":
             return jsonify(github_link.unlink(owner))
-        # Whether a pull request still opens for an admin who connects nothing (the shared token).
-        shared = bool((os.getenv(admin_run.TOKEN_ENV) or "").strip())
-        return jsonify({**github_link.status(owner), "sharedToken": shared})
+        return jsonify(github_link.status(owner))
 
     @bp.route("/agent/admin/github/start", methods=["POST"])
     def github_start():

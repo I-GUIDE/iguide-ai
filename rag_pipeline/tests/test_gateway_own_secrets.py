@@ -77,8 +77,8 @@ def test_a_started_service_holds_its_own_secrets_only(service):
 
 def test_the_signing_secret_and_the_agents_token_reach_the_front_alone():
     """The two that would let a holder be anyone: with the signing secret a caller mints a token for
-    any user, and with the gateway's token names any user to the agent."""
-    for name in ("JWT_ACCESS_TOKEN_SECRET", "AGENT_GATEWAY_TOKEN"):
+    any user, and with the gateway's token names any user to the agent. Admins' GitHub accounts too (stage 359)."""
+    for name in ("JWT_ACCESS_TOKEN_SECRET", "AGENT_GATEWAY_TOKEN", "AGENT_GITHUB_APP_CLIENT_SECRET", "AGENT_GITHUB_LINK_KEY"):
         assert [s for s in SERVICES if name in started(s)[0]] == ["gateway"], name
     # And users' sealed keys open at the egress proxy alone (stage 294).
     assert [s for s in SERVICES

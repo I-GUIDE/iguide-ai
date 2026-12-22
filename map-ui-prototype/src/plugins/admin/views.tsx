@@ -132,7 +132,7 @@ export function PullRequest({ job, state, into, onOpen, onAsk, onCheck, onSay }:
   job: AdminJob; state: string; into?: string; onOpen(): void; onAsk(text: string): void; onCheck(check: OwnCheck): Promise<void>; onSay?(text: string): void;
 }) {
   const github = useGitHub();
-  const able = github.account?.linked || github.account?.sharedToken;
+  const able = github.account?.linked || github.shared;
   const seen = useStore(pulls, (s) => s[job.id]);
   const there = !!job.pr_url;
   const busy = state === 'opening';
