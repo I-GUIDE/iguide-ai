@@ -244,6 +244,7 @@ class NamedAgent:
                 yield f'event: answer\ndata: {{"answer": "{self.label}"}}\n\n'
             return Response(gen(), mimetype="text/event-stream")
 
+        @self.app.route("/agent/admin/changes", methods=["GET"])
         @self.app.route("/agent/plugins", methods=["GET"])
         def plugins():
             return jsonify({"agent": self.label})
@@ -295,6 +296,14 @@ def test_a_caller_the_front_cannot_name_goes_to_the_shared_agent(front, monkeypa
     monkeypatch.setenv("AGENT_MODE", "dev")              # dev mode, no cookie: nobody
     assert '"answer": "shared"' in _turn(client)
     assert p.launcher.started == []
+
+
+def test_an_admins_runs_are_the_shared_agents(front):
+    """Stage 353: a run goes on when its page is closed, and a user's own agent is reclaimed when idle."""
+    client, p = front
+    client.set_cookie(COOKIE, token(id="http://cilogon.org/serverE/users/1"))
+    assert client.get("/agent/admin/changes").get_json() == {"agent": "shared"} and p.launcher.started == []
+    assert client.get("/agent/plugins").get_json() == {"agent": "first"}
 
 
 def test_forwarded_routes_follow_the_user(front):

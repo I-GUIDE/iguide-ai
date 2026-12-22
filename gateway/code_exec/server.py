@@ -29,6 +29,10 @@ Routes::
     POST /v1/kernels/<id>/send {lines: [...]}   kernel messages, one JSON object per line
     GET  /v1/kernels/<id>/recv?wait=   lines since the last recv, waiting up to 25 s for one
     DELETE /v1/kernels/<id>
+    GET  /v1/host-containers   which of the host's own containers cannot be started here, and why
+    POST /v1/host-containers   {kind, its folders, what runs inside} -> {id}   one of them
+                               (``agent_runtime/admin_containers.py``), read and ended as a run is
+    POST /v1/host-containers/end {folder}   end those at work under this folder
     GET  /health
 
 ``AGENT_CODE_EXEC_SERVICE_TOKEN``, when set, is required on every route but ``/health``.
@@ -55,8 +59,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from agent_runtime import admin_containers, fork_safe
 from agent_runtime import code_execution as ce
-from agent_runtime import fork_safe
 
 logger = logging.getLogger("gateway.code_exec")
 
@@ -239,13 +243,20 @@ def start_run(request: Request, spec: Dict[str, Any]) -> JSONResponse:
                                            **({"bridge_dir": bridge} if bridge else {}),
                                            **({"runtime": True} if spec.get("runtime") else {}),
                                            turn=_turn(spec), egress_profile=_profile(spec)), work)
-    out = tempfile.NamedTemporaryFile(prefix=f"{name}_out_", delete=False)
-    err = tempfile.NamedTemporaryFile(prefix=f"{name}_err_", delete=False)
-    proc = fork_safe.popen(argv, stdout=out, stderr=err)
+    started = _keep(name, argv, work)
     # The service's own record that this turn ran code (G3c: gateway/checks.py reads it).
     from gateway.code_exec import records
 
     records.note(_turn(spec), name)
+    return started
+
+
+def _keep(name: str, argv: List[str], work: Path) -> JSONResponse:
+    """Start a container and hold it for whoever asked, who reads it by its id. ``work`` is the folder
+    that it is of no use without."""
+    out = tempfile.NamedTemporaryFile(prefix=f"{name}_out_", delete=False)
+    err = tempfile.NamedTemporaryFile(prefix=f"{name}_err_", delete=False)
+    proc = fork_safe.popen(argv, stdout=out, stderr=err)
     with _lock:
         _sweep()
         _runs[name] = {"proc": proc, "out": out.name, "err": err.name, "ended": None,
@@ -473,6 +484,49 @@ def delete_kernel(request: Request, spec: Dict[str, Any]) -> JSONResponse:
     return JSONResponse({"ok": True})
 
 
+# --- the containers the host starts beside users' code (stage 353) ------------------------------
+#
+# Admin mode's (a grade, a page's checks, a browser, a try) and the browser for a draft's page. Built
+# from a kind and folders by ``agent_runtime/admin_containers.py``, and read, ended and swept as a
+# run is.
+
+def _hosts_only() -> None:
+    if _held_to.get():
+        raise Refused("a change that is being tried has none of the host's own containers")
+
+
+def host_containers(request: Request, spec: Dict[str, Any]) -> JSONResponse:
+    _hosts_only()
+    return JSONResponse({"missing": {kind: admin_containers.missing(kind) for kind in admin_containers.IMAGES}})
+
+
+def start_host_container(request: Request, spec: Dict[str, Any]) -> JSONResponse:
+    _hosts_only()
+    kind = spec.get("kind")
+    if kind not in admin_containers.ASKED:
+        raise Refused(f"kind is one of {', '.join(admin_containers.ASKED)}")
+    why = admin_containers.missing(kind)
+    if why:
+        raise Refused(why)
+    folders, inside = admin_containers.ASKED[kind]
+    given = {key: _inside(spec[key], key, f"({'|'.join(admin_containers.WORK)})/.+") for key in folders if spec.get(key)}
+    name = f"iguide-{kind}-{uuid.uuid4().hex[:12]}"
+    try:
+        argv = admin_containers.argv(kind, name, **given, **{key: spec[key] for key in inside if key in spec})
+    except (OSError, TypeError, ValueError) as exc:
+        raise Refused(f"a {kind} container cannot be made of this: {exc}") from None
+    return _keep(name, argv, given.get(folders[0]) or _root())
+
+
+def end_host_containers(request: Request, spec: Dict[str, Any]) -> JSONResponse:
+    _hosts_only()
+    folder = Path(str(spec.get("folder") or "")).resolve()
+    if _root() not in folder.parents:
+        raise Refused("folder is not under the work root")
+    admin_containers.end_here(folder)
+    return JSONResponse({"ok": True})
+
+
 async def health(request: Request) -> JSONResponse:
     return JSONResponse({"ok": True})
 
@@ -489,6 +543,9 @@ app = Starlette(routes=[
     Route("/v1/kernels/{id}/send", _guarded(send_kernel), methods=["POST"]),
     Route("/v1/kernels/{id}/recv", _guarded(recv_kernel), methods=["GET"]),
     Route("/v1/kernels/{id}", _guarded(delete_kernel), methods=["DELETE"]),
+    Route(admin_containers.ROUTE, _guarded(host_containers), methods=["GET"]),
+    Route(admin_containers.ROUTE, _guarded(start_host_container), methods=["POST"]),
+    Route(f"{admin_containers.ROUTE}/end", _guarded(end_host_containers), methods=["POST"]),
     Route("/health", health, methods=["GET"]),
 ])
 

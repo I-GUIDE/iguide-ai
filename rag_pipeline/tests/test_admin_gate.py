@@ -270,15 +270,24 @@ def test_this_repositorys_own_protected_paths():
 
 # --- stage 170: where the grade runs, and the harness in it ------------------------------------
 
-def test_the_grading_container_has_no_network_and_nothing_of_the_host(tmp_path):
-    argv = ag.container_argv("agent:img", tmp_path, ["-m", "pytest", "x"], "n1")
-    joined = " ".join(argv)
-    assert argv[:3] == ["docker", "run", "--rm"]
-    assert "--network none" in joined and "--read-only" in joined and "--cap-drop ALL" in joined
-    assert "no-new-privileges" in joined and f"{tmp_path}:/work:rw" in joined
-    assert argv[argv.index("--entrypoint") + 1] == "python" and argv[-4:] == ["agent:img", "-m", "pytest", "x"]
-    assert not any(a.startswith("--env") and "KEY" in a for a in argv)
-    assert sum(1 for a in argv if a in ("-v", "--volume")) == 1, "the tree is the only mount"
+def test_a_container_that_never_ran_is_not_a_grade(tmp_path, monkeypatch):
+    """Stage 353: one that ran too long failed the change, and one that Docker did not start says nothing of it."""
+    asked = []
+
+    def run(kind, timeout, **given):
+        asked.append((kind, timeout, given))
+        (tmp_path / "way-out").symlink_to("/etc")            # left by the change's code
+        raise ends
+
+    monkeypatch.setattr(ag.admin_containers, "run", run)
+    ends = ag.admin_containers.NoContainer("Docker could not start it")
+    with pytest.raises(ag.admin_containers.NoContainer):
+        ag.container_runner(tmp_path, ["-m", "pytest"], 60)
+    assert not (tmp_path / "way-out").is_symlink(), "the host reads the tree next, as itself"
+    ends = subprocess.TimeoutExpired("docker run", 90)
+    code, said = ag.container_runner(tmp_path, ["-m", "pytest"], 60)
+    assert code == 124 and "did not finish" in said
+    assert asked[0] == ("grade", 90, {"tree": tmp_path, "args": ["-m", "pytest"]})
 
 
 def test_the_runner_is_a_container_when_an_image_is_named(monkeypatch):
@@ -329,9 +338,6 @@ def test_the_base_commits_harness_check_is_part_of_the_grade(tmp_path):
 def test_the_grading_container_runs_as_the_trees_owner_and_never_as_root(tmp_path, monkeypatch):
     """Stage 170, on the prototype server: the tree was root's and the container ran as uid 1000,
     and a valid change failed 21 base tests on a file store it could not create."""
-    argv = ag.container_argv("agent:img", tmp_path, ["-m", "pytest"], "n1", "1000:1000")
-    assert argv[argv.index("--user") + 1] == "1000:1000"
-    assert argv.index("--user") < argv.index("agent:img")
     monkeypatch.setattr(ag.os, "geteuid", lambda: 1234)
     assert ag.grading_user(tmp_path) == f"{os.getuid()}:{os.getgid()}"
     owned = []
@@ -1113,14 +1119,6 @@ def test_a_base_test_that_asks_for_head_passes_in_the_grading_tree(repo):
     assert report["verdict"] == "pass", report["reasons"]
 
 
-def test_the_grading_container_gives_git_an_identity_and_nothing_of_the_hosts():
-    argv = ag.container_argv("img", Path("/w/tree"), ["-m", "pytest"], "n", "1000:1000")
-    env = [argv[i + 1] for i, a in enumerate(argv) if a == "--env"]
-    assert "GIT_CONFIG_GLOBAL=/work/.git/gate.gitconfig" in env
-    # Stage 269: an identity in the environment outranks a test's own `git -c user.name=…`.
-    assert not [e for e in env if e.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))]
-
-
 def test_a_tests_own_identity_outranks_the_grading_trees(repo, tmp_path):
     """Stage 269: test_github_link's tests author with `git -c user.name=…` and assert the author.
     Under stage 267's environment variables every commit in the container was admin-gate's."""
@@ -1212,24 +1210,3 @@ def test_a_child_of_a_grade_ends_with_its_turn_and_at_its_time_limit(tmp_path):
     assert time.monotonic() - began < 10
     assert ag.run_watched(["sh", "-c", "echo out; echo err >&2; exit 3"], 30) == (3, "out\n", "err\n")
 
-
-def test_only_the_containers_of_the_run_are_ended(monkeypatch, tmp_path):
-    """One is found by the tree it works on, which is on the container itself."""
-    from agent_runtime import fork_safe
-
-    run, other = tmp_path / "aaaaaaaaaaaa", tmp_path / "aaaaaaaaaaaab"
-    argv = ag.container_argv("agent:img", run / "admin-gate-x" / "tree", ["-m", "pytest"], "n1")
-    assert argv[argv.index("--label") + 1] == f"{ag.TREE_LABEL}={run}/admin-gate-x/tree"
-    killed = []
-
-    def docker(argv, **kw):
-        if argv[1] == "ps":
-            assert f"label={ag.TREE_LABEL}" in argv
-            return subprocess.CompletedProcess(argv, 0, f"c1 {run}/admin-gate-x/tree\nc2 {other}/t\nc3 \n", "")
-        killed.append(argv[1:])
-        return subprocess.CompletedProcess(argv, 0, "", "")
-
-    monkeypatch.setattr(ag.shutil, "which", lambda name: "/usr/bin/docker")
-    monkeypatch.setattr(fork_safe, "run", docker)
-    ag.end_containers(run)
-    assert killed == [["kill", "c1"]]

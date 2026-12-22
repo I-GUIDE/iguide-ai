@@ -375,6 +375,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 350 | [The page is opened before anyone says it works](#stage-350) | 2026-12-22 | A change to the page was graded by `tsc` and the page's checks, and neither opens it: a page that goes blank at its first answer passed both, and the engine that wrote it could not see it. `open_page` opens the changed page in a browser on the changed agent, does what a person would, and reads the screen back to the engine; the admin sees the picture. The grade opens the page too, with a fixed answer to draw and every section opened, and a fault it finds goes back to the engine as a failed test does. |
 | 351 | [How often a run succeeds is measured](#stage-351) | 2026-12-22 | Every figure for admin mode was one run of each task, and one run says that something can work, not how often it does. The seeded driver runs each task several times and gives a rate for each, with what the runs that failed ended on. It has a fourth task, a change to the page, checked by opening the page. An engine that asks the admin something is told to decide, since nobody is there. |
 | 352 | [The host follows no link that sandboxed code leaves](#stage-352) | 2026-12-22 | A run writes in a folder that the host reads afterwards as itself. A link in it to a file of the host's was followed, so that file came back as the run's own output. Links that lead out of a folder are now removed before the host uses it, where every reader gets the folder, and a whole folder is copied without following one. The gate refuses a change that adds a link. |
+| 353 | [Admin mode works behind the gateway](#stage-353) | 2026-12-22 | Behind the gateway the agent has no Docker, so admin mode could check nothing and try nothing there, and create mode could not open a draft's page. One module now builds every container that the host starts beside users' code, and the code execution service starts it from a kind and folders. A check that could not run no longer counts as a failing test: the change is checked again. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -30925,3 +30926,62 @@ changes what a notebook sees, so it is work of its own.
 kernel's link before a run and before a tool; an open after the check; the graded tree. `test_admin_gate.py`: a change that
 adds a link. Without the change, five of the first seven fail. Full suites, run together: `rag_pipeline/tests` and `tests/` give 7168 passed,
 48 skipped, 74 deselected and 0 failed (459 s, in three parts at once).
+
+## Stage 353 — Admin mode works behind the gateway {#stage-353}
+
+**Why.** The set-up with the gateway is to be the only one in production. There the agent has no Docker socket: the code
+execution service has it, and started containers for users' code only. So admin mode could not check a change, try one or
+open its page, and create mode could not open a draft's page. Each of the four built a `docker run` of its own.
+
+Two faults came out on the way, and neither needs the gateway:
+
+- **Create mode's look at a draft's page never worked in a deployment.** Its folder was in the agent container's own
+  `/tmp`. Docker mounts folders of the host, so the browser got an empty one ("can't open file '/check/run.py'"). The
+  draft's test then passed without the look, and only a field of its result said why.
+- **A container that never started counted as failing tests.** With the image gone, Docker ends with a number, as a test
+  run does. The gate took it for one, and the engine was asked to repair a change that nobody had checked.
+
+**What.**
+
+- `agent_runtime/admin_containers.py` has the `docker run` of all four kinds: a grade, the page's checks and build, a
+  browser, a try. It is built from a kind, the folders and what runs inside. None has a network, a capability or a root it
+  can write. Each runs as the owner of the folder it works in, never as root.
+- The agent starts it where it has Docker. With `AGENT_CODE_EXEC_SERVICE_URL` set it asks the service
+  (`/v1/host-containers`), which checks the folders and builds it with the same function. A request names no image and no
+  option of Docker's. The images are the service's own settings, so a deployment names them for both. Those containers are
+  read, stopped and swept as code runs are.
+- A change that is being tried asks for its code runs through the same service. It is refused these.
+- `NoContainer` is what a container that could not start, or was lost, raises. It is never a verdict. The run says "The
+  checks could not run", waits a minute and checks the same change again without the engine, at most three times.
+- The page asks before a run starts whether this server can carry one, and shows the service's reason where it cannot.
+- With an agent per user, the front sends `/agent/admin/…` to the shared agent. A run goes on for half an hour, and a
+  user's own agent is ended when that user is idle.
+
+**Measured** in the gateway's arrangement, with the agent as an ordinary user without Docker, the service holding Docker
+beside it, a scripted model and a stand-in for the agent's image:
+
+| What | Result |
+|---|---|
+| A change to the page, whose first version breaks when the page is opened | the grade finds it, the engine repairs it, and it passes after 250 s; 241 s through the front, for a signed-in admin |
+| Trying that change | ready after 15 to 17 s; it answers, and runs code |
+| Stop during a grade | stopped after 2 s, no container left |
+| The service started again during a grade | the change is checked again a minute later, and the run goes on |
+| The agent killed during a grade | its container is ended, and the run goes on once the agent is back |
+| The service started again during a try | the try says that its container was lost |
+| A draft's page | looked at in 2.5 s, 3.0 s through the service; before, never |
+
+**What it leaves.**
+
+- An admin's own GitHub account opens no pull request where the agent holds no secrets (`AGENT_GATEWAY_NO_SECRETS=1`). The
+  link's two keys are among the secrets it may not hold. The shared token still works.
+- A tried change writes in the folder where its own code runs start. The service checks a path in there and then gives it
+  to Docker, so the change could alter it in between. What stage 352 leaves for a live kernel is of the same kind.
+- Behind the gateway a round of the engine that is longer than `AGENT_TURN_DEADLINE_SECONDS` (half an hour) is refused its
+  next model call. The run then goes on by itself in a new round, which counts as one of its three.
+
+**Tests.** `test_admin_containers.py` runs each case twice, here and through the real service, with a stand-in for `docker`
+that starts real processes: what each kind may do, whose user it is, what a request may name, output, exit codes, Stop, a
+time limit, a lost service, ending by folder. `test_admin_run_goes_on.py`: checks that could not run. `test_admin_gate.py`,
+`test_admin_browser.py`, `test_view_check.py`: a container that never ran is no verdict. `test_gateway_agent_pool.py`: whose
+agent carries admin mode. The tests with a real browser were run in its container. Full suites, run together:
+`rag_pipeline/tests` and `tests/` give 7196 passed, 48 skipped, 74 deselected and 0 failed (366 s, in three parts at once).

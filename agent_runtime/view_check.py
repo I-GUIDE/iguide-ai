@@ -14,8 +14,8 @@ blocked. It answers like the page does but touches nothing: no file store, no co
 
 Off unless ``AGENT_VIEW_CHECK_IMAGE`` names an image with Python, Playwright and Chromium
 (``sandbox/viewcheck.Dockerfile``). The browser runs in a container with no network, a read-only
-root and no capabilities, because the page is model-written text; ``local`` runs it in this
-process's Python instead, in local mode only. The constants below are the page's, held equal to
+root and no capabilities (``admin_containers``), because the page is model-written text; ``local`` runs it in
+this process's Python instead, in local mode only. The constants below are the page's, held equal to
 bridge.ts by ``test_view_check.py``, which reads that file."""
 from __future__ import annotations
 
@@ -251,25 +251,24 @@ def _timeout() -> int:
 
 
 def _launch(workdir: Path, how: str) -> Dict[str, Any]:
-    if how == "local":
-        argv = [sys.executable, str(workdir / "run.py"), str(workdir / "spec.json")]
-    else:
-        argv = ["docker", "run", "--rm", "--network", "none", "--read-only",
-                "--tmpfs", "/tmp:rw,size=256m", "--cap-drop", "ALL",
-                "--security-opt", "no-new-privileges", "--pids-limit", "512", "--memory", "1g",
-                "-e", "HOME=/tmp", "-v", f"{workdir}:/check:ro", how,
-                "python", "/check/run.py", "/check/spec.json"]
+    from agent_runtime import admin_containers
+
     try:
-        done = fork_safe.run(argv, capture_output=True, text=True, timeout=_timeout())
-    except FileNotFoundError as exc:
+        if how == "local":
+            done = fork_safe.run([sys.executable, str(workdir / "run.py"), str(workdir / "spec.json")],
+                                 capture_output=True, text=True, timeout=_timeout())
+            code, out, err = done.returncode, done.stdout or "", done.stderr or ""
+        else:
+            code, out, err = admin_containers.run("browser", _timeout(), there=workdir)
+    except (FileNotFoundError, admin_containers.NoContainer) as exc:
         return {"error": f"could not start the browser: {exc}"}
     except Exception as exc:  # TimeoutExpired among them
         return {"error": f"the check did not finish: {type(exc).__name__}"}
-    line = (done.stdout or "").strip().splitlines()[-1:] or [""]
+    line = out.strip().splitlines()[-1:] or [""]
     try:
         return json.loads(line[0])
     except ValueError:
-        return {"error": f"the browser exited {done.returncode}: {(done.stderr or '')[-300:].strip()}"}
+        return {"error": f"the browser exited {code}: {err[-300:].strip()}"}
 
 
 def _verdict(raw: Mapping[str, Any]) -> Dict[str, Any]:
@@ -318,12 +317,14 @@ def check(html: str, *, title: str, capabilities: List[str]) -> Dict[str, Any]:
     how = mode()
     if how is None:
         return {"checked": False, "ok": True, "skipped": f"{ENV} is not set"}
-    workdir = Path(tempfile.mkdtemp(prefix="viewcheck_"))
+    from agent_runtime import admin_containers
+
+    workdir = Path(tempfile.mkdtemp(prefix="viewcheck_", dir=str(admin_containers.work_folder("view_checks"))))
     try:
         (workdir / "harness.html").write_text(harness(html, title, capabilities), encoding="utf-8")
         (workdir / "run.py").write_text(RUNNER, encoding="utf-8")
         (workdir / "spec.json").write_text(json.dumps({
-            "harness": str(workdir / "harness.html") if how == "local" else "/check/harness.html",
+            "harness": str(workdir / "harness.html") if how == "local" else "/look/harness.html",
             "max_controls": MAX_CONTROLS, "programming_errors": list(PROGRAMMING_ERRORS)}),
             encoding="utf-8")
         os.chmod(workdir, 0o755)

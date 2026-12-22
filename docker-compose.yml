@@ -460,6 +460,15 @@ services:
       # Plan step 5: runsc puts every code container with network under gVisor. It needs gVisor
       # installed on the host and registered with Docker; unset, those containers use runc.
       - AGENT_CODE_EXEC_EGRESS_RUNTIME=${AGENT_CODE_EXEC_EGRESS_RUNTIME:-}
+      # Admin mode's containers and the browser that opens a draft's page (stage 353): the images
+      # are this service's to choose, so each is named here as well as for agent-api.
+      - AGENT_ADMIN_TEST_IMAGE=${AGENT_ADMIN_TEST_IMAGE:-}
+      - AGENT_ADMIN_FRONTEND_IMAGE=${AGENT_ADMIN_FRONTEND_IMAGE:-}
+      - AGENT_VIEW_CHECK_IMAGE=${AGENT_VIEW_CHECK_IMAGE:-}
+      - AGENT_ADMIN_TEST_USER=${AGENT_ADMIN_TEST_USER:-}
+      - AGENT_ADMIN_TEST_MEMORY=${AGENT_ADMIN_TEST_MEMORY:-}
+      - AGENT_ADMIN_TEST_CPUS=${AGENT_ADMIN_TEST_CPUS:-}
+      - AGENT_ADMIN_TEST_PIDS=${AGENT_ADMIN_TEST_PIDS:-}
       - AGENT_FILE_STORAGE_ROOT=/app/agent_chat_files
       - AGENT_CODE_RUNS_DIR=/var/lib/iguide-code-runs
       - LOG_LEVEL=${LOG_LEVEL:-INFO}

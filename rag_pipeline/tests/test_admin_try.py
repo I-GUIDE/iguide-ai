@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import shutil
 import socket
 import sys
@@ -22,7 +21,8 @@ import httpx
 import pytest
 from flask import Flask
 
-from agent_runtime import admin_door, admin_frontend, admin_gate, admin_run, admin_try, public_data_tools
+from agent_runtime import (admin_containers, admin_door, admin_frontend, admin_gate, admin_run, admin_try, fork_safe,
+                           public_data_tools)
 from api import admin_routes
 from rag_pipeline.tests import test_admin_run as runs
 
@@ -155,6 +155,37 @@ def test_a_change_runs_beside_the_deployed_agent_and_is_given_no_secret(source, 
     assert admin_try.stop(job, "admin-1")["state"] == "stopped"
     assert until(lambda: not root.exists()), "a try leaves nothing"
     assert ask(job) is None
+
+
+def test_in_a_deployment_the_changed_agent_is_a_container(source, monkeypatch):
+    """Stage 353: started and ended through ``admin_containers``, whoever has Docker. Here it is a process
+    that finds the container's folders where they are."""
+    boxes, ended = [], []
+
+    def start(kind, out, err, root):
+        env = (root / "env").read_text()
+        for inside, there in (("/work", "tree"), ("/try", "run"), ("/door", "door")):
+            env = env.replace(f"={inside}", f"={root / there}")
+        boot = Path(admin_try.__file__).with_name("admin_try_boot.py").read_text(encoding="utf-8")
+        boxes.append((kind, fork_safe.popen([sys.executable, "-c", boot], cwd=str(root / "tree"), stdout=out, stderr=err,
+                                            env=dict(line.split("=", 1) for line in env.splitlines()))))
+        return boxes[-1][1]
+
+    def end(folder):
+        ended.append(folder)
+        boxes[-1][1].kill()
+
+    monkeypatch.setenv("AGENT_ADMIN_TEST_IMAGE", "agent:1")
+    monkeypatch.setattr(admin_containers, "why_not", lambda kind: "")
+    monkeypatch.setattr(admin_containers, "start", start)
+    monkeypatch.setattr(admin_containers, "end", end)
+    job = a_run()
+    ready(job)
+    root = admin_try._TRIES["admin-1"].root
+    status, _, body = ask(job)
+    assert status == 200 and json.loads(body)["cwd"] == str(root / "tree") and [kind for kind, _ in boxes] == ["try"]
+    admin_try.stop(job, "admin-1")
+    assert until(lambda: not root.exists()) and ended == [root] and boxes[0][1].poll() is not None
 
 
 def test_a_try_is_its_admins_own_and_a_second_replaces_the_first(source, monkeypatch):
@@ -302,12 +333,13 @@ def test_why_a_change_cannot_be_tried(source, monkeypatch):
     monkeypatch.setattr(admin_try.shutil, "which", lambda name: None)
     assert "Docker" in admin_try.why_not(record)
     monkeypatch.setenv("AGENT_CODE_EXEC_SERVICE_URL", "http://code-exec:5057")
-    assert "code execution service" in admin_try.why_not(record)
+    monkeypatch.setattr(admin_containers, "why_not", lambda kind: f"the code execution service cannot start a {kind}")
+    assert admin_try.why_not(record) == "the code execution service cannot start a try"
     with pytest.raises(admin_run.AdminRunConflict):
         admin_try.start(job, "admin-1")
 
 
-def test_a_container_gets_no_network_no_capability_and_its_settings_only(monkeypatch):
+def test_a_container_gets_its_settings_only(monkeypatch):
     monkeypatch.setenv("AGENT_CODE_EXEC_BACKEND", "docker")
     monkeypatch.setenv("LUMEN_API_KEY", SECRET)
     monkeypatch.setenv("SOMEBODYS_VARIABLE", "of this host")
@@ -315,12 +347,6 @@ def test_a_container_gets_no_network_no_capability_and_its_settings_only(monkeyp
     assert "SOMEBODYS_VARIABLE" not in env and "PATH" not in env and SECRET not in json.dumps(env)
     assert env["AGENT_CODE_EXEC_BACKEND"] == "docker" and env["AGENT_CODE_EXEC_SERVICE_URL"] == "{door}/exec"
     assert env["HTTPS_PROXY"] == env["https_proxy"] == "{net}" and env["PYTHONPATH"] == "/work"
-    argv = admin_try.container_argv("agent:1", "admin-try-1", Path("/w/try-1"), Path("/w/try-1/env"), "1000:1000", "boot")
-    text = " ".join(argv)
-    for flag in ("--network none", "--cap-drop ALL", "--read-only", "--security-opt no-new-privileges", "--user 1000:1000",
-                 "-v /w/try-1/tree:/work:ro", "-v /w/try-1/door:/door:ro"):
-        assert flag in text, flag
-    assert "docker.sock" not in text and argv[-3:] == ["agent:1", "-c", "boot"]
 
 
 # --- the door --------------------------------------------------------------------------------------

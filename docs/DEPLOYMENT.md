@@ -188,6 +188,11 @@ code connects to, does not hold the model keys.
   what root wrote in the file store and in `/tmp/iguide_codeexec`. Check that no turn is running
   first, as before any recreate: what the old agent-api writes after that step stays root's until the
   next `up`. Going back to `docker-compose.yml` alone needs nothing, since root can write either.
+- **Admin mode's images are named for both services** (stage 353). Behind the gateway code-exec starts the containers that
+  check, open and try a change, and the browser that opens a draft's page. `.env` gives `AGENT_ADMIN_TEST_IMAGE`,
+  `AGENT_ADMIN_FRONTEND_IMAGE` and `AGENT_VIEW_CHECK_IMAGE` to agent-api and to code-exec, so set them there, build the images on
+  that host and recreate both. Where one is missing, admin mode's page says which. With an agent per user, `AGENT_POOL_ENV`
+  has to list `AGENT_VIEW_CHECK_IMAGE`, or create mode does not open a draft's page.
 - **Users' own keys need a key pair.** `python -m gateway.egress.keys` prints one. The private half
   goes in `gateway.env` and the public half in `.env`. Compose already names where the egress proxy
   writes the CA bundle runs trust (`AGENT_CODE_EXEC_EGRESS_CA`, a bind at `/var/lib/iguide-egress-ca`

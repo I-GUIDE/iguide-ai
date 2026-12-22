@@ -587,8 +587,7 @@ fails on a page error (one it catches itself included, seen through the debugger
 request or a blocked load. The frame's constants are copied from
 `bridge.ts`, and `test_view_check.py` reads that file to hold them equal: change one and change the
 other. The browser runs with `--network none`, a read-only root and no capabilities, because the
-page is model-written. It needs a Docker socket, so where code runs through the gateway's service
-there is no browser, and the test answers as before.
+page is model-written. `admin_containers` starts it, so it works behind the gateway too (stage 353).
 
 **A user's guards and checks run in the sandbox too** (`agent_runtime/sandboxed_hooks.py`, stage 123).
 A plugin may declare a `before_tool` guard for the tools it names (no wildcard) and an `answer_check`.
@@ -1419,6 +1418,10 @@ agent needs no Docker socket (`docker-compose.gateway.yml`).
   to the run's stderr from the log.
 - **The service accepts paths, never an argv.** Anything new it has to mount must be validated
   under the work root in `gateway/code_exec/server.py`, not passed through.
+- **A container of the host's own is a kind in `agent_runtime/admin_containers.py`** (stage 353: a grade, the page's
+  checks, a browser, a try). That module builds its `docker run` for the agent and for the service, so neither has a
+  second copy. Start one with `run` or `start`, in a folder from `work_folder`: the agent's own `/tmp` is not on the
+  Docker host. `NoContainer` says that nothing ran. Never read it as a verdict on what was to run.
 - **A run nobody reads is stopped** (stage 345). The agent keeps a run's time limit by polling it, so a
   run left by an agent that died used to compute until its code ended. After two minutes unread, or
   once its folder is gone, the service kills it (`_mind`).
@@ -1632,8 +1635,9 @@ printed; after the engine ran out of steps or its provider failed; and after a r
   where the application is only imported: the tests and the gateway's front import it too.
 - **What a round is asked is on the job** (`ask`, `cut`), saved before the round starts, never an argument of
   `run`: a run is taken up from its record alone. A new state needs a row in `DOING` and a way to go on.
-- **A child of a grade starts through `admin_gate.run_watched`,** so that Stop and a time limit end it, and a
-  container carries `TREE_LABEL`, so that the next server can end one whose server is gone.
+- **A child of a grade starts through `admin_gate.run_watched` or `admin_containers.run`,** so that Stop and a time
+  limit end it. A container carries the folder it works in as a label, so that the next server can end it.
+- **Checks that could not run are run again, without the engine** (`_Short(grade=True)`, stage 353).
 - **A change is built again only by `admin_run.rebuild`,** which refuses a tree that is not the kept one.
 
 **The engine uses its change, asks the admin, and hears them while it works** (`agent_runtime/admin_ask.py`, stage 348).
@@ -1695,8 +1699,8 @@ second agent from it; the page opens on that agent at `?try=<run id>`, in the ru
   serve the changed page as a document from this origin. The frame's first script (`host`) is sent as
   text, so it may use nothing defined outside it. Something new the page needs of its origin (another
   kind of request to the agent, say) has to be added there, or it works deployed and not in a try.
-- In a deployment it needs `AGENT_ADMIN_TEST_IMAGE` and a Docker socket; behind the code execution
-  service it is refused with the reason.
+- In a deployment it needs `AGENT_ADMIN_TEST_IMAGE`, and Docker or the code execution service (stage 353). The
+  front sends admin mode to the shared agent, never to a user's own.
 
 ## Deployment
 

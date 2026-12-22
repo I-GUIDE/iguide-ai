@@ -53,7 +53,8 @@ Sign-in for every route (G3d, ``AGENT_GATEWAY_SIGNIN=1``)
 
 An agent per user (stage 277, ``AGENT_GATEWAY_AGENT_PER_USER=1``, needs ``AGENT_GATEWAY_SIGNIN=1``)
     A signed-in caller's turn and forwarded routes go to that user's own agent, started and
-    reclaimed by ``gateway/agent_pool.py``. A caller the front cannot name goes to the shared agent.
+    reclaimed by ``gateway/agent_pool.py``. A caller the front cannot name goes to the shared agent, and
+    so does admin mode, whose runs outlive a request.
 
 ``GET /health`` is the front's own.
 
@@ -560,7 +561,10 @@ def forward(rest: Optional[str]):
     # The agent reads the caller's address for the chat-only sources rule; keep the one nginx set,
     # or name the caller the front saw, never the front itself.
     headers["X-Real-IP"] = request.headers.get("X-Real-IP") or (request.remote_addr or "")
-    agent_url, refusal = _user_agent_url(user, ExitStack(), turn=False)
+    # Admin mode's runs outlive the request that starts them, and a user's own agent is reclaimed when it
+    # is idle: the shared agent carries them (stage 353).
+    named = None if (rest or "").startswith("admin/") else user
+    agent_url, refusal = _user_agent_url(named, ExitStack(), turn=False)
     if refusal:
         return refusal
     try:

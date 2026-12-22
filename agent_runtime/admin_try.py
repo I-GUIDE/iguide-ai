@@ -33,12 +33,13 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 from urllib.parse import quote, urlsplit
 
-from agent_runtime import admin_door, admin_frontend, admin_gate, admin_run, fork_safe, turn_control
+from agent_runtime import admin_containers, admin_door, admin_frontend, admin_gate, admin_run, fork_safe, turn_control
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,6 @@ class Try:
     error: str = ""
     log: str = ""
     root: Optional[Path] = None
-    container: str = ""
     #: The page as the change has it: ``""`` where the change leaves it alone, ``building``, ``built``,
     #: or ``failed``, with what the build said in ``page_log``.
     page: str = ""
@@ -97,6 +97,11 @@ _LOCK = threading.Lock()
 
 # --- what the page asks --------------------------------------------------------------------------
 
+def _contained() -> bool:
+    """A deployment tries a change in a container; a developer's machine may do without."""
+    return bool((os.getenv(admin_gate.IMAGE_ENV) or "").strip())
+
+
 def no_place() -> str:
     """Why no change can be tried on this deployment, or ``""``."""
     import socket
@@ -105,11 +110,8 @@ def no_place() -> str:
 
     if not hasattr(socket, "AF_UNIX"):
         return "Trying a change needs Unix sockets, which this system does not have."
-    if (os.getenv(admin_gate.IMAGE_ENV) or "").strip():
-        if (os.getenv(SERVICE_ENV) or "").strip():
-            return ("Here the code execution service starts the containers, and it cannot start one for "
-                    "a try yet.")
-        return "" if shutil.which("docker") else "Docker is not available where the agent runs."
+    if _contained():
+        return admin_containers.why_not("try")
     if not deployment_mode.is_local():
         return (f"{admin_gate.IMAGE_ENV} is not set: a deployment tries a change in a container of the "
                 "agent's image.")
@@ -276,26 +278,8 @@ def _search_node() -> str:
         return ""
 
 
-def container_argv(image: str, name: str, root: Path, env_file: Path, user: str, boot: str) -> List[str]:
-    """``docker run`` for a try: the grade's container (no network, no capabilities, a read-only
-    root) with the change read-only at /work and the try's own folders beside it."""
-    return [
-        "docker", "run", "--rm", "--init", "--name", name,
-        "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-        "--read-only", "--tmpfs", "/tmp:rw,size=1g,exec",
-        "--pids-limit", os.getenv("AGENT_ADMIN_TEST_PIDS", "1024"),
-        "--memory", os.getenv("AGENT_ADMIN_TEST_MEMORY", "6g"),
-        "--cpus", os.getenv("AGENT_ADMIN_TEST_CPUS", "4"),
-        "--env-file", str(env_file), "--user", user,
-        "-v", f"{root / 'tree'}:/work:ro", "-v", f"{root / 'door'}:/door:ro", "-v", f"{root / 'run'}:/try:rw",
-        # By the path the Docker host knows it by, since the code runs it asks for are mounted from there.
-        "-v", f"{root / 'exec'}:{root / 'exec'}:rw",
-        "--workdir", "/work", "--entrypoint", "python", image, "-c", boot,
-    ]
-
-
 def _launch(trial: Try) -> Tuple[Any, admin_door.Door]:
-    """Start the try's agent and its door; the process (the docker CLI, for a container) and the door."""
+    """Start the try's agent and its door; the agent's process, or its container, and the door."""
     root = Path(trial.root or "")
     for name in ("door", "run/home", "exec"):
         (root / name).mkdir(parents=True)       # open to the container's user; ``root`` is this one's alone
@@ -304,19 +288,15 @@ def _launch(trial: Try) -> Tuple[Any, admin_door.Door]:
         shutil.copyfile(rules, root / "run" / "rules.json")
     door = admin_door.Door(root / "door", trial.owner,
                            str((root / "exec").relative_to(admin_run._work_root().parent)))
-    boot = Path(__file__).with_name("admin_try_boot.py").read_text(encoding="utf-8")
-    image = (os.getenv(admin_gate.IMAGE_ENV) or "").strip()
     with open(root / "log.txt", "wb") as log:
-        if image:
+        if _contained():
             env = environment({"tree": "/work", "run": "/try", "door": "/door", "exec": str(root / "exec")}, True)
-            env_file = root / "env"
-            env_file.write_text("".join(f"{n}={v}\n" for n, v in env.items()), encoding="utf-8")
-            user = admin_gate.grading_user(root / "run")
-            admin_gate.grading_user(root / "exec")
-            trial.container = f"admin-try-{os.urandom(6).hex()}"
-            argv = container_argv(image, trial.container, root, env_file, user, boot)
-            return fork_safe.popen(argv, stdout=log, stderr=subprocess.STDOUT), door
+            (root / "env").write_text("".join(f"{n}={v}\n" for n, v in env.items()), encoding="utf-8")
+            for name in ("run", "exec"):
+                admin_gate.grading_user(root / name)
+            return admin_containers.start("try", log, log, root=root), door
         env = environment({n: str(root / n) for n in ("tree", "run", "door", "exec")}, False)
+        boot = Path(__file__).with_name("admin_try_boot.py").read_text(encoding="utf-8")
         return fork_safe.popen([sys.executable, "-c", boot], cwd=str(root / "tree"), env=env,
                                stdout=log, stderr=subprocess.STDOUT), door
 
@@ -403,8 +383,9 @@ def _run(trial: Try, build: Callable[[Path], List[str]]) -> None:
             page.start()
         proc, door = _launch(trial)
         _wait_until_ready(trial, proc)
-        if page is not None:
-            page.join()
+        while page is not None and page.is_alive():
+            proc.poll()                      # the service ends a container that nobody reads
+            page.join(5)
         if trial.over.is_set():
             return
         _switch_on(trial, files)
@@ -419,7 +400,7 @@ def _run(trial: Try, build: Callable[[Path], List[str]]) -> None:
                 return
     except Exception as exc:  # noqa: BLE001 - a try ends in a recorded state, whatever happened
         logger.warning("trying admin run %s failed", trial.job, exc_info=True)
-        trial.error = str(exc)[:2000] if isinstance(exc, admin_run.AdminRunError) \
+        trial.error = str(exc)[:2000] if isinstance(exc, (admin_run.AdminRunError, admin_containers.NoContainer)) \
             else f"{type(exc).__name__}: {exc}"[:2000]
         trial.state = "failed"
     finally:
@@ -441,11 +422,12 @@ def printed(trial: Try) -> str:
 
 def _end(trial: Try, proc: Any, door: Optional[admin_door.Door]) -> None:
     try:
-        if proc is not None and proc.poll() is None:
-            if trial.container:
-                fork_safe.run(["docker", "kill", trial.container], capture_output=True, timeout=60)
-            else:
-                proc.terminate()
+        if proc is not None and _contained():
+            admin_containers.end(Path(trial.root or ""))
+            with suppress(Exception):           # what it printed last
+                proc.wait(10)
+        elif proc is not None and proc.poll() is None:
+            proc.terminate()
             try:
                 proc.wait(10)
             except Exception:  # noqa: BLE001
@@ -527,5 +509,5 @@ def relay(job_id: str, owner: str, method: str, path: str, query: str, headers: 
             [(k, v) for k, v in answer.headers.multi_items() if k.lower() in _ANSWERED] + list(_HELD), chunks())
 
 
-__all__ = ["container_argv", "environment", "files_pass", "no_place", "owner_by_pass", "page_file", "printed", "relay",
+__all__ = ["environment", "files_pass", "no_place", "owner_by_pass", "page_file", "printed", "relay",
            "start", "stop", "view", "why_not"]

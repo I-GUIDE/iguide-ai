@@ -30,7 +30,7 @@ import httpx
 import pytest
 
 from agent_runtime import admin_ask, admin_browser, admin_browser_run as beside, admin_engine as ae
-from agent_runtime import admin_frontend, admin_gate, admin_run as ar, admin_try
+from agent_runtime import admin_containers, admin_frontend, admin_gate, admin_run as ar, admin_try
 from rag_pipeline.tests.test_admin_ask import (WRITES, a_run, an_engine, last, of, pytestmark, source,  # noqa: F401
                                                the_changed_agent)
 from rag_pipeline.tests.test_admin_engine import ScriptedModel
@@ -79,6 +79,7 @@ def agent():
         daemon_threads = True
 
     server = Server(str(folder / "agent.sock"), Handler)
+    admin_gate.grading_user(folder)                                # as a try's folder is its container's
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield folder / "agent.sock"
     server.shutdown()
@@ -91,15 +92,14 @@ def agent():
 def test_the_browser_has_the_page_the_agents_socket_and_nothing_else(tmp_path, agent, monkeypatch):
     page, ran = a_page(tmp_path), []
 
-    def run(argv, name, timeout):
-        there = Path(argv[argv.index("-v") + 1].split(":")[0])
-        ran.append({"argv": argv, "name": name, "timeout": timeout, "there": there, "spec": json.loads((there / "spec.json").read_text()),
+    def run(kind, timeout, there, built, run):
+        ran.append({"kind": kind, "timeout": timeout, "there": there, "built": built, "run": run,
+                    "spec": json.loads((there / "spec.json").read_text()),
                     "files": sorted(p.relative_to(there).as_posix() for p in there.rglob("*") if p.is_file())})
         return 0, 'a word of the image\n{"steps": []}\n', ""
 
     monkeypatch.setenv("AGENT_VIEW_CHECK_IMAGE", "browser:1")
-    monkeypatch.setenv("OPENAI_KEY", "sk-not-for-the-page")
-    monkeypatch.setattr(admin_gate, "run_container", run)
+    monkeypatch.setattr(admin_containers, "run", run)
     data = tmp_path / "of the repository" / "points.csv"
     data.parent.mkdir()
     data.write_text("x\n1\n")
@@ -108,18 +108,13 @@ def test_the_browser_has_the_page_the_agents_socket_and_nothing_else(tmp_path, a
     admin_browser.look(page, tmp_path, tour=True)
 
     asked, alone = ran
-    argv = " ".join(asked["argv"])
-    assert "--network none" in argv and "--read-only" in argv and "--cap-drop ALL" in argv and "sk-not" not in argv
-    assert [there for flag, there in zip(asked["argv"], asked["argv"][1:]) if flag == "-v"] == [
-        f"{asked['there']}:/look:ro", f"{page}:/page:ro", f"{agent}:/agent.sock:ro"]
-    owner = os.stat(agent)
-    assert asked["argv"][asked["argv"].index("--user") + 1] == f"{owner.st_uid}:{owner.st_gid}", "only it may write to the socket"
-    assert "agent.sock" not in " ".join(alone["argv"]) and alone["spec"]["agent"] is None and alone["spec"]["tour"]
+    # The folder of the socket: the socket is in a folder that the changed agent writes (stage 353).
+    assert (asked["kind"], asked["built"], asked["run"]) == ("browser", page, agent.parent)
+    assert alone["run"] is None and alone["spec"]["agent"] is None and alone["spec"]["tour"]
     spec = asked["spec"]
-    assert (spec["page"], spec["agent"], spec["width"], spec["part"], spec["saved"]) == ("/page", "/agent.sock", 390, ".adm", {"a": "b"})
+    assert (spec["page"], spec["agent"], spec["width"], spec["part"], spec["saved"]) == ("/page", "/agent/agent.sock", 390, ".adm", {"a": "b"})
     assert spec["steps"] == [{"attach": "/look/0/points.csv"}, {"send": "hello"}] and steps[0]["attach"] == str(data)
     assert asked["files"] == ["0/points.csv", "run.py", "spec.json"]
-    assert f"{admin_gate.TREE_LABEL}={asked['there']}" in asked["argv"], "a server that starts again can find it, and end it"
     assert asked["timeout"] > admin_browser.TURN_S > alone["timeout"], "as long as its steps may take"
     assert not asked["there"].exists() and not alone["there"].exists()
 
@@ -127,17 +122,30 @@ def test_the_browser_has_the_page_the_agents_socket_and_nothing_else(tmp_path, a
 @pytest.mark.parametrize("ends, says", [
     ((1, "", "Traceback\nTimeoutError: Page.goto: Timeout 30000ms exceeded."), "the browser ended with 1: Traceback\nTimeoutError"),
     ((0, "no line of JSON", ""), "the browser ended with 0"),
-    (subprocess.TimeoutExpired("docker", 90), "had not finished after 90 seconds"), (OSError("no docker"), "no docker")])
+    (subprocess.TimeoutExpired("docker", 90), "had not finished after 90 seconds"), (OSError("no room"), "no room")])
 def test_a_browser_that_does_not_get_that_far_says_so(tmp_path, monkeypatch, ends, says):
-    def run(*_):
+    def run(*_, **__):
         if isinstance(ends, Exception):
             raise ends
         return ends
 
     monkeypatch.setenv("AGENT_VIEW_CHECK_IMAGE", "browser:1")
-    monkeypatch.setattr(admin_gate, "run_container", run)
+    monkeypatch.setattr(admin_containers, "run", run)
     page = a_page(tmp_path)
     assert says in admin_browser.look(page, tmp_path)["error"] and list(tmp_path.iterdir()) == [page]
+
+
+def test_a_browser_that_could_not_start_is_no_fault_of_the_page(tmp_path, monkeypatch):
+    """Stage 353: the grade ends without a verdict, where it used to say "it could not be opened"."""
+    def run(*_, **__):
+        raise admin_containers.NoContainer("Docker could not start it")
+
+    monkeypatch.setenv("AGENT_VIEW_CHECK_IMAGE", "browser:1")
+    monkeypatch.setattr(admin_browser, "why_not", lambda: "")
+    monkeypatch.setattr(admin_containers, "run", run)
+    monkeypatch.setattr(admin_frontend, "build_page", lambda app, work, runner=None: a_page(work))
+    with pytest.raises(admin_containers.NoContainer):
+        admin_browser.opens(tmp_path / "head", tmp_path / "base", tmp_path / "w", None)
 
 
 def test_where_no_page_can_be_opened(monkeypatch):

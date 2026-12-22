@@ -54,7 +54,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
-from agent_runtime import admin_gate, fork_safe, turn_control
+from agent_runtime import admin_containers, admin_gate, fork_safe, turn_control
 
 try:
     import fcntl
@@ -148,9 +148,7 @@ class Job:
 # --- where jobs live ----------------------------------------------------------------------------
 
 def _work_root() -> Path:
-    root = Path(os.getenv("AGENT_CODE_EXEC_WORK_ROOT") or "/tmp/iguide_codeexec") / "admin_runs"
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    return admin_containers.work_folder("admin_runs")
 
 
 def _folder(job_id: str) -> Path:
@@ -801,12 +799,13 @@ def _prompt(job: Job, carried: Optional[List[str]]) -> str:
 class _Short(Exception):
     """A round that ended short of a change the admin can take. It ends the run in ``state`` with
     ``error``, unless the run can go on by itself: then ``again`` says so in the timeline, and the
-    engine is told ``ask`` (something new to do) or ``cut`` (why its work broke off). Without a
-    ``state`` it ended for what the admin said."""
+    engine is told ``ask`` (something new to do) or ``cut`` (why its work broke off), or with ``grade``
+    the change is checked again as it is. Without a ``state`` it ended for what the admin said."""
 
     def __init__(self, state: str, error: str, *, because: str = "", again: str = "", ask: str = "",
-                 cut: str = "", failing: Sequence[str] = (), pause: float = 0.0) -> None:
+                 cut: str = "", failing: Sequence[str] = (), pause: float = 0.0, grade: bool = False) -> None:
         super().__init__(error)
+        self.grade = grade
         self.state, self.error, self.because, self.again = state, error, because, again
         self.ask, self.cut, self.failing, self.pause = ask, cut, list(failing), pause
 
@@ -844,7 +843,7 @@ def _goes_on(job: Job, short: _Short) -> bool:
     if short.ask:
         job.ask = short.ask
     job.cut = short.cut
-    job.state = "queued"               # so that a run cut from here starts this round, not the last one
+    job.state = "grading" if short.grade else "queued"    # a run cut from here starts this round, not the last one
     _save(job)
     _note(job, short.because, f"{short.again} It goes on by itself ({job.alone} of {limit}).")
     if short.pause:
@@ -945,9 +944,13 @@ def _round(job: Job, engine: Engine, opener: "Opener", gate_kwargs: Dict[str, An
             raise _Short("rejected", _reasons(job.report))
         if not job.verdict:
             _leave(job, "grading")
-            job.report = admin_gate.gate(work, job.base, job.head, **{
-                "work_root": folder, "scope": job.scope,
-                "on_check": lambda name, ok=None: record_event(job, "checking", name=name, ok=ok), **gate_kwargs})
+            try:
+                job.report = admin_gate.gate(work, job.base, job.head, **{
+                    "work_root": folder, "scope": job.scope,
+                    "on_check": lambda name, ok=None: record_event(job, "checking", name=name, ok=ok), **gate_kwargs})
+            except admin_containers.NoContainer as exc:           # nothing was found out about the change
+                raise _Short("failed", f"the change could not be checked: {exc}", because="unchecked", grade=True,
+                             again="The checks could not run.", pause=PROVIDER_PAUSE_S) from exc
             job.verdict = job.report.get("verdict") or "fail"
             record_event(job, "graded", verdict=job.verdict, reasons=job.report.get("reasons") or [])
             if job.verdict != "pass":
@@ -984,7 +987,7 @@ def run(job: Job, *, engine: Optional[Engine] = None, opener: Optional[Opener] =
                         state = _round(job, engine, opener, gate_kwargs or {}, grade_only)
                     except _Short as short:
                         if _goes_on(job, short):
-                            grade_only = False
+                            grade_only = short.grade
                             continue
                         state, error = short.state, short.error
             except turn_control.TurnCancelled as ended:
@@ -1039,7 +1042,7 @@ def _take_up(job: Job, held: Any, background: bool) -> bool:
     """Go on with a run that was cut, from what it had written; whether it goes on."""
     was = job.state
     _catch_up(job)
-    admin_gate.end_containers(_folder(job.id))
+    admin_containers.end(_folder(job.id))
     if was == "working":
         _keep_unfinished(job, _clone_path(job))
     limit = auto_rounds()
@@ -1266,7 +1269,11 @@ def cannot_carry() -> str:
     """Why this server cannot carry a run, "" when it can."""
     from agent_runtime import deployment_mode
 
-    if not deployment_mode.is_local() and not (os.getenv(admin_gate.IMAGE_ENV) or "").strip():
+    if (os.getenv(admin_gate.IMAGE_ENV) or "").strip():
+        why = admin_containers.why_not("grade")
+        if why:
+            return why
+    elif not deployment_mode.is_local():
         # A deployment grades in a container with no network; only a developer's machine may grade
         # in the agent's own process (stage 170).
         return (f"{admin_gate.IMAGE_ENV} is not set: a deployment grades a change in a "

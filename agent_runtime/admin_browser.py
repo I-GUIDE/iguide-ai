@@ -21,9 +21,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, Mapping, Optional, Sequence
 
-from agent_runtime import admin_frontend, admin_gate, view_check
+from agent_runtime import admin_containers, admin_frontend, admin_gate, view_check
 
 SCREEN, PHONE = (1280, 800), (390, 800)
 NOT_BUILT, NOT_OPENED = "it does not build", "it could not be opened"
@@ -38,19 +38,7 @@ def why_not() -> str:
         return f"{view_check.ENV} is not set"
     if how == "local":
         return "" if importlib.util.find_spec("playwright") else "Playwright is not installed here"
-    return "" if shutil.which("docker") else "Docker is not available where the agent runs"
-
-
-def container_argv(image: str, name: str, user: str, there: Path, built: Path, agent: Optional[Path]) -> List[str]:
-    """``docker run`` for one look: ``there`` holds what to do, ``built`` the page."""
-    return [
-        "docker", "run", "--rm", "--init", "--name", name, "--label", f"{admin_gate.TREE_LABEL}={there}",
-        "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-        "--read-only", "--tmpfs", "/tmp:rw,size=1g", "--pids-limit", "512", "--memory", "2g",
-        "--env", "HOME=/tmp", "--user", user, "-v", f"{there}:/look:ro", "-v", f"{built}:/page:ro",
-        *(["-v", f"{agent}:/agent.sock:ro"] if agent else []),
-        "--entrypoint", "python", image, "/look/run.py", "/look/spec.json",
-    ]
+    return admin_containers.why_not("browser")
 
 
 def look(built: Path, work: Path, *, agent: Optional[Path] = None, steps: Sequence[Mapping[str, Any]] = (),
@@ -76,7 +64,7 @@ def look(built: Path, work: Path, *, agent: Optional[Path] = None, steps: Sequen
         width, height = PHONE if phone else SCREEN
         (there / "spec.json").write_text(json.dumps({
             "page": str(built) if how == "local" else "/page",
-            "agent": None if agent is None else str(agent) if how == "local" else "/agent.sock",
+            "agent": None if agent is None else str(agent) if how == "local" else f"/agent/{agent.name}",
             "steps": told, "part": part, "tour": tour, "saved": dict(saved or {}), "width": width, "height": height,
             "turn_s": TURN_S, "wait_s": WAIT_S}), encoding="utf-8")
         for made in (there, *there.rglob("*")):
@@ -86,12 +74,8 @@ def look(built: Path, work: Path, *, agent: Optional[Path] = None, steps: Sequen
             argv = [sys.executable, str(there / "run.py"), str(there / "spec.json")]
             code, out, err = admin_gate.run_watched(argv, limit, env=admin_gate.scrubbed_env())
         else:
-            # Nobody but its owner may write to the agent's socket.
-            owner = os.stat(agent) if agent else None
-            user = f"{owner.st_uid}:{owner.st_gid}" if owner else admin_gate.grading_user(there)
-            name = f"admin-look-{os.urandom(6).hex()}"
-            argv = container_argv(str(how), name, user, there, built, agent)
-            code, out, err = admin_gate.run_container(argv, name, limit)
+            # The folder of the agent's socket, not the socket: that folder is the changed agent's to write.
+            code, out, err = admin_containers.run("browser", limit, there=there, built=built, run=agent.parent if agent else None)
     except subprocess.TimeoutExpired as exc:
         return {"error": f"the browser had not finished after {exc.timeout:.0f} seconds"}
     except OSError as exc:
@@ -138,4 +122,4 @@ def opens(head: Path, base: Path, work: Path, runner: Any) -> Dict[str, Any]:
             "wrong": new, "on_base_too": old}
 
 
-__all__ = ["container_argv", "look", "opens", "why_not"]
+__all__ = ["look", "opens", "why_not"]

@@ -2351,10 +2351,12 @@ class _RemoteRun:
     service and appends the run's new output to the same files a local run writes, so the live
     tail, the stack sample and the final read all work unchanged."""
 
+    START = "/v1/runs"
+
     def __init__(self, client: _ServiceClient, spec: Dict[str, Any], *, stdout: Any,
                  stderr: Any, **_ignored: Any) -> None:
         self._c, self._out, self._err = client, stdout, stderr
-        self.id = client.call("POST", "/v1/runs", json_body=spec)["id"]
+        self.id = client.call("POST", self.START, json_body=spec)["id"]
         self.returncode: Optional[int] = None
         self._oo = self._eo = 0
 

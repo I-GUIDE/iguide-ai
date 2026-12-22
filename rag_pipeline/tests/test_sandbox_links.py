@@ -105,20 +105,20 @@ def test_no_link_is_followed_that_appears_after_the_check(tmp_path, outside):
 
 def test_a_graded_tree_has_no_link_out_of_it_when_the_tests_have_ended(tmp_path, outside, monkeypatch):
     """The host reads the tree again after a change's tests wrote in it: to grade, and for the engine."""
-    from agent_runtime import admin_gate
+    from agent_runtime import admin_containers, admin_gate
 
     tree = tmp_path / "tree"
     tree.mkdir()
     (tree / "AGENTS.md").write_text("read me")
     (tree / "CLAUDE.md").symlink_to("AGENTS.md")
 
-    def run_container(argv, name, timeout):
+    def run(kind, timeout, **given):
         (tree / "notes.md").symlink_to(outside)
         raise TimeoutError("it took too long")
 
-    monkeypatch.setattr(admin_gate, "run_container", run_container)
+    monkeypatch.setattr(admin_containers, "run", run)
     monkeypatch.setattr(admin_gate, "grading_user", lambda tree: "1000:1000")
-    assert admin_gate.container_runner("image")(tree, ["-m", "pytest"], 5)[0] == 124
+    assert admin_gate.container_runner(tree, ["-m", "pytest"], 5)[0] == 124
     assert sorted(p.name for p in tree.iterdir()) == ["AGENTS.md", "CLAUDE.md"]
 
 

@@ -197,23 +197,25 @@ def test_with_a_grader_the_gate_reads_frontend_paths_by_their_own_rules(monkeypa
     assert isinstance(af.runner(), af.ContainerRunner)
 
 
-def test_the_container_has_no_network_and_a_read_only_tree():
-    argv = af.ContainerRunner("img").argv(Path("/w/app"), "tsc --noEmit -p .", "n1")
-    joined = " ".join(argv)
-    assert "--network none" in joined and "--read-only" in joined and "--cap-drop ALL" in joined
-    assert f"/w/app:{af.APP}:ro" in joined and f"{af.APP}/node_modules:" in joined
-    assert argv[-1].endswith("tsc --noEmit -p .") and f"{af.MODULES}/.bin" in argv[-1]
-
-
 # --- the page, for a try (stage 349) ---------------------------------------------------------
 
 def test_a_page_is_built_where_the_checks_run_and_writes_to_one_folder(tmp_path, monkeypatch):
     out = tmp_path / "out"
     out.mkdir()
-    monkeypatch.setattr(ag, "grading_user", lambda folder: f"4:5 for {folder.name}")
-    plain, building = (af.ContainerRunner("img").argv(Path("/w/app"), "node x", "n1", o) for o in (None, out))
-    assert "PAGE_OUT=/page" not in plain and [a for a in building if a not in plain] == [
-        "4:5 for out", f"{out}:/page:rw", "PAGE_OUT=/page"], "the folder is the user's it runs as, and all else is the same"
+    given = []
+
+    def run(kind, timeout, **asked):
+        given.append((kind, timeout, asked))
+        (out / "way-out").symlink_to("/etc")
+        return 0, "x" * 9000, "said last"
+
+    monkeypatch.setattr(af.admin_containers, "run", run)
+    code, said = af.ContainerRunner("img").run(Path("/w/app"), "node x", 60, out)
+    assert given == [("page", 90, {"tree": Path("/w/app"), "command": "node x", "out": out})]
+    assert code == 0 and said.endswith("said last") and len(said) == af.TAIL
+    assert not (out / "way-out").is_symlink(), "the folder is read here, as this process"
+    monkeypatch.setattr(af.admin_containers, "run", lambda *a, **k: (0, "f" * 64 + "  /opt/frontend/package-lock.json\n", ""))
+    assert af.ContainerRunner("img").lock_digest() == "f" * 64
 
     app = front(tmp_path, "app", {**BASE_FILES, "node_modules/x/y.js": "1"})
     asked = []

@@ -47,6 +47,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from agent_runtime import admin_containers
+
 logger = logging.getLogger(__name__)
 
 PACKAGES_DIR = "agent_runtime/plugins/packages"
@@ -1035,9 +1037,6 @@ def _listed(repo: Path, commit: str, *paths: str) -> List[str]:
 #: (stage 267). The container has no git configuration, so a base test that commits in a repository
 #: of its own failed there with "Author identity unknown" and on no developer's machine.
 GIT_IDENTITY = ("admin-gate", "admin-gate@localhost")
-#: Where the container's global git configuration is, relative to the tree (stage 269): inside the
-#: grading repository's own git directory, which the gate makes and no change can write.
-GATE_GITCONFIG = ".git/gate.gitconfig"
 
 
 def own_git(tree: Path) -> None:
@@ -1075,7 +1074,7 @@ def own_git(tree: Path) -> None:
         if done.returncode != 0:
             raise GateError(f"git {step} in the grading tree failed: "
                             f"{(done.stderr or done.stdout).strip()[:300]}")
-    (tree / GATE_GITCONFIG).write_text(
+    (tree / admin_containers.GATE_GITCONFIG).write_text(
         f"[user]\n\tname = {GIT_IDENTITY[0]}\n\temail = {GIT_IDENTITY[1]}\n", encoding="utf-8")
 
 
@@ -1295,7 +1294,7 @@ HARNESS_CHECKS: Tuple[Tuple[str, str, List[str]], ...] = (
      ["-m", "gis_harness.validators_bench", "--fixtures", "--check"]),
 )
 
-IMAGE_ENV = "AGENT_ADMIN_TEST_IMAGE"
+IMAGE_ENV = admin_containers.IMAGES["grade"]
 
 
 def run_watched(argv: Sequence[str], timeout: float, **kwargs: Any) -> Tuple[int, str, str]:
@@ -1323,18 +1322,6 @@ def run_watched(argv: Sequence[str], timeout: float, **kwargs: Any) -> Tuple[int
         raise subprocess.TimeoutExpired(list(argv), timeout)
 
 
-def run_container(argv: Sequence[str], name: str, timeout: float) -> Tuple[int, str, str]:
-    """``run_watched`` for ``docker run --name <name>``. The container is ended as well when the wait is:
-    the end of Docker's CLI does not end it."""
-    from agent_runtime import fork_safe
-
-    try:
-        return run_watched(argv, timeout)
-    except BaseException:
-        fork_safe.run(["docker", "kill", name], capture_output=True)
-        raise
-
-
 def local_runner(tree: Path, argv: List[str], timeout: int) -> Tuple[int, str]:
     """``python <argv>`` inside ``tree`` with this interpreter and a scrubbed environment. The
     branch's code runs in this process's container, with its network: for a developer's machine
@@ -1347,8 +1334,7 @@ def local_runner(tree: Path, argv: List[str], timeout: int) -> Tuple[int, str]:
     return code, out + err[-2000:]
 
 
-USER_ENV = "AGENT_ADMIN_TEST_USER"
-DEFAULT_TEST_USER = "1000:1000"
+USER_ENV = admin_containers.USER_ENV
 
 
 def grading_user(tree: Path) -> str:
@@ -1361,7 +1347,7 @@ def grading_user(tree: Path) -> str:
     user (``AGENT_ADMIN_TEST_USER``, default 1000:1000) and runs the container as that user; any
     other gate runs it as itself, which already owns the tree. The container never runs as root."""
     if hasattr(os, "geteuid") and os.geteuid() == 0:
-        user = (os.getenv(USER_ENV) or DEFAULT_TEST_USER).strip()
+        user = (os.getenv(USER_ENV) or admin_containers.DEFAULT_USER).strip()
         uid, _, gid = user.partition(":")
         uid_n, gid_n = int(uid), int(gid or uid)
         if uid_n == 0:
@@ -1374,69 +1360,21 @@ def grading_user(tree: Path) -> str:
     return f"{os.getuid()}:{os.getgid()}"
 
 
-#: Which tree a grading container works on, on the container itself, so that the containers of a run
-#: whose process has gone can be found (stage 346).
-TREE_LABEL = "iguide.admin.tree"
-
-
-def end_containers(folder: Path) -> None:
-    """Stop the grading containers still at work under ``folder``. Docker runs them, so one outlives
-    an agent that restarted under it."""
-    from agent_runtime import fork_safe
-
-    if not shutil.which("docker"):
-        return
-    try:
-        seen = fork_safe.run(["docker", "ps", "--filter", f"label={TREE_LABEL}", "--format",
-                              '{{.ID}} {{.Label "%s"}}' % TREE_LABEL], capture_output=True, text=True, timeout=30)
-        for line in (seen.stdout or "").splitlines():
-            container, _, tree = line.partition(" ")
-            if tree.startswith(f"{folder}/"):
-                fork_safe.run(["docker", "kill", container], capture_output=True, timeout=30)
-    except Exception:  # noqa: BLE001 - it ends by itself, later
-        logger.warning("admin gate: containers under %s could not be ended", folder, exc_info=True)
-
-
-def container_argv(image: str, tree: Path, argv: List[str], name: str,
-                   user: Optional[str] = None) -> List[str]:
-    """``docker run`` argv for one grading run: the agent's own image (its interpreter and
-    packages), the tree as /work, **no network**, nothing else of the host (stage 170). The branch's
-    code runs when the tests import it; here it can reach nothing."""
-    return [
-        "docker", "run", "--rm", "--init", "--name", name, "--label", f"{TREE_LABEL}={tree}",
-        "--network", "none",
-        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-        "--read-only", "--tmpfs", "/tmp:rw,size=1g,exec",
-        "--pids-limit", os.getenv("AGENT_ADMIN_TEST_PIDS", "1024"),
-        "--memory", os.getenv("AGENT_ADMIN_TEST_MEMORY", "6g"),
-        "--cpus", os.getenv("AGENT_ADMIN_TEST_CPUS", "4"),
-        "--env", "HOME=/tmp", "--env", "MPLCONFIGDIR=/tmp", "--env", "PYTHONPATH=/work",
-        "--env", "PYTHONDONTWRITEBYTECODE=1",
-        # The lowest-precedence identity git has: a test's own -c, environment or repository
-        # configuration outranks it (stage 269; stage 267's environment variables outranked them).
-        "--env", f"GIT_CONFIG_GLOBAL=/work/{GATE_GITCONFIG}",
-        "-v", f"{tree}:/work:rw", "--workdir", "/work",
-        *(["--user", user] if user else []),
-        "--entrypoint", "python", image, *argv,
-    ]
-
-
-def container_runner(image: str) -> Runner:
-    """A runner that grades in a fresh container of ``image`` with no network."""
+def container_runner(tree: Path, argv: List[str], timeout: int) -> Tuple[int, str]:
+    """``python <argv>`` on ``tree`` in a fresh container of the agent's image with no network (stage 170).
+    Raises ``NoContainer`` when there was none: that is no verdict on the change."""
     from agent_runtime.code_execution import drop_links
 
-    def run(tree: Path, argv: List[str], timeout: int) -> Tuple[int, str]:
-        name = f"admin-gate-{os.urandom(6).hex()}"
-        try:
-            user = grading_user(tree)
-            code, out, err = run_container(container_argv(image, tree, argv, name, user), name, timeout + 30)
-        except Exception as exc:  # noqa: BLE001 - a timeout or a start failure is a failed run
-            return 124, f"the run did not finish: {type(exc).__name__}: {exc}"
-        finally:
-            drop_links(tree)                    # the host reads the tree again, as itself
-        return code, out + err[-2000:]
-
-    return run
+    try:
+        grading_user(tree)
+        code, out, err = admin_containers.run("grade", timeout + 30, tree=tree, args=argv)
+    except admin_containers.NoContainer:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a timeout is a failed run
+        return 124, f"the run did not finish: {type(exc).__name__}: {exc}"
+    finally:
+        drop_links(tree)                        # the host reads the tree again, as itself
+    return code, out + err[-2000:]
 
 
 def default_runner() -> Tuple[Runner, str]:
@@ -1444,7 +1382,7 @@ def default_runner() -> Tuple[Runner, str]:
     ``AGENT_ADMIN_TEST_IMAGE`` names the image, else this process."""
     image = (os.getenv(IMAGE_ENV) or "").strip()
     if image:
-        return container_runner(image), f"a container of {image} with no network"
+        return container_runner, f"a container of {image} with no network"
     return local_runner, "this process, with credentials removed and its network (not isolated)"
 
 
@@ -1691,7 +1629,8 @@ def _own_tests_on_base(repo: Path, head: str, base_tree: Path, files: Sequence[s
 #: later change to that code. Matched on the file's name, under any test directory.
 GUARD_TESTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("the admin gate", ("test_admin_gate*.py", "test_admin_engine*.py", "test_admin_run*.py", "test_admin_try*.py",
-                        "test_admin_ask*.py", "test_admin_frontend*.py", "test_admin_browser*.py")),
+                        "test_admin_ask*.py", "test_admin_frontend*.py", "test_admin_browser*.py",
+                        "test_admin_containers*.py")),
     ("identity", ("test_identity*.py", "test_signin*.py")),
     ("deployment mode", ("test_deployment_mode*.py", "test_platform_tier*.py", "test_platform_endpoints*.py")),
     ("thread scoping", ("test_thread_scope*.py",)),
@@ -2137,6 +2076,6 @@ def render(report: Dict[str, Any]) -> str:
 
 
 __all__ = ["ARCH_DOC", "GateError", "reach", "package_reach", "junit_key", "read_junit", "PACKAGES_DIR", "PACKAGE_TESTS_DIR", "PROTECTED", "changes",
-           "classify", "container_argv", "core_path_reason", "core_reach", "core_reasons", "doc_verdict", "GUARD_TESTS", "HELD", "held_label", "held_paths", "is_own_test", "is_test_file", "own_tests", "review_notes", "rewritten_tests", "scope_reasons", "UNGRADED", "container_runner", "default_runner", "doc_rule", "end_containers", "engine_can_act", "failing", "findings", "gate", "grading_user",
+           "classify", "core_path_reason", "core_reach", "core_reasons", "doc_verdict", "GUARD_TESTS", "HELD", "held_label", "held_paths", "is_own_test", "is_test_file", "own_tests", "review_notes", "rewritten_tests", "scope_reasons", "UNGRADED", "container_runner", "default_runner", "doc_rule", "engine_can_act", "failing", "findings", "gate", "grading_user",
            "local_runner", "parse_pytest", "prepare_tree",
            "protected_label", "render", "run_tests", "run_watched", "scrubbed_env"]

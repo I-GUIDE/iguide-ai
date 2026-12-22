@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_runtime import create_mode, view_check as vc
+from agent_runtime import admin_containers, create_mode, view_check as vc
 
 from .test_create_mode_guide import call, env, tools, write  # noqa: F401
 
@@ -83,36 +83,33 @@ def test_a_package_without_a_view_is_not_checked(local):
     assert vc.check_package(create_mode.template_files("tool")) is None
 
 
-def test_the_container_has_no_network_no_root_and_no_capabilities(monkeypatch):
+def test_the_browser_gets_its_folder_and_nothing_else(monkeypatch, tmp_path):
+    """By a path that the Docker host knows too, also when the agent runs in a container (stage 353)."""
     monkeypatch.setenv(vc.ENV, "registry.example/viewcheck:1")
+    monkeypatch.setenv("AGENT_CODE_EXEC_WORK_ROOT", str(tmp_path))
     seen = {}
 
-    def fake_run(argv, **kw):
-        seen["argv"] = argv
-        seen["files"] = sorted(p.name for p in Path(argv[argv.index("-v") + 1].split(":")[0]).iterdir())
-        return type("P", (), {"stdout": json.dumps({"opened": True, "report": {}}), "stderr": "",
-                              "returncode": 0})()
+    def run(kind, timeout, **given):
+        there = given.pop("there")
+        seen.update(kind=kind, timeout=timeout, more=given, there=there, files=sorted(p.name for p in there.iterdir()),
+                    spec=json.loads((there / "spec.json").read_text()))
+        return 0, "a word of the image\n" + json.dumps({"opened": True, "report": {}}), ""
 
-    monkeypatch.setattr(vc.fork_safe, "run", fake_run)
+    monkeypatch.setattr(admin_containers, "run", run)
     out = vc.check("<p>x</p>", title="T", capabilities=[])
-    argv = seen["argv"]
-    assert argv[:3] == ["docker", "run", "--rm"]
-    for flag in (["--network", "none"], ["--cap-drop", "ALL"], ["--security-opt", "no-new-privileges"]):
-        i = argv.index(flag[0])
-        assert argv[i + 1] == flag[1]
-    assert "--read-only" in argv
-    assert argv[argv.index("-v") + 1].endswith(":/check:ro")
-    assert seen["files"] == ["harness.html", "run.py", "spec.json"]
     assert out["checked"] and out["ok"]
+    assert (seen["kind"], seen["timeout"], seen["more"]) == ("browser", vc._timeout(), {})
+    assert seen["files"] == ["harness.html", "run.py", "spec.json"] and seen["spec"]["harness"] == "/look/harness.html"
+    assert seen["there"].parent == tmp_path / "view_checks" and not seen["there"].exists()
 
 
 def test_a_browser_that_does_not_start_is_not_a_verdict(monkeypatch):
     monkeypatch.setenv(vc.ENV, "registry.example/viewcheck:1")
 
-    def missing(argv, **kw):
-        raise FileNotFoundError("docker")
+    def missing(*a, **kw):
+        raise admin_containers.NoContainer("Docker is not there")
 
-    monkeypatch.setattr(vc.fork_safe, "run", missing)
+    monkeypatch.setattr(admin_containers, "run", missing)
     out = vc.check("<p>x</p>", title="T", capabilities=[])
     assert out["checked"] is False and out["ok"] is True and "could not start" in out["error"]
     assert vc.next_step(out) is None

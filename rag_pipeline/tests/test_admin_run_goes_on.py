@@ -18,8 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from agent_runtime import admin_containers, admin_gate
 from agent_runtime import admin_engine as ae
-from agent_runtime import admin_gate
 from agent_runtime import admin_run as ar
 from rag_pipeline.tests.test_admin_run import (ENTRY, PKG, PKG_TESTS, PLUGIN, engine_writing, git,  # noqa: F401
                                                source, write)
@@ -85,6 +85,38 @@ def until(true, seconds=20.0):
 
 def a_run(engine, **kw):
     return ar.start("Add a doubler plugin", "admin-1", engine=engine, dry_run=True, background=False, **kw)
+
+
+# --- checks that could not run (stage 353) ------------------------------------------------------
+
+def test_checks_that_could_not_run_are_run_again_and_the_engine_is_not_asked(grades, monkeypatch):
+    """Docker was away for a moment. That was read as a suite whose tests fail, and went to the engine."""
+    away = [admin_containers.NoContainer("the code execution service does not answer")] * 2
+    report = admin_gate.gate
+
+    def gate(*a, **k):
+        if away:
+            raise away.pop()
+        return report(*a, **k)
+
+    monkeypatch.setattr(admin_gate, "gate", gate)
+    engine = scripted({"write": PLUGIN})
+    job = a_run(engine)
+    assert job["state"] == "graded" and len(engine.prompts) == 1, job["error"]
+    assert [n["because"] for n in notes(job["id"])] == ["unchecked"] * 2
+    assert notes(job["id"])[0]["text"] == "The checks could not run. It goes on by itself (1 of 3)."
+
+
+def test_where_the_checks_never_run_the_run_says_why_and_keeps_the_change(grades, monkeypatch):
+    def gate(*a, **k):
+        raise admin_containers.NoContainer("Docker could not start it: No such image: agent:1")
+
+    monkeypatch.setattr(admin_gate, "gate", gate)
+    engine = scripted({"write": PLUGIN})
+    job = a_run(engine)
+    assert job["state"] == "failed" and not job["verdict"] and len(engine.prompts) == 1
+    assert job["error"] == "the change could not be checked: Docker could not start it: No such image: agent:1"
+    assert INIT in ar._patch_path(job["id"]).read_text(), "the admin can go on from it"
 
 
 # --- a check that fails -------------------------------------------------------------------------

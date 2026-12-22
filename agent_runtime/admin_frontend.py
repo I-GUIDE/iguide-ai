@@ -44,12 +44,11 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from agent_runtime import admin_gate
+from agent_runtime import admin_containers, admin_gate
+from agent_runtime.code_execution import drop_links
 
 FRONTEND = "map-ui-prototype"
-IMAGE_ENV = "AGENT_ADMIN_FRONTEND_IMAGE"
-APP = "/opt/frontend/app"
-MODULES = "/opt/frontend/node_modules"
+IMAGE_ENV = admin_containers.IMAGES["page"]
 LOCK = "package-lock.json"
 TSC = "tsc --noEmit -p ."
 CHECK_TIMEOUT_S = 300
@@ -209,45 +208,32 @@ class LocalRunner:
 
 
 class ContainerRunner:
-    """A fresh container of the grading image per command: no network, no capabilities, the tree
-    read-only at ``APP``, its ``node_modules`` a scratch mount for esbuild's output."""
+    """A fresh container of the grading image per command, with no network and the tree read-only
+    (``admin_containers``, kind ``page``)."""
 
     def __init__(self, image: str) -> None:
-        self.image = image
         self.isolation = f"a container of {image} with no network"
 
-    def argv(self, tree: Path, command: str, name: str, out: Optional[Path] = None) -> List[str]:
-        user = (os.getenv("AGENT_ADMIN_TEST_USER") or "1000:1000").strip()
-        # What it writes is this process's to read, so the folder goes to the user it runs as.
-        written = [] if out is None else ["-v", f"{out}:/page:rw", "--env", "PAGE_OUT=/page"]
-        user = user if out is None else admin_gate.grading_user(out)
-        return [
-            "docker", "run", "--rm", "--init", "--name", name, "--label", f"{admin_gate.TREE_LABEL}={tree}",
-            "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--read-only", "--tmpfs", "/tmp:rw,size=512m,exec",
-            "--tmpfs", f"{APP}/node_modules:rw,size=512m,exec,mode=1777",
-            "--pids-limit", "512", "--memory", os.getenv("AGENT_ADMIN_TEST_MEMORY", "4g"),
-            "--cpus", os.getenv("AGENT_ADMIN_TEST_CPUS", "4"),
-            "--env", "HOME=/tmp", "--user", user,
-            "-v", f"{tree}:{APP}:ro", *written, "--workdir", APP,
-            "--entrypoint", "sh", self.image, "-c", f"PATH={MODULES}/.bin:$PATH; {command}",
-        ]
-
-    def _docker(self, argv: List[str], name: str, timeout: int) -> Tuple[int, str]:
+    def _run(self, timeout: int, **given: Any) -> Tuple[int, str]:
         try:
-            code, out, err = admin_gate.run_container(argv, name, timeout + 30)
-        except Exception as exc:  # noqa: BLE001 - a timeout or a start failure is a failed check
+            code, out, err = admin_containers.run("page", timeout + 30, **given)
+        except admin_containers.NoContainer:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a timeout is a failed check
             return 124, f"the check did not finish: {type(exc).__name__}: {exc}"
         return code, (out + err)[-TAIL:]
 
     def run(self, tree: Path, command: str, timeout: int, out: Optional[Path] = None) -> Tuple[int, str]:
-        name = f"admin-front-{os.urandom(6).hex()}"
-        return self._docker(self.argv(tree, command, name, out), name, timeout)
+        if out is None:
+            return self._run(timeout, tree=tree, command=command)
+        admin_gate.grading_user(out)            # what it writes there is read here, so it has to be its to write
+        try:
+            return self._run(timeout, tree=tree, command=command, out=out)
+        finally:
+            drop_links(out)
 
     def lock_digest(self) -> Optional[str]:
-        name = f"admin-front-{os.urandom(6).hex()}"
-        code, out = self._docker(["docker", "run", "--rm", "--name", name, "--network", "none",
-                                  "--entrypoint", "sha256sum", self.image, f"/opt/frontend/{LOCK}"], name, 60)
+        code, out = self._run(30, command=f"sha256sum /opt/frontend/{LOCK}")
         m = re.match(r"([0-9a-f]{64})\s", out.strip())
         return m.group(1) if code == 0 and m else None
 
@@ -427,6 +413,6 @@ def export(repo: Path, commit: str, dest: Path) -> Path:
     return dest / FRONTEND
 
 
-__all__ = ["APP", "ContainerRunner", "FRONTEND", "IMAGE_ENV", "LocalRunner", "MODULES", "TSC", "build_page",
+__all__ = ["ContainerRunner", "FRONTEND", "IMAGE_ENV", "LocalRunner", "TSC", "build_page",
            "builds", "checks_of", "enabled", "export", "faults", "files_of", "grade", "is_check_file", "is_code", "own_check_reason",
            "package_reasons", "path_reason", "reasons", "runner", "summary"]
