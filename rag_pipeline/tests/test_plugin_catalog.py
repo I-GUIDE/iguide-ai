@@ -106,6 +106,21 @@ def test_the_mcp_tools_are_not_fetched_for_a_settings_page(monkeypatch):
     assert rows()["mcp"]["state"] == "off"
 
 
+@pytest.mark.parametrize("loop, files_when", [("single", "when no file is attached"),
+                                              ("peers", "every turn")])
+def test_the_list_describes_turns_the_default_loop_has(loop, files_when, monkeypatch, caplog):
+    """A turn that cannot be resolved is logged and left out, so the list still answers. Stage 336
+    broke one that no request makes, a code-peer turn marked as the single loop's, and only the log
+    said so (stage 336.1)."""
+    monkeypatch.setenv("AGENT_LOOP", loop)
+    plugins.reset_registry()
+    with caplog.at_level("ERROR", logger="agent_runtime.plugins.catalog"):
+        listed = rows()
+    assert [r.getMessage() for r in caplog.records if r.name == "agent_runtime.plugins.catalog"] == []
+    # With a file attached, the single loop's copy of this tool comes from the file tools.
+    assert listed["conversation_files"]["when"] == files_when
+
+
 def test_the_list_is_cached_and_reading_it_changes_nothing():
     loaded = [p.id for p in plugins.registry().plugins()]
     first = catalog.describe(fresh=True)

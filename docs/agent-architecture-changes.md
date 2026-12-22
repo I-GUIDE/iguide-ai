@@ -357,6 +357,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 331 | [Bypass, auto approval's second level](#stage-331) | 2026-12-13 | The user asked for a bypass mode that approves almost all commands. A second level of `auto_approve`, chosen in its banner after a confirmation: every `hub_shell` command runs without asking except those `classify.bypass_hold` names (a recursive delete of the home folder, the root, the parent or everything in a folder; sudo; keys or the environment; ssh, git push, uploads, publishing; a shell fed by a pipe or a download run as code; git reset --hard and clean -f; disks, power, every process, schedules; startup files). Only the shell ask is answered; running code, overwrites and deletes through the other hub tools still ask. Lexical, so it stops mistakes, not a model hiding what it runs, and the page says so. |
 | 333 | [The caller's remaining credit for today](#stage-333) | 2026-12-17 | The user asked for an endpoint that returns a user's remaining credit for the day, signed in with the user's token like the main agent entrance. `GET /agent/usage` runs the chat stream's own sign-in (`_require_user`, then the API-key gate) and returns the caller's `limit`, `spent` and `remaining` in credits, with `day` and `resetsAt`. It names no one and needs no admin role. `remaining` is null when no limit applies. |
 | 336 | [The single loop can load a dataset it found](#stage-336) | 2026-12-22 | The staging tools (`stage_element`, `stage_url`, `list_staged_inputs`) are the only way a platform dataset's file reaches the sandbox, and only the code peer bound them. The single loop resolves its tools as `analyze`, so the default loop could find a dataset and not open it. The Tools tab listed them as on, and the harness's check read only the code peer's lines, so it passed on nothing. `TurnContext.loops`: the single loop takes a plugin that either peer binds, for every hook. No manifest changed; the frozen peers bind what they did. 41 tools became 44, and the schemas 424 tokens longer (3%). |
+| 336.1 | [The plugin list describes only turns the default loop has](#stage-336-1) | 2026-12-22 | Stage 336 made the list's build log an error each time: it also resolved a code-peer turn marked as the single loop's, which no request makes, and there two plugins now bind `list_conversation_files`. With the single loop as the default, the list resolves that loop's turns only. No real turn was affected. |
 | 337 | [Stop ends a model call that is in flight](#stage-337) | 2026-12-22 | Stop was read between steps, so a model call already waiting ran to its time limit first. Against a provider that never answers, with a 20 s limit, the stream ended 37.5 s after Stop, two more model requests went out, and the user got a full answer to a question they had stopped. At the default 240 s that is up to eight minutes. `turn_control.until_stopped` reads the call on a helper thread while the turn watches Stop: 0.2 s, and no request after it. It wraps both calls of the OpenAI-compatible client, 64 lines, and changes nothing outside a turn. The abandoned request runs to its own limit, unread; Claude's client is not covered. |
 | 338 | [Each gateway service starts with its own secrets only](#stage-338) | 2026-12-22 | Compose gives the gateway's services the same files, so each of the six held every secret in them. The egress proxy, which untrusted code connects to, held the key that signs the platform's tokens; the fetch proxy, which reads any web page, held the token with which a caller names any user to the agent. Each is now started through `gateway/own_secrets.py`, which takes out every variable named like a secret that the service's row does not list, and then becomes the service. Given fifteen secrets, five services each held all fifteen; now 4, 2, 1, 5 and 2. The egress proxy held nine of nine, now two. The operator still fills in one `gateway.env`. |
 | 339 | [A removed layer no longer counts as on the map](#stage-339) | 2026-12-22 | The ledger recorded each layer a tool drew and never learned that one was gone, although the page sends its layers with every request. After a user removed a layer, the model was told it was still there and not to add it again, an answer claiming it passed the map check, and one saying how to put it back was "corrected". Rows now keep the ids of the layers they drew, and `map_control.on_page` reads them against the page: a row names only what is still there, by its name there, and says so when its layer is gone. A client that sends no map state sees no change. Nine lines in `graph.py`. |
@@ -29894,6 +29895,30 @@ No live turn has staged a platform element through the single loop yet. That nee
 search cluster, so it is the first thing to check after a deploy.
 
 Full suites, run together: `rag_pipeline/tests` and `tests/` 6984 passed, 42 skipped, 0 failed.
+
+## Stage 336.1 — The plugin list describes only turns the default loop has {#stage-336-1}
+
+**Why.** Stage 336 broke the build of the list behind `GET /agent/plugins` and the Tools tab. The
+list is built from the turns a deployment has: with and without a file, for each peer. Where the
+single loop is the default, both peers' turns were marked `handles["single_loop"]`, but that loop
+resolves as the `analyze` peer only. No request makes a code-peer turn with that mark.
+
+Since stage 336 such a turn takes both peers' plugins, and there `conversation_files` and
+`file_tools` both bind `list_conversation_files`. Resolving it raised, the list logged the traceback
+and went on, and every build of the list logged it again. The full suite passed, because no test read
+the log. It was seen by chance, in the output of an unrelated check.
+
+What a user saw hardly changed. One row said "when no file is attached" where it had said "every
+turn", and the new words are the true ones for this loop. No real turn was affected: 24 shapes of
+single-loop turn, across files, code execution, create mode, map state and four optional settings,
+bind no name twice.
+
+**What.** `catalog._contexts` returns no code-peer turn where the single loop is the default. A
+code-only plugin is still listed, because the single loop's own turn takes it.
+
+**Verified.** `test_plugin_catalog.py` builds the list for each loop and fails on any error it logs.
+It fails on stage 336's version.
+Full suites, run together: `rag_pipeline/tests` and `tests/` 7021 passed, 42 skipped, 0 failed.
 
 ## Stage 337 — Stop ends a model call that is in flight {#stage-337}
 

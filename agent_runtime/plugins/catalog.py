@@ -52,9 +52,13 @@ def _unified_by_default() -> bool:
 
 def _contexts(peer: str) -> List[TurnContext]:
     """A turn with no file and a turn with one, as this deployment builds them when the request
-    chooses nothing."""
+    chooses nothing. None for the code peer where the single loop is the default: that loop
+    resolves as the analyze peer and takes both peers' plugins (``TurnContext.loops``)."""
     from agent_runtime.langchain_mcp_tools import mcp_tools_enabled
 
+    single = _single_loop_by_default()
+    if single and peer != "analyze":
+        return []
     unified = _unified_by_default()
     out = [TurnContext(peer=peer, thread_id="plugin-catalog", input_file_ids=files,
                        include_mcp_tools=mcp_tools_enabled(), unified=unified)
@@ -62,7 +66,7 @@ def _contexts(peer: str) -> List[TurnContext]:
     # A turn of the single loop carries this handle (single_loop.py), and a plugin for the single
     # loop only gates on it. Without it here such a plugin was listed "off" in the deployment
     # whose default it is, and its panel could not be opened (stage NB1).
-    if _single_loop_by_default():
+    if single:
         for ctx in out:
             ctx.handles["single_loop"] = True
     return out
