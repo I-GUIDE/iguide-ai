@@ -165,3 +165,24 @@ is no gate, so no `checks.json` and no verdict, and their absence is correct rat
 - **The `analyze` peer was not retired** (planned as M5). Across 7 live runs, analyze↔code
   ping-pong was **0**, so the exit criterion was already met and the change would have bought
   nothing for 44 sites of orchestration-core risk. Tagged `pre-m5-analyze-retire`.
+
+---
+
+## 8. The gateway's services and their secrets
+
+The gateway is optional. Its services are under compose's `gateway` profile. The headers of
+`docker-compose.gateway.yml` and `docker-compose.gateway-secrets.yml` say how to start them and which
+secrets to move out of `.env`. Those go in `gateway.env`, beside `.env` and git-ignored. agent-api is
+never given that file.
+
+Fill in the one file. The split is made as each service starts: `gateway/own_secrets.py` lists the
+secrets each one reads (`READS`) and starts it without the rest. So the egress proxy, which untrusted
+code connects to, does not hold the model keys.
+
+- **The first line of a service's log names what it was started without.** If a service reports a
+  missing key that `gateway.env` has, look there. A secret the code newly reads has to be added to
+  its row.
+- **Put no password inside a URL setting** (`https://user:password@host`). Secrets are recognised by
+  the variable's name.
+- **Users' own keys need a key pair.** `python -m gateway.egress.keys` prints one. The private half
+  goes in `gateway.env` and the public half in `.env`.

@@ -4,8 +4,9 @@
 #   docker compose -f docker-compose.yml -f docker-compose.gateway.yml --profile gateway up -d
 #
 # Move OPENAI_KEY / LUMEN_API_KEY / ANVILGPT_KEY and AGENT_CODE_EXEC_EGRESS_SECRET into
-# gateway.env (read only by the gateway services) and out of .env. Without this file every
-# gateway flag stays off and agent-api runs as before.
+# gateway.env (given to the gateway services only, each of which starts with its own secrets:
+# docs/DEPLOYMENT.md, section 8) and out of .env. Without this file every gateway flag stays off
+# and agent-api runs as before.
 services:
   agent-api:
     environment:

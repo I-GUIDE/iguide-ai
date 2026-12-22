@@ -9,5 +9,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY gateway/egress/policy.py gateway/egress/image/auth_helper.py gateway/egress/image/caps_helper.py gateway/egress/image/allow_helper.py gateway/egress/image/entrypoint.py gateway/egress/keys.py gateway/egress/image/key_helper.py /opt/egress/
 COPY agent_runtime/public_data_tools.py /opt/egress/public_data_tools.py
+COPY gateway/own_secrets.py /opt/egress/own_secrets.py
 EXPOSE 3128
-ENTRYPOINT ["python3", "/opt/egress/entrypoint.py"]
+# Started with its own two secrets and no other service's (stage 338): compose gives it all of
+# gateway.env, and untrusted code connects to this container.
+ENTRYPOINT ["python3", "/opt/egress/own_secrets.py", "egress-proxy", "python3", "/opt/egress/entrypoint.py"]

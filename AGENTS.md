@@ -1344,6 +1344,13 @@ The gateway (`gateway/`) is the trusted layer between the frontend and the agent
 and each slice is behind a flag that is **off by default**: with the flag unset the agent behaves
 exactly as before, and tests hold that. It runs only this repository's code, never a user's.
 
+**Each gateway service starts with its own secrets only** (`gateway/own_secrets.py`, stage 338).
+Compose gives all six `gateway.env`, and most of them `.env`, so each is started through that module.
+It takes out every variable named like a secret that the service's row in `READS` does not list, and
+then becomes the service. Add a secret a gateway service newly reads to its row, or the service
+starts without it and says so in its first log line. A new gateway service needs a row and the same
+start command; `test_gateway_own_secrets.py` fails without them.
+
 **G1, the model proxy** (`gateway/model_proxy/`, Stage G1). `AGENT_MODEL_PROXY_URL` points every
 OpenAI-compatible client the agent builds at `<proxy>/<provider>/v1` (OpenAI, Lumen, AnvilGPT,
 vLLM) with a placeholder key. The proxy holds the real keys, charges each call to the existing

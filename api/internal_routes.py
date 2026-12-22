@@ -96,7 +96,8 @@ def enabled() -> bool:
 NO_SECRETS_ENV = "AGENT_GATEWAY_NO_SECRETS"
 # What the gateway holds so the agent need not (G3d): the platform's signing secret (the front
 # signs callers in), the search cluster's and the conversation store's credentials (the search
-# proxy and the front), and the model keys (the model proxy, G1).
+# proxy and the front), the model keys (the model proxy, G1), and the half that opens users' keys
+# (the egress proxy, stage 294).
 SECRET_NAMES = (
     "JWT_ACCESS_TOKEN_SECRET",
     "OPENSEARCH_PASSWORD", "OPENSEARCH_PASSWORD_DEV", "OPENSEARCH_PASSWORD_PROD",
@@ -104,6 +105,7 @@ SECRET_NAMES = (
     "AGENT_PLATFORM_JUPYTER_TOKEN",
     # Admins' own GitHub accounts (stage 207): the App's secret and the key their tokens are sealed with.
     "AGENT_GITHUB_APP_CLIENT_SECRET", "AGENT_GITHUB_LINK_KEY",
+    "AGENT_CODE_EXEC_EGRESS_KEYS_PRIVATE",
 )
 
 

@@ -205,7 +205,11 @@ services:
   # iguide-network reach it, and that is the whole of its authentication of the X-Iguide-User
   # header until G3 (set AGENT_MODEL_PROXY_TOKEN on both services to add a shared token).
   # To take the keys OUT of agent-api, put OPENAI_KEY / LUMEN_API_KEY / ANVILGPT_KEY in
-  # gateway.env (read only here) and delete them from .env.
+  # gateway.env, which only the gateway's services are given, and delete them from .env.
+  #
+  # Every gateway service is given the whole of gateway.env (most of them .env too) and is started
+  # through gateway/own_secrets.py, which leaves it only the secrets its row there names
+  # (docs/DEPLOYMENT.md, section 8).
   model-proxy:
     profiles: ["gateway"]
     build:
@@ -213,7 +217,8 @@ services:
       dockerfile: rag_pipeline/Dockerfile
     container_name: model-proxy
     logging: *journald-logging
-    command: ["python", "-m", "gateway.model_proxy", "--host", "0.0.0.0", "--port", "5056"]
+    command: ["python", "-m", "gateway.own_secrets", "model-proxy",
+              "python", "-m", "gateway.model_proxy", "--host", "0.0.0.0", "--port", "5056"]
     environment:
       # Same ledger and records as agent-api: the admin usage routes read what the proxy charges.
       - AGENT_FILE_STORAGE_ROOT=/app/agent_chat_files
@@ -244,7 +249,8 @@ services:
       dockerfile: rag_pipeline/Dockerfile
     container_name: search-proxy
     logging: *journald-logging
-    command: ["python", "-m", "gateway.search_proxy", "--host", "0.0.0.0", "--port", "5058"]
+    command: ["python", "-m", "gateway.own_secrets", "search-proxy",
+              "python", "-m", "gateway.search_proxy", "--host", "0.0.0.0", "--port", "5058"]
     environment:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     env_file:
@@ -271,7 +277,8 @@ services:
       dockerfile: rag_pipeline/Dockerfile
     container_name: fetch-proxy
     logging: *journald-logging
-    command: ["python", "-m", "gateway.fetch_proxy", "--host", "0.0.0.0", "--port", "5059"]
+    command: ["python", "-m", "gateway.own_secrets", "fetch-proxy",
+              "python", "-m", "gateway.fetch_proxy", "--host", "0.0.0.0", "--port", "5059"]
     environment:
       # The records (public_fetches/) beside the model proxy's, in the shared file store.
       - AGENT_FILE_STORAGE_ROOT=/app/agent_chat_files
@@ -311,7 +318,8 @@ services:
       dockerfile: rag_pipeline/Dockerfile
     container_name: gateway
     logging: *journald-logging
-    command: ["gunicorn", "--bind", "0.0.0.0:5080", "--threads", "8", "--timeout", "600",
+    command: ["python", "-m", "gateway.own_secrets", "gateway",
+              "gunicorn", "--bind", "0.0.0.0:5080", "--threads", "8", "--timeout", "600",
               "--access-logfile", "-", "--error-logfile", "-", "gateway.front.server:app"]
     ports:
       - "127.0.0.1:3501:5080"
@@ -387,7 +395,8 @@ services:
       dockerfile: rag_pipeline/Dockerfile
     container_name: code-exec
     logging: *journald-logging
-    command: ["python", "-m", "gateway.code_exec", "--host", "0.0.0.0", "--port", "5057"]
+    command: ["python", "-m", "gateway.own_secrets", "code-exec",
+              "python", "-m", "gateway.code_exec", "--host", "0.0.0.0", "--port", "5057"]
     user: root    # the Docker socket; this is the one service that keeps it
     environment:
       - AGENT_CODE_EXEC_WORK_ROOT=${AGENT_CODE_EXEC_WORK_ROOT:-/tmp/iguide_codeexec}

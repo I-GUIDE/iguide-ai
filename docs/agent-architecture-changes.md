@@ -358,6 +358,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 333 | [The caller's remaining credit for today](#stage-333) | 2026-12-17 | The user asked for an endpoint that returns a user's remaining credit for the day, signed in with the user's token like the main agent entrance. `GET /agent/usage` runs the chat stream's own sign-in (`_require_user`, then the API-key gate) and returns the caller's `limit`, `spent` and `remaining` in credits, with `day` and `resetsAt`. It names no one and needs no admin role. `remaining` is null when no limit applies. |
 | 336 | [The single loop can load a dataset it found](#stage-336) | 2026-12-22 | The staging tools (`stage_element`, `stage_url`, `list_staged_inputs`) are the only way a platform dataset's file reaches the sandbox, and only the code peer bound them. The single loop resolves its tools as `analyze`, so the default loop could find a dataset and not open it. The Tools tab listed them as on, and the harness's check read only the code peer's lines, so it passed on nothing. `TurnContext.loops`: the single loop takes a plugin that either peer binds, for every hook. No manifest changed; the frozen peers bind what they did. 41 tools became 44, and the schemas 424 tokens longer (3%). |
 | 337 | [Stop ends a model call that is in flight](#stage-337) | 2026-12-22 | Stop was read between steps, so a model call already waiting ran to its time limit first. Against a provider that never answers, with a 20 s limit, the stream ended 37.5 s after Stop, two more model requests went out, and the user got a full answer to a question they had stopped. At the default 240 s that is up to eight minutes. `turn_control.until_stopped` reads the call on a helper thread while the turn watches Stop: 0.2 s, and no request after it. It wraps both calls of the OpenAI-compatible client, 64 lines, and changes nothing outside a turn. The abandoned request runs to its own limit, unread; Claude's client is not covered. |
+| 338 | [Each gateway service starts with its own secrets only](#stage-338) | 2026-12-22 | Compose gives the gateway's services the same files, so each of the six held every secret in them. The egress proxy, which untrusted code connects to, held the key that signs the platform's tokens; the fetch proxy, which reads any web page, held the token with which a caller names any user to the agent. Each is now started through `gateway/own_secrets.py`, which takes out every variable named like a secret that the service's row does not list, and then becomes the service. Given fifteen secrets, five services each held all fifteen; now 4, 2, 1, 5 and 2. The egress proxy held nine of nine, now two. The operator still fills in one `gateway.env`. |
 | 339 | [A removed layer no longer counts as on the map](#stage-339) | 2026-12-22 | The ledger recorded each layer a tool drew and never learned that one was gone, although the page sends its layers with every request. After a user removed a layer, the model was told it was still there and not to add it again, an answer claiming it passed the map check, and one saying how to put it back was "corrected". Rows now keep the ids of the layers they drew, and `map_control.on_page` reads them against the page: a row names only what is still there, by its name there, and says so when its layer is gone. A client that sends no map state sees no change. Nine lines in `graph.py`. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
@@ -29942,6 +29943,68 @@ The two other ways were rejected:
   is kept. A stopped turn starts no call. A time-out reads the same inside a turn as outside one. A
   reader that leaves early closes what it was reading. The helper sees the turn's context.
 
+Full suites, run together: `rag_pipeline/tests` and `tests/` 6990 passed, 42 skipped, 0 failed.
+
+## Stage 338 — Each gateway service starts with its own secrets only {#stage-338}
+
+**Why.** Compose gives the gateway's services the same files: `gateway.env` to all six, and `.env` to
+four of them as well. A deployment set up as the compose files say therefore gave every service every
+secret it had. Two of the six face what nobody vouches for:
+
+- the egress proxy, which model-written code connects to, held the secret that signs the platform's
+  tokens, the model keys and the search cluster's password;
+- the fetch proxy, which reads any web page, held `AGENT_GATEWAY_TOKEN`. With it, a caller on the
+  agent's network names any user to the agent.
+
+It also undid part of stage 294, whose design is that only the egress proxy can open users' sealed
+keys: the half that opens them went to all six. No deployment runs this layout yet.
+
+**What.** `gateway/own_secrets.py` starts a service. It takes out of the environment every variable
+that is named like a secret and is not in the service's row (`READS`), prints the names it took out,
+and becomes the service. Compose starts the five services of the agent's image through it, and so
+does the egress image's entry command.
+
+- **It becomes the service, rather than clearing names in place.** `/proc/<pid>/environ` shows what a
+  process was started with, whatever it deleted since.
+- **A secret that no row names reaches no service.** A new one is then missing where it is needed,
+  which shows, rather than shared, which does not. A test reads the gateway's code for secret names
+  and fails when one is not in the row of the service that runs it.
+- **Settings pass through.** Five names look like secrets and are not, such as the sign-in cookie's
+  name, and `SETTINGS` lists them.
+- **The front also keeps what `AGENT_POOL_ENV` names,** because it hands those to each user's agent
+  (stage 277).
+- **`AGENT_GATEWAY_NO_SECRETS` now also refuses an agent that holds the half that opens users' keys.**
+
+Two other ways were rejected:
+
+- A file per service is six files for an operator to keep in step, with some secrets in two of them.
+  The four services that read `.env` would still get whatever is there.
+- Listing each service's variables in compose. The compose file's own rule is never to name a secret
+  there, because Compose reads a `$` inside its value. A setting left off such a list fails silently.
+
+**What it does not do.**
+
+- The container's configuration still holds everything. The host's root can read it, and so can
+  whoever holds the Docker socket, which the code execution service does.
+- A password written inside a URL setting is passed on.
+
+**Verified.**
+
+- The five services, each started with the command compose gives it and the same fifteen secrets.
+  Before, each held all fifteen. Now the model proxy holds 4, the search proxy 2, the fetch proxy 1,
+  the front 5 and the code execution service 2. All five answer `/health` and stop on SIGTERM as
+  before.
+- The egress image's files and entry command, laid out as the image lays them out, with Squid 6.14:
+  Squid and its helpers held nine of nine secrets before and hold two now. A run's own login is
+  accepted and a wrong password gets 407, as before. The image was not built, because there is no
+  Docker here.
+- `test_gateway_own_secrets.py`, 20 tests: what each started service holds, how compose starts them,
+  that each still reads what it needs, and the rows against the code. Each of five breaks made one
+  fail: a service started without the launcher, the egress image without it, a missing name, a name
+  too many, and names cleared in place.
+
+Full suites, run together: `rag_pipeline/tests` and `tests/` 7019 passed, 42 skipped, 0 failed.
+
 ## Stage 339 — A removed layer no longer counts as on the map {#stage-339}
 
 **Why.** The ledger records each layer a tool puts on the map, and nothing told it when a layer went.
@@ -29983,3 +30046,5 @@ The reading is in `map_control`, not in `graph.py`, which changes by nine lines.
   sends no map state, the two answer checks, a layer drawn twice, a user's own layer that the agent
   did not draw, rows from before this stage, a result with more layers than a row lists, and the ids
   kept out of what the model is sent.
+
+Full suites, run together: `rag_pipeline/tests` and `tests/` 6999 passed, 42 skipped, 0 failed.
