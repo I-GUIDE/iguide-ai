@@ -192,7 +192,7 @@ def test_only_the_internal_route_reads_the_history_key():
 # --- the front -----------------------------------------------------------------------------------
 
 class _FakeAgent:
-    def __init__(self, record=None, split=False):
+    def __init__(self, record=None, split=False, always=False):
         self.calls = []
         self.app = Flask("fake-agent")
         self.record = record
@@ -206,7 +206,7 @@ class _FakeAgent:
             def gen():
                 yield 'event: turn\ndata: {"turn_id": "%s"}\n\n' % TURN
                 yield 'event: result\ndata: {"answer": "hi"}\n\n'
-                if self.record is not None and body.get("gatewayMemory"):
+                if self.record is not None and (always or body.get("gatewayMemory")):
                     block = ("event: gateway_turn_record\ndata: "
                              + json.dumps(self.record) + "\n\n")
                     if split:                       # the marker split across two writes
@@ -307,6 +307,22 @@ def test_front_pushes_history_strips_the_record_and_writes_it(env, store):
     assert "gateway_turn_record" not in text and text.endswith('{"answer": "hi"}\n\n')
     assert [w[0] for w in writes] == ["trace", "memory"]
     assert writes[1][1] == "conv-1" and writes[1][2]["message_id"] == "m1"
+
+
+def test_a_record_is_written_only_to_the_conversation_the_front_loaded(env, store):
+    """Stage 341. The caller's ownership is asserted for the conversation the front loads, so that
+    one is where the turn goes, whatever id the agent's record carries. A turn the front loaded no
+    conversation for writes none."""
+    docs, writes = store
+    docs["theirs"] = {"owner_id": "someone-else", "chat_history": []}
+    env.setenv("AGENT_GATEWAY_STORAGE", "1")
+    client = _front(env, _FakeAgent(record={**RECORD, "memory_id": "theirs"}, always=True))
+    client.post("/agent/chat/stream", json={"userQuery": "q", "memoryId": "conv-1"}).get_data()
+    assert [(w[0], w[1]) for w in writes] == [("trace", "conv-1"), ("memory", "conv-1")]
+    text = client.post("/agent/chat/stream", json={"userQuery": "q", "memoryId": "conv-1",
+                                                   "usePersistentMemory": False}
+                       ).get_data(as_text=True)
+    assert len(writes) == 2 and "gateway_turn_record" not in text
 
 
 def test_front_creates_the_conversation_a_first_turn_names_none_of(env, store):

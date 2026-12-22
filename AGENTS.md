@@ -1440,6 +1440,8 @@ writes the record the agent sends back as the stream's last event, `gateway_turn
   or write of a conversation in `stream_agent_chat_events` goes through `pushed_memory` like the
   two that are there, or G3d breaks it.
 - **`gatewayMemory` is read only by the internal route,** and the front strips a client's copy.
+- **A turn's record is written to the conversation the front loaded** (stage 341), whose ownership it
+  checked. The id in the agent's record is never read as an address; keep it so for a new write.
 - **An edited earlier message is cut in both places** (stage 340). The agent decides, cuts what it
   keeps and says so in the stream's first event, `gateway_turn_rewound`; the front then cuts the
   stored conversation, to the number in the user's own request. Neither side alone is enough: a new

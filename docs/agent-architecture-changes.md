@@ -362,6 +362,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 338 | [Each gateway service starts with its own secrets only](#stage-338) | 2026-12-22 | Compose gives the gateway's services the same files, so each of the six held every secret in them. The egress proxy, which untrusted code connects to, held the key that signs the platform's tokens; the fetch proxy, which reads any web page, held the token with which a caller names any user to the agent. Each is now started through `gateway/own_secrets.py`, which takes out every variable named like a secret that the service's row does not list, and then becomes the service. Given fifteen secrets, five services each held all fifteen; now 4, 2, 1, 5 and 2. The egress proxy held nine of nine, now two. The operator still fills in one `gateway.env`. |
 | 339 | [A removed layer no longer counts as on the map](#stage-339) | 2026-12-22 | The ledger recorded each layer a tool drew and never learned that one was gone, although the page sends its layers with every request. After a user removed a layer, the model was told it was still there and not to add it again, an answer claiming it passed the map check, and one saying how to put it back was "corrected". Rows now keep the ids of the layers they drew, and `map_control.on_page` reads them against the page: a row names only what is still there, by its name there, and says so when its layer is gone. A client that sends no map state sees no change. Nine lines in `graph.py`. |
 | 340 | [An earlier message can be edited behind the gateway](#stage-340) | 2026-12-22 | With the gateway holding the conversations (`AGENT_GATEWAY_STORAGE=1`), every edit of an earlier message was refused. The agent now decides and cuts what it keeps, says so in the stream's first event, and the gateway cuts the stored conversation before the client sees any of the turn. The gateway uses the conversation and the number from the user's own request, never the agent's. A refused edit cuts nothing. A cut the store refuses is tried again with the turn's record, and the turn is not written after the turns it replaces. |
+| 341 | [A turn's record goes to the conversation the gateway loaded](#stage-341) | 2026-12-22 | The gateway checked who owns the conversation it loads for a turn, then wrote the finished turn to whichever conversation the agent's record named. An agent that had been taken over could append a turn to another user's conversation, which that user's next turn reads as history. The record is now written to the conversation the gateway loaded, and a record that names another is logged. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -30132,3 +30133,24 @@ The page did not change. A turn that edits nothing is relayed by the code that r
   request to the model held nothing else. The agent asked the cluster for no conversation.
 
 Full suites, run together: `rag_pipeline/tests` and `tests/` 7038 passed, 42 skipped, 0 failed.
+
+## Stage 341 — A turn's record goes to the conversation the gateway loaded {#stage-341}
+
+**Why.** Found while writing Stage 340. The front asserts that the caller owns the conversation it
+loads for a turn. It then wrote the finished turn to the `memory_id` in the record the agent sends
+back. The gateway exists so that an agent that has been taken over cannot reach other users' data
+(G3d), and this let it append a turn to any conversation whose id it knew. The owner's next turn
+would have read that text as its own history. The same record could put a trace there.
+
+**What.** `write_record` takes what the front loaded for the turn and writes to that conversation. It
+does not read the record's id, except to log a warning when the two differ. A turn the front loaded
+no conversation for writes none, whatever the agent sends.
+
+For an agent that behaves, nothing changes: the two ids are the same on every turn, including one
+whose conversation could not be loaded.
+
+**Verified.** `test_a_record_is_written_only_to_the_conversation_the_front_loaded`: a record that names
+another user's conversation goes to the caller's, and one sent on a turn with persistent memory off
+is dropped. On stage 340's code both writes reached the other user's conversation.
+
+Full suites, run together: `rag_pipeline/tests` and `tests/` 7039 passed, 42 skipped, 0 failed.

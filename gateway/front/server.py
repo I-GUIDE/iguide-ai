@@ -314,15 +314,21 @@ def _after_rewound(chunks: Iterator[bytes], cut: Callable[[], None]) -> Iterator
         yield head
 
 
-def write_record(record: Dict[str, Any], user: Any, *,
-                 uncut: Optional[Dict[str, Any]] = None) -> Optional[str]:
+def write_record(record: Dict[str, Any], user: Any, memory: Dict[str, Any], *,
+                 uncut: bool = False) -> Optional[str]:
     """The turn's two writes, as the agent would have made them. Returns the warning the agent
     would have sent when the conversation write fails; the trace write swallows its own errors
-    there too. ``uncut``: the turn's memory when its rewind has not reached the store yet."""
+    there too.
+
+    ``memory`` is what the front loaded for the turn. The writes go to that conversation, whose
+    ownership it asserted, never to the id in the agent's record (stage 341). ``uncut``: the turn's
+    rewind has not reached the store yet."""
     from agent_runtime import identity
     from rag_pipeline import memory_module
 
-    memory_id = record.get("memory_id")
+    memory_id = memory.get("memoryId")
+    if record.get("memory_id") != memory_id:
+        logger.warning("The turn's record names a conversation the front did not load")
     if not memory_id:
         return None
     token = identity.set_user(user)
@@ -332,7 +338,7 @@ def write_record(record: Dict[str, Any], user: Any, *,
         if isinstance(record.get("memory"), dict):
             try:
                 if uncut:
-                    memory_module.truncate_memory(uncut["memoryId"], uncut["rewindTo"])
+                    memory_module.truncate_memory(memory_id, memory["rewindTo"])
                 memory_module.update_memory(memory_id, **record["memory"])
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Failed to persist agent chat turn for %s: %s", memory_id, exc)
@@ -426,12 +432,12 @@ def chat_stream():
         registered = False
         pending = b""            # bytes held back: at most a partial record marker
         record_raw = None        # from the record's marker to the end of the stream
-        uncut = None             # this turn's memory while its rewind has not reached the store
+        uncut = False            # the agent has rewound and the store has not been cut
         chunks = upstream.iter_content(chunk_size=None)
 
         def cut() -> None:
             nonlocal uncut
-            uncut = None if cut_history(memory) else memory
+            uncut = not cut_history(memory)
 
         if memory.get("rewindTo") is not None:
             chunks = _after_rewound(chunks, cut)
@@ -477,7 +483,7 @@ def chat_stream():
                         held = record.get(part)
                         if isinstance(held, dict) and isinstance(held.get("answer"), str):
                             held["answer"] = checks.correct(held["answer"], judge.facts)
-                warning = write_record(record, user, uncut=uncut) if record else \
+                warning = write_record(record, user, memory, uncut=uncut) if record else \
                     "persistent_memory_update_failed: the turn's record was unreadable"
                 if warning:
                     # The agent sends this as a warning, which its route words as a status.
