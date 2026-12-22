@@ -55,6 +55,22 @@ export const stopRun = (cfg: AgentConfig, id: string): Promise<{ state: string }
 export const openGraded = (cfg: AgentConfig, id: string): Promise<AdminJob> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/open`, { method: 'POST', body: '{}' });
 
+/** A second agent made from a run's change, to use before anyone merges it (stage 345). */
+export interface TryState {
+  state: 'none' | 'preparing' | 'starting' | 'ready' | 'stopped' | 'failed';
+  /** Why it cannot be tried now, in the server's words; empty when it can. */
+  why_not: string;
+  /** What the deployed agent has and a try does not. */
+  missing: string[];
+  error?: string; log?: string; started?: number; round?: number;
+  /** False once the run has gone on past the change this one runs. */
+  current?: boolean;
+}
+const tryRoute = (id: string) => `/agent/admin/changes/${encodeURIComponent(id)}/try`;
+export const getTry = (cfg: AgentConfig, id: string): Promise<TryState> => call(cfg, tryRoute(id));
+export const startTry = (cfg: AgentConfig, id: string): Promise<TryState> => call(cfg, tryRoute(id), { method: 'POST' });
+export const stopTry = (cfg: AgentConfig, id: string): Promise<TryState> => call(cfg, tryRoute(id), { method: 'DELETE' });
+
 /** The caller's own GitHub account (stage 207): pull requests open as them once it is connected. */
 export interface GitHubAccount {
   available: boolean; linked: boolean; reason?: string; login?: string; linkedAt?: number;

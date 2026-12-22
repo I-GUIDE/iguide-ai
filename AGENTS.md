@@ -1410,6 +1410,9 @@ agent needs no Docker socket (`docker-compose.gateway.yml`).
   to the run's stderr from the log.
 - **The service accepts paths, never an argv.** Anything new it has to mount must be validated
   under the work root in `gateway/code_exec/server.py`, not passed through.
+- **A run nobody reads is stopped** (stage 345). The agent keeps a run's time limit by polling it, so a
+  run left by an agent that died used to compute until its code ended. After two minutes unread, or
+  once its folder is gone, the service kills it (`_mind`).
 - **A container the service starts runs as the owner of the directory it works in** (`_as_owner`,
   stage 342). The service is root and the agent is not, and root with no capabilities cannot write
   the agent's files. A new kind of container it starts goes through the same function.
@@ -1619,6 +1622,23 @@ event store cuts a string at 6,000 characters.
 1 MB with no word, and the architecture doc is 2 MB, so for weeks every search of it came back empty
 and runs looped on "the search tool isn't matching in this file". A file it leaves out is named in
 `skipped` with the way to read it.
+
+**An admin uses a change before anyone merges it** (`agent_runtime/admin_try.py`, stage 345). A run's
+"Try it" builds the change again from its kept patch, checks that it is the graded one, and starts a
+second agent from it; the page opens on that agent at `?try=<run id>`, in the run's pane or a tab.
+- **The changed agent is unreviewed code, so it is given nothing worth taking.** No secret goes into
+  its environment (`environment` drops them by name and by value); it asks for models, search, web and
+  code runs through `agent_runtime/admin_door.py`, which holds the keys, runs the gateway's own apps
+  and says who is asking. If you give the agent a new outside service, a try reaches it only through a
+  path on that door. Never add the variable's secret to what a try starts with.
+- **The admin's sign-in stops at the relay.** `relay` passes on a fixed list of request headers and
+  answer headers; a cookie, a key or a redirect goes neither way.
+- `admin_try_boot.py` is read as text and run with the changed tree as the working directory, so it
+  imports nothing of ours until it imports the changed agent.
+- A page that tries a change saves nothing in the browser (`TRY_RUN`). New browser storage on the page
+  checks it, as `App.tsx` does.
+- In a deployment it needs `AGENT_ADMIN_TEST_IMAGE` and a Docker socket; behind the code execution
+  service it is refused with the reason.
 
 ## Deployment
 

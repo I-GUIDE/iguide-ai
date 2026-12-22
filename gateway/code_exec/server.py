@@ -46,6 +46,7 @@ import tempfile
 import threading
 import time
 import uuid
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -61,10 +62,20 @@ logger = logging.getLogger("gateway.code_exec")
 
 DEFAULT_PORT = 5057
 TOKEN_ENV = "AGENT_CODE_EXEC_SERVICE_TOKEN"
+#: A folder under the work root, relative to it, that this request's paths must be in (stage 345):
+#: what an admin's change asks for while it is being tried comes through a door that sets it. It
+#: takes paths away and adds none.
+ROOT_HEADER = "x-iguide-exec-root"
+_held_to: ContextVar[str] = ContextVar("code_exec_root", default="")
 _KEEP_ENDED_S = 600
+#: The agent reads a run several times a second. One nobody has read for this long was started by an
+#: agent that is gone, and the time limit on a run is the agent's to keep.
+_LOST_S = 120
+_MIND_S = 10
 
 _lock = threading.Lock()
 _runs: Dict[str, Dict[str, Any]] = {}
+_minder: Optional[threading.Thread] = None
 _executor: Optional[ce.DockerCodeExecutor] = None
 
 
@@ -83,7 +94,11 @@ def _root() -> Path:
     raw = (os.getenv(ce.WORK_ROOT_ENV) or "").strip()
     if not raw:
         raise Refused(f"the service needs {ce.WORK_ROOT_ENV}: runs mount only paths under it")
-    return Path(raw).resolve()
+    root = Path(raw).resolve()
+    held_to = (root / _held_to.get()).resolve()
+    if held_to != root and root not in held_to.parents:
+        raise Refused(f"{ROOT_HEADER} is not a folder under the work root")
+    return held_to
 
 
 def _inside(value: Any, what: str, pattern: str) -> Path:
@@ -170,12 +185,15 @@ def _guarded(handler):
             body = json.loads(raw) if raw.strip() else {}
         except ValueError:
             return _refuse(400, "the body is not JSON")
+        held = _held_to.set(request.headers.get(ROOT_HEADER) or "")
         try:
             from starlette.concurrency import run_in_threadpool
 
             return await run_in_threadpool(handler, request, body if isinstance(body, dict) else {})
         except Refused as exc:
             return _refuse(400, str(exc))
+        finally:
+            _held_to.reset(held)
     return wrapped
 
 
@@ -230,10 +248,47 @@ def start_run(request: Request, spec: Dict[str, Any]) -> JSONResponse:
     records.note(_turn(spec), name)
     with _lock:
         _sweep()
-        _runs[name] = {"proc": proc, "out": out.name, "err": err.name, "ended": None}
+        _runs[name] = {"proc": proc, "out": out.name, "err": err.name, "ended": None,
+                       "read": time.monotonic(), "work": work}
     out.close()
     err.close()
+    _keep_minding()
     return JSONResponse({"id": name})
+
+
+def _mind() -> None:
+    """Stop what no agent will come back for: a run nobody reads any more, a kernel past its idle
+    limit, and either once its directory is gone (a try's, when the try ended: stage 345)."""
+    now = time.monotonic()
+    with _lock:
+        for run in _runs.values():
+            if run["ended"] is None and run["proc"].poll() is not None:
+                run["ended"] = now
+        _sweep()
+        lost = [name for name, run in _runs.items() if run["ended"] is None
+                and (now - run["read"] > _LOST_S or not run["work"].is_dir())]
+    for name in lost:
+        logger.warning("stopping %s: the agent that started it is gone", name)
+        fork_safe.run(["docker", "kill", name], capture_output=True, timeout=30)
+    _sweep_kernels()
+
+
+def _keep_minding() -> None:
+    """The thread that does so, from the first container on."""
+    global _minder
+
+    def loop() -> None:
+        while True:
+            time.sleep(_MIND_S)
+            try:
+                _mind()
+            except Exception:  # noqa: BLE001 - the next look may work
+                logger.warning("could not look for abandoned runs", exc_info=True)
+
+    with _lock:
+        if _minder is None:
+            _minder = threading.Thread(target=loop, name="code-exec-minder", daemon=True)
+            _minder.start()
 
 
 def _sweep() -> None:
@@ -272,6 +327,7 @@ def _read_from(path: str, offset: int) -> bytes:
 def poll_run(request: Request, spec: Dict[str, Any]) -> JSONResponse:
     name = request.path_params["id"]
     run = _run(name)
+    run["read"] = time.monotonic()
     rc = run["proc"].poll()
     if rc is not None and run["ended"] is None:
         run["ended"] = time.monotonic()
@@ -338,13 +394,14 @@ def _kernel_cwd(value: Any) -> str:
 
 def _sweep_kernels() -> None:
     """A kernel nobody has read from for the agent's idle limit and ten minutes more belongs to an
-    agent that is gone."""
+    agent that is gone, and one whose workspace was removed has nothing left to work on."""
     from agent_runtime import live_kernels
 
     limit = live_kernels.idle_seconds() + 600
     now = time.monotonic()
     with _lock:
-        stale = [k for k, v in _kernels.items() if now - v["last"] > limit or not v["proc"].alive()]
+        stale = [k for k, v in _kernels.items() if now - v["last"] > limit or not v["proc"].alive()
+                 or not v["workspace"].is_dir()]
     for key in stale:
         with _lock:
             kernel = _kernels.pop(key, None)
@@ -378,7 +435,8 @@ def start_kernel(request: Request, spec: Dict[str, Any]) -> JSONResponse:
     records.note(_turn(spec), name)
     proc = live_kernels.PipeProcess(argv)
     with _lock:
-        _kernels[name] = {"proc": proc, "last": time.monotonic()}
+        _kernels[name] = {"proc": proc, "last": time.monotonic(), "workspace": workspace}
+    _keep_minding()
     return JSONResponse({"id": name})
 
 

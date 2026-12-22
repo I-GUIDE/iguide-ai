@@ -367,6 +367,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 342.1 | [The egress CA path, so users' keys can be turned on](#stage-342-1) | 2026-12-22 | Users' keys (step 4) make the egress proxy decrypt their hosts and write the CA bundle runs trust to `AGENT_CODE_EXEC_EGRESS_CA`. Compose named no such path, so setting `AGENT_CODE_EXEC_EGRESS_KEYS_PRIVATE` made the proxy exit at startup, and even set, code-exec had no matching mount for the runs it starts. Compose now binds a shared path for the public bundle on both services, at the same path on the host and in each container, because code-exec hands that string to `docker run -v` against the host daemon. |
 | 343 | [Updating a listed plugin re-checks that it may stay listed](#stage-343) | 2026-12-22 | `set_public` refuses to list a plugin whose tests check no value (grade 3) or whose repository copy carries no open licence, but `update` recomputed the grade and never re-applied that rule. So listing a grade-2 plugin and then updating it to a grade-3 version left it listed in the market — the one check the listing exists to enforce, bypassed by editing. The rule is now one `_listing_block` helper that `set_public` raises and `update` re-checks, auto-unlisting a version that no longer qualifies (as the Verified badge is already version-pinned). |
 | 344 | [Rule-based answer checks always run](#stage-344) | 2026-12-22 | With answer validation off, production's setting, every check on a finished answer was off, including the ones that read only the turn's record and call no model. Over the archive's 462 scored turns those print on 37 wrong answers and 1 correct one; the model's audit prints on 1 wrong answer, 5 correct ones and a refusal. The setting now turns off only what asks a model or sends the work back. Wrong claims about the map or the embedding model, runs that disagree, reference recomputations and the code gate's findings are reported either way, and the gateway's judges no longer read the setting. |
+| 345 | [An admin tries a change before anyone merges it](#stage-345) | 2026-12-22 | A run ended with a grade, which says a change breaks nothing and not that it does what was asked. Finding that out took a merge and a deploy. "Try it" on the run's page now starts a second agent from the change, beside the deployed one, and opens the page on it. The changed agent gets no secret and no network, and asks for models, search, web and code runs through a door this deployment holds. The code execution service also stops a run whose agent has gone. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -30357,3 +30358,86 @@ All three failed before the change. `test_gateway_checks.py` holds the judges to
 `AGENT_VALIDATION=0` on the server and `validation: false` in the request.
 
 Full suites, run together: `rag_pipeline/tests` and `tests/` 7049 passed, 42 skipped, 0 failed.
+
+## Stage 345 — An admin tries a change before anyone merges it {#stage-345}
+
+**Why.** "I need the admin mode to be powerful and reliable so that admins can make and verify new
+features in the admin mode without leaving the agent environemnt" (the user, 2026-12-22). A run ended
+with a change, a diff and a grade. The grade says that the base's tests still pass and the change's
+own do too. It does not say that the feature does what the admin meant, and the only way to see that
+was to merge the pull request, deploy it and ask.
+
+**What an admin does now.** The run's page has a "Try it" view once the change is written, also while
+it is still being graded. It builds the change again from the run's kept patch, refuses if the tree is
+not the one the run recorded, and starts a second agent from it. The same page then opens on that
+agent, in the run's pane or in a tab of its own. A plugin the change adds to the Market is switched on
+for them. Nothing they do there is kept.
+
+**The changed agent is unreviewed code, so it is given nothing worth taking.**
+
+| it needs | how it gets it |
+|---|---|
+| its settings | this deployment's, less every variable named like a secret, every value that holds one or a URL with a login, and what makes this process the deployment (its sign-in, stores, gateway, admin mode) |
+| a model | the gateway's model proxy, called as the admin who started the try, so their daily limit pays |
+| the knowledge base | the gateway's search proxy: reads of the served indices only |
+| public data, web search | the gateway's fetch proxy |
+| code runs | the code execution service, held to the try's own folder |
+| anything else a tool calls | one `CONNECT` proxy: port 443, public addresses only, to the address it checked |
+
+All of it goes through `admin_door.py`, a pair of Unix sockets in the try's folder. The gateway's apps
+run in this process when the deployment does not run them as services, so this works with and without
+the gateway. The door drops every `X-Iguide-*` header the change sends, the turn's id apart, and puts
+in its own: the change cannot say it is someone else. In a deployment the agent runs in a container of
+the agent's image, as the grade does (`AGENT_ADMIN_TEST_IMAGE`): `--network none`, no capabilities, a
+read-only root and checkout. In local mode it is a process of the developer's own, as the grade is.
+
+The other way round, `relay` hands the page's requests to the changed agent with four request headers
+and nine answer headers. The admin's cookie, key and token stop there, and so do a `Set-Cookie` or a
+redirect from the change. A file the change serves is held to `Content-Security-Policy: sandbox`, since it comes
+from this origin. An image or a download link carries no API key, so the browser that started the try
+gets a cookie of its own that opens the try's files and nothing else.
+
+**What was wrong on the way.** The door's folder was made for this process alone (mode 0700). The
+container's user could not reach it, and the boot, which ends the agent when nobody answers at the
+door, ended a healthy agent 13 s after it was ready without a word. The folder is now open to that
+user inside a parent that is not, and the boot says why it ends.
+
+**Runs nobody will collect** (`gateway/code_exec/server.py`). The agent keeps a run's time limit by
+polling it. A run whose agent had gone kept computing until its code ended, which may be never. A
+stopped try makes that easy to reach, and so does an agent the pool reclaims. The service now stops a
+run nobody has read for two minutes (the agent reads four times a second), and a run or a kernel whose
+folder is gone. It also takes `X-Iguide-Exec-Root`, a folder under the work root that a request's
+paths must be in. The header only narrows.
+
+**Measured** on this machine, with a stand-in model that calls the new tool, a change that adds a
+`compass` plugin, and the agent's image rebuilt without QGIS:
+- Ready 19 to 22 s after the click in a container, 16 s as a local process, of which the clone is about
+  8 s. One uses about 750 MB.
+- Asked "Which way does a bearing of 200 degrees point?", the changed agent called its new tool and
+  answered "south". The deployed agent, asked the same, said it has no such tool.
+- Inside the container: no value of the deployment's model key or search password in the environment;
+  the checkout and the door's folder read-only; no name resolves; no Docker socket. `CONNECT` was
+  refused for the cloud metadata address, loopback, a private address and ports 80 and 22, and the
+  search proxy refused the conversation index.
+- Code it ran had no network and wrote `note.csv`, which the admin downloaded from the page.
+- Stopped in the middle of a code run, both containers were gone within a second and no folder was
+  left. Stop on the turn alone ended the run in about a second.
+
+**What a try does not have,** which the page says: the knowledge graph, the agent's own knowledge-base
+record in Postgres, and JupyterHub. Each takes a secret for which the door has no proxy.
+
+**Not covered.**
+- A change to the page itself: what is in the frame is the deployed page.
+- Behind the code execution service (`AGENT_CODE_EXEC_SERVICE_URL`) the agent has no Docker socket, so
+  a try is refused with that reason until the service can start one.
+- Tries are held in one process's memory, as runs are, and the image runs one worker. An open answer
+  of a try holds one of its four threads.
+
+**Tests.** `test_admin_try.py` runs a small stand-in agent through the real rebuild, boot, door and
+relay: what its environment holds, which headers reach it and come back, whose try it is, a second one
+replacing the first, a patch that is not the graded one, a change that does not start, the idle limit,
+the door's identity headers and refusals, and the routes. `test_gateway_egress.py` has the folder
+header and the abandoned runs. `src/tryRun.check.ts` holds the page's addresses.
+
+Full suites, run together: `rag_pipeline/tests` and `tests/` 7063 passed, 42 skipped, 0 failed. All 37
+page checks and `tsc` pass.

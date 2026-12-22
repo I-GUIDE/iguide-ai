@@ -8,6 +8,11 @@ when the host's gate passes (a dry run ends graded, with the pull request it wou
 /agent/admin/changes/<id>/stop`` stops one (stage 175). ``POST /agent/admin/changes/<id>/open`` opens
 a graded dry run as it stands (stage 176).
 
+``/agent/admin/changes/<id>/try`` is a second agent, started from the run's change so an admin can use
+it before anyone merges it (stage 345, ``agent_runtime/admin_try.py``): ``POST`` starts it, ``GET`` says
+where it stands and ``DELETE`` ends it. The page opens on it through ``.../try/agent/<path>``, which
+passes a request on to the changed agent and brings its answer back.
+
 ``GET /agent/admin/github`` says whether the caller has connected their own GitHub account, ``POST
 /agent/admin/github/start`` ``{redirect}`` answers the GitHub address that connects it, ``POST
 /agent/admin/github/finish`` ``{code, state}`` is posted by the page when GitHub sends the browser
@@ -24,7 +29,7 @@ from __future__ import annotations
 import os
 from typing import Any, Callable, Optional, Tuple
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request
 
 Caller = Callable[[], Tuple[Optional[str], Any]]
 
@@ -123,6 +128,46 @@ def make_blueprint(caller: Caller) -> Blueprint:
             return jsonify({"error": "the engine is not running: only a run that is cloning or "
                                      "working can be stopped"}), 409
         return jsonify({"state": "stopping"}), 202
+
+    @bp.route("/agent/admin/changes/<job_id>/try", methods=["GET", "POST", "DELETE"])
+    def change_try(job_id):
+        """A second agent made from this run's change (stage 345)."""
+        from agent_runtime import admin_try
+
+        owner, refused = caller()
+        if refused is not None:
+            return refused
+        act = {"POST": admin_try.start, "DELETE": admin_try.stop}.get(request.method, admin_try.view)
+        try:
+            answer = act(job_id, owner)
+        except admin_run.AdminRunConflict as exc:
+            return jsonify({"error": str(exc)}), 409
+        if answer is None:
+            return jsonify({"error": "no such job"}), 404
+        response = jsonify(answer)
+        may_read = admin_try.files_pass(job_id, owner)
+        if may_read:
+            response.set_cookie("iguide_try", may_read, max_age=admin_try.LIFE_S, httponly=True, samesite="Strict",
+                                path=f"/agent/admin/changes/{job_id}/try/")
+        return response, 202 if request.method == "POST" else 200
+
+    @bp.route("/agent/admin/changes/<job_id>/try/<path:rest>", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+    def change_try_relay(job_id, rest):
+        """One request of the page that is open on the changed agent, passed on to it."""
+        from agent_runtime import admin_try
+
+        owner, refused = caller()
+        if refused is not None and request.method == "GET" and rest.startswith("agent/files/"):
+            owner = admin_try.owner_by_pass(job_id, request.cookies.get("iguide_try") or "")
+            refused = None if owner else refused
+        if refused is not None:
+            return refused
+        answer = admin_try.relay(job_id, owner, request.method, rest, request.query_string.decode("latin-1"),
+                                 dict(request.headers), request.get_data())
+        if answer is None:
+            return jsonify({"error": "this change is not being tried now; start it again from its run"}), 409
+        status, headers, chunks = answer
+        return Response(chunks, status=status, headers=headers)
 
     @bp.route("/agent/admin/github", methods=["GET", "DELETE"])
     def github_account():

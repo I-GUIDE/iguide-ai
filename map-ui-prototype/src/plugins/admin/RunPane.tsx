@@ -9,6 +9,7 @@ import { useShell } from '../../shell/ShellContext';
 import { createStore, useStore } from '../../shell/store';
 import { type AdminJob, CONTINUABLE, STOPPABLE, getEvents, getJob, openGraded, sendMessage, stopRun } from './api';
 import { STATE_TEXT, markdownHtml, previewHtml } from './preview';
+import { TryView } from './TryView';
 import { type AdminEvent, type DiffFile, type Row, type ToolRow, buildRows, callSummary, parseDiff, resultSummary } from './timeline';
 
 export const KEY = 'admin-run';
@@ -16,7 +17,7 @@ export const KEY = 'admin-run';
 export const runStore = createStore<{ id: string | null }>({ id: null });
 
 const POLL_MS = 1500;
-type View = 'timeline' | 'changes' | 'pr';
+type View = 'timeline' | 'changes' | 'try' | 'pr';
 
 const clock = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 function elapsed(seconds: number): string {
@@ -132,6 +133,9 @@ export function RunPane() {
   const [done, setDone] = useState(false);
   const [problem, setProblem] = useState('');
   const [view, setView] = useState<View>('timeline');
+  // Once opened it stays, behind the other views: closing it would end the conversation in it.
+  const [tried, setTried] = useState(false);
+  useEffect(() => { if (view === 'try') setTried(true); }, [view]);
   const [now, setNow] = useState(() => Date.now() / 1000);
   const scroller = useRef<HTMLDivElement | null>(null);
   const stick = useRef(true);
@@ -143,7 +147,7 @@ export function RunPane() {
   const [sending, setSending] = useState(false);
   useEffect(() => {
     setEvents([]); setJob(undefined); setDone(false); setProblem(''); setView('timeline'); setDraft('');
-    stick.current = true; after.current = 0;
+    setTried(false); stick.current = true; after.current = 0;
   }, [id]);
 
   useEffect(() => {
@@ -160,6 +164,8 @@ export function RunPane() {
         if (r.events.length) {
           after.current = r.events[r.events.length - 1].n;
           setEvents((prev) => [...prev, ...r.events]);
+          // The change is kept before it is graded, so it can be read and tried while that runs.
+          if (r.events.some((e) => e.kind === 'state')) setJob(await getJob(cfg(), id));
         }
         if (r.done) {
           setDone(true);
@@ -229,6 +235,7 @@ export function RunPane() {
   const segments: { id: View; label: string }[] = [
     { id: 'timeline', label: `Timeline${tools ? ` · ${tools}` : ''}` },
     { id: 'changes', label: `Changes${files.length ? ` · ${files.length}` : ''}` },
+    ...(files.length ? [{ id: 'try' as View, label: 'Try it' }] : []),
     ...(job?.pr_preview || job?.pr_url ? [{ id: 'pr' as View, label: 'Pull request' }] : []),
   ];
   const added = files.reduce((n, f) => n + f.added, 0);
@@ -252,7 +259,8 @@ export function RunPane() {
         {files.length ? <span className="admin-run-sum"><span className="df-add">+{added}</span> <span className="df-del">−{removed}</span></span> : null}
       </div>
       {problem && <div className="viewpane-errors" role="status">{problem}</div>}
-      <div className="admin-run-body" ref={scroller} onScroll={onScroll}>
+      {tried && job && <TryView key={job.id} job={job} shown={view === 'try'} />}
+      <div className="admin-run-body" ref={scroller} onScroll={onScroll} hidden={view === 'try'}>
         {view === 'timeline' && (
           <div className="admin-tl">
             {job?.task && <div className="tl-task"><div className="tl-label">Task</div><div className="md" dangerouslySetInnerHTML={{ __html: markdownHtml(job.task) }} /></div>}

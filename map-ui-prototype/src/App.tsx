@@ -25,6 +25,8 @@ import { describeToolCall } from './toolPhrases';
 import { unavailableChoice } from './modelChoice';
 import { REPLAY_KEY, ReplayStrip, type ReplayVerdict } from './components/ReplayStrip';
 import { layerVerdicts, type ReplayMeta } from './replay';
+import { TryStrip } from './components/TryStrip';
+import { TRY_RUN } from './tryRun';
 import {
   deleteLocalCopies, deleteSession, listSessions, loadSession, newSessionId, rerenderMessages, saveSession, titleFor, withoutPageNotices,
   type SessionSummary, type StoredSession,
@@ -82,7 +84,7 @@ function loadCfg(): Saved {
     const raw = localStorage.getItem('iguide-map-ui');
     if (raw) {
       const { mode, cfg, chatW, panelOpen, panelSection, ...prefs } = JSON.parse(raw);
-      return { mode: mode || 'live', cfg: { ...DEFAULT_CFG, ...cfg }, chatW: readChatW(chatW),
+      return { mode: TRY_RUN ? 'live' : mode || 'live', cfg: { ...DEFAULT_CFG, ...cfg }, chatW: readChatW(chatW),
                panelOpen: typeof panelOpen === 'boolean' ? panelOpen : null,
                panelSection: typeof panelSection === 'string' ? panelSection : null, prefs };
     }
@@ -193,7 +195,8 @@ export default function App() {
   // The panel's state rides along the same way. A replay leaves what this browser saved as it was.
   const panelSaved = REPLAY_KEY ? { panelOpen: init.panelOpen, panelSection: init.panelSection }
     : { panelOpen, panelSection: tab };
-  useEffect(() => { try { localStorage.setItem('iguide-map-ui', JSON.stringify({ ...prefs, mode, cfg, chatW, ...panelSaved })); } catch { /* */ } },
+  // A page that tries a change (stage 345) saves nothing: it shares this browser with the real one.
+  useEffect(() => { try { if (!TRY_RUN) localStorage.setItem('iguide-map-ui', JSON.stringify({ ...prefs, mode, cfg, chatW, ...panelSaved })); } catch { /* */ } },
     [mode, cfg, prefs, chatW, panelSaved.panelOpen, panelSaved.panelSection]);
 
   // A replay sends its one turn to the replay server, whatever endpoint and key the settings
@@ -201,6 +204,8 @@ export default function App() {
   const asAgentConfig = useCallback((): AgentConfig => (REPLAY_KEY
     ? { ...cfg, apiKey: '', uploadEndpoint: '/agent/files/upload',
         endpoint: `/agent/chat/stream?replay=${encodeURIComponent(REPLAY_KEY)}` }
+    : TRY_RUN ? { ...cfg, endpoint: absoluteUrl('/agent/chat/stream', cfg),
+                  uploadEndpoint: absoluteUrl('/agent/files/upload', cfg) }
     : { ...cfg }), [cfg]);
   // Stop ends the turn on the server as well as here: the sandbox run is killed and the agent
   // stops at its next step. Aborting the fetch alone left both running for minutes. The abort
@@ -304,6 +309,7 @@ export default function App() {
   //  and why signing out left them there: not a wrong branch, a lost race.
   const sessionsGen = useRef(0);
   const refreshSessions = useCallback(async () => {
+    if (TRY_RUN) return;              // the admin's own conversations are not the changed agent's
     const gen = ++sessionsGen.current;
     const apply = (next: SessionSummary[]) => { if (gen === sessionsGen.current) setSessions(next); };
     if (tokenMode && viewerRef.current) {
@@ -390,7 +396,7 @@ export default function App() {
   useEffect(() => {
     if (turnsEnded === savedTurns.current) return;
     savedTurns.current = turnsEnded;
-    if (REPLAY_KEY) return;           // a replayed recording is nobody's conversation
+    if (REPLAY_KEY || TRY_RUN) return;   // a replayed recording is nobody's conversation, and a try is not kept
     snapshotRef.current();
   }, [turnsEnded]);
 
@@ -641,7 +647,7 @@ export default function App() {
       // A question's answer text lists its options, for a client that draws no buttons. This one
       // draws them, so the card shows the question alone.
       const shown = res.question?.options.length ? res.question.question : res.answer;
-      const html = res.error ? '' : renderMarkdown(shown || '_(no answer text)_', resolveUrl);
+      const html = res.error ? '' : renderMarkdown(shown || 'The reply ended before an answer arrived. Ask it again.', resolveUrl);
       patch({ html, markdown: res.error ? undefined : shown || undefined,
               text: res.error ? `⚠ ${res.error}` : undefined, artifacts: res.downloads, response: res.response, trace: [...trace], streaming: false, progress: undefined });
       // The stream ended with a result: each plugin does what it does with one (the map draws
@@ -933,7 +939,8 @@ export default function App() {
     <SlotList name="app.effects" />
     <div className={`app ${mapVisible ? 'map-on' : 'chat-only'}${resizing ? ' resizing' : ''}${REPLAY_KEY ? ' replay-capture' : ''}`}>
       {REPLAY_KEY && <ReplayStrip meta={replayMeta} verdict={replayVerdict} error={replayError} />}
-      <TopNav demoMode={demoMode || tokenMode} me={tokenMode ? me : null}
+      {TRY_RUN && <TryStrip run={TRY_RUN} cfg={cfg} />}
+      <TopNav demoMode={demoMode || tokenMode || !!TRY_RUN} me={tokenMode ? me : null}
         onToggleSettings={() => setShowSettings((s) => !s)}
         panelOpen={shown} onTogglePanel={() => showPanel(!shown)}
         // The platform build's header keeps its History button: it opens the panel on Chats, or
@@ -1005,7 +1012,7 @@ export default function App() {
         <ChatPanel
           messages={messages} busy={busy}
           models={models}
-          mode={mode} cfg={cfg} showSettings={showSettings && !demoMode && !tokenMode} resolveUrl={resolveUrl}
+          mode={mode} cfg={cfg} showSettings={showSettings && !demoMode && !tokenMode && !TRY_RUN} resolveUrl={resolveUrl}
           onSend={runAgent}
           canEdit={mode === 'live'}
         onStop={stopTurn}

@@ -7,6 +7,7 @@ import type { AuthReason } from './auth';
 import { parseQuestion, type AgentQuestion } from './question';
 import { AuthError, authErrorFrom, isAuthStatus, refreshAccessToken, setRefreshUrl, setSigninUrl,
   withTokenRetry } from './auth';
+import { TRY_RUN, tryPath } from './tryRun';
 export interface AgentConfig {
   endpoint: string;        // .../agent/chat/stream
   uploadEndpoint: string;  // .../agent/files/upload
@@ -74,17 +75,20 @@ export interface UiConfig {
  * Unauthenticated on purpose at both ends: a client that does not have a key is exactly the
  * client that needs to know whether it needs one. Failure degrades to "not a demo", which keeps
  * the settings reachable — the safe direction to be wrong in, since the alternative is a page
- * with no way to enter a credential it turns out to need. */
+ * with no way to enter a credential it turns out to need.
+ *
+ * A page that tries a change asks the deployed agent too, never the changed one: signing in, and
+ * where the browser refreshes, stay the deployment's to say (stage 345). */
 export async function fetchUiConfig(cfg: AgentConfig): Promise<UiConfig | null> {
   try {
-    const r = await fetch(absoluteUrl('/agent/ui-config', cfg));
+    const r = await fetch(new URL('/agent/ui-config', apiBase(cfg)));
     if (!r.ok) return null;
     const parsed = (await r.json()) as UiConfig;
     // Learned here and nowhere else: every later 401 depends on knowing where to refresh, and
     // this is the one call that happens before the page can authenticate at all.
     setRefreshUrl(parsed.refresh_url);
     setSigninUrl(parsed.signin_url);
-    return parsed;
+    return TRY_RUN ? { mode: 'local', demo_mode: false, api_key_required: false, persistent_memory: false } : parsed;
   } catch {
     return null;
   }
@@ -382,7 +386,7 @@ export function apiBase(cfg: AgentConfig): string {
 
 export function absoluteUrl(path: string, cfg: AgentConfig): string {
   if (!path) return '#';
-  const p = String(path).trim().replace(/^sandbox:/i, '');
+  const p = tryPath(String(path).trim().replace(/^sandbox:/i, ''));
   if (/^https?:\/\//i.test(p)) return p;
   try { return new URL(p, apiBase(cfg)).toString(); } catch { return '#'; }
 }

@@ -435,6 +435,66 @@ def test_a_container_runs_as_the_owner_of_the_directory_it_works_in(service, pha
     assert argv[argv.index("--user") + 1] == f"{owner.st_uid}:{owner.st_gid}" != "0:0"
 
 
+def test_a_request_held_to_a_folder_names_only_what_is_in_it(service):
+    """Stage 345: what an admin's change asks for while it is tried comes through a door that sets the
+    header, so it cannot name another conversation's run or workspace."""
+    from gateway.code_exec import server
+
+    root = service["root"]
+    inside, outside = root / "admin_runs" / "try-1" / "exec" / "agentexec_a", root / "agentexec_b"
+    for work in (inside, outside):
+        work.mkdir(parents=True)
+        (work / "main.py").write_text("")
+
+    def ask(work, held):
+        import requests
+
+        return requests.post(service["url"] + "/v1/runs", json={"work": str(work), "entrypoint": "main.py"}, timeout=10,
+                             headers={"X-Iguide-Exec-Token": "tok", server.ROOT_HEADER: held})
+
+    assert ask(inside, "admin_runs/try-1/exec").status_code == 200
+    for work, held in ((outside, "admin_runs/try-1/exec"), (outside, ".."), (outside, "/etc"), (inside, "admin_runs")):
+        assert ask(work, held).status_code == 400, (work, held)
+
+
+def test_what_no_agent_will_come_back_for_is_stopped(service):
+    """Stage 345. The time limit on a run is kept by the agent that polls it, so a run whose agent has
+    gone computed until its code ended, which may be never."""
+    from gateway.code_exec import server
+
+    def start(name):
+        work = service["root"] / f"agentexec_{name}"
+        work.mkdir()
+        (work / "main.py").write_text("import time\nwhile True: time.sleep(0.05)\n")
+        return work, _call(service, "POST", "/v1/runs", {"work": str(work), "entrypoint": "main.py"}).json()["id"]
+
+    def ended(run):
+        end = time.time() + 5
+        while time.time() < end and server._runs[run]["proc"].poll() is None:
+            time.sleep(0.02)
+        return server._runs[run]["proc"].poll() is not None
+
+    (_, lost), (_, read), (removed, orphan) = start("lost"), start("read"), start("removed")
+    server._runs[lost]["read"] -= server._LOST_S + 1
+    server._runs[read]["read"] -= server._LOST_S + 1
+    _call(service, "GET", f"/v1/runs/{read}")
+    import shutil
+
+    shutil.rmtree(removed)
+    server._mind()
+    assert ended(lost) and ended(orphan)
+    assert server._runs[read]["proc"].poll() is None, "its agent is still reading it"
+    _call(service, "POST", f"/v1/runs/{read}/signal", {"signal": "KILL"})
+    assert ended(read)
+
+    closed = []
+    kernel = type("Kernel", (), {"alive": lambda self: True, "close": lambda self: closed.append(1)})
+    service["env"].setitem(server._kernels, "agentkernel_1",
+                           {"proc": kernel(), "last": time.monotonic(), "workspace": removed})
+    server._mind()
+    assert closed == [1] and "agentkernel_1" not in server._kernels
+
+
 # --- each user's environment, per run (plan step 2, Stage G2.1) ------------------------------------
 
 USER = "http://cilogon.org/serverE/users/5"

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 
 import { countsLine, filterByTitle, groupByDay } from '../chatList';
 import type { SessionSummary } from '../sessionStore';
+import { TRY_RUN } from '../tryRun';
 
 // The Chats section of the left panel (architecture stage 146): History, moved. It was a 420 px
 // overlay, top right, listing every past conversation over the chat it belonged to. Everything it
@@ -43,7 +44,7 @@ export function ChatsSection(p: Props) {
       {!p.sessions.length && (
         <p className="chats-empty">
           No saved conversations yet.{' '}
-          {p.tokenMode
+          {TRY_RUN ? 'Conversations with a change that is being tried are not kept.' : p.tokenMode
             ? 'They will be saved to your I-GUIDE account and follow you to another browser.'
             : 'They are kept in this browser only.'}
         </p>

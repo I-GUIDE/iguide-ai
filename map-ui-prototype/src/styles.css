@@ -1093,6 +1093,21 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .admin-open { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .admin-compose-note { padding: 8px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .admin-pr .admin-preview { font-size: 13px; overflow-wrap: anywhere; }
+/* The changed agent, in the run's pane (stage 345). Behind another view it is invisible, not gone and
+   not display:none: the page in the frame has a map that must keep its size. */
+.admin-run { position: relative; }
+.admin-try { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.admin-try[hidden] { display: none; }
+.admin-try[style] { position: absolute; inset: 0; }
+.admin-try-bar { display: flex; align-items: center; gap: 12px; padding: 7px 12px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.admin-try-bar > span { flex: 1; min-width: 0; }
+.admin-try-bar strong { color: var(--ink); }
+.admin-try-start { max-width: 620px; margin: 0 auto; padding: 24px 16px; font-size: 13.5px; line-height: 1.5; overflow: auto; }
+.admin-try-start summary { cursor: pointer; color: var(--muted); }
+.try-strip { display: flex; align-items: baseline; gap: 10px; padding: 5px 16px; font-size: 12.5px; background: #fdf3d8; color: #5c4708; border-bottom: 1px solid #ecdca6; }
+.try-strip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.try-strip small { font-size: 12px; }
+.try-strip.over { background: #fdf1ef; color: #7a271a; border-color: #f1c9c3; }
 .admin-pr .admin-preview pre { overflow-x: auto; font-size: 11.5px; }
 
 /* Files waiting in the composer (user, 2026-12-03): a row inside the box, above the text. An

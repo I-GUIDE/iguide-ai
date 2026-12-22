@@ -10,6 +10,7 @@ import { REPLAY_KEY } from '../components/ReplayStrip';
 import type { ShellHost } from '../shell/host';
 import type { FrontendPlugin } from '../shell/plugin';
 import { backendLeftOut, plan } from '../shell/plan';
+import { TRY_RUN } from '../tryRun';
 
 /** `backend`: the agent's plugin this page plugin fronts. When the agent leaves that one out (a
  *  profile, AGENT_PLUGINS_DISABLED), this one is left out of the page too (stage 158).
@@ -48,7 +49,7 @@ function savedConfig(): AgentConfig | null {
   if (REPLAY_KEY) return null;
   let saved: { mode?: string; cfg?: Partial<AgentConfig> } = {};
   try { saved = JSON.parse(localStorage.getItem('iguide-map-ui') || '{}'); } catch { /* */ }
-  if (saved.mode === 'local') return null;
+  if (saved.mode === 'local' && !TRY_RUN) return null;
   return { endpoint: '/agent/chat/stream', uploadEndpoint: '/agent/files/upload', apiKey: '',
            ...(saved.cfg || {}) } as AgentConfig;
 }
@@ -87,6 +88,8 @@ const split = (v: string | null | undefined) => (v || '').split(',').map((x) => 
 /** The ids left out, from the build and from the address. */
 export function withoutIds(search: string = typeof location === 'undefined' ? '' : location.search): Set<string> {
   return new Set([
+    // A page that tries a change is one try, not a place to start others or to be notified from.
+    ...(TRY_RUN ? ['admin', 'notify'] : []),
     ...split(import.meta.env.VITE_UI_WITHOUT),
     ...split(new URLSearchParams(search).get('ui-without')),
   ]);
