@@ -71,6 +71,17 @@ TOKEN_ENV = "AGENT_CODE_EXEC_SERVICE_TOKEN"
 #: takes paths away and adds none.
 ROOT_HEADER = "x-iguide-exec-root"
 _held_to: ContextVar[str] = ContextVar("code_exec_root", default="")
+#: What such a container runs before anything else (stage 354): it looks for the mark that
+#: ``_only_checked`` left in each of its folders, and ends where one has none.
+_MARK = f".iguide_checked_{uuid.uuid4().hex}"
+_LOOK = f"""import os, sys
+for place in sys.argv[1].split(","):
+    mark = os.path.join(place, {_MARK!r})
+    if not os.path.isfile(mark):
+        sys.exit(f"{{place}} is not the folder that was checked")
+    if os.access(place, os.W_OK):
+        os.unlink(mark)
+os.execvp(sys.argv[2], sys.argv[2:])"""
 _KEEP_ENDED_S = 600
 #: The agent reads a run several times a second. One nobody has read for this long was started by an
 #: agent that is gone, and the time limit on a run is the agent's to keep.
@@ -141,7 +152,24 @@ def _as_owner(argv: List[str], mounted: Path) -> List[str]:
     The owner is read from the disk, not from the request."""
     owner = mounted.stat()
     argv[argv.index("--user") + 1] = f"{owner.st_uid}:{owner.st_gid}"
-    return argv
+    return _only_checked(argv) if _held_to.get() else argv
+
+
+def _only_checked(argv: List[str]) -> List[str]:
+    """``argv`` for a change that is being tried: it runs only in the folders that were checked.
+
+    That change's agent has these folders itself, unlike any other caller's, and could put another in
+    the place of one after ``_inside`` looked and before Docker mounts it. So each is marked, by
+    descriptor, and the container looks for the mark (``_LOOK``). ``-I``: nothing of a folder's is
+    imported before that."""
+    root, places = _root(), []
+    for flag, value in zip(argv, argv[1:]):
+        folder, _, inside = value.partition(":")
+        if flag == "-v" and root in Path(folder).parents:
+            os.close(ce._open_in(root, Path(folder).relative_to(root) / _MARK, os.O_WRONLY | os.O_CREAT))
+            places.append(inside.rpartition(":")[0])
+    at = argv.index(executor().image) + 1
+    return [*argv[:at], "python", "-I", "-c", _LOOK, ",".join(places), *argv[at:]]
 
 
 def _turn(spec: Dict[str, Any]) -> Optional[str]:

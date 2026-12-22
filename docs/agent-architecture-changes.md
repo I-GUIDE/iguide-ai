@@ -376,6 +376,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 351 | [How often a run succeeds is measured](#stage-351) | 2026-12-22 | Every figure for admin mode was one run of each task, and one run says that something can work, not how often it does. The seeded driver runs each task several times and gives a rate for each, with what the runs that failed ended on. It has a fourth task, a change to the page, checked by opening the page. An engine that asks the admin something is told to decide, since nobody is there. |
 | 352 | [The host follows no link that sandboxed code leaves](#stage-352) | 2026-12-22 | A run writes in a folder that the host reads afterwards as itself. A link in it to a file of the host's was followed, so that file came back as the run's own output. Links that lead out of a folder are now removed before the host uses it, where every reader gets the folder, and a whole folder is copied without following one. The gate refuses a change that adds a link. |
 | 353 | [Admin mode works behind the gateway](#stage-353) | 2026-12-22 | Behind the gateway the agent has no Docker, so admin mode could check nothing and try nothing there, and create mode could not open a draft's page. One module now builds every container that the host starts beside users' code, and the code execution service starts it from a kind and folders. A check that could not run no longer counts as a failing test: the change is checked again. |
+| 354 | [A tried change's code runs only in the folders that were checked](#stage-354) | 2026-12-22 | The agent of a change that is being tried has the folder where its code runs start. The service checked a path in it and then gave it to Docker, so another folder could be put in its place in between. Each container of a try now looks for a mark that the service left when it checked, and runs nothing in a folder without one. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -30975,7 +30976,7 @@ beside it, a scripted model and a stand-in for the agent's image:
 - An admin's own GitHub account opens no pull request where the agent holds no secrets (`AGENT_GATEWAY_NO_SECRETS=1`). The
   link's two keys are among the secrets it may not hold. The shared token still works.
 - A tried change writes in the folder where its own code runs start. The service checks a path in there and then gives it
-  to Docker, so the change could alter it in between. What stage 352 leaves for a live kernel is of the same kind.
+  to Docker, so the change could alter it in between. [Stage 354](#stage-354) closes this.
 - Behind the gateway a round of the engine that is longer than `AGENT_TURN_DEADLINE_SECONDS` (half an hour) is refused its
   next model call. The run then goes on by itself in a new round, which counts as one of its three.
 
@@ -30985,3 +30986,29 @@ time limit, a lost service, ending by folder. `test_admin_run_goes_on.py`: check
 `test_admin_browser.py`, `test_view_check.py`: a container that never ran is no verdict. `test_gateway_agent_pool.py`: whose
 agent carries admin mode. The tests with a real browser were run in its container. Full suites, run together:
 `rag_pipeline/tests` and `tests/` give 7196 passed, 48 skipped, 74 deselected and 0 failed (366 s, in three parts at once).
+
+## Stage 354 — A tried change's code runs only in the folders that were checked {#stage-354}
+
+**Why.** A change that is being tried (stage 345) is unreviewed code, so it gets nothing worth taking: no secret, no network,
+and the service holds its requests to the try's own folder. But its agent has that folder itself, to write in. The service
+looked at a path there, and Docker opened the same path a moment later. In between, the changed agent could put another
+folder in its place, and its code would then have run in a folder of the host's. Nobody else's runs have this fault: a run's
+folder is written by the host alone until its container starts.
+
+**What.** For such a request the service leaves an empty file with a name of its own in each folder it checked, opened from
+one folder to the next so that no link is followed. The container looks for that file in each of its folders before anything
+else, and ends where one is missing (`_only_checked`, `_LOOK` in `gateway/code_exec/server.py`). The look runs with Python's
+`-I`, so nothing from the folders is imported before it. It then removes the file, so a run's outputs are the ones they were. It
+is added in `_as_owner`, which every container goes through that the service builds from a request's folders.
+
+**Why not otherwise.** Docker has no option to refuse a link. Giving the folders to root, so that the change could not move
+them, would also have kept its agent from clearing them away, and works only where the service is root. Comparing the
+folder's number on disk inside and outside fails with Docker Desktop, which numbers files its own way.
+
+**Measured** with real containers: a run in a checked folder answers as before, 0.08 s later, and an install works and leaves no
+mark in the package cache. With the folder exchanged after the check, a run ends with "/work is not the folder that was
+checked" and an install with the same about the cache, and nothing in the other folder is read or written.
+
+**Tests.** `test_gateway_egress.py`: a run whose folder, or whose package cache, is exchanged between the check and the
+start, which fails without the look; one that is not; and anyone else's run, whose command is the one it was.
+Full suites: 7199 passed, 48 skipped, 74 deselected and 0 failed (384 s, in three parts at once).

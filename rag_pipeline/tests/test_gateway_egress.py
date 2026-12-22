@@ -457,6 +457,48 @@ def test_a_request_held_to_a_folder_names_only_what_is_in_it(service):
         assert ask(work, held).status_code == 400, (work, held)
 
 
+@pytest.mark.parametrize("exchanged", [None, "work", "cache"])
+def test_a_tried_changes_run_is_in_the_folder_that_was_checked(service, exchanged):
+    """Stage 354. That change's agent has the folder itself, and could put another in its place after the
+    service looked at it and before Docker mounts it."""
+    import requests
+
+    from gateway.code_exec import server
+
+    held = service["root"] / "admin_runs" / "try-1" / "exec"
+    work, cache = held / "agentexec_a", held / "agentws_a" / ce.DEPS_DIRNAME
+    other = service["root"] / "somebody_elses"
+    for folder in (work, cache, other):
+        folder.mkdir(parents=True)
+        (folder / "main.py").write_text("open('ran', 'w').write('here'); print('it ran')")
+    ran = []
+
+    def docker(argv, stdout=None, stderr=None, **_):
+        ran.append(argv)
+        if exchanged:
+            changed = {"work": work, "cache": cache}[exchanged]
+            changed.rename(changed.with_name("kept"))
+            changed.symlink_to(other)
+        command = [part if "\n" in part else part.replace(f"/work/{ce.DEPS_DIRNAME}", str(cache)).replace("/work", str(work))
+                   for part in argv[argv.index("svc-image") + 1:]]
+        return subprocess.Popen([sys.executable if c == "python" else c for c in command], cwd=work, stdout=stdout, stderr=stderr)
+
+    service["env"].setattr(server.fork_safe, "popen", docker)
+    asked = {"work": str(work), "deps_cache": str(cache), "entrypoint": "main.py"}
+    run = requests.post(service["url"] + "/v1/runs", json=asked, timeout=10,
+                        headers={"X-Iguide-Exec-Token": "tok", server.ROOT_HEADER: "admin_runs/try-1/exec"}).json()["id"]
+    code = server._runs[run]["proc"].wait(10)
+    said = _call(service, "GET", f"/v1/runs/{run}").json()
+    assert [p.name for p in other.iterdir()] == ["main.py"], "nothing was run there, or written"
+    if exchanged:
+        assert code == 1 and "is not the folder that was checked" in said["err"] and "it ran" not in said["out"]
+        return
+    assert code == 0 and "it ran" in said["out"] and sorted(p.name for p in work.iterdir()) == ["main.py", "ran"]
+    (service["root"] / "agentexec_b").mkdir()
+    assert _call(service, "POST", "/v1/runs", {"work": str(service["root"] / "agentexec_b"), "entrypoint": "main.py"}).ok
+    assert ran[-1][-3:] == ["svc-image", "python", "/work/main.py"], "anyone else's run starts as it did"
+
+
 def test_what_no_agent_will_come_back_for_is_stopped(service):
     """Stage 345. The time limit on a run is kept by the agent that polls it, so a run whose agent has
     gone computed until its code ended, which may be never."""

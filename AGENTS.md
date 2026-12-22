@@ -1427,7 +1427,8 @@ agent needs no Docker socket (`docker-compose.gateway.yml`).
   once its folder is gone, the service kills it (`_mind`).
 - **A container the service starts runs as the owner of the directory it works in** (`_as_owner`,
   stage 342). The service is root and the agent is not, and root with no capabilities cannot write
-  the agent's files. A new kind of container it starts goes through the same function.
+  the agent's files. A new kind of container it starts goes through the same function, which also has a tried
+  change's container look for the mark of the service's check before it runs anything (stage 354).
 - **Per user** (`AGENT_CODE_EXEC_EGRESS_PROFILES`, Stage G2.1): each run carries its user's level and
   hosts from `compute_env.effective()` in a profile file the proxy reads and the run cannot reach.
   Squid then asks `allow_helper.py` per request, for the CONNECT host and the SNI. A profile that
