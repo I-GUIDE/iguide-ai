@@ -187,7 +187,7 @@ def test_a_change_that_does_not_start_says_why(source):
         "+def double(x):", "+def double(x):  # not what was graded"))
     admin_try.start(job, "admin-1")
     assert until(lambda: admin_try.view(job, "admin-1")["state"] == "failed")
-    assert "is not the run's" in admin_try.view(job, "admin-1")["error"], "only the graded change is run"
+    assert "is not the one the gate graded" in admin_try.view(job, "admin-1")["error"], "only the graded change is run"
 
     broken = {"api/server.py": "raise RuntimeError('a slip in the change')\n"}
     trial = admin_try.Try(job=job, owner="admin-1", round=1, tree=record.tree)
@@ -393,6 +393,10 @@ def test_the_routes_start_use_and_end_a_try(page):
 
     who["owner"] = "admin-2"
     assert client.get(at).status_code == client.post(at).status_code == 404
+    who["owner"] = "admin-1"
+    idle = admin_run.start("Add nothing", "admin-1", engine=lambda work, prompt: {"ok": True}, dry_run=True, background=False)
+    nothing = client.post(f"/agent/admin/changes/{idle['id']}/try")
+    assert nothing.status_code == 409 and "change" in nothing.json["error"], "a run with nothing to try says so"
     who["owner"] = "admin-1"
     assert client.delete(at).json["state"] == "stopped"
     assert client.get(f"{at}/agent/seen").status_code == 409

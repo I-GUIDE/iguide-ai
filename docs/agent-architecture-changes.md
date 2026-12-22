@@ -368,6 +368,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 343 | [Updating a listed plugin re-checks that it may stay listed](#stage-343) | 2026-12-22 | `set_public` refuses to list a plugin whose tests check no value (grade 3) or whose repository copy carries no open licence, but `update` recomputed the grade and never re-applied that rule. So listing a grade-2 plugin and then updating it to a grade-3 version left it listed in the market — the one check the listing exists to enforce, bypassed by editing. The rule is now one `_listing_block` helper that `set_public` raises and `update` re-checks, auto-unlisting a version that no longer qualifies (as the Verified badge is already version-pinned). |
 | 344 | [Rule-based answer checks always run](#stage-344) | 2026-12-22 | With answer validation off, production's setting, every check on a finished answer was off, including the ones that read only the turn's record and call no model. Over the archive's 462 scored turns those print on 37 wrong answers and 1 correct one; the model's audit prints on 1 wrong answer, 5 correct ones and a refusal. The setting now turns off only what asks a model or sends the work back. Wrong claims about the map or the embedding model, runs that disagree, reference recomputations and the code gate's findings are reported either way, and the gateway's judges no longer read the setting. |
 | 345 | [An admin tries a change before anyone merges it](#stage-345) | 2026-12-22 | A run ended with a grade, which says a change breaks nothing and not that it does what was asked. Finding that out took a merge and a deploy. "Try it" on the run's page now starts a second agent from the change, beside the deployed one, and opens the page on it. The changed agent gets no secret and no network, and asks for models, search, web and code runs through a door this deployment holds. The code execution service also stops a run whose agent has gone. |
+| 346 | [An admin run goes on after a failed check and a restart](#stage-346) | 2026-12-22 | A run ended at its first failed check, with the output of the test that failed thrown away, and the admin had to read the reasons and write to the engine. A run whose server restarted stayed "working" for good and nothing could be done with it. The host now tells the engine which checks failed and what they printed, up to three times (`AGENT_ADMIN_AUTO_ROUNDS`), and a server that starts takes up the runs the last one left, from what they had written. Runs take turns (`AGENT_ADMIN_MAX_RUNS`, 2), Stop also ends a grade, and work that breaks off for any reason is kept. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -30421,7 +30422,8 @@ paths must be in. The header only narrows.
   search proxy refused the conversation index.
 - Code it ran had no network and wrote `note.csv`, which the admin downloaded from the page.
 - Stopped in the middle of a code run, both containers were gone within a second and no folder was
-  left. Stop on the turn alone ended the run in about a second.
+  left. Where the turn's own Stop does not reach the run, the service ends it at its next look, which
+  is every ten seconds. Stop on the turn alone ended the run in about a second.
 
 **What a try does not have,** which the page says: the knowledge graph, the agent's own knowledge-base
 record in Postgres, and JupyterHub. Each takes a secret for which the door has no proxy.
@@ -30441,3 +30443,98 @@ header and the abandoned runs. `src/tryRun.check.ts` holds the page's addresses.
 
 Full suites, run together: `rag_pipeline/tests` and `tests/` 7063 passed, 42 skipped, 0 failed. All 37
 page checks and `tsc` pass.
+
+## Stage 346 — An admin run goes on after a failed check and a restart {#stage-346}
+
+**Why.** "I need the admin mode to be powerful and reliable" (the user, 2026-12-22). Reading how a run
+could end short showed that most ends were ones the host could have gone on from:
+
+- **A failed check ended the run.** The report named the tests that failed. What they printed was cut to
+  the last 2,000 characters of the whole suite's output and never reached the engine. The admin had to
+  see the failure, understand it and write a message, a quarter of an hour after they had left.
+- **A restart left the run where it was, for good.** Its record said "working" and nothing carried it.
+  Stop answered that nothing was running, a follow-up that a run at work cannot be continued, and what
+  the engine had written was in a clone nobody would look at. Every deploy does this to every run.
+- **A provider that failed lost the work.** Stage 217 asks again for a passing error, and A1's three
+  deaths of stage 278 outlasted that. Only a stop, the step limit and a runaway reply kept what was
+  written.
+- **Stop did nothing during a grade,** the longest part of a run, and nothing limited how many grades ran
+  at once.
+
+**A round, and going on.** A run is a loop of rounds: a fresh clone, the change so far, what is asked now,
+the engine, the grade. A round that ends short either ends the run or says that the run can go on, and why:
+
+| what happened | what the host does |
+|---|---|
+| a check of the change failed | tells the engine which, and the end of what each printed |
+| the engine ran out of steps, or stopped without a report | gives it its work back and says so |
+| the model's provider failed after its own retries | waits a minute and asks again |
+| the server went away | the next one goes on from the state the run was in |
+
+It does this at most `AGENT_ADMIN_AUTO_ROUNDS` times (3) after each thing the admin says, and each time the
+timeline says what happened and which time it is. It does not go on when the same checks fail again after a
+try, when nothing named failed that the engine could change (a scope refusal, a test that fails on the base
+too, no test image), or when the engine asks something. An engine that answers without touching the change
+has said why, so the run ends there. The engine is told never to weaken a test to get past it, and the gate
+runs the base's version of every test whatever it is told.
+
+**What the report holds now** (`admin_gate.py`): the end of what each failing test printed (`failures`,
+eight tests, 1,500 characters each, from pytest's own report), and the output of each harness check that
+failed. `findings` is that in words, `failing` its names, `engine_can_act` whether a round could help. A
+follow-up from the admin carries the same findings.
+
+**A run that was cut.** Whoever carries a run holds a lock on its timeline file, which the kernel lets go of
+when the process ends, however it ends. `take_up_cut_runs` looks at the unfinished runs, once, as a server's
+worker starts (`deploy/gunicorn.conf.py`), and takes those nobody holds. It ends the grading containers of
+the old run, which outlive the server and are found by a label with the tree they work on. Then:
+
+| it was | it goes on |
+|---|---|
+| waiting, or cloning | from the start of the round |
+| at work | with what the clone holds, committed as unfinished work; the engine is told the server restarted |
+| being graded | with the grade alone, on the change rebuilt from its patch |
+| being opened | with the opening; a pull request that is already there for the branch is taken as the answer |
+
+A run older than a day, or one that has gone on three times, ends as failed and says so; its work is there
+for a follow-up. A server that cannot grade takes nothing up. The gateway's front loads the same application
+with a command of its own, so it does not either.
+
+**Stop and turns.** A child of a grade is now watched while it runs, so Stop ends it and its container, and a
+stop asked between two rounds is seen. Two runs work at once (`AGENT_ADMIN_MAX_RUNS`), a place being a locked
+file, so it holds across processes; the next says that it is waiting. Each round is a turn of its own, because
+the model proxy ends a turn after half an hour.
+
+**Kept through all of it.** The change is graded and opened as one commit: a rebuilt change has the author,
+message and time it had, so its id is the same, and a rebuild whose tree differs is refused (`rebuild`, which
+stage 176's opening and stage 345's try now share). A round that comes to nothing after a graded one leaves
+the graded change as it was.
+
+**Measured** on this machine with a server under gunicorn, this image's configuration, the container form of
+the grade and a stand-in model that writes a plugin with a slip:
+- The server was killed (SIGKILL) once the engine had written its four files. The next server took the run
+  up with those four files; the engine was told that the server had restarted.
+- The grade failed on the change's own test. The engine was given `assert 63 == 42`, changed the line, and the
+  second grade began by itself.
+- The server was killed in that grade. Its container was still running after the kill and gone a second after
+  the third server was up, which graded the change again and passed it. 47 events, numbered in order; no
+  container and no folder left. 84 s in all, most of it three server starts and three grades.
+- Stop during a grade in a container: it was gone 0.14 s later.
+
+**Found on the way.** The engine wrote its architecture entry again in the second round, and the change
+carried it twice. An entry under the same heading now replaces the one this change added.
+
+**Not covered.**
+- How often a real model puts a failed check right is not measured. The seeded and replay drivers now record
+  how often a run went on by itself and its steps in all, so a pass on the third round is not read as one on
+  the first.
+- Runs are carried by the process that has the Docker socket. Behind the code execution service there is
+  none, and admin mode is refused there with that reason (stage 170), as a try is.
+
+**Tests.** `test_admin_run_goes_on.py` (36): the real gate with a failing test that the second round puts
+right; the limit, the same failure twice, what the engine cannot fix; every way the engine ends; which
+provider errors pass; Stop during a real grade; turns; a real process killed with SIGKILL in each of the five
+states and taken up; a run too old, taken up too often, or held by another server; opening twice.
+`test_admin_gate.py` has the failure output, the findings, the watched child and the containers;
+`test_deployment_contract.py` holds that the image names the hook and the front does not.
+Full suites, run together: `rag_pipeline/tests` and `tests/` 7106 passed, 42 skipped, 0 failed. All 37 of
+the page's checks and `tsc` pass.

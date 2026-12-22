@@ -117,7 +117,7 @@ def make_blueprint(caller: Caller) -> Blueprint:
 
     @bp.route("/agent/admin/changes/<job_id>/stop", methods=["POST"])
     def change_stop(job_id):
-        """Stop a run's engine at its next step; what it wrote is kept (stage 175)."""
+        """End a run that is under way; what it wrote is kept (stage 175)."""
         owner, refused = caller()
         if refused is not None:
             return refused
@@ -125,8 +125,8 @@ def make_blueprint(caller: Caller) -> Blueprint:
         if answer is None:
             return jsonify({"error": "no such job"}), 404
         if answer != "stopping":
-            return jsonify({"error": "the engine is not running: only a run that is cloning or "
-                                     "working can be stopped"}), 409
+            return jsonify({"error": "there is nothing to stop: the run has ended, or it is opening "
+                                     "its pull request"}), 409
         return jsonify({"state": "stopping"}), 202
 
     @bp.route("/agent/admin/changes/<job_id>/try", methods=["GET", "POST", "DELETE"])

@@ -250,7 +250,7 @@ export function RunPane() {
         {started ? <span className="viewpane-from">{elapsed((ended || now) - started)}</span> : null}
         {!done && STOPPABLE.has(state) && (
           <button type="button" className="demoback admin-stop" onClick={() => void stopIt()}
-                  title="Stop the engine at its next step. What it wrote is kept, and a message continues from it.">Stop</button>
+                  title="End this round. What the engine wrote is kept, and a message continues from it.">Stop</button>
         )}
         <button type="button" className="demoback" onClick={() => shellRef.current.closeMain(KEY)}>Close</button>
       </div>

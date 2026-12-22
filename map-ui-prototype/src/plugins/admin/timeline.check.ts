@@ -78,9 +78,13 @@ eq('a follow-up is the admin\'s row, then the change carried',
               { n: 3, t: 3, kind: 'stop' }, { n: 4, t: 4, kind: 'committed', head: 'abc', branch: 'admin/x', partial: true }])
      .map((r: any) => [r.type, r.text]),
    [['user', 'Add halve'], ['note', 'Carried the change so far into the clone: 2 files'],
-    ['note', 'Stop requested: the engine stops at its next step'],
-    ['note', 'Committed abc on admin/x (what was written before the stop, not graded)']]);
+    ['note', 'Stop requested'],
+    ['note', 'Committed abc on admin/x (what was written before it broke off, not graded)']]);
 
+eq('what a run says of itself is a note (stage 346)',
+   buildRows([{ n: 1, t: 1, kind: 'note', because: 'checks', text: '2 checks failed. It goes on by itself (1 of 3).' }, { n: 2, t: 2, kind: 'note' }])
+     .map((r: any) => [r.type, r.text]),
+   [['note', '2 checks failed. It goes on by itself (1 of 3).']]);
 eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]).map((r: any) => r.type), ['note']);
 
 // Back from connecting a GitHub account (stage 207).

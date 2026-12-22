@@ -207,6 +207,21 @@ def test_each_change_to_a_file_answers_with_what_the_file_is_now(repo):
     assert n1["ok"] and n2["ok"] and n1 != n2
 
 
+def test_an_entry_written_again_replaces_the_one_this_change_added(repo):
+    """Stage 346: a run that was cut and went on wrote its entry a second time, under the same title."""
+    doc = repo.work / admin_gate.ARCH_DOC
+    base = doc.read_text()
+    repo.add_architecture_entry("## One\n\n" + "x" * 50)
+    repo.add_architecture_entry("## Two\n\n" + "y" * 50 + "\n\n### Within it\n\nmore")
+    repo.add_architecture_entry("## One\n\n" + "z" * 50)
+    now = doc.read_text()
+    assert now.startswith(base) and "x" * 50 not in now and "### Within it" in now
+    assert [ln for ln in now[len(base):].splitlines() if ln.startswith("## ")] == ["## Two", "## One"]
+    old = base.strip().splitlines()[0]
+    assert repo.add_architecture_entry(old + "\n\n" + "w" * 50)["ok"]
+    assert doc.read_text().startswith(base), "the base's own entries are never replaced"
+
+
 def test_a_file_given_as_the_directory_is_searched_and_a_missing_one_is_named(repo):
     """Stage 179: on the prototype server the engine passed a FILE as ``directory``
     ("agent_runtime/plugins/builtin.py", pattern "order=") five times in one run. Each came back
@@ -1003,6 +1018,7 @@ def test_a_run_the_step_limit_ends_mid_change_fails_and_keeps_what_it_wrote(sour
     the change a run later for the two things the end-of-run check names. Now the run says it ran
     out, names what the gate would refuse, and keeps the change for a follow-up."""
     monkeypatch.setenv(ae.STEPS_ENV, "5")
+    monkeypatch.setenv(ar.AUTO_ENV, "0")        # that it goes on by itself is test_admin_run_goes_on.py's
     path, text = next(iter(PLUGIN.items()))
     replies = [AIMessage(content="", tool_calls=[_call("write_package_file", {"path": path, "content": text}, 0)])]
     scratch = path.rsplit("/", 1)[0] + "/notes.py"

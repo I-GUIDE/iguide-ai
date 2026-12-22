@@ -29,6 +29,23 @@ def test_the_image_copies_every_package_the_agent_imports():
         assert f"COPY {package}" in text, f"{package} is not copied into the image"
 
 
+def test_the_image_s_server_goes_on_with_cut_admin_runs(monkeypatch):
+    """The hook is a file the server's command names, copied into the image, and the gateway's front,
+    which loads the same application, does not name it (stage 346)."""
+    import runpy
+
+    from agent_runtime import admin_run
+
+    text = _dockerfile()
+    assert "COPY deploy/gunicorn.conf.py ./deploy/" in text
+    assert '"gunicorn", "--config", "deploy/gunicorn.conf.py"' in text
+    assert "gunicorn.conf.py" not in COMPOSE.read_text(encoding="utf-8")
+    taken = []
+    monkeypatch.setattr(admin_run, "take_up_cut_runs", lambda: taken.append(1))
+    runpy.run_path(str(REPO / "deploy" / "gunicorn.conf.py"))["post_worker_init"](None)
+    assert taken == [1]
+
+
 def test_the_image_copies_the_skill_bundles():
     """EVERY skill root that exists in the checkout must be copied. This used `any(...)`, so it
     passed with .agents/ copied while skills/ — the FIRST root, holding two of the three curated

@@ -634,7 +634,8 @@ class RepoTools:
         return out
 
     def add_architecture_entry(self, text: str) -> Dict[str, Any]:
-        """Append a section to the architecture doc: what changed, why, and any measurement."""
+        """Append a section to the architecture doc: what changed, why, and any measurement. A section
+        this change already added under the same heading is replaced."""
         body = str(text or "").strip()
         if len(body) < 40:
             return {"ok": False, "error": "say what changed and why, with any measurement"}
@@ -646,12 +647,18 @@ class RepoTools:
                                           "write '## <short title>'. The number is given when the change is merged, "
                                           "because other changes take numbers in the meantime."}
         doc = self._abs(admin_gate.ARCH_DOC)
-        with open(doc, "a", encoding="utf-8") as fh:
-            fh.write("\n\n" + body + "\n")
+        heading, text = body.splitlines()[0].strip(), doc.read_text(encoding="utf-8")
+        base = self._head_bytes(admin_gate.ARCH_DOC).decode("utf-8")
+        if text.startswith(base):
+            # Stage 346: a run that starts again writes its entry again, and both reached the change.
+            added = re.split(r"(?m)^(?=## )", text[len(base):])
+            others = "".join(part for part in added if part.split("\n", 1)[0].strip() != heading).strip("\n")
+            text = base + (f"\n\n{others}\n" if others else "")
+        doc.write_text(f"{text}\n\n{body}\n", encoding="utf-8")
         if admin_gate.ARCH_DOC not in self.written:
             self.written.append(admin_gate.ARCH_DOC)
         return {"ok": True, "path": admin_gate.ARCH_DOC, "appended_chars": len(body),
-                "heading": body.splitlines()[0][:120], **_file_now(doc.read_text(encoding="utf-8"))}
+                "heading": heading[:120], **_file_now(doc.read_text(encoding="utf-8"))}
 
     def working_changes(self) -> List[Dict[str, str]]:
         """``[{status, path}]`` of the change as it stands, uncommitted, against the clone's HEAD
@@ -1037,6 +1044,21 @@ def _request_error_turn() -> Any:
     return plugins.TurnContext(peer="code", handles={"admin_engine": True})
 
 
+def provider_failed(exc: BaseException) -> bool:
+    """Whether a run ended on its model's provider, in a way that passes: no answer in time, no
+    connection, the provider's own trouble, too many requests at once. A request it refuses for what
+    it says, a key it does not take and a day's limit are met again by asking again."""
+    from agent_runtime import model_proxy, request_errors
+    from agent_runtime.plugins.packages.upstream_retry import is_transient
+
+    if isinstance(exc, model_proxy.ModelProxyRefusal):
+        return exc.code == "turn_deadline"         # a turn's half hour; the next round is a new turn
+    error = request_errors.describe(exc)
+    return (request_errors.fatal(exc) or error["status"] == 429 or is_transient(error)
+            or error["type"] in ("APIConnectionError", "APITimeoutError")
+            or bool(getattr(exc, "retryable", False)))
+
+
 def agent_engine(work: Path, prompt: str, *, llm: Any = None,
                  runner: Optional[admin_gate.Runner] = None) -> Dict[str, Any]:
     """Run the agent's own loop on ``work`` to do ``prompt``; ``{ok, transcript, error?}``."""
@@ -1053,7 +1075,7 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
         # temperature, and then ends the run as needing input (stage 305).
         llm = runaway_reply.GuardedChatModel(llm, on_event=emit)
     scope = admin_run.current_scope()
-    repo = RepoTools(work, runner=runner, work_root=admin_run._work_root(), scope=scope)
+    repo = RepoTools(work, runner=runner, work_root=admin_run.work_folder(), scope=scope)
     session = code_loop.open_session(
         llm=llm, tools=repo.tools(), prepare=lambda found, **_: list(found),
         system_prompt_override=core_system_prompt() if scope == "core" else SYSTEM_PROMPT,
@@ -1076,6 +1098,7 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
 
     # A run of its own, as a turn has: the repeat memo and the progress rule read this log.
     stuck: Optional[runaway_reply.NeedsInput] = None
+    broke = ""
     with turn_log.bind(turn_log.new_log(), "admin", None):
         try:
             run = session.run(prompt)
@@ -1083,7 +1106,12 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
         except runaway_reply.NeedsInput as exc:
             stuck = exc
             messages = seen
-    answer = "" if stuck else (extract_final_answer({"messages": messages}) or "").strip()
+        except Exception as exc:  # noqa: BLE001 - only the provider's own trouble is taken up here
+            if not provider_failed(exc):
+                raise
+            broke = f"{type(exc).__name__}: {exc}"[:1000]
+            messages = seen
+    answer = "" if stuck or broke else (extract_final_answer({"messages": messages}) or "").strip()
     out: Dict[str, Any] = {"ok": bool(answer) and bool(repo.written), "steps": session.steps,
                            "package": repo.package, "written": list(repo.written),
                            "transcript": _transcript(messages, answer)}
@@ -1092,10 +1120,14 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
         out["ended"] = "step_limit"
     if stuck is not None:
         out["ended"], out["error"] = "needs_input", needs_input_text(stuck)
+    elif broke:
+        out["ended"], out["error"] = "provider", f"the model's provider failed: {broke}"
     elif not repo.written:
         out["error"] = "the engine wrote nothing"
+        if answer and out.get("ended") != "step_limit":
+            out["ended"] = "no_change"
     elif not answer:
-        out["error"] = "the engine ended without a report"
+        out["ended"], out["error"] = "no_report", "the engine ended without a report"
     elif out.get("ended") == "step_limit":
         # The end-of-run check needs a step left, so a run the limit ends was never told what the
         # gate would refuse (stage 201's replay). Read it now; a change the gate would refuse is

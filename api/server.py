@@ -3621,4 +3621,7 @@ def batch_query():
 if __name__ == '__main__':
     port = int(os.getenv('PORT', 5002))
     debug = os.getenv('DEBUG', 'false').lower() == 'true'
+    from agent_runtime import admin_run
+
+    admin_run.take_up_cut_runs()      # deploy/gunicorn.conf.py does it for the image's server
     app.run(host='0.0.0.0', port=port, debug=debug)

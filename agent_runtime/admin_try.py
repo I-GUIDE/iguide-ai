@@ -189,12 +189,7 @@ def stop(job_id: str, owner: str) -> Optional[Dict[str, Any]]:
 def _rebuild(job: admin_run.Job, dest: Path) -> List[str]:
     """The run's change on a fresh clone of its base, checked against the change that was graded.
     The files it touches. The clone's ``.git`` goes: its remote may be a URL with a login in it."""
-    admin_run.clone(job, dest)
-    files = admin_run._carry(job, dest)
-    admin_run._git(dest, "add", "-A")
-    built = admin_run._git(dest, "write-tree").strip()
-    if job.tree and built != job.tree:
-        raise admin_run.AdminRunError(f"the rebuilt change ({built[:12]}) is not the run's ({job.tree[:12]})")
+    files = admin_run.rebuild(job, dest)
     shutil.rmtree(dest / ".git", ignore_errors=True)
     return files
 

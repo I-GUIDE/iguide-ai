@@ -115,6 +115,8 @@ COPY .agents/ ./.agents/
 # .dockerignore excludes *.json and lets these back in. rag_pipeline/tests/test_profiles.py fails
 # if either line goes.
 COPY deploy/profiles/ ./deploy/profiles/
+# What the server does once it is up: it goes on with admin runs the last server left (stage 346).
+COPY deploy/gunicorn.conf.py ./deploy/
 # The two scripts a deployer runs INSIDE this container when turning the extraction bundle on
 # (docker-compose.extraction.yml). The build writes where AGENT_METHOD_LIBRARY_DIR points, and the
 # smoke test drives the real executor, so it sees the sandbox's library mount exactly as a turn
@@ -144,4 +146,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
 # is enabled — session memory + the LangGraph checkpointer are process-local, so >1 worker
 # without shared/persistent memory breaks multi-turn continuity. Threads are I/O concurrency
 # within each worker (they share process memory, so they don't affect that contract).
-CMD ["gunicorn", "--bind", "0.0.0.0:5002", "--threads", "4", "--timeout", "600", "--access-logfile", "-", "--error-logfile", "-", "api.server:app"]
+CMD ["gunicorn", "--config", "deploy/gunicorn.conf.py", "--bind", "0.0.0.0:5002", "--threads", "4", "--timeout", "600", "--access-logfile", "-", "--error-logfile", "-", "api.server:app"]

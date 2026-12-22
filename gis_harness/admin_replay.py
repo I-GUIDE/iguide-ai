@@ -200,7 +200,10 @@ def engine_record(job_id: Optional[str], owner: str) -> Dict[str, Any]:
     events = admin_run.events(job_id, owner) if job_id else None
     if not events:
         return {}
-    engine = next((e for e in reversed(events) if e.get("kind") == "engine"), {})
+    engines = [e for e in events if e.get("kind") == "engine"]
+    engine = engines[-1] if engines else {}
+    # Stage 346: a run goes on by itself after a failed check, so its pass may have taken several rounds.
+    went_on = [str(e.get("because")) for e in events if e.get("kind") == "note" and e.get("because") != "waiting"]
     checks = [str(e.get("text") or "")[:400] for e in events if e.get("kind") == "check"]
     try:
         limit = admin_engine.max_steps()
@@ -211,6 +214,7 @@ def engine_record(job_id: Optional[str], owner: str) -> Dict[str, Any]:
             "at_step_limit": engine.get("ended") == "step_limit" or (steps is not None and steps == limit),
             "checks": checks,
             "gate_rules_check": any(c.startswith("Before the run ends, the host read the change") for c in checks),
+            **({"went_on": went_on, "steps_in_all": sum(e.get("steps") or 0 for e in engines)} if went_on else {}),
             **({"error": engine["error"]} if engine.get("error") else {})}
 
 
@@ -392,6 +396,8 @@ def engine_cell(rec: Dict[str, Any]) -> str:
     parts = [f"{rec.get('steps')} steps" + (" (its limit)" if rec.get("at_step_limit") else "")]
     if rec.get("checks"):
         parts.append(f"{len(rec['checks'])} check(s) handed back")
+    if rec.get("went_on"):
+        parts.append(f"went on by itself {len(rec['went_on'])} time(s): {', '.join(rec['went_on'])}")
     return ", ".join(parts)
 
 

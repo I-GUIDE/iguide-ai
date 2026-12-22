@@ -17,8 +17,8 @@ export type AdminScope = 'plugin' | 'core';
 export const FINAL = new Set(['opened', 'graded', 'rejected', 'failed', 'stopped', 'needs_input']);
 /** The ended states a follow-up may continue (stage 175); an opened change is under review. */
 export const CONTINUABLE = new Set(['graded', 'rejected', 'failed', 'stopped', 'needs_input']);
-/** The states in which the engine can be stopped. */
-export const STOPPABLE = new Set(['queued', 'cloning', 'working']);
+/** The states in which a run can be stopped. */
+export const STOPPABLE = new Set(['queued', 'cloning', 'working', 'grading']);
 
 async function call(cfg: AgentConfig, path: string, init: RequestInit = {}): Promise<any> {
   return withTokenRetry(async () => {
@@ -48,7 +48,7 @@ export const getEvents = (cfg: AgentConfig, id: string, after: number): Promise<
 /** The admin's next message on an ended run: the engine continues the same change (stage 175). */
 export const sendMessage = (cfg: AgentConfig, id: string, text: string): Promise<AdminJob> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text }) });
-/** Stop the run's engine at its next step; what it wrote is kept. */
+/** End a run that is under way; what it wrote is kept. */
 export const stopRun = (cfg: AgentConfig, id: string): Promise<{ state: string }> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/stop`, { method: 'POST', body: '{}' });
 /** Open a graded dry run as a draft pull request, exactly as graded (stage 176). */

@@ -1607,6 +1607,18 @@ change says about itself:
 
 The run around it is `agent_runtime/admin_run.py` (stage 168): a fresh clone, an engine edits it (the agent's own loop with a repository toolset, `agent_runtime/admin_engine.py`, stage 173; never a CLI, stage 171), the host commits, the gate grades, and only a pass is opened as a draft pull request against `dev` (a dry run stops at the grade, state `graded`, with the pull request it would open as `pr_preview`; every run records a timeline the admin page shows live beside the chat, `GET /agent/admin/changes/<id>/events`, stage 174; the engine's own test call also runs the base's tests that load every plugin together, found by `registry()` in the file, once its package's tests pass, stage 177; an ended run takes a follow-up that continues the same change from its kept patch and is graded again, and a working engine can be stopped, stage 175; a graded dry run opens as it stands, only when the rebuilt tree is the graded one, stage 176) (`POST /agent/admin/changes`: an admin in token mode; in dev mode an I-GUIDE account with the admin role, or the configured API key, stage 172; local mode). The GitHub token reaches git only through the environment; keep it out of every argv. An admin who connects their own GitHub account (a GitHub App's user token, `agent_runtime/github_link.py`, stage 207; off unless `AGENT_GITHUB_APP_CLIENT_ID`, `_CLIENT_SECRET` and `AGENT_GITHUB_LINK_KEY` are set) authors their runs' commits and pull requests; the shared `AGENT_ADMIN_GITHUB_TOKEN` is the fallback. The return from GitHub is finished by the page with its own sign-in, never by a redirect to the API, because the account is kept only for the admin who started. A deployment grades in a fresh container of the agent's image with no network (`AGENT_ADMIN_TEST_IMAGE`, stage 170), and refuses runs without it; the grade includes the base commit's `validators_bench --fixtures --check`.
 
+**A run goes on by itself where the host can** (stage 346): after a failed check, with what each failing test
+printed; after the engine ran out of steps or its provider failed; and after a restart. At most
+`AGENT_ADMIN_AUTO_ROUNDS` times (3) after each thing the admin says, and never when the same checks fail twice.
+- **Whoever carries a run holds its lock** (`_claim`, on the run's timeline file). `take_up_cut_runs` goes on
+  with the runs nobody holds, once, as a server's worker starts (`deploy/gunicorn.conf.py`). Never call it
+  where the application is only imported: the tests and the gateway's front import it too.
+- **What a round is asked is on the job** (`ask`, `cut`), saved before the round starts, never an argument of
+  `run`: a run is taken up from its record alone. A new state needs a row in `DOING` and a way to go on.
+- **A child of a grade starts through `admin_gate.run_watched`,** so that Stop and a time limit end it, and a
+  container carries `TREE_LABEL`, so that the next server can end one whose server is gone.
+- **A change is built again only by `admin_run.rebuild`,** which refuses a tree that is not the kept one.
+
 **The engine's model reply is watched while it streams** (`agent_runtime/runaway_reply.py`, stage 305,
 the user's choice). At temperature 0 a Lumen reply can deliberate without end, never silent, so no
 timeout fires, and a retry of the same request loops the same way. A reply whose newest words

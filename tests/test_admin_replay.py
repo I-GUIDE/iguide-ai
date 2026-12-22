@@ -99,7 +99,20 @@ def test_a_row_records_how_the_engine_s_run_ended(tmp_path, monkeypatch):
     assert rec["steps"] == 60 and rec["step_limit"] == 60 and rec["at_step_limit"] is True
     assert len(rec["checks"]) == 1 and rec["checks"][0].startswith("Before the run ends") and len(rec["checks"][0]) <= 400
     assert rec["gate_rules_check"] is True
-    assert ar.engine_record("missing", "o") == {}
+    assert ar.engine_record("missing", "o") == {} and "went_on" not in rec
+
+
+def test_a_row_says_how_often_the_run_went_on_by_itself(monkeypatch):
+    """Stage 346: a pass on the third round is not the same result as one on the first."""
+    from agent_runtime import admin_run
+
+    events = [{"n": 1, "kind": "note", "because": "waiting"}, {"n": 2, "kind": "engine", "ok": True, "steps": 30},
+              {"n": 3, "kind": "note", "because": "checks"}, {"n": 4, "kind": "engine", "ok": True, "steps": 6},
+              {"n": 5, "kind": "note", "because": "restart"}]
+    monkeypatch.setattr(admin_run, "events", lambda job_id, owner=None, after=0: events)
+    rec = ar.engine_record("j1", "o")
+    assert rec["steps"] == 6 and rec["steps_in_all"] == 36 and rec["went_on"] == ["checks", "restart"]
+    assert ar.engine_cell(rec) == "6 steps, went on by itself 2 time(s): checks, restart"
 
 
 @needs_history

@@ -1123,3 +1123,90 @@ def test_a_tests_own_identity_outranks_the_grading_trees(repo, tmp_path):
         assert g("log", "-1", "--format=%an <%ae>") == "Admin <admin@example.org>"
     finally:
         git(repo, "worktree", "prune")
+
+
+# --- stage 346: what a failed grade says, and a grade that can be stopped ------------------------
+
+FAILED = """
+def test_one():
+    print("before it")
+    assert 6 * 7 == 41
+"""
+
+
+def test_a_failing_test_s_output_is_kept_and_only_its_end(tmp_path):
+    (tmp_path / "test_x.py").write_text(FAILED)
+    code, text, junit = ag._run_reported(ag.local_runner, tmp_path, ["test_x.py"], 60, "n")
+    got = ag.parse_pytest(text, code, junit=junit)
+    kept, = got["failures"]
+    assert kept["test"] == "test_x.py::test_one" and "assert (6 * 7) == 41" in kept["output"]
+    many = "".join(f'<testcase classname="t" name="n{i}"><failure>{"x" * 5000}the end</failure></testcase>'
+                   for i in range(20))
+    got = ag.parse_pytest("", 1, junit=f"<testsuite>{many}</testsuite>")
+    assert len(got["failing"]) == 20 and len(got["failures"]) == ag.FAILURES_KEPT
+    assert all(len(f["output"]) == ag.FAILURE_CHARS and f["output"].endswith("the end") for f in got["failures"])
+    assert "failures" not in ag.parse_pytest("", 0, junit='<testsuite><testcase classname="t" name="a"/></testsuite>')
+
+
+def test_what_a_failed_grade_says_to_whoever_fixes_it():
+    front = {"tsc": {"ok": False, "tail": "TS2322: no"}, "own_checks": [{"name": "check:new", "ok": True}],
+             "base_checks": [{"name": "check:a", "ok": False, "excused": True, "tail": "excused"},
+                             {"name": "check:b", "ok": False, "tail": "b is wrong"}]}
+    report = {"reasons": ["the base commit's tests fail"], "frontend": front, "tests": {
+        "base_suite": {"failing": ["t::old", "t::new"], "fail_on_base_too": ["t::old"],
+                       "failures": [{"test": "t::new", "output": "assert 1 == 2"}]},
+        "harness": [{"name": "validators", "ok": False, "summary": "1 of 9", "tail": "row 4 differs"},
+                    {"name": "fine", "ok": True, "summary": "9 of 9"}]}}
+    assert ag.failing(report) == ["check:b", "t::new", "t::old", "tsc", "validators"]
+    said = ag.findings(report)
+    for line in ("- the base commit's tests fail", "t::new printed, at its end:\nassert 1 == 2",
+                 "validators printed, at its end:\nrow 4 differs", "tsc printed, at its end:\nTS2322: no",
+                 "check:b printed, at its end:\nb is wrong"):
+        assert line in said, line
+    assert "excused" not in said and "9 of 9" not in said
+    assert ag.findings(report, limit=40).endswith("(cut here)")
+    assert ag.engine_can_act(report)
+    only_old = {"tests": {"base_suite": {"failing": ["t::old"], "fail_on_base_too": ["t::old"]}}}
+    assert not ag.engine_can_act(only_old), "it fails without the change too"
+    assert not ag.engine_can_act({"reasons": ["outside the plugin scope"]}), "nothing ran"
+
+
+def test_a_child_of_a_grade_ends_with_its_turn_and_at_its_time_limit(tmp_path):
+    import threading
+    import time
+
+    from agent_runtime import turn_control
+
+    shell = "echo said; sleep 30 & wait"                # a grandchild keeps the pipe open
+    began = time.monotonic()
+    code, text = ag.local_runner(tmp_path, ["-c", "import time; print('x', flush=True); time.sleep(30)"], 1)
+    assert code == 124 and "did not finish" in text
+    turn = turn_control.begin("admin-1")
+    threading.Timer(0.5, turn.event.set).start()
+    with turn_control.bound(turn), pytest.raises(turn_control.TurnCancelled):
+        ag.run_watched(["sh", "-c", shell], 30)
+    turn_control.end(turn)
+    assert time.monotonic() - began < 10
+    assert ag.run_watched(["sh", "-c", "echo out; echo err >&2; exit 3"], 30) == (3, "out\n", "err\n")
+
+
+def test_only_the_containers_of_the_run_are_ended(monkeypatch, tmp_path):
+    """One is found by the tree it works on, which is on the container itself."""
+    from agent_runtime import fork_safe
+
+    run, other = tmp_path / "aaaaaaaaaaaa", tmp_path / "aaaaaaaaaaaab"
+    argv = ag.container_argv("agent:img", run / "admin-gate-x" / "tree", ["-m", "pytest"], "n1")
+    assert argv[argv.index("--label") + 1] == f"{ag.TREE_LABEL}={run}/admin-gate-x/tree"
+    killed = []
+
+    def docker(argv, **kw):
+        if argv[1] == "ps":
+            assert f"label={ag.TREE_LABEL}" in argv
+            return subprocess.CompletedProcess(argv, 0, f"c1 {run}/admin-gate-x/tree\nc2 {other}/t\nc3 \n", "")
+        killed.append(argv[1:])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(ag.shutil, "which", lambda name: "/usr/bin/docker")
+    monkeypatch.setattr(fork_safe, "run", docker)
+    ag.end_containers(run)
+    assert killed == [["kill", "c1"]]

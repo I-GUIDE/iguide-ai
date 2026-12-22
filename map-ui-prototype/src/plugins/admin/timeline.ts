@@ -11,7 +11,7 @@ export interface AdminEvent {
   steps?: number; package?: string | null; written?: string[];
   verdict?: string; reasons?: string[]; head?: string; branch?: string; base?: string;
   round?: number; files?: string[]; partial?: boolean;
-  reason?: string; chars?: number; attempt?: number; temperature?: number | string | null;
+  because?: string; reason?: string; chars?: number; attempt?: number; temperature?: number | string | null;
 }
 
 export interface ToolRow {
@@ -53,13 +53,15 @@ export function buildRows(events: AdminEvent[]): Row[] {
     else if (e.kind === 'engine') rows.push({ type: 'engine', key, ok: !!e.ok, steps: e.steps || 0, written: e.written || [], error: e.error, t: e.t });
     else if (e.kind === 'graded') rows.push({ type: 'graded', key, verdict: e.verdict || 'fail', reasons: e.reasons || [], t: e.t });
     else if (e.kind === 'cloned') rows.push({ type: 'note', key, text: `Cloned at ${(e.base || '').slice(0, 12)}`, t: e.t });
-    else if (e.kind === 'committed') rows.push({ type: 'note', key, text: `Committed ${(e.head || '').slice(0, 12)} on ${e.branch || 'a branch'}${e.partial ? ' (what was written before the stop, not graded)' : ''}`, t: e.t });
+    else if (e.kind === 'committed') rows.push({ type: 'note', key, text: `Committed ${(e.head || '').slice(0, 12)} on ${e.branch || 'a branch'}${e.partial ? ' (what was written before it broke off, not graded)' : ''}`, t: e.t });
     else if (e.kind === 'user' && e.text) rows.push({ type: 'user', key, text: e.text, round: e.round || 2, t: e.t });
     else if (e.kind === 'carried') {
       const n = (e.files || []).length;
       rows.push({ type: 'note', key, text: n ? `Carried the change so far into the clone: ${n} file${n === 1 ? '' : 's'}` : 'There was no change to carry; starting from the base', t: e.t });
     } else if (e.kind === 'promote') rows.push({ type: 'note', key, text: 'Opening the graded change as it stands: no engine and no grade run again', t: e.t });
-    else if (e.kind === 'stop') rows.push({ type: 'note', key, text: 'Stop requested: the engine stops at its next step', t: e.t });
+    else if (e.kind === 'stop') rows.push({ type: 'note', key, text: 'Stop requested', t: e.t });
+    // What the run says of itself: it waits for its turn, or goes on by itself and why (stage 346).
+    else if (e.kind === 'note' && e.text) rows.push({ type: 'note', key, text: e.text, t: e.t });
     else if (e.kind === 'runaway') rows.push({ type: 'note', key, text: runawayText(e), t: e.t });
   }
   return rows;

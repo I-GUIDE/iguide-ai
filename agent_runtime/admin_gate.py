@@ -40,6 +40,7 @@ import logging
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -1133,9 +1134,16 @@ def _junit_nodeid(classname: str, name: str) -> str:
     return f"{classname.replace('.', '/')}.py::{name}" if classname else name
 
 
+#: How many failing tests a report keeps the output of, and how much of each. The end is kept:
+#: pytest prints the assertion last.
+FAILURES_KEPT = 8
+FAILURE_CHARS = 1500
+
+
 def read_junit(text: str) -> List[Dict[str, str]]:
-    """``[{classname, name, outcome}]`` from a junit report, outcome one of passed, failed, errors,
-    skipped. Raises ``ValueError`` on a report that does not parse."""
+    """``[{classname, name, outcome, text?}]`` from a junit report, outcome one of passed, failed,
+    errors, skipped; ``text`` is what a failing test printed. Raises ``ValueError`` on a report that
+    does not parse."""
     import xml.etree.ElementTree as ET
 
     root = ET.fromstring(text)
@@ -1144,8 +1152,12 @@ def read_junit(text: str) -> List[Dict[str, str]]:
         tags = {child.tag for child in case}
         outcome = ("failed" if "failure" in tags else "errors" if "error" in tags
                    else "skipped" if "skipped" in tags else "passed")
-        rows.append({"classname": case.get("classname") or "", "name": case.get("name") or "",
-                     "outcome": outcome})
+        row = {"classname": case.get("classname") or "", "name": case.get("name") or "",
+               "outcome": outcome}
+        for child in case:
+            if child.tag in ("failure", "error"):
+                row["text"] = (child.text or child.get("message") or "").strip()[-FAILURE_CHARS:]
+        rows.append(row)
     return rows
 
 
@@ -1197,8 +1209,8 @@ def parse_pytest(output: str, returncode: int, *, junit: Optional[str] = None,
             excused_ids.append(_junit_nodeid(row["classname"], row["name"]))
             continue
         counts[row["outcome"]] += 1
-    failing = [_junit_nodeid(r["classname"], r["name"]) for r in rows
-               if r["outcome"] in ("failed", "errors") and not is_excused(r)][:40]
+    failed = [r for r in rows if r["outcome"] in ("failed", "errors") and not is_excused(r)]
+    failing = [_junit_nodeid(r["classname"], r["name"]) for r in failed][:40]
     missing: List[str] = []
     if rows and expected is not None:
         seen = {(r["classname"], r["name"]) for r in rows}
@@ -1224,6 +1236,9 @@ def parse_pytest(output: str, returncode: int, *, junit: Optional[str] = None,
         out["summary"] = reason + (f"; the output's last line: {summary}" if summary else "")
     result = {**counts, **out, "ok": not reason, "verdict_reason": reason, "failing": failing,
               "missing": missing[:40], "missing_count": len(missing)}
+    if failed:                       # what each one printed, for whoever has to fix it (stage 346)
+        result["failures"] = [{"test": _junit_nodeid(r["classname"], r["name"]), "output": r.get("text", "")}
+                              for r in failed[:FAILURES_KEPT]]
     if excused_ids:
         result.update(excused=excused_ids[:100], excused_count=len(excused_ids))
     return result
@@ -1274,19 +1289,41 @@ HARNESS_CHECKS: Tuple[Tuple[str, str, List[str]], ...] = (
 IMAGE_ENV = "AGENT_ADMIN_TEST_IMAGE"
 
 
+def run_watched(argv: Sequence[str], timeout: float, **kwargs: Any) -> Tuple[int, str, str]:
+    """``(returncode, stdout, stderr)`` of one child, ended as soon as the run it belongs to is
+    stopped (stage 346). One child of a grade works for up to twenty minutes, and a Stop read only
+    between children waited for it. Raises ``TurnCancelled`` then, and ``TimeoutExpired`` past
+    ``timeout``, with the child dead."""
+    from agent_runtime import fork_safe, turn_control
+
+    child = fork_safe.popen(list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kwargs)
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            out, err = child.communicate(timeout=turn_control.POLL_S)
+            return child.returncode, out or "", err or ""
+        except subprocess.TimeoutExpired:
+            if not turn_control.cancel_requested() and time.monotonic() < deadline:
+                continue
+        # Waited for, not read to its end: a grandchild may still hold the pipes open.
+        child.kill()
+        child.wait()
+        child.stdout.close()
+        child.stderr.close()
+        turn_control.raise_if_cancelled()
+        raise subprocess.TimeoutExpired(list(argv), timeout)
+
+
 def local_runner(tree: Path, argv: List[str], timeout: int) -> Tuple[int, str]:
     """``python <argv>`` inside ``tree`` with this interpreter and a scrubbed environment. The
     branch's code runs in this process's container, with its network: for a developer's machine
     (local mode), not a deployment."""
-    from agent_runtime import fork_safe
-
     env = scrubbed_env({"PYTHONPATH": str(tree), "PYTHONDONTWRITEBYTECODE": "1"})
     try:
-        done = fork_safe.run([sys.executable, *argv], cwd=str(tree), env=env, capture_output=True,
-                             text=True, timeout=timeout)
+        code, out, err = run_watched([sys.executable, *argv], timeout, cwd=str(tree), env=env)
     except Exception as exc:  # noqa: BLE001 - a timeout or a start failure is a failed run
         return 124, f"the run did not finish: {type(exc).__name__}: {exc}"
-    return done.returncode, (done.stdout or "") + (done.stderr or "")[-2000:]
+    return code, out + err[-2000:]
 
 
 USER_ENV = "AGENT_ADMIN_TEST_USER"
@@ -1316,13 +1353,36 @@ def grading_user(tree: Path) -> str:
     return f"{os.getuid()}:{os.getgid()}"
 
 
+#: Which tree a grading container works on, on the container itself, so that the containers of a run
+#: whose process has gone can be found (stage 346).
+TREE_LABEL = "iguide.admin.tree"
+
+
+def end_containers(folder: Path) -> None:
+    """Stop the grading containers still at work under ``folder``. Docker runs them, so one outlives
+    an agent that restarted under it."""
+    from agent_runtime import fork_safe
+
+    if not shutil.which("docker"):
+        return
+    try:
+        seen = fork_safe.run(["docker", "ps", "--filter", f"label={TREE_LABEL}", "--format",
+                              '{{.ID}} {{.Label "%s"}}' % TREE_LABEL], capture_output=True, text=True, timeout=30)
+        for line in (seen.stdout or "").splitlines():
+            container, _, tree = line.partition(" ")
+            if tree.startswith(f"{folder}/"):
+                fork_safe.run(["docker", "kill", container], capture_output=True, timeout=30)
+    except Exception:  # noqa: BLE001 - it ends by itself, later
+        logger.warning("admin gate: containers under %s could not be ended", folder, exc_info=True)
+
+
 def container_argv(image: str, tree: Path, argv: List[str], name: str,
                    user: Optional[str] = None) -> List[str]:
     """``docker run`` argv for one grading run: the agent's own image (its interpreter and
     packages), the tree as /work, **no network**, nothing else of the host (stage 170). The branch's
     code runs when the tests import it; here it can reach nothing."""
     return [
-        "docker", "run", "--rm", "--init", "--name", name,
+        "docker", "run", "--rm", "--init", "--name", name, "--label", f"{TREE_LABEL}={tree}",
         "--network", "none",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--read-only", "--tmpfs", "/tmp:rw,size=1g,exec",
@@ -1348,12 +1408,13 @@ def container_runner(image: str) -> Runner:
         name = f"admin-gate-{os.urandom(6).hex()}"
         try:
             user = grading_user(tree)
-            done = fork_safe.run(container_argv(image, tree, argv, name, user), capture_output=True,
-                                 text=True, timeout=timeout + 30)
-        except Exception as exc:  # noqa: BLE001 - a timeout or a start failure is a failed run
+            code, out, err = run_watched(container_argv(image, tree, argv, name, user), timeout + 30)
+        except BaseException as exc:  # noqa: BLE001 - a stop too: Docker's CLI ending does not end it
             fork_safe.run(["docker", "kill", name], capture_output=True)
+            if not isinstance(exc, Exception):
+                raise
             return 124, f"the run did not finish: {type(exc).__name__}: {exc}"
-        return done.returncode, (done.stdout or "") + (done.stderr or "")[-2000:]
+        return code, out + err[-2000:]
 
     return run
 
@@ -1496,6 +1557,7 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
             lines = [ln for ln in text.strip().splitlines() if ln.strip()]
             out["harness"].append({"name": name, "ok": code == 0, "returncode": code,
                                    "summary": (lines[-1] if lines else "")[:200],
+                                   **({"tail": text.strip()[-FAILURE_CHARS:]} if code else {}),
                                    "seconds": round(time.monotonic() - started, 1)})
     finally:
         try:
@@ -1903,6 +1965,47 @@ def review_notes(report: Dict[str, Any]) -> List[str]:
     return notes
 
 
+def _failed_checks(report: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The harness and frontend checks that failed, as ``{name, tail}``."""
+    front = report.get("frontend") or {}
+    rows = [*((report.get("tests") or {}).get("harness") or []),
+            *([{**front["tsc"], "name": "tsc"}] if front.get("tsc") else []),
+            *[r for r in front.get("base_checks") or [] if not r.get("excused")],
+            *(front.get("own_checks") or [])]
+    return [r for r in rows if not r.get("ok")]
+
+
+def failing(report: Dict[str, Any]) -> List[str]:
+    """What failed in a grade, by name: tests, harness checks, frontend checks. Empty when the change
+    was refused before anything ran, or when a run broke off and named nothing."""
+    tests = report.get("tests") or {}
+    names = [t for part in ("base_suite", "own_tests", "rewritten_tests")
+             for t in (tests.get(part) or {}).get("failing") or []]
+    return sorted({*names, *(r["name"] for r in _failed_checks(report))})
+
+
+def engine_can_act(report: Dict[str, Any]) -> bool:
+    """Whether a failed grade is something the engine can do something about by itself: a named check
+    ran on the change and failed, and at least one of them passes without the change. The paths a
+    change touches and its entry are not: the engine was told those before it finished."""
+    suite = (report.get("tests") or {}).get("base_suite") or {}
+    return bool(set(failing(report)) - set(suite.get("fail_on_base_too") or []))
+
+
+def findings(report: Dict[str, Any], limit: int = 12_000) -> str:
+    """What a failed grade found, for the engine that has to fix it: each reason, then the end of what
+    each failing check printed."""
+    tests = report.get("tests") or {}
+    parts = ["\n".join(f"- {r}" for r in report.get("reasons") or [])]
+    for part in ("base_suite", "rewritten_tests", "own_tests"):
+        parts += [f"{f['test']} printed, at its end:\n{f['output']}"
+                  for f in (tests.get(part) or {}).get("failures") or []]
+    parts += [f"{r['name']} printed, at its end:\n{r.get('tail') or r.get('summary') or ''}"
+              for r in _failed_checks(report)]
+    text = "\n\n".join(p for p in parts if p)
+    return text if len(text) <= limit else text[:limit] + "\n(cut here)"
+
+
 def render(report: Dict[str, Any]) -> str:
     """The gate's report as the text attached to a pull request."""
     lines = [f"## Host gate: {report['verdict'].upper()}", "",
@@ -2000,6 +2103,6 @@ def render(report: Dict[str, Any]) -> str:
 
 
 __all__ = ["ARCH_DOC", "GateError", "reach", "package_reach", "junit_key", "read_junit", "PACKAGES_DIR", "PACKAGE_TESTS_DIR", "PROTECTED", "changes",
-           "classify", "container_argv", "core_path_reason", "core_reach", "core_reasons", "doc_verdict", "GUARD_TESTS", "HELD", "held_label", "held_paths", "is_own_test", "is_test_file", "own_tests", "review_notes", "rewritten_tests", "scope_reasons", "UNGRADED", "container_runner", "default_runner", "doc_rule", "gate", "grading_user",
+           "classify", "container_argv", "core_path_reason", "core_reach", "core_reasons", "doc_verdict", "GUARD_TESTS", "HELD", "held_label", "held_paths", "is_own_test", "is_test_file", "own_tests", "review_notes", "rewritten_tests", "scope_reasons", "UNGRADED", "container_runner", "default_runner", "doc_rule", "end_containers", "engine_can_act", "failing", "findings", "gate", "grading_user",
            "local_runner", "parse_pytest", "prepare_tree",
-           "protected_label", "render", "run_tests", "scrubbed_env"]
+           "protected_label", "render", "run_tests", "run_watched", "scrubbed_env"]

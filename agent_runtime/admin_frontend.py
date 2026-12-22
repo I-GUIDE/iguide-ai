@@ -39,6 +39,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from agent_runtime import admin_gate
+
 FRONTEND = "map-ui-prototype"
 IMAGE_ENV = "AGENT_ADMIN_FRONTEND_IMAGE"
 APP = "/opt/frontend/app"
@@ -186,18 +188,15 @@ class LocalRunner:
         return hashlib.sha256(lock.read_bytes()).hexdigest() if lock.is_file() else None
 
     def run(self, tree: Path, command: str, timeout: int) -> Tuple[int, str]:
-        from agent_runtime import admin_gate, fork_safe
-
         link = tree.parent / "node_modules"
         if not link.exists():
             link.symlink_to(self.modules, target_is_directory=True)
         env = admin_gate.scrubbed_env({"PATH": f"{self.modules / '.bin'}{os.pathsep}{os.environ.get('PATH', '')}"})
         try:
-            done = fork_safe.run(["sh", "-c", command], cwd=str(tree), env=env, capture_output=True,
-                                 text=True, timeout=timeout)
+            code, out, err = admin_gate.run_watched(["sh", "-c", command], timeout, cwd=str(tree), env=env)
         except Exception as exc:  # noqa: BLE001 - a timeout or a start failure is a failed check
             return 124, f"the check did not finish: {type(exc).__name__}: {exc}"
-        return done.returncode, ((done.stdout or "") + (done.stderr or ""))[-TAIL:]
+        return code, (out + err)[-TAIL:]
 
 
 class ContainerRunner:
@@ -211,7 +210,7 @@ class ContainerRunner:
     def argv(self, tree: Path, command: str, name: str) -> List[str]:
         user = (os.getenv("AGENT_ADMIN_TEST_USER") or "1000:1000").strip()
         return [
-            "docker", "run", "--rm", "--init", "--name", name,
+            "docker", "run", "--rm", "--init", "--name", name, "--label", f"{admin_gate.TREE_LABEL}={tree}",
             "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--read-only", "--tmpfs", "/tmp:rw,size=512m,exec",
             "--tmpfs", f"{APP}/node_modules:rw,size=512m,exec,mode=1777",
@@ -226,11 +225,13 @@ class ContainerRunner:
         from agent_runtime import fork_safe
 
         try:
-            done = fork_safe.run(argv, capture_output=True, text=True, timeout=timeout + 30)
-        except Exception as exc:  # noqa: BLE001
+            code, out, err = admin_gate.run_watched(argv, timeout + 30)
+        except BaseException as exc:  # noqa: BLE001 - a stop too: Docker's CLI ending does not end it
             fork_safe.run(["docker", "kill", name], capture_output=True)
+            if not isinstance(exc, Exception):
+                raise
             return 124, f"the check did not finish: {type(exc).__name__}: {exc}"
-        return done.returncode, ((done.stdout or "") + (done.stderr or ""))[-TAIL:]
+        return code, (out + err)[-TAIL:]
 
     def run(self, tree: Path, command: str, timeout: int) -> Tuple[int, str]:
         name = f"admin-front-{os.urandom(6).hex()}"
