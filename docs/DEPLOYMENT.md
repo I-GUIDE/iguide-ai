@@ -193,6 +193,9 @@ code connects to, does not hold the model keys.
   `AGENT_ADMIN_FRONTEND_IMAGE` and `AGENT_VIEW_CHECK_IMAGE` to agent-api and to code-exec, so set them there, build the images on
   that host and recreate both. Where one is missing, admin mode's page says which. With an agent per user, `AGENT_POOL_ENV`
   has to list `AGENT_VIEW_CHECK_IMAGE`, or create mode does not open a draft's page.
+- **A change's checks run at the same time** (stage 356), and the agent's own tests in as many parts as the host has room
+  for: three quarters of its processors, 2 GB of free memory for each, at most 8. `AGENT_ADMIN_TEST_PARTS` in `.env`
+  sets another number. Users' turns come first where both want the processors.
 - **A deployment can hold admin mode to plugins** (stage 355): `"admin": {"scope": "plugin"}` in the profile that
   `AGENT_PROFILE` names. Without it, an admin's change may touch all that can be checked. The page says which.
 - **Users' own keys need a key pair.** `python -m gateway.egress.keys` prints one. The private half

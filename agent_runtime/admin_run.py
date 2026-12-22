@@ -330,8 +330,8 @@ def auto_rounds() -> int:
 
 
 def _place(job: Job) -> Any:
-    """One of the places for a run at work, waited for while others hold them all. A grade takes a
-    server's processors for a quarter of an hour, so runs take turns."""
+    """One of the places for a run at work, waited for while others hold them all. A grade keeps many of
+    a server's processors busy for minutes, so runs take turns."""
     said = False
     while True:
         for n in range(_setting(PLACES_ENV, 2, 1)):
@@ -955,7 +955,7 @@ def _round(job: Job, engine: Engine, opener: "Opener", gate_kwargs: Dict[str, An
             _leave(job, "grading")
             try:
                 job.report = admin_gate.gate(work, job.base, job.head, **{
-                    "work_root": folder, "scope": job.scope,
+                    "work_root": folder, "scope": job.scope, "times": _work_root() / "test-times.json",
                     "on_check": lambda name, ok=None: record_event(job, "checking", name=name, ok=ok), **gate_kwargs})
             except admin_containers.NoContainer as exc:           # nothing was found out about the change
                 raise _Short("failed", f"the change could not be checked: {exc}", because="unchecked", grade=True,
@@ -1305,11 +1305,8 @@ def _checks_s() -> Optional[float]:
             report = json.loads(path.read_text(encoding="utf-8")).get("report") or {}
         except (OSError, ValueError):
             continue
-        tests = report.get("tests") or {}
-        parts = [tests.get("base_suite"), tests.get("own_tests"), *(tests.get("harness") or []), report.get("frontend")]
-        took = sum(float(part.get("seconds") or 0) for part in parts if part)
-        if took:
-            return round(took, 1)
+        if report.get("seconds"):
+            return report["seconds"]
     return None
 
 

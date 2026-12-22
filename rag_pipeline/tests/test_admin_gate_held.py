@@ -17,7 +17,8 @@ import pytest
 
 from agent_runtime import admin_gate as ag
 
-from .test_admin_gate import CORE_CHANGE, TARGETS, change, repo  # noqa: F401
+from .test_admin_gate import TARGETS, change, repo  # noqa: F401
+from .test_admin_gate_core import CORE_CHANGE
 
 HELD_PATHS = {
     "agent_runtime/supervisor/graph.py": "the answer checks",

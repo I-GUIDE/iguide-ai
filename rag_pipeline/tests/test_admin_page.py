@@ -31,7 +31,8 @@ def test_the_timeline_says_which_check_runs(source, monkeypatch):  # noqa: F811
     job = a_run(engine_writing({**PLUGIN, INIT: "def double(x):\n    return x * 3\n"}))
     assert job["state"] == "rejected"
     told = [(e["name"], e["ok"]) for e in ar.events(job["id"]) if e["kind"] == "checking"]
-    assert told == [("base_suite", None), ("base_suite", True), ("own_tests", None), ("own_tests", False)]
+    assert len(told) == 4 and [ok for name, ok in told if name == "base_suite"] == [None, True]
+    assert [ok for name, ok in told if name == "own_tests"] == [None, False], "both at once, and each said to end"
 
 
 def test_the_list_says_what_a_change_is_proposed_to(page, grades, monkeypatch):  # noqa: F811
@@ -39,10 +40,7 @@ def test_the_list_says_what_a_change_is_proposed_to(page, grades, monkeypatch): 
     at = "/agent/admin/changes"
     assert client.get(at).json["about"] == {"repo": "example/repo", "base": "dev", "scope": "core",
                                             "page": False, "checks_s": None, "why_not": ""}
-    timed = grade()
-    timed["tests"]["base_suite"]["seconds"] = 61.0
-    timed["tests"].update(own_tests={"ok": True, "seconds": 2.5}, harness=[{"name": "validators_bench", "seconds": 1.0}])
-    grades.append(timed)
+    grades.append({**grade(), "seconds": 64.5})
     a_run(scripted({"write": PLUGIN}))
     assert client.get(at).json["about"]["checks_s"] == 64.5, "how long to wait, from the last time"
 
@@ -60,8 +58,8 @@ def test_the_last_checks_that_ran_say_how_long_they_take(source):  # noqa: F811
         path.write_text(json.dumps({"id": name, "report": report}))
         os.utime(path, (1_700_000_000 - age, 1_700_000_000 - age))
 
-    record("a" * 12, 30, {"tests": {"base_suite": {"seconds": 900}}})
-    record("b" * 12, 20, {"tests": {"base_suite": {"seconds": 40}}, "frontend": {"seconds": 8}})
+    record("a" * 12, 30, {"seconds": 900})
+    record("b" * 12, 20, {"seconds": 48})
     record("c" * 12, 10, {"tests": {"skipped": "the change failed the gate before the tests"}})
     (ar._jobs_dir() / "half.json").write_text("{")
     assert ar._checks_s() == 48

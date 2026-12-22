@@ -20,7 +20,8 @@ change says about itself:
    file restored from the base: the test directories, the harness, every ``conftest.py`` and
    pytest configuration file. A change that edits a test, deletes one, or adds a ``conftest.py``
    that skips them cannot move its own grade. The package's own new tests are run separately and
-   reported; they have to pass, and they are not the grade.
+   reported; they have to pass, and they are not the grade. The suite runs in parts, beside every
+   other check, each in a tree of its own (stage 356).
 
 The branch's own code runs when the tests import it, inside the grading process (stage 184). So
 the grade is pytest's junit report, not the output's last line, which an exit hook can forge;
@@ -29,13 +30,14 @@ reads the package's source and fails one that reaches outside itself (the test r
 another module's attributes). What this still does NOT defend against: code written to evade the
 reading, or a package that behaves differently under test. Scope keeps that code to one reviewed
 directory, the report says so, and a person merges. The run uses an environment with every credential-shaped
-variable removed; the admin run (a later stage) gives it a container with no network.
+variable removed, and a deployment gives it a container with no network (stage 170).
 
 ``gate()`` returns a report; ``render()`` turns it into the text attached to the pull request.
 """
 from __future__ import annotations
 
 import fnmatch
+import json
 import logging
 import os
 import re
@@ -43,7 +45,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from collections import Counter
+from contextlib import suppress
+from contextvars import copy_context
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -1148,8 +1155,8 @@ FAILURES_KEPT = 8
 FAILURE_CHARS = 1500
 
 
-def read_junit(text: str) -> List[Dict[str, str]]:
-    """``[{classname, name, outcome, text?}]`` from a junit report, outcome one of passed, failed,
+def read_junit(text: str) -> List[Dict[str, Any]]:
+    """``[{classname, name, time, outcome, text?}]`` from a junit report, outcome one of passed, failed,
     errors, skipped; ``text`` is what a failing test printed. Raises ``ValueError`` on a report that
     does not parse."""
     import xml.etree.ElementTree as ET
@@ -1161,7 +1168,7 @@ def read_junit(text: str) -> List[Dict[str, str]]:
         outcome = ("failed" if "failure" in tags else "errors" if "error" in tags
                    else "skipped" if "skipped" in tags else "passed")
         row = {"classname": case.get("classname") or "", "name": case.get("name") or "",
-               "outcome": outcome}
+               "time": float(case.get("time") or 0), "outcome": outcome}
         for child in case:
             if child.tag in ("failure", "error"):
                 row["text"] = (child.text or child.get("message") or "").strip()[-FAILURE_CHARS:]
@@ -1172,39 +1179,53 @@ def read_junit(text: str) -> List[Dict[str, str]]:
 def parse_pytest(output: str, returncode: int, *, junit: Optional[str] = None,
                  expected: Optional[Sequence[str]] = None,
                  excused: Sequence[str] = ()) -> Dict[str, Any]:
-    """A pytest run's result.
-
-    Without ``junit``, from the summary line and the return code: what the engine's own test call
-    reads (stage 173). The GRADE passes ``junit``, pytest's report of the run, and then the counts
-    come from it and not from the output (stage 184): the branch's code runs in that process, and
-    an exit hook it registers can print a passing summary and exit 0 after pytest has finished.
-    ``expected`` is the base commit's collected test ids: each one has to be in the report, so a
-    run that ended early, or a package that made tests vanish, does not pass on what did run.
-    ``junit=""`` means the run left no report. ``excused`` names test FILES the change rewrote
-    (stage 190): a failure in one of them is listed as ``excused``, for a person, and is not
-    counted against the grade."""
+    """A pytest run's result. Without ``junit``, from the summary line and the return code: what the
+    engine's own test call reads (stage 173). With it, as a grade reads one (``read_runs``)."""
+    if junit is not None:
+        return read_runs([(returncode, output, junit)], expected=expected, excused=excused)
     counts = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0}
-    tail = [ln for ln in output.strip().splitlines() if ln.strip()][-1:] or [""]
-    summary = tail[0].strip("= ")[:200]
-    out: Dict[str, Any] = {"returncode": returncode, "summary": summary}
-    if junit is None:
-        for number, word in _SUMMARY.findall(tail[0]):
-            key = "errors" if word.startswith("error") else word
-            if key in counts:
-                counts[key] = int(number)
-        failing = [ln.split(" ", 1)[1].split(" - ")[0].strip() for ln in output.splitlines()
-                   if ln.startswith(("FAILED ", "ERROR "))][:40]
-        ok = returncode == 0 and counts["failed"] == 0 and counts["errors"] == 0 and counts["passed"] > 0
-        return {**counts, **out, "ok": ok, "failing": failing}
+    summary = _last_line(output)
+    for number, word in _SUMMARY.findall(summary):
+        key = "errors" if word.startswith("error") else word
+        if key in counts:
+            counts[key] = int(number)
+    failing = [ln.split(" ", 1)[1].split(" - ")[0].strip() for ln in output.splitlines()
+               if ln.startswith(("FAILED ", "ERROR "))][:40]
+    ok = returncode == 0 and counts["failed"] == 0 and counts["errors"] == 0 and counts["passed"] > 0
+    return {**counts, "returncode": returncode, "summary": summary, "ok": ok, "failing": failing}
+
+
+def _last_line(output: str) -> str:
+    return next((ln.strip("= ")[:200] for ln in reversed(output.splitlines()) if ln.strip()), "")
+
+
+def read_runs(runs: Sequence[Tuple[int, str, str]], *, expected: Optional[Sequence[str]] = None,
+              excused: Sequence[str] = ()) -> Dict[str, Any]:
+    """The result of a graded suite from ``(returncode, output, junit)`` of each run it took: one, or the
+    parts it was dealt into (stage 356).
+
+    ``junit`` is pytest's report of the run, "" when it left none, and the counts come from it and not
+    from the output (stage 184): the branch's code runs in that process, and an exit hook it registers
+    can print a passing summary and exit 0 after pytest has finished. ``expected`` is the base commit's
+    collected test ids: each one has to be in a report, so a run that ended early, or a package that made
+    tests vanish, does not pass on what did run. ``excused`` names test FILES the change rewrote
+    (stage 190): a failure in one of them is listed as ``excused``, for a person, and is not counted
+    against the grade."""
+    counts = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0}
+    said = " | ".join(line for line in (_last_line(output) for _, output, _ in runs) if line)
+    out: Dict[str, Any] = {"returncode": next((code for code, _, _ in runs if code), 0), "summary": said}
     reason = ""
     rows: List[Dict[str, str]] = []
-    if not junit:
-        reason = "the run left no report: it ended before pytest finished"
-    else:
+    for n, (_, _, junit) in enumerate(runs, 1):
+        which = "the run" if len(runs) == 1 else f"part {n} of {len(runs)}"
+        if not junit:
+            reason = reason or f"{which} left no report: it ended before pytest finished"
+            continue
         try:
-            rows = read_junit(junit)
+            rows += read_junit(junit)
         except Exception as exc:  # noqa: BLE001 - an unreadable report is a failed run
-            reason = f"the run's report does not parse ({type(exc).__name__})"
+            reason = reason or f"{which}'s report does not parse ({type(exc).__name__})"
+    lost = reason
     modules = tuple(_module_of(p) for p in excused)
 
     def is_excused(row: Dict[str, str]) -> bool:
@@ -1230,18 +1251,19 @@ def parse_pytest(output: str, returncode: int, *, junit: Optional[str] = None,
             reason = f"{len(missing)} of the base commit's tests did not run"
         elif not counts["passed"] and not excused_ids:
             reason = "nothing passed"
-        elif returncode != 0 and not (excused_ids and returncode == 1):
-            reason = f"pytest exited {returncode}"
+        else:
+            reason = next((f"pytest exited {code}" for code, _, _ in runs
+                           if code and not (excused_ids and code == 1)), "")
     if rows:
         out["summary"] = (f"{counts['passed']} passed, {counts['failed']} failed, {counts['errors']} errors, "
                           f"{counts['skipped']} skipped (pytest's report)"
                           + (f"; {len(missing)} of the base's tests missing" if missing else "")
                           + (f"; {len(excused_ids)} failing in test files this change rewrote, for review"
-                             if excused_ids else ""))
-        if summary and summary != out["summary"]:
-            out["output_said"] = summary
+                             if excused_ids else "") + (f"; {lost}" if lost else ""))
+        if said and said != out["summary"]:
+            out["output_said"] = said
     elif reason:
-        out["summary"] = reason + (f"; the output's last line: {summary}" if summary else "")
+        out["summary"] = reason + (f"; the output's last line: {said}" if said else "")
     result = {**counts, **out, "ok": not reason, "verdict_reason": reason, "failing": failing,
               "missing": missing[:40], "missing_count": len(missing)}
     if failed:                       # what each one printed, for whoever has to fix it (stage 346)
@@ -1409,16 +1431,83 @@ def _write_from(repo: Path, commit: str, tree: Path, paths: Sequence[str]) -> No
             os.lchown(str(target), owner.st_uid, owner.st_gid)
 
 
+def at_once(*work: Callable[[], Any]) -> List[Any]:
+    """What each of ``work`` returns, all of it done at the same time (stage 356). Each piece belongs to the
+    run that asked for it, so Stop reaches them all. What one raises is raised when all have ended, a stop
+    before anything else."""
+    done: List[Any] = [None] * len(work)
+    raised: List[BaseException] = []
+
+    def do(n: int) -> None:
+        try:
+            done[n] = work[n]()
+        except BaseException as exc:  # noqa: BLE001 - raised below, where it is waited for
+            raised.append(exc)
+
+    threads = [threading.Thread(target=copy_context().run, args=(do, n), daemon=True) for n in range(len(work))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    if raised:
+        raise min(raised, key=lambda exc: isinstance(exc, Exception))      # a stop is not an Exception
+    return done
+
+
+PARTS_ENV = "AGENT_ADMIN_TEST_PARTS"
+
+
+def parts() -> int:
+    """How many parts the suite is dealt into: the setting, or what the machine has room for, up to 8. A part
+    keeps one CPU busy and holds up to 1.2 GB (stage 356)."""
+    with suppress(ValueError):
+        return max(1, int(os.getenv(PARTS_ENV) or ""))
+    free = None
+    with suppress(OSError):                          # there is none where this is not Linux
+        free = re.search(r"^MemAvailable: +(\d+) kB", Path("/proc/meminfo").read_text(encoding="utf-8"), re.M)
+    return max(1, min(8, (os.cpu_count() or 1) * 3 // 4, int(free[1]) // (2 << 20) if free else 4))
+
+
+def deal(tests: Sequence[str], among: int, took: Dict[str, float]) -> List[List[str]]:
+    """The files of ``tests`` in ``among`` lists that should take about as long as each other: by the seconds
+    each file ``took`` the last time, or by how many tests it has when nobody timed it."""
+    held = Counter(test.split("::", 1)[0] for test in tests)
+    weight = {path: took.get(path, n * 0.1) for path, n in held.items()}
+    hands: List[List[str]] = [[] for _ in range(min(among, len(held)))]
+    for path in sorted(weight, key=weight.__getitem__, reverse=True):
+        min(hands, key=lambda hand: sum(weight[p] for p in hand)).append(path)
+    return [sorted(hand) for hand in hands]
+
+
+def _took(times: Optional[Path]) -> Dict[str, float]:
+    """The seconds each test file took in the last grade that kept them in ``times``."""
+    with suppress(AttributeError, OSError, TypeError, ValueError):
+        return {path: float(seconds) for path, seconds in json.loads(times.read_text(encoding="utf-8")).items()}
+    return {}
+
+
+def _keep_times(times: Path, tests: Sequence[str], runs: Sequence[Tuple[int, str, str]]) -> None:
+    file_of = {junit_key(test): test.split("::", 1)[0] for test in tests}
+    now: Counter = Counter()
+    for _, _, junit in runs:
+        for row in read_junit(junit):
+            now[file_of.get((row["classname"], row["name"]), "")] += row["time"]
+    with suppress(OSError):
+        times.write_text(json.dumps({**_took(times), **now}), encoding="utf-8")
+
+
 def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
               targets: Sequence[str] = DEFAULT_TARGETS, runner: Optional[Runner] = None,
               timeout: int = 3600, work_root: Optional[Path] = None,
               harness: bool = True, own: Sequence[str] = (),
-              rewritten: Optional[Dict[str, List[str]]] = None,
+              rewritten: Optional[Dict[str, List[str]]] = None, times: Optional[Path] = None,
               on_check: Callable[..., None] = lambda _name, _ok=None: None) -> Dict[str, Any]:
     """The base commit's suite on the branch's code, the package's own tests beside it, and the
-    base commit's offline harness checks. ``work_root`` is where the tree is made: for a container
-    runner it must be a path the Docker host sees by the same name (the shared work root).
-    ``on_check(name)`` is told as each part begins, and ``on_check(name, ok)`` as it ends."""
+    base commit's offline harness checks: all at the same time, and the suite in parts (stage 356).
+    ``work_root`` is where the trees are made: for a container runner it must be a path the Docker host
+    sees by the same name (the shared work root). ``times`` is a file that keeps how long each test file
+    took, for the next deal. ``on_check(name)`` is told as each check begins, and ``on_check(name, ok)`` as
+    it ends."""
     isolation = "as given by the caller"
     if runner is None:
         runner, isolation = default_runner()
@@ -1427,8 +1516,13 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
     work = Path(tempfile.mkdtemp(prefix="admin-gate-", dir=str(work_root) if work_root else None))
     tree = work / "tree"
     base_tree = work / "base"
-    out: Dict[str, Any] = {"isolation": isolation}
+    out: Dict[str, Any] = {"isolation": isolation, "harness": []}
     nonce = os.urandom(8).hex()
+
+    def copy(of: Path, name: str) -> Path:
+        """A tree for one run alone, so that nothing one run writes is there for another."""
+        return Path(shutil.copytree(of, work / f"{of.name}-{name}", symlinks=True))
+
     try:
         rewritten = rewritten or {"modified": [], "deleted": []}
         modified = list(rewritten.get("modified") or [])
@@ -1438,93 +1532,106 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
         # change's version of a rewritten test runs in the own run, after (stage 190).
         out["prepared"] = prepare_tree(repo, base, head, package, tree, keep=added_own)
         own_dir = f"{PACKAGE_TESTS_DIR}/{package}" if package else None
-        base_targets = [t for t in targets if (tree / t).exists()]
         # What the base commit's own code collects (stage 184): every one of these has to be in the
         # branch run's report. Collected on a checkout of the base, so no code of the change runs.
         _git(repo, "worktree", "add", "--detach", str(base_tree), base)
         own_git(base_tree)
-        collect_targets = [t for t in base_targets if (base_tree / t).exists()]
+        base_targets = [t for t in targets if (base_tree / t).exists()]
         on_check("base_suite")
         started = time.monotonic()
-        code, text = runner(base_tree, [*PYTEST, *collect_targets, "--collect-only", "-q", *COLLECT_FLAGS], timeout)
+        code, text = runner(base_tree, [*PYTEST, *base_targets, "--collect-only", "-q", *COLLECT_FLAGS], timeout)
         collected = collected_ids(text) if code == 0 else None
         out["base_collected"] = {"count": len(collected or ()), "ok": collected is not None,
                                  "seconds": round(time.monotonic() - started, 1)}
         if collected is None:
-            out["base_collected"]["summary"] = ([ln for ln in text.strip().splitlines() if ln.strip()][-1:] or [""])[0][:200]
+            broken = [ln for ln in text.splitlines() if ln.startswith("ERROR ")][:3]
+            out["base_collected"]["summary"] = "; ".join([*broken, _last_line(text)])
         own_prefix = own_dir + "/" if own_dir else None
         expected_base = [t for t in collected or () if not (own_prefix and t.startswith(own_prefix))]
         expected_own = [t for t in collected or () if own_prefix and t.startswith(own_prefix)]
         # Said in the report, because a reader adds passed and skipped and compares with the count:
         # the package's own base tests are graded in its own run, not the base run (stage 184.1).
         out["base_collected"].update(base_run=len(expected_base), own_run=len(expected_own))
-        args = (list(base_targets) + ([f"--ignore={own_dir}"] if own_dir else [])
-                + [f"--ignore={p}" for p in added_own])
-        started = time.monotonic()
-        code, text, junit = _run_reported(runner, tree, args, timeout, f"{nonce}-base")
-        out["base_suite"] = {**parse_pytest(text, code, junit=junit, expected=expected_base, excused=excused),
-                             "seconds": round(time.monotonic() - started, 1), "targets": base_targets}
-        if collected is None:
-            out["base_suite"].update(ok=False, verdict_reason="the base commit's tests could not be collected")
-        else:
-            _excuse_failing_on_base(out["base_suite"], base_tree, runner, timeout, nonce)
-        on_check("base_suite", out["base_suite"]["ok"])
-        on_check("own_tests")
-        if own:
+
+        def part(name: str, files: List[str]) -> Tuple[int, str, str]:
+            return _run_reported(runner, copy(tree, name), files, timeout, f"{nonce}-{name}")
+
+        def suite() -> None:
             started = time.monotonic()
-            try:
+            hands = deal(expected_base, parts(), _took(times))
+            runs = at_once(*(partial(part, f"part{n}", files) for n, files in enumerate(hands)))
+            # A part ended from outside, as the machine ends one when it runs out of memory, runs once more, alone.
+            runs = [part(f"part{n}-again", hands[n]) if run[0] in (137, -9) and not run[2] else run
+                    for n, run in enumerate(runs)]
+            got = out["base_suite"] = {**read_runs(runs, expected=expected_base, excused=excused), "parts": len(hands)}
+            if times and got["ok"]:
+                _keep_times(times, expected_base, runs)
+            if collected is None:
+                why = "the base commit's tests could not be collected"
+                got.update(ok=False, verdict_reason=why, summary=f"{why}: {out['base_collected']['summary']}")
+            elif got["failing"]:
+                _excuse_failing_on_base(got, copy(base_tree, "failing"), runner, timeout, nonce)
+            got["seconds"] = round(time.monotonic() - started, 1)
+            on_check("base_suite", got["ok"])
+
+        def own_run() -> None:
+            on_check("own_tests")
+            started = time.monotonic()
+            if own:
+                try:
+                    there = copy(tree, "own")
+                    if modified:
+                        _write_from(repo, head, there, modified)
+                    code, text, junit = _run_reported(runner, there, list(own), timeout, f"{nonce}-own")
+                    out["own_tests"] = {**parse_pytest(text, code, junit=junit),
+                                        "seconds": round(time.monotonic() - started, 1), "files": list(own)}
+                    if out["own_tests"].get("ok") and added_own:
+                        out["own_tests_on_base"] = _own_tests_on_base(repo, head, copy(base_tree, "own"), added_own,
+                                                                      runner, timeout, nonce)
+                except GateError as exc:
+                    # This fails the own tests, not the report: the suite's result is worth having
+                    # (the prototype server lost a 12-minute base run this way).
+                    out["own_tests"] = {"ok": False, "passed": 0, "failed": 0, "errors": 1,
+                                        "summary": f"the change's tests could not be run: {exc}",
+                                        "files": list(own)}
+            elif own_dir and (tree / own_dir).is_dir() and any((tree / own_dir).rglob("test_*.py")):
+                there = copy(tree, "own")
+                code, text, junit = _run_reported(runner, there, [own_dir], timeout, f"{nonce}-own")
+                # A package test the change rewrote runs in the base's version, with its failures
+                # excused for a person, and then in the change's version, which has to pass: stage
+                # 190's rule, in the plugin scope too (stage 265).
+                out["own_tests"] = {**parse_pytest(text, code, junit=junit, expected=expected_own,
+                                                   excused=excused),
+                                    "seconds": round(time.monotonic() - started, 1)}
                 if modified:
-                    _write_from(repo, head, tree, modified)
-                code, text, junit = _run_reported(runner, tree, list(own), timeout, f"{nonce}-own")
-                out["own_tests"] = {**parse_pytest(text, code, junit=junit),
-                                    "seconds": round(time.monotonic() - started, 1), "files": list(own)}
-                if out["own_tests"].get("ok") and added_own:
-                    out["own_tests_on_base"] = _own_tests_on_base(repo, head, base_tree, added_own,
-                                                                  runner, timeout, nonce)
-            except GateError as exc:
-                # The base suite's result is already in hand; a failure here fails the own tests,
-                # not the report (the prototype server lost a 12-minute base run this way).
-                out["own_tests"] = {"ok": False, "passed": 0, "failed": 0, "errors": 1,
-                                    "summary": f"the change's tests could not be run: {exc}",
-                                    "files": list(own)}
-        elif own_dir and (tree / own_dir).is_dir() and any((tree / own_dir).rglob("test_*.py")):
-            started = time.monotonic()
-            code, text, junit = _run_reported(runner, tree, [own_dir], timeout, f"{nonce}-own")
-            # A package test the change rewrote runs in the base's version, with its failures
-            # excused for a person, and then in the change's version, which has to pass: stage
-            # 190's rule, in the plugin scope too (stage 265).
-            out["own_tests"] = {**parse_pytest(text, code, junit=junit, expected=expected_own,
-                                               excused=excused),
-                                "seconds": round(time.monotonic() - started, 1)}
-            if modified:
-                out["rewritten_tests"] = _rewritten_in_change(repo, head, tree, modified, runner,
-                                                              timeout, nonce)
-                if not out["rewritten_tests"]["ok"]:
-                    out["own_tests"].update(
-                        ok=False, summary=f"{out['own_tests'].get('summary', '')}; the change's version "
-                                          f"of the tests it rewrote: {out['rewritten_tests']['summary']}")
-        elif package is None:
-            # A core change with no Python file needs no Python test (scope_reasons); a frontend
-            # change brings a check of its own instead (stage 214).
-            out["own_tests"] = {"ok": True, "passed": 0, "failed": 0, "errors": 0,
-                                "summary": "none: the change touches no Python file"}
-        else:
-            out["own_tests"] = {"ok": False, "passed": 0, "failed": 0, "errors": 0,
-                                "summary": "the change has no tests of its own"}
-        on_check("own_tests", out["own_tests"]["ok"])
-        out["harness"] = []
-        for name, module_file, argv in (HARNESS_CHECKS if harness else ()):
-            if not (tree / module_file).is_file():
-                continue                  # a base without that harness: nothing to run
+                    out["rewritten_tests"] = _rewritten_in_change(repo, head, there, modified, runner,
+                                                                  timeout, nonce)
+                    if not out["rewritten_tests"]["ok"]:
+                        out["own_tests"].update(
+                            ok=False, summary=f"{out['own_tests'].get('summary', '')}; the change's version "
+                                              f"of the tests it rewrote: {out['rewritten_tests']['summary']}")
+            elif package is None:
+                # A core change with no Python file needs no Python test (scope_reasons); a frontend
+                # change brings a check of its own instead (stage 214).
+                out["own_tests"] = {"ok": True, "passed": 0, "failed": 0, "errors": 0,
+                                    "summary": "none: the change touches no Python file"}
+            else:
+                out["own_tests"] = {"ok": False, "passed": 0, "failed": 0, "errors": 0,
+                                    "summary": "the change has no tests of its own"}
+            on_check("own_tests", out["own_tests"]["ok"])
+
+        def harness_run(name: str, argv: List[str]) -> None:
             on_check(name)
             started = time.monotonic()
-            code, text = runner(tree, list(argv), timeout)
-            lines = [ln for ln in text.strip().splitlines() if ln.strip()]
+            code, text = runner(copy(tree, name), list(argv), timeout)
             out["harness"].append({"name": name, "ok": code == 0, "returncode": code,
-                                   "summary": (lines[-1] if lines else "")[:200],
+                                   "summary": _last_line(text),
                                    **({"tail": text.strip()[-FAILURE_CHARS:]} if code else {}),
                                    "seconds": round(time.monotonic() - started, 1)})
             on_check(name, code == 0)
+
+        at_once(suite, own_run, *(partial(harness_run, name, argv) for name, module_file, argv in HARNESS_CHECKS
+                                  if harness and (tree / module_file).is_file()))      # not every base has it
     finally:
         try:
             _git(repo, "worktree", "remove", "--force", str(tree), check=False)
@@ -1630,7 +1737,7 @@ def _own_tests_on_base(repo: Path, head: str, base_tree: Path, files: Sequence[s
 GUARD_TESTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("the admin gate", ("test_admin_gate*.py", "test_admin_engine*.py", "test_admin_run*.py", "test_admin_try*.py",
                         "test_admin_ask*.py", "test_admin_frontend*.py", "test_admin_browser*.py",
-                        "test_admin_containers*.py")),
+                        "test_admin_containers*.py", "test_admin_page*.py")),
     ("identity", ("test_identity*.py", "test_signin*.py")),
     ("deployment mode", ("test_deployment_mode*.py", "test_platform_tier*.py", "test_platform_endpoints*.py")),
     ("thread scoping", ("test_thread_scope*.py",)),
@@ -1817,7 +1924,8 @@ def scope_reasons(found: Dict[str, Any], scope: str, changed: Sequence[Dict[str,
 def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = True,
          targets: Sequence[str] = DEFAULT_TARGETS, runner: Optional[Runner] = None,
          timeout: int = 3600, work_root: Optional[Path] = None, harness: bool = True,
-         frontend_runner: Any = None, on_check: Callable[..., None] = lambda _name, _ok=None: None) -> Dict[str, Any]:
+         times: Optional[Path] = None, frontend_runner: Any = None,
+         on_check: Callable[..., None] = lambda _name, _ok=None: None) -> Dict[str, Any]:
     """The host's verdict on ``head`` as a change to ``base``: ``{verdict, reasons, ...}``.
 
     ``verdict`` is ``"pass"`` only when the change is inside ``scope``, carries its record of why,
@@ -1864,10 +1972,20 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
     if not report["doc"]["ok"]:
         reasons.append(report["doc"]["reason"])
     if run and not reasons:
-        report["tests"] = run_tests(repo, base, head, None if scope == "core" else found["package"],
-                                    targets=targets, runner=runner, timeout=timeout, work_root=work_root,
-                                    harness=harness, own=report.get("own_tests") or (),
-                                    rewritten=report.get("tests_rewritten"), on_check=on_check)
+        def page() -> Optional[Dict[str, Any]]:
+            if scope != "core" or not front:
+                return None
+            on_check("frontend")
+            graded = _grade_frontend(repo, base, head, front, frontend_runner, work_root)
+            on_check("frontend", graded["ok"])
+            return graded
+
+        started = time.monotonic()
+        report["tests"], graded = at_once(partial(
+            run_tests, repo, base, head, None if scope == "core" else found["package"], targets=targets,
+            runner=runner, timeout=timeout, work_root=work_root, harness=harness, own=report.get("own_tests") or (),
+            rewritten=report.get("tests_rewritten"), times=times, on_check=on_check), page)
+        report["seconds"] = round(time.monotonic() - started, 1)
         suite, own = report["tests"]["base_suite"], report["tests"]["own_tests"]
         if not suite["ok"]:
             reasons.append("the base commit's suite does not pass on this change: " + suite["summary"])
@@ -1877,12 +1995,10 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
             if not check["ok"]:
                 reasons.append(f"the base commit's harness check {check['name']} does not pass on this "
                                f"change: {check['summary']}")
-    if run and not reasons and scope == "core" and front:
-        on_check("frontend")
-        report["frontend"] = _grade_frontend(repo, base, head, front, frontend_runner, work_root)
-        on_check("frontend", report["frontend"]["ok"])
-        if not report["frontend"]["ok"]:
-            reasons.append("the frontend: " + admin_frontend.faults(report["frontend"]))
+        if graded:
+            report["frontend"] = graded
+            if not graded["ok"]:
+                reasons.append("the frontend: " + admin_frontend.faults(graded))
     if run and reasons and "tests" not in report:
         report["tests"] = {"skipped": "the change failed the gate before the tests"}
     report["verdict"] = "pass" if not reasons else "fail"
@@ -1967,14 +2083,14 @@ def engine_can_act(report: Dict[str, Any]) -> bool:
 
 def findings(report: Dict[str, Any], limit: int = 12_000) -> str:
     """What a failed grade found, for the engine that has to fix it: each reason, then the end of what
-    each failing check printed."""
+    each failing check printed, of which each has its share of ``limit``."""
     tests = report.get("tests") or {}
-    parts = ["\n".join(f"- {r}" for r in report.get("reasons") or [])]
-    for part in ("base_suite", "rewritten_tests", "own_tests"):
-        parts += [f"{f['test']} printed, at its end:\n{f['output']}"
-                  for f in (tests.get(part) or {}).get("failures") or []]
-    printed = [(r["name"], r.get("tail") or r.get("summary")) for r in _failed_checks(report)]
-    parts += [f"{name} printed, at its end:\n{said}" for name, said in printed if said]
+    printed = [(f["test"], f["output"]) for part in ("base_suite", "rewritten_tests", "own_tests")
+               for f in (tests.get(part) or {}).get("failures") or []]
+    printed += [(r["name"], r.get("tail") or r.get("summary")) for r in _failed_checks(report)]
+    why = "\n".join(f"- {r}" for r in report.get("reasons") or [])
+    share = max(200, (limit - len(why)) // (len(printed) or 1) - 200)
+    parts = [why, *(f"{name} printed, at its end:\n{said[-share:]}" for name, said in printed if said)]
     text = "\n\n".join(p for p in parts if p)
     return text if len(text) <= limit else text[:limit] + "\n(cut here)"
 
@@ -2011,7 +2127,8 @@ def render(report: Dict[str, Any]) -> str:
     elif tests:
         suite, own, prep = tests["base_suite"], tests["own_tests"], tests.get("prepared") or {}
         lines += ["", "**The base commit's suite, run on this change's code:** "
-                  f"{suite['summary']} ({suite.get('seconds', 0)} s)."]
+                  f"{suite['summary']} ({suite.get('seconds', 0)} s"
+                  + (f", in {suite['parts']} parts at the same time" if suite.get("parts", 1) > 1 else "") + ")."]
         collected = tests.get("base_collected") or {}
         if collected.get("ok"):
             lines += [f"The base commit collects {collected['count']} test(s): "

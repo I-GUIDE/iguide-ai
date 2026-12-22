@@ -146,8 +146,11 @@ export function conversation(task: string, rows: Row[]): Block[] {
     } else if (row.type === 'checking') {
       const block = checking(row.key);
       const part = block.parts.find((p) => p.name === row.name);
-      if (!part) block.parts.push({ name: row.name, ok: row.ok });
-      else part.ok = row.ok;
+      if (part) part.ok = row.ok;
+      else {
+        block.parts.push({ name: row.name, ok: row.ok });
+        block.parts.sort((a, b) => ORDER.indexOf(a.name) - ORDER.indexOf(b.name));
+      }
     } else if (row.type === 'graded') {
       Object.assign(checking(row.key), { verdict: row.verdict, reasons: row.reasons });
       judged = true;
@@ -208,6 +211,8 @@ const TITLES: Record<string, string> = {
   validators_bench: 'The answer checks',
   frontend: 'The page',
 };
+/** They run at the same time (stage 356) and are listed as here, whichever began first. */
+const ORDER = Object.keys(TITLES);
 export const checkTitle = (name: string): string => TITLES[name] || name.replace(/_/g, ' ');
 
 /** What a harness check found. Its own last line is the end of a long report, which says nothing alone. */

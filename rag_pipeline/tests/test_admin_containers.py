@@ -167,6 +167,7 @@ def test_none_has_a_network_a_capability_or_root(docker, tmp_path, monkeypatch):
         assert "--user 0" not in said
         assert "docker.sock" not in said and "sk-not" not in said and "--privileged" not in said
         assert argv[argv.index("--entrypoint") + 2] == os.getenv(ac.IMAGES[kind]), kind
+        assert ("--cpu-shares 64" in said) is (kind in ("grade", "page")), "a grade gives way, someone at a page waits"
     mounts = {kind: [there for flag, there in zip(argv, argv[1:]) if flag == "-v"] for kind, argv in made.items()}
     assert mounts == {
         "grade": [f"{root}/tree:/work:rw"], "page": [f"{root}/tree:{ac.APP}:ro", f"{out}:/page:rw"],

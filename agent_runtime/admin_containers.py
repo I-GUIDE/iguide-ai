@@ -77,6 +77,11 @@ class _Made(NamedTuple):
     command: List[str]
 
 
+#: What a grade is given of the processors while something else wants them, where a container that names
+#: nothing has 1024: it runs in many parts at once (stage 356), beside the turns of whoever uses the agent.
+GIVES_WAY = ["--cpu-shares", "64"]
+
+
 def _limits(memory: str, pids: str) -> List[str]:
     return ["--pids-limit", pids, "--memory", os.getenv("AGENT_ADMIN_TEST_MEMORY") or memory,
             "--cpus", os.getenv("AGENT_ADMIN_TEST_CPUS") or "4"]
@@ -90,7 +95,7 @@ def _grade(tree: Path, args: Sequence[str]) -> _Made:
     """A grade's Python, with the agent's own image (its interpreter and packages) and the tree as /work.
     The change's code runs when the tests import it; here it can reach nothing (stage 170)."""
     return _Made(tree, tree, [
-        "--tmpfs", "/tmp:rw,size=1g,exec", *_limits("6g", os.getenv("AGENT_ADMIN_TEST_PIDS") or "1024"),
+        "--tmpfs", "/tmp:rw,size=1g,exec", *_limits("6g", os.getenv("AGENT_ADMIN_TEST_PIDS") or "1024"), *GIVES_WAY,
         # The lowest-precedence identity git has: a test's own -c, environment or repository
         # configuration outranks it (stage 269; stage 267's environment variables outranked them).
         *_env(HOME="/tmp", MPLCONFIGDIR="/tmp", PYTHONPATH="/work", PYTHONDONTWRITEBYTECODE="1",
@@ -101,7 +106,7 @@ def _grade(tree: Path, args: Sequence[str]) -> _Made:
 def _page(command: str, tree: Optional[Path] = None, out: Optional[Path] = None) -> _Made:
     """A check of the page, or its build: the tree is read-only, its ``node_modules`` a scratch mount for
     esbuild's output, and ``out`` the one folder it may write."""
-    options = ["--tmpfs", "/tmp:rw,size=512m,exec", *_limits("4g", "512"), *_env(HOME="/tmp")]
+    options = ["--tmpfs", "/tmp:rw,size=512m,exec", *_limits("4g", "512"), *GIVES_WAY, *_env(HOME="/tmp")]
     if tree:
         options += ["--tmpfs", f"{APP}/node_modules:rw,size=512m,exec,mode=1777", "-v", f"{tree}:{APP}:ro", "--workdir", APP]
     if out:

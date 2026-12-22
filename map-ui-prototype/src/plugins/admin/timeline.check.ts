@@ -163,6 +163,10 @@ eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]
   eq('the engine\'s last words are its report, not a step of its work',
     [(now[2] as any).text, (now[1] as any).steps.filter((s: any) => s.type === 'say').map((s: any) => s.text)], ['It is done: it doubles.', ['Writing it.']]);
   eq('a check that has begun is running', (now[3] as any).parts, [{ name: 'base_suite' }]);
+  const atOnce = conversation('', buildRows([e('state', { state: 'grading' }), e('checking', { name: 'frontend' }), e('checking', { name: 'base_suite' }),
+    e('checking', { name: 'validators_bench' }), e('checking', { name: 'own_tests' }), e('checking', { name: 'validators_bench', ok: true })]));
+  eq('checks at work at the same time are listed in one order, each as it stands', (atOnce[0] as any).parts,
+    [{ name: 'base_suite' }, { name: 'own_tests' }, { name: 'validators_bench', ok: true }, { name: 'frontend' }]);
 
   const later = [...first, e('checking', { name: 'base_suite', ok: true }), e('checking', { name: 'own_tests', ok: null }),
     e('checking', { name: 'own_tests', ok: false }), e('graded', { verdict: 'fail', reasons: ['r'] }),

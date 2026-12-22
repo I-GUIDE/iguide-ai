@@ -1599,6 +1599,11 @@ change says about itself:
 - **The tests that grade a change are the BASE commit's.** Every test directory, the harness, and
   every `conftest.py` and pytest configuration file is restored from the base before the run, so a
   change cannot edit, delete or skip its way to a pass.
+- **The checks of a grade run at the same time** (`at_once` in the gate, stage 356), and the suite in `parts()`
+  dealt by how long each file took the last time. A new check joins them: it works in a tree of its own, copied
+  before anything ran in it, says when it begins and ends (`on_check`), and runs whatever the others find, so
+  that the engine hears of every fault in one round. A test that needs another test to have run before it fails
+  a grade sooner or later, because the parts change.
 - **If you add a path that grades, guards or deploys, add it to `PROTECTED`** in that file. A path
   missing from the list is a change nobody is asked to review.
 - **Protected paths come in two tiers** (stage 213). `HELD` labels (the sandbox, which includes the two

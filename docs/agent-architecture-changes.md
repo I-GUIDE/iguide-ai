@@ -378,6 +378,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 353 | [Admin mode works behind the gateway](#stage-353) | 2026-12-22 | Behind the gateway the agent has no Docker, so admin mode could check nothing and try nothing there, and create mode could not open a draft's page. One module now builds every container that the host starts beside users' code, and the code execution service starts it from a kind and folders. A check that could not run no longer counts as a failing test: the change is checked again. |
 | 354 | [A tried change's code runs only in the folders that were checked](#stage-354) | 2026-12-22 | The agent of a change that is being tried has the folder where its code runs start. The service checked a path in it and then gave it to Docker, so another folder could be put in its place in between. Each container of a try now looks for a mark that the service left when it checked, and runs nothing in a folder without one. |
 | 355 | [Nobody is asked what a change will touch](#stage-355) | 2026-12-22 | The admin page asked before each run whether the change was one plugin or the agent itself, with one plugin chosen. Nobody can tell that from a request, and a request about the page or the core then reached an engine that could not write it, for all its rounds. A change may now touch what the deployment allows. The limit, where there is one, is in the deployment's profile, and the page says it before anything is typed |
+| 356 | [The checks of a change run at the same time](#stage-356) | 2026-12-22 | Each check began when the one before had ended, and the agent's own tests ran in one process, so a change waited about a quarter of an hour for its answer. The checks now begin together, each in a tree of its own, and the tests run in as many parts as the machine has room for. Here an answer came after 6 minutes instead of 17. What fails anywhere is in the one answer the engine gets |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31052,3 +31053,49 @@ every plugin. `timeline.check.ts`: the limit's words, and where the files are. `
 Full suites (`rag_pipeline/tests/` and `tests/`): the first run had one failure, a scripted run in
 `test_runaway_reply.py` that still called a tool of the narrower set; with that test corrected, 7205
 passed, 48 skipped, 74 deselected and 0 failed (344 s, in three parts at once).
+
+## Stage 356 — The checks of a change run at the same time {#stage-356}
+
+**Why.** On the prototype server the agent's own tests alone took 474 to 544 s of each grade, and a run 17 to 26 minutes. An
+admin waits that long for the first answer, and again after each thing they ask for. The checks ran one after another, and the
+tests in one process of a machine with 16 processors. A fault in the page was looked for only when every test had passed, so
+an engine that broke both heard of the second one a whole round later.
+
+**What.** All in `agent_runtime/admin_gate.py`.
+
+- **The checks begin together** (`at_once`): the agent's own tests, the change's tests, the answer checks and the page. Each
+  works in a tree of its own, copied before anything ran in it, so nothing that one check writes is there for another.
+- **The agent's own tests run in parts.** A part is given whole test files, dealt so that the parts take about as long as each
+  other, by what each file took in the last grade that passed (`test-times.json` in the work root). Until a grade has passed
+  they are dealt by how many tests a file has. The number of parts is three quarters of the processors, with 2 GB of free
+  memory for each, at most 8; `AGENT_ADMIN_TEST_PARTS` sets another.
+- **A part cannot lose tests.** Each test that the base commit has must be in one of the parts' reports, as it had to be in the
+  one report before. A part that the machine ended, as it does when memory runs out, runs once more by itself. A test that
+  failed is not tried again.
+- **Everything that failed is in one answer.** What the engine reads of it is shared out, so that a long report of one check
+  does not push out another's.
+- **Whoever uses the agent comes first.** The containers of a grade get a sixteenth of the processor time that a user's code
+  gets when both want it (`GIVES_WAY` in `admin_containers.py`).
+- The three longest test files were split, because a file is the smallest thing that is dealt. They have the tests they had.
+
+**Measured** on 4 processors, in three parts, in containers as a deployment grades. The change is one line and a test of its own.
+
+| | whole grade | the agent's own tests | memory, all containers |
+|---|---|---|---|
+| one after another | 1,016 s | 958 s | 1.6 GB |
+| at the same time, the first grade, dealt by number of tests | 447 s | 408 s | 2.6 GB |
+| at the same time, dealt by what each file took | 354 s | 321 s | 2.8 GB |
+
+One more test file ran on the machine during a part of the first. With a change that breaks an import everywhere and
+has a type error in the page, all four faults were in one answer after 81 s.
+
+**What it leaves.** It was not measured on the prototype server, whose 16 processors give 8 parts. A test that passes only when
+another file's tests ran before it in the same process now fails a grade sooner or later, because the parts change, and the
+change would be blamed. Every test file was then run in a process of its own (390 files, four at a time, 11 minutes): each
+passes, or has nothing to run without a live service, so none of them needs another now.
+
+**Tests.** `test_admin_gate_parts.py`: every check at work at once, how files are dealt and times kept, a part that fails, that the
+machine ended, that took too long or whose report cannot be read, what broke in the page beside what broke in the tests, the
+share each has of what is read, Stop, and how many parts there are. Nine deliberate breaks of the code were each caught by one
+of them. `timeline.check.ts`: checks that began together are listed in one order. Full suites: 7225 passed, 48 skipped, 74
+deselected and 0 failed (371 s, in three parts at once).
