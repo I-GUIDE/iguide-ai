@@ -535,7 +535,10 @@ a blueprint in `api/skill_routes.py`, not in `api/server.py`. A skill can also c
 private-only when neither the repository nor the skill names a licence. Anyone who can see
 someone else's item may report it (stage 224). The report keeps the reporter only as a digest, and
 moderators get the reasons, never who sent them. A moderator's Verified badge covers one version
-while the item is listed: an edit, unlisting or a takedown ends it. What a moderator does to an
+while the item is listed: an edit, unlisting or a takedown ends it. The listing itself is
+version-checked the same way (stage 343): `set_public` and `update` share one `_listing_block`, so a
+new version that may not be listed (a plugin graded 3, an unlicensed repo copy) unlists the item
+rather than slipping past the gate that an update once bypassed. What a moderator does to an
 item is a notice to its owner (stage 291), written by the change itself (`_notify_owner`), and it
 never carries the reports' reasons or who sent them; a new moderator action notifies the same way.
 

@@ -365,6 +365,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 341 | [A turn's record goes to the conversation the gateway loaded](#stage-341) | 2026-12-22 | The gateway checked who owns the conversation it loads for a turn, then wrote the finished turn to whichever conversation the agent's record named. An agent that had been taken over could append a turn to another user's conversation, which that user's next turn reads as history. The record is now written to the conversation the gateway loaded, and a record that names another is logged. |
 | 342 | [Code runs behind the gateway can write their files](#stage-342) | 2026-12-22 | The code execution service is root and the agent behind the gateway is not, and the service ran each container as itself, without capabilities. A run could not change a file an earlier step or the agent had left, no package installed, and a notebook cell could write nothing. A container now runs as the owner of the directory it works in. A new first step, `shared-files`, also gives the gateway's services what `agent-api` wrote while it was root. Without it no code ran, no file was saved and the daily credit limit stopped counting. |
 | 342.1 | [The egress CA path, so users' keys can be turned on](#stage-342-1) | 2026-12-22 | Users' keys (step 4) make the egress proxy decrypt their hosts and write the CA bundle runs trust to `AGENT_CODE_EXEC_EGRESS_CA`. Compose named no such path, so setting `AGENT_CODE_EXEC_EGRESS_KEYS_PRIVATE` made the proxy exit at startup, and even set, code-exec had no matching mount for the runs it starts. Compose now binds a shared path for the public bundle on both services, at the same path on the host and in each container, because code-exec hands that string to `docker run -v` against the host daemon. |
+| 343 | [Updating a listed plugin re-checks that it may stay listed](#stage-343) | 2026-12-22 | `set_public` refuses to list a plugin whose tests check no value (grade 3) or whose repository copy carries no open licence, but `update` recomputed the grade and never re-applied that rule. So listing a grade-2 plugin and then updating it to a grade-3 version left it listed in the market — the one check the listing exists to enforce, bypassed by editing. The rule is now one `_listing_block` helper that `set_public` raises and `update` re-checks, auto-unlisting a version that no longer qualifies (as the Verified badge is already version-pinned). |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -30265,3 +30266,35 @@ together.
 - The run-side mount itself was already covered by `test_egress_keys.py`.
 
 Full suites, run together: `rag_pipeline/tests` and `tests/` 7044 passed, 42 skipped, 0 failed.
+
+## Stage 343 — Updating a listed plugin re-checks that it may stay listed {#stage-343}
+
+**The gap.** `set_public` is the gate on the shared catalogue: when the owner lists a plugin it
+re-runs the stored files' checks and refuses a plugin whose tests check no value (grade 3, add an
+expected value to a test) or whose repository copy names no open licence. `update` — a new version
+of the same item — recomputed the grade (`_verify`) and stored it, but never re-applied that
+listing rule. `record["public"]` carried over untouched.
+
+So the gate was bypassable by editing: list a grade-2 plugin, then `update` it to a version whose
+`tests.json` has no `expect`, and the grade-3 version stayed listed in the market. The Verified
+badge did not have this problem — `is_verified` holds only while `verified_version == version`, so
+any edit drops it — but the listing itself was never version-checked the same way.
+
+**The fix.** The rule is now one helper, `_listing_block(record)` (returns the reason a version may
+not be listed, or `None`), read from the record by both callers so they cannot drift: `set_public`
+raises it when the owner lists, and `update` re-checks it after storing the new version. A listed
+item whose new version no longer qualifies is unlisted (`public = False`, and the badge's own vouch
+`verified_version` dropped with it), rather than refusing the owner's edit — they keep iterating,
+and the market only holds versions that pass. `set_public`'s behaviour is unchanged; its three
+inline checks became the shared helper.
+
+**Why unlist, not refuse.** The owner may legitimately be editing toward a new shape and drop the
+expected value mid-way; blocking the save would trap their work. Unlisting protects the catalogue
+without that cost, and the returned record (and the Tools tab) shows the item is no longer listed.
+
+**Verified.** `test_sandboxed_plugins.py`: a listed grade-2 plugin updated to a grade-3 version comes
+back `public: False` and cannot be re-listed while it stays grade 3; a listed plugin updated to
+another passing version stays listed. The first fails on the old `update` (the grade-3 version came
+back still `public: True`).
+
+Full suites, run together: `rag_pipeline/tests` and `tests/` 7046 passed, 42 skipped, 0 failed.

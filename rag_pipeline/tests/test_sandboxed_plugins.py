@@ -160,6 +160,28 @@ def test_a_grade_three_plugin_is_kept_but_not_listed(local):
         user_skills.set_public(user(ALICE), rec["id"], True)
 
 
+def test_updating_a_listed_plugin_to_grade_three_unlists_it(local):
+    # set_public re-runs the listing checks; an update must not slip a grade-3 version past them.
+    rec = user_skills.create(user(ALICE), package())
+    user_skills.set_public(user(ALICE), rec["id"], True)
+    assert user_skills.get(user(ALICE), rec["id"])["public"] is True
+    updated = user_skills.update(
+        user(ALICE), rec["id"], package(**{"tests.json": json.dumps([{"args": {"text": "x"}}]).encode()}))
+    assert updated["verification"]["grade"] == 3
+    assert updated["public"] is False                      # auto-unlisted, not silently kept listed
+    assert user_skills.get(user(ALICE), rec["id"])["public"] is False
+    with pytest.raises(user_skills.Invalid, match="grade 3"):
+        user_skills.set_public(user(ALICE), rec["id"], True)
+
+
+def test_updating_a_listed_plugin_to_another_passing_version_stays_listed(local):
+    rec = user_skills.create(user(ALICE), package())
+    user_skills.set_public(user(ALICE), rec["id"], True)
+    updated = user_skills.update(user(ALICE), rec["id"], package(**{"tests.json": json.dumps(
+        [{"args": {"text": "a b"}, "expect": {"count": 2, "first": "a"}}]).encode()}))
+    assert updated["verification"]["grade"] == 2 and updated["public"] is True
+
+
 def test_a_draft_waits_for_its_owner_to_install_it(local):
     rec = user_skills.create(user(ALICE), package(), install=False, draft=True)
     assert user_skills.installed_plugins(user(ALICE)) == []

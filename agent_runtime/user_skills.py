@@ -1144,6 +1144,13 @@ def update(user: Any, skill_id: str, files: Mapping[str, bytes],
             record["verification"] = verification
         if source:
             record["source"] = dict(source)
+        if record.get("public") and _listing_block(record):
+            # A listed item whose new version no longer qualifies is unlisted: set_public re-runs
+            # these checks when the owner lists, and an update must not slip a grade-3 (or now
+            # unlicensed) version past them into the market. The badge is already dropped by
+            # is_verified's version pin; drop the listing's own vouch too.
+            record["public"] = False
+            record.pop("verified_version", None)
         _write_json(_def_path(skill_id), record)
         if not keep_own_install:
             entries = _installs(uid)
@@ -1376,26 +1383,41 @@ def open_shared(user: Any, token: str) -> Dict[str, Any]:
     raise NotFound("unknown or revoked link")
 
 
+#: Why a plugin whose tests check no value cannot be listed. A plugin that is only a view runs no
+#: code to test, so a moderator's review is its check and `view_only` is exempt.
+GRADE3_NOT_LISTABLE = ("a plugin whose tests check no value (grade 3) can be kept and used, "
+                       "but not listed; add an expected value to a test")
+
+
+def _listing_block(record: Mapping[str, Any]) -> Optional[str]:
+    """Why the stored current version may not be listed, or None. `set_public` raises it when the
+    owner lists; `update` re-checks it so a new version cannot stay listed after it stops
+    qualifying (the Verified badge is already version-pinned by `is_verified`; the listing was
+    not). The one rule, read from the record both call, so the two cannot drift."""
+    if record.get("taken_down"):
+        return "a moderator took this skill down; it cannot be listed"
+    if _unlicensed_repo_copy(record):
+        return UNLICENSED
+    ver = record.get("verification") or {}
+    if record.get("kind") == "plugin" and ver.get("grade") not in (1, 2) and not ver.get("view_only"):
+        return GRADE3_NOT_LISTABLE
+    return None
+
+
 def set_public(user: Any, skill_id: str, public: bool) -> Dict[str, Any]:
     """The owner lists or unlists a skill. Listing re-runs the checks on the stored files."""
     with _locked():
         record = _owned(skill_id, user)
         if public:
-            if record.get("taken_down"):
-                raise Invalid("a moderator took this skill down; it cannot be listed")
-            if _unlicensed_repo_copy(record):
-                raise Invalid(UNLICENSED)
             base = _version_dir(skill_id, record["version"]) / record["name"]
             files = {p.relative_to(base).as_posix(): p.read_bytes()
                      for p in sorted(base.rglob("*")) if p.is_file()}
             checked = check(files)
             _refuse_unless_ok(checked)
             record["issues"] = checked["issues"]
-            ver = record.get("verification") or {}
-            # A plugin that is only a view runs no code to test; a moderator's review is its check.
-            if record.get("kind") == "plugin" and ver.get("grade") not in (1, 2) and not ver.get("view_only"):
-                raise Invalid("a plugin whose tests check no value (grade 3) can be kept and used, "
-                              "but not listed; add an expected value to a test")
+            block = _listing_block(record)
+            if block:
+                raise Invalid(block)
         record["public"] = bool(public)
         if not public:
             # A badge vouches for what a moderator saw listed; relisting asks for it again.
