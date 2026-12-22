@@ -125,11 +125,14 @@ from agent_runtime import model_proxy  # noqa: E402 - the gateway's G1 switch; i
 
 
 def load_env() -> None:
-    """Load the single canonical .env from the repo root."""
+    """Load the single canonical .env from the repo root, then what the deployment's profile decides."""
     repo_root = Path(__file__).resolve().parent.parent
     env_path = repo_root / ".env"
     if env_path.exists():
         load_dotenv(dotenv_path=env_path, override=False)
+    from agent_runtime.plugins import profile
+
+    profile.apply()
 
 
 load_env()

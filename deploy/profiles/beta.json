@@ -1,0 +1,6 @@
+{
+  "name": "beta",
+  "about": "The beta before 1.0: what production will be, for admins and the people they invite.",
+  "extends": "production",
+  "access": {"use": "admin"}
+}

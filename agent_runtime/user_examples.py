@@ -50,6 +50,7 @@ try:  # POSIX only; on Windows the in-process lock is all there is
 except ImportError:  # pragma: no cover - not exercised on the deployment
     fcntl = None  # type: ignore[assignment]
 
+from agent_runtime import access
 from agent_runtime.file_store import storage_root
 
 # --- limits -------------------------------------------------------------------------------
@@ -345,7 +346,7 @@ def _shared_list(user_id: str) -> List[Dict[str, Any]]:
 def _reached_by_link(example: Dict[str, Any], user: Any) -> bool:
     token = example.get("share_token")
     uid = _uid(user)
-    if not token or not uid:
+    if not token or not uid or access.off("share"):
         return False
     return any(e.get("id") == example.get("id") and secrets.compare_digest(str(e.get("token") or ""), token)
                for e in _shared_list(uid))
@@ -481,10 +482,12 @@ def file_path(example_id: str, name: str, user: Any) -> Path:
 
 # --- operations ---------------------------------------------------------------------------
 
-def _require_user(user: Any) -> str:
+def _require_user(user: Any, right: str = "") -> str:
     uid = _uid(user)
     if not uid:
         raise SignInRequired("sign in to create or change your own examples")
+    if right and not access.may(user, right):
+        raise Forbidden(access.refusal(right))
     return uid
 
 
@@ -564,8 +567,7 @@ def list_for(user: Any) -> Dict[str, List[Dict[str, Any]]]:
         for entry in _shared_list(uid):
             example = defs.get(entry.get("id"))
             if (example and example not in mine and example not in published
-                    and example.get("share_token")
-                    and secrets.compare_digest(str(entry.get("token") or ""), example["share_token"])):
+                    and _reached_by_link(example, user)):
                 shared.append(example)
     newest = lambda e: e.get("updated_at") or ""  # noqa: E731
     return {"mine": sorted(mine, key=newest, reverse=True),
@@ -576,6 +578,7 @@ def list_for(user: Any) -> Dict[str, List[Dict[str, Any]]]:
 def share(user: Any, example_id: str, *, rotate: bool = False) -> str:
     """The example's share token, made on first use. ``rotate`` replaces it, which cuts off
     everyone the old link reached."""
+    _require_user(user, "share")
     with _locked():
         example = _owned(example_id, user)
         if rotate or not example.get("share_token"):
@@ -599,7 +602,7 @@ def open_shared(user: Any, token: str) -> Dict[str, Any]:
     (unless it is their own). An unknown or revoked token is NotFound."""
     uid = _require_user(user)
     token = str(token or "").strip()
-    if not token or len(token) > 64:
+    if not token or len(token) > 64 or access.off("share"):
         raise NotFound("this link does not open an example; it may have been revoked")
     with _locked():
         example = next((e for e in _all_defs() if e.get("share_token")

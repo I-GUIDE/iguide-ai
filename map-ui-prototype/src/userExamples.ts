@@ -60,6 +60,8 @@ export interface ExampleListing {
   shared: UserExample[];
   published: UserExample[];
   canCreate: boolean;
+  /** Whether they may share one by link (stage 365); absent from an older agent, where everyone may. */
+  canShare?: boolean;
   canPublish: boolean;
   limits: ExampleLimits;
 }

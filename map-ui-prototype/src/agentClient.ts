@@ -112,6 +112,9 @@ export interface WhoAmI {
    *  one that needs the link. */
   signinUrl?: string | null;
   platformTier?: string | null;
+  /** Whether they asked an administrator for access already (stage 365). Only for an account without it, and
+   *  absent from an older agent, which has nobody to ask. */
+  askedForAccess?: boolean;
 }
 
 /**
@@ -143,6 +146,18 @@ export async function fetchWhoAmI(cfg: AgentConfig,
   } catch {
     return null;
   }
+}
+
+/** Ask an administrator for what this account may not do here (stage 365): to use the agent, unless `right` says
+ *  another. Throws the server's own words when it cannot be asked. */
+export async function askForAccess(cfg: AgentConfig, note: string, right = 'use'): Promise<void> {
+  await withTokenRetry(async () => {
+    const r = await fetch(absoluteUrl('/agent/access/requests', cfg), {
+      method: 'POST', credentials: CREDENTIALS, headers: authHeaders(cfg, true), body: JSON.stringify({ right, note }),
+    });
+    if (isAuthStatus(r.status)) throw await authErrorFrom(r);
+    if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || `HTTP ${r.status}`);
+  });
 }
 
 export interface ConversationSummary {
@@ -281,6 +296,8 @@ export interface PluginRow {
 
 export interface PluginList {
   plugins: PluginRow[];
+  /** Whether anything can be in the Market here (stage 365). Absent from an older agent: it can. */
+  market?: boolean;
   counts: { on?: number; off?: number; disabled?: number };
   note?: string;
   error?: string;

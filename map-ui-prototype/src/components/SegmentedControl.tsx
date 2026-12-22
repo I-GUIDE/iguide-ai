@@ -40,6 +40,13 @@ const TRAVEL_MS = 460;
 const reducedMotion = () =>
   typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
+/** How far the segments go past the track. Not its scrollWidth: that counts the lens, which is still as wide as
+ *  before for a moment after a label got shorter. */
+const past = (t: HTMLElement): number => {
+  const last = [...t.querySelectorAll<HTMLElement>('.seg-item')].pop();
+  return last ? last.offsetLeft + last.offsetWidth + parseFloat(getComputedStyle(t).paddingRight) - t.clientWidth : 0;
+};
+
 export function SegmentedControl<T extends string>({ items, value, onChange, label, className }: Props<T>) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [lens, setLens] = useState<{ x: number; w: number } | null>(null);
@@ -52,8 +59,8 @@ export function SegmentedControl<T extends string>({ items, value, onChange, lab
   const measureFade = useCallback(() => {
     const t = trackRef.current;
     if (!t) return;
-    const max = t.scrollWidth - t.clientWidth;
-    const next = { l: max > 0 && t.scrollLeft > 1, r: max > 0 && t.scrollLeft < max - 1, scrolls: max > 0 };
+    const max = past(t); const over = max > 1;
+    const next = { l: over && t.scrollLeft > 1, r: over && t.scrollLeft < max - 1, scrolls: over };
     setFade((f) => (f.l === next.l && f.r === next.r && f.scrolls === next.scrolls ? f : next));
   }, []);
 
@@ -62,7 +69,7 @@ export function SegmentedControl<T extends string>({ items, value, onChange, lab
   const reveal = useCallback((smooth: boolean) => {
     const t = trackRef.current;
     const on = t?.querySelector<HTMLElement>('.seg-item.on');
-    if (!t || !on || t.scrollWidth <= t.clientWidth) return;
+    if (!t || !on || past(t) <= 1) return;
     const pad = 24;           // past the faded edge
     let left = t.scrollLeft;
     if (on.offsetLeft - pad < left) left = on.offsetLeft - pad;

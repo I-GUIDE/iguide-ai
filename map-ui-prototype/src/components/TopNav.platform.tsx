@@ -46,7 +46,7 @@ export function TopNavPlatform(p: TopNavProps) {
             rendering for a working account, asking `p.me` here would blank the avatar out of
             this header for everyone signed in, which is not a removal anybody asked for. */}
         {accountNeedsAttention(p.me)
-          ? <AccountBadge me={p.me ?? null} />
+          ? <AccountBadge me={p.me ?? null} cfg={p.cfg} onLookAgain={p.onLookAgain} />
           : <span className="avatar" title="Account (placeholder)" />}
       </div>
     </header>

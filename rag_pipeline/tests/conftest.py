@@ -181,6 +181,9 @@ _CLEARED = (
     "DEMO_MODE",
     "AGENT_TOKEN_STRICT",
     "AGENT_MIN_ROLE",
+    "AGENT_CREATE_ROLE",
+    "AGENT_SHARE_ROLE",
+    "AGENT_SKILLS_MODERATOR_ROLE",
     "AGENT_CHAT_API_KEY",
     "AGENT_DEV_USER",   # the shared dev profile (stage 126): a dev .env must not give tests an owner
     # The deployment's plugin profile (stage 153): a dev shell's choice must not change which

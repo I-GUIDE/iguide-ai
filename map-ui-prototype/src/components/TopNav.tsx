@@ -2,7 +2,7 @@ import { AccountBadge } from './AccountBadge';
 import { IGuideMark } from './IGuideMark';
 import { TopNavPlatform } from './TopNav.platform';
 import { isPlatformVariant } from '../uiVariant';
-import type { WhoAmI } from '../agentClient';
+import type { AgentConfig, WhoAmI } from '../agentClient';
 
 export interface TopNavProps {
   /** Server-side DEMO_MODE: the deployment needs no key, so there is nothing to configure. */
@@ -10,6 +10,9 @@ export interface TopNavProps {
   /** Who the server says we are, in TOKEN mode only — null in dev and demo, which identify
    *  nobody, and null until the answer lands. */
   me?: WhoAmI | null;
+  /** For the account card, where someone without access asks for it (stage 365). */
+  cfg: AgentConfig;
+  onLookAgain: () => void;
   onToggleSettings: () => void;
   /** Whether the left panel is shown, and the toggle at the left of the bar (stage 146). */
   panelOpen: boolean;
@@ -72,7 +75,7 @@ function TopNavRsEmbed(p: TopNavProps) {
           <span className="brand-name">I-GUIDE AI</span>
         </div>
         <div className="grow" />
-        <AccountBadge me={p.me ?? null} />
+        <AccountBadge me={p.me ?? null} cfg={p.cfg} onLookAgain={p.onLookAgain} />
         {/* In demo mode there is no key to enter and no endpoint worth changing, and the one
             control the dialog still offered — the mock/live switch — is not what an audience
             should find first. Hidden rather than disabled: a greyed gear invites a click that

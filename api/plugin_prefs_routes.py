@@ -20,7 +20,10 @@ def make_blueprint(caller: Callable[[], Tuple[Any, Optional[Any]]]) -> Blueprint
     def view(user: Any):
         from agent_runtime import identity
 
-        out = {"disabled": plugin_prefs.disabled(user), "switchable": plugin_prefs.switchable(),
+        held = plugin_prefs.held(user)
+        out = {"disabled": sorted({*plugin_prefs.disabled(user), *held}), "switchable": plugin_prefs.switchable(),
+               # Off for the caller whatever they switch, and why (stage 365).
+               "held": held,
                "canEdit": bool(getattr(user, "id", None)),
                # The Market built-ins (stage 182): what the caller installed, and what can be.
                "installed": plugin_prefs.installed(user), "installable": plugin_prefs.installable(),

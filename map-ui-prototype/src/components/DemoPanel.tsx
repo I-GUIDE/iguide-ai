@@ -211,8 +211,8 @@ export function DemoPanel(p: Props) {
                 ))}
               </div>
             ) : (
-              <p className="demohint">Write your own: its data, and the questions to ask in order. It is
-                private until you share it.</p>
+              <p className="demohint">Write your own: its data, and the questions to ask in order.{' '}
+                {listing.canShare === false ? 'Only you see it.' : 'It is private until you share it.'}</p>
             )}
           </section>
         )}
@@ -275,7 +275,7 @@ export function DemoPanel(p: Props) {
                             setNotice('Sharing stopped. The old link no longer opens this example.');
                           })}>Stop sharing</button>
                 </>
-              ) : (
+              ) : listing?.canShare !== false && (
                 <button type="button" className="demoback" disabled={acting}
                         onClick={() => act(async () => {
                           const r = await shareExample(p.cfg, user.id);

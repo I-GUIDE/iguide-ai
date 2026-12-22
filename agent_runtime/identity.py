@@ -333,9 +333,12 @@ def identify(token: str) -> User:
 
 
 def authorize(user: User, required: Optional[int] = None) -> None:
-    """Role gate. Lower is more privileged, matching the platform's own comparison."""
+    """Role gate. Lower is more privileged, matching the platform's own comparison. Without a role of
+    its own to require, the agent is also open to the people an admin named (stage 365)."""
+    from agent_runtime import access
+
     threshold = min_role() if required is None else required
-    if user.role > threshold:
+    if user.role > threshold and not (required is None and access.may(user, "use")):
         raise InsufficientRole(user.role, threshold)
 
 

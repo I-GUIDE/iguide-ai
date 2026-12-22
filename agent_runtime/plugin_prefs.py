@@ -29,6 +29,9 @@ when they uninstall it. Installed, it has the same on/off switch as any other (s
 be paused without losing the install. The same file
 holds both lists. An installed plugin still binds only where its own gate is open, and the
 deployment still wins: a plugin the deployment left out cannot be installed.
+
+**Rights (stage 365).** A plugin whose manifest names a ``right`` is no part of the turns of someone who
+does not have it (``access.py``), whatever they switch: create mode, for someone who may not create.
 """
 from __future__ import annotations
 
@@ -161,6 +164,14 @@ def installed(user: Any) -> List[str]:
     return [i for i in _read(uid).get("installed") or [] if isinstance(i, str) and i in allowed]
 
 
+def held(user: Any) -> Dict[str, str]:
+    """``{id: why}`` for the plugins that take a right *user* does not have (stage 365); none for nobody."""
+    from agent_runtime import access, plugins
+
+    return {p.id: access.refusal(p.right) for p in plugins.registry().plugins()
+            if p.right and getattr(user, "id", None) and not access.may(user, p.right)}
+
+
 def set_installed(user: Any, plugin_id: str, on: bool) -> List[str]:
     """Install or uninstall one Market built-in for *user*; the ids now installed."""
     uid = _uid(user)
@@ -204,8 +215,10 @@ def set_on(user: Any, plugin_id: str, on: bool) -> List[str]:
 
 def off_for_turn() -> frozenset:
     """What ``resolve_tools`` leaves out for the turn's caller: the built-ins they switched off,
-    and the Market built-ins they have not installed (stage 182)."""
-    return switched_off_for_turn() | not_installed_for_turn()
+    the Market built-ins they have not installed (stage 182), and what takes a right they do not have."""
+    from agent_runtime import identity
+
+    return switched_off_for_turn() | not_installed_for_turn() | frozenset(held(identity.personal_user()))
 
 
 def switched_off_for_turn() -> frozenset:
@@ -286,5 +299,5 @@ def _tool_names_of(pid: str) -> List[str]:
     return names
 
 
-__all__ = ["NOT_SWITCHABLE", "always_on", "PrefsError", "as_all_installed", "disabled", "installable", "installed", "not_installed_for_turn",
+__all__ = ["NOT_SWITCHABLE", "always_on", "PrefsError", "as_all_installed", "disabled", "held", "installable", "installed", "not_installed_for_turn",
            "off_for_turn", "off_tools_for_turn", "save", "set_installed", "set_on", "switched_off_for_turn", "switchable"]

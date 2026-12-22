@@ -87,10 +87,10 @@ function BuiltinSettings({ cfg, id }: { cfg: AgentConfig; id: string }) {
         )}
         {ctl.kind === 'always' && <p className="plugin-when">Always on: {ctl.reason}</p>}
         {ctl.kind === 'none' && (
-          <p className="plugin-when">{row.state === 'on'
+          <p className="plugin-when">{ctl.why || (row.state === 'on'
             ? (switches?.canEdit ? 'On for every turn where it applies; it cannot be switched off for one person.'
                                  : 'Sign in to switch built-in tools off for yourself.')
-            : row.note || 'Not on in this deployment.'}</p>
+            : row.note || 'Not on in this deployment.')}</p>
         )}
         {error && <p className="skill-error" role="alert">{error}</p>}
       </Section>

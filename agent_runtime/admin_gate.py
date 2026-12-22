@@ -67,8 +67,10 @@ _PACKAGE_ID = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
 PROTECTED: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     # With the admins' GitHub accounts, which are what a change is pushed and opened with.
     ("the admin gate", ("agent_runtime/admin_*", "agent_runtime/github_link.py", "api/admin_routes.py")),
-    # The last is where the agent takes the gateway's word for who is asking.
-    ("identity", ("agent_runtime/identity.py", "gateway/signin.py", "api/internal_routes.py")),
+    # With who may do what (stage 365). internal_routes is where the agent takes the gateway's word for
+    # who is asking.
+    ("identity", ("agent_runtime/identity.py", "agent_runtime/access.py", "api/access_routes.py",
+                  "gateway/signin.py", "api/internal_routes.py")),
     ("deployment mode", ("agent_runtime/deployment_mode.py", "agent_runtime/platform_endpoints.py")),
     ("thread scoping", ("agent_runtime/thread_scope.py",)),
     ("the sandbox", ("agent_runtime/code_execution.py", "agent_runtime/sandboxed_*.py", "sandbox/*",
@@ -1749,7 +1751,7 @@ GUARD_TESTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
                         "test_admin_ask*.py", "test_admin_frontend*.py", "test_admin_browser*.py",
                         "test_admin_containers*.py", "test_admin_page*.py", "test_admin_pull*.py",
                         "test_admin_files*.py", "test_github_link*.py")),
-    ("identity", ("test_identity*.py", "test_signin*.py")),
+    ("identity", ("test_identity*.py", "test_signin*.py", "test_access*.py")),
     ("deployment mode", ("test_deployment_mode*.py", "test_platform_tier*.py", "test_platform_endpoints*.py")),
     ("thread scoping", ("test_thread_scope*.py",)),
     ("the sandbox", ("test_code_execution*.py", "test_sandbox*.py", "test_fork_safe*.py")),
@@ -1758,7 +1760,7 @@ GUARD_TESTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("the harness", ("test_gis_harness*.py",)),
     ("the dependency lock", ("test_image_installs_through_lock*.py",)),
     ("the plugin host", ("test_plugins.py", "test_plugin_attach_points*.py", "test_plugin_packages*.py",
-                         "test_supervisor_knows_its_peers*.py")),
+                         "test_profiles*.py", "test_supervisor_knows_its_peers*.py")),
     ("the gateway", ("test_gateway_*.py", "test_model_proxy*.py", "test_search_proxy*.py")),
 )
 

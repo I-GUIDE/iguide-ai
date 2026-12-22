@@ -66,7 +66,12 @@ def _choice(value: Any, *, where: str) -> Optional[str]:
 
 def requested(body: Optional[Mapping[str, Any]] = None) -> Optional[str]:
     """The loop a request asks for (``agentLoop`` / ``agent_loop``), or None. Honoured in every
-    mode, as ``unifiedPeer`` is: it rearranges the caller's own turn and adds no capability."""
+    mode, as ``unifiedPeer`` is: it rearranges the caller's own turn and adds no capability. Not where
+    the deployment's profile settles the loop (stage 365)."""
+    from agent_runtime import plugins
+
+    if ENV in plugins.registry().profile.settings:
+        return None
     body = body or {}
     value = body.get("agentLoop", body.get("agent_loop"))
     try:

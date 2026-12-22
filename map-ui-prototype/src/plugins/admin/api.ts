@@ -133,6 +133,33 @@ export const getTry = (cfg: AgentConfig, id: string): Promise<TryState> => call(
 export const startTry = (cfg: AgentConfig, id: string): Promise<TryState> => call(cfg, tryRoute(id), { method: 'POST' });
 export const stopTry = (cfg: AgentConfig, id: string): Promise<TryState> => call(cfg, tryRoute(id), { method: 'DELETE' });
 
+/** What a person may do here (stage 365): `use` the agent, `create` skills and tools of their own, `share` them,
+ *  `moderate` what others share. */
+export type Right = 'use' | 'create' | 'share' | 'moderate';
+export interface Person {
+  id: string;
+  /** Who this is, in an admin's words. */
+  note: string;
+  /** What an admin named them for; nothing for someone who only asked. */
+  rights: Right[];
+  asked: { right: Right; note: string; at: number; role: number; roleName?: string | null } | null;
+}
+/** `roles`: the role that has each right without being named. */
+export interface PeopleList { roles: Record<Right, string>; people: Person[] }
+export const getPeople = (cfg: AgentConfig): Promise<PeopleList> => call(cfg, '/agent/admin/people');
+/** Name a person for `rights`, which answers what they asked. No right takes them off the list. */
+export const nameOne = (cfg: AgentConfig, one: Pick<Person, 'id' | 'rights' | 'note'>): Promise<PeopleList> =>
+  call(cfg, '/agent/admin/people', { method: 'PUT', body: JSON.stringify(one) });
+
+/** What a person spent today and may spend in a day; `null` is no limit. `override`: a limit of their own. */
+export interface Spending {
+  today: { credits: number }; defaultLimits: { credits: number | null }; override: { credits?: number | 'unlimited' };
+}
+const usageRoute = (id: string) => `/agent/admin/users/${encodeURIComponent(id)}/usage`;
+export const getSpending = (cfg: AgentConfig, id: string): Promise<Spending> => call(cfg, usageRoute(id));
+export const setLimit = (cfg: AgentConfig, id: string, creditLimit: number | string | null): Promise<Spending> =>
+  call(cfg, usageRoute(id), { method: 'PUT', body: JSON.stringify({ creditLimit }) });
+
 /** The caller's own GitHub account (stage 207): pull requests open as them once it is connected. */
 export interface GitHubAccount {
   available: boolean; linked: boolean; reason?: string; login?: string; linkedAt?: number;

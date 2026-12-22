@@ -127,13 +127,13 @@ services:
       - GDAL_DATA=/usr/share/gdal
       # Uploaded + generated files otherwise accumulate forever. Opt-in TTL sweep: set
       # AGENT_FILE_RETENTION_DAYS > 0 to delete files older than N days (0/unset = keep forever).
-      - AGENT_FILE_RETENTION_DAYS=${AGENT_FILE_RETENTION_DAYS:-0}
+      - AGENT_FILE_RETENTION_DAYS=${AGENT_FILE_RETENTION_DAYS:-}
       # The conversation log (stage 135): what a conversation needs to continue, on the files
       # volume, so a turn after a recreate picks up where the last one ended. On here by the
       # maintainer's decision of 2026-12-01; AGENT_CONVERSATION_LOG=0 in .env turns it off. A
-      # log goes with its conversation's delete, or after this many days without a write.
+      # log goes with its conversation's delete, or after 30 days without a write (the TTL).
       - AGENT_CONVERSATION_LOG=${AGENT_CONVERSATION_LOG:-1}
-      - AGENT_CONVERSATION_LOG_TTL_DAYS=${AGENT_CONVERSATION_LOG_TTL_DAYS:-30}
+      - AGENT_CONVERSATION_LOG_TTL_DAYS=${AGENT_CONVERSATION_LOG_TTL_DAYS:-}
       # Web search tries these in order until one answers (stage 273): ddgs's scraper first, then
       # the keyless APIs, so their unpublished anonymous quotas are spent only when it fails.
       # The maintainer's choice of 2026-12-05. AGENT_WEB_PROVIDER=duckduckgo in .env restores one.
@@ -152,7 +152,7 @@ services:
       - AGENT_RECURSION_LIMIT=${AGENT_RECURSION_LIMIT:-60}
       # Sandboxed code execution (Docker-out-of-Docker). The agent shells out to the
       # HOST docker daemon (socket mounted below) to launch a hardened container per run.
-      - AGENT_CODE_EXEC=${AGENT_CODE_EXEC:-1}
+      - AGENT_CODE_EXEC=${AGENT_CODE_EXEC:-}
       - AGENT_CODE_EXEC_BACKEND=${AGENT_CODE_EXEC_BACKEND:-docker}
       - AGENT_CODE_EXEC_IMAGE=${AGENT_CODE_EXEC_IMAGE:-python:3.11-slim}
       # Per-run work dirs live here; the SAME absolute path is bind-mounted from the
@@ -406,9 +406,12 @@ services:
     container_name: egress-proxy
     logging: *journald-logging
     environment:
-      - AGENT_CODE_EXEC_EGRESS=${AGENT_CODE_EXEC_EGRESS:-off}
+      # The deployment's profile may hold the level, the hosts and the caps (stage 365). It is named
+      # here, and in code-exec, because these two do not read .env. An empty level means off.
+      - AGENT_PROFILE=${AGENT_PROFILE:-}
+      - AGENT_CODE_EXEC_EGRESS=${AGENT_CODE_EXEC_EGRESS:-}
       - AGENT_CODE_EXEC_EGRESS_HOSTS=${AGENT_CODE_EXEC_EGRESS_HOSTS:-}
-      - AGENT_CODE_EXEC_EGRESS_ALLOW_ALL=${AGENT_CODE_EXEC_EGRESS_ALLOW_ALL:-0}
+      - AGENT_CODE_EXEC_EGRESS_ALLOW_ALL=${AGENT_CODE_EXEC_EGRESS_ALLOW_ALL:-}
       # Per-user (plan step 2): set to /var/lib/iguide-egress/profiles in .env to apply each user's
       # compute environment to their runs. Unset, every run gets the deployment's list.
       - AGENT_CODE_EXEC_EGRESS_PROFILES=${AGENT_CODE_EXEC_EGRESS_PROFILES:-}
@@ -451,9 +454,10 @@ services:
     environment:
       - AGENT_CODE_EXEC_WORK_ROOT=${AGENT_CODE_EXEC_WORK_ROOT:-/tmp/iguide_codeexec}
       - AGENT_CODE_EXEC_IMAGE=${AGENT_CODE_EXEC_IMAGE:-python:3.11-slim}
-      - AGENT_CODE_EXEC_EGRESS=${AGENT_CODE_EXEC_EGRESS:-off}
+      - AGENT_PROFILE=${AGENT_PROFILE:-}
+      - AGENT_CODE_EXEC_EGRESS=${AGENT_CODE_EXEC_EGRESS:-}
       - AGENT_CODE_EXEC_EGRESS_HOSTS=${AGENT_CODE_EXEC_EGRESS_HOSTS:-}
-      - AGENT_CODE_EXEC_EGRESS_ALLOW_ALL=${AGENT_CODE_EXEC_EGRESS_ALLOW_ALL:-0}
+      - AGENT_CODE_EXEC_EGRESS_ALLOW_ALL=${AGENT_CODE_EXEC_EGRESS_ALLOW_ALL:-}
       - AGENT_CODE_EXEC_EGRESS_LOG=/var/log/iguide-egress/access.log
       - AGENT_CODE_EXEC_EGRESS_PROFILES=${AGENT_CODE_EXEC_EGRESS_PROFILES:-}
       - AGENT_CODE_EXEC_EGRESS_BLOCK=${AGENT_CODE_EXEC_EGRESS_BLOCK:-}

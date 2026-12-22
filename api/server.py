@@ -17,11 +17,12 @@ from rag_pipeline.agent_file_store import (may_read as file_store_may_read,
                                            resolve_file_id, save_uploaded_file,
                                            set_session as set_file_store_session)
 from rag_pipeline.agent_chat_service import run_agent_chat, stream_agent_chat_events
-from agent_runtime import deployment_mode, identity, platform_endpoints
+from agent_runtime import access, deployment_mode, identity, platform_endpoints
 from agent_runtime.strict_json import strict_dumps, strict_json_bytes
 from agent_runtime.client_profile import (requested_validation, reset_chat_only, reset_validation,
                                           set_chat_only, set_validation)
 from agent_runtime import create_mode, single_loop, turn_control
+from agent_runtime.plugins import profile as deployment_profile
 from api import internal_routes as _internal_routes  # gateway G3a; inert unless AGENT_GATEWAY_TOKEN is set
 # Gateway G3e: who the caller is, and what a chat request means, live in the gateway
 # (gateway/signin.py, gateway/request_contract.py) and are imported back, so the routes below
@@ -47,8 +48,9 @@ from rag_pipeline.pipeline import run_pipeline
 
 app = Flask(__name__)
 
-# Load environment variables
+# Load environment variables, then what the deployment's profile decides (stage 365)
 load_dotenv()
+deployment_profile.apply()
 
 # Configure logging (before _cors_origins, which warns)
 logging.basicConfig(level=logging.INFO)
@@ -99,6 +101,10 @@ from agent_runtime import plugins as _plugins  # noqa: E402
 _profile = _plugins.registry().profile
 logger.info("Profile: %s", f"{_profile.name} ({', '.join(_profile.paths)})" if _profile.name
             else "none (AGENT_PROFILE unset: every plugin, nothing configured)")
+logger.info("Who may, by role: %s. An admin can name others (stage 365).",
+            ", ".join(f"{right} {who}" for right, who in access.roles().items()))
+if _profile.settings:
+    logger.info("Settings from the profile: %s", ", ".join(f"{k}={v}" for k, v in _profile.settings.items()))
 logger.info("Plugins loaded: %s", ", ".join(p.id for p in _plugins.registry().plugins()))
 if _plugins.registry().left_out:
     logger.info("Plugins left out: %s", ", ".join(sorted(_plugins.registry().left_out)))
@@ -643,7 +649,7 @@ def agent_whoami():
         description: >-
           `{ mode, verify, signedIn, user: {id, role, roleName?}|null, permitted, reason,
           cookiesSeen, expectedCookie, platformTier, checkTokensUrl, signinUrl, requiredRole,
-          requiredRoleName }`. Always 200, even when the caller is anonymous or refused: this
+          requiredRoleName, askedForAccess? }`. Always 200, even when the caller is anonymous or refused: this
           endpoint exists to EXPLAIN a refusal, so answering with one would defeat it.
           Everything the profile renders comes from here, including where to sign in.
     """
@@ -718,7 +724,19 @@ def agent_whoami():
         body["permitted"] = True
     except identity.InsufficientRole as exc:
         body["reason"], body["reasonCode"] = str(exc), _identity_reason(exc)
+        body["askedForAccess"] = bool(access.asked(user.id))
     return jsonify(body)
+
+
+def _signed_in():
+    """``(user, None)`` for whoever the platform says is calling, whether or not they may use the agent."""
+    if not deployment_mode.is_token():
+        return None, (jsonify({"error": "This deployment does not identify callers.",
+                               "reason": "no_identity_in_this_mode"}), 403)
+    try:
+        return identity.identify(_extract_user_token()), None
+    except identity.IdentityError as exc:
+        return None, _identity_error_response(exc)
 
 
 @app.route('/agent/conversations', methods=['GET'])
@@ -1248,7 +1266,7 @@ def agent_examples():
     responses:
       200:
         description: >-
-          GET: `{ mine, shared, published, canCreate, canPublish, limits }`. Each example is
+          GET: `{ mine, shared, published, canCreate, canShare, canPublish, limits }`. Each example is
           `{ id, source: "user", title, blurb, category, tags, steps: [{label, prompt}],
           files: [{name, bytes, url}], mine, visibility: private|link|published, published,
           shareToken? (owner only), createdAt, updatedAt }`. Outside token mode only the
@@ -1276,6 +1294,7 @@ def agent_examples():
             return jsonify({
                 **{k: [user_examples.view(e, user) for e in v] for k, v in groups.items()},
                 "canCreate": user is not None,
+                "canShare": access.may(user, "share"),
                 "canPublish": user is not None and user_examples.is_admin(user),
                 "limits": user_examples.limits(),
             })
@@ -1575,6 +1594,10 @@ from api.admin_routes import make_blueprint as _admin_changes_blueprint  # noqa:
 app.register_blueprint(_admin_changes_blueprint(_admin_mode_caller))
 
 
+# Who may do what (stage 365): someone asks for access, and an admin names people.
+from api.access_routes import make_blueprint as _access_blueprint  # noqa: E402
+
+app.register_blueprint(_access_blueprint(_signed_in, _require_admin))
 # Users' skills (architecture stage 115): the routes live in api/skill_routes.py, so the gateway
 # can move them whole; the caller is established as the examples routes establish it.
 from api.skill_routes import make_blueprint as _skills_blueprint  # noqa: E402

@@ -145,6 +145,12 @@ export interface SkillListing {
   installed: SkillView[];
   market: SkillView[];
   canCreate: boolean;
+  /** Whether they may share what they made; absent from an older agent, where everyone may. */
+  canShare?: boolean;
+  /** What someone signed in may not do here, why, and whether an admin could open it to them; and the right they
+   *  asked for and wait for an answer about (stage 365). */
+  notOpen?: Record<string, { why: string; ask: boolean }>;
+  asked?: string;
   /** The caller is a moderator: the Market shows the reports queue and Verify (stage 224). */
   canModerate?: boolean;
   limits?: Record<string, number>;

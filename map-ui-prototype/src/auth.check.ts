@@ -9,7 +9,7 @@
 import { AuthError, authErrorFrom, authMessage, describeRole, isAuthStatus, setRefreshUrl,
   withTokenRetry } from './auth';
 import { visibleTo } from './sessionStore';
-import { fetchWhoAmI, type AgentConfig } from './agentClient';
+import { askForAccess, fetchWhoAmI, type AgentConfig } from './agentClient';
 
 let bad = 0;
 const eq = (label: string, got: unknown, want: unknown) => {
@@ -170,6 +170,7 @@ await (async () => {
   eq('  ...and what this account is', message.includes('the trusted user role (8)'), true);
   eq('  ...and says signing in again will not help',
      message.includes('Signing in again will not change this'), true);
+  eq('  ...and where to ask for access', message.includes('press “No access” at the top of this page'), true);
 
   // A server that has not been updated yet sends numbers only. The message must still work.
   const unnamed = await authErrorFrom(refused(403, 'insufficient_role', { role: 8, requiredRole: 4 }));
@@ -257,6 +258,26 @@ await (async () => {
     await fetchWhoAmI(cfg);
     eq(`${code} triggers no refresh`, [refreshes, whoamiCalls], [0, 1]);
   }
+})();
+
+// --- asking an administrator for access (stage 365) ----------------------------------
+await (async () => {
+  const cfg = { endpoint: 'https://agent.example/agent/chat/stream', uploadEndpoint: '', apiKey: '' } as AgentConfig;
+  const sent: unknown[] = [];
+  let answer = { ok: true, status: 201, json: async () => ({ permitted: false, asked: true }) } as unknown as Response;
+  (globalThis as unknown as { fetch: unknown }).fetch = async (url: unknown, init: RequestInit) => {
+    sent.push([String(url), init.method, init.credentials, JSON.parse(String(init.body))]);
+    return answer;
+  };
+  await askForAccess(cfg, 'Ada, hydrology');
+  await askForAccess(cfg, 'Ada', 'create');
+  eq('a request names the right and carries the note, with the sign-in', sent, [
+    ['https://agent.example/agent/access/requests', 'POST', 'include', { right: 'use', note: 'Ada, hydrology' }],
+    ['https://agent.example/agent/access/requests', 'POST', 'include', { right: 'create', note: 'Ada' }]]);
+  answer = { ok: false, status: 409, json: async () => ({ error: 'Too many people are waiting.' }) } as unknown as Response;
+  let said = '';
+  try { await askForAccess(cfg, 'Ada'); } catch (e) { said = (e as Error).message; }
+  eq('what the server says against it is what is shown', said, 'Too many people are waiting.');
 })();
 
 console.log(bad ? `\n${bad} FAILED` : '\nall passed');

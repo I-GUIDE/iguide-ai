@@ -4,6 +4,7 @@ import type { AgentConfig } from '../agentClient';
 import { host } from '../shell/host';
 import { useShell } from '../shell/ShellContext';
 import type { Shell } from '../shell/plugin';
+import { NotOpen } from './AskAccess';
 import { RUNNER_LABEL, openSettings } from './PluginSettings';
 import { matches, skillTexts } from '../toolFilter';
 import { SegmentedControl } from './SegmentedControl';
@@ -87,9 +88,9 @@ function ReportForm({ skill, cfg, onDone, onCancel }: {
   );
 }
 
-function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, canModerate }: {
+function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, canModerate, canShare }: {
   skill: SkillView; cfg: AgentConfig; onChanged: (note?: string) => void;
-  open: boolean; onToggle: () => void; where: Where; subagentsOff?: boolean; canModerate?: boolean;
+  open: boolean; onToggle: () => void; where: Where; subagentsOff?: boolean; canModerate?: boolean; canShare: boolean;
 }) {
   const shell = useShell();
   const [detail, setDetail] = useState<SkillView | null>(null);
@@ -263,16 +264,18 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
             {/* A plugin with a view can be shared and listed (stage 297); its page opens for
                 someone else only at a version a moderator reviewed, which the server enforces
                 (user_skills.view_page). */}
-            <button type="button" className="demoback" disabled={busy} onClick={copyLink}>Copy link</button>
+            {canShare && <button type="button" className="demoback" disabled={busy} onClick={copyLink}>Copy link</button>}
             {skill.visibility === 'link' && (
               <button type="button" className="demoback" disabled={busy}
                       onClick={() => act(() => unshareSkill(cfg, skill.id), 'Link revoked.')}>Revoke link</button>
             )}
-            <button type="button" className="demoback" disabled={busy || skill.takenDown}
-                    onClick={() => act(() => setSkillPublic(cfg, skill.id, skill.visibility !== 'public'),
-                                       skill.visibility === 'public' ? 'Unlisted.' : 'Listed in the market.')}>
-              {skill.visibility === 'public' ? 'Unlist' : 'List in market'}
-            </button>
+            {(canShare || skill.visibility === 'public') && (
+              <button type="button" className="demoback" disabled={busy || skill.takenDown}
+                      onClick={() => act(() => setSkillPublic(cfg, skill.id, skill.visibility !== 'public'),
+                                         skill.visibility === 'public' ? 'Unlisted.' : 'Listed in the market.')}>
+                {skill.visibility === 'public' ? 'Unlist' : 'List in market'}
+              </button>
+            )}
             <a className="demoback" href={skillExportUrl(cfg, skill.id)} download>Download</a>
             <button type="button" className="demoback danger" disabled={busy}
                     onClick={() => {
@@ -521,7 +524,7 @@ function FromGithub({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string
   );
 }
 
-function AddSkill({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string) => void }) {
+function AddSkill({ cfg, canShare, onAdded }: { cfg: AgentConfig; canShare: boolean; onAdded: (note: string) => void }) {
   const [open, setOpen] = useState(false);
   const [from, setFrom] = useState<'file' | 'github'>('file');
   const [text, setText] = useState('');
@@ -540,7 +543,7 @@ function AddSkill({ cfg, onAdded }: { cfg: AgentConfig; onAdded: (note: string) 
     try {
       const made = await createSkill(cfg, file || text, asAgent && !file);
       setOpen(false); setText(''); setFile(null);
-      onAdded(`Added ${made.name}. It is installed for you, and private until you share it.`);
+      onAdded(`Added ${made.name}. It is installed for you, and ${canShare ? 'private until you share it' : 'only you see it'}.`);
     } catch (e: any) {
       setError(String(e?.message || e));
       if (e instanceof SkillRefused) setIssues(e.issues);
@@ -621,8 +624,11 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
         <button type="button" className="demoback" onClick={() => refresh()}>Try again</button></p>
     );
   }
+  const canShare = listing.canShare !== false;
+  const refused = listing.notOpen ?? {};
+  const kept = listing.mine.length + listing.installed.length;
   const row = (s: SkillView) => (
-    <SkillRow key={s.id} skill={s} cfg={cfg} where={where} onChanged={refresh}
+    <SkillRow key={s.id} skill={s} cfg={cfg} where={where} onChanged={refresh} canShare={canShare}
               subagentsOff={listing.subagentsEnabled === false} canModerate={listing.canModerate}
               open={openId === s.id} onToggle={() => setOpenId(openId === s.id ? null : s.id)} />
   );
@@ -664,13 +670,20 @@ export function SkillsSection({ cfg, live, where, sharedToken, onSharedTokenUsed
           <ul className="plugin-rows">{row(linked)}</ul>
         </>
       )}
-      <p className="plugintally">
-        {listing.mine.length} of yours · {listing.installed.length} installed from others
-      </p>
+      {(listing.canCreate || kept > 0) && (
+        <p className="plugintally">
+          {listing.mine.length} of yours{canShare || listing.installed.length ? ` · ${listing.installed.length} installed from others` : ''}
+        </p>
+      )}
       {listing.canCreate
-        ? <AddSkill cfg={cfg} onAdded={(m) => refresh(m)} />
-        : <p className="plugin-when">Sign in to keep your own skills.</p>}
-      {(listing.mine.length + listing.installed.length) > 0 && (() => {
+        ? <AddSkill cfg={cfg} canShare={canShare} onAdded={(m) => refresh(m)} />
+        : refused.create ? <NotOpen cfg={cfg} right="create" refusal={refused.create} asked={listing.asked} onAsked={() => refresh()} />
+          : <p className="plugin-when">Sign in to keep your own skills.</p>}
+      {/* Nothing about sharing to someone who has nothing to share. */}
+      {listing.mine.length > 0 && refused.share && (
+        <NotOpen cfg={cfg} right="share" refusal={refused.share} asked={listing.asked} onAsked={() => refresh()} />
+      )}
+      {kept > 0 && (() => {
         const shown = keep([...listing.mine, ...listing.installed]);
         return shown.length ? <ul className="plugin-rows">{shown.map(row)}</ul>
           : <p className="pluginempty">None of your skills or tools match “{query.trim()}”.</p>;

@@ -7,7 +7,7 @@ import type { AgentConfig, PluginList, PluginRow } from '../agentClient';
 import { PLACE_WORDS, drawable, panelPlace } from '../panels';
 import { host } from '../shell/host';
 
-import { rowControl } from '../toolControls';
+import { rowControl, shows } from '../toolControls';
 import { type ToolSwitches, fetchToolSwitches, setToolInstall, setToolSwitch } from '../toolSwitches';
 import { DeclaredPanel } from './DeclaredPanel';
 import { ComputeEnvSection } from './ComputeEnvSection';
@@ -42,7 +42,7 @@ type SubTab = 'installed' | 'market';
 // A plugin's panel opens from its row. Which plugins have one, and what it is, comes from each
 // manifest (row.panel, stage 118): this file keeps no list of plugin ids.
 
-const STATE_ORDER: PluginRow['state'][] = ['on', 'off', 'disabled'];
+const STATE_ORDER: PluginRow['state'][] = ['on', 'off'];
 
 interface Props {
   /** The server's list, or null while it loads or when it could not be fetched. */
@@ -98,8 +98,10 @@ function Installed({ list, loading, openPanelIds, places, onTogglePanel, onPromp
   const mine = new Set(switches?.installed ?? []);
   const shown = [...list.plugins].filter((r) => (r.offer !== 'install' || mine.has(r.id)) && matches(query, builtinTexts(r))).sort((a, b) =>
     STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state) || a.id.localeCompare(b.id));
-  // The deployment's guards and checks go last, under their own heading (stage 185).
-  const rows = shown.filter((r) => rowControl(r, switches).kind !== 'always');
+  // The deployment's guards and checks go last, under their own heading (stage 185). What it leaves out is one
+  // line at the end, for whoever looks for it (stage 365).
+  const left = shown.filter((r) => r.state === 'disabled');
+  const rows = shown.filter((r) => r.state !== 'disabled' && rowControl(r, switches).kind !== 'always');
   const policy = shown.filter((r) => rowControl(r, switches).kind === 'always');
   // Counted from the rows shown, not the list's own counts: those describe the deployment, and
   // leave out a Market built-in this user installed or count one they did not (stage 182.1). A row
@@ -110,8 +112,7 @@ function Installed({ list, loading, openPanelIds, places, onTogglePanel, onPromp
     const state = (ctl.kind === 'switch' && !ctl.on) || (ctl.kind === 'none' && ctl.offForMe && r.state === 'on') ? 'off' : r.state;
     c[state] = (c[state] ?? 0) + 1;
   }
-  const tally = [`${c.on ?? 0} on`, c.off ? `${c.off} off` : '', c.disabled ? `${c.disabled} disabled` : '',
-                 policy.length ? `${policy.length} always on` : '']
+  const tally = [`${c.on ?? 0} on`, c.off ? `${c.off} off` : '', policy.length ? `${policy.length} always on` : '']
     .filter(Boolean).join(' · ');
   const renderRow = (row: PluginRow) => {
     const fromMarket = row.offer === 'install';
@@ -137,7 +138,8 @@ function Installed({ list, loading, openPanelIds, places, onTogglePanel, onPromp
         </div>
         {row.about && <div className="plugin-about">{row.about}</div>}
         {ctl.kind === 'always' && <div className="plugin-when">{ctl.reason}</div>}
-        {ctl.kind !== 'always' && (row.when || row.note) && (
+        {ctl.kind === 'none' && ctl.why ? <div className="plugin-when">{ctl.why}</div>
+          : ctl.kind !== 'always' && (row.when || row.note) && (
           <div className="plugin-when">
             {row.state === 'on' ? [row.when, row.note].filter(Boolean).join(' · ') : row.note}
           </div>
@@ -194,7 +196,11 @@ function Installed({ list, loading, openPanelIds, places, onTogglePanel, onPromp
           <ul className="plugin-rows">{policy.map(renderRow)}</ul>
         </>
       )}
-      {list.note && <p className="plugin-foot">{list.note}</p>}
+      {left.length > 0 && (
+        <p className="plugin-foot">Not part of this deployment:{' '}
+          {left.map((r, i) => <span key={r.id} title={[r.about, r.note].filter(Boolean).join('. ')}>{i ? ', ' : ''}<code>{r.id}</code></span>)}.
+        </p>
+      )}
     </>
   );
 }
@@ -208,7 +214,7 @@ function MarketBuiltins({ list, cfg, live, query = '' }: Pick<Props, 'list' | 'c
   useEffect(() => {
     if (live) void fetchToolSwitches(cfg).then(setSwitches); else setSwitches(null);
   }, [cfg, live]);
-  const all = (list?.plugins ?? []).filter((r) => r.offer === 'install');
+  const all = (list?.plugins ?? []).filter((r) => r.offer === 'install' && r.state !== 'disabled');
   const offered = all.filter((r) => matches(query, builtinTexts(r))).sort((a, b) => a.id.localeCompare(b.id));
   if (!all.length) return <p className="pluginempty">This deployment offers no admin tools.</p>;
   if (!offered.length) return <p className="pluginempty">No admin tools match “{query.trim()}”.</p>;
@@ -264,7 +270,10 @@ function MarketBuiltins({ list, cfg, live, query = '' }: Pick<Props, 'list' | 'c
 }
 
 export function PluginPanel(p: Props) {
-  const [sub, setSub] = useState<SubTab>('installed');
+  const [chosen, setSub] = useState<SubTab>('installed');
+  // Where nobody shares and nothing is offered to install, there is no Market to go to (stage 365).
+  const market = p.list?.market !== false;
+  const sub = market ? chosen : 'installed';
   // One filter over whichever list is shown (stage 193.13); it stays when switching lists.
   const [query, setQuery] = useState('');
   const filtering = query.trim() !== '';
@@ -286,8 +295,8 @@ export function PluginPanel(p: Props) {
           should not scroll away with it. The section's name is on the panel's control above, and
           the panel is hidden from the top bar (stage 146), so this holds the control alone. */}
       <div className="pluginhead">
-        <SegmentedControl className="sub" label="Tools" value={sub} onChange={setSub}
-          items={[{ id: 'installed', label: 'Installed' }, { id: 'market', label: 'Market' }]} />
+        {market && <SegmentedControl className="sub" label="Tools" value={sub} onChange={setSub}
+          items={[{ id: 'installed', label: 'Installed' }, { id: 'market', label: 'Market' }]} />}
         <input type="search" className="tool-filter" value={query} onChange={(e) => setQuery(e.target.value)}
                placeholder={sub === 'installed' ? 'Filter installed tools' : 'Filter the Market'}
                aria-label={sub === 'installed' ? 'Filter installed tools' : 'Filter the Market'}
@@ -305,11 +314,16 @@ export function PluginPanel(p: Props) {
             <h3 className="plugin-section">Your skills and tools</h3>
             <SkillsSection cfg={p.cfg} live={p.live} where="installed" query={query}
                            sharedToken={p.skillToken} onSharedTokenUsed={p.onSkillTokenUsed} />
-            {/* Rules and the compute environment are not plugins: out of the way while filtering. */}
-            {!filtering && (
+            {/* Rules and the compute environment are not plugins: out of the way while filtering, and not
+                there where the deployment leaves out what applies them. */}
+            {!filtering && shows('rules', p.list, p.loading) && (
               <>
                 <h3 className="plugin-section">Rules</h3>
                 <RulesSection cfg={p.cfg} live={p.live} />
+              </>
+            )}
+            {!filtering && shows('compute_env', p.list, p.loading) && (
+              <>
                 <h3 className="plugin-section">Compute environment</h3>
                 <ComputeEnvSection cfg={p.cfg} live={p.live} />
               </>

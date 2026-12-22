@@ -222,8 +222,8 @@ code connects to, does not hold the model keys.
 - **A change's checks run at the same time** (stage 356), and the agent's own tests in as many parts as the host has room
   for: three quarters of its processors, 2 GB of free memory for each, at most 8. `AGENT_ADMIN_TEST_PARTS` in `.env`
   sets another number. Users' turns come first where both want the processors.
-- **A deployment can hold admin mode to plugins** (stage 355): `"admin": {"scope": "plugin"}` in the profile that
-  `AGENT_PROFILE` names. Without it, an admin's change may touch all that can be checked. The page says which.
+- **A deployment can hold admin mode to plugins** (stage 355): `"admin": {"scope": "plugin"}` in its profile
+  ([section 11](#11-the-releases-rules)). Without it, an admin's change may touch all that can be checked. The page says which.
 - **Users' own keys need a key pair.** `python -m gateway.egress.keys` prints one. The private half
   goes in `gateway.env` and the public half in `.env`. Compose already names where the egress proxy
   writes the CA bundle runs trust (`AGENT_CODE_EXEC_EGRESS_CA`, a bind at `/var/lib/iguide-egress-ca`
@@ -293,3 +293,30 @@ command, before each run (`hub_shell`, `hub_run_code`, and any file replaced or 
 - the switch "Code on JupyterHub", which moves a conversation's code there;
 - `auto_approve`, a plugin that a user may install, which answers that question for commands it takes for harmless, or for almost all at
   the level that the user confirms. `AGENT_PLUGINS_DISABLED=auto_approve` leaves it out.
+
+## 11. The release's rules
+
+What a deployment allows is one file, its profile: which plugins it has, who may do what, what a person may spend, and what code may reach (stages 153
+and 365). `AGENT_PROFILE` in `.env` names it. The two for a release are in `deploy/profiles/`:
+
+| Profile | Who uses it | Who makes tools | Sharing | Code has network |
+|---|---|---|---|---|
+| `production` | contributors and above, and people let in by name | admins, and people named for it | off | no |
+| `beta` | admins, and people let in by name | the same | off | no |
+
+Without `AGENT_PROFILE` nothing changes: every plugin, contributors use the agent, everyone signed in makes and shares tools.
+
+- **`access`** takes `use`, `create`, `share` and `moderate`. Each names a platform role, which means that role and those above it, or `everyone`, or `nobody`.
+- **`settings`** takes the limits and switches listed in `agent_runtime/plugins/profile.py` (`SETTINGS`). Secrets and addresses stay in `.env` and `gateway.env`.
+- **To change one line without a new image**, put the JSON itself in `.env`, in single quotes:
+  `AGENT_PROFILE='{"extends": "production", "settings": {"AGENT_DAILY_CREDIT_LIMIT": 5}}'`
+- **A process stops at its start where `.env` says something else** than the profile about the same setting, and names both values. Take the line out of `.env`.
+- **The boot log says what holds**: `Profile:`, `Who may, by role:`, `Settings from the profile:` and `Plugins left out:` in agent-api, and one line in each
+  service of the gateway.
+- **After a change**, recreate agent-api and the gateway's services together, so that they hold the same limits. The images carry the profiles, the egress
+  proxy's too, so a changed file needs them built again.
+- **With an agent per user**, each gets `AGENT_PROFILE` whether or not `AGENT_POOL_ENV` lists it.
+
+**Letting people in.** Someone without access presses "No access" at the top of the page and writes who they are. An admin sees the request in the Admin section,
+under People, and allows or declines it. There an admin also names somebody for making tools or for reviewing, sets what one person may spend in a day,
+and takes them off again. The list is `access/people.json` in the file store.

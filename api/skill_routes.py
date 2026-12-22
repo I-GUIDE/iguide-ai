@@ -32,6 +32,8 @@ def make_blueprint(caller: Caller) -> Blueprint:
     def error(exc: Exception):
         if isinstance(exc, user_skills.SignInRequired):
             return jsonify({"error": str(exc), "reason": "skills_need_sign_in"}), 403
+        if isinstance(exc, user_skills.NotOpen):
+            return jsonify({"error": str(exc), "reason": "not_open_to_you"}), 403
         body = {"error": str(exc)}
         if isinstance(exc, user_skills.Invalid) and exc.issues:
             body["issues"] = exc.issues
@@ -74,14 +76,18 @@ def make_blueprint(caller: Caller) -> Blueprint:
     @bp.route("/agent/skills", methods=["GET", "POST"])
     @guarded
     def skills(user):
-        """GET: ``{mine, installed, market, canCreate, limits}``. POST: store a new skill (a zip as
-        ``file``, or ``skillMd`` text), installed for its owner; 201 with the skill."""
+        """GET: ``{mine, installed, market, canCreate, canShare, notOpen, asked, limits}``. POST: store a new
+        skill (a zip as ``file``, or ``skillMd`` text), installed for its owner; 201 with the skill."""
         if request.method == "GET":
             groups = user_skills.list_for(user)
-            from agent_runtime import subagents
+            from agent_runtime import access, subagents
 
             return jsonify({**{k: [user_skills.view(r, user) for r in v] for k, v in groups.items()},
-                            "canCreate": user is not None, "limits": user_skills.limits(),
+                            "canCreate": access.may(user, "create"), "canShare": access.may(user, "share"),
+                            # Why not, for someone signed in who may not, and what they asked an admin for
+                            # (stage 365).
+                            "notOpen": access.refusals(user), "asked": access.asked(getattr(user, "id", None)),
+                            "limits": user_skills.limits(),
                             # Whether the Reports queue and the Verify button are this caller's.
                             "canModerate": user_skills.is_moderator(user),
                             # Whether an installed subagent definition is used at all here.

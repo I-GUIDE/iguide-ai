@@ -109,7 +109,7 @@ STORAGE_PREFIXES = ("/agent/conversations", "/agent/files", "/agent/examples",
                     "/agent/admin/users")
 SIGNIN_ENV = "AGENT_GATEWAY_SIGNIN"
 # With sign-in on (G3d), identity routes the front answers itself, as it answers storage.
-SIGNIN_ROUTES = ("/agent/whoami",)
+SIGNIN_ROUTES = ("/agent/whoami", "/agent/access/requests", "/agent/admin/people")
 ACCOUNT_PREFIX = "/agent/admin/github"
 _WITH_ACCOUNT = re.compile(r"POST admin/changes(/\w+/\w+)?|GET admin/changes/\w+/pull(/.*)?")
 MEMORY_KEY = "gatewayMemory"            # api/internal_routes.MEMORY_KEY

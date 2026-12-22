@@ -447,6 +447,11 @@ ids, per-tool `timeout_s`/`retries`, what an admin's change may touch (`admin.sc
 Unset, every plugin loads, as before. A
 profile that cannot be read, or names no plugin, stops the boot; the boot banner prints the
 profile and what it left out. `deploy/` is a protected path for the admin gate.
+**It also holds the release's rules** (stage 365): `access` (which role may `use`, `create`, `share`, `moderate`) and
+`settings` (the limits and switches in `profile.SETTINGS`). `profile.apply()` puts them into the environment as a
+process starts, so code goes on reading its variable. A new limit or switch that a release decides goes into
+`SETTINGS`, with a row in `test_profiles.py`'s `_readers()`, and compose must not pin a default for it. Never a
+secret or an address. `AGENT_PROFILE` can hold the JSON itself.
 `AGENT_PLUGINS_DISABLED` leaves more plugins out on top of the profile, and a misspelt id stops the
 boot. `GET /agent/plugins`
 (and the map UI's Tools tab, under Installed > Built-in tools) lists every plugin with its state, the reason when it is off, and
@@ -1274,6 +1279,16 @@ the bare field silently matches nothing. Query `owner_id.keyword`. The regressio
 used a fake OpenSearch that compared the stored value directly and could not have caught it —
 the fake had to learn to model analysis, and the fixtures had to stop being single-token strings
 like `"alice"`, which is exactly why the bug hid in a passing suite.
+
+**What someone may do is a right, not a role comparison** (`agent_runtime/access.py`, stage 365): `access.may(user, right)`
+for `use`, `create`, `share` and `moderate`. The profile gives each to a role, and an admin may name a person for it
+(`access/people.json` in the file store, never the repository, which is public).
+
+- Ask it in the store that does the thing (`user_skills._require_user(user, "create")`), and send the page why not
+  (`access.refusals`). Never compare `user.role` for one of these: a named person would be refused.
+- Being an admin is still a role (`_require_admin`). Naming makes nobody one.
+- A plugin that takes a right says so (`Plugin.right`), and is then no part of the turns of someone without it.
+- `/agent/access/requests` answers someone every other route refuses, so behind the gateway the front answers it.
 
 **Platform tiers.** `PLATFORM_TIER=dev|prod` (`agent_runtime/platform_endpoints.py`) is one
 switch for what would otherwise be four separately-set hosts a deployment can leave

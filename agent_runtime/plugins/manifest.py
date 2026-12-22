@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Union
 
 from agent_runtime.plugins.hookspecs import hookimpl
+from agent_runtime.plugins.profile import RIGHTS, PluginError   # which runs without the rest of this
 
 API_VERSION = 1
 PEERS = frozenset({"analyze", "code"})
@@ -42,10 +43,6 @@ HOST_REQUEST_FIELDS = frozenset("""
 #: The hooks a manifest may supply, by the name of its field and of the specification.
 HOOKS = ("tools", "before_tool", "turn_end_check", "prompt_sections", "after_tool", "step_context",
          "on_request_error", "restrict", "result_note", "prompt_slot")
-
-
-class PluginError(Exception):
-    """A plugin that cannot be loaded, or a tool list that cannot be resolved."""
 
 
 @dataclass(frozen=True)
@@ -575,6 +572,9 @@ class Plugin:
     #: (stage 200). For a plugin whose job is to say what the user switched off: switching
     #: everything off switched it off too, and the model was told nothing.
     always_on: str = ""
+    #: What a user needs a right for to have it (``access.RIGHTS``, stage 365); "" for nothing. Without
+    #: the right the plugin is no part of their turns, whatever they switch, and the Tools tab says why.
+    right: str = ""
     api_version: int = API_VERSION
 
     def __post_init__(self) -> None:
@@ -602,6 +602,8 @@ class Plugin:
         if self.offer not in OFFERS:
             raise PluginError(f"plugin {self.id}: offer must be one of {sorted(OFFERS)}, "
                               f"not {self.offer!r}")
+        if self.right and self.right not in RIGHTS:
+            raise PluginError(f"plugin {self.id}: right must be one of {', '.join(RIGHTS)}, not {self.right!r}")
         self.request_fields = frozenset(self.request_fields)
         for name in self.request_fields:
             if not isinstance(name, str) or not _REQUEST_FIELD_RE.match(name):

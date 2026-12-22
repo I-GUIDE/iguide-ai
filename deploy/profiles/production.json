@@ -1,0 +1,31 @@
+{
+  "name": "production",
+  "about": "The first production release, 1.0. Admins and the creators they name make skills and tools for their own turns. Sharing comes with 1.1, a JupyterHub per user with 1.2, and code has no network.",
+  "extends": "full",
+  "plugins": {
+    "disabled": [
+      "ask_user", "subagents",
+      "auto_approve", "look_at_image", "paper_search",
+      "compute_env", "egress_sources", "platform_jupyter"
+    ]
+  },
+  "admin": {"scope": "plugin"},
+  "access": {
+    "use": "contributor",
+    "create": "admin",
+    "share": "nobody",
+    "moderate": "content moderator"
+  },
+  "settings": {
+    "AGENT_LOOP": "single",
+    "AGENT_LLM_PROVIDER": "lumen",
+    "LUMEN_MODEL": "deepseek-v4-flash",
+    "AGENT_DAILY_CREDIT_LIMIT": 3,
+    "AGENT_MAX_TURNS": 8,
+    "AGENT_MAX_TURNS_PER_USER": 3,
+    "AGENT_TURN_DEADLINE_SECONDS": 1800,
+    "AGENT_CODE_EXEC_EGRESS": "off",
+    "AGENT_PUBLIC_FETCH": true,
+    "AGENT_CONVERSATION_LOG": true
+  }
+}

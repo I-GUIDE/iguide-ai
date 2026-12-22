@@ -126,7 +126,8 @@ export function authMessage(err: AuthError): string {
             err.role !== undefined
               ? `, and this account is ${describeRole(err.role, err.roleName)}` : ''}.`
           : '.')
-        + ' Signing in again will not change this; ask an I-GUIDE administrator for access.';
+        + ' Signing in again will not change this. An administrator can let you in: press “No access” at the top'
+        + ' of this page to ask.';
     case 'not_your_conversation':
       return 'That conversation belongs to a different account.';
     case 'identity_not_configured':

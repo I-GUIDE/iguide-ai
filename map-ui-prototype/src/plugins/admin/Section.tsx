@@ -1,12 +1,15 @@
 // The Admin section of the left panel (architecture stage 347): describe a change, and the changes so
-// far, those that wait for the admin first. Following one is the pane's work (RunPane.tsx).
+// far, those that wait for the admin first. Following one is the pane's work (RunPane.tsx). Beside it, where
+// the agent knows who is calling, the people who may use it (stage 365, People.tsx).
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { SegmentedControl } from '../../components/SegmentedControl';
 import { useGrow } from '../../components/useGrow';
 import { useShell } from '../../shell/ShellContext';
 import { useStore } from '../../shell/store';
 import { type AdminJob, deleteJob, startJob } from './api';
 import { useAttached } from './attached';
 import { AccountLine, useGitHub } from './github';
+import { People, people, refreshPeople } from './People';
 import { KEY, isOver, pulls, refreshPull, refreshRuns, runs, shownRun } from './runs';
 import { ago, groupJobs, isMoving, limitOf, problemOf, standingOf, titleOf } from './standing';
 
@@ -43,6 +46,26 @@ function Row({ job, open, onOpen, onGone }: { job: AdminJob; open: boolean; onOp
 }
 
 export function Section() {
+  const shell = useShell();
+  const [view, setView] = useState<'changes' | 'people'>('changes');
+  const waiting = useStore(people, (s) => (s.list?.people || []).filter((p) => p.asked).length);
+  const known = shell.tokenMode;
+  // Asked for once with the section, so that its name says how many wait.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (known) void refreshPeople(shell.agentConfig()); }, [known]);
+  if (!known) return <Changes />;
+  return (
+    <>
+      <SegmentedControl className="sub adm-views" label="Admin" value={view} onChange={setView}
+        items={[{ id: 'changes', label: 'Changes' }, { id: 'people', label: waiting ? `People (${waiting})` : 'People' }]} />
+      {/* Kept while the people are shown: it holds what the admin is writing. */}
+      <div hidden={view !== 'changes'}><Changes /></div>
+      {view === 'people' && <div className="chats adm-section" aria-label="People"><People /></div>}
+    </>
+  );
+}
+
+function Changes() {
   const shell = useShell();
   // One object while the saved settings stay the same: agentConfig() builds a new one per call, and
   // as a dependency of an effect that asks, it re-ran it after every answer, a request loop (stage 207).
@@ -99,7 +122,7 @@ export function Section() {
   };
 
   return (
-    <div className="chats adm-section" aria-label="Admin">
+    <div className="chats adm-section" aria-label="Changes">
       {about?.why_not ? <p className="chats-empty">No change can be made on this server: {about.why_not}.</p> : (
         <div className="adm-new" {...attached.box}>
           <textarea ref={box} rows={3} value={task} aria-label="What to change" placeholder="What should the agent do that it does not do now?"

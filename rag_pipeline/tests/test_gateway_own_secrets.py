@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -210,14 +211,49 @@ def _entrypoint(dockerfile: str) -> list:
     return json.loads(lines[0][len("ENTRYPOINT"):])
 
 
-def test_the_egress_image_carries_the_launcher_and_it_needs_nothing_else(tmp_path):
+@pytest.fixture
+def image(tmp_path):
+    """What the egress image carries of the launcher, where its Dockerfile puts it."""
     text = (ROOT / "gateway/egress/image/Dockerfile").read_text(encoding="utf-8")
-    assert "COPY gateway/own_secrets.py /opt/egress/own_secrets.py" in text
-    alone = tmp_path / "own_secrets.py"
-    alone.write_text((ROOT / "gateway/own_secrets.py").read_text(encoding="utf-8"), encoding="utf-8")
-    seen, _, _ = started("egress-proxy", launcher=["-I", str(alone)], cwd=tmp_path)
+    for source, there in (("gateway/own_secrets.py", "own_secrets.py"),
+                          ("agent_runtime/plugins/profile.py", "agent_runtime/plugins/profile.py"),
+                          ("deploy/profiles/", "deploy/profiles/")):
+        assert f"COPY {source} /opt/egress/{there}\n" in text
+        copy = shutil.copytree if source.endswith("/") else shutil.copy
+        (tmp_path / there).parent.mkdir(parents=True, exist_ok=True)
+        copy(ROOT / source, tmp_path / there)
+    # -S: with the standard library only, which is all that image has.
+    return dict(launcher=["-S", "-E", str(tmp_path / "own_secrets.py")], cwd=tmp_path)
+
+
+def test_the_egress_image_carries_the_launcher_and_it_needs_nothing_else(image):
+    seen, _, _ = started("egress-proxy", **image)
     assert {n for n in SECRETS if n in seen} == {"AGENT_CODE_EXEC_EGRESS_SECRET",
                                                  "AGENT_CODE_EXEC_EGRESS_KEYS_PRIVATE"}
+
+
+# --- the limits of the deployment's profile (stage 365) ------------------------------------------
+
+LIMITS = '{"name": "ours", "extends": "full", "settings": {"AGENT_CODE_EXEC_EGRESS": "geodata"}}'
+
+
+@pytest.mark.parametrize("service", ["model-proxy", "egress-proxy"])
+def test_a_service_starts_with_the_profiles_limits(image, service):
+    seen, _, said = started(service, {"AGENT_PROFILE": LIMITS, "AGENT_CODE_EXEC_EGRESS": ""},
+                            **(image if service == "egress-proxy" else {}))
+    assert seen["AGENT_CODE_EXEC_EGRESS"] == "geodata"
+    assert f"{service}: the ours profile sets AGENT_CODE_EXEC_EGRESS=geodata" in said
+
+
+@pytest.mark.parametrize("env, says", [
+    ({"AGENT_PROFILE": LIMITS, "AGENT_CODE_EXEC_EGRESS": "all"}, "disagree: AGENT_CODE_EXEC_EGRESS"),
+    ({"AGENT_PROFILE": "no-such-profile"}, "no-such-profile"),
+])
+def test_a_service_does_not_start_with_other_limits(env, says):
+    proc = subprocess.run([sys.executable, "-m", "gateway.own_secrets", "fetch-proxy", "echo", "started"],
+                          capture_output=True, text=True, timeout=60, cwd=str(ROOT), env={**os.environ, **env})
+    assert proc.returncode != 0 and not proc.stdout
+    assert says in proc.stderr and "Traceback" not in proc.stderr
 
 
 # --- the rows are what the code reads ------------------------------------------------------------

@@ -227,10 +227,14 @@ def _build_rows(registry: Any) -> Dict[str, Any]:
             # turns the user switches it on, not every turn.
             row["when"] = "on the turns the user switches it on (the composer's Create toggle)"
         rows.append(row)
+    from agent_runtime import access
+
     counts = {state: sum(1 for r in rows if r["state"] == state) for state in (ON, OFF, DISABLED)}
     chosen = getattr(registry, "profile", None)
     return {"plugins": rows, "counts": counts, "disabled_setting": DISABLED_ENV,
             "profile": {"name": chosen.name, "about": chosen.about} if chosen and chosen.name else None,
+            # Whether anything can be in the Market here (stage 365): what people share, or a built-in to install.
+            "market": not access.off("share") or any(r["offer"] == "install" and r["state"] != DISABLED for r in rows),
             "note": ("Read-only. A plugin is left out with "
                      f"{DISABLED_ENV}=<id>,<id> and a restart of the agent.")}
 

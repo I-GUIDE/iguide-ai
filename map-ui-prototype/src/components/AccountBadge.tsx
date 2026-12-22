@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { describeRole, roleLabel } from '../auth';
-import type { WhoAmI } from '../agentClient';
+import type { AgentConfig, WhoAmI } from '../agentClient';
+import { AskForm } from './AskAccess';
 
 /**
  * Who you are, in the header — and, when you are nobody, a way to become somebody.
@@ -16,7 +17,7 @@ import type { WhoAmI } from '../agentClient';
  * different things to do about it:
  *
  *   signed out          -> sign in; one click, and the link comes from the server
- *   signed in, refused  -> signing in again will not help; ask an administrator
+ *   signed in, refused  -> signing in again will not help; ask an administrator, here (stage 365)
  *   signed in, allowed  -> NOTHING. The badge is gone.
  *
  * That last state used to render the role name — a chip reading "Super admin" sat in the header
@@ -38,9 +39,15 @@ export function accountNeedsAttention(me: WhoAmI | null | undefined): boolean {
   return !!me && (!me.signedIn || !me.permitted);
 }
 
-export function AccountBadge({ me }: { me: WhoAmI | null }) {
+export function AccountBadge({ me, cfg, onLookAgain }: {
+  me: WhoAmI | null; cfg: AgentConfig;
+  /** Ask the server again who this is. */
+  onLookAgain: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
+  // Someone who asked opens the card to see whether they were answered.
+  useEffect(() => { if (open) onLookAgain(); }, [open, onLookAgain]);
 
   useEffect(() => {
     if (!open) return;
@@ -102,19 +109,17 @@ export function AccountBadge({ me }: { me: WhoAmI | null }) {
               <span className="acctval">{me.platformTier}</span>
             </div>
           )}
-          {(
-            <p className="acctnote">
-              This account is signed in but cannot use the agent
-              {me.requiredRole != null
-                ? `: it needs ${describeRole(me.requiredRole, me.requiredRoleName ?? undefined)} or above.`
-                : '.'}{' '}
-              Signing in again will not change this — ask an I-GUIDE administrator for access.
-            </p>
-          )}
-          <p className="acctnote acctnote-quiet">
-            Your conversations and files on this deployment belong to this account, and follow
-            it to another browser.
+          <p className="acctnote">
+            This account is signed in but cannot use the agent here
+            {me.requiredRole != null
+              ? `: it is open to ${describeRole(me.requiredRole, me.requiredRoleName ?? undefined)} and above, and to `
+                + 'the people an administrator lets in.'
+              : '.'}{' '}
+            Signing in again will not change this{me.askedForAccess === undefined ? ' — ask an I-GUIDE administrator for access' : ''}.
           </p>
+          {me.askedForAccess !== undefined && (
+            <AskForm cfg={cfg} right="use" asked={me.askedForAccess} onAsked={onLookAgain} />
+          )}
         </div>
       )}
     </div>

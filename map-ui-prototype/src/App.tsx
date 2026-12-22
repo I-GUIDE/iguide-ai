@@ -302,6 +302,13 @@ export default function App() {
     });
     return () => { live = false; };
   }, [mode, cfg.endpoint]);
+  /** Ask again who this is: they asked for access, or came back to see whether they have it (stage 365). The page
+   *  put itself together for someone without it, so one who has it now gets a new one. */
+  const lookAgain = useCallback(() => {
+    void fetchWhoAmI(asAgentConfig()).then((who) => {
+      if (who?.permitted) window.location.reload(); else if (who) setMe(who);
+    });
+  }, [asAgentConfig]);
   useEffect(() => {
     if (mode !== 'live') return;
     let live = true;
@@ -1074,7 +1081,7 @@ export default function App() {
     <div className={`app ${mapVisible ? 'map-on' : 'chat-only'}${alone ? ' pane-alone' : ''}${resizing ? ' resizing' : ''}${REPLAY_KEY ? ' replay-capture' : ''}`}>
       {REPLAY_KEY && <ReplayStrip meta={replayMeta} verdict={replayVerdict} error={replayError} />}
       {TRY_RUN && <TryStrip run={TRY_RUN} cfg={cfg} />}
-      <TopNav demoMode={demoMode || tokenMode || !!TRY_RUN} me={tokenMode ? me : null}
+      <TopNav demoMode={demoMode || tokenMode || !!TRY_RUN} me={tokenMode ? me : null} cfg={cfg} onLookAgain={lookAgain}
         onToggleSettings={() => setShowSettings((s) => !s)}
         panelOpen={shown} onTogglePanel={() => showPanel(!shown)}
         // The platform build's header keeps its History button: it opens the panel on Chats, or

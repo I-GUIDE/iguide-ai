@@ -1733,7 +1733,8 @@ been caught by opening the page headless with a fake bridge and reporting its co
    it enables or leaves out, per-tool limits, and `extends`. The page follows it (stage 158): a page
    plugin names the agent plugin it fronts, and one whose backend the profile leaves out is left
    out of the page at load, so `text-only` serves a page with no map. `VITE_UI_WITHOUT` and
-   `?ui-without=` still leave out more.*
+   `?ui-without=` still leave out more. Since stage 365 a profile also says who may use the agent, make tools, share
+   them and review them, and holds the limits; `production` and `beta` are the two for a release.*
 
 **Status of step 1** (stages 134 and 136): the shell and its slots, with the map, the Tools tab
 (with create mode and declared panels), the Workflows tab and rs-embed's panel as four plugins.

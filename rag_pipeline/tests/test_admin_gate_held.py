@@ -44,6 +44,8 @@ REFUSED_PATHS = {
     "agent_runtime/github_link.py": "the admin gate",
     "api/internal_routes.py": "identity",
     "agent_runtime/identity.py": "identity",
+    "agent_runtime/access.py": "identity",
+    "api/access_routes.py": "identity",
     "gateway/signin.py": "identity",
     "agent_runtime/deployment_mode.py": "deployment mode",
     "agent_runtime/thread_scope.py": "thread scoping",

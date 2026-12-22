@@ -1,7 +1,8 @@
 // Admin mode's run pane, read from what the server recorded (stage 174). Run: npm run check:admin
 import { returnAddress, takeReturn } from './github';
 import { buildRows, callSummary, callVerb, lastPicture, parseDiff, pictureOf, resultSummary, runawayText, type AdminEvent } from './timeline';
-import { FINAL, STOPPABLE, told, type AdminJob, type GateReport, type Pull, type Said } from './api';
+import { FINAL, STOPPABLE, told, type AdminJob, type GateReport, type Person, type Pull, type Said } from './api';
+import { byRole, extras, limitFrom, mayOf, nameOf, named, no, rules, yes } from './access';
 import { ago, checksOf, conversation, duration, fitsBoth, groupJobs, handOver, handOverCheck, isMoving, layout, limitOf, newest, placesOf, plain, problemOf, sentence, standing, standingOf, tally, titleOf, viewsOf, waitsFor, type Block } from './standing';
 
 let failed = 0;
@@ -360,6 +361,29 @@ eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]
   eq('it was proposed once, a question leaves it so, and then it is updated',
     ends([...first, ...states('queued', 'working', 'grading', 'opened'), e('user', { text: 'Name it', round: 3 }), ...states('queued', 'graded', 'opening', 'opened')]),
     ['opened', 'opened again']);
+}
+
+// Who may use the agent, and what they may do in it (stage 365).
+{
+  const roles = { use: 'contributor', create: 'admin', share: 'nobody', moderate: 'content moderator' };
+  const ada: Person = { id: 'http://cilogon.org/serverE/users/7', note: '', rights: [], asked: { right: 'use', note: 'Ada, hydrology', at: 1, role: 8, roleName: 'Trusted user' } };
+  const bo: Person = { id: 'http://cilogon.org/serverE/users/8', note: 'Bo', rights: ['use', 'share', 'moderate'], asked: null };
+  eq('who has a right by their role', ['nobody', 'everyone', 'super admin', 'admin', 'trusted user plus', 'role 6'].map(byRole),
+    ['nobody: it is off here', 'everyone signed in', 'super admins', 'admins and above', 'trusted users plus and above', 'role 6 and above']);
+  eq('the rules are told for all four', rules(roles).map((r) => r.who), ['contributors and above', 'admins and above', 'nobody: it is off here', 'content moderators and above']);
+  eq('a person is named only for what that changes', [extras(roles), extras({ ...roles, create: 'everyone', share: 'contributor' })].map((all) => all.map((e) => e.right)),
+    [['create', 'moderate'], ['share', 'moderate']]);
+  eq('a person goes by their note, then what they wrote, then their account', [nameOf(bo), nameOf(ada), nameOf({ ...bo, note: '' })], ['Bo', 'Ada, hydrology', 'serverE/users/8']);
+  eq('what a person may', [mayOf(bo), mayOf({ ...bo, rights: ['use'] })], ['shares them · reviews what others share', 'uses the agent']);
+  eq('yes gives what was asked, under the name they gave', yes(ada), { id: ada.id, rights: ['use'], note: 'Ada, hydrology' });
+  eq('no leaves them what they had, which is nothing', no(ada), { id: ada.id, rights: [], note: '' });
+  const more: Person = { ...bo, rights: ['use'], asked: { right: 'create', note: 'for my class', at: 2, role: 4 } };
+  eq('and to someone let in already, no takes nothing and yes adds', [no(more), yes(more)],
+    [{ id: bo.id, rights: ['use'], note: 'Bo' }, { id: bo.id, rights: ['use', 'create'], note: 'Bo' }]);
+  eq('a right that is off now stays with who has it', named(' x ', ' Bo ', ['moderate'], bo.rights, ['create', 'moderate']), { id: 'x', note: 'Bo', rights: ['use', 'moderate', 'share'] });
+  eq('and one taken away goes', named('x', '', [], ['use', 'create'], ['create', 'moderate']).rights, ['use']);
+  eq('a limit as typed', ['', ' 5 ', '0', 'Unlimited', 'five', '-1', 'Infinity'].map((typed) => String(limitFrom(typed))),
+     ['null', '5', '0', 'unlimited', 'undefined', 'undefined', 'undefined']);
 }
 
 if (failed) { console.error(`${failed} failed`); process.exit(1); }

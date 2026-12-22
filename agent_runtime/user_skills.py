@@ -52,6 +52,7 @@ try:  # POSIX only; on Windows the in-process lock is all there is
 except ImportError:  # pragma: no cover - not exercised on the deployment
     fcntl = None  # type: ignore[assignment]
 
+from agent_runtime import access
 from agent_runtime.file_store import storage_root
 
 logger = logging.getLogger(__name__)
@@ -94,12 +95,6 @@ def max_bytes() -> int:
     return _int_env("AGENT_SKILLS_MAX_MB", 10) * 1024 * 1024
 
 
-def moderator_role() -> int:
-    """Platform roles at or below this may take a skill down. 3 is Content moderator; the scale
-    runs backwards, lower is more privileged (``identity.ROLE_NAMES``)."""
-    return _int_env("AGENT_SKILLS_MODERATOR_ROLE", 3)
-
-
 def limits() -> Dict[str, int]:
     return {"skillsPerUser": max_skills_per_user(), "files": max_files(), "bytes": max_bytes(),
             "descriptionChars": MAX_DESCRIPTION}
@@ -124,6 +119,11 @@ class NotFound(SkillStoreError):
 
 
 class SignInRequired(SkillStoreError):
+    status = 403
+
+
+class NotOpen(SkillStoreError):
+    """Signed in, without the right this takes (``access``, stage 365)."""
     status = 403
 
 
@@ -602,16 +602,17 @@ def _uid(user: Any) -> Optional[str]:
     return str(value) if value else None
 
 
-def _require_user(user: Any) -> str:
+def _require_user(user: Any, right: str = "") -> str:
     uid = _uid(user)
     if not uid:
         raise SignInRequired("sign in to keep skills")
+    if right and not access.may(user, right):
+        raise NotOpen(access.refusal(right))
     return uid
 
 
 def is_moderator(user: Any) -> bool:
-    role = getattr(user, "role", None)
-    return isinstance(role, int) and not isinstance(role, bool) and role <= moderator_role()
+    return access.may(user, "moderate")
 
 
 def _is_owner(record: Mapping[str, Any], user: Any) -> bool:
@@ -633,10 +634,15 @@ def _reached_by_link(record: Mapping[str, Any], user: Any) -> bool:
                for e in _shared_list(uid))
 
 
+def _withheld(record: Mapping[str, Any]) -> bool:
+    """Its owner's alone, whoever it was shared with: a moderator took it down, or sharing is off here."""
+    return bool(record.get("taken_down")) or access.off("share")
+
+
 def _can_view(record: Mapping[str, Any], user: Any) -> bool:
     if _is_owner(record, user):
         return True
-    if record.get("taken_down"):
+    if _withheld(record):
         return False
     return bool(record.get("public")) or _reached_by_link(record, user)
 
@@ -1087,7 +1093,7 @@ def create(user: Any, files: Mapping[str, bytes], *, author: str = "",
            draft: bool = False) -> Dict[str, Any]:
     """Store a new item for *user*, and install it for them unless ``install`` is False (a draft
     from create mode waits for its owner to read it and install it)."""
-    uid = _require_user(user)
+    uid = _require_user(user, "create")
     checked = check(files)
     _refuse_unless_ok(checked)
     verification = _verify(checked, files)
@@ -1128,7 +1134,7 @@ def update(user: Any, skill_id: str, files: Mapping[str, bytes],
     ``keep_own_install`` is for a version the owner did not write themselves (create mode's fix
     to a tool they already installed, stage 139): it is stored as the latest, and the owner's
     install stays where it was until they press Update, which is the approval."""
-    uid = _require_user(user)
+    uid = _require_user(user, "create")
     checked = check(files)
     _refuse_unless_ok(checked)
     verification = _verify(checked, files)
@@ -1214,8 +1220,7 @@ def list_for(user: Any) -> Dict[str, List[Dict[str, Any]]]:
     mine = [r for r in records if uid and r.get("owner_id") == uid]
     installed = [r for r in records if r["id"] in installed_ids and r.get("owner_id") != uid
                  and _can_view(r, user)]
-    market = [r for r in records if r.get("public") and not r.get("taken_down")
-              and r.get("owner_id") != uid]
+    market = [r for r in records if r.get("public") and not _withheld(r) and r.get("owner_id") != uid]
     return {"mine": mine, "installed": installed, "market": market}
 
 
@@ -1350,6 +1355,7 @@ UNLICENSED = ("this came from a repository with no licence the host recognises a
 
 
 def share(user: Any, skill_id: str, *, rotate: bool = False) -> str:
+    _require_user(user, "share")
     with _locked():
         record = _owned(skill_id, user)
         if _unlicensed_repo_copy(record):
@@ -1374,7 +1380,7 @@ def open_shared(user: Any, token: str) -> Dict[str, Any]:
     with _locked():
         for record in _all_defs():
             if record.get("share_token") and secrets.compare_digest(record["share_token"], token):
-                if record.get("taken_down") and not _is_owner(record, user):
+                if _withheld(record) and not _is_owner(record, user):
                     break
                 entries = [e for e in _shared_list(uid) if e.get("id") != record["id"]]
                 entries.append({"id": record["id"], "token": token, "opened_at": _now()})
@@ -1406,6 +1412,7 @@ def _listing_block(record: Mapping[str, Any]) -> Optional[str]:
 
 def set_public(user: Any, skill_id: str, public: bool) -> Dict[str, Any]:
     """The owner lists or unlists a skill. Listing re-runs the checks on the stored files."""
+    _require_user(user, "share" if public else "")
     with _locked():
         record = _owned(skill_id, user)
         if public:
@@ -1674,7 +1681,7 @@ def create_from_github(user: Any, url: str, *, path: str = "", ref: str = "") ->
     fetched it."""
     from agent_runtime import skill_sources
 
-    _require_user(user)
+    _require_user(user, "create")
     fetched = skill_sources.fetch_skill(skill_sources.parse_repo(url, path=path, ref=ref))
     return create(user, fetched.files, source=fetched.source())
 

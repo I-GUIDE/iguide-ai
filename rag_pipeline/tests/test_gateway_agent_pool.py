@@ -213,6 +213,16 @@ def test_the_launcher_passes_variables_by_name_and_defaults_to_gvisor(monkeypatc
     assert {"--cap-drop", "ALL", "no-new-privileges"} <= set(argv)
 
 
+def test_every_agent_has_the_deployments_profile(monkeypatch):
+    """Stage 365. Without it an agent would have every plugin, and everyone every right."""
+    monkeypatch.setenv("AGENT_POOL_IMAGE", "iguide-agent:x")
+    monkeypatch.setenv("AGENT_POOL_NETWORK", "iguide-agents")
+    monkeypatch.setenv("AGENT_POOL_ENV", "OPENAI_BASE_URL, AGENT_PROFILE")
+    assert AP.DockerLauncher.from_env().env_names == ["OPENAI_BASE_URL", "AGENT_PROFILE"]
+    monkeypatch.setenv("AGENT_POOL_ENV", "")
+    assert AP.DockerLauncher.from_env().env_names == ["AGENT_PROFILE"]
+
+
 def test_a_failed_docker_run_names_the_runtime():
     def run(argv, **kw):
         return SimpleNamespace(returncode=125, stderr="docker: Error response from daemon: unknown or "

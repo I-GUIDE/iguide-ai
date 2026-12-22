@@ -167,6 +167,7 @@ def test_the_tests_that_guard_a_protected_path_cannot_be_rewritten():
     (test_admin_gate_held.py)."""
     for path, label in (("rag_pipeline/tests/test_admin_gate.py", "the admin gate"),
                         ("rag_pipeline/tests/test_identity.py", "identity"),
+                        ("rag_pipeline/tests/test_access.py", "identity"),
                         ("tests/test_gis_harness.py", "the harness")):
         for status in ("M", "D"):
             why = ag.core_path_reason(path, status)

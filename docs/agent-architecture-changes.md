@@ -387,6 +387,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 362 | [JupyterHub as each user, behind the gateway](#stage-362) | 2026-12-22 | Behind the gateway the agent is told who a caller is and does not get their platform sign-in, so every JupyterHub tool refused. The gateway signs in at the hub now, and the agent asks it for the user's own hub token when a tool needs one. The platform's sign-in reaches the agent on no route any more |
 | 363 | [What a user approves is what runs](#stage-363) | 2026-12-22 | An approval counted only in a conversation that was not saved, with no file attached and nothing like a link in the command: 2 of 20 cases. In the others the user was asked again, however often they approved. All 20 count now. The question shows all of the code, where it showed 12 lines, and the agent makes the approved call itself, once |
 | 364 | [The chat fits a phone](#stage-364) | 2026-12-22 | Each plugin's button beside the message box took room from the text. On a phone, five of them left it 36 pixels, and with a sixth Send was off the screen. The text and Send go on a row of their own where the room is short |
+| 365 | [A release's rules are in its profile](#stage-365) | 2026-12-22 | What a release allows had no setting (sharing off, invited people, named creators and moderators), or one of about forty environment variables that each service read for itself. The deployment's profile now says who may use the agent, make tools, share them and review them, and holds the limits. A process whose environment says otherwise does not start. Who has no access asks for it on the page, and admins answer in a list of people |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31480,3 +31481,53 @@ never wider than its place, and a long word in an answer breaks. The box measure
 **Tests.** The end of `npm run browser:turns`: on a phone, with two, three, four and six buttons and a long path in the answer, the text has room and Send is
 on the screen. Four breaks made on purpose each failed it in the end. Three failed nothing at first, because the check's long path had hyphens, where a line may
 break, and because nothing looked at the height after a change of width.
+
+## Stage 365 — A release's rules are in its profile {#stage-365}
+
+**Why.** The design review's third change. The first release is for contributors, and in it admins and a few people they name make tools, for themselves only. Sharing
+off, people invited to a beta, creators and moderators by name: none of these had a setting. The limits had, in about forty environment variables that each
+service reads for itself, so one line left in one `.env` changes a release and nobody sees it. A profile (stage 153) named plugins and tool limits only.
+
+**What.**
+
+- **A profile says who may do what** (`access`): `use` the agent, `create` skills, tools and subagents, `share` them, and `moderate` what others share. Each
+  takes a platform role by name, which means that role and those above it, or `everyone`, or `nobody`.
+- **It holds the limits and switches** (`settings`): 44 of them, among them credits a day, turns at once, the model, the loop, and the network of code.
+  Secrets and addresses stay in the environment, and a profile that names one is refused.
+- **Every process of a deployment takes them from the profile as it starts**, the gateway's services and the agents per user too. Where the environment
+  already says something else, the process stops and names both values.
+- **An admin names people** for a right that their role does not give them. Any of the rights includes using the agent. The list is in the file store
+  (`access/people.json`) and not in the profile, because the repository is public and an account's id names a person.
+- **Who has no access asks for it** on the "No access" card, with a note. Who may not make tools asks in the Tools tab. The Admin section has a list of people
+  beside the changes: requests on top, to allow or decline, then who was let in and what they may do and spend, and what each role has by itself.
+- **The stores refuse, not the page.** Turning sharing off also withholds what was shared before, and turning it on again brings it back. A plugin can need a
+  right (`Plugin.right`), as create mode does.
+- **The page shows what the release has.** What is left out is one line of names in the Tools tab, where each had a card. There is no Market where nothing can
+  be in it, and no share button where nobody shares.
+- **Two profiles**: `production` (contributors use it, admins and the people they name create, nobody shares, code has no network) and `beta`, the same for admins
+  and the people they invite.
+
+**A deployment that names no profile is as it was.**
+
+**Ways not taken.** The environment wins over the profile, as it does for a tool's time limit: a line left from a test would undo a rule of the release without a
+word. A role on the platform for creators: those roles are the platform's, and it would take a change there for each person.
+
+**Seen** with the built page, the gateway's sign-in and the `production` profile, at 1,400 and 390 pixels, with three accounts. A trusted user was told who has access, asked, was
+allowed by an admin, and got an answer to a question. A contributor asked to make tools and got the Create button. A daily limit held for the account
+it was set for. Taken off the list, the first was out again. That drive also found a button that stayed faded at one edge after its label got shorter, and that a limit
+that is no number came back as a programmer's error. Both are fixed.
+
+**What it leaves.**
+
+- Nobody is told that a request came in. An admin sees it on opening the Admin section.
+- Someone who was declined is not told either. They find the form again.
+- Every process that has the file store can write the list of people, so also an agent of one user. That goes with the rest of the shared files.
+- Whoever may use the agent may write workflows and rules for themselves.
+- Whether 3 credits a day and 3 turns at once are right is for the load test to say.
+
+`docs/DEPLOYMENT.md`, section 11, says how to name a profile, change one line of it, and let people in.
+
+**Tests.** `test_access.py`: rights by role and by name, the requests, the routes and what each store refuses. `test_profiles.py`: what a profile may hold, each of the 44 settings
+read back through the code that uses it, a conflict, and what the two release profiles give to whom. `test_gateway_secrets.py`: the front takes the request of someone
+it refuses elsewhere. `check:toolcontrols`, `check:auth` and `check:admin`: the page. Forty breaks made on purpose each failed a test in the end. Three failed none at
+first: two have tests now, and one was a line that did nothing, which is gone.

@@ -183,7 +183,13 @@ a.acct { display: inline-flex; align-items: center; text-decoration: none; borde
 code.acctval { font-size: 11px; background: var(--soft); border-radius: 6px; padding: 1px 5px; }
 .acctnote { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line);
   font-size: 12px; line-height: 1.5; color: #8a5b00; }
-.acctnote-quiet { color: var(--muted); }
+/* Asking an administrator for what is not open to this account (stage 365). */
+.askaccess { display: grid; justify-items: start; gap: 6px; margin: 8px 0 0; font-size: 12px; }
+.askaccess label { display: grid; gap: 4px; width: 100%; color: var(--ink); }
+.askaccess textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; font-size: 13px; line-height: 1.4;
+  padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+.askaccess-done { margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: var(--ink); }
+.notopen > .demoback { display: block; margin-top: 6px; }
 /* .top now holds the platform back-link, so it stays visible when narrow. */
 
 /* left panel: layer manager + feature inspector — floats over the map so it never
@@ -990,6 +996,8 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 /* The per-user switch on a built-in tool's row (stage 125), and the subagent checkbox of the
    skill form, which shares the label's layout. */
 .tool-switch { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; cursor: pointer; }
+.plugin-row > .tool-switch { vertical-align: middle; margin-right: 10px; }
+.plugin-row > .tool-switch ~ .demoback { vertical-align: middle; margin-top: 6px; }
 .tool-switch input { accent-color: var(--accent, #1b7f5a); }
 /* A setting that stays is a switch (stage 145): a 44 x 24 track, a 20 px white knob that travels
    20 px on the lens's curve. Drawn on the real checkbox (it already says role="switch"), so its
@@ -1166,6 +1174,21 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .adm-new details input { flex: 1; min-width: 0; font: inherit; font-size: 12.5px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
 .adm-line { margin: 18px 2px 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
 .adm .adm-line { margin: 0; font-size: 13px; }
+/* The people let in by name (stage 365). */
+.seg.adm-views { margin: 8px 16px 6px; }
+.adm-asks { margin-bottom: 8px; }
+.adm-asks p { margin: 0 0 4px; overflow-wrap: anywhere; }
+.adm-person { flex-basis: 100%; display: flex; flex-direction: column; gap: 8px; padding: 4px 10px 12px; font-size: 12.5px; color: var(--muted); }
+.adm-person p { margin: 0; line-height: 1.45; }
+.adm-person code, .adm-asks code { font-size: 11.5px; overflow-wrap: anywhere; }
+.adm-person label { display: flex; flex-direction: column; gap: 3px; }
+.adm-person input:not([type=checkbox]) { font: inherit; font-size: 13px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); min-width: 0; }
+.adm-person .adm-tick { flex-direction: row; align-items: center; gap: 7px; color: var(--ink); font-size: 13px; }
+.adm-section .chats-group > .adm-link { margin: 8px 10px 0; font-size: 12.5px; }
+.adm-rules { margin: 0 6px; font-size: 12.5px; line-height: 1.45; }
+.adm-rules > div { padding: 4px 0; }
+.adm-rules dt { color: var(--ink); }
+.adm-rules dd { margin: 0; color: var(--muted); }
 
 /* The engine's steps, where a stretch of work is opened (stage 174). */
 .tl-say { padding: 2px 0 2px 12px; border-left: 2px solid var(--line); color: var(--ink); line-height: 1.5; }

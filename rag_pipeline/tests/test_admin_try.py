@@ -349,6 +349,17 @@ def test_a_container_gets_its_settings_only(monkeypatch):
     assert env["HTTPS_PROXY"] == env["https_proxy"] == "{net}" and env["PYTHONPATH"] == "/work"
 
 
+def test_a_change_to_the_profile_is_tried_as_the_change_has_it(monkeypatch):
+    """What the deployment's profile put into the environment would hold over, or stop, the changed one."""
+    monkeypatch.setenv("AGENT_PROFILE", '{"access": {"create": "admin"}, "settings": {"AGENT_MAX_TURNS": 8}}')
+    monkeypatch.setenv("AGENT_CREATE_ROLE", "2")
+    monkeypatch.setenv("AGENT_MAX_TURNS", "8")
+    monkeypatch.setenv("AGENT_MAX_TURNS_PER_USER", "3")
+    env = admin_try.environment({"tree": "/work", "run": "/try", "door": "/door", "exec": "/w/exec"}, False)
+    assert "AGENT_CREATE_ROLE" not in env and "AGENT_MAX_TURNS" not in env
+    assert env["AGENT_MAX_TURNS_PER_USER"] == "3" and env["AGENT_PROFILE"].startswith("{")
+
+
 # --- the door --------------------------------------------------------------------------------------
 
 @pytest.fixture

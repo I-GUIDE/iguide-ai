@@ -102,9 +102,12 @@ class DockerLauncher:
         def names(var: str) -> List[str]:
             return [x.strip() for x in (os.getenv(var) or "").split(",") if x.strip()]
 
+        # With the deployment's profile always, named there or not: an agent without it would have every
+        # plugin and give every right to everyone (stage 365).
         return cls(image=os.getenv("AGENT_POOL_IMAGE") or "", network=os.getenv("AGENT_POOL_NETWORK") or "",
                    runtime=(os.getenv("AGENT_POOL_RUNTIME") or "runsc").strip(),
-                   env_names=names("AGENT_POOL_ENV"), mounts=names("AGENT_POOL_MOUNTS"),
+                   env_names=list(dict.fromkeys([*names("AGENT_POOL_ENV"), "AGENT_PROFILE"])),
+                   mounts=names("AGENT_POOL_MOUNTS"),
                    memory=os.getenv("AGENT_POOL_MEMORY") or "2g", cpus=os.getenv("AGENT_POOL_CPUS") or "2",
                    port=_int_env("AGENT_POOL_PORT", DEFAULT_PORT, 1))
 

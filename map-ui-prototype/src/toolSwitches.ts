@@ -16,6 +16,9 @@ export interface ToolSwitches {
   /** The plugins that stay on whatever the user does, with the reason (stage 185): the
    *  deployment's guards, checks and delivery. Absent from an older agent. */
   alwaysOn?: Record<string, string>;
+  /** What takes a right the caller does not have here, with the reason (stage 365). It is off for them
+   *  whatever they switch, and in `disabled` too. Absent from an older agent. */
+  held?: Record<string, string>;
   /** The shared dev profile's name, when nobody is signed in and the deployment set one (stage 126). */
   standIn?: string;
 }

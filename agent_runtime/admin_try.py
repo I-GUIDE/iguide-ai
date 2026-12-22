@@ -40,6 +40,7 @@ from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 from urllib.parse import quote, urlsplit
 
 from agent_runtime import admin_containers, admin_door, admin_frontend, admin_gate, admin_run, fork_safe, turn_control
+from agent_runtime.plugins import profile
 
 logger = logging.getLogger(__name__)
 
@@ -226,9 +227,11 @@ def environment(places: Mapping[str, str], container: bool) -> Dict[str, str]:
     from gateway import own_secrets
 
     secrets = [v for n, v in os.environ.items() if own_secrets._SECRET.search(n) and len(v.strip()) >= 8]
+    # What this deployment's profile decides, the try reads in the profile of the change (stage 365).
+    decided = profile.current().environment()
     env: Dict[str, str] = {}
     for name, value in os.environ.items():
-        if own_secrets._SECRET.search(name) or _DEPLOYMENTS.match(name):
+        if own_secrets._SECRET.search(name) or _DEPLOYMENTS.match(name) or name in decided:
             continue
         if container and not _SETTINGS.match(name):
             continue

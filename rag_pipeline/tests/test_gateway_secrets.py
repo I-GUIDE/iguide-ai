@@ -210,6 +210,27 @@ def test_front_answers_whoami_itself_when_signin_is_on(front, env):
     assert len(calls) == n and body.get("user", {}).get("id") == USER
 
 
+def test_the_front_takes_a_request_for_access_from_someone_the_agent_refuses(front, env):
+    """Stage 365. With sign-in on, the agent is told that this caller is refused, so it could not take it."""
+    from agent_runtime import access
+
+    client, calls = front
+    env.setenv("AGENT_GATEWAY_SIGNIN", "1")
+    client.set_cookie(COOKIE, token(role=8))
+    asked = client.post("/agent/access/requests", json={"note": "Gus, hydrology"})
+    assert asked.status_code == 201 and calls == []
+    assert client.get("/agent/admin/people").status_code == 403, "answered here, and only to an admin"
+    client.set_cookie(COOKIE, token(role=2))
+    assert [p["id"] for p in client.get("/agent/admin/people").get_json()["people"]] == [USER]
+    client.put("/agent/admin/people", json={"id": USER, "rights": ["use"]})
+    client.set_cookie(COOKIE, token(role=8))
+    assert client.get("/agent/whoami").get_json()["permitted"] is True and calls == []
+    client.get("/agent/rules")
+    told = {k.lower(): v for k, v in calls[-1]["headers"].items()}["x-iguide-principal"]
+    assert json.loads(told) == {"id": USER, "role": 8}, "and the agent, which reads the same list, lets them in"
+    assert access.may(identity.User(id=USER, role=8), "use")
+
+
 # --- the gateway's ownership check is not repeated by the agent --------------------------------
 
 def test_assert_owner_skips_only_the_id_the_gateway_checked(monkeypatch):

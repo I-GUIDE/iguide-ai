@@ -1,4 +1,5 @@
-"""Start a gateway service with its own secrets and none of the others' (stage 338).
+"""Start a gateway service with its own secrets and none of the others' (stage 338), and with the
+deployment's limits (stage 365).
 
 Compose gives the gateway's services the same files (``gateway.env``, and ``.env`` for most), so each
 one held every secret in them. The egress proxy, which untrusted code connects to, held the key that
@@ -16,7 +17,10 @@ A variable is a secret by its name (``_SECRET``), so one that no row names reach
 secret is missing where it is needed, which shows, rather than shared, which does not. Settings pass
 through. What this cannot see is a password written inside a URL setting.
 
-Standard library only: the egress proxy's image carries this file by itself.
+The limits are what the deployment's profile holds (``agent_runtime/plugins/profile.py``): a service that
+kept its own would let through what the agent refuses, or the other way round.
+
+Standard library only: the egress proxy's image carries this file by itself, and the profile's.
 """
 from __future__ import annotations
 
@@ -75,6 +79,15 @@ def main(argv: Optional[List[str]] = None) -> None:
     if held:
         print(f"{argv[0]}: started without {', '.join(held)} (not among the secrets it reads, "
               "gateway/own_secrets.py)", file=sys.stderr, flush=True)
+    from agent_runtime.plugins import profile
+
+    try:
+        chosen = profile.apply(env)
+    except profile.PluginError as exc:
+        sys.exit(f"{argv[0]}: {exc}")
+    if chosen.environment():
+        print(f"{argv[0]}: the {chosen.name} profile sets "
+              f"{', '.join(f'{k}={v}' for k, v in chosen.environment().items())}", file=sys.stderr, flush=True)
     os.execvpe(argv[1], argv[1:], env)
 
 
