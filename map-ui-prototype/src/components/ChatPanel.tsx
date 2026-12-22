@@ -794,15 +794,16 @@ export function ChatPanel(p: Props) {
                 <option value="unified">Unified agent (experimental)</option>
               </select>
             </label>
-            {/* Whether the answer is checked against the turn's record once it is written
-                (grounding audit, number scan, re-grounding). Off answers sooner, unchecked. */}
+            {/* Whether a model audits the answer against the turn's record once it is written
+                (grounding audit, number scan, re-grounding). Off answers sooner; the rule-based
+                checks run either way (Stage 344). */}
             <label>Answer validation
               <select value={p.cfg.validation || ''}
-                      title="Off skips the checks that run after the answer is written: faster, but the answer is not checked"
+                      title="Off skips the audit a model makes of the finished answer, so the answer comes sooner. Checks that need no model still run."
                       onChange={(e) => p.onSetCfg({ ...p.cfg, validation: e.target.value })}>
                 <option value="">Server default</option>
-                <option value="on">On: check each answer</option>
-                <option value="off">Off: answer sooner, unchecked</option>
+                <option value="on">On: audit each answer</option>
+                <option value="off">Off: answer sooner, no audit</option>
               </select>
             </label>
             <label className="wide">Chat endpoint

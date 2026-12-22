@@ -423,7 +423,7 @@ def chat_stream():
 
     judge = None
     if checks.enabled():
-        judge = checks.StreamJudge(checks.facts_for(body, data), request_contract._sse_event)
+        judge = checks.StreamJudge(checks.facts_for(body), request_contract._sse_event)
 
     memory = body.get(MEMORY_KEY) or {}
 

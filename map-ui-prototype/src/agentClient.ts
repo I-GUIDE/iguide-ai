@@ -24,7 +24,7 @@ export interface AgentConfig {
   orchestration?: string;
   /** Answer validation: '' = the server's AGENT_VALIDATION default, 'on' | 'off' per request.
    *  Off skips the grounding audit, number scan and re-grounding pass after the answer is
-   *  written (Stage 66): faster, and the answer is not checked. */
+   *  written (Stage 66), so it comes sooner. The rule-based checks run either way (Stage 344). */
   validation?: string;
 }
 

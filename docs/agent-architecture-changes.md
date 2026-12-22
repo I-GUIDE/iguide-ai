@@ -366,6 +366,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 342 | [Code runs behind the gateway can write their files](#stage-342) | 2026-12-22 | The code execution service is root and the agent behind the gateway is not, and the service ran each container as itself, without capabilities. A run could not change a file an earlier step or the agent had left, no package installed, and a notebook cell could write nothing. A container now runs as the owner of the directory it works in. A new first step, `shared-files`, also gives the gateway's services what `agent-api` wrote while it was root. Without it no code ran, no file was saved and the daily credit limit stopped counting. |
 | 342.1 | [The egress CA path, so users' keys can be turned on](#stage-342-1) | 2026-12-22 | Users' keys (step 4) make the egress proxy decrypt their hosts and write the CA bundle runs trust to `AGENT_CODE_EXEC_EGRESS_CA`. Compose named no such path, so setting `AGENT_CODE_EXEC_EGRESS_KEYS_PRIVATE` made the proxy exit at startup, and even set, code-exec had no matching mount for the runs it starts. Compose now binds a shared path for the public bundle on both services, at the same path on the host and in each container, because code-exec hands that string to `docker run -v` against the host daemon. |
 | 343 | [Updating a listed plugin re-checks that it may stay listed](#stage-343) | 2026-12-22 | `set_public` refuses to list a plugin whose tests check no value (grade 3) or whose repository copy carries no open licence, but `update` recomputed the grade and never re-applied that rule. So listing a grade-2 plugin and then updating it to a grade-3 version left it listed in the market — the one check the listing exists to enforce, bypassed by editing. The rule is now one `_listing_block` helper that `set_public` raises and `update` re-checks, auto-unlisting a version that no longer qualifies (as the Verified badge is already version-pinned). |
+| 344 | [Rule-based answer checks always run](#stage-344) | 2026-12-22 | With answer validation off, production's setting, every check on a finished answer was off, including the ones that read only the turn's record and call no model. Over the archive's 462 scored turns those print on 37 wrong answers and 1 correct one; the model's audit prints on 1 wrong answer, 5 correct ones and a refusal. The setting now turns off only what asks a model or sends the work back. Wrong claims about the map or the embedding model, runs that disagree, reference recomputations and the code gate's findings are reported either way, and the gateway's judges no longer read the setting. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -30298,3 +30299,61 @@ another passing version stays listed. The first fails on the old `update` (the g
 back still `public: True`).
 
 Full suites, run together: `rag_pipeline/tests` and `tests/` 7046 passed, 42 skipped, 0 failed.
+
+## Stage 344 — Rule-based answer checks always run {#stage-344}
+
+**Why.** This is change 4 of the design review the user accepted on 2026-12-22. `AGENT_VALIDATION=0`
+is production's setting, chosen because checking took 4 min 55 s of a 7 min 48 s turn
+([stage 66](#stage-66)). Nearly all of that was the model's audit and the second analysis run it
+asked for. But the switch turned off every check, so an answer that described a map layer nobody
+drew, or named an embedding model that did not run, shipped uncorrected.
+[Stage 293](#stage-293) had already exempted one of them, the chat-only correction.
+
+**What each half is worth.** From the archive's 462 scored turns, 77 of them wrong (stages 53 and 54):
+
+| check | asks a model | printed on wrong answers | printed on correct answers | on refusals |
+|---|---|---|---|---|
+| reference recomputation | no | 33 | 0 | 0 |
+| runs that disagree | no | 2 | 0 | 0 |
+| code gate: distance or area in degrees | no | 2 | 0 | 0 |
+| code gate: a declared value is not finite | no | 0 | 1 | 0 |
+| grounding audit | yes | 1 | 5 | 1 |
+
+Expect the reference check to fire less often than that: 16 of its 33 were Gi\*, whose tool
+[stage 55](#stage-55) fixed. The other 17 were hand-written kriging.
+
+**What it costs a turn that had none of it.** Measured here on synthetic layers, one process each:
+- Moran's I 0.04 s for 800 polygons and 0.18 s for 3,000; Gi\* 0.04 s and 0.20 s. The first
+  recomputation in a process adds about 0.9 s of imports.
+- Slope 0.08 s for a 1,000 px square raster, 0.58 s for 3,000 px, 2.33 s for 6,000 px; a zonal mean
+  over 49 zones 0.88 s, 1.21 s and 3.82 s.
+- Peak memory at 6,000 px is 1.8 GB. `terrain_derivative` itself needs 4.1 GB and 27 s on that raster,
+  so the recomputation does not raise what such a turn already needs. `dem_for_region` returns at most
+  1,536 px a side.
+
+**Change.**
+- `supervisor/graph.py`, in the synthesize step. The agreement check, the reference recomputation and
+  the code gate's findings no longer ask whether validation is on, and one call to
+  `_artifact_corrections` replaces the two branches. The audit, the claim check, the number scan's cut
+  (it asks a model which tool could produce a figure) and the re-grounding pass still do. A gate
+  finding does not send the work back when validation is off.
+- `gateway/checks.py`: a judge reads the gateway's own records, so no judge reads the setting, and
+  `TurnFacts.validation` is gone.
+- The verdict still carries a `validation` finding when the audit was skipped. It now says that only
+  the rule-based checks compared the answer with the record, and the Settings menu says "no audit"
+  where it said "unchecked".
+
+**Not changed.** The peers' path has the same behaviour, because both loops share this step. The
+in-loop retries (an answer shipping unrun code, a map claim with no layer) never followed the switch.
+
+**Tests.** `test_validation_switch.py`, three turns through the real graph with validation off, where
+any call to the audit, the claim check or the producer lookup fails the test and so does a second
+analysis run:
+- a wrong embedding model and a delivered layer described as undelivered are both corrected;
+- a distance measured in degrees reaches the answer as the gate's finding;
+- two runs that gave 309.531 and 295.06 ppm for one figure are both named.
+
+All three failed before the change. `test_gateway_checks.py` holds the judges to running with
+`AGENT_VALIDATION=0` on the server and `validation: false` in the request.
+
+Full suites, run together: `rag_pipeline/tests` and `tests/` 7049 passed, 42 skipped, 0 failed.

@@ -187,15 +187,18 @@ CHAT_ONLY_CORRECTION = (
 
 # --------------------------------------------------------------------------- answer validation
 #
-# After the work is done, a turn checks its answer: the grounding audit (an LLM pass over the
-# answer and the turn's record), the number scan, a re-grounding pass that sends the work back to
-# a peer when a statement is unsupported, and the cross-run agreement and reference
-# recomputations. On Lumen deepseek that took 63% of the Chicago SKATER step (4 min 55 s of
-# 7 min 48 s, 2026-10-15), most of it two audits and a second analysis run for one sentence.
+# After the work is done, a turn checks its answer in two ways. The model's half is the grounding
+# audit (an LLM pass over the answer and the turn's record), the claim check, the number scan,
+# which asks a model which tool could produce a figure, and a re-grounding pass that sends the work
+# back when a statement is unsupported. On Lumen deepseek that took 63% of the Chicago SKATER step
+# (4 min 55 s of 7 min 48 s, 2026-10-15), most of it two audits and a second analysis run for one
+# sentence. The rule-based half reads the turn's own record and calls no model: the claims about
+# the map and the embedding model, runs that disagree, the reference recomputations and the code
+# gate's findings.
 #
-# The switch turns all of it off, for a client or a demo that wants the answer sooner and accepts
-# that it is unchecked. The turn then says so: its verdict is "unverified", with one finding
-# naming the reason, never "verified".
+# The switch turns off the model's half, for a client or a demo that wants the answer sooner. The
+# rule-based half always runs (stage 344, the user's decision of 2026-12-22). The turn says what
+# was skipped: its verdict carries one finding naming it, so it is never "verified".
 #
 # Per request, `validation: false` in the body (`validate: false` is accepted too); otherwise
 # `AGENT_VALIDATION` (default on; 0/false/off/no turns it off for every turn).
@@ -213,7 +216,7 @@ def validation_default() -> bool:
 
 
 def validation_enabled() -> bool:
-    """Whether this turn checks its answer. The request's choice, else ``AGENT_VALIDATION``."""
+    """Whether a model audits this turn's answer. The request's choice, else ``AGENT_VALIDATION``."""
     value = _VALIDATION.get()
     return validation_default() if value is None else bool(value)
 
@@ -247,8 +250,8 @@ def requested_validation(body: Optional[Mapping] = None) -> Optional[bool]:
     return None
 
 
-VALIDATION_OFF_FINDING = ("not checked: answer validation is turned off for this turn, so no "
-                          "statement in it was compared with the turn's record")
+VALIDATION_OFF_FINDING = ("not audited: answer validation is turned off for this turn, so only the "
+                          "rule-based checks compared it with the turn's record")
 
 
 __all__ = ["has_map", "MAP_ONLY_TOOLS", "CHAT_ONLY_BLOCKED_TOOLS", "CHAT_ONLY_SEARCH_METHODS",

@@ -6097,14 +6097,16 @@ def make_nodes(
             # CROSS-RUN AGREEMENT (plan step 4a): two runs that computed the same figure and
             # disagree. The writer is told before writing, so it settles the disagreement
             # instead of reporting the last value silently (T10: 309.531 then 295.06 ppm).
-            # Answer validation off (client_profile.validation_enabled): no check below runs,
-            # including these two recomputations, and the verdict says the answer is unchecked.
+            # Answer validation off (client_profile.validation_enabled) turns off what asks a
+            # model or sends the work back: the audit, the claim check, the number scan's cut and
+            # the re-grounding pass. The rule-based checks read the turn's own record and always
+            # run (stage 344).
             _checks = validation_enabled()
-            _disagreements = turn_agreement.for_log(_log) if _checks else []
+            _disagreements = turn_agreement.for_log(_log)
             # REFERENCE RECOMPUTATION (plan step 4b): a standard method the turn ran, recomputed
             # with a reference library from the same inputs (kriging with pykrige, Gi* and
             # Moran's I with esda, Horn slope, zonal mean).
-            _references = turn_reference.for_log(_log) if _checks else []
+            _references = turn_reference.for_log(_log)
             _reconcile = "\n\n".join(n for n in (
                 turn_agreement.reconcile_note(_disagreements),
                 turn_reference.reconcile_note(_references)) if n)
@@ -6147,10 +6149,11 @@ def make_nodes(
             # Deterministic reconciliation: produced artifacts + the execution record are
             # ground truth, so the LLM auditor can't false-flag a genuinely-generated
             # map/file or a number/method it actually computed.
+            # With the audit off, this is the code gate's findings alone.
+            audit = _reconcile_audit_with_artifacts(audit, artifacts,
+                                                    execution_context=gate_ctx,
+                                                    prior_rows=_rows)
             if _checks:
-                audit = _reconcile_audit_with_artifacts(audit, artifacts,
-                                                        execution_context=gate_ctx,
-                                                        prior_rows=_rows)
                 # What reconciliation could not settle by rule, code can: each disputed claim is
                 # checked against the turn's own files (agent_runtime/claim_checker). Off unless
                 # AGENT_CLAIM_CHECK=1. Validation off (Stage 66) skips it with the rest.
@@ -6161,8 +6164,8 @@ def make_nodes(
             # none can, it is cut: printing it under a caveat is worse than leaving it out. If
             # one can, the work goes back once. Stage 39's travel scan and stage 37's routing
             # list were two classes of this; reconciliation rule (2) was a substring version.
-            qualitative = [c for c in _unsupported_claims(audit)
-                           if not any(turn_facts.is_claim(x) for x in turn_facts.quantities(c))]
+            qualitative = [c for c in _unsupported_claims(audit) if _checks
+                           and not any(turn_facts.is_claim(x) for x in turn_facts.quantities(c))]
             _producer_memo: Dict[str, Optional[str]] = {}
 
             def _producers_for(sentences_: List[str]) -> Dict[str, Optional[str]]:
@@ -6192,7 +6195,7 @@ def make_nodes(
             # A re-grounding pass, for figures and claims some bound tool could produce, plus
             # anything the gate found wrong in the code the answer uses.
             gate_fail = [g for g in _unsupported_claims(audit)
-                         if g.startswith("computed value from")]
+                         if _checks and g.startswith("computed value from")]
             gaps = [*[r.quantity.sentence for r in kept_unresolved],
                     *[c for c in qualitative if _producers.get(c, "unknown") is not None],
                     *gate_fail]
@@ -6305,13 +6308,10 @@ def make_nodes(
             {"stage": "synthesize", "message": audit.get("summary") or "Answer composed"},
             node="synthesize",
         )
-        if validation_enabled():
-            final, corrections = _artifact_corrections(final, ar, cr, prior_rows=_rows)
-        else:
-            # The chat-only correction runs whatever validation says (stage 293, the user's
-            # decision of 2026-12-05): a text check, no model call, and production runs off.
-            corrections = ([CHAT_ONLY_CORRECTION]
-                           if not has_map() and _claims_map_in_text(final) else [])
+        # Whatever validation says (stages 293 and 344, the user's decisions of 2026-12-05 and
+        # 2026-12-22): text checks against the turn's record, no model call.
+        final, corrections = _artifact_corrections(final, ar, cr, prior_rows=_rows)
+        if not validation_enabled():
             verdict_findings = [*verdict_findings, turn_verdict.Finding(
                 "validation", turn_verdict.UNVERIFIABLE, VALIDATION_OFF_FINDING)]
         verdict_findings = [*verdict_findings,

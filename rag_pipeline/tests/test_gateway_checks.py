@@ -67,16 +67,14 @@ def test_chat_only_map_claim_uses_the_gateways_decision():
     assert checks.correct(fixed, checks.TurnFacts(chat_only=True)) == fixed
 
 
-def test_validation_off_turns_the_judges_off(env):
-    assert checks.notes(DENIES, checks.TurnFacts(map_delivered=True, validation=False)) == []
-    # Except the chat-only correction, which runs whatever validation says (stage 293).
-    claim = "The tracts are shown on the map; zoom in to see them."
-    assert checks.notes(claim, checks.TurnFacts(chat_only=True, validation=False)) == [CHAT_ONLY_CORRECTION]
+def test_the_judges_do_not_ask_whether_validation_is_on(env):
+    """Stage 344: a judge reads the gateway's own records and calls no model. The switch, on the
+    server or in the request, turns off the agent's model audit and nothing here."""
     env.setenv("AGENT_VALIDATION", "0")
-    assert checks.facts_for({}, {}).validation is False
-    assert checks.facts_for({}, {"validation": True}).validation is True
-    env.delenv("AGENT_VALIDATION")
-    assert checks.facts_for({}, {"validation": "off"}).validation is False
+    facts = checks.facts_for({"mapState": {"layers": [{"id": "l1"}]}, "validation": False})
+    assert checks.notes(DENIES, facts) == [checks.MAP_ALREADY_NOTE]
+    claim = "The tracts are shown on the map; zoom in to see them."
+    assert checks.notes(claim, checks.facts_for({"chatOnly": True})) == [CHAT_ONLY_CORRECTION]
 
 
 def test_code_ran_is_judged_by_the_services_record():
@@ -94,13 +92,13 @@ def test_code_ran_is_judged_by_the_services_record():
 
 
 def test_facts_know_when_code_runs_pass_the_service(env):
-    assert checks.facts_for({}, {}).code_runs_known is False
+    assert checks.facts_for({}).code_runs_known is False
     env.setenv("AGENT_CODE_EXEC_SERVICE_URL", "http://code-exec:5057")
-    assert checks.facts_for({}, {}).code_runs_known is True
+    assert checks.facts_for({}).code_runs_known is True
     # A CLI code peer ran code the service never saw until stage 171; naming one changes nothing.
-    assert checks.facts_for({}, {"codePeer": "claude"}).code_runs_known is True
+    assert checks.facts_for({"codePeer": "claude"}).code_runs_known is True
     env.setenv("AGENT_CODE_PEER", "opencode")
-    assert checks.facts_for({}, {}).code_runs_known is True
+    assert checks.facts_for({}).code_runs_known is True
 
 
 def test_fetched_data_is_named_or_the_gateways_record_names_it():
@@ -125,16 +123,14 @@ def test_fetched_data_is_named_or_the_gateways_record_names_it():
     assert checks.notes(text, facts([])) == []                        # nothing fetched
     assert checks.notes(text, facts(None)) == []                      # the record cannot be read
     assert checks.notes(text, facts(got, known=False)) == []          # fetches do not pass the proxy
-    assert checks.notes(text, checks.TurnFacts(fetches_known=True, fetches=lambda t: got,
-                                               validation=False)) == []
 
 
 def test_facts_know_when_fetches_pass_the_proxy_and_read_its_record(env, tmp_path):
     from gateway.fetch_proxy import records
 
-    assert checks.facts_for({}, {}).fetches_known is False
+    assert checks.facts_for({}).fetches_known is False
     env.setenv("AGENT_PUBLIC_FETCH_SERVICE_URL", "http://fetch-proxy:5059")
-    facts = checks.facts_for({}, {})
+    facts = checks.facts_for({})
     assert facts.fetches_known is True
     records.append({"turn": TURN, "url": "https://www2.census.gov/a.zip", "host": "www2.census.gov",
                     "status": 200, "bytes": 5})

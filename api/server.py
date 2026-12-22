@@ -200,7 +200,7 @@ def _format_agent_chat_result(payload: dict) -> dict:
     from agent_runtime.client_profile import validation_enabled
 
     if not validation_enabled():
-        # An unchecked answer says it is unchecked, wherever the caller reads it.
+        # An answer no model audited says so, wherever the caller reads it.
         formatted["validation"] = False
     usage = payload.get("usage")
     if usage:
@@ -3228,7 +3228,7 @@ def agent_chat_stream():
         _stream_loop = single_loop.requested(data)
         _stream_create = create_mode.requested(data)
         if _stream_validation is False:
-            logger.info("Validation off for this turn: the answer will not be checked")
+            logger.info("Validation off for this turn: no model audits the answer")
 
         @stream_with_context
         def generate():

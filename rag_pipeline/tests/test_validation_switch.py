@@ -1,5 +1,6 @@
 """Answer validation can be turned off: per request (`validation: false`) or for the server
-(`AGENT_VALIDATION=0`). An unchecked answer's verdict is "unverified", never "verified"; the
+(`AGENT_VALIDATION=0`). That turns off the model's half of the checking; the rule-based checks run
+either way (stage 344). The verdict of an answer no model audited is never "verified", and the
 answer text itself carries no line about it.
 
 Measured on the Chicago SKATER step, 2026-10-15: checking the answer took 4 min 55 s of 7 min
@@ -7,6 +8,7 @@ Measured on the Chicago SKATER step, 2026-10-15: checking the answer took 4 min 
 """
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -128,7 +130,7 @@ def _turn(monkeypatch):
     return out, audits, analyses
 
 
-def test_off_the_turn_runs_no_check_and_says_so(monkeypatch, validation_off):
+def test_off_no_model_audits_the_turn_and_it_says_so(monkeypatch, validation_off):
     out, audits, analyses = _turn(monkeypatch)
     assert audits == [], "the grounding audit ran"
     assert len(analyses) == 1, "a re-grounding pass re-ran the analysis"
@@ -146,7 +148,7 @@ def test_on_the_same_turn_is_audited(monkeypatch):
     assert not [f for f in out["verdict"]["findings"] if f["check"] == "validation"]
 
 
-def test_nothing_is_printed_for_an_unchecked_answer():
+def test_nothing_is_printed_for_an_answer_no_model_audited():
     """The verdict payload says "unverified"; the answer text carries no line about it."""
     findings = [V.Finding("validation", V.UNVERIFIABLE, cp.VALIDATION_OFF_FINDING)]
     assert V.render("Answer.", findings) == "Answer."
@@ -184,7 +186,7 @@ def test_off_a_chat_only_answer_that_claims_a_map_is_still_corrected(monkeypatch
     out = _chat_only_turn(monkeypatch, MAP_CLAIM)
     assert cp.CHAT_ONLY_CORRECTION in out["final_answer"]
     checks = [f["check"] for f in out["verdict"]["findings"]]
-    assert checks == ["validation", "correction"], "the answer is still unchecked otherwise"
+    assert checks == ["validation", "correction"], "and it still says no model audited it"
 
 
 def test_off_a_chat_only_answer_without_a_map_claim_is_left_alone(monkeypatch, validation_off):
@@ -196,3 +198,82 @@ def test_off_a_chat_only_answer_without_a_map_claim_is_left_alone(monkeypatch, v
 def test_on_the_correction_is_made_once(monkeypatch):
     out = _chat_only_turn(monkeypatch, MAP_CLAIM)
     assert out["final_answer"].count(cp.CHAT_ONLY_CORRECTION) == 1
+
+
+# --- the rule-based checks run whatever validation says (stage 344) ----------------------------
+#
+# The plan's change 4, accepted by the user on 2026-12-22. The switch turns off the model's half of
+# the checking: the audit, the claim check, the number scan's cut (it asks the model which tool
+# could produce a figure) and the rework they ask for. What reads only the turn's own record calls
+# no model, so it runs either way.
+
+GSE_RUN = {"summary": "Embedded Urbana.", "tool_calls": [{"name": "embed_region"}],
+           "tool_results": [{"name": "embed_region", "tool_call_id": "c1", "content": json.dumps({
+               "ok": True, "model": "gse",
+               "map_layer": {"url": "/f/1", "label": "gse embedding (PCA-RGB)"}})}]}
+WRONG_MODEL = ("Here is the Clay v1.5 embedding for Urbana. To see it, add it to the map from the "
+               "URL above: in the sidebar choose \"Add Layer -> From URL\".")
+
+
+def _ruled_turn(monkeypatch, analysis, answer, log=None):
+    """One turn whose model-side checks may not run: any of them fails the test."""
+    from agent_runtime.supervisor import graph as g
+
+    def never(name):
+        def fail(*_a, **_k):
+            raise AssertionError(f"{name} ran with validation off")
+        return fail
+
+    for name in ("audit_answer_grounding", "_check_disputed_claims", "_producing_tools"):
+        monkeypatch.setattr(g, name, never(name))
+    monkeypatch.setattr(g, "_EMBED_MODELS_CACHE", frozenset({"clay", "gse"}))
+    analyses = []
+    graph = g.build_supervisor_graph(
+        search_fn=lambda q, s: [], analyze_fn=lambda *a, **k: analyses.append(1) or analysis,
+        synthesize_fn=lambda *a: answer,
+        decide_fn=lambda state, _p: "analyze" if not state.get("actions") else "done",
+        do_rerank=False)
+    out = graph.invoke({"query": "show me the embedding of Urbana", "thread_id": "t-ruled",
+                        "actions": [], "evidence": [], **({"turn_log_id": log.id} if log else {})})
+    assert len(analyses) == 1, "the work was sent back"
+    return out
+
+
+def test_off_a_wrong_model_and_a_denied_layer_are_still_corrected(monkeypatch, validation_off):
+    out = _ruled_turn(monkeypatch, GSE_RUN, WRONG_MODEL)
+    assert "produced by the **gse** model, not clay" in out["final_answer"]
+    assert "already on your interactive map" in out["final_answer"]
+    checks = [f["check"] for f in out["verdict"]["findings"]]
+    assert sorted(checks) == ["correction", "correction", "validation"]
+
+
+def test_off_a_failed_code_check_still_reaches_the_answer(monkeypatch, validation_off):
+    report = {"verdict": "fail", "inspected": ["gdf"], "counts": {"fail": 1},
+              "findings": [{"check": "projected_crs", "status": "fail", "target": "gdf",
+                            "message": "EPSG:4326 is GEOGRAPHIC"}]}
+    analysis = {"summary": "Measured.", "tool_calls": [{"name": "execute_code"}],
+                "tool_results": [{"name": "execute_code", "tool_call_id": "c1", "content": json.dumps(
+                    {"ok": True, "stdout": "AREA: 0.196\n", "exit_code": 0,
+                     "verification": report})}]}
+    out = _ruled_turn(monkeypatch, analysis, "The total area is 0.196 km².")
+    assert "EPSG:4326 is GEOGRAPHIC" in out["final_answer"]
+    assert [f["check"] for f in out["verdict"]["findings"]] == ["gate", "validation"]
+
+
+def test_off_two_runs_that_disagree_are_still_reported(monkeypatch, validation_off):
+    from agent_runtime import turn_log
+
+    log = turn_log.new_log()
+    for cid, name, value in (("c1", "kriging_zinc", 309.531), ("c2", "krige_zinc", 295.06)):
+        log.record_call(peer="code", run=None, name="execute_code",
+                        args={"input_files": ["file_m"]}, call_id=cid)
+        log.record_result(peer="code", run=None, name="execute_code",
+                          args={"input_files": ["file_m"]}, call_id=cid, content=json.dumps(
+                              {"ok": True, "stdout": "", "verification": {"outputs": [
+                                  {"name": name, "value": value, "unit": "ppm",
+                                   "source": "execute_code"}]}}))
+    out = _ruled_turn(monkeypatch, {"summary": "Kriged.", "tool_calls": [{"name": "execute_code"}],
+                                    "tool_results": []},
+                      "The kriged zinc is 295.06 ppm.", log=log)
+    assert "309.531" in out["final_answer"], "the reader is told of the other run's value"
+    assert [f["check"] for f in out["verdict"]["findings"]] == ["agreement", "validation"]

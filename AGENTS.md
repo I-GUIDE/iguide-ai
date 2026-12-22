@@ -1111,6 +1111,14 @@ apps now draw from extra usage, not plan limits."* The plan's included quota cov
 not an app built on the same token, so a turn 400s until someone adds extra usage — which is
 metered spending, i.e. an API key by another name.
 
+**Users' own subscriptions cannot run turns here, by the providers' terms** (read 2026-12-22).
+Anthropic "does not permit third-party developers" to route requests through users' Free, Pro or Max
+credentials, and tells products to use API keys (code.claude.com/docs/en/legal-and-compliance).
+OpenAI's Sign in with ChatGPT terms let an app spend a user's plan only from "the user's local runtime
+or a remote runtime only that user controls", and do not let the token be stored in a remote or
+managed environment. A shared server is neither. A user's own API key is the route: OpenAI, AnvilGPT
+or Lumen, where a key spends its creator's coins. That is not built.
+
 ## Recording why, not just what
 
 **Every architectural change is documented with its reason, in the same commit that makes it**,
@@ -1471,8 +1479,11 @@ G3c). The relayed answer is checked against the gateway's own records: its chat-
   back) and `CHAT_ONLY_CORRECTION` in `client_profile.py`.
 - **A new judge needs a record the gateway holds itself.** The agent's word, relayed, is not one.
   That is why there is no embedding-model judge.
-- **The judges follow the turn's validation setting,** like the agent's own checks, except the
-  chat-only correction, which runs whatever validation says in both places (stage 293).
+- **The judges run whatever the turn's validation setting says,** as the agent's rule-based checks do
+  (stage 344). `AGENT_VALIDATION=0`, or `validation: false` in a request, turns off only what asks a
+  model or sends the work back: the grounding audit, the claim check, the number scan's cut and the
+  re-grounding pass. A new check that reads the turn's record and calls no model goes outside that
+  switch.
 
 **G3d, the agent's secrets out** (Stage G3d). With `AGENT_GATEWAY_SIGNIN=1` the front signs callers
 in on every forwarded route and the agent believes `X-Iguide-Principal` on any route that carries

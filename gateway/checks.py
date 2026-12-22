@@ -26,10 +26,10 @@ The rules themselves are shared, so the gateway and the agent cannot disagree ab
 is: ``_DENIES_MAP_RE`` and ``_claims_map_in_text`` in ``agent_runtime/answer_checks.py`` (moved
 there from the supervisor in G3e), and ``CHAT_ONLY_CORRECTION`` in ``client_profile``.
 
-**Validation off means the judges are off.** The agent skips its checks when the turn's validation
-is off (the request's ``validation``, else ``AGENT_VALIDATION``), and whether the chat-only
-correction should run anyway is an open decision the maintainer deferred (plan, open decisions).
-The gateway follows the agent until that is decided.
+**The judges run whatever the turn's validation setting says** (stage 344, the user's decision of
+2026-12-22). That setting turns off the agent's model audit and the rework it asks for. A judge reads
+the gateway's own records and calls no model, as the agent's rule-based checks do, and those always
+run too.
 
 Off unless ``AGENT_GATEWAY_CHECKS=1`` on the front.
 
@@ -88,7 +88,6 @@ def enabled() -> bool:
 class TurnFacts:
     """What the gateway knows about one turn, from its own decisions and records."""
     chat_only: bool = False
-    validation: bool = True
     map_before: bool = False          # the client's mapState listed a layer
     map_delivered: bool = False       # a map_layer event was relayed this turn
     turn_id: Optional[str] = None
@@ -99,17 +98,14 @@ class TurnFacts:
     fetches: Optional[Callable[[Optional[str]], Optional[List[Dict[str, Any]]]]] = None
 
 
-def facts_for(body: Dict[str, Any], data: Dict[str, Any]) -> TurnFacts:
-    """``body``: the turn as the front decided it. ``data``: the client's own request."""
-    from agent_runtime import client_profile
+def facts_for(body: Dict[str, Any]) -> TurnFacts:
+    """``body``: the turn as the front decided it."""
     from gateway.code_exec import records
 
-    asked = client_profile.requested_validation(data)
     layers = ((body.get("mapState") or {}).get("layers")) if isinstance(body.get("mapState"),
                                                                         dict) else None
     return TurnFacts(
         chat_only=bool(body.get("chatOnly")),
-        validation=client_profile.validation_default() if asked is None else bool(asked),
         map_before=bool(layers),
         # Every code run goes through the service when it is set, so its record is complete.
         # (Until stage 171 a CLI code peer ran code the service never saw.)
@@ -172,13 +168,9 @@ def notes(answer: str, facts: TurnFacts) -> List[str]:
 
     out: List[str] = []
     if facts.chat_only:
-        # Runs whatever validation says (stage 293): a text check that costs no model call.
         if answer_checks._claims_map_in_text(_body_of(text)):
             out.append(CHAT_ONLY_CORRECTION)
-    if not facts.validation:
-        return [n for n in out if n not in text]
-    if not facts.chat_only and answer_checks._DENIES_MAP_RE.search(text) \
-            and (facts.map_delivered or facts.map_before):
+    elif answer_checks._DENIES_MAP_RE.search(text) and (facts.map_delivered or facts.map_before):
         out.append(MAP_ALREADY_NOTE)
     if facts.code_runs_known and facts.code_runs is not None \
             and _CLAIMS_CODE_RAN_RE.search(_body_of(text)):
