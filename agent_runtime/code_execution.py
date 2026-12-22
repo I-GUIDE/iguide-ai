@@ -1374,9 +1374,45 @@ def _session_workspace(session: Optional[str]) -> Optional[Path]:
         # or removed, so a long conversation that keeps rewriting the same files would look
         # untouched to the sweep and be deleted underneath itself.
         os.utime(path, None)
+        drop_links(path)
         return path
     except OSError:
         return None
+
+
+def drop_links(folder: Path) -> None:
+    """Remove the links under ``folder`` that lead out of it (stage 352).
+
+    Sandboxed code writes these folders, and the host reads and writes them as itself: through such
+    a link a file of the host's would be read into an answer, or written over. Below the package
+    cache nothing is looked at: it is mounted, never read."""
+    if not hasattr(os, "fwalk"):                         # Windows
+        return
+    root = os.path.realpath(folder)
+    for at, dirs, files, fd in os.fwalk(root):
+        for name in (*dirs, *files):
+            path = os.path.join(at, name)
+            if os.path.islink(path) and not os.path.realpath(path).startswith(root + os.sep):
+                with contextlib.suppress(OSError):
+                    os.unlink(name, dir_fd=fd)
+        if at == root and DEPS_DIRNAME in dirs:
+            dirs.remove(DEPS_DIRNAME)
+
+
+def _open_in(folder: Path, rel: Path, flags: int) -> int:
+    """``folder/rel``, opened from one folder to the next so that no link on the way is followed, not
+    even one put there since the path was looked at: a live kernel has the workspace mounted."""
+    at = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in rel.parts[:-1]:
+            if flags & os.O_CREAT:
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(part, dir_fd=at)
+            at, above = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at), at
+            os.close(above)
+        return os.open(rel.name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666, dir_fd=at)
+    finally:
+        os.close(at)
 
 
 def _sweep_workspaces(root: Path, *, force: bool = False) -> None:
@@ -1609,18 +1645,34 @@ def _stat_map(directory: Path) -> Dict[str, Tuple[int, int]]:
 
 
 def _copy_tree(src: Path, dst: Path, *, skip: Optional[set] = None) -> None:
+    """Copy the files of ``src`` into ``dst``. A link inside a folder stands for the file it names;
+    one that leads out of it is no file of the folder's, on either side."""
+    src, dst = src.resolve(), dst.resolve()
     for p in src.rglob("*"):
         if not p.is_file():
             continue
         rel = str(p.relative_to(src))
         if (skip and rel in skip) or rel.split(os.sep)[0] in {"__pycache__", DEPS_DIRNAME, PIPTMP_DIRNAME}:
             continue
-        target = dst / rel
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(p, target)
-        except OSError:
+            _copy_file(src, Path(os.path.realpath(p)).relative_to(src),
+                       dst, Path(os.path.realpath(dst / rel)).relative_to(dst))
+        except (OSError, ValueError):                    # ValueError: a link out of the folder
             continue
+
+
+def _copy_file(src: Path, source: Path, dst: Path, target: Path) -> None:
+    if os.open not in os.supports_dir_fd:                # Windows
+        (dst / target).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src / source, dst / target)
+        return
+    with os.fdopen(_open_in(src, source, os.O_RDONLY), "rb") as reading, \
+            os.fdopen(_open_in(dst, target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC), "wb") as writing:
+        shutil.copyfileobj(reading, writing, 1 << 20)
+        writing.flush()
+        was = os.fstat(reading.fileno())
+        os.fchmod(writing.fileno(), was.st_mode & 0o7777)
+        os.utime(writing.fileno(), ns=(was.st_atime_ns, was.st_mtime_ns))
 
 
 def _host_user() -> Optional[str]:
@@ -1847,6 +1899,7 @@ class CodeExecutor:
                     bridge.cleanup()
                 if info.runtime is not None:
                     shutil.rmtree(info.runtime, ignore_errors=True)
+                drop_links(work)                         # before the host reads what the run left
             # Performance hints go back only for a run that was slow; a fast run's result saying
             # "this construct is slow" invites rewriting code that was fine (code_watch).
             perf_hints, param_checks = code_watch.hints_for_result(

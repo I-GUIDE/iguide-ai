@@ -374,6 +374,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 349 | [An admin tries a change to the page itself](#stage-349) | 2026-12-22 | A try showed the deployed page on the changed agent, so a change to the page could be seen only after a merge and a deploy. The try now builds the page from the change and shows that. It is code nobody has reviewed, so it runs in a frame without an origin: it cannot read the admin's sign-in or act as them, and the deployed page asks for it only what a try may ask. An error in it is shown with a button that puts it in the run's message box, and a page that does not build says why. |
 | 350 | [The page is opened before anyone says it works](#stage-350) | 2026-12-22 | A change to the page was graded by `tsc` and the page's checks, and neither opens it: a page that goes blank at its first answer passed both, and the engine that wrote it could not see it. `open_page` opens the changed page in a browser on the changed agent, does what a person would, and reads the screen back to the engine; the admin sees the picture. The grade opens the page too, with a fixed answer to draw and every section opened, and a fault it finds goes back to the engine as a failed test does. |
 | 351 | [How often a run succeeds is measured](#stage-351) | 2026-12-22 | Every figure for admin mode was one run of each task, and one run says that something can work, not how often it does. The seeded driver runs each task several times and gives a rate for each, with what the runs that failed ended on. It has a fourth task, a change to the page, checked by opening the page. An engine that asks the admin something is told to decide, since nobody is there. |
+| 352 | [The host follows no link that sandboxed code leaves](#stage-352) | 2026-12-22 | A run writes in a folder that the host reads afterwards as itself. A link in it to a file of the host's was followed, so that file came back as the run's own output. Links that lead out of a folder are now removed before the host uses it, where every reader gets the folder, and a whole folder is copied without following one. The gate refuses a change that adds a link. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -30887,3 +30888,40 @@ Lumen, and take hours. They are the next thing to run, and their result goes her
 **Tests.** `tests/test_admin_seeded.py`: what the page task's check accepts, that it reads the page that the change makes,
 when the task is left out, the order of the trials and what is kept, what a rate says, and the answer to a question.
 `tests/test_admin_replay.py`: the tools a run used. Full suites, run together: `rag_pipeline/tests` and `tests/` 7159 passed, 48 skipped, 0 failed.
+
+## Stage 352 — The host follows no link that sandboxed code leaves {#stage-352}
+
+**Why.** Code runs in a container that cannot reach the host. What it writes is another matter: the run's folder is the
+host's, and after the run the host reads it, to offer the outputs as downloads and to carry the files over into the
+conversation's folder. Both went by path, and a path that is a link is read through. A link that a run left to a file of
+the host's came back with that file's contents, as the run's own output. It was checked with a harmless file. The way
+back had the same fault: a file was written over whatever a link of its name led to. This was found while preparing for
+admin mode's containers to share these folders, not in use. Every version before this one has it, the deployed one too.
+
+About 25 places use a conversation's folder: the run itself, the three file tools, notebooks, skills, create mode, staged
+inputs and the hub's files. A check in each of them would be forgotten in the next one.
+
+**What.**
+
+- `code_execution.drop_links(folder)` removes the links that lead out of a folder. It is called in two places: where the
+  conversation's folder is handed out (`_session_workspace`, which everything above goes through), and on a run's folder
+  when its container has ended, before anything reads it. A link inside the folder (`latest.csv` for `run_3.csv`) still
+  stands for the file it names.
+- A whole folder is copied by descriptor (`_open_in`): from one folder to the next, following no link. A live notebook
+  kernel has the conversation's folder itself and works while the host does, so a link can appear after the check.
+- The gate's container does the same for the tree it graded, because the engine's tools read that tree next.
+- The gate refuses a change that adds a link or another repository. What one leads to is not in the change, so nobody
+  who reads the change has seen it.
+
+**What it costs.** Looking for links takes 0.3 ms in a folder of 20 files, 0.9 ms with 200 and 14 ms with 5,000. The
+package cache is left out: the host mounts it and never reads its files. A 300 MB file is copied in 110 ms (102 before),
+5,000 small ones in 0.7 s (0.4).
+
+**What it leaves.** The tools that read or write one file check the path and then open it. While a live kernel runs, a
+link can appear between the two. The answer to that is a kernel that works in a copy of the folder, as a run does. It
+changes what a notebook sees, so it is work of its own.
+
+**Tests.** `test_sandbox_links.py`: a link out of the folder, to a file and to a folder; one inside it; the run's record; a
+kernel's link before a run and before a tool; an open after the check; the graded tree. `test_admin_gate.py`: a change that
+adds a link. Without the change, five of the first seven fail. Full suites, run together: `rag_pipeline/tests` and `tests/` give 7168 passed,
+48 skipped, 74 deselected and 0 failed (459 s, in three parts at once).

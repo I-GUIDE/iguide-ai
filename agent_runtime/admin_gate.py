@@ -130,6 +130,13 @@ def changes(repo: Path, base: str, head: str) -> List[Dict[str, str]]:
     return out
 
 
+def links(repo: Path, base: str, head: str) -> List[str]:
+    """The files that ``head`` makes a link or another repository (stage 352). What one leads to is not
+    in the change, so nobody who reads the change has seen it."""
+    return [line.partition("\t")[2] for line in _git(repo, "diff", "--raw", "--no-renames", base, head).splitlines()
+            if line.split()[1] in ("120000", "160000")]
+
+
 def protected_label(path: str) -> Optional[str]:
     if path.startswith(PACKAGES_DIR + "/") and path.count("/") > PACKAGES_DIR.count("/") + 1:
         return None                      # inside a plugin package: not the plugin host
@@ -1416,6 +1423,8 @@ def container_argv(image: str, tree: Path, argv: List[str], name: str,
 
 def container_runner(image: str) -> Runner:
     """A runner that grades in a fresh container of ``image`` with no network."""
+    from agent_runtime.code_execution import drop_links
+
     def run(tree: Path, argv: List[str], timeout: int) -> Tuple[int, str]:
         name = f"admin-gate-{os.urandom(6).hex()}"
         try:
@@ -1423,6 +1432,8 @@ def container_runner(image: str) -> Runner:
             code, out, err = run_container(container_argv(image, tree, argv, name, user), name, timeout + 30)
         except Exception as exc:  # noqa: BLE001 - a timeout or a start failure is a failed run
             return 124, f"the run did not finish: {type(exc).__name__}: {exc}"
+        finally:
+            drop_links(tree)                    # the host reads the tree again, as itself
         return code, out + err[-2000:]
 
     return run
@@ -1882,6 +1893,7 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
                               **found, "reasons": []}
     reasons: List[str] = report["reasons"]
     reasons.extend(scope_reasons(found, scope, changed))
+    reasons.extend(f"{path}: a link or another repository; put the file itself there" for path in links(repo, base, head))
     if scope == "core":
         report["held"] = held_paths(changed)
     from agent_runtime import admin_frontend

@@ -953,6 +953,13 @@ A rewritten one is persisted as an artifact, copied back to the workspace, and i
 hashes the bytes the run read. Before this, `gdf.to_file("schools.geojson")` over a staged
 schools.geojson succeeded and the file existed nowhere afterwards. S30.8 has the details.
 
+**The host follows no link that sandboxed code leaves** (stage 352). A run or a live kernel writes in folders
+that the host reads and writes as itself, so a link there would lead it to a file of its own. Get a
+conversation's folder from `session_workspace_dir`, which drops the links that lead out of it, and copy a
+whole one with `_copy_tree`. A new folder that a container can write needs `drop_links` when the container
+has ended and before the host reads it. A single file is still checked and then opened, and a live kernel
+can put a link there in between (open: a kernel that works in a copy).
+
 **Children start through `agent_runtime.fork_safe.run`, never `subprocess` directly.** On macOS,
 once the agent process has reprojected anything, a `fork()` of it can die before `exec`: PROJ's
 fork handler closes its proj.db handle in the child, Apple's SQLite reports the failed close

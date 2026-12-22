@@ -140,6 +140,25 @@ def test_anything_else_fails_by_path_and_is_labelled(repo, extra, why, label):
         assert label in report["protected"] and label in ag.render(report)
 
 
+def test_a_link_is_no_file_of_a_change(repo):
+    """What it leads to is not in the change (stage 352)."""
+    git(repo, "checkout", "-q", "main")
+    (repo / "loose.json").symlink_to("AGENTS.md")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a link that is there already")
+    base, head = change(repo, PLUGIN)
+    assert ag.gate(repo, base, head, run=False)["verdict"] == "pass"
+    git(repo, "checkout", "-q", "proposal")
+    (repo / PKG / "doubler" / "data.json").symlink_to("/etc/hostname")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "and one of its own")
+    report = ag.gate(repo, base, git(repo, "rev-parse", "HEAD"), run=False)
+    git(repo, "checkout", "-q", "main")
+    assert report["verdict"] == "fail"
+    assert [r for r in report["reasons"] if "a link" in r] == [
+        f"{PKG}/doubler/data.json: a link or another repository; put the file itself there"]
+
+
 def test_the_record_of_why_is_required_and_append_only(repo):
     base, head = change(repo, PLUGIN, append_doc="")
     assert any("adds no entry" in r for r in ag.gate(repo, base, head, run=False)["reasons"])
