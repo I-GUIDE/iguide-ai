@@ -410,12 +410,20 @@ services:
       # compute environment to their runs. Unset, every run gets the deployment's list.
       - AGENT_CODE_EXEC_EGRESS_PROFILES=${AGENT_CODE_EXEC_EGRESS_PROFILES:-}
       - AGENT_CODE_EXEC_EGRESS_BLOCK=${AGENT_CODE_EXEC_EGRESS_BLOCK:-}
+      # Users' keys (step 4, stage 294): with AGENT_CODE_EXEC_EGRESS_KEYS_PRIVATE in gateway.env the
+      # proxy decrypts those hosts, and writes the CA bundle runs trust to this path. It is a bind
+      # at the SAME path on the host and in both containers (like the work root), because code-exec
+      # hands this very string to `docker run -v` against the host daemon; a named volume's host
+      # path would not match. The directory holds only the public bundle; the CA key stays in the
+      # proxy. Without this the proxy exits at startup once keys are on (stage 342.1).
+      - AGENT_CODE_EXEC_EGRESS_CA=/var/lib/iguide-egress-ca/ca.pem
     env_file:
       - path: gateway.env
         required: false
     volumes:
       - egress_log:/var/log/iguide-egress
       - egress_profiles:/var/lib/iguide-egress/profiles:ro
+      - /var/lib/iguide-egress-ca:/var/lib/iguide-egress-ca
     restart: unless-stopped
     networks:
       iguide-codeexec:
@@ -446,6 +454,9 @@ services:
       - AGENT_CODE_EXEC_EGRESS_LOG=/var/log/iguide-egress/access.log
       - AGENT_CODE_EXEC_EGRESS_PROFILES=${AGENT_CODE_EXEC_EGRESS_PROFILES:-}
       - AGENT_CODE_EXEC_EGRESS_BLOCK=${AGENT_CODE_EXEC_EGRESS_BLOCK:-}
+      # The egress proxy's public CA bundle (above), mounted into each decrypted run. Same path as
+      # the proxy writes; code-exec stats it and passes it to `docker run -v` (stage 342.1).
+      - AGENT_CODE_EXEC_EGRESS_CA=/var/lib/iguide-egress-ca/ca.pem
       # Plan step 5: runsc puts every code container with network under gVisor. It needs gVisor
       # installed on the host and registered with Docker; unset, those containers use runc.
       - AGENT_CODE_EXEC_EGRESS_RUNTIME=${AGENT_CODE_EXEC_EGRESS_RUNTIME:-}
@@ -461,6 +472,7 @@ services:
       - egress_log:/var/log/iguide-egress:ro
       - egress_profiles:/var/lib/iguide-egress/profiles
       - code_runs:/var/lib/iguide-code-runs
+      - /var/lib/iguide-egress-ca:/var/lib/iguide-egress-ca:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5057/health', timeout=5)"]

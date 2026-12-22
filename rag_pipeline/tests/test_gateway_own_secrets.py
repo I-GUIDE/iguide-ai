@@ -166,6 +166,43 @@ def test_what_root_wrote_is_given_to_the_services_that_are_not_root_before_they_
     assert {v.split(":")[1] for v in overlay["agent-api"]["volumes"]} == folders
 
 
+def test_the_egress_proxy_and_the_runs_share_the_ca_path():
+    """Stage 342.1. Users' keys (step 4) make the egress proxy decrypt hosts; it writes the CA
+    bundle runs trust to AGENT_CODE_EXEC_EGRESS_CA, and code-exec hands that same string to
+    `docker run -v` against the host daemon. So both services must name the same path, and it must
+    be a bind at the identical host:container path (a named volume's host path would not match),
+    or the proxy exits at startup once keys are on and decrypted runs fail TLS."""
+    base = _services("docker-compose.yml")
+    proxy, cex = base["egress-proxy"], base["code-exec"]
+
+    def env(service, key):
+        for item in service["environment"]:
+            if item.startswith(key + "="):
+                return item.split("=", 1)[1]
+        raise AssertionError(f"{key} absent")
+
+    ca = env(proxy, "AGENT_CODE_EXEC_EGRESS_CA")
+    assert ca and not ca.startswith("${")           # a literal, in step with the literal mount
+    assert env(cex, "AGENT_CODE_EXEC_EGRESS_CA") == ca
+
+    def binds(service):
+        out = {}
+        for v in service.get("volumes", []):
+            parts = v.split(":")
+            if parts[0].startswith("/"):            # a host bind, not a named volume
+                out[parts[0]] = parts[1]
+        return out
+
+    for service in (proxy, cex):
+        hostpaths = binds(service)
+        shared = [h for h in hostpaths if ca.startswith(h.rstrip("/") + "/")]
+        assert shared, service["container_name"]     # the CA file is under a bind mount
+        host = shared[0]
+        assert hostpaths[host] == host               # identical host and container path
+    # The runs must not be able to overwrite the bundle under another run; it is not the work root.
+    assert not ca.startswith(env(cex, "AGENT_CODE_EXEC_WORK_ROOT").rstrip("/") + "/")
+
+
 def _entrypoint(dockerfile: str) -> list:
     lines = [ln for ln in (ROOT / dockerfile).read_text(encoding="utf-8").splitlines()
              if ln.startswith("ENTRYPOINT")]

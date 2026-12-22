@@ -364,6 +364,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 340 | [An earlier message can be edited behind the gateway](#stage-340) | 2026-12-22 | With the gateway holding the conversations (`AGENT_GATEWAY_STORAGE=1`), every edit of an earlier message was refused. The agent now decides and cuts what it keeps, says so in the stream's first event, and the gateway cuts the stored conversation before the client sees any of the turn. The gateway uses the conversation and the number from the user's own request, never the agent's. A refused edit cuts nothing. A cut the store refuses is tried again with the turn's record, and the turn is not written after the turns it replaces. |
 | 341 | [A turn's record goes to the conversation the gateway loaded](#stage-341) | 2026-12-22 | The gateway checked who owns the conversation it loads for a turn, then wrote the finished turn to whichever conversation the agent's record named. An agent that had been taken over could append a turn to another user's conversation, which that user's next turn reads as history. The record is now written to the conversation the gateway loaded, and a record that names another is logged. |
 | 342 | [Code runs behind the gateway can write their files](#stage-342) | 2026-12-22 | The code execution service is root and the agent behind the gateway is not, and the service ran each container as itself, without capabilities. A run could not change a file an earlier step or the agent had left, no package installed, and a notebook cell could write nothing. A container now runs as the owner of the directory it works in. A new first step, `shared-files`, also gives the gateway's services what `agent-api` wrote while it was root. Without it no code ran, no file was saved and the daily credit limit stopped counting. |
+| 342.1 | [The egress CA path, so users' keys can be turned on](#stage-342-1) | 2026-12-22 | Users' keys (step 4) make the egress proxy decrypt their hosts and write the CA bundle runs trust to `AGENT_CODE_EXEC_EGRESS_CA`. Compose named no such path, so setting `AGENT_CODE_EXEC_EGRESS_KEYS_PRIVATE` made the proxy exit at startup, and even set, code-exec had no matching mount for the runs it starts. Compose now binds a shared path for the public bundle on both services, at the same path on the host and in each container, because code-exec hands that string to `docker run -v` against the host daemon. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -30218,3 +30219,49 @@ only for a turn that is running at that moment, which the replacement cuts off a
 - Not run: the whole stack from its own images, which are not built in this environment.
 
 Full suites, run together: `rag_pipeline/tests` and `tests/` 7043 passed, 42 skipped, 0 failed.
+
+## Stage 342.1 — The egress CA path, so users' keys can be turned on {#stage-342-1}
+
+**Context.** Users' keys (step 4, stage 294) let the egress proxy add a user's API key to their
+code's HTTPS requests for a host. To do that it decrypts (`ssl-bump`) that host's traffic, signing
+the host's certificate with a CA made fresh at each start. The run container must trust that CA, so
+the proxy writes the public bundle — the system roots plus its own CA — to
+`AGENT_CODE_EXEC_EGRESS_CA`, and the code execution service mounts that file into each decrypted run
+at `/etc/iguide-egress-ca.pem` (`_egress_ca_args` in `agent_runtime/code_execution.py`).
+
+**The fault.** `docker-compose.yml` named `AGENT_CODE_EXEC_EGRESS_CA` on neither service. So a
+deployment that turned users' keys on (`AGENT_CODE_EXEC_EGRESS_KEYS_PRIVATE` in `gateway.env`) hit
+`make_key_ca`'s own guard — *"AGENT_CODE_EXEC_EGRESS_KEYS_PRIVATE is set, so AGENT_CODE_EXEC_EGRESS_CA
+must name where to write the CA bundle runs trust"* — and the proxy exited at startup. Setting the
+variable alone would not have been enough either: the proxy writes the bundle inside its own
+container, and code-exec hands the very same path string to `docker run -v` against the **host**
+daemon, so unless that path is a bind at the identical location on the host and in both containers,
+code-exec's mount resolves to an empty host path and the run gets no bundle. This is the same
+constraint the work root already lives under.
+
+**The fix (compose only).** Both `egress-proxy` and `code-exec` now set
+`AGENT_CODE_EXEC_EGRESS_CA=/var/lib/iguide-egress-ca/ca.pem` and bind-mount
+`/var/lib/iguide-egress-ca` at that same path — read-write for the proxy (it writes the bundle),
+read-only for code-exec (it stats the file and passes the path on). The directory holds only the
+public bundle; the CA **key** never leaves the proxy's own `CONF_DIR`. The path is deliberately
+outside the work root, so a run — which mounts the work root read-write — cannot overwrite the
+bundle a later run will trust. No agent code changed; the egress entrypoint and `_egress_ca_args`
+already read this variable.
+
+**Why a literal, not `${...:-default}`.** The mount source and the env value must stay in step (the
+mount is a literal path, and the env value is the file inside it), so both are literals, as the work
+root's own default already is. A deployment that wants a different location edits the two lines
+together.
+
+**Verified.**
+
+- The real write path, here: `make_key_ca` run with squid's `security_file_certgen` stubbed and
+  `openssl` real, `AGENT_CODE_EXEC_EGRESS_CA` set to a temp file. It wrote the bundle to that exact
+  path at mode `0644`, holding the system roots and a fresh CA block. (The full proxy needs squid,
+  which is not in this environment.)
+- `test_gateway_own_secrets.py::test_the_egress_proxy_and_the_runs_share_the_ca_path`: both services
+  name the same literal path, it sits under a bind mount with identical host and container paths on
+  each, and it is not under the work root. Fails on stage 342's compose (the variable is absent).
+- The run-side mount itself was already covered by `test_egress_keys.py`.
+
+Full suites, run together: `rag_pipeline/tests` and `tests/` 7044 passed, 42 skipped, 0 failed.

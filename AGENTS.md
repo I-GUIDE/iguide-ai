@@ -1412,7 +1412,10 @@ agent needs no Docker socket (`docker-compose.gateway.yml`).
   a run whose profile has a key for the host, or a GET-only run, and splices every other connection.
   Never log a key, return it, or put it in a run's environment: a decrypted run gets only the proxy's
   CA bundle (`AGENT_CODE_EXEC_EGRESS_CA`). A Squid helper annotation must end in `_`, or Squid 6
-  prints it, key and all, to cache.log.
+  prints it, key and all, to cache.log. `AGENT_CODE_EXEC_EGRESS_CA` is a bind at the same path on the
+  host and in both services (stage 342.1): the proxy writes the public bundle there and code-exec
+  hands that string to `docker run -v`, so a named volume would not do; compose ships it and the proxy
+  exits at startup if it is unset while keys are on.
 - **A user's own packages are a cache their runs mount** (step 3, stage 295, `agent_runtime/user_packages.py`).
   It is built once from the packages and setup script in their compute environment, keyed by the image,
   its versions, the packages and the script, and mounted read-only at `/iguide/userdeps`, last on

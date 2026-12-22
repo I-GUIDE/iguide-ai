@@ -189,4 +189,7 @@ code connects to, does not hold the model keys.
   first, as before any recreate: what the old agent-api writes after that step stays root's until the
   next `up`. Going back to `docker-compose.yml` alone needs nothing, since root can write either.
 - **Users' own keys need a key pair.** `python -m gateway.egress.keys` prints one. The private half
-  goes in `gateway.env` and the public half in `.env`.
+  goes in `gateway.env` and the public half in `.env`. Compose already names where the egress proxy
+  writes the CA bundle runs trust (`AGENT_CODE_EXEC_EGRESS_CA`, a bind at `/var/lib/iguide-egress-ca`
+  shared by `egress-proxy` and `code-exec`); without that shared path the proxy exits at startup once
+  the private half is set. Leave both as compose ships them.
