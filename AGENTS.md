@@ -821,7 +821,9 @@ the user. `_ledger_lines()` is now shared: the same rendered rows go into the sy
 AND into `execution_context["prior_actions"]`, which both the LLM auditor
 (`_format_execution_context`) and the deterministic reconciliation read. The map is persistent
 too, so a layer added in an earlier turn still counts as delivered when a later answer refers
-to it.
+to it, for as long as the page has it: each row records its layers' ids, and
+`map_control.on_page` reads them against the layers the page sent (stage 339). Read earlier rows
+through `_prior_actions`, which applies that, and not from `session_memory` directly.
 
 **All of it is process memory unless `AGENT_CONVERSATION_LOG=1`** (`agent_runtime/conversation_log.py`,
 stage 135). The code's default is off, so a local run and the tests write nothing;

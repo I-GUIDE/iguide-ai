@@ -904,3 +904,125 @@ def test_a_row_carrying_a_bare_string_still_renders():
     legacy = {"tool": "admin_boundary", "args": {}, "map_layer": "48 tracts"}
     assert "[on the map as '48 tracts']" in g._ledger_lines([legacy])[0]
     assert "48 tracts" in g._prior_actions_note([legacy])
+
+
+# --- a layer the user has since removed or renamed (stage 339) ---------------------------------
+#
+# The page sends the layers on its map with each request (map_control). The ledger did not read
+# them, so a removed layer was "still on the user's map ... do not re-add a layer that is already
+# there", and an answer that said it was there passed every check.
+
+def _drew(tool, label, layer_id, call_id):
+    return {"tool_calls": [{"name": tool, "args": {}, "id": call_id}],
+            "tool_results": [{"name": tool, "tool_call_id": call_id, "content": json.dumps({
+                "ok": True, "map_layer": {"id": layer_id, "label": label,
+                                          "url": f"https://tiles.example/{layer_id}.geojson"}})}]}
+
+
+@pytest.fixture()
+def page():
+    """Two layers drawn in earlier turns, and a way to say what the page holds now."""
+    from agent_runtime import map_control
+
+    g._record_actions({"thread_id": "t1"}, _drew("admin_boundary", "Champaign County", "agent-a", "c1"))
+    g._record_actions({"thread_id": "t1"}, _drew("dem_for_region", "Elevation", "agent-b", "c2"))
+    tokens = []
+
+    def holds(*layers):
+        tokens.append(map_control.set_state(None if layers == (None,) else map_control.requested(
+            {"mapState": [{"kind": "geojson", **layer} for layer in layers]})))
+        rows = g._prior_actions({"thread_id": "t1"})
+        return rows, g._prior_actions_note(rows)
+
+    yield holds
+    for token in reversed(tokens):
+        map_control.reset_state(token)
+
+
+COUNTY, DEM = {"id": "agent-a", "label": "Champaign County"}, {"id": "agent-b", "label": "Elevation"}
+
+
+def test_a_removed_layer_is_not_reported_as_on_the_map(page):
+    rows, note = page(DEM)
+    assert "Champaign County" not in note, "neither in its row nor among what the user is looking at"
+    assert "- admin_boundary [its layer is no longer on the map]" in note
+    assert "still on the user's map from earlier turns: Elevation" in note
+    assert g._map_delivered_earlier(rows), "the other layer is still there"
+
+    rows, note = page()             # the page sent its layers, and there are none
+    assert "on the user's map" not in note and "on the map as" not in note
+
+
+def test_the_two_checks_on_an_answer_read_the_map_as_it_is(page):
+    from types import SimpleNamespace
+
+    from agent_runtime.plugins.packages.map import map_claim_check
+
+    def challenged(rows):
+        return bool(map_claim_check(
+            {"answer": "Champaign County is on the map.", "tools_bound": ["add_map_layer"],
+             "map_on_screen": g._map_delivered_earlier(rows)},
+            SimpleNamespace(handles={"single_loop": True})))
+
+    def corrected(rows):
+        said = "To see it again, add the layer to your map from the download link."
+        return g._correct_artifact_claims(said, [], prior_rows=rows) != said
+
+    there, _ = page(COUNTY)
+    assert not challenged(there) and corrected(there)
+    gone, _ = page()
+    assert challenged(gone), "an answer may not claim a layer the user removed"
+    assert not corrected(gone), "and it may say how to put it back"
+
+
+def test_a_renamed_or_hidden_layer_is_named_as_the_page_names_it(page):
+    rows, note = page({**COUNTY, "label": "My county"}, {**DEM, "visible": False})
+    assert "still on the user's map from earlier turns: My county, Elevation (hidden)" in note
+    assert "[on the map as 'My county']" in note and "Champaign County" not in note
+    assert g._map_delivered_earlier(rows)
+
+
+def test_a_client_that_sends_no_map_state_reads_the_ledger_as_before(page):
+    rows, note = page(None)
+    assert "still on the user's map from earlier turns: Champaign County, Elevation" in note
+    assert g._map_delivered_earlier(rows)
+
+
+def test_a_layer_drawn_again_belongs_to_the_newest_row(page):
+    # One layer per source: embed_zones redraws the boundary's layer with its own content.
+    g._record_actions({"thread_id": "t1"}, _drew("embed_zones", "zone groups", "agent-a", "c3"))
+    rows, note = page({**COUNTY, "label": "zone groups"})
+    assert [r["map_layer"] for r in rows] == [[], [], ["zone groups"]]
+    # The boundary's layer was replaced, not taken off; the DEM's was.
+    assert [bool(r.get("off_the_map")) for r in rows] == [False, True, False]
+
+
+def test_a_result_with_many_layers_names_a_few_and_counts_the_rest(page):
+    many = {"tool_results": [{"name": "embed_region", "tool_call_id": "c9", "content": json.dumps({
+        "ok": True, "map_layers": [{"id": f"m{i}", "label": f"model {i}",
+                                    "url": f"https://tiles.example/{i}.geojson"} for i in range(9)]})}]}
+    g._record_actions({"thread_id": "t1"}, many)
+    rows, _ = page(*[{"id": f"m{i}", "label": f"model {i}"} for i in range(8)])
+    assert rows[-1]["map_layer"] == [f"model {i}" for i in range(6)] + ["+2 more"]
+
+
+def test_the_users_own_layer_is_not_one_the_agent_drew(page):
+    rows, _ = page({"id": "upload-1", "label": "my_sites.geojson"})
+    assert not g._map_delivered_earlier(rows)
+
+
+def test_a_row_recorded_before_the_ids_were_is_dropped_only_when_the_map_is_empty(page):
+    sm.append_session_actions("t2", [{"tool": "add_map_layer", "map_layer": ["Parks"]}])
+    page(COUNTY)
+    assert g._prior_actions({"thread_id": "t2"})[0]["map_layer"] == ["Parks"]
+    page()
+    assert g._prior_actions({"thread_id": "t2"})[0]["map_layer"] == []
+
+
+def test_the_ids_are_not_sent_to_a_model(page):
+    page(COUNTY, DEM)
+    state = {"thread_id": "t1", "query": "q", "evidence": [], "step": 0}
+    assert "map_layer_ids" not in json.dumps(g._distill(state, for_decision=True))
+    page(None)
+    assert "map_layer_ids" not in json.dumps(g._distill(state, for_decision=True))
+    assert sm.get_session_actions("t1")[0]["map_layer_ids"] == ["agent-a"]

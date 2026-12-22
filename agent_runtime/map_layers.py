@@ -528,7 +528,12 @@ def delivers_map_layer(tool_name: str, output: Any) -> bool:
     the answer, and it keeps this cheap and free of file reads for a question asked per tool
     result.
     """
+    return bool(layer_ids(tool_name, output))
+
+
+def layer_ids(tool_name: str, output: Any) -> List[str]:
+    """The ids of the layers a tool output puts on the map, which is how the page names them."""
     try:
-        return bool(build_map_layers(tool_name, output, qa=False))
+        return [layer["id"] for layer in build_map_layers(tool_name, output, qa=False)]
     except Exception:      # a malformed payload delivers nothing; never fail the turn over it
-        return False
+        return []

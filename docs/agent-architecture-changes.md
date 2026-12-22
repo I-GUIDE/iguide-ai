@@ -358,6 +358,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 333 | [The caller's remaining credit for today](#stage-333) | 2026-12-17 | The user asked for an endpoint that returns a user's remaining credit for the day, signed in with the user's token like the main agent entrance. `GET /agent/usage` runs the chat stream's own sign-in (`_require_user`, then the API-key gate) and returns the caller's `limit`, `spent` and `remaining` in credits, with `day` and `resetsAt`. It names no one and needs no admin role. `remaining` is null when no limit applies. |
 | 336 | [The single loop can load a dataset it found](#stage-336) | 2026-12-22 | The staging tools (`stage_element`, `stage_url`, `list_staged_inputs`) are the only way a platform dataset's file reaches the sandbox, and only the code peer bound them. The single loop resolves its tools as `analyze`, so the default loop could find a dataset and not open it. The Tools tab listed them as on, and the harness's check read only the code peer's lines, so it passed on nothing. `TurnContext.loops`: the single loop takes a plugin that either peer binds, for every hook. No manifest changed; the frozen peers bind what they did. 41 tools became 44, and the schemas 424 tokens longer (3%). |
 | 337 | [Stop ends a model call that is in flight](#stage-337) | 2026-12-22 | Stop was read between steps, so a model call already waiting ran to its time limit first. Against a provider that never answers, with a 20 s limit, the stream ended 37.5 s after Stop, two more model requests went out, and the user got a full answer to a question they had stopped. At the default 240 s that is up to eight minutes. `turn_control.until_stopped` reads the call on a helper thread while the turn watches Stop: 0.2 s, and no request after it. It wraps both calls of the OpenAI-compatible client, 64 lines, and changes nothing outside a turn. The abandoned request runs to its own limit, unread; Claude's client is not covered. |
+| 339 | [A removed layer no longer counts as on the map](#stage-339) | 2026-12-22 | The ledger recorded each layer a tool drew and never learned that one was gone, although the page sends its layers with every request. After a user removed a layer, the model was told it was still there and not to add it again, an answer claiming it passed the map check, and one saying how to put it back was "corrected". Rows now keep the ids of the layers they drew, and `map_control.on_page` reads them against the page: a row names only what is still there, by its name there, and says so when its layer is gone. A client that sends no map state sees no change. Nine lines in `graph.py`. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -29940,3 +29941,45 @@ The two other ways were rejected:
   plain and streamed, long before its limit and with one request sent, and what had already arrived
   is kept. A stopped turn starts no call. A time-out reads the same inside a turn as outside one. A
   reader that leaves early closes what it was reading. The helper sees the turn's context.
+
+## Stage 339 — A removed layer no longer counts as on the map {#stage-339}
+
+**Why.** The ledger records each layer a tool puts on the map, and nothing told it when a layer went.
+The page has sent its layers with every request since stage 117, but only `map_action` read them. So
+after a user removed a layer, the next turn was told three wrong things:
+
+- the note for the model said the layer was "still on the user's map from earlier turns", under a
+  heading that says not to add it again;
+- an answer that claimed the layer was there passed the map check, which counts a layer from an
+  earlier turn as delivered;
+- an answer that said how to put the layer back got a correction: "The layer is already on your
+  interactive map — it was added automatically."
+
+A renamed layer went by its old name, and a hidden one was not said to be hidden.
+
+**What.** A ledger row now also records the ids of the layers it drew (`map_layers.layer_ids`), which
+is how the page names them. `map_control.on_page` reads the rows against the page's own list, at the
+one place that gives earlier turns' rows to a turn (`_prior_actions`). Each row then names only the
+layers still there, by the names they have there now. A row whose layers have all gone says "its
+layer is no longer on the map", because the model's own history still says that it added one.
+
+- **The newest row that drew a layer names it.** Drawing a source again replaces its layer
+  (`embed_zones` redraws the boundary `admin_boundary` drew), so an older row makes no claim about it.
+- **Only a page that says so is believed.** The API's other callers and the harness send no map
+  state, and for them the rows stay as recorded.
+- **A row recorded before this stage has no ids.** It is known to be off the map only when the map is
+  empty.
+- **The ids go to no model.** They are taken off with the reading.
+
+The reading is in `map_control`, not in `graph.py`, which changes by nine lines.
+
+**Verified.**
+
+- Over HTTP, on this code and on stage 336's, with a stub model: the agent draws an uploaded file,
+  then the next request reports that layer as removed, renamed, unchanged, or sends no map state.
+  Before, all four told the model the layer was still there under its first name. Now the removed one
+  does not, the renamed one goes by its new name, and the other two read as before.
+- `test_action_ledger.py`, nine cases: a removed layer, a renamed and a hidden one, a client that
+  sends no map state, the two answer checks, a layer drawn twice, a user's own layer that the agent
+  did not draw, rows from before this stage, a result with more layers than a row lists, and the ids
+  kept out of what the model is sent.

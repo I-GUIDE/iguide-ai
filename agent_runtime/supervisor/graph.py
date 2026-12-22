@@ -699,6 +699,10 @@ def _ledger_rows(*contexts: Any) -> List[Dict[str, Any]]:
                 part["map_layer"] = kept
             elif _delivers_layer(name, payload):
                 part["map_layer"] = [_ledger_value(name or "map layer")]
+            if part.get("map_layer"):
+                from agent_runtime.map_layers import layer_ids
+
+                part["map_layer_ids"] = layer_ids(name, payload)     # read by map_control.on_page
         # `walk` visits EVERY nested dict, and some carry a `name` that is not a tool
         # (admin_boundary's `matched` entries are {"name": "Champaign County", ...}), so the
         # empty-part guard has to stay for those. But never drop something that is
@@ -866,6 +870,8 @@ def _ledger_line(r: Dict[str, Any]) -> str:
                         else f"[produced {r['outputs']}]")
         if r.get("map_layer"):
             bits.append(f"[on the map as {_layer_phrase(r['map_layer'])}]")
+        elif r.get("off_the_map"):
+            bits.append("[its layer is no longer on the map]")
     return "- " + " ".join(bits)
 
 
@@ -1569,9 +1575,11 @@ def _prior_actions(state: SupervisorState) -> List[Dict[str, Any]]:
     if not thread_id:
         return []
     try:
+        from agent_runtime import map_control
         from agent_runtime.session_memory import get_session_actions
 
-        return get_session_actions(str(thread_id))
+        return map_control.on_page(get_session_actions(str(thread_id)),
+                                   per_row=_LEDGER_LAYERS_PER_ROW)
     except Exception:  # noqa: BLE001 - a missing ledger must never break routing
         return []
 

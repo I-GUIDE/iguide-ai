@@ -122,6 +122,35 @@ def note_delivered(layer: Mapping[str, Any]) -> None:
     layers.append(entry)
 
 
+def on_page(rows: List[Dict[str, Any]], per_row: int = MAX_LAYERS) -> List[Dict[str, Any]]:
+    """The conversation's ledger rows, each naming only its layers that are on the map now, by the
+    names they have there (stage 339).
+
+    A row records what a tool put on the map, and nothing told it when the user or ``map_action``
+    removed or renamed a layer. A removed layer was reported as still there, with the advice not to
+    add it again. A client that sends no map state gets the rows as they were recorded.
+    """
+    page = _STATE.get()
+    names = {l["id"]: l["label"] + ("" if l["visible"] else " (hidden)") for l in page or []}
+    out: List[Dict[str, Any]] = []
+    newer: set = set()
+    for row in reversed(rows):
+        row = dict(row)
+        ids = row.pop("map_layer_ids", None)
+        # A row recorded before the ids were is known to be off the map only when the map is empty.
+        if page is not None and row.get("map_layer") and (ids is not None or not page):
+            there = [i for i in ids or () if i in names]
+            # Drawing a source again replaces its layer, so the newest row that drew it names it.
+            now = [names[i] for i in there if i not in newer]
+            row["map_layer"] = now[:per_row] + ([f"+{len(now) - per_row} more"]
+                                                if len(now) > per_row else [])
+            newer.update(there)
+            if not there:
+                row["off_the_map"] = True
+        out.append(row)
+    return out[::-1]
+
+
 # --- resolving names ------------------------------------------------------------------------
 
 def _listing(layers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -331,4 +360,4 @@ def event_from_output(output: Any) -> Optional[Dict[str, Any]]:
 
 
 __all__ = ["ACTIONS", "apply", "event_from_output", "make_map_control_tools", "note_delivered",
-           "offered", "requested", "reset_state", "set_state", "state"]
+           "offered", "on_page", "requested", "reset_state", "set_state", "state"]
