@@ -45,13 +45,22 @@ export const STOPPABLE = new Set(['queued', 'cloning', 'working', 'grading']);
 async function call(cfg: AgentConfig, path: string, init: RequestInit = {}, as: 'json' | 'blob' = 'json'): Promise<any> {
   return withTokenRetry(async () => {
     const r = await fetch(absoluteUrl(path, cfg), {
-      ...init, credentials: CREDENTIALS, headers: authHeaders(cfg, !!init.body),
+      ...init, credentials: CREDENTIALS, headers: authHeaders(cfg, typeof init.body === 'string'),
     });
     if (r.ok && as === 'blob') return r.blob();
     const body = await r.json().catch(() => null);
     if (!r.ok) throw Object.assign(new Error(body?.error || `HTTP ${r.status}`), { status: r.status });
     return body;
   });
+}
+
+/** What an admin says, as the server takes it: a form when files go along (stage 358). */
+export function told(said: Record<string, string>, files: File[] = []): RequestInit {
+  if (!files.length) return { method: 'POST', body: JSON.stringify(said) };
+  const form = new FormData();
+  Object.entries(said).forEach(([name, value]) => form.append(name, value));
+  files.forEach((file) => form.append('files', file, file.name));
+  return { method: 'POST', body: form };
 }
 
 /** Where a change is proposed to here, what it may touch at most (stage 355: one plugin, or the agent's own
@@ -61,9 +70,8 @@ export const listJobs = (cfg: AgentConfig): Promise<{ jobs: AdminJob[]; about?: 
 export const getJob = (cfg: AgentConfig, id: string): Promise<AdminJob> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}`);
 /** Nothing is proposed until the admin says so on the run's page: the server calls that a dry run. */
-export const startJob = (cfg: AgentConfig, task: string, base: string): Promise<AdminJob> =>
-  call(cfg, '/agent/admin/changes', { method: 'POST',
-    body: JSON.stringify({ task, dryRun: true, ...(base ? { base } : {}) }) });
+export const startJob = (cfg: AgentConfig, task: string, base: string, files: File[]): Promise<AdminJob> =>
+  call(cfg, '/agent/admin/changes', told({ task, dryRun: 'true', ...(base ? { base } : {}) }, files));
 /** Forget an ended run that proposed nothing, with the change it kept. */
 export const deleteJob = (cfg: AgentConfig, id: string): Promise<unknown> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -78,8 +86,8 @@ export const getPicture = (cfg: AgentConfig, id: string, name: string): Promise<
 
 /** The admin's next message: a run under way hears it as it works (stage 348), and an ended one goes on
  *  with the same change (stage 175). */
-export const sendMessage = (cfg: AgentConfig, id: string, text: string): Promise<AdminJob> =>
-  call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text }) });
+export const sendMessage = (cfg: AgentConfig, id: string, text: string, files?: File[]): Promise<AdminJob> =>
+  call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/messages`, told({ text }, files));
 /** End a run that is under way; what it wrote is kept. */
 export const stopRun = (cfg: AgentConfig, id: string): Promise<{ state: string }> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/stop`, { method: 'POST', body: '{}' });

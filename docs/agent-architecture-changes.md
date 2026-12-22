@@ -380,6 +380,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 355 | [Nobody is asked what a change will touch](#stage-355) | 2026-12-22 | The admin page asked before each run whether the change was one plugin or the agent itself, with one plugin chosen. Nobody can tell that from a request, and a request about the page or the core then reached an engine that could not write it, for all its rounds. A change may now touch what the deployment allows. The limit, where there is one, is in the deployment's profile, and the page says it before anything is typed |
 | 356 | [The checks of a change run at the same time](#stage-356) | 2026-12-22 | Each check began when the one before had ended, and the agent's own tests ran in one process, so a change waited about a quarter of an hour for its answer. The checks now begin together, each in a tree of its own, and the tests run in as many parts as the machine has room for. Here an answer came after 6 minutes instead of 17. What fails anywhere is in the one answer the engine gets |
 | 357 | [A change goes on after its pull request is open](#stage-357) | 2026-12-22 | A proposed change was final for admin mode, so what came back from its review had to be done outside the agent. The page now shows what became of the pull request: comments, GitHub's checks, a conflict, a commit of somebody else's. An admin hands any of it to the engine, the result is checked like the first version, and it goes on the same pull request as its next commit |
+| 358 | [Files go along with a request for a change](#stage-358) | 2026-12-22 | A request for a change took words only, so a tool that reads somebody's table was written without a look at the table. Files now go along with a request or a message. The engine reads them: a text, a document, a table, a map layer. It puts one into the change only by a step of its own, and the report names it to whoever proposes and reviews the change |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31153,3 +31154,41 @@ pull request has been opened yet.
 and its record, a push while the checks ran, two entries in this document, and an account that may not read the checks.
 `timeline.check.ts`: what a change waits for, in which words, and what is handed to the engine. Full suites: 7255 passed, 48
 skipped, 74 deselected and 0 failed (414 s, in three parts at once).
+
+## Stage 358 — Files go along with a request for a change {#stage-358}
+
+**Why.** A request for a new tool often starts from a file: a table of codes, a sample of the data, a paper with a method. Admin mode
+took words only. An admin had to paste a table as text, or commit the file with git first, and an engine that had not seen
+the data guessed its columns.
+
+**What.**
+
+- **Both boxes of the admin page take files**, as the chat does: picked, dropped or pasted. They are sent with the message, at most
+  10 with one and 50 MB for a change, and are kept with the run until it is removed (`agent_runtime/admin_files.py`).
+- **The engine finds them in `attached/`**, beside the repository's own paths and no part of the change. Its tools for reading,
+  listing and searching work there, and so do the steps that send a file to the changed agent. A text comes as it is, a PDF
+  or Word document as its words, a spreadsheet or a map layer as its columns and first rows, a raster as its size and place.
+  It cannot look at a picture, and the page says so when one is attached.
+- **Into the change by a step of its own** (`copy_attached`, at most 2 MB). The repository is public, so what is in a pull request
+  can be read by anyone. The engine is told that a test needs only made-up data of the same shape. A file of the change that is
+  byte for byte one of those attached is named in the report, on the page and in the pull request's text.
+- **A change to the agent may bring data for its tests.** The gate refused any new file beside the tests that was not a test. It is
+  now written for the change's own tests only. The base commit's tests run without it, so it can shape none of them, and
+  data that was there stays as it is.
+- **A name that git ignores is refused when it is written.** Such a file was written, its tests passed for the engine, and then it was
+  missing from the change without a word.
+
+**A file is material, not instructions.** The engine is told so. What it may do does not depend on it either: the same paths are
+closed, the same checks run, and a person reads the change.
+
+**Seen** in a browser at 1,500 and at 390 pixels wide, with a scripted engine: a table and a PDF went along with a request, the table went
+into the plugin that reads it, and a longer table came with the next message and took its place. A file of 60 MB was refused
+in words, with the request and the other files still in the box.
+
+**What it leaves.** Only a whole file is recognised. Rows that the engine writes into the change itself are for the reviewer to see.
+Nothing removes the files by age.
+
+**Tests.** `test_admin_files.py`: the way of a file from the form to the pull request's text, one that comes while the engine works and one
+that comes later, nine kinds of files that are read and two that are not, names, limits, where a copy may go, and the data for a
+change's tests. `timeline.check.ts`: the words on the page, and a message with and without files. Four rules, broken on
+purpose, each failed a test. Full suite: 7280 passed, 48 skipped, none failed.

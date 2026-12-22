@@ -9,6 +9,7 @@ import type { AgentConfig } from '../../agentClient';
 import { useShell } from '../../shell/ShellContext';
 import { createStore, useStore } from '../../shell/store';
 import { type GitHubAccount, finishGitHub, getGitHub, startGitHub, unlinkGitHub } from './api';
+import { problemOf } from './standing';
 
 const MARK = 'iguide.admin.github';
 let pending: { code: string; state: string } | null = null;
@@ -50,7 +51,7 @@ export function useGitHub(): GitHubLink {
     try {
       const account = await ask(shellRef.current.agentConfig());
       github.set((s) => ({ ...s, busy: false, account: account ?? s.account }));
-    } catch (e: any) { github.set((s) => ({ ...s, busy: false, note: String(e?.message || e) })); }
+    } catch (e) { github.set((s) => ({ ...s, busy: false, note: problemOf(e) })); }
   };
   useEffect(() => {
     if (asked) return;

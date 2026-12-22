@@ -5,6 +5,7 @@ import type { AgentConfig } from '../../agentClient';
 import { useShell } from '../../shell/ShellContext';
 import { createStore } from '../../shell/store';
 import { type About, type AdminJob, type Pull, getEvents, getJob, getPull, listJobs } from './api';
+import { problemOf } from './standing';
 import type { AdminEvent } from './timeline';
 
 export const KEY = 'admin-run';
@@ -13,13 +14,11 @@ export const shownRun = createStore<{ id: string | null; title: string }>({ id: 
 
 export const runs = createStore<{ jobs: AdminJob[] | null; about?: About; problem: string }>({ jobs: null, problem: '' });
 
-const text = (e: unknown) => String((e as Error)?.message || e);
-
 export async function refreshRuns(cfg: AgentConfig): Promise<void> {
   try {
     const { jobs, about } = await listJobs(cfg);
     runs.set({ jobs: jobs || [], about, problem: '' });
-  } catch (e) { runs.set((s) => ({ ...s, problem: text(e) })); }
+  } catch (e) { runs.set((s) => ({ ...s, problem: problemOf(e) })); }
 }
 
 /** What GitHub says of the proposed changes (stage 357), and why it could not be asked now. */
@@ -29,7 +28,7 @@ export async function refreshPull(cfg: AgentConfig, id: string): Promise<void> {
   try {
     const pull = await getPull(cfg, id);
     pulls.set((s) => ({ ...s, [id]: { pull } }));
-  } catch (e) { pulls.set((s) => ({ ...s, [id]: { ...s[id], problem: text(e) } })); }
+  } catch (e) { pulls.set((s) => ({ ...s, [id]: { ...s[id], problem: problemOf(e) } })); }
 }
 export const isOver = (pull?: Pull): boolean => pull?.state === 'merged' || pull?.state === 'closed';
 
@@ -70,7 +69,7 @@ export function useRun(id: string) {
         if (r.done) return;
       } catch (e: any) {
         if (!alive) return;
-        setProblem(text(e));
+        setProblem(problemOf(e));
         if (e?.status === 404 || e?.status === 403) return;
       }
       timer = setTimeout(() => { void tick(); }, POLL_MS);
@@ -86,7 +85,7 @@ export function useRun(id: string) {
       await ask(shellRef.current.agentConfig(), id);
       setAgain((n) => n + 1);
       return true;
-    } catch (e) { setProblem(text(e)); return false; }
+    } catch (e) { setProblem(problemOf(e)); return false; }
   };
 
   const state = [...events].reverse().find((e) => e.kind === 'state')?.state || job?.state || 'queued';

@@ -1648,6 +1648,10 @@ printed; after the engine ran out of steps or its provider failed; and after a r
 - **Checks that could not run are run again, without the engine** (`_Short(grade=True)`, stage 353).
 - **A change is built again only by `admin_run.rebuild`,** which refuses a tree that is not the kept one.
 
+**What an admin attaches is the run's, not the change's** (`agent_runtime/admin_files.py`, stage 358). The engine reads it under
+`attached/`. Only `copy_attached` puts a file into the change, because a pull request on a public repository publishes it. Keep it
+a step of its own, and keep `shared` naming such a file in the report. A new kind of file is a reader in that module.
+
 **A change goes on after its pull request is open** (`agent_runtime/admin_pull.py`, stage 357). A follow-up is graded like the first
 version and then waits, `graded`, until the admin puts it on the pull request.
 - **What people and bots write on GitHub reaches the engine only in the admin's own message.** Anyone can comment on a public

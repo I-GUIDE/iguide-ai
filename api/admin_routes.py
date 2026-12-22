@@ -6,7 +6,8 @@ when the host's gate passes (a dry run ends graded, with the pull request it wou
 ``GET /agent/admin/changes/<id>`` reads one and ``DELETE`` forgets one that proposed nothing (stage 347).
 ``GET /agent/admin/changes/<id>/events?after=n`` is the run's live timeline (stage 174).
 ``POST /agent/admin/changes/<id>/messages`` ``{text}`` continues a finished run (stage 175), or is heard
-by one under way (stage 348), and ``POST /agent/admin/changes/<id>/stop`` stops one (stage 175). ``POST /agent/admin/changes/<id>/open`` opens
+by one under way (stage 348); either can come as a form with ``files`` that go along (stage 358). ``POST
+/agent/admin/changes/<id>/stop`` stops one (stage 175). ``POST /agent/admin/changes/<id>/open`` opens
 a graded dry run as it stands (stage 176), or puts it on the pull request the change has. ``GET
 /agent/admin/changes/<id>/pull`` is what GitHub says of that one now, and ``.../pull/checks/<check>``
 what one of its checks printed of its failure (stage 357).
@@ -33,11 +34,18 @@ are handed theirs.
 from __future__ import annotations
 
 import os
-from typing import Any, Callable, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from flask import Blueprint, Response, jsonify, request, send_file
 
 Caller = Callable[[], Tuple[Optional[str], Any]]
+
+
+def _said() -> Tuple[Dict[str, Any], List[Any]]:
+    """What the request says, and the files that came with it: JSON, or a form when there are files."""
+    if request.files:
+        return request.form.to_dict(), request.files.getlist("files")
+    return request.get_json(silent=True) or {}, []
 
 
 def make_blueprint(caller: Caller) -> Blueprint:
@@ -52,10 +60,10 @@ def make_blueprint(caller: Caller) -> Blueprint:
             return refused
         if request.method == "GET":
             return jsonify({"jobs": admin_run.list_jobs(owner), "about": admin_run.about()})
-        data = request.get_json(silent=True) or {}
+        data, files = _said()
         try:
-            job = admin_run.start(str(data.get("task") or ""), owner, base=str(data.get("base") or ""),
-                                  dry_run=data.get("dryRun") is True,
+            job = admin_run.start(str(data.get("task") or ""), owner, base=str(data.get("base") or ""), files=files,
+                                  dry_run=str(data.get("dryRun")).lower() == "true",
                                   scope=str(data.get("scope") or ""))
         except admin_run.AdminRunError as exc:
             return jsonify({"error": str(exc)}), 400
@@ -106,9 +114,9 @@ def make_blueprint(caller: Caller) -> Blueprint:
         owner, refused = caller()
         if refused is not None:
             return refused
-        data = request.get_json(silent=True) or {}
+        data, files = _said()
         try:
-            job = admin_run.follow_up(job_id, owner, str(data.get("text") or ""))
+            job = admin_run.follow_up(job_id, owner, str(data.get("text") or ""), files=files)
         except admin_run.AdminRunError as exc:
             return jsonify({"error": str(exc)}), 409 if isinstance(exc, admin_run.AdminRunConflict) else 400
         if job is None:

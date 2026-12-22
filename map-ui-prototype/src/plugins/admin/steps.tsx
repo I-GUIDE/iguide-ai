@@ -44,7 +44,7 @@ function ToolBody({ row }: { row: ToolRow }) {
       case 'add_architecture_entry': return <Markdown className="tl-entry" text={String(a.text ?? '')} />;
       // The summary line already says all these asked for.
       case 'read_repo_file': case 'search_repo': case 'list_repo_files': case 'run_package_tests': case 'run_tests':
-      case 'check_change': case 'run_frontend_checks': case 'try_change': case 'open_page': return null;
+      case 'check_change': case 'run_frontend_checks': case 'try_change': case 'open_page': case 'copy_attached': return null;
       case 'ask_admin': return a.notes ? <Markdown className="tl-entry" text={String(a.notes)} /> : null;
       default: return Object.keys(a).length ? <pre className="tl-code">{json(a)}</pre> : null;
     }
@@ -75,7 +75,7 @@ function ToolBody({ row }: { row: ToolRow }) {
         </>;
       }
       case 'write_package_file': case 'write_file': case 'edit_package_file': case 'edit_file':
-      case 'add_architecture_entry': case 'ask_admin': return null;
+      case 'add_architecture_entry': case 'ask_admin': case 'copy_attached': return null;
       case 'try_change': return <>
         {(r.calls || []).map((c: Record<string, any>, i: number) => (
           <pre key={i} className={`tl-code${c.ok === false ? ' del' : ''}`}>{`${c.tool} ${c.args}\n${c.result ?? ''}`}</pre>))}

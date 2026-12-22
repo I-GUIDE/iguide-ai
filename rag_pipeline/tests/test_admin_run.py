@@ -210,7 +210,7 @@ def _client(monkeypatch, mode):
 def test_local_mode_starts_a_job_and_reads_it_back(source, monkeypatch):
     server, client = _client(monkeypatch, "local")
     started = []
-    monkeypatch.setattr(ar, "start", lambda task, owner, base="", dry_run=False, scope="core":
+    monkeypatch.setattr(ar, "start", lambda task, owner, base="", dry_run=False, scope="core", files=():
                         started.append((task, owner, base, dry_run) + ((scope,) if scope else ()))
                         or {"id": "abcdef123456", "state": "queued", "task": task})
     resp = client.post("/agent/admin/changes", json={"task": "Add a doubler plugin"})
@@ -218,7 +218,7 @@ def test_local_mode_starts_a_job_and_reads_it_back(source, monkeypatch):
     assert started == [("Add a doubler plugin", "local-admin", "", False)]
     client.post("/agent/admin/changes", json={"task": "t", "dryRun": True})
     client.post("/agent/admin/changes", json={"task": "t", "dryRun": "yes"})
-    assert [s[3] for s in started[1:]] == [True, False], "only a JSON true asks for a dry run"
+    assert [s[3] for s in started[1:]] == [True, False], "only true asks for a dry run"
     client.post("/agent/admin/changes", json={"task": "t", "scope": "plugin"})
     assert started[-1][4:] == ("plugin",), "one that asks for less gets less (stage 189)"
     assert client.get("/agent/admin/changes/ffffffffffff").status_code == 404
@@ -270,7 +270,7 @@ def dev(source, monkeypatch):
 
     monkeypatch.setattr(identity, "identify", identify)
     started = []
-    monkeypatch.setattr(ar, "start", lambda task, owner, base="", dry_run=False, scope="plugin": started.append(owner)
+    monkeypatch.setattr(ar, "start", lambda task, owner, **_: started.append(owner)
                         or {"id": "abcdef123456", "state": "queued", "task": task})
     monkeypatch.setattr(ar, "list_jobs", lambda owner: [{"owner": owner}])
     return client, started

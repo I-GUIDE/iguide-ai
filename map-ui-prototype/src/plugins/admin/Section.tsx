@@ -5,9 +5,10 @@ import { useGrow } from '../../components/useGrow';
 import { useShell } from '../../shell/ShellContext';
 import { useStore } from '../../shell/store';
 import { type AdminJob, deleteJob, startJob } from './api';
+import { useAttached } from './attached';
 import { AccountLine, useGitHub } from './github';
 import { KEY, isOver, pulls, refreshPull, refreshRuns, runs, shownRun } from './runs';
-import { ago, groupJobs, isMoving, limitOf, standingOf, titleOf } from './standing';
+import { ago, groupJobs, isMoving, limitOf, problemOf, standingOf, titleOf } from './standing';
 
 function Row({ job, open, onOpen, onGone }: { job: AdminJob; open: boolean; onOpen(): void; onGone(): void }) {
   const shell = useShell();
@@ -18,7 +19,7 @@ function Row({ job, open, onOpen, onGone }: { job: AdminJob; open: boolean; onOp
   const title = titleOf(job);
   const remove = async () => {
     setAsking(false);
-    try { await deleteJob(shell.agentConfig(), job.id); onGone(); } catch (e: any) { setProblem(String(e?.message || e)); }
+    try { await deleteJob(shell.agentConfig(), job.id); onGone(); } catch (e) { setProblem(problemOf(e)); }
   };
   return (
     <li className={`chats-row${open ? ' current' : ''}`}>
@@ -56,6 +57,7 @@ export function Section() {
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   useGrow(box, task, 12);
+  const attached = useAttached();
   const github = useGitHub();
   const limit = limitOf(about);
 
@@ -89,27 +91,31 @@ export function Section() {
     if (!task.trim() || busy) return;
     setBusy(true); setNote('');
     try {
-      const job = await startJob(cfg, task.trim(), base.trim());
-      setTask(''); setOptions(false);
+      const job = await startJob(cfg, task.trim(), base.trim(), attached.files);
+      setTask(''); setOptions(false); attached.clear();
       await refreshRuns(cfg);
       open(job);
-    } catch (e: any) { setNote(String(e?.message || e)); } finally { setBusy(false); }
+    } catch (e) { setNote(problemOf(e)); } finally { setBusy(false); }
   };
 
   return (
     <div className="chats adm-section" aria-label="Admin">
       {about?.why_not ? <p className="chats-empty">No change can be made on this server: {about.why_not}.</p> : (
-        <div className="adm-new">
+        <div className="adm-new" {...attached.box}>
           <textarea ref={box} rows={3} value={task} aria-label="What to change" placeholder="What should the agent do that it does not do now?"
                     onChange={(e) => setTask(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void start(); } }} />
+          {attached.list}
           {limit && <p>{limit}</p>}
           <details open={options} onToggle={(e) => setOptions((e.target as HTMLDetailsElement).open)}>
             <summary>Starts from {base.trim() || about?.base || 'the main branch'}</summary>
             <label>Branch or commit <input value={base} placeholder={about?.base} onChange={(e) => setBase(e.target.value)} /></label>
           </details>
-          <button type="button" className="adm-go" disabled={busy || !task.trim()} onClick={() => void start()}>
-            {busy ? 'Starting…' : 'Start'}</button>
+          <div className="adm-start">
+            <button type="button" className="adm-go" disabled={busy || !task.trim()} onClick={() => void start()}>
+              {busy ? 'Starting…' : 'Start'}</button>
+            {attached.button}
+          </div>
         </div>
       )}
       {(note || problem) && <p className="chats-err" role="alert">{note || problem}</p>}

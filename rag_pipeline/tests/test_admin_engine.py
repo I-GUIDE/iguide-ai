@@ -119,7 +119,7 @@ def test_the_package_tests_run_on_a_copy(repo):
 def test_the_tools_answer_a_refusal_as_a_result(repo):
     tools = {t.name: t for t in repo.tools()}
     assert set(tools) == {"list_repo_files", "read_repo_file", "search_repo", "write_package_file",
-                          "edit_package_file", "add_architecture_entry", "run_package_tests",
+                          "edit_package_file", "copy_attached", "add_architecture_entry", "run_package_tests",
                           "check_change"}
     out = json.loads(tools["write_package_file"].invoke({"path": "api/server.py", "content": "x"}))
     assert out["ok"] is False and "outside what this change may touch" in out["error"]
@@ -437,7 +437,7 @@ def test_the_core_scope_writes_the_agents_code_and_new_tests_only(core_repo):
     assert rewritten["ok"] and "person's review" in rewritten["review"], "stage 190"
     assert core_repo.check_change()["tests_rewritten"]["modified"] == ["rag_pipeline/tests/test_core.py"]
     assert {t.name for t in core_repo.tools()} == {
-        "list_repo_files", "read_repo_file", "search_repo", "write_file", "edit_file",
+        "list_repo_files", "read_repo_file", "search_repo", "write_file", "edit_file", "copy_attached",
         "add_architecture_entry", "run_tests", "check_change"}
 
 

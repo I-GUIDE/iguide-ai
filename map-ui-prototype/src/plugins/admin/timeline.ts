@@ -89,6 +89,7 @@ const VERBS: Record<string, [string, string]> = {
   read_repo_file: ['Reading', 'Read'], list_repo_files: ['Listing', 'Listed'], search_repo: ['Searching', 'Searched'],
   write_package_file: ['Writing', 'Wrote'], write_file: ['Writing', 'Wrote'],
   edit_package_file: ['Editing', 'Edited'], edit_file: ['Editing', 'Edited'],
+  copy_attached: ['Putting into the change', 'Put into the change'],
   add_architecture_entry: ['Recording why', 'Recorded why'],
   run_package_tests: ['Testing', 'Tested'], run_tests: ['Testing', 'Tested'],
   check_change: ['Checking', 'Checked'], run_frontend_checks: ['Checking', 'Checked'],
@@ -110,6 +111,7 @@ export function callSummary(name: string, args: Record<string, unknown>): string
     case 'search_repo': return `/${str(args.pattern)}/ in ${str(args.directory) || '.'}${args.glob ? ` (${str(args.glob)})` : ''}`;
     case 'write_package_file': case 'write_file': return `${path} (${lines(lineCount(str(args.content)))})`;
     case 'edit_package_file': case 'edit_file': return path;
+    case 'copy_attached': return `what you attached as ${str(args.name).replace(/^attached\//, '')}, at ${path}`;
     case 'add_architecture_entry': return firstLine(str(args.text));
     case 'run_package_tests': return str(args.package) || 'the package';
     case 'run_tests': return str(args.paths) || 'the tests near the change';
@@ -146,13 +148,14 @@ export function resultSummary(name: string, value: unknown): string {
   if (r.ok === false && r.error) return String(r.error);
   switch (name) {
     case 'read_repo_file': {
-      const shown = String(r.text || '').split('\n').length;
-      return `lines ${r.from ?? 1}–${(r.from ?? 1) + shown - 1} of ${r.total_lines ?? '?'}`;
+      const from = r.from ?? 1, to = from + String(r.text || '').split('\n').length - 1;
+      return `line${to > from ? `s ${from}–${to}` : ` ${from}`} of ${r.total_lines ?? '?'}`;
     }
     case 'list_repo_files': return `${r.count ?? 0} file${r.count === 1 ? '' : 's'}`;
     case 'search_repo': return `${r.count ?? (r.matches || []).length} match${(r.count ?? 0) === 1 ? '' : 'es'}`;
     case 'write_package_file': case 'write_file': return `${r.replaced ? 'replaced' : 'created'}, ${lines(r.lines ?? '?')}`;
     case 'edit_package_file': case 'edit_file': return 'edited';
+    case 'copy_attached': return `${(r.bytes ?? 0).toLocaleString('en-US')} bytes`;
     case 'add_architecture_entry': return `appended ${r.appended_chars ?? '?'} characters`;
     case 'run_package_tests': case 'run_tests': case 'run_frontend_checks':
       return r.summary || `${r.passed ?? 0} passed, ${r.failed ?? 0} failed`;
@@ -208,6 +211,7 @@ export function parseDiff(diff: string): DiffFile[] {
     if (line.startsWith('@@')) { inHunk = true; cur.lines.push({ kind: 'hunk', text: line }); continue; }
     if (!inHunk) {
       if (line.startsWith('new file mode')) cur.isNew = true;
+      if (line.startsWith('Binary files')) cur.lines.push({ kind: 'meta', text: 'Not text, so it is not shown here.' });
       continue;                 // index, ---, +++ and mode lines say nothing the header does not
     }
     if (line.startsWith('+')) { cur.added += 1; cur.lines.push({ kind: 'add', text: line.slice(1) }); }

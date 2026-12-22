@@ -84,7 +84,7 @@ class ChangedAgent:
         the chat page. Returns its answer, the tools it called with what each returned, and whether this
         change's plugin was loaded and used. After a change to its code the agent starts again, which
         takes about 20 seconds. conversation: the one an earlier result names, to go on with it. attach:
-        paths of files in the repository to send along, as a user attaches them."""
+        paths of files to send along, as a user attaches them: in the repository, or in attached/."""
         text = str(message or "").strip()
         if not text:
             return {"ok": False, "error": "message is empty: write what a user would"}
@@ -278,7 +278,7 @@ class ChangedPage:
         """Open the chat page as your files make it, in a browser with the changed agent behind it, and read
         what is on the screen. steps: what to do first, in order, each one of {"send": "a message"} (waits for
         the answer), {"click": "the words on it"}, {"type": "text", "into": "the words on the box"},
-        {"press": "Escape"}, {"attach": "a file's path in the repository"}, {"wait_for": "words"}. part: read one
+        {"press": "Escape"}, {"attach": "a file's path, as in try_change"}, {"wait_for": "words"}. part: read one
         part of the page only, by its CSS selector or the words on it, with where it is and its size in pixels;
         of several that a selector fits, the last ones. phone: open it at a phone's width. Each call opens the
         page anew. Returns the text and controls that show, the page's errors, and what is cut off at an edge.

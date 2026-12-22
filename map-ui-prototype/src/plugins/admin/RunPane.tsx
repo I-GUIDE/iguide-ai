@@ -89,7 +89,7 @@ function Change({ id }: { id: string }) {
   const shown = views.length ? [...(talk && left ? [] : ['talk' as const]), ...views] : [];
   const fix = useCallback((text: string) => { setDraft({ text }); if (!talk) setPicked('talk'); }, [talk]);
   // What is said while it works leaves the admin's view as it is; a new round leads on by itself.
-  const say = (text: string) => { if (!moving) setPicked(null); return act((cfg, run) => sendMessage(cfg, run, text)); };
+  const say = (text: string, files?: File[]) => { if (!moving) setPicked(null); return act((cfg, run) => sendMessage(cfg, run, text, files)); };
 
   return (
     <div className="adm" ref={ref}>

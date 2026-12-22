@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useShell } from '../../shell/ShellContext';
 import { type AdminJob, type TryState, getTry, startTry, stopTry } from './api';
+import { problemOf } from './standing';
 
 const GOING = new Set(['preparing', 'starting']);
 
@@ -17,7 +18,7 @@ export function TryView({ job, shown, onFix }: { job: AdminJob; shown: boolean; 
   const frame = useRef<HTMLIFrameElement>(null);
   const act = async (ask: typeof getTry) => {
     try { setTrial(await ask(shellRef.current.agentConfig(), job.id)); setProblem(''); }
-    catch (e: any) { setProblem(String(e?.message || e)); }
+    catch (e) { setProblem(problemOf(e)); }
   };
   const going = GOING.has(trial?.state || '');
   // Often while it starts; now and then once it runs, to say when it has ended. `job.tree` too: a

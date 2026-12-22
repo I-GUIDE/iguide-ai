@@ -53,7 +53,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
-from agent_runtime import admin_containers, admin_gate, fork_safe, turn_control
+from agent_runtime import admin_containers, admin_files, admin_gate, fork_safe, turn_control
 from agent_runtime.plugins.profile import ADMIN_SCOPES
 
 try:
@@ -789,7 +789,7 @@ def _prompt(job: Job, carried: Optional[List[str]]) -> str:
     prompt = engine_prompt(job.task, job.scope)
     if carried is None:
         return prompt + (f"\n\n{job.ask}" if job.ask else "")
-    said = [m for m in job.messages if f"\n{m}\n" not in f"\n{job.ask}\n"]
+    said, attached = [m for m in job.messages if f"\n{m}\n" not in f"\n{job.ask}\n"], admin_files.names(job.id)
     report = (job.transcript.rsplit("Report:", 1)[-1].strip() if "Report:" in job.transcript else "")[-3000:]
     return (
         prompt
@@ -797,6 +797,7 @@ def _prompt(job: Job, carried: Optional[List[str]]) -> str:
         + (": " + ", ".join(carried) if carried else " (it had written nothing)") + ".\n"
         + ("Earlier follow-ups from the admin:\n" + "".join(
             f"- {m[:EARLIER_CHARS]}{' […]' if len(m) > EARLIER_CHARS else ''}\n" for m in said) if said else "")
+        + (f"Attached so far: {', '.join(attached)}\n" if attached else "")
         + (f"Your last report:\n{report}\n" if report else "")
         + (f"\n{job.cut}\n" if job.cut else "")
         + (f"\n{job.ask}\n" if job.ask else "")
@@ -965,6 +966,9 @@ def _round(job: Job, engine: Engine, opener: "Opener", gate_kwargs: Dict[str, An
                 raise _Short("failed", f"the change could not be checked: {exc}", because="unchecked", grade=True,
                              again="The checks could not run.", pause=PROVIDER_PAUSE_S) from exc
             job.verdict = job.report.get("verdict") or "fail"
+            theirs = admin_files.shared(job.id, work, [row["path"] for row in job.report.get("changed") or []])
+            if theirs:
+                job.report["review"] = [*(job.report.get("review") or []), *theirs]
             record_event(job, "graded", verdict=job.verdict, reasons=job.report.get("reasons") or [])
             if job.verdict != "pass":
                 raise _refused(job.report)
@@ -1160,7 +1164,7 @@ def stop(job_id: str, owner: str) -> Optional[str]:
     return "not_running"
 
 
-def _tell(job_id: str, message: str) -> Optional[Job]:
+def _tell(job_id: str, message: str, files: Sequence[Any]) -> Optional[Job]:
     """Say something to a run that is under way here. None when it takes nothing now: it has ended, it is
     ending, or another process carries it."""
     with _RUNNING_LOCK:
@@ -1168,6 +1172,7 @@ def _tell(job_id: str, message: str) -> Optional[Job]:
         if handle is None or job.state not in STOPPABLE or (handle.cancelled and handle.reason != SAID_MORE):
             return None
         _room_for_more(job)
+        message = admin_files.keep(job_id, message, files)
         job.messages.append(message)
         job.alone, job.failing = 0, []
         if job.state == "grading":               # of a change that is about to be another one
@@ -1183,12 +1188,12 @@ def _room_for_more(job: Job) -> None:
         raise AdminRunError(f"a run takes at most {MAX_ROUNDS} rounds; start a new one")
 
 
-def follow_up(job_id: str, owner: str, message: str, *, engine: Optional[Engine] = None,
+def follow_up(job_id: str, owner: str, message: str, *, files: Sequence[Any] = (), engine: Optional[Engine] = None,
               opener: Optional[Opener] = None, background: bool = True) -> Optional[Dict[str, Any]]:
-    """The admin's next message. A run under way hears it as it works (stage 348). A finished one is
-    continued with it (stage 175): the same job, its change so far applied to a fresh clone, the engine
-    told what it did and what is asked now, and the result graded again. None when there is no such job
-    of ``owner``'s."""
+    """The admin's next message, with the ``files`` that go along (``admin_files``). A run under way hears it
+    as it works (stage 348). A finished one is continued with it (stage 175): the same job, its change so far
+    applied to a fresh clone, the engine told what it did and what is asked now, and the result graded
+    again. None when there is no such job of ``owner``'s."""
     message = str(message or "").strip()
     if not message:
         raise AdminRunError("a message is required")
@@ -1196,7 +1201,8 @@ def follow_up(job_id: str, owner: str, message: str, *, engine: Optional[Engine]
         raise AdminRunError(f"a message is at most {MAX_TASK_CHARS} characters")
     if get(job_id, owner) is None:
         return None
-    held = _claim(job_id, lambda: _tell(job_id, message))
+    admin_files.check(files, job_id)
+    held = _claim(job_id, lambda: _tell(job_id, message, files))
     if isinstance(held, Job):
         return asdict(held)
     try:
@@ -1217,6 +1223,7 @@ def follow_up(job_id: str, owner: str, message: str, *, engine: Optional[Engine]
             raise AdminRunError(f"{TOKEN_ENV} is not set and no GitHub account is connected, so this "
                                 "change cannot be opened")
         job.ask = _found(job)                    # and with it, what the engine has not heard (``_hear``)
+        message = admin_files.keep(job_id, message, files)
         job.messages.append(message)
         job.rounds += 1
         job.error, job.cut, job.alone, job.failing = "", "", 0, []
@@ -1350,22 +1357,25 @@ def forget(job_id: str, owner: str) -> Optional[bool]:
             raise AdminRunConflict("this change was proposed; its run is the record of what was checked")
         for path in (_jobs_dir() / f"{job_id}.json", _patch_path(job_id), _events_path(job_id), *pictures(job_id)):
             path.unlink(missing_ok=True)
+        shutil.rmtree(admin_files.folder(job_id), ignore_errors=True)
     finally:
         held.close()
     return True
 
 
-def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = None,
+def start(task: str, owner: str, *, base: str = "", files: Sequence[Any] = (), engine: Optional[Engine] = None,
           opener: Optional[Opener] = None, background: bool = True,
           dry_run: bool = False, scope: str = "") -> Dict[str, Any]:
-    """Record a job for ``task`` and run it (in a thread unless ``background`` is False). A dry run
-    grades the change and opens nothing. The change may touch what the deployment allows: nobody can
-    tell from a request whether it takes a plugin, the core or the page. ``scope`` asks for less."""
+    """Record a job for ``task``, with the ``files`` that go along (``admin_files``), and run it (in a thread
+    unless ``background`` is False). A dry run grades the change and opens nothing. The change may touch what
+    the deployment allows: nobody can tell from a request whether it takes a plugin, the core or the page.
+    ``scope`` asks for less."""
     task = str(task or "").strip()
     if not task:
         raise AdminRunError("a task is required")
     if len(task) > MAX_TASK_CHARS:
         raise AdminRunError(f"a task is at most {MAX_TASK_CHARS} characters")
+    admin_files.check(files)
     scope = str(scope or widest_scope()).strip()
     if scope not in ADMIN_SCOPES:
         raise AdminRunError(f"scope must be one of {', '.join(ADMIN_SCOPES)}")
@@ -1383,6 +1393,7 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
     job = Job(id=uuid.uuid4().hex[:12], task=task, owner=str(owner), base=base, dry_run=bool(dry_run),
               scope=scope)
     held = _claim(job.id)
+    task = job.task = admin_files.keep(job.id, task, files)
     record_event(job, "state", state="queued", task=task, dry_run=bool(dry_run), scope=scope)
     _save(job)
     _in_thread(background, run, job, engine=engine, opener=opener, held=held)

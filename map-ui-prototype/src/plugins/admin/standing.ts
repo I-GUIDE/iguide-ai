@@ -67,6 +67,9 @@ export function sentence(error: string): string {
   return text && `${text[0].toUpperCase()}${text.slice(1)}${/[.!?:)”]$/.test(text) ? '' : '.'}`;
 }
 
+/** What went wrong with a request to the server. */
+export const problemOf = (e: unknown): string => sentence(String((e as Error)?.message || e));
+
 /** What a change is called: the first line of what was asked. */
 export const titleOf = (job?: { task?: string }): string => (job?.task || '').trim().split('\n')[0] || 'A change';
 

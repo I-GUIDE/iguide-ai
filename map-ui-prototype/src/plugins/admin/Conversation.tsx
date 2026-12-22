@@ -4,6 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useGrow } from '../../components/useGrow';
 import { FINAL, STOPPABLE } from './api';
+import { useAttached } from './attached';
 import { type Block, type View, checkTitle, duration, isMoving, newest, plain, sentence, standing, standingOf, tally } from './standing';
 import { Markdown, Picture, Step } from './steps';
 import { callSummary, callVerb, lastPicture } from './timeline';
@@ -98,11 +99,14 @@ const READ: Record<string, string> = {
 /** Words for the box that the admin did not type: they read them and send them, or not. */
 type Draft = { text: string } | null;
 
+type OnSay = (text: string, files?: File[]) => Promise<boolean>;
+
 /** `over`: how the change's pull request ended on GitHub, once it has. */
-function Say({ state, over, draft, onSay, onStop }: { state: string; over?: string; draft: Draft; onSay(text: string): Promise<boolean>; onStop(): void }) {
+function Say({ state, over, draft, onSay, onStop }: { state: string; over?: string; draft: Draft; onSay: OnSay; onStop(): void }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
+  const attached = useAttached();
   const ask = ASK[state] || 'Say how to go on';
   useGrow(box, text || ask, 6);
   useEffect(() => {
@@ -115,13 +119,15 @@ function Say({ state, over, draft, onSay, onStop }: { state: string; over?: stri
   const send = async () => {
     if (!text.trim() || sending || !heard) return;
     setSending(true);
-    if (await onSay(text.trim())) setText('');
+    if (await onSay(text.trim(), attached.files)) { setText(''); attached.clear(); }
     setSending(false);
   };
   if (over && !moving) return <p className="adm-say-note">It was {over}. For anything more, start a new change.</p>;
   return (
     <div className="composer">
-      <div className="box">
+      <div className="box" {...attached.box}>
+        {attached.list}
+        {attached.button}
         <textarea ref={box} rows={1} value={text} disabled={sending || !heard} aria-label="Say something about this change"
                   placeholder={ask}
                   onChange={(e) => setText(e.target.value)}
@@ -144,7 +150,7 @@ export function Conversation({ blocks, state, proposed, over, views, left, hidde
   blocks: Block[]; state: string; proposed: boolean; over?: string; hidden: boolean; draft: Draft;
   /** The views there are, and the one beside the conversation. */
   views: View[]; left: View | null;
-  onSay(text: string): Promise<boolean>; onStop(): void; onView(view: View): void;
+  onSay: OnSay; onStop(): void; onView(view: View): void;
 }) {
   // Follow the newest line, unless the reader has scrolled up to look.
   const scroller = useRef<HTMLDivElement>(null);
@@ -187,7 +193,7 @@ export function Conversation({ blocks, state, proposed, over, views, left, hidde
         })}
         {quiet && <p className="adm-now" role="status"><Spinner /><span>{standingOf(state, proposed).words}</span></p>}
       </div>
-      <Say state={state} over={over} draft={draft} onSay={(text) => { follow.current = true; return onSay(text); }} onStop={onStop} />
+      <Say state={state} over={over} draft={draft} onSay={(text, files) => { follow.current = true; return onSay(text, files); }} onStop={onStop} />
     </section>
   );
 }

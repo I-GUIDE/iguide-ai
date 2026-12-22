@@ -267,7 +267,7 @@ def test_the_message_and_stop_routes(source, monkeypatch):  # noqa: F811
 
     job = ar.start("Add a doubler plugin", "local-admin", engine=engine, dry_run=True, background=False)
     seen = []
-    monkeypatch.setattr(ar, "follow_up", lambda job_id, owner, text: seen.append((job_id, owner, text))
+    monkeypatch.setattr(ar, "follow_up", lambda job_id, owner, text, files=(): seen.append((job_id, owner, text))
                         or {"id": job_id, "state": "queued", "diff": "big"})
     resp = client.post(f"/agent/admin/changes/{job['id']}/messages", json={"text": "Add halve"})
     assert resp.status_code == 202 and "diff" not in resp.get_json()

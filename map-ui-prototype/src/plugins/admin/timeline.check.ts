@@ -1,8 +1,8 @@
 // Admin mode's run pane, read from what the server recorded (stage 174). Run: npm run check:admin
 import { returnAddress, takeReturn } from './github';
 import { buildRows, callSummary, callVerb, lastPicture, parseDiff, pictureOf, resultSummary, runawayText, type AdminEvent } from './timeline';
-import { FINAL, STOPPABLE, type AdminJob, type GateReport, type Pull, type Said } from './api';
-import { ago, checksOf, conversation, duration, fitsBoth, groupJobs, handOver, handOverCheck, isMoving, layout, limitOf, newest, placesOf, plain, sentence, standing, standingOf, tally, titleOf, viewsOf, waitsFor, type Block } from './standing';
+import { FINAL, STOPPABLE, told, type AdminJob, type GateReport, type Pull, type Said } from './api';
+import { ago, checksOf, conversation, duration, fitsBoth, groupJobs, handOver, handOverCheck, isMoving, layout, limitOf, newest, placesOf, plain, problemOf, sentence, standing, standingOf, tally, titleOf, viewsOf, waitsFor, type Block } from './standing';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -36,7 +36,19 @@ eq('a write counts its lines', callSummary('write_package_file', { path: 'p/x.py
 eq('an entry shows its heading', callSummary('add_architecture_entry', { text: '\n## Stage 9: a word count\n\n**Why.**' }), 'Stage 9: a word count');
 
 eq('a read result is the lines shown', resultSummary('read_repo_file', { ok: true, from: 1, total_lines: 400, text: '1\n2\n3' }), 'lines 1–3 of 400');
+eq('or the one line there is', resultSummary('read_repo_file', { ok: true, from: 1, total_lines: 1, text: '1  Slope' }), 'line 1 of 1');
 eq('a refusal reads as its error', resultSummary('write_package_file', { ok: false, error: 'outside' }), 'outside');
+eq('what was attached goes into the change', [callVerb('copy_attached'), callSummary('copy_attached', { name: 'attached/codes.csv', path: 'p/codes.csv' })].join(' '),
+   'Put into the change what you attached as codes.csv, at p/codes.csv');
+eq('and how much that is', resultSummary('copy_attached', { ok: true, path: 'p/codes.csv', bytes: 1200000 }), '1,200,000 bytes');
+{
+  const plain = told({ text: 'Go on' });
+  eq('a message alone is JSON', [plain.method, plain.body], ['POST', '{"text":"Go on"}']);
+  const form = told({ text: 'Read this' }, [new File(['a,b'], 'codes.csv'), new File(['x'], 'soil.pdf')]).body as FormData;
+  eq('with files it is a form that names each', [form.get('text'), form.getAll('files').map((f) => (f as File).name)], ['Read this', ['codes.csv', 'soil.pdf']]);
+}
+eq('a file that is not text says so', parseDiff('diff --git a/p/x.tif b/p/x.tif\nnew file mode 100644\nindex 0..1\nBinary files /dev/null and b/p/x.tif differ\n').map((f) => [f.path, f.isNew, f.lines]),
+   [['p/x.tif', true, [{ kind: 'meta', text: 'Not text, so it is not shown here.' }]]]);
 eq('one match is singular', resultSummary('search_repo', { ok: true, count: 1, matches: ['x'] }), '1 match');
 eq('the tests read as pytest summed them', resultSummary('run_package_tests', { ok: true, summary: '3 passed in 0.2s' }), '3 passed in 0.2s');
 
@@ -131,6 +143,7 @@ eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]
     sentence('AdminRunError: the engine changed nothing'), sentence('the engine did not finish: the engine used all 120 of its model calls'),
     sentence("the engine's model kept repeating itself. Its last words: \u201cso\u201d"), sentence('stopped by the admin'), sentence('')],
   ['It changed nothing.', 'It used all 120 of its model calls.', 'The model kept repeating itself. Its last words: \u201cso\u201d', 'Stopped by the admin.', '']);
+  eq('and so is what the server refuses', problemOf(new Error('at most 10 files can go along with one message')), 'At most 10 files can go along with one message.');
 
   const job = (id: string, state: string, updated: number) => ({ id, task: id, state, updated }) as AdminJob;
   eq('the list leads with what moves, then with what waits for the admin, the newest first',

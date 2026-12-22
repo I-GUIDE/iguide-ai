@@ -1507,7 +1507,7 @@ def _keep_times(times: Path, tests: Sequence[str], runs: Sequence[Tuple[int, str
 def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
               targets: Sequence[str] = DEFAULT_TARGETS, runner: Optional[Runner] = None,
               timeout: int = 3600, work_root: Optional[Path] = None,
-              harness: bool = True, own: Sequence[str] = (),
+              harness: bool = True, own: Sequence[str] = (), data: Sequence[str] = (),
               rewritten: Optional[Dict[str, List[str]]] = None, times: Optional[Path] = None,
               on_check: Callable[..., None] = lambda _name, _ok=None: None) -> Dict[str, Any]:
     """The base commit's suite on the branch's code, the package's own tests beside it, and the
@@ -1588,14 +1588,13 @@ def run_tests(repo: Path, base: str, head: str, package: Optional[str], *,
             if own:
                 try:
                     there = copy(tree, "own")
-                    if modified:
-                        _write_from(repo, head, there, modified)
+                    _write_from(repo, head, there, [*modified, *data])
                     code, text, junit = _run_reported(runner, there, list(own), timeout, f"{nonce}-own")
                     out["own_tests"] = {**parse_pytest(text, code, junit=junit),
                                         "seconds": round(time.monotonic() - started, 1), "files": list(own)}
                     if out["own_tests"].get("ok") and added_own:
                         out["own_tests_on_base"] = _own_tests_on_base(repo, head, copy(base_tree, "own"), added_own,
-                                                                      runner, timeout, nonce)
+                                                                      runner, timeout, nonce, data)
                 except GateError as exc:
                     # This fails the own tests, not the report: the suite's result is worth having
                     # (the prototype server lost a 12-minute base run this way).
@@ -1703,13 +1702,13 @@ def _rewritten_in_change(repo: Path, head: str, tree: Path, files: Sequence[str]
 
 
 def _own_tests_on_base(repo: Path, head: str, base_tree: Path, files: Sequence[str],
-                       runner: Runner, timeout: int, nonce: str) -> Dict[str, Any]:
+                       runner: Runner, timeout: int, nonce: str, data: Sequence[str] = ()) -> Dict[str, Any]:
     """The change's NEW test files run on the base commit's code (stage 195). A test that passes
     there too does not test the change. Reported, never the grade: a regression guard may rightly
     pass on both, and the reviewer decides. Run in the base worktree after its collection."""
     started = time.monotonic()
     try:
-        _write_from(repo, head, base_tree, list(files))
+        _write_from(repo, head, base_tree, [*files, *data])
         code, text, junit = _run_reported(runner, base_tree, list(files), timeout, f"{nonce}-onbase")
     except GateError as exc:
         return {"ran": False, "summary": f"could not be run: {exc}", "files": list(files)}
@@ -1745,7 +1744,8 @@ def _own_tests_on_base(repo: Path, head: str, base_tree: Path, files: Sequence[s
 GUARD_TESTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("the admin gate", ("test_admin_gate*.py", "test_admin_engine*.py", "test_admin_run*.py", "test_admin_try*.py",
                         "test_admin_ask*.py", "test_admin_frontend*.py", "test_admin_browser*.py",
-                        "test_admin_containers*.py", "test_admin_page*.py", "test_admin_pull*.py")),
+                        "test_admin_containers*.py", "test_admin_page*.py", "test_admin_pull*.py",
+                        "test_admin_files*.py")),
     ("identity", ("test_identity*.py", "test_signin*.py")),
     ("deployment mode", ("test_deployment_mode*.py", "test_platform_tier*.py", "test_platform_endpoints*.py")),
     ("thread scoping", ("test_thread_scope*.py",)),
@@ -1780,6 +1780,12 @@ def is_own_test(path: str) -> bool:
             and (name == "__init__.py" or (name.startswith("test_") and name.endswith(".py"))))
 
 
+def is_own_data(path: str) -> bool:
+    """A file beside the tests that is not code. A new one is there for the change's own tests alone: the
+    base's run without it, so it shapes none of them (stage 358)."""
+    return any(path.startswith(d + "/") for d in CORE_TEST_DIRS) and not path.endswith(".py")
+
+
 def core_path_reason(path: str, status: str) -> Optional[str]:
     """Why ``path`` (with git's ``status`` letter) is outside the core scope, or None."""
     name = path.rsplit("/", 1)[-1]
@@ -1803,10 +1809,10 @@ def core_path_reason(path: str, status: str) -> Optional[str]:
             return (f"{path}: a test that guards a protected path ({guard}); the code it guards is out "
                     "of this change's reach, so it is too")
     if label == "the tests":
-        if is_test_file(path) or (status == "A" and is_own_test(path)):
+        if is_test_file(path) or (status == "A" and (is_own_test(path) or is_own_data(path))):
             return None          # a new test is the change's own; a changed one is reviewed (stage 190)
-        return (f"{path}: a test helper or fixture, which shapes every test that uses it. Only "
-                "test_*.py files may change; a helper is for a person to change")
+        return (f"{path}: a test helper or fixture, which shapes every test that uses it. Only test_*.py files "
+                "may change, and files of data may be added; a helper is for a person to change")
     if label and label not in HELD:
         return f"{path}: protected ({label}), it needs its owner's review"
     return None
@@ -1993,6 +1999,7 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
         report["tests"], graded = at_once(partial(
             run_tests, repo, base, head, None if scope == "core" else found["package"], targets=targets,
             runner=runner, timeout=timeout, work_root=work_root, harness=harness, own=report.get("own_tests") or (),
+            data=[r["path"] for r in changed if scope == "core" and r["status"] == "A" and is_own_data(r["path"])],
             rewritten=report.get("tests_rewritten"), times=times, on_check=on_check), page)
         report["seconds"] = round(time.monotonic() - started, 1)
         suite, own = report["tests"]["base_suite"], report["tests"]["own_tests"]

@@ -1141,8 +1141,13 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .adm-new textarea::placeholder { color: #80868e; }
 .adm-new summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
 .adm-new p { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
-.adm-new label { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
-.adm-new input { flex: 1; min-width: 0; font: inherit; font-size: 12.5px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+.adm-new .attach-row { padding: 0; }
+.adm-start { display: flex; gap: 6px; }
+.adm-start .circle { width: 34px; height: 34px; }
+.adm-start svg { width: 18px; height: 18px; }
+.adm-section > .chats-err { margin: 10px 2px 0; }
+.adm-new details label { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.adm-new details input { flex: 1; min-width: 0; font: inherit; font-size: 12.5px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
 .adm-line { margin: 18px 2px 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
 .adm .adm-line { margin: 0; font-size: 13px; }
 
