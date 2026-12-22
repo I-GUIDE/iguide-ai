@@ -2,7 +2,7 @@
 import { returnAddress, takeReturn } from './github';
 import { buildRows, callSummary, callVerb, parseDiff, resultSummary, runawayText, type AdminEvent } from './timeline';
 import { CONTINUABLE, FINAL, STOPPABLE, type AdminJob, type GateReport } from './api';
-import { ago, checksOf, conversation, duration, fitsBoth, groupJobs, isMoving, layout, plain, sentence, standing, tally, titleOf, viewsOf, type Block } from './standing';
+import { ago, checksOf, conversation, duration, fitsBoth, groupJobs, isMoving, layout, newest, plain, sentence, standing, tally, titleOf, viewsOf, type Block } from './standing';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -192,18 +192,18 @@ eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]
     plain("the base commit's harness check validators_bench does not pass on this change: 3 cases differ"),
     plain('the frontend: tsc fails'),
   ], ["The agent's own tests: 2 failed, 40 passed", "The change's own tests: 1 failed, 0 passed",
-    'The answer checks still catch what they should: 3 cases differ', 'The page: tsc fails']);
+    'The answer checks: they judge the recorded turns differently now', 'The page: tsc fails']);
 
   const report: GateReport = { verdict: 'fail', reasons: ['x'], package: 'doubler', changed: [{ status: 'A', path: 'a' }, { status: 'M', path: 'b' }],
     doc: { ok: true }, tests: {
       base_suite: { ok: false, passed: 7064, failed: 2, errors: 0, failing: ['t1', 't2'], failures: [{ test: 't1', output: 'boom' }], fail_on_base_too: ['t2'] },
       own_tests: { ok: true, passed: 3, failed: 0, errors: 0 }, own_tests_on_base: { ran: true, fails_without_the_change: false },
-      harness: [{ name: 'validators_bench', ok: true, summary: '12 of 12' }] } };
+      harness: [{ name: 'validators_bench', ok: true, summary: '| the last line of a table | 1 |' }] } };
   eq('the checks a person reads, in the order they ran', checksOf(report).map((c) => [c.title, c.ok, c.says]), [
     ['What it touches', true, '2 files, in the plugin doubler'], ['The record of why it was made', true, 'It adds its entry'],
     ["The agent's own tests", false, '2 failed, 7,064 passed. One fails without the change too'],
     ["The change's tests", true, '3 passed. They pass without the change too, so they may not test it'],
-    ['The answer checks still catch what they should', true, '12 of 12']]);
+    ['The answer checks', true, 'They judge the recorded turns as before']]);
   eq('a failed check keeps what it printed, and names the rest', checksOf(report)[2].detail, 't1\nboom\n\nt2');
   const outside = checksOf({ verdict: 'fail', reasons: ['outside the plugin scope: api/x.py', 'no entry'], changed: [], doc: { ok: false, reason: 'no entry' }, tests: { skipped: 's' } });
   eq('a change that broke a rule ran no tests', outside.map((c) => [c.ok, c.says]), [[false, 'Outside the plugin scope: api/x.py'], [false, 'No entry'],
@@ -235,6 +235,40 @@ eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]
   eq('the core tools read like the package ones', [callSummary('write_file', { path: 'a.py', content: 'x\n' }), callSummary('run_tests', {}),
     resultSummary('run_tests', { ok: false, summary: '1 failed' }), resultSummary('check_change', { ok: false, reasons: ['no entry'] }), resultSummary('check_change', { ok: true })],
   ['a.py (1 line)', 'the tests near the change', '1 failed', 'no entry', 'in order']);
+  const asked = { message: 'double 21' };
+  eq('a try reads as what was asked of it and what it used', [callVerb('try_change', true), callSummary('try_change', asked),
+    resultSummary('try_change', { ok: true, calls: [{ tool: 'double' }, { tool: 'double' }] }), resultSummary('try_change', { ok: true, calls: [] }),
+    resultSummary('try_change', { ok: false, error: 'the changed agent did not start' })],
+  ['Trying', '\u201cdouble 21\u201d', 'used double', 'used no tool', 'the changed agent did not start']);
+}
+
+// --- stage 348: the admin while it works, and the engine's question ------------------------------
+{
+  let n = 0;
+  const e = (kind: string, more: object = {}): AdminEvent => ({ n: (n += 1), t: n, kind, ...more }) as AdminEvent;
+  const call = (id: string, name: string) => e('say', { text: '', calls: [{ id, name, args: { path: id } }] });
+  const seen = (events: AdminEvent[]) => conversation('Add it', buildRows(events)).slice(1)
+    .map((b) => (b.type === 'you' ? `${b.unread ? 'unread' : 'read'}: ${b.text}` : b.type === 'end' || b.type === 'note' ? `${b.type}: ${b.text}` : b.type));
+  const work = [e('state', { state: 'working' }), call('1', 'read_repo_file'), e('user', { text: 'Also halve', index: 1, round: 1 })];
+  eq('what is said while it works stands at the end until the engine reads it', seen([...work, call('2', 'read_repo_file')]), ['work', 'unread: Also halve']);
+  const heard = [...work, e('heard', { messages: 1 }), e('result', { id: '1', ok: true }), call('2', 'read_repo_file')];
+  eq('and then where it read it', seen(heard), ['work', 'read: Also halve', 'work']);
+  const stopped = [...work, e('stop'), e('state', { state: 'stopped', error: 'stopped by the admin' })];
+  eq('a run that ends first leaves it unread', seen(stopped), ['work', 'unread: Also halve', 'end: stopped by the admin']);
+  eq('until the run goes on', seen([...stopped, e('user', { text: 'Go on', round: 2 }), e('state', { state: 'queued' }), e('heard', { messages: 2 }), call('3', 'read_repo_file')]),
+    ['work', 'read: Also halve', 'end: stopped by the admin', 'read: Go on', 'work']);
+  const cut = [e('state', { state: 'grading' }), e('checking', { name: 'base_suite' }), e('user', { text: 'Not that', index: 1, round: 1 })];
+  eq('said during the checks, the checks still show until they end', seen(cut), ['checks', 'unread: Not that']);
+  eq('and are still where the run stands', newest(conversation('', buildRows(cut)))?.type, 'checks');
+  eq('and then the run says that it goes back to work', seen([...cut, e('note', { because: 'said', text: 'The checks were stopped.' }), e('state', { state: 'cloning' }), e('heard', { messages: 1 })]),
+    ['read: Not that', 'note: The checks were stopped.']);
+
+  const ends = (events: AdminEvent[]) => conversation('', buildRows(events)).filter((b) => b.type === 'end').map((b: any) => [b.text, b.options]);
+  const asks = [e('question', { question: 'Halve too?', options: ['Yes', 'No'] }), e('engine', { ok: false }), e('state', { state: 'needs_input', error: 'Halve too?' })];
+  eq('a question ends the round with its answers to choose from', ends(asks), [['Halve too?', ['Yes', 'No']]]);
+  eq('which are of that question alone', ends([...asks, e('user', { text: 'No' }), e('state', { state: 'queued' }), e('state', { state: 'needs_input', error: 'It wrote nothing' })]).pop(),
+    ['It wrote nothing', undefined]);
+  eq('a stretch of work says how often it was tried', tally(buildRows([call('a', 'write_file'), call('b', 'try_change'), call('c', 'try_change')])), 'wrote 1 file, tried it twice');
 }
 
 if (failed) { console.error(`${failed} failed`); process.exit(1); }

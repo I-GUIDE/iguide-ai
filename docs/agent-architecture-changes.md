@@ -370,6 +370,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 345 | [An admin tries a change before anyone merges it](#stage-345) | 2026-12-22 | A run ended with a grade, which says a change breaks nothing and not that it does what was asked. Finding that out took a merge and a deploy. "Try it" on the run's page now starts a second agent from the change, beside the deployed one, and opens the page on it. The changed agent gets no secret and no network, and asks for models, search, web and code runs through a door this deployment holds. The code execution service also stops a run whose agent has gone. |
 | 346 | [An admin run goes on after a failed check and a restart](#stage-346) | 2026-12-22 | A run ended at its first failed check, with the output of the test that failed thrown away, and the admin had to read the reasons and write to the engine. A run whose server restarted stayed "working" for good and nothing could be done with it. The host now tells the engine which checks failed and what they printed, up to three times (`AGENT_ADMIN_AUTO_ROUNDS`), and a server that starts takes up the runs the last one left, from what they had written. Runs take turns (`AGENT_ADMIN_MAX_RUNS`, 2), Stop also ends a grade, and work that breaks off for any reason is kept. |
 | 347 | [The admin page follows the change](#stage-347) | 2026-12-22 | The page was laid out by what the server has. The section asked for a scope, a base and whether this was a dry run before the first change, and a run's page was its log: every tool call, with the state in a small tag and the next step in a different place for each state. A change is now one conversation in the chat's own look, with what it came to beside it: its files, its checks as they run, the change running, and its proposal. Every state says where it stands and what comes next. |
+| 348 | [The engine uses its own change, asks the admin, and hears them while it works](#stage-348) | 2026-12-22 | The engine never saw what it wrote in use: its tests passed, and whether a model picks the new tool was found out by the admin afterwards. It could not ask what only the admin can settle, and an admin who saw it go wrong could only stop it. `try_change` starts the agent from the files as they stand and sends it one message as a user would. `ask_admin` puts one question to the admin and ends the round. What the admin says while a run works comes with the engine's next tool result; said during the checks, it ends them. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -30609,4 +30610,88 @@ server with a right and a wrong setting, how long the checks took, putting a run
 that is moving, one that was proposed). `test_admin_gate.py` holds the order the parts are told in.
 `check:admin` holds the page's logic and `check:tabs` which tab gives way to the chat.
 Full suites, run together: `rag_pipeline/tests` and `tests/` 7111 passed, 42 skipped, 0 failed. All 37 of
+the page's checks and `tsc` pass.
+
+## Stage 348 — The engine uses its own change, asks the admin, and hears them while it works {#stage-348}
+
+**Why.** The user asked for it on 22 Dec: "I need the admin mode to be powerful and reliable so that admins can
+make and verify new features in the admin mode without leaving the agent environemnt". After stages 345 to 347
+three things still sent the admin round once more:
+
+- The engine never saw its change in use. The gate says a change breaks nothing and its tests say the code
+  does what its author meant. Neither says whether a model picks the new tool when a user asks for it. The admin
+  found that out in a try, after 17 to 26 minutes of work (stage 317's seeded runs), and wrote it back.
+- The engine could not ask. A task that can be read two ways was built one way.
+- Nobody could speak to it. An admin who saw it go wrong could stop the run or wait for it to end.
+
+**The engine uses what it made** (`try_change`, `agent_runtime/admin_ask.py`). It starts the agent from the
+engine's files, in the place a try runs in (stage 345: no secret, empty stores, its calls through the door), and
+sends it one message as the chat page does. Back come the answer, the tools it called with what each returned, the
+layers it drew, what it asked back, and for each plugin the change touches: whether it is on, why not, and
+which of its tools were used. An agent that answers without them is said to have (`unused`).
+
+- The agent is kept between two messages while the files it runs are the same, so one conversation can go on. A
+  change to those files starts it again. A change to a test or to this document does not (`running_changes`).
+- One that does not start, falls over or takes more than 300 s says so with the last of what it printed. Eight
+  messages a round.
+- **Before a run ends** the engine is told once, if nobody has used the change as it now stands. It may answer
+  that a try cannot show it. It is told and not refused, because a change to a loader or to the page has nothing
+  to ask.
+- What was asked and answered of the final version is kept with the run (`tried`), shown under Checks, and
+  written in the pull request.
+- Where no change can be tried (behind the code execution service, stage 345), the engine has no such tool and
+  its prompt does not name one.
+
+**The engine asks** (`ask_admin`). One question, with two to four answers to choose from when they are known, and
+the engine's notes on where it stands. It ends the round as `ask_user` ends a turn (stage 108), so nothing is
+held open while a person thinks. The files are kept, the run waits in `needs_input`, and the answer starts the
+next round with the question, the notes and the files. An engine that answers in words and changes nothing now
+waits for the admin the same way. Before, that run was `failed`.
+
+**The admin speaks while it works.** A message to a run under way used to be refused with a 409.
+
+- It is put on the run and comes with the engine's next tool result, as the result's first field, since a long
+  result is cut in its middle. It joins what the round is asked, so a round that breaks off is told again.
+- Before the run ends, the engine is shown all of it once more. A long run no longer sends its oldest results,
+  and with them what was said beside one.
+- During the checks it ends them, because they grade what is about to change, and the run goes back to work.
+- A run leaves the engine's hands, and ends, only when the engine has heard everything (`Job.heard`, `_leave`,
+  `_settle`). The message and the run's last step take the same lock, so a message is heard or refused, never
+  lost. That holds over a restart too, since the message is in the record before it is acknowledged.
+
+**The page.** The message box stays open while a run works, with Stop beside Send. A message that has not been
+read stands at the end, marked, and moves to where the engine read it. A question is a card with its answers as
+buttons. "Tried it once" is in the folded line of work, and opening it shows the calls and the answer. The line
+under "The answer checks" was the last row of a table; it now says what the check found.
+
+**Checked in a browser** at 1500 and 390 px, with a real server, clone, gate and changed agent and a scripted
+model, and once more with the tests and the changed agent in containers. No page error.
+
+| after | what happened |
+|---|---|
+| 5 s | being written, and the box takes a message |
+| 16 s | it tries its own change: "Which way does a bearing of 200 degrees point?" |
+| 31 s | it asks: eight directions, or sixteen? |
+| 34 s | the admin picks sixteen |
+| 37 s | the admin says one more thing while it works; it reads that 2 s later |
+| 73 s | being checked; the admin asks for one more thing, and the checks stop within 5 s |
+| 110 s | passed, with the changed agent's last answer beside the checks |
+
+Starting the changed agent and asking it one thing took 12 to 13 s as a process, about 4 s of it the turn, and
+14 to 23 s in a container.
+
+**Not covered.**
+- No real model has used these tools yet. How often one tries its change, asks when it should, and passes is for
+  the measured runs that come next.
+- A change to the page itself cannot be tried. That is the next stage.
+- A file cannot be attached to a message to the engine.
+
+**Tests.** `test_admin_ask.py` (15), against a small agent the tests start: a tool that is used and one that is not;
+started again only when its own code changed; one that does not start, falls over, or never ends; Stop; the
+reminder before the end; no tool where nothing can be tried; a question and its answer; a message with a result,
+after the engine's last word, during the checks, over a restart, and to a run recorded before this stage.
+`test_admin_engine.py` and `test_admin_run_goes_on.py` hold what changed: an engine that only answers waits, and a
+second message starts no second round. `check:admin` holds where a message stands on the page and which answers a
+question offers.
+Full suites, run together: `rag_pipeline/tests` and `tests/` 7126 passed, 42 skipped, 0 failed. All 37 of
 the page's checks and `tsc` pass.

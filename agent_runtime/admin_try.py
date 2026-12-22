@@ -89,7 +89,7 @@ _LOCK = threading.Lock()
 
 # --- what the page asks --------------------------------------------------------------------------
 
-def _no_place() -> str:
+def no_place() -> str:
     """Why no change can be tried on this deployment, or ``""``."""
     import socket
 
@@ -114,7 +114,7 @@ def why_not(record: Mapping[str, Any]) -> str:
         return "The change is still being made. It can be tried as soon as it is written."
     if not admin_run._patch_path(str(record.get("id"))).is_file():
         return "This run has no change to try."
-    return _no_place()
+    return no_place()
 
 
 def missing() -> List[str]:
@@ -374,6 +374,14 @@ def _run(trial: Try, build: Callable[[Path], List[str]]) -> None:
         _end(trial, proc, door)
 
 
+def printed(trial: Try) -> str:
+    """The last of what the try's agent printed, without its colours."""
+    log = Path(trial.root or "") / "log.txt"
+    if trial.log or not log.is_file():
+        return trial.log
+    return re.sub(r"\x1b\[[0-9;]*m", "", log.read_text(encoding="utf-8", errors="replace"))[-LOG_CHARS:]
+
+
 def _end(trial: Try, proc: Any, door: Optional[admin_door.Door]) -> None:
     try:
         if proc is not None and proc.poll() is None:
@@ -387,11 +395,7 @@ def _end(trial: Try, proc: Any, door: Optional[admin_door.Door]) -> None:
                 proc.kill()
         if door is not None:
             door.close()
-        if trial.root is not None:
-            log = trial.root / "log.txt"
-            if log.is_file():
-                text = log.read_text(encoding="utf-8", errors="replace")
-                trial.log = re.sub(r"\x1b\[[0-9;]*m", "", text)[-LOG_CHARS:]     # without its colours
+        trial.log = printed(trial)
     except Exception:  # noqa: BLE001
         logger.warning("trying admin run %s: not everything was cleared away", trial.job, exc_info=True)
     finally:
@@ -464,5 +468,5 @@ def relay(job_id: str, owner: str, method: str, path: str, query: str, headers: 
             [(k, v) for k, v in answer.headers.multi_items() if k.lower() in _ANSWERED] + list(_HELD), chunks())
 
 
-__all__ = ["container_argv", "environment", "files_pass", "owner_by_pass", "relay", "start", "stop", "view",
-           "why_not"]
+__all__ = ["container_argv", "environment", "files_pass", "no_place", "owner_by_pass", "printed", "relay", "start",
+           "stop", "view", "why_not"]

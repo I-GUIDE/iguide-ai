@@ -12,6 +12,11 @@ export interface AdminEvent {
   verdict?: string; reasons?: string[]; head?: string; branch?: string; base?: string;
   round?: number; files?: string[]; partial?: boolean;
   because?: string; reason?: string; chars?: number; attempt?: number; temperature?: number | string | null;
+  /** A message said while the run was under way: which of the run's messages it is. */
+  index?: number;
+  /** How many of the run's messages the engine has been told. */
+  messages?: number;
+  question?: string; options?: string[];
 }
 
 export interface ToolRow {
@@ -29,7 +34,11 @@ export type Row =
   | { type: 'note'; key: string; text: string; t: number; because?: string }
   /** A check of the grade, by its name in the gate's report: it begins, or ends with `ok` (stage 347). */
   | { type: 'checking'; key: string; name: string; ok?: boolean; t: number }
-  | { type: 'user'; key: string; text: string; round: number; t: number }
+  /** `index`: it was said while the run was under way, and is read at the `heard` that counts it (stage 348). */
+  | { type: 'user'; key: string; text: string; round: number; t: number; index?: number }
+  | { type: 'heard'; key: string; messages: number; t: number }
+  /** The engine's one question to the admin, which ends its round. */
+  | { type: 'question'; key: string; text: string; options: string[]; t: number }
   | ToolRow;
 
 /** The rows of the timeline, in the order things happened. A result is put on its call's row,
@@ -57,7 +66,9 @@ export function buildRows(events: AdminEvent[]): Row[] {
     else if (e.kind === 'graded') rows.push({ type: 'graded', key, verdict: e.verdict || 'fail', reasons: e.reasons || [], t: e.t });
     else if (e.kind === 'cloned') rows.push({ type: 'note', key, text: `Cloned at ${(e.base || '').slice(0, 12)}`, t: e.t });
     else if (e.kind === 'committed') rows.push({ type: 'note', key, text: `Committed ${(e.head || '').slice(0, 12)} on ${e.branch || 'a branch'}${e.partial ? ' (what was written before it broke off, not graded)' : ''}`, t: e.t });
-    else if (e.kind === 'user' && e.text) rows.push({ type: 'user', key, text: e.text, round: e.round || 2, t: e.t });
+    else if (e.kind === 'user' && e.text) rows.push({ type: 'user', key, text: e.text, round: e.round || 2, t: e.t, index: e.index });
+    else if (e.kind === 'heard') rows.push({ type: 'heard', key, messages: e.messages || 0, t: e.t });
+    else if (e.kind === 'question' && e.question) rows.push({ type: 'question', key, text: e.question, options: e.options || [], t: e.t });
     else if (e.kind === 'carried') {
       const n = (e.files || []).length;
       rows.push({ type: 'note', key, text: n ? `Carried the change so far into the clone: ${n} file${n === 1 ? '' : 's'}` : 'There was no change to carry; starting from the base', t: e.t });
@@ -81,6 +92,7 @@ const VERBS: Record<string, [string, string]> = {
   add_architecture_entry: ['Recording why', 'Recorded why'],
   run_package_tests: ['Testing', 'Tested'], run_tests: ['Testing', 'Tested'],
   check_change: ['Checking', 'Checked'], run_frontend_checks: ['Checking', 'Checked'],
+  try_change: ['Trying', 'Tried'], ask_admin: ['Asking you', 'Asked you'],
 };
 export function callVerb(name: string, running = false): string {
   return VERBS[name]?.[running ? 0 : 1] || name.replace(/_/g, ' ');
@@ -103,6 +115,8 @@ export function callSummary(name: string, args: Record<string, unknown>): string
     case 'run_tests': return str(args.paths) || 'the tests near the change';
     case 'check_change': return 'the rules that need no test run';
     case 'run_frontend_checks': return 'the page';
+    case 'try_change': return `\u201c${str(args.message)}\u201d`;
+    case 'ask_admin': return str(args.question);
     default: return Object.entries(args).map(([k, v]) => `${k}=${str(v).slice(0, 40)}`).join(', ');
   }
 }
@@ -125,8 +139,15 @@ export function resultSummary(name: string, value: unknown): string {
     case 'run_package_tests': case 'run_tests': case 'run_frontend_checks':
       return r.summary || `${r.passed ?? 0} passed, ${r.failed ?? 0} failed`;
     case 'check_change': return r.ok ? 'in order' : (r.reasons || []).join('; ') || 'not in order';
+    case 'try_change': return usedTools((r.calls || []).map((c: { tool: string }) => c.tool));
+    case 'ask_admin': return '';
     default: return r.ok === false ? 'failed' : 'done';
   }
+}
+
+/** What the changed agent did with a message, by the tools it called. */
+export function usedTools(tools: string[]): string {
+  return tools.length ? `used ${[...new Set(tools)].join(', ')}` : 'used no tool';
 }
 
 /** The engine's model ran away and the reply was stopped (stage 305): what happened, and what

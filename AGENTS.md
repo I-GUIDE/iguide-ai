@@ -1628,6 +1628,16 @@ printed; after the engine ran out of steps or its provider failed; and after a r
   container carries `TREE_LABEL`, so that the next server can end one whose server is gone.
 - **A change is built again only by `admin_run.rebuild`,** which refuses a tree that is not the kept one.
 
+**The engine uses its change, asks the admin, and hears them while it works** (`agent_runtime/admin_ask.py`, stage 348).
+- `try_change` starts the agent from the engine's files through `admin_try`, so whatever holds for a try holds
+  for it. It is bound, and the prompt names it, only where a change can be tried (`admin_try.no_place`).
+- `ask_admin` ends the round, as `ask_user` ends a turn. Never hold a run open for a person.
+- **What the admin says to a run under way is on the job** (`messages`, and `heard` counts what the engine was
+  given). A step after which a run no longer listens goes through `_leave` or `_settle`, which hold
+  `_RUNNING_LOCK`. Set such a state without them and a message said at that moment is acknowledged and lost.
+- What the engine is told before a run ends (`own_checks`) is said once and refuses nothing.
+- A new tool of the engine's needs its words in `timeline.ts` (`VERBS`, `callSummary`, `resultSummary`).
+
 **The engine's model reply is watched while it streams** (`agent_runtime/runaway_reply.py`, stage 305,
 the user's choice). At temperature 0 a Lumen reply can deliberate without end, never silent, so no
 timeout fires, and a retry of the same request loops the same way. A reply whose newest words

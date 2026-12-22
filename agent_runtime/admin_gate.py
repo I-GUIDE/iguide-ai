@@ -1670,7 +1670,8 @@ def _own_tests_on_base(repo: Path, head: str, base_tree: Path, files: Sequence[s
 #: so a change has no reason to rewrite them, and a rewritten one would weaken the grade of every
 #: later change to that code. Matched on the file's name, under any test directory.
 GUARD_TESTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
-    ("the admin gate", ("test_admin_gate*.py", "test_admin_engine*.py", "test_admin_run*.py", "test_admin_try*.py")),
+    ("the admin gate", ("test_admin_gate*.py", "test_admin_engine*.py", "test_admin_run*.py", "test_admin_try*.py",
+                        "test_admin_ask*.py")),
     ("identity", ("test_identity*.py", "test_signin*.py")),
     ("deployment mode", ("test_deployment_mode*.py", "test_platform_tier*.py", "test_platform_endpoints*.py")),
     ("thread scoping", ("test_thread_scope*.py",)),

@@ -72,13 +72,15 @@ export function ago(t: number, now: number): string {
 
 export type Part = { name: string; ok?: boolean };
 export type Block =
-  | { type: 'you'; key: string; text: string }
+  /** `unread`: it was said while the run was under way, and the engine has not been told yet. */
+  | { type: 'you'; key: string; text: string; unread?: boolean }
   /** What the engine did between two things worth reading, folded into one line. */
   | { type: 'work'; key: string; steps: Row[]; from: number; until: number }
   | { type: 'said'; key: string; text: string }
   | { type: 'checks'; key: string; parts: Part[]; verdict?: string; reasons: string[] }
   | { type: 'note'; key: string; text: string }
-  | { type: 'end'; key: string; state: string; text: string; pr_url?: string };
+  /** `options`: the answers to choose from, when the run ended with a question. */
+  | { type: 'end'; key: string; state: string; text: string; pr_url?: string; options?: string[] };
 
 /** The run's timeline as a conversation: what the admin asked, what was done about it, what the
  *  engine reported, how the checks went. Clones, commits and the states in between are left out. */
@@ -87,6 +89,10 @@ export function conversation(task: string, rows: Row[]): Block[] {
   let work: Extract<Block, { type: 'work' }> | null = null;
   let checks: Extract<Block, { type: 'checks' }> | null = null;
   let judged = false;                    // whether this round's change has been graded
+  let options: string[] | undefined;
+  // What was said while the run was under way stands where the engine read it, and until then at the end.
+  const unread: { index: number; block: Extract<Block, { type: 'you' }>; placed: boolean }[] = [];
+  const place = () => unread.forEach((m) => { if (!m.placed) { out.push(m.block); m.placed = true; } });
   const step = (row: Row) => {
     if (!work) { work = { type: 'work', key: `w${row.key}`, steps: [], from: row.t, until: row.t }; out.push(work); }
     work.steps.push(row);
@@ -104,9 +110,22 @@ export function conversation(task: string, rows: Row[]): Block[] {
   };
   for (const row of rows) {
     if (row.type === 'say' || row.type === 'tool' || row.type === 'check') step(row);
-    else if (row.type === 'user') { settle(); judged = false; out.push({ type: 'you', key: row.key, text: row.text }); }
+    else if (row.type === 'user' && row.index) {
+      unread.push({ index: row.index, block: { type: 'you', key: row.key, text: row.text, unread: true }, placed: false });
+    } else if (row.type === 'user') { settle(); judged = false; out.push({ type: 'you', key: row.key, text: row.text }); }
+    else if (row.type === 'heard') {
+      while (unread.length && unread[0].index <= row.messages) {
+        const { block, placed } = unread.shift()!;
+        delete block.unread;
+        if (!placed) { work = null; out.push(block); }
+      }
+    } else if (row.type === 'question') options = row.options;
     else if (row.type === 'note') {
-      if (row.because) { settle(); out.push({ type: 'note', key: row.key, text: row.text }); }
+      if (row.because) {
+        settle();
+        if (row.because === 'said') place();
+        out.push({ type: 'note', key: row.key, text: row.text });
+      }
       else if (work) step(row);
     } else if (row.type === 'engine') {
       // The engine's last words, when it called nothing after them, are its report.
@@ -131,15 +150,23 @@ export function conversation(task: string, rows: Row[]): Block[] {
       else if (isMoving(row.state)) { if (row.state !== 'working' && row.state !== 'opening') { settle(); judged = false; } }
       else {
         settle();
+        place();
         // The checks have said how it went, unless this round ended without them or something broke after.
         if (row.state === 'rejected' ? !judged : row.state !== 'graded' || row.error) {
-          out.push({ type: 'end', key: row.key, state: row.state, text: row.error || '', pr_url: row.pr_url });
+          out.push({ type: 'end', key: row.key, state: row.state, text: row.error || '', pr_url: row.pr_url,
+            ...(row.state === 'needs_input' && options?.length ? { options } : {}) });
         }
+        options = undefined;
       }
     }
   }
+  place();
   return out;
 }
+
+/** The block that says where the run stands. A message nobody has read yet says nothing of it. */
+export const newest = (blocks: Block[]): Block | undefined =>
+  [...blocks].reverse().find((b) => !(b.type === 'you' && b.unread));
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const times = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
@@ -150,6 +177,7 @@ export function tally(steps: Row[]): string {
   const wrote = new Set<string>();
   let searched = 0;
   let tested = 0;
+  let tried = 0;
   for (const s of steps) {
     if (s.type !== 'tool') continue;
     const path = String(s.args.path ?? s.name);
@@ -157,9 +185,11 @@ export function tally(steps: Row[]): string {
     else if (s.name === 'search_repo' || s.name === 'list_repo_files') searched += 1;
     else if (/^(write|edit)_/.test(s.name) || s.name === 'add_architecture_entry') { if (s.result?.ok !== false) wrote.add(path); }
     else if (/tests|checks/.test(s.name)) tested += 1;
+    else if (s.name === 'try_change') tried += 1;
   }
   return [read.size && `read ${count(read.size, 'file')}`, searched && `searched ${times(searched)}`,
-    wrote.size && `wrote ${count(wrote.size, 'file')}`, tested && `ran tests ${times(tested)}`].filter(Boolean).join(', ');
+    wrote.size && `wrote ${count(wrote.size, 'file')}`, tested && `ran tests ${times(tested)}`,
+    tried && `tried it ${times(tried)}`].filter(Boolean).join(', ');
 }
 
 // --- the checks -------------------------------------------------------------------------------
@@ -167,18 +197,21 @@ export function tally(steps: Row[]): string {
 const TITLES: Record<string, string> = {
   base_suite: "The agent's own tests",
   own_tests: "The change's tests",
-  validators_bench: 'The answer checks still catch what they should',
+  validators_bench: 'The answer checks',
   frontend: 'The page',
 };
 export const checkTitle = (name: string): string => TITLES[name] || name.replace(/_/g, ' ');
+
+/** What a harness check found. Its own last line is the end of a long report, which says nothing alone. */
+const harness = (ok: boolean) => (ok ? 'They judge the recorded turns as before' : 'They judge the recorded turns differently now');
 
 const PYTEST = /(\d+) passed, (\d+) failed, (\d+) errors, (\d+) skipped(?: \(pytest's report\))?/;
 /** The gate's words for a reader who does not know its parts: "the agent's own tests: 2 failed, 40 passed". */
 export function plain(reason: string): string {
   return reason
     .replace("the base commit's suite does not pass on this change: ", "the agent's own tests: ")
-    .replace(/the base commit's harness check (\S+) does not pass on this change: /,
-      (_all, name: string) => `${checkTitle(name).replace(/^The/, 'the')}: `)
+    .replace(/the base commit's harness check (\S+) does not pass on this change: .*/,
+      (_all, name: string) => `${checkTitle(name).replace(/^The/, 'the')}: ${harness(false).replace(/^T/, 't')}`)
     .replace(/^the frontend: /, 'the page: ')
     .replace(PYTEST, (_all, passed, failed, errors) => counts({ passed: +passed, failed: +failed, errors: +errors }))
     .replace(/^./, (c) => c.toUpperCase());
@@ -219,7 +252,7 @@ export function checksOf(report: GateReport): Check[] {
     ? '. They pass without the change too, so they may not test it' : '');
   if (tests?.rewritten_tests) out.push({ key: 'rewritten', title: 'The tests it rewrote', ok: tests.rewritten_tests.ok,
     says: counts(tests.rewritten_tests), detail: (tests.rewritten_tests.failing || []).join('\n') || undefined });
-  for (const h of tests?.harness || []) out.push({ key: h.name, title: checkTitle(h.name), ok: h.ok, says: h.summary, detail: h.tail });
+  for (const h of tests?.harness || []) out.push({ key: h.name, title: checkTitle(h.name), ok: h.ok, says: harness(h.ok), detail: h.tail });
   if (page) {
     const rows = [...(page.tsc ? [{ ...page.tsc, name: 'tsc' }] : []), ...(page.base_checks || []), ...(page.own_checks || [])];
     const bad = rows.filter((r) => !r.ok);

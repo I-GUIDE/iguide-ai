@@ -4,7 +4,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useGrow } from '../../components/useGrow';
 import { CONTINUABLE, STOPPABLE } from './api';
-import { type Block, type View, checkTitle, duration, isMoving, plain, sentence, standing, tally } from './standing';
+import { type Block, type View, checkTitle, duration, isMoving, newest, plain, sentence, standing, tally } from './standing';
 import { Markdown, Step } from './steps';
 import { callSummary, callVerb } from './timeline';
 
@@ -52,7 +52,8 @@ function Verdict({ block, beside, offers }: { block: Extract<Block, { type: 'che
     </div>);
 }
 
-function End({ block, offers }: { block: Extract<Block, { type: 'end' }>; offers?: Offer[] }) {
+/** `now`: it is where the change stands. A question before that has had its answer. */
+function End({ block, now, offers }: { block: Extract<Block, { type: 'end' }>; now: boolean; offers?: Offer[] }) {
   const { state, pr_url: address } = block;
   if (state === 'opened') {
     return (
@@ -66,48 +67,61 @@ function End({ block, offers }: { block: Extract<Block, { type: 'end' }>; offers
   if (state === 'graded') return <p className="adm-note">{said} The change that passed its checks is as it was.</p>;
   return (
     <div className={`adm-card ${standing(state).tone}`}>
-      <strong>{state === 'rejected' ? 'It is still the change that did not pass' : standing(state).words}</strong>
+      <strong>{state === 'rejected' ? 'It is still the change that did not pass'
+        : state === 'needs_input' && !now ? 'It waited for your answer' : standing(state).words}</strong>
       {state !== 'stopped' && <Markdown text={state === 'rejected' ? plain(block.text) : said} />}
       <Offers offers={offers} />
     </div>);
 }
 
 const ASK: Record<string, string> = {
+  queued: 'Add to it', cloning: 'Add to it',
+  working: 'Say more while it works',
+  grading: 'Say more, and the checks stop',
+  opening: 'It is being proposed',
   graded: 'Ask for more. It is checked again.',
   rejected: 'Say what to do about it',
   needs_input: 'Your answer',
+};
+
+/** When the engine reads what was said while it was under way. */
+const READ: Record<string, string> = {
+  queued: 'Read as it starts', cloning: 'Read as it starts',
+  working: 'Read after its current step',
+  grading: 'The checks stop for this',
 };
 
 function Say({ state, onSay, onStop }: { state: string; onSay(text: string): Promise<boolean>; onStop(): void }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
-  useGrow(box, text, 6);
+  const ask = ASK[state] || 'Say how to go on';
+  useGrow(box, text || ask, 6);
   const moving = isMoving(state);
+  const heard = CONTINUABLE.has(state) || STOPPABLE.has(state);
   const send = async () => {
-    if (!text.trim() || sending || moving) return;
+    if (!text.trim() || sending || !heard) return;
     setSending(true);
     if (await onSay(text.trim())) setText('');
     setSending(false);
   };
-  if (!moving && !CONTINUABLE.has(state)) return <p className="adm-say-note">It is on GitHub now, so follow-ups go there.</p>;
+  if (!moving && !heard) return <p className="adm-say-note">It is on GitHub now, so follow-ups go there.</p>;
   return (
     <div className="composer">
       <div className="box">
-        <textarea ref={box} rows={1} value={text} disabled={sending} aria-label="Say something about this change"
-                  placeholder={moving ? 'You can say more when this is done' : ASK[state] || 'Say how to go on'}
+        <textarea ref={box} rows={1} value={text} disabled={sending || !heard} aria-label="Say something about this change"
+                  placeholder={ask}
                   onChange={(e) => setText(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }} />
-        {moving ? (
+        {moving && (
           <button type="button" className="circle stop" onClick={onStop} disabled={!STOPPABLE.has(state)}
                   title="Stop. What was written is kept, and you can go on from it." aria-label="Stop">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
           </button>
-        ) : (
-          <button type="button" className="circle send" onClick={() => void send()} disabled={!text.trim() || sending} title="Send" aria-label="Send">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M7 11l5-5 5 5M12 6v12" /></svg>
-          </button>
         )}
+        <button type="button" className="circle send" onClick={() => void send()} disabled={!text.trim() || sending || !heard} title="Send" aria-label="Send">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M7 11l5-5 5 5M12 6v12" /></svg>
+        </button>
       </div>
     </div>
   );
@@ -126,7 +140,7 @@ export function Conversation({ blocks, state, views, left, hidden, onSay, onStop
     const el = scroller.current;
     if (el && follow.current) el.scrollTop = el.scrollHeight;
   }, [blocks, hidden]);
-  const last = blocks[blocks.length - 1];
+  const last = newest(blocks);
   const see = (view: View, label: string): Offer[] => (views.includes(view) && left !== view ? [{ label, act: () => onView(view) }] : []);
   const say = (label: string, text: string): Offer[] => [{ label, act: () => { follow.current = true; void onSay(text); } }];
   const offers: Record<string, () => Offer[]> = {
@@ -134,6 +148,7 @@ export function Conversation({ blocks, state, views, left, hidden, onSay, onStop
     rejected: () => [...say('Let it try again', 'Try again: find why the check fails, and fix that.'), ...see('checks', 'See what failed')],
     failed: () => say('Go on', 'Go on from where it broke off.'),
     stopped: () => say('Go on', 'Go on from where you stopped.'),
+    needs_input: () => (last?.type === 'end' ? last.options || [] : []).flatMap((o) => say(o, o)),
   };
   const quiet = isMoving(state) && !(last?.type === 'work' && state === 'working') && last?.type !== 'checks';
   return (
@@ -144,12 +159,16 @@ export function Conversation({ blocks, state, views, left, hidden, onSay, onStop
       }}>
         {blocks.map((b) => {
           switch (b.type) {
-            case 'you': return <div key={b.key} className="row right"><div className="bubble user">{b.text}</div></div>;
+            case 'you': return (
+              <div key={b.key} className="row right">
+                <div className="bubble user">{b.text}</div>
+                {b.unread && <p className="adm-note">{READ[state] || 'It ended before it read this. It reads it when it goes on.'}</p>}
+              </div>);
             case 'work': return <Work key={b.key} block={b} live={b === last && state === 'working'} />;
             case 'said': return <Markdown key={b.key} text={b.text} />;
             case 'checks': return <Verdict key={b.key} block={b} beside={left === 'checks'} offers={b === last ? offers[state]?.() : undefined} />;
             case 'note': return <p key={b.key} className="adm-note">{b.text}</p>;
-            default: return <End key={b.key} block={b} offers={b === last ? offers[state]?.() : undefined} />;
+            default: return <End key={b.key} block={b} now={b === last} offers={b === last ? offers[state]?.() : undefined} />;
           }
         })}
         {quiet && <p className="adm-now" role="status"><Spinner /><span>{standing(state).words}</span></p>}

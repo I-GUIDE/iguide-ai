@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 
 from agent_runtime import admin_engine as ae
 from agent_runtime import admin_gate
@@ -29,10 +30,17 @@ ENTRY = "\n## A doubler plugin\n\nA doubler plugin, because numbers needed doubl
 
 
 class ScriptedModel(GenericFakeChatModel):
+    """Says what its script holds, and then its last words again: a check at the end of a run asks once more."""
     model_name: str = "scripted"
+    said: object = None
 
     def bind_tools(self, tools, **kwargs):  # noqa: ANN001, ANN003
         return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):  # noqa: ANN001, ANN003
+        self.said = next(self.messages, None if getattr(self.said, "tool_calls", None) else self.said)
+        assert self.said is not None, "the script ended with a tool call"
+        return ChatResult(generations=[ChatGeneration(message=self.said)])
 
 
 @pytest.fixture
@@ -146,12 +154,15 @@ def test_a_dry_run_with_the_agents_loop_is_graded_and_opens_nothing(source, monk
     assert ar.list_jobs("admin-1")[0]["dry_run"] is True
 
 
-def test_an_engine_that_writes_nothing_fails_the_run(source):  # noqa: F811
+def test_an_engine_that_answers_in_words_waits_for_the_admin(source):  # noqa: F811
+    """Until stage 348 this was a failed run. Nothing failed: the engine said something, and the admin
+    goes on from there."""
     def engine(work, prompt):
         return ae.agent_engine(work, prompt, llm=ScriptedModel(messages=iter([AIMessage(content="Nothing to do.")])))
 
     job = ar.start("Anything", "admin-1", engine=engine, dry_run=True, background=False)
-    assert job["state"] == "failed" and "the engine wrote nothing" in job["error"]
+    assert job["state"] == "needs_input" and "the engine wrote nothing" in job["error"]
+    assert job["transcript"].endswith("Nothing to do.") and not job["verdict"]
 
 
 def test_a_real_run_without_a_token_is_refused_before_it_starts(source, monkeypatch):  # noqa: F811
@@ -294,7 +305,7 @@ def test_a_refused_call_and_a_failed_run_are_on_the_timeline(source):  # noqa: F
     assert refused["ok"] is False and "outside what this change may touch" in refused["result"]["error"]
     assert next(e for e in events if e["kind"] == "say")["text"] == "I will open the server."
     last = events[-1]
-    assert last["kind"] == "state" and last["state"] == "failed" and "wrote nothing" in last["error"]
+    assert last["kind"] == "state" and last["state"] == "needs_input" and "wrote nothing" in last["error"]
 
 
 def test_a_long_argument_is_cut_on_the_timeline(source):  # noqa: F811
@@ -740,8 +751,8 @@ def test_a_change_the_gate_would_refuse_is_handed_back_once_before_the_run_ends(
 
     job = ar.start("Add a doubler plugin", "admin-1", engine=engine, dry_run=True, background=False)
     events = ar.events(job["id"], "admin-1")
-    checks = [e for e in events if e["kind"] == "check"]
-    assert len(checks) == 1 and "adds no entry" in checks[0]["text"], checks
+    refused, untried = [e["text"] for e in events if e["kind"] == "check"]
+    assert "adds no entry" in refused and "nothing has used the change" in untried, "each is said once"
     assert job["state"] == "graded" and job["verdict"] == "pass", job.get("error")
 
 
@@ -985,7 +996,7 @@ def test_an_upstream_blip_does_not_end_the_engine_s_run(source, monkeypatch):  #
 
     job = ar.start("Anything", "admin-1", engine=engine, dry_run=True, background=False)
     assert "Upstream error" not in (job.get("error") or ""), job.get("error")
-    assert job["state"] == "failed" and "the engine wrote nothing" in job["error"]
+    assert job["state"] == "needs_input" and "the engine wrote nothing" in job["error"]
     assert _BlippingModel.calls == 2, "the same request, sent twice"
 
 
@@ -1116,10 +1127,13 @@ def test_a_run_the_progress_rule_would_end_is_told_first_what_the_gate_would_ref
     assert told, "the timeline shows the check that kept the run going"
 
 
-def test_the_progress_rule_still_ends_a_run_the_owners_check_has_nothing_against(source):  # noqa: F811
+def test_the_progress_rule_still_ends_a_run_the_owners_check_has_nothing_against(source, monkeypatch):  # noqa: F811
     """The check is asked once and only when it fails: a run whose change already passes the
     rules, or that already had its check, still ends on the progress rule."""
+    from agent_runtime import admin_try
     from agent_runtime.executor_factory import progress_stop_text
+
+    monkeypatch.setattr(admin_try, "no_place", lambda: "not in this test: that it was not tried is a check too")
 
     init = f"{PKG}/doubler/__init__.py"
     steps = [("write_package_file", {"path": p, "content": t}) for p, t in PLUGIN.items()]

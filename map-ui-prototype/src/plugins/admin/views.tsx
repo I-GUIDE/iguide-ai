@@ -4,7 +4,8 @@ import type { AdminJob } from './api';
 import { AccountLine, useGitHub } from './github';
 import { previewHtml } from './preview';
 import { type Part, checkTitle, checksOf, duration } from './standing';
-import type { DiffFile } from './timeline';
+import { Markdown } from './steps';
+import { type DiffFile, usedTools } from './timeline';
 
 const LAST_ROUND = 'This is the version before. It is being changed now.';
 
@@ -50,6 +51,12 @@ export function Checks({ job, running, stale, usual }: { job?: AdminJob; running
           ? <details open={c.ok === false}><summary>{line}</summary><pre className="tl-code">{c.detail}</pre></details>
           : <div>{line}</div>}</li>;
       })}</ul>
+      {!stale && !!job?.tried?.length && (<>
+        <h4>What the changed agent answered while it was being made</h4>
+        <ul>{job.tried.map((t, i) => (
+          <li key={i}><details className="adm-tried"><summary><strong>{t.message}</strong><span>It {usedTools(t.tools)}, in {duration(t.seconds)}</span></summary>
+            <Markdown text={t.answer} /></details></li>))}</ul>
+      </>)}
       {!running && !!report?.review?.length && (<>
         <h4>For the person who reviews it</h4>
         <ul className="adm-review">{report.review.map((r) => <li key={r}>{r}</li>)}</ul>

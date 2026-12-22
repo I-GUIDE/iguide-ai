@@ -16,6 +16,9 @@ No shell, no network, no git, no other tool of the agent's. The write rule repea
 so the engine learns of a wrong path when it writes it, not after the run; the gate still decides,
 from the paths of the commit, and grades with the base commit's tests.
 
+Since stage 348 it can also use the agent it changed, ask the admin a question, and hear the admin while
+it works (``admin_ask``).
+
 The model is the process default, or ``AGENT_ADMIN_PROVIDER`` / ``AGENT_ADMIN_MODEL``.
 """
 from __future__ import annotations
@@ -53,6 +56,8 @@ HELD_NOTE = (
     "a protected path ({label}): the change is graded like any other and then held for its "
     "owner's review. Say in your report why this file had to change.")
 MAX_RELATED = 30
+#: What a started agent runs, of this repository.
+RUNNING = ("agent_runtime/", "api/", "extractors/", "rag_pipeline/", "skills/")
 TEST_TIMEOUT_S = 900
 
 MAX_LIST = 400
@@ -181,6 +186,20 @@ cheaper to search than to read whole. run_tests with no paths runs your new test
 tests that name a module you changed; fix what fails. check_change reads the change with the gate's
 rules that need no test run; the host runs it again when you finish. The gate then runs the whole
 base suite. When you are done, say in a few lines what you changed and what the tests showed.
+"""
+
+#: Beside either prompt: who else is there while the engine works (``admin_ask``).
+ADMIN_PROMPT = """
+The admin sees your work as you do it and can say more at any time: it comes with a tool's result, as
+admin_message, and is part of the task from then on. ask_admin puts one question to them, for what only
+they can settle, and ends this round of your work.
+"""
+TRY_PROMPT = """
+try_change starts the agent from the files as they stand and sends it one message, as a user would from
+the chat page. It shows what a test cannot: whether the agent reaches for what you added, and what the
+user then reads. The agent starts again after each change to its code, which takes a minute or so, so it
+comes after the tests pass. When the agent answers a plain request without the new tool, the tool's name
+and description are what it chose by.
 """
 
 FRONTEND_REFUSED = "- The frontend (map-ui-prototype/) cannot be graded yet, so it is refused."
@@ -317,6 +336,20 @@ class RepoTools:
         if done.returncode != 0:
             raise RuntimeError(f"git ls-files failed: {done.stderr.strip()[:300]}")
         return [ln for ln in done.stdout.splitlines() if ln and (self.work / ln).is_file()]
+
+    def file(self, path: str) -> Path:
+        """A file of the repository as it stands, by its path in it."""
+        target = self._abs(self._rel(path))
+        if not target.is_file():
+            raise ValueError(f"no file {path}")
+        return target
+
+    def copy_to(self, dest: Path) -> None:
+        """The repository as it stands, without its history."""
+        for rel in self._files():
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.work / rel, target)
 
     def _package_of(self, rel: str) -> Optional[str]:
         for root in (admin_gate.PACKAGES_DIR, admin_gate.PACKAGE_TESTS_DIR):
@@ -481,7 +514,7 @@ class RepoTools:
         if not targets:
             return {"ok": False, "error": "no tests to run: write the change's own test under "
                                           "rag_pipeline/tests/ first, or name the tests to run"}
-        fingerprint = self._fingerprint()
+        fingerprint = self.fingerprint()
         code, text, isolation = self._run_on_copy(targets)
         parsed = admin_gate.parse_pytest(text, code)
         out = {**parsed, "ran": targets, "chosen": chosen, "where": isolation, "output": text[-OUTPUT_TAIL:]}
@@ -494,10 +527,19 @@ class RepoTools:
             self._tested = fingerprint
         return out
 
-    def _fingerprint(self) -> str:
-        """The change as it stands, as one hash of its paths and bytes."""
+    def running_changes(self) -> List[Dict[str, str]]:
+        """The part of the change that a started agent runs: not its tests, not what is written about it."""
+        return [row for row in self.working_changes()
+                if row["path"].startswith(RUNNING) and not row["path"].startswith(admin_gate.CORE_TEST_DIRS)]
+
+    def packages(self) -> List[str]:
+        """The plugin packages the change touches."""
+        return sorted({p for p in (self._package_of(row["path"]) for row in self.running_changes()) if p})
+
+    def fingerprint(self, changes: Optional[List[Dict[str, str]]] = None) -> str:
+        """The change as it stands (or those of its files), as one hash of its paths and bytes."""
         digest = hashlib.sha256()
-        for row in self.working_changes():
+        for row in self.working_changes() if changes is None else changes:
             digest.update(f"{row['status']} {row['path']}\0".encode())
             target = self.work / row["path"]
             if row["status"] != "D" and target.is_file():
@@ -512,10 +554,7 @@ class RepoTools:
         scratch = Path(tempfile.mkdtemp(prefix="admin-engine-", dir=str(root) if root else None))
         try:
             tree = scratch / "tree"
-            for rel in self._files():
-                dest = tree / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(self.work / rel, dest)
+            self.copy_to(tree)
             code, text = runner(tree, [*admin_gate.PYTEST, *targets, *admin_gate.PYTEST_FLAGS], TEST_TIMEOUT_S)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
@@ -772,7 +811,7 @@ class RepoTools:
         else:
             out["core_footprint"] = self.core_footprint(changed)
             out["own_tests"] = admin_gate.own_tests(changed)
-            if self._tested != self._fingerprint():
+            if self._tested != self.fingerprint():
                 out["tests_not_run"] = ("the change's own tests and the base's tests that name a module "
                                         "it changed have not passed on the change as it now stands; "
                                         "run_tests before finishing")
@@ -857,10 +896,7 @@ class RepoTools:
         registry: Optional[Dict[str, Any]] = None
         try:
             tree = scratch / "tree"
-            for rel in self._files():
-                dest = tree / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(self.work / rel, dest)
+            self.copy_to(tree)
             code, text = runner(tree, [*admin_gate.PYTEST, tests, *admin_gate.PYTEST_FLAGS], TEST_TIMEOUT_S)
             parsed = admin_gate.parse_pytest(text, code)
             if parsed["ok"]:
@@ -902,7 +938,10 @@ class RepoTools:
         self._registry_seen[key] = result
         return result
 
-    def tools(self) -> List[Any]:
+    def tools(self, more: Sequence[Callable[..., Dict[str, Any]]] = (),
+              hear: Callable[[], str] = lambda: "") -> List[Any]:
+        """The engine's tools, and ``more`` beside them. What the admin said while one ran (``hear``) comes
+        first in its result: a long result is cut in its middle."""
         from langchain_core.tools import StructuredTool
 
         from agent_runtime.tool_args import accept_null_defaults
@@ -913,7 +952,8 @@ class RepoTools:
                     result = fn(*args, **kwargs)
                 except Exception as exc:  # noqa: BLE001 - a refusal is the tool's answer
                     result = {"ok": False, "error": str(exc) or type(exc).__name__}
-                return json.dumps(result, ensure_ascii=False, default=str)
+                said = hear()
+                return json.dumps({"admin_message": said, **result} if said else result, ensure_ascii=False, default=str)
             call.__name__ = fn.__name__
             call.__doc__ = fn.__doc__
             call.__annotations__ = {**fn.__annotations__, "return": "str"}
@@ -933,7 +973,7 @@ class RepoTools:
                       self.add_architecture_entry, self.run_package_tests, self.check_change)
         return [StructuredTool.from_function(func=accept_null_defaults(wrap(fn)), name=fn.__name__,
                                              description=(fn.__doc__ or "").strip())
-                for fn in chosen]
+                for fn in (*chosen, *more)]
 
 
 def max_steps() -> int:
@@ -1067,7 +1107,7 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
 
     if llm is None:
         llm = engine_llm()
-    from agent_runtime import admin_run, runaway_reply
+    from agent_runtime import admin_ask, admin_run, admin_try, runaway_reply
 
     emit = admin_run.emitter()          # read here, in the run's thread
     if runaway_reply.enabled():
@@ -1076,9 +1116,14 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
         llm = runaway_reply.GuardedChatModel(llm, on_event=emit)
     scope = admin_run.current_scope()
     repo = RepoTools(work, runner=runner, work_root=admin_run.work_folder(), scope=scope)
+    admin, job = admin_ask.Admin(admin_run.listener()), admin_run.current_job()
+    # Where no change can be tried, the engine has no such tool and is not told of one.
+    changed = admin_ask.ChangedAgent(repo, job) if job is not None and not admin_try.no_place() else None
     session = code_loop.open_session(
-        llm=llm, tools=repo.tools(), prepare=lambda found, **_: list(found),
-        system_prompt_override=core_system_prompt() if scope == "core" else SYSTEM_PROMPT,
+        llm=llm, tools=repo.tools((admin.ask_admin, *((changed.try_change,) if changed else ())), admin.hear),
+        prepare=lambda found, **_: list(found),
+        system_prompt_override=(core_system_prompt() if scope == "core" else SYSTEM_PROMPT) + ADMIN_PROMPT
+        + (TRY_PROMPT if changed else ""),
         thread_key=None, task=prompt,
         agent_name="admin_engine", step_limit=max_steps(),
         # Asked about a failed model request (stage 217): a provider's passing upstream error
@@ -1093,13 +1138,14 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
         show(message)
 
     session.observer = observe
-    session.own_checks = [(GATE_RULES_CHECK, gate_rules_check(repo))]
+    session.own_checks = [("admin_said", admin.last_word), (GATE_RULES_CHECK, gate_rules_check(repo)),
+                          *([("admin_not_tried", changed.not_tried)] if changed else [])]
     from agent_runtime import turn_log
 
     # A run of its own, as a turn has: the repeat memo and the progress rule read this log.
     stuck: Optional[runaway_reply.NeedsInput] = None
-    broke = ""
-    with turn_log.bind(turn_log.new_log(), "admin", None):
+    broke, log = "", turn_log.new_log()
+    with turn_log.bind(log, "admin", None):
         try:
             run = session.run(prompt)
             messages = (run.resp or {}).get("messages") or []
@@ -1111,10 +1157,17 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
                 raise
             broke = f"{type(exc).__name__}: {exc}"[:1000]
             messages = seen
+        finally:
+            if changed is not None:
+                changed.close()
+    question = {} if stuck or broke else dict(getattr(log, "question", None) or {})
     answer = "" if stuck or broke else (extract_final_answer({"messages": messages}) or "").strip()
-    out: Dict[str, Any] = {"ok": bool(answer) and bool(repo.written), "steps": session.steps,
+    if question.get("notes"):
+        answer = f"{answer}\n\n{question['notes']}"           # the next round begins with them
+    out: Dict[str, Any] = {"ok": bool(answer) and bool(repo.written) and not question, "steps": session.steps,
                            "package": repo.package, "written": list(repo.written),
-                           "transcript": _transcript(messages, answer)}
+                           "transcript": _transcript(messages, answer),
+                           **({"tried": changed.shown()} if changed else {})}
     limit = max_steps()
     if answer and answer == code_loop.step_limit_text(limit):
         out["ended"] = "step_limit"
@@ -1122,6 +1175,9 @@ def agent_engine(work: Path, prompt: str, *, llm: Any = None,
         out["ended"], out["error"] = "needs_input", needs_input_text(stuck)
     elif broke:
         out["ended"], out["error"] = "provider", f"the model's provider failed: {broke}"
+    elif question:
+        out["ended"], out["error"], out["question"] = "needs_input", question["question"], question
+        emit("question", question=question["question"], options=[o["label"] for o in question["options"]])
     elif not repo.written:
         out["error"] = "the engine wrote nothing"
         if answer and out.get("ended") != "step_limit":

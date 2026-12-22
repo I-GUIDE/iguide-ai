@@ -20,13 +20,14 @@ function ToolBody({ row }: { row: ToolRow }) {
       case 'add_architecture_entry': return <Markdown className="tl-entry" text={String(a.text ?? '')} />;
       // The summary line already says all these asked for.
       case 'read_repo_file': case 'search_repo': case 'list_repo_files': case 'run_package_tests': case 'run_tests':
-      case 'check_change': case 'run_frontend_checks': return null;
+      case 'check_change': case 'run_frontend_checks': case 'try_change': return null;
+      case 'ask_admin': return a.notes ? <Markdown className="tl-entry" text={String(a.notes)} /> : null;
       default: return Object.keys(a).length ? <pre className="tl-code">{json(a)}</pre> : null;
     }
   })();
   const answered = (() => {
     if (!r) return null;
-    if (r.error) return <pre className="tl-code del">{json(r)}</pre>;
+    if (r.error) return <pre className="tl-code del">{r.log ? `${r.error}\n\n${r.log}` : json(r)}</pre>;
     switch (row.name) {
       case 'read_repo_file': return <pre className="tl-code">{String(r.text ?? '')}{r.more ? `\n… ${r.more}` : ''}</pre>;
       case 'search_repo': return <pre className="tl-code">{(r.matches || []).join('\n') || '(nothing found)'}</pre>;
@@ -40,7 +41,12 @@ function ToolBody({ row }: { row: ToolRow }) {
         </>;
       }
       case 'write_package_file': case 'write_file': case 'edit_package_file': case 'edit_file':
-      case 'add_architecture_entry': return null;
+      case 'add_architecture_entry': case 'ask_admin': return null;
+      case 'try_change': return <>
+        {(r.calls || []).map((c: Record<string, any>, i: number) => (
+          <pre key={i} className={`tl-code${c.ok === false ? ' del' : ''}`}>{`${c.tool} ${c.args}\n${c.result ?? ''}`}</pre>))}
+        <Markdown className="tl-entry" text={String(r.answer ?? '')} />
+      </>;
       default: return <pre className="tl-code">{json(r)}</pre>;
     }
   })();

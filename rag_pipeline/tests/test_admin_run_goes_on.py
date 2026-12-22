@@ -252,7 +252,7 @@ def test_a_question_of_the_engine_s_stays_a_question(grades):
     assert asked["state"] == "needs_input" and asked["error"] == "which one?"
 
 
-def test_two_messages_at_once_start_one_round(grades):
+def test_a_message_to_a_run_under_way_starts_no_second_one(grades):
     job = a_run(scripted({"write": PLUGIN}))
     going, over = threading.Event(), threading.Event()
 
@@ -261,17 +261,19 @@ def test_two_messages_at_once_start_one_round(grades):
         over.wait(20)
         return {"write": {INIT: "A = 2\n"}}
 
-    ar.follow_up(job["id"], "admin-1", "One", engine=scripted(slow))
+    engine = scripted(slow, {"write": {INIT: "A = 3\n"}})
+    ar.follow_up(job["id"], "admin-1", "One", engine=engine)
     try:
-        with pytest.raises(ar.AdminRunConflict, match="still going"):
-            ar.follow_up(job["id"], "admin-1", "Two", engine=scripted())
         assert going.wait(10)
+        ar.follow_up(job["id"], "admin-1", "Two", engine=scripted())
         with pytest.raises(ar.AdminRunConflict, match="still going"):
             ar.open_graded(job["id"], "admin-1", opener=lambda j, w: pytest.fail("opened"))
     finally:
         over.set()
     assert until(lambda: ar.get(job["id"])["state"] == "graded")
-    assert ar.get(job["id"])["messages"] == ["One"]
+    after = ar.get(job["id"])
+    assert after["messages"] == ["One", "Two"] and after["rounds"] == 3 and not engine.left
+    assert "The admin now asks:\nTwo" in engine.prompts[1], "the engine that carried the run went on with it"
 
 
 # --- Stop, and waiting for a turn ---------------------------------------------------------------

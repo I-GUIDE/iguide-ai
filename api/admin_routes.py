@@ -5,8 +5,8 @@ when the host's gate passes (a dry run ends graded, with the pull request it wou
 /agent/admin/changes`` lists the caller's jobs, with what a change is proposed to here (``about``).
 ``GET /agent/admin/changes/<id>`` reads one and ``DELETE`` forgets one that proposed nothing (stage 347).
 ``GET /agent/admin/changes/<id>/events?after=n`` is the run's live timeline (stage 174).
-``POST /agent/admin/changes/<id>/messages`` ``{text}`` continues a finished run and ``POST
-/agent/admin/changes/<id>/stop`` stops one (stage 175). ``POST /agent/admin/changes/<id>/open`` opens
+``POST /agent/admin/changes/<id>/messages`` ``{text}`` continues a finished run (stage 175), or is heard
+by one under way (stage 348), and ``POST /agent/admin/changes/<id>/stop`` stops one (stage 175). ``POST /agent/admin/changes/<id>/open`` opens
 a graded dry run as it stands (stage 176).
 
 ``/agent/admin/changes/<id>/try`` is a second agent, started from the run's change so an admin can use
@@ -96,8 +96,8 @@ def make_blueprint(caller: Caller) -> Blueprint:
 
     @bp.route("/agent/admin/changes/<job_id>/messages", methods=["POST"])
     def change_message(job_id):
-        """The admin's next message on a finished run: the engine continues the same change and
-        it is graded again (stage 175)."""
+        """The admin's next message. A run under way hears it as it works (stage 348); on a finished one
+        the engine continues the same change and it is graded again (stage 175)."""
         owner, refused = caller()
         if refused is not None:
             return refused

@@ -28,6 +28,8 @@ export interface AdminJob {
   branch?: string; base?: string; head?: string; created?: number; updated?: number;
   report?: GateReport; dry_run?: boolean; pr_preview?: string; diff?: string;
   messages?: string[]; rounds?: number; tree?: string; promoted?: boolean; scope?: AdminScope;
+  /** What the engine asked the changed agent, as the change now stands, and what it answered (stage 348). */
+  tried?: { message: string; answer: string; tools: string[]; seconds: number }[];
 }
 
 /** What a run may change (stage 189): one plugin package, or the agent's own code. */
@@ -69,7 +71,8 @@ export const deleteJob = (cfg: AgentConfig, id: string): Promise<unknown> =>
 export const getEvents = (cfg: AgentConfig, id: string, after: number): Promise<{ events: AdminEvent[]; state: string; done: boolean }> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/events?after=${after}`);
 
-/** The admin's next message on an ended run: the engine continues the same change (stage 175). */
+/** The admin's next message: a run under way hears it as it works (stage 348), and an ended one goes on
+ *  with the same change (stage 175). */
 export const sendMessage = (cfg: AgentConfig, id: string, text: string): Promise<AdminJob> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text }) });
 /** End a run that is under way; what it wrote is kept. */

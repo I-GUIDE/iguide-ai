@@ -7,7 +7,7 @@ import { useStore } from '../../shell/store';
 import { openGraded, sendMessage, stopRun } from './api';
 import { Conversation } from './Conversation';
 import { runs, shownRun, useRun } from './runs';
-import { type View, ago, checkTitle, conversation, duration, isMoving, layout, standing, titleOf, viewsOf } from './standing';
+import { type View, ago, checkTitle, conversation, duration, isMoving, layout, newest, standing, titleOf, viewsOf } from './standing';
 import { buildRows, parseDiff } from './timeline';
 import { TryView } from './TryView';
 import { Checks, Files, Propose } from './views';
@@ -56,11 +56,11 @@ function Change({ id }: { id: string }) {
   const { left, talk } = layout(state, views, width, picked, last.current);
   useEffect(() => { last.current = left ?? last.current; if (left === 'try') setTried(true); }, [left]);
 
-  const latest = blocks[blocks.length - 1];
+  const latest = newest(blocks);
   const running = state === 'grading' && latest?.type === 'checks' ? latest.parts : undefined;
   const current = running?.find((p) => p.ok === undefined);
   const stale = moving && state !== 'grading' && state !== 'opening';
-  const round = [...events].reverse().find((e) => e.kind === 'user') || events[0];
+  const round = [...events].reverse().find((e) => e.kind === 'user' && !e.index) || events[0];
   const end = events[events.length - 1]?.t;
   const { words, tone, next } = standing(state);
 
@@ -69,7 +69,8 @@ function Change({ id }: { id: string }) {
     talk: 'Conversation', files: `Files ${files.length}`, checks: `Checks${mark}`, try: 'Try it', propose: 'Pull request',
   };
   const shown = views.length ? [...(talk && left ? [] : ['talk' as const]), ...views] : [];
-  const again = (ask: Parameters<typeof act>[0]) => { setPicked(null); return act(ask); };
+  // What is said while it works leaves the admin's view as it is; a new round leads on by itself.
+  const say = (text: string) => { if (!moving) setPicked(null); return act((cfg, run) => sendMessage(cfg, run, text)); };
 
   return (
     <div className="adm" ref={ref}>
@@ -92,7 +93,7 @@ function Change({ id }: { id: string }) {
           </div>
         )}
         <Conversation blocks={blocks} state={state} views={views} left={left} hidden={!talk} onView={setPicked}
-                      onSay={(text) => again((cfg, run) => sendMessage(cfg, run, text))} onStop={() => void act(stopRun)} />
+                      onSay={say} onStop={() => void act(stopRun)} />
       </div>
     </div>
   );

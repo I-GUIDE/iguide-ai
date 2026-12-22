@@ -31,6 +31,11 @@ back to the engine with what it printed, an engine that ran out of steps goes on
 did not answer is asked again. Then it waits for the admin. One process carries a run, and holds a lock
 the kernel lets go of when that process ends. So a run nobody holds was cut, and the next server to
 start takes it up from what was written (``take_up_cut_runs``).
+
+**The admin can speak while it works** (stage 348). What they say reaches the engine with its next tool
+result (``listener``); said during the checks, it ends them, since they grade what is about to change. The
+run leaves the engine's hands, and ends, only once the engine has heard everything (``heard``). The engine
+can ask one question back, which ends its round in ``needs_input`` (``admin_ask``).
 """
 from __future__ import annotations
 
@@ -133,6 +138,9 @@ class Job:
     alone: int = 0                   # how often the run went on by itself since the admin last spoke
     failing: List[str] = field(default_factory=list)    # what failed when it last went on for that reason
     committed: int = 0               # when the change was committed, so that rebuilding it makes the same commit
+    heard: int = 0                   # how many of ``messages`` the engine has been given (stage 348)
+    question: Dict[str, Any] = field(default_factory=dict)       # what the engine asks the admin, until it is answered
+    tried: List[Dict[str, Any]] = field(default_factory=list)    # what it asked the changed agent, and the answers
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
 
@@ -177,11 +185,12 @@ def _jobs_dir() -> Path:
 
 
 def _save(job: Job) -> None:
-    job.updated = time.time()
-    path = _jobs_dir() / f"{job.id}.json"
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(asdict(job), default=str), encoding="utf-8")
-    tmp.replace(path)
+    with _RUNNING_LOCK:                # the admin's message is written from another thread than the run's
+        job.updated = time.time()
+        path = _jobs_dir() / f"{job.id}.json"
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(asdict(job), default=str), encoding="utf-8")
+        tmp.replace(path)
 
 
 def get(job_id: str, owner: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -232,9 +241,13 @@ def _patch_path(job_id: str) -> Path:
 
 
 # The runs this process is carrying, by job id: (turn handle, the job being run). Stop reaches the
-# engine through the handle, and records on the running job so the timeline's numbering holds.
+# engine through the handle, and records on the running job so the timeline's numbering holds. What the
+# admin says goes onto the same job, and the lock is held wherever a run stops listening, so that it is
+# either heard there or refused.
 _RUNNING: Dict[str, Any] = {}
-_RUNNING_LOCK = threading.Lock()
+_RUNNING_LOCK = threading.RLock()
+#: Why a run's checks were ended when the admin said more: it is not a Stop.
+SAID_MORE = "the admin said more"
 
 
 def _lock(path: Path) -> Any:
@@ -250,14 +263,20 @@ def _lock(path: Path) -> Any:
     return held
 
 
-def _claim(job_id: str) -> Any:
-    """The right to carry this run, until it is closed. The run's own timeline is the lock: whoever
-    carries a run is the one who writes it. A run that has just ended lets go a moment after it says so."""
+def _free(job_id: str) -> Any:
+    """The right to carry this run, until it is closed, or None while somebody has it. The run's own
+    timeline is the lock: whoever carries a run is the one who writes it."""
+    with _RUNNING_LOCK:
+        return None if job_id in _RUNNING else _lock(_events_path(job_id))
+
+
+def _claim(job_id: str, before: Callable[[], Any] = lambda: None) -> Any:
+    """The right to carry this run, or what ``before`` answers first. A run that has just ended lets go
+    a moment after it says so, and one that has just begun is not known here yet."""
     for _ in range(10):
-        with _RUNNING_LOCK:
-            held = None if job_id in _RUNNING else _lock(_events_path(job_id))
-        if held is not None:
-            return held
+        got = before() or _free(job_id)
+        if got is not None:
+            return got
         time.sleep(0.1)
     raise AdminRunConflict("the run is still going: stop it or wait for it to end")
 
@@ -271,7 +290,7 @@ def _turn(job: Job) -> Iterator[None]:
         before = (_RUNNING.get(job.id) or (None,))[0]
         _RUNNING[job.id] = (handle, job)
     try:
-        if before is not None and before.cancelled:          # asked between two rounds
+        if before is not None and before.cancelled and before.reason != SAID_MORE:     # asked between two rounds
             raise turn_control.TurnCancelled("stopped by the admin")
         with turn_control.bound(handle):
             yield
@@ -360,6 +379,32 @@ def emitter() -> Callable[..., None]:
     return lambda kind, **data: record_event(job, kind, **data)
 
 
+def current_job() -> Optional[Job]:
+    """The job this thread is running, None outside a run."""
+    return _CURRENT.get()
+
+
+def listener() -> Callable[[], str]:
+    """For the engine: each call answers with what the admin has said since the last one. Read it in the
+    run's own thread, as ``emitter``."""
+    job = _CURRENT.get()
+    return (lambda: "") if job is None else (lambda: _hear(job))
+
+
+def _hear(job: Job, now: str = "The admin also says") -> str:
+    """What the admin has said that the engine has not been told, "" when nothing. It stays a part of
+    what the round is asked (after ``now``), so that a round that breaks off is told again."""
+    with _RUNNING_LOCK:
+        said = "\n\n".join(job.messages[job.heard:])
+        if not said:
+            return ""
+        job.heard = len(job.messages)
+        job.ask = f"{job.ask}\n\n{now}:\n{said}".strip()
+        _save(job)
+        record_event(job, "heard", messages=job.heard)
+    return said
+
+
 def events(job_id: str, owner: Optional[str] = None, after: int = 0) -> Optional[List[Dict[str, Any]]]:
     """The events numbered after ``after``, or None when there is no such job (or it is another
     admin's)."""
@@ -383,6 +428,14 @@ def _set_state(job: Job, state: str) -> None:
     job.state = state
     _save(job)
     record_event(job, "state", state=state)
+
+
+def _leave(job: Job, state: str) -> None:
+    """On to a state in which nobody listens, once the engine has heard everything the admin said."""
+    with _RUNNING_LOCK:
+        if job.heard < len(job.messages):
+            raise _Short("", "")                 # ``_settle`` takes it up
+        _set_state(job, state)
 
 
 # --- the steps ----------------------------------------------------------------------------------
@@ -587,6 +640,10 @@ def pr_body(job: Job) -> str:
              *([("\n**Follow-ups from the admin**\n\n" + "\n".join(f"{i}. {m}" for i, m in enumerate(job.messages, 2)))]
                if job.messages else []),
              "\n**The host's gate**\n\n" + admin_gate.render(job.report)]
+    if job.tried:
+        parts.append("\n**What the engine asked the changed agent, and what it answered**\n\n```\n" + _fenced(
+            "\n\n".join(f"{t['message']}\n  tools: {', '.join(t.get('tools') or []) or 'none'}\n  {t['answer'][:600]}"
+                        for t in job.tried)) + "\n```")
     if labels:
         parts.append("\n**Needs review from:** " + ", ".join(labels))
     if job.report.get("review"):
@@ -635,7 +692,7 @@ def _keep_change(job: Job, work: Path) -> None:
     job.diff = change_diff(work, job.base, job.head)
     tree = _git(work, "rev-parse", f"{job.head}^{{tree}}").strip()
     if tree != job.tree:
-        job.verdict, job.report, job.pr_preview = "", {}, ""
+        job.verdict, job.report, job.pr_preview, job.tried = "", {}, "", []
     job.tree = tree
     proc = fork_safe.run(["git", "-C", str(work), "diff", "--binary", "--no-color", "--no-ext-diff",
                           job.base, job.head], capture_output=True, timeout=120)
@@ -700,13 +757,13 @@ def rebuild(job: Job, work: Path) -> List[str]:
     return files
 
 
-def _prompt(job: Job, carried: List[str]) -> str:
-    """What the engine is told this time: the task, and when it goes on with a change, what is there,
-    what was said, and what is asked now."""
+def _prompt(job: Job, carried: Optional[List[str]]) -> str:
+    """What the engine is told this time: the task, and when it goes on with a change (``carried``: the
+    files it touches), what is there, what was said, and what is asked now."""
     prompt = engine_prompt(job.task, job.scope)
-    if not (job.ask or job.cut):
-        return prompt
-    said = [m for m in job.messages if not job.ask.endswith(m)]
+    if carried is None:
+        return prompt + (f"\n\n{job.ask}" if job.ask else "")
+    said = [m for m in job.messages if f"\n{m}\n" not in f"\n{job.ask}\n"]
     report = (job.transcript.rsplit("Report:", 1)[-1].strip() if "Report:" in job.transcript else "")[-3000:]
     return (
         prompt
@@ -723,7 +780,8 @@ def _prompt(job: Job, carried: List[str]) -> str:
 class _Short(Exception):
     """A round that ended short of a change the admin can take. It ends the run in ``state`` with
     ``error``, unless the run can go on by itself: then ``again`` says so in the timeline, and the
-    engine is told ``ask`` (something new to do) or ``cut`` (why its work broke off)."""
+    engine is told ``ask`` (something new to do) or ``cut`` (why its work broke off). Without a
+    ``state`` it ended for what the admin said."""
 
     def __init__(self, state: str, error: str, *, because: str = "", again: str = "", ask: str = "",
                  cut: str = "", failing: Sequence[str] = (), pause: float = 0.0) -> None:
@@ -773,6 +831,34 @@ def _goes_on(job: Job, short: _Short) -> bool:
     return True
 
 
+def _found(job: Job) -> str:
+    """Where the last round left the change, for whoever goes on with it."""
+    if job.question:
+        return f"You asked the admin:\n{job.question.get('question')}"
+    if job.verdict:
+        return f"The gate's last verdict: {job.verdict}" \
+               + ("" if job.verdict == "pass" else "\n" + admin_gate.findings(job.report))
+    return f"The last round ended: {job.error}" if job.error else ""
+
+
+def _settle(job: Job, state: str, error: str) -> bool:
+    """The run ends in ``state``, unless the admin said something the engine has not been told: then it
+    goes back to the engine with that. Whether it ended."""
+    with _RUNNING_LOCK:
+        stopped = job.state == "grading" and not job.verdict
+        job.state, job.error = state, error
+        if state and job.heard == len(job.messages):
+            return True
+        job.ask = _found(job)
+        job.rounds += 1
+        job.error, job.cut, job.alone, job.failing = "", "", 0, []
+        job.state = "queued"
+        _save(job)
+    _note(job, "said", "The checks were stopped: the change goes back to work with what you said." if stopped
+          else "It goes on with what you said.")
+    return False
+
+
 #: How the engine's work can break off with something to go on from: what the timeline says of it, and
 #: what the engine is told when it goes on.
 BROKE_OFF = {
@@ -789,10 +875,12 @@ def _engine_round(job: Job, work: Path, engine: Engine) -> None:
     """The engine's part of a round: a fresh clone, the change so far, what is asked now, the commit."""
     clone(job, work)
     record_event(job, "cloned", base=job.base)
-    carried: List[str] = []
-    if job.ask or job.cut:
+    carried: Optional[List[str]] = None            # until something was done, there is nothing to go on with
+    if job.cut or job.transcript or _patch_path(job.id).is_file():
         carried = _carry(job, work)
         record_event(job, "carried", files=carried)
+    _hear(job, "The admin says" if job.question else "The admin also says" if carried is None else "The admin now asks")
+    job.question = {}
     prompt = _prompt(job, carried)
     turn_control.raise_if_cancelled()
     _set_state(job, "working")
@@ -803,7 +891,8 @@ def _engine_round(job: Job, work: Path, engine: Engine) -> None:
     ended, error = result.get("ended"), str(result.get("error") or "no reason given")
     # An engine that answers and leaves the change as it was did what it was asked, or said why not.
     if not result.get("ok") and not (carried and ended == "no_change"):
-        if ended == "needs_input":
+        job.question = dict(result.get("question") or {})
+        if ended in ("needs_input", "no_change"):          # it asks, or it answered in words
             raise _Short("needs_input", error[:2000])
         error = f"the engine did not finish: {error}"[:2000]
         if ended not in BROKE_OFF:
@@ -814,13 +903,14 @@ def _engine_round(job: Job, work: Path, engine: Engine) -> None:
     if not commit(job, work):
         raise AdminRunError("the engine changed nothing")
     _keep_change(job, work)
+    job.tried = list(result.get("tried", job.tried))
     job.cut = ""
     record_event(job, "committed", head=job.head, branch=job.branch)
 
 
-def _round(job: Job, engine: Engine, opener: "Opener", gate_kwargs: Dict[str, Any], grade_only: bool) -> None:
-    """One round, from a fresh clone to where it leaves the run. ``grade_only`` takes the change as it
-    was kept and asks the engine nothing."""
+def _round(job: Job, engine: Engine, opener: "Opener", gate_kwargs: Dict[str, Any], grade_only: bool) -> str:
+    """One round, from a fresh clone to where it leaves the run: the state it answers with.
+    ``grade_only`` takes the change as it was kept and asks the engine nothing."""
     folder = _fresh_folder(job)
     work = _clone_path(job)
     try:
@@ -833,7 +923,7 @@ def _round(job: Job, engine: Engine, opener: "Opener", gate_kwargs: Dict[str, An
         if job.verdict == "fail":      # the engine left the change as it was, and said why
             raise _Short("rejected", _reasons(job.report))
         if not job.verdict:
-            _set_state(job, "grading")
+            _leave(job, "grading")
             job.report = admin_gate.gate(work, job.base, job.head, **{
                 "work_root": folder, "scope": job.scope,
                 "on_check": lambda name, ok=None: record_event(job, "checking", name=name, ok=ok), **gate_kwargs})
@@ -843,11 +933,10 @@ def _round(job: Job, engine: Engine, opener: "Opener", gate_kwargs: Dict[str, An
                 raise _refused(job.report)
         job.pr_preview = pr_body(job)
         if job.dry_run:
-            job.state = "graded"
-            return
-        _set_state(job, "opening")
+            return "graded"
+        _leave(job, "opening")
         job.pr_url = opener(job, work)
-        job.state = "opened"
+        return "opened"
     finally:
         if job.state == "working":     # it broke off, whether by a stop, a failure or its own limits
             _keep_unfinished(job, work)
@@ -867,15 +956,22 @@ def run(job: Job, *, engine: Optional[Engine] = None, opener: Optional[Opener] =
         with _turn(job):
             place = _place(job)
         while True:
-            with _turn(job):
-                try:
-                    _round(job, engine, opener, gate_kwargs or {}, grade_only)
-                    break
-                except _Short as short:
-                    if not _goes_on(job, short):
-                        job.state, job.error = short.state, short.error
-                        break
+            state, error = "", ""
+            try:
+                with _turn(job):
+                    try:
+                        state = _round(job, engine, opener, gate_kwargs or {}, grade_only)
+                    except _Short as short:
+                        if _goes_on(job, short):
+                            grade_only = False
+                            continue
+                        state, error = short.state, short.error
+            except turn_control.TurnCancelled as ended:
+                if str(ended) != SAID_MORE:
+                    raise
             grade_only = False
+            if _settle(job, state, error):
+                break
     except turn_control.TurnCancelled:
         job.state, job.error = "stopped", "stopped by the admin"
     except Exception as exc:  # noqa: BLE001 - a run ends in a recorded state, whatever happened
@@ -993,7 +1089,10 @@ def _load(job_id: str, owner: Optional[str]) -> Optional[Job]:
     if record is None:
         return None
     known = {f for f in Job.__dataclass_fields__}
-    return Job(**{k: v for k, v in record.items() if k in known})
+    job = Job(**{k: v for k, v in record.items() if k in known})
+    if "heard" not in record:          # written before stage 348: the engine was given each message at once
+        job.heard = len(job.messages)
+    return job
 
 
 def stop(job_id: str, owner: str) -> Optional[str]:
@@ -1005,11 +1104,11 @@ def stop(job_id: str, owner: str) -> Optional[str]:
         return None
     with _RUNNING_LOCK:
         handle, job = _RUNNING.get(job_id) or (None, None)
-    if handle is not None and job.state in STOPPABLE:
-        handle.reason = "stopped by the admin"
-        handle.event.set()
-        record_event(job, "stop", text="Stop requested")
-        return "stopping"
+        if handle is not None and job.state in STOPPABLE:
+            handle.reason = "stopped by the admin"
+            handle.event.set()
+            record_event(job, "stop", text="Stop requested")
+            return "stopping"
     if handle is None and record["state"] not in FINAL_STATES:
         held = _lock(_events_path(job_id))
         if held is not None:                       # cut, and nothing took it up: this ends it
@@ -1021,23 +1120,35 @@ def stop(job_id: str, owner: str) -> Optional[str]:
     return "not_running"
 
 
-def _asked(job: Job, message: str) -> str:
-    """What the admin's message asks of the engine, with what the host found of the change so far."""
-    found = ""
-    if job.verdict:
-        found = f"The gate's last verdict: {job.verdict}\n"
-        if job.verdict != "pass":
-            found += admin_gate.findings(job.report) + "\n\n"
-    elif job.error:
-        found = f"The last round ended: {job.error}\n"
-    return f"{found}The admin now asks:\n{message}"
+def _tell(job_id: str, message: str) -> Optional[Job]:
+    """Say something to a run that is under way here. None when it takes nothing now: it has ended, it is
+    ending, or another process carries it."""
+    with _RUNNING_LOCK:
+        handle, job = _RUNNING.get(job_id) or (None, None)
+        if handle is None or job.state not in STOPPABLE or (handle.cancelled and handle.reason != SAID_MORE):
+            return None
+        _room_for_more(job)
+        job.messages.append(message)
+        job.alone, job.failing = 0, []
+        if job.state == "grading":               # of a change that is about to be another one
+            handle.reason = SAID_MORE
+            handle.event.set()
+        record_event(job, "user", text=message, round=job.rounds, index=len(job.messages))
+        _save(job)
+    return job
+
+
+def _room_for_more(job: Job) -> None:
+    if job.rounds >= MAX_ROUNDS:
+        raise AdminRunError(f"a run takes at most {MAX_ROUNDS} rounds; start a new one")
 
 
 def follow_up(job_id: str, owner: str, message: str, *, engine: Optional[Engine] = None,
               opener: Optional[Opener] = None, background: bool = True) -> Optional[Dict[str, Any]]:
-    """Continue a finished run with the admin's next message (stage 175): the same job, its
-    change so far applied to a fresh clone, the engine told what it did and what is asked now,
-    and the result graded again. None when there is no such job of ``owner``'s."""
+    """The admin's next message. A run under way hears it as it works (stage 348). A finished one is
+    continued with it (stage 175): the same job, its change so far applied to a fresh clone, the engine
+    told what it did and what is asked now, and the result graded again. None when there is no such job
+    of ``owner``'s."""
     message = str(message or "").strip()
     if not message:
         raise AdminRunError("a message is required")
@@ -1045,18 +1156,19 @@ def follow_up(job_id: str, owner: str, message: str, *, engine: Optional[Engine]
         raise AdminRunError(f"a message is at most {MAX_TASK_CHARS} characters")
     if get(job_id, owner) is None:
         return None
-    held = _claim(job_id)
+    held = _claim(job_id, lambda: _tell(job_id, message))
+    if isinstance(held, Job):
+        return asdict(held)
     try:
         job = _load(job_id, owner)
         if job.state not in CONTINUABLE:
             raise AdminRunConflict(f"a run that is {job.state} cannot be continued"
                                    + (": its pull request is open for review" if job.state == "opened" else ""))
-        if job.rounds >= MAX_ROUNDS:
-            raise AdminRunError(f"a run takes at most {MAX_ROUNDS} rounds; start a new one")
+        _room_for_more(job)
         if not job.dry_run and opener is None and not can_open(job.owner):
             raise AdminRunError(f"{TOKEN_ENV} is not set and no GitHub account is connected, so this "
                                 "change cannot be opened")
-        job.ask = _asked(job, message)
+        job.ask = _found(job)                    # and with it, what the engine has not heard (``_hear``)
         job.messages.append(message)
         job.rounds += 1
         job.error, job.cut, job.alone, job.failing = "", "", 0, []
@@ -1225,7 +1337,8 @@ def start(task: str, owner: str, *, base: str = "", engine: Optional[Engine] = N
     return asdict(job)
 
 
-__all__ = ["AdminRunConflict", "AdminRunError", "FINAL_STATES", "Job", "STATES", "clone", "commit", "current_scope", "default_engine", "engine_prompt", "emitter", "events",
-           "follow_up", "get", "open_graded", "rebuild", "record_event", "stop", "take_up_cut_runs", "work_folder",
+__all__ = ["AdminRunConflict", "AdminRunError", "FINAL_STATES", "Job", "STATES", "clone", "commit", "current_job",
+           "current_scope", "default_engine", "engine_prompt", "emitter", "events",
+           "follow_up", "get", "listener", "open_graded", "rebuild", "record_event", "stop", "take_up_cut_runs", "work_folder",
            "github_opener",
            "list_jobs", "pr_body", "run", "start", "can_open"]
