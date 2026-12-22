@@ -363,6 +363,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 339 | [A removed layer no longer counts as on the map](#stage-339) | 2026-12-22 | The ledger recorded each layer a tool drew and never learned that one was gone, although the page sends its layers with every request. After a user removed a layer, the model was told it was still there and not to add it again, an answer claiming it passed the map check, and one saying how to put it back was "corrected". Rows now keep the ids of the layers they drew, and `map_control.on_page` reads them against the page: a row names only what is still there, by its name there, and says so when its layer is gone. A client that sends no map state sees no change. Nine lines in `graph.py`. |
 | 340 | [An earlier message can be edited behind the gateway](#stage-340) | 2026-12-22 | With the gateway holding the conversations (`AGENT_GATEWAY_STORAGE=1`), every edit of an earlier message was refused. The agent now decides and cuts what it keeps, says so in the stream's first event, and the gateway cuts the stored conversation before the client sees any of the turn. The gateway uses the conversation and the number from the user's own request, never the agent's. A refused edit cuts nothing. A cut the store refuses is tried again with the turn's record, and the turn is not written after the turns it replaces. |
 | 341 | [A turn's record goes to the conversation the gateway loaded](#stage-341) | 2026-12-22 | The gateway checked who owns the conversation it loads for a turn, then wrote the finished turn to whichever conversation the agent's record named. An agent that had been taken over could append a turn to another user's conversation, which that user's next turn reads as history. The record is now written to the conversation the gateway loaded, and a record that names another is logged. |
+| 342 | [Code runs behind the gateway can write their files](#stage-342) | 2026-12-22 | The code execution service is root and the agent behind the gateway is not, and the service ran each container as itself, without capabilities. A run could not change a file an earlier step or the agent had left, no package installed, and a notebook cell could write nothing. A container now runs as the owner of the directory it works in. A new first step, `shared-files`, also gives the gateway's services what `agent-api` wrote while it was root. Without it no code ran, no file was saved and the daily credit limit stopped counting. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -30154,3 +30155,66 @@ another user's conversation goes to the caller's, and one sent on a turn with pe
 is dropped. On stage 340's code both writes reached the other user's conversation.
 
 Full suites, run together: `rag_pipeline/tests` and `tests/` 7039 passed, 42 skipped, 0 failed.
+
+## Stage 342 — Code runs behind the gateway can write their files {#stage-342}
+
+**Why.** With `docker-compose.gateway.yml`, agent-api runs as `appuser` (uid 1000) and the code
+execution service (G2) runs as root, because it holds the Docker socket. Two things followed.
+
+*The service ran every container as itself,* uid 0 with every capability dropped. Root without
+capabilities has no special access to files, so it cannot write what uid 1000 owns. Measured on
+Docker 29.10, with the service as root and the agent as uid 1000:
+
+| step in one conversation | before | after |
+|---|---|---|
+| a first run writes two files | works | works |
+| the next run overwrites one of them | `Permission denied` | works |
+| a run adds a file to a folder from an earlier step | `Permission denied` | works |
+| a run changes a file the agent wrote | `Permission denied` | works |
+| a run installs a package | `dependency install failed` | works |
+| the next run imports it | `No module named` | works |
+| a notebook cell writes a file | `Permission denied` | works |
+
+The first run also left its directory in the work root for good, because the agent cannot delete what
+is inside a folder root made.
+
+*What agent-api had written while it was root stayed root's.* The model proxy, the fetch proxy and the
+front share its file store and have always been `appuser`. Tried on a store and a work root that a
+root agent had used, the same steps as uid 1000: every code run failed ("work dir unavailable"), no
+file could be saved, and a model call of one coin left the user's day at 1.0 instead of 2.0. The
+ledger logs a failed write and goes on, so the daily limit would have stopped counting with nothing
+said. A new machine has the same trouble with the work root, which Docker creates as root's.
+
+**What.**
+
+- **`_as_owner` in `gateway/code_exec/server.py`.** The container of a run, an install or a notebook
+  kernel runs as the owner of the directory it works in. The owner is read from the disk, not from
+  the request. The executor in `agent_runtime/code_execution.py` did not change. Where the agent
+  starts its own containers, their user is the agent's, as before.
+- **`shared-files` in `docker-compose.yml`,** under the `gateway` profile. It runs once as root, with no
+  network, no variables and no secrets, gives `appuser` whatever is not already its own in the file
+  store and the work root, and ends. The model proxy, the fetch proxy, the front and (with the
+  override) agent-api wait for it. It changes a symlink itself, never what the link points to.
+
+**Why a step of its own.** Starting agent-api as root to do this and then giving up root would keep a
+root container where the override exists to remove one, and the proxies start before it.
+
+**What it does not cover.** The old agent-api goes on running until compose replaces it, which is after
+`shared-files` has ended. A file it writes in between stays root's until the next `up`. That matters
+only for a turn that is running at that moment, which the replacement cuts off anyway.
+
+**Verified.**
+
+- The table above, on real containers: the service in one process as root, the agent in another as
+  uid 1000 with no Docker, the sandbox image with a kernel in it, and a package from a local folder.
+  No run directory was left behind.
+- `shared-files` under compose, with a small image that has the same `appuser`, on a new machine and on
+  the root agent's store and work root. Of 19 files and folders not `appuser`'s, none was left, and
+  a link to a file outside kept that file's owner. The steps then ran as uid 1000: the code run
+  added to the file root's run had written, the file was saved, and the day stood at 2.0 credits.
+- `test_gateway_egress.py` (run, install and kernel) and `test_gateway_own_secrets.py` (every service
+  that writes a shared folder waits for the step, and the step covers every folder agent-api
+  mounts). All fail on stage 341's code.
+- Not run: the whole stack from its own images, which are not built in this environment.
+
+Full suites, run together: `rag_pipeline/tests` and `tests/` 7043 passed, 42 skipped, 0 failed.

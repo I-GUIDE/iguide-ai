@@ -130,6 +130,8 @@ def _services(name: str) -> dict:
 def test_every_gateway_service_in_compose_is_started_with_its_own_secrets():
     gateway = {n: s for n, s in _services("docker-compose.yml").items()
                if "gateway" in (s.get("profiles") or [])}
+    # Given no file and no variable, so it holds no secret to start without (stage 342).
+    assert not {"env_file", "environment"} & set(gateway.pop("shared-files"))
     assert set(gateway) == set(own_secrets.READS)
     for name, service in gateway.items():
         if service["build"]["dockerfile"] == "rag_pipeline/Dockerfile":
@@ -142,6 +144,26 @@ def test_every_gateway_service_in_compose_is_started_with_its_own_secrets():
     for override in ("docker-compose.gateway.yml", "docker-compose.gateway-secrets.yml"):
         for name, service in _services(override).items():
             assert name not in gateway or not {"command", "entrypoint"} & set(service), (override, name)
+
+
+def test_what_root_wrote_is_given_to_the_services_that_are_not_root_before_they_start():
+    """Stage 342. agent-api runs as root until the gateway is used, and the services that share its
+    folders never do. A folder one of them comes to write has to be covered here too."""
+    base, overlay = _services("docker-compose.yml"), _services("docker-compose.gateway.yml")
+    first = base["shared-files"]
+    assert first["user"] == "root" and first["network_mode"] == "none"
+    folders = {v.split(":")[1] for v in first["volumes"]}
+    for folder in folders:                  # the folder itself, then what is in it
+        assert first["command"][-1].count(folder) == 2, folder
+    writers = {n: s for n, s in base.items() if "gateway" in (s.get("profiles") or [])
+               and s.get("user") != "root" and folders & {v.split(":")[1] for v in s.get("volumes", [])}}
+    writers["agent-api"] = overlay["agent-api"]
+    assert set(writers) == {"agent-api", "gateway", "model-proxy", "fetch-proxy"}
+    for name, service in writers.items():
+        assert service["depends_on"]["shared-files"] == {
+            "condition": "service_completed_successfully"}, name
+    assert overlay["agent-api"]["user"] == "appuser"
+    assert {v.split(":")[1] for v in overlay["agent-api"]["volumes"]} == folders
 
 
 def _entrypoint(dockerfile: str) -> list:

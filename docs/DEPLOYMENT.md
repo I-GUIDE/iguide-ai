@@ -184,5 +184,9 @@ code connects to, does not hold the model keys.
   its row.
 - **Put no password inside a URL setting** (`https://user:password@host`). Secrets are recognised by
   the variable's name.
+- **agent-api stops being root.** `shared-files`, which runs once at each `up` and ends, gives `appuser`
+  what root wrote in the file store and in `/tmp/iguide_codeexec`. Check that no turn is running
+  first, as before any recreate: what the old agent-api writes after that step stays root's until the
+  next `up`. Going back to `docker-compose.yml` alone needs nothing, since root can write either.
 - **Users' own keys need a key pair.** `python -m gateway.egress.keys` prints one. The private half
   goes in `gateway.env` and the public half in `.env`.

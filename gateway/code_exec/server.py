@@ -12,7 +12,8 @@ executor creates (``agentexec_*`` run dirs, a workspace's ``.deps``, a run's ``_
 memory, CPU and network posture are the service's settings. So a caller that can reach this
 service can start a sandboxed run over its own work dir, and nothing more: no host path, no
 privileged flag, no other image. The work root is shared with the agent at the same path, as it is
-today between agent-api and the host's Docker.
+today between agent-api and the host's Docker. A container runs as the user who owns the directory it
+mounts, which is the agent's, not as this process, which is root for the Docker socket (stage 342).
 
 Routes::
 
@@ -46,7 +47,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -110,6 +111,18 @@ def _optional(spec: Dict[str, Any], key: str, pattern: str) -> Optional[Path]:
 
 def _deps_cache(spec: Dict[str, Any]) -> Optional[Path]:
     return _optional(spec, "deps_cache", r"agentws_[A-Za-z0-9_.-]+/" + re.escape(ce.DEPS_DIRNAME))
+
+
+def _as_owner(argv: List[str], mounted: Path) -> List[str]:
+    """``argv`` with its container run as the owner of the directory it works in.
+
+    The executor names this process's user. That is root here, and root with every capability
+    dropped cannot write what another user owns: a run could change no file an earlier step or the
+    agent had left, pip could not write its folders, and a notebook's kernel could write nothing.
+    The owner is read from the disk, not from the request."""
+    owner = mounted.stat()
+    argv[argv.index("--user") + 1] = f"{owner.st_uid}:{owner.st_gid}"
+    return argv
 
 
 def _turn(spec: Dict[str, Any]) -> Optional[str]:
@@ -179,8 +192,9 @@ def install(request: Request, spec: Dict[str, Any]) -> JSONResponse:
                                         and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}\.txt", constraints)):
         raise Refused("constraints is a file name under the run's pip directory")
     name = f"agentexec_pip_{uuid.uuid4().hex[:12]}"
-    argv = executor().build_install_argv(work, kept, name, _deps_cache(spec), constraints,
-                                         turn=_turn(spec), egress_profile=_profile(spec))
+    argv = _as_owner(executor().build_install_argv(
+        work, kept, name, _deps_cache(spec), constraints, turn=_turn(spec),
+        egress_profile=_profile(spec)), work)
     try:
         proc = fork_safe.run(argv, capture_output=True, text=True,
                              timeout=ce.DEFAULT_INSTALL_TIMEOUT + 5)
@@ -203,10 +217,10 @@ def start_run(request: Request, spec: Dict[str, Any]) -> JSONResponse:
             raise Refused("entrypoint is a relative path inside the work dir")
     bridge = _optional(spec, "bridge_dir", r"agentexec_[A-Za-z0-9_]+_bridge")
     name = f"agentexec_{uuid.uuid4().hex[:12]}"
-    argv = executor().build_argv(work, name, _deps_cache(spec), entrypoint,
-                                 **({"bridge_dir": bridge} if bridge else {}),
-                                 **({"runtime": True} if spec.get("runtime") else {}),
-                                 turn=_turn(spec), egress_profile=_profile(spec))
+    argv = _as_owner(executor().build_argv(work, name, _deps_cache(spec), entrypoint,
+                                           **({"bridge_dir": bridge} if bridge else {}),
+                                           **({"runtime": True} if spec.get("runtime") else {}),
+                                           turn=_turn(spec), egress_profile=_profile(spec)), work)
     out = tempfile.NamedTemporaryFile(prefix=f"{name}_out_", delete=False)
     err = tempfile.NamedTemporaryFile(prefix=f"{name}_err_", delete=False)
     proc = fork_safe.popen(argv, stdout=out, stderr=err)
@@ -356,9 +370,9 @@ def start_kernel(request: Request, spec: Dict[str, Any]) -> JSONResponse:
         raise Refused("cwd does not exist in the workspace")
     _sweep_kernels()
     name = f"agentkernel_{uuid.uuid4().hex[:12]}"
-    argv = executor().build_kernel_argv(workspace, name, live_kernels.bridge_source(), cwd,
-                                        _deps_cache(spec), turn=_turn(spec),
-                                        egress_profile=_profile(spec))
+    argv = _as_owner(executor().build_kernel_argv(
+        workspace, name, live_kernels.bridge_source(), cwd, _deps_cache(spec), turn=_turn(spec),
+        egress_profile=_profile(spec)), workspace)
     from gateway.code_exec import records
 
     records.note(_turn(spec), name)

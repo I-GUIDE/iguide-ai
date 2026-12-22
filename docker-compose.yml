@@ -194,6 +194,36 @@ services:
     networks:
       - iguide-network
 
+  # The gateway's first step: it runs once, before the services below that write the shared folders,
+  # and ends. agent-api above is root, so everything it has written is root's. Those services are
+  # appuser, and so is agent-api once docker-compose.gateway.yml is used. Without this step none of
+  # them could write there: code runs fail, no file is saved, and the daily credit limit stops
+  # counting (stage 342). A folder Docker has only just created is root's too.
+  #
+  # A file that vanishes while it works is not a failure. Not being able to change the two folders
+  # themselves is, and then the services that wait for it do not start.
+  shared-files:
+    profiles: ["gateway"]
+    build:
+      context: .
+      dockerfile: rag_pipeline/Dockerfile
+    container_name: shared-files
+    logging: *journald-logging
+    user: root
+    network_mode: none
+    healthcheck:
+      disable: true
+    volumes:
+      - agent_chat_files:/app/agent_chat_files
+      - /tmp/iguide_codeexec:/tmp/iguide_codeexec
+    command:
+      - sh
+      - -c
+      - |
+        chown appuser:appuser /app/agent_chat_files /tmp/iguide_codeexec &&
+        { find /app/agent_chat_files /tmp/iguide_codeexec ! -user appuser \
+            -exec chown -h appuser:appuser {} + || true; }
+
   # Gateway G1: the model proxy (gateway/model_proxy). OFF unless started with the profile AND
   # agent-api is pointed at it with AGENT_MODEL_PROXY_URL=http://model-proxy:5056 in .env:
   #
@@ -229,6 +259,9 @@ services:
         required: false
     volumes:
       - agent_chat_files:/app/agent_chat_files
+    depends_on:
+      shared-files:
+        condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5056/health', timeout=5)"]
@@ -289,6 +322,9 @@ services:
         required: false
     volumes:
       - agent_chat_files:/app/agent_chat_files
+    depends_on:
+      shared-files:
+        condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5059/health', timeout=5)"]
@@ -336,6 +372,9 @@ services:
     volumes:
       - agent_chat_files:/app/agent_chat_files
       - code_runs:/var/lib/iguide-code-runs:ro
+    depends_on:
+      shared-files:
+        condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5080/health', timeout=5)"]

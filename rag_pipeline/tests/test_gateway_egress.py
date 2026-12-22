@@ -335,7 +335,7 @@ def service(clean_env, tmp_path):
         time.sleep(0.01)
     url = f"http://127.0.0.1:{sock.getsockname()[1]}"
     clean_env.setenv(ce.SERVICE_ENV, url)
-    yield {"url": url, "root": root, "fake": fake}
+    yield {"url": url, "root": root, "fake": fake, "env": clean_env}
     srv.should_exit = True
 
 
@@ -394,6 +394,45 @@ def test_service_refuses_paths_and_callers_it_should(service, tmp_path):
     assert r.status_code == 400
     assert _call(service, "POST", "/v1/runs/agentexec_nope/signal", {"signal": "USR1"}).status_code == 400
     assert _call(service, "GET", "/health", token=None).status_code == 200
+
+
+@pytest.mark.parametrize("phase", ["run", "install", "kernel"])
+def test_a_container_runs_as_the_owner_of_the_directory_it_works_in(service, phase):
+    """Stage 342. The service is root, for the Docker socket, and the agent that made the directory
+    is not. Root with every capability dropped cannot write the agent's files."""
+    from agent_runtime import live_kernels
+
+    work, workspace = service["root"] / "agentexec_w", service["root"] / "agentws_c"
+    work.mkdir()
+    (workspace / ce.DEPS_DIRNAME).mkdir(parents=True)
+    if os.getuid() == 0:                    # so that the owner is not the user running the tests
+        os.chown(work, 4321, 4321)
+        os.chown(workspace, 4321, 4321)
+    service["env"].setattr(ce, "_host_user", lambda: "0:0")     # what the service itself is
+    started = []
+
+    class Kernel:
+        def __init__(self, argv):
+            started.append(argv)
+
+        def alive(self):
+            return True
+
+        def close(self):
+            pass
+
+    service["env"].setattr(live_kernels, "PipeProcess", Kernel)
+    cache = str(workspace / ce.DEPS_DIRNAME)
+    path, body, mounted = {
+        "run": ("/v1/runs", {"work": str(work), "deps_cache": cache}, work),
+        "install": ("/v1/install", {"work": str(work), "deps_cache": cache, "deps": ["cowsay"]}, work),
+        "kernel": ("/v1/kernels", {"workspace": str(workspace), "deps_cache": cache}, workspace)}[phase]
+    r = _call(service, "POST", path, body)
+    assert r.status_code == 200, r.text
+    argv = (started or service["fake"].argvs)[-1]
+    assert f"{mounted}:/work:rw" in argv
+    owner = mounted.stat()
+    assert argv[argv.index("--user") + 1] == f"{owner.st_uid}:{owner.st_gid}" != "0:0"
 
 
 # --- each user's environment, per run (plan step 2, Stage G2.1) ------------------------------------

@@ -1351,6 +1351,11 @@ then becomes the service. Add a secret a gateway service newly reads to its row,
 starts without it and says so in its first log line. A new gateway service needs a row and the same
 start command; `test_gateway_own_secrets.py` fails without them.
 
+**`shared-files` runs before the gateway's services and gives them what root wrote** (stage 342).
+agent-api is root without the gateway and `appuser` with it. A folder that agent-api comes to share
+with another service has to be in that step as well, or the services behind the gateway cannot write
+it.
+
 **G1, the model proxy** (`gateway/model_proxy/`, Stage G1). `AGENT_MODEL_PROXY_URL` points every
 OpenAI-compatible client the agent builds at `<proxy>/<provider>/v1` (OpenAI, Lumen, AnvilGPT,
 vLLM) with a placeholder key. The proxy holds the real keys, charges each call to the existing
@@ -1394,6 +1399,9 @@ agent needs no Docker socket (`docker-compose.gateway.yml`).
   to the run's stderr from the log.
 - **The service accepts paths, never an argv.** Anything new it has to mount must be validated
   under the work root in `gateway/code_exec/server.py`, not passed through.
+- **A container the service starts runs as the owner of the directory it works in** (`_as_owner`,
+  stage 342). The service is root and the agent is not, and root with no capabilities cannot write
+  the agent's files. A new kind of container it starts goes through the same function.
 - **Per user** (`AGENT_CODE_EXEC_EGRESS_PROFILES`, Stage G2.1): each run carries its user's level and
   hosts from `compute_env.effective()` in a profile file the proxy reads and the run cannot reach.
   Squid then asks `allow_helper.py` per request, for the CONNECT host and the SNI. A profile that
