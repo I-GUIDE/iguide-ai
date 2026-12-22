@@ -415,7 +415,8 @@ def probe(request: Request, spec: Dict[str, Any]) -> JSONResponse:
 #
 # The service holds the container, as it holds a run's; the agent sends and receives the kernel's
 # lines over HTTP (agent_runtime/live_kernels.ServiceChannel). The container is built here from
-# paths, as a run's is: the conversation's workspace (``agentws_*``) and its dependency cache.
+# paths, as a run's is: the kernel's own copy of the conversation's folder, which the agent keeps
+# (``agentws_kernel_*``, stage 360), and the conversation's dependency cache.
 
 _kernels: Dict[str, Dict[str, Any]] = {}
 _KERNEL_LINES = 100

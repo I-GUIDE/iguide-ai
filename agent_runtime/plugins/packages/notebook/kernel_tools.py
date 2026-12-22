@@ -203,6 +203,7 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
         if installed:
             protocol.execute(kernel.channel, "__import__('importlib').invalidate_caches()",
                              kernel.session, 30, silent=True)
+        not_carried = kernel.exchange()
         before = _snapshot(ws)
         for i in picked:
             left = budget - (time.monotonic() - started)
@@ -238,6 +239,7 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
                     error["hint"] = hint
                     notes.insert(0, hint)
                 break
+        not_carried |= kernel.exchange()
         files = _offered(ws, before, rel)
     finally:
         kernel.touch()
@@ -281,6 +283,10 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
         where = getattr(live.channel, "where", "")
         notes.append(f"this kernel runs on the {live.backend}, with its packages and network; a file a "
                      f"cell writes is there{f' (in {where})' if where else ''}, not in the working directory")
+    if not_carried:
+        names = sorted(not_carried)
+        notes.append("the kernel works in a copy of the working directory, and these files could not be "
+                     f"copied between the two: {', '.join(names[:10])}" + (" and more" if names[10:] else ""))
     if stale:
         out["not_written"] = {"cells": stale, "why": "the cell was edited while it ran"}
     if files:

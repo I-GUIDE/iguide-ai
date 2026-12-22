@@ -34,6 +34,7 @@ HELD_PATHS = {
     "gateway/front/app.py": "the gateway",
     "sandbox/Dockerfile": "the sandbox",
     "agent_runtime/code_execution.py": "the sandbox",
+    "agent_runtime/live_kernels.py": "the sandbox",
 }
 
 REFUSED_PATHS = {

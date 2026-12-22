@@ -76,8 +76,9 @@ def _containers() -> list:
 
 
 def _exercise(executor) -> dict:
-    """One notebook through the kernel: state across calls, a magic, a shell line, a write into
-    the workspace, no network, a timed-out cell interrupted, restart and shutdown."""
+    """One notebook through the kernel: state across calls, a magic, a shell line, files both ways
+    between its folder and the conversation's, no network, a timed-out cell interrupted, restart and
+    shutdown."""
     t = {x.name: x for x in nbp.make_notebook_tools(SESSION, None, executor=executor)}
     others = set(_containers())          # another process's kernels are not this test's
 
@@ -88,7 +89,8 @@ def _exercise(executor) -> dict:
                 "%time s = df['a'].mean()\nprint('mean', s)", "!echo shell-in-container",
                 "df.to_csv('out.csv')", "import urllib.request\nurllib.request.urlopen('https://pypi.org', timeout=5)",
                 "import time\ntime.sleep(300)", "int(s)",
-                "import matplotlib.pyplot as plt\nplt.plot([1, 2, 3])\nplt.show()"]:
+                "import matplotlib.pyplot as plt\nplt.plot([1, 2, 3])\nplt.show()",
+                "!cat given.txt && rm given.txt && ln -s /etc/hostname link.txt"]:
         assert call("notebook_edit", path="a.ipynb", action="insert", source=src)["ok"]
     timings = {}
     t0 = time.monotonic()
@@ -103,7 +105,8 @@ def _exercise(executor) -> dict:
     text = " ".join(o.get("text", "") for c in rest["ran"] for o in c["outputs"])
     assert "Wall time" in text and "shell-in-container" in text, rest
     assert [f["filename"] for f in rest["files"]] == ["out.csv"]
-    assert (ce.session_workspace_dir(SESSION) / "out.csv").is_file(), "written into the workspace itself"
+    ws = ce.session_workspace_dir(SESSION)
+    assert (ws / "out.csv").is_file(), "carried into the conversation's folder"
     net = call("notebook_execute", path="a.ipynb", cells="5")
     assert net["error"] and net["error"]["ename"] in ("URLError", "OSError", "gaierror"), \
         f"the kernel's container has no network: {net['error']}"
@@ -116,6 +119,10 @@ def _exercise(executor) -> dict:
     plot = call("notebook_execute", path="a.ipynb", cells="8")
     assert any("image" in o for o in plot["ran"][0]["outputs"]), \
         f"a figure reaches the notebook from the container's kernel: {plot['ran'][0]['outputs']}"
+    (ws / "given.txt").write_text("from another tool")
+    given = call("notebook_execute", path="a.ipynb", cells="9")
+    assert "from another tool" in str(given["ran"][0]["outputs"]), given
+    assert not (ws / "given.txt").exists() and not os.path.lexists(ws / "link.txt")
     t0 = time.monotonic()
     assert "restarted" in call("notebook_kernel", path="a.ipynb", action="restart")["note"]
     timings["restart_s"] = round(time.monotonic() - t0, 1)
@@ -127,6 +134,7 @@ def _exercise(executor) -> dict:
             break
         time.sleep(0.5)
     assert not set(_containers()) - others, "shutdown removes the container (--rm)"
+    assert not list(ws.parent.glob("agentws_kernel_*")), "and the kernel's folder"
     return timings
 
 

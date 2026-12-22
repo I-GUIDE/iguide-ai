@@ -75,6 +75,52 @@ def test_cells_run_one_call_at_a_time_and_keep_their_state():
 
 
 @kernel
+def test_a_kernel_works_in_its_own_copy_of_the_working_directory():
+    """Stage 360: the conversation's folder is the host's alone, and both have the same files at
+    every call."""
+    t = tools()
+    ws = session_workspace_dir(SESSION).resolve()
+    (ws / "given.csv").write_text("from an upload")
+    build(t, ["import os\nprint(os.getcwd(), open('given.csv').read(), sep='|')",
+              "open('made.csv', 'w').write('x')\nos.remove('given.csv')",
+              "print(sorted(p for p in os.listdir() if p.endswith('.csv')), open('late.csv').read())"])
+    own, given = "".join(call(t["notebook_execute"], path="a.ipynb", cells="0")["ran"][0]["outputs"][0]["text"]).split("|")
+    own = Path(own)
+    assert given.strip() == "from an upload"
+    assert own != ws and own.parent == ws.parent
+    got = call(t["notebook_execute"], path="a.ipynb", cells="1")
+    assert [f["filename"] for f in got["files"]] == ["made.csv"]
+    assert (ws / "made.csv").exists() and not (ws / "given.csv").exists()
+    (ws / "late.csv").write_text("from another tool")
+    got = call(t["notebook_execute"], path="a.ipynb", cells="2")
+    assert got["ran"][0]["outputs"][0]["text"].strip() == "['late.csv', 'made.csv'] from another tool"
+    assert "notes" not in got
+    call(t["notebook_kernel"], path="a.ipynb", action="shutdown")
+    assert not own.exists() and (ws / "made.csv").exists()
+
+
+@kernel
+def test_what_a_cell_wrote_before_its_kernel_died_is_kept():
+    t = tools()
+    build(t, ["open('last.csv', 'w').write('x')\nimport os, time\nos.kill(os.getpid(), 9)\ntime.sleep(60)"])
+    got = call(t["notebook_execute"], path="a.ipynb", cells="0")
+    assert got["error"]["ename"] == "KernelDied" and got["kernel"] == {"state": "none"}
+    assert [f["filename"] for f in got["files"]] == ["last.csv"]
+    ws = session_workspace_dir(SESSION)
+    assert (ws / "last.csv").exists()
+    assert [p.name for p in ws.parent.glob("agentws_kernel_*")] == [], "and its folder is gone with it"
+
+
+@kernel
+def test_a_file_that_was_not_carried_over_is_named(monkeypatch):
+    t = tools()
+    build(t, ["1"])
+    monkeypatch.setattr(live_kernels.KernelFolder, "exchange", lambda self, last=False: {"big.tif"})
+    got = call(t["notebook_execute"], path="a.ipynb", cells="0")
+    assert got["ok"] and any("could not be copied" in n and "big.tif" in n for n in got["notes"])
+
+
+@kernel
 def test_a_new_kernel_says_the_earlier_cells_have_not_run_in_it():
     t = tools()
     build(t, ["z = 5", "z + 1"])
@@ -112,10 +158,11 @@ def test_a_name_error_after_a_restart_names_the_cells_that_have_not_run():
 @kernel
 def test_a_cell_past_its_time_is_interrupted_and_the_kernel_keeps_its_state():
     t = tools()
-    build(t, ["keep = 7", "import time\ntime.sleep(120)", "keep"])
+    build(t, ["keep = 7", "import time\nopen('so_far.csv', 'w').write('x')\ntime.sleep(120)", "keep"])
     assert call(t["notebook_execute"], path="a.ipynb", cells="0")["ok"]
     got = call(t["notebook_execute"], path="a.ipynb", cells="1", timeout_seconds=10)
     assert got["timed_out"]["cell"] == 1 and any("interrupted" in n for n in got["notes"])
+    assert [f["filename"] for f in got["files"]] == ["so_far.csv"], "what it wrote until then is kept"
     assert call(t["notebook_execute"], path="a.ipynb", cells="2")["ran"][0]["outputs"][0]["text"] == "7"
 
 
@@ -158,8 +205,8 @@ def test_idle_kernels_are_reaped(monkeypatch):
 
 # --- the container -------------------------------------------------------------------------------
 
-def test_the_docker_kernel_keeps_the_run_posture_and_mounts_the_workspace(tmp_path):
-    ws, deps = tmp_path / "agentws_x", tmp_path / "agentws_x" / ".deps"
+def test_the_docker_kernel_keeps_the_run_posture_and_mounts_its_folder(tmp_path):
+    ws, deps = tmp_path / "agentws_kernel_x", tmp_path / "agentws_x" / ".deps"
     argv = DockerCodeExecutor(image="img").build_kernel_argv(ws, "agentkernel_1", "SRC", "sub", deps)
     assert argv[:4] == ["docker", "run", "-i", "--rm"]
     for flag in (["--network", "none"], ["--read-only"], ["--cap-drop", "ALL"]):

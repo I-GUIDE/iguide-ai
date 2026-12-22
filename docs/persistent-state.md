@@ -541,6 +541,10 @@ The container is ephemeral (`--rm`, that is the sandbox); the **workspace is not
 turn can build on what the last one wrote instead of re-uploading it. `.deps/` inside holds the
 conversation's dependency cache, bind-mounted read-only into runs.
 
+A notebook's live kernel works in a copy of its conversation's folder, `agentws_kernel_<random>`, which
+goes with the kernel (stage 360). At most `AGENT_NOTEBOOK_KERNELS_MAX` (6) of them exist for one agent.
+One whose agent ended without shutting it down stays until the sweep takes it.
+
 Swept on `AGENT_CODE_EXEC_WS_TTL_HOURS` (default **72**), throttled to one walk per
 `SWEEP_INTERVAL_S` = 600 s because every `execute_code` resolves a workspace and globbing the root
 each time is pure waste. ~24 workspaces, 5.3 GB.

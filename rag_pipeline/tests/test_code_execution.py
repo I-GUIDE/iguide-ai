@@ -659,6 +659,26 @@ def test_deps_cache_is_mounted_not_copied(tmp_path, monkeypatch):
     assert not (work / DEPS_DIRNAME).exists()
 
 
+def test_the_cache_is_not_looked_through(tmp_path, monkeypatch):
+    """With 20,000 installed files, every run spent 0.3 s walking what it then left out (stage 360)."""
+    import os
+
+    from agent_runtime.code_execution import DEPS_DIRNAME, _copy_tree, _stat_map
+
+    ws, work = tmp_path / "ws", tmp_path / "work"
+    (ws / DEPS_DIRNAME / "numpy").mkdir(parents=True)
+    (ws / "data" / DEPS_DIRNAME).mkdir(parents=True)
+    (ws / "data" / DEPS_DIRNAME / "mine.txt").write_text("a folder of the user's that has the name")
+    (ws / "a.csv").write_text("x")
+    work.mkdir()
+    looked_at, real = [], os.scandir
+    monkeypatch.setattr(os, "scandir", lambda path: looked_at.append(str(path)) or real(path))
+    assert set(_stat_map(ws)) == {"a.csv", os.path.join("data", DEPS_DIRNAME, "mine.txt")}
+    _copy_tree(ws, work)
+    assert (work / "data" / DEPS_DIRNAME / "mine.txt").exists()
+    assert looked_at and not [p for p in looked_at if p.startswith(str(ws / DEPS_DIRNAME))]
+
+
 def test_no_session_means_no_cache_mount():
     """graph_runtime wires execute_code with no session; it must behave exactly as before."""
     ex = DockerCodeExecutor(image="img:test")

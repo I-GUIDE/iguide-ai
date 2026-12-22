@@ -382,6 +382,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 357 | [A change goes on after its pull request is open](#stage-357) | 2026-12-22 | A proposed change was final for admin mode, so what came back from its review had to be done outside the agent. The page now shows what became of the pull request: comments, GitHub's checks, a conflict, a commit of somebody else's. An admin hands any of it to the engine, the result is checked like the first version, and it goes on the same pull request as its next commit |
 | 358 | [Files go along with a request for a change](#stage-358) | 2026-12-22 | A request for a change took words only, so a tool that reads somebody's table was written without a look at the table. Files now go along with a request or a message. The engine reads them: a text, a document, a table, a map layer. It puts one into the change only by a step of its own, and the report names it to whoever proposes and reviews the change |
 | 359 | [Admins' own GitHub accounts behind the gateway](#stage-359) | 2026-12-22 | Connecting a GitHub account needs a secret that the agent may not hold behind the gateway, so there every pull request could open only in one shared name. The gateway now keeps the accounts. It sends an admin's along with that admin's own requests, and the agent keeps in memory only a token that runs out |
+| 360 | [A live notebook kernel works in a copy](#stage-360) | 2026-12-22 | A notebook's kernel had the conversation's own folder mounted, and its code goes on working while the host reads and writes files there by path. In the moment between the host's look at a path and its use, a cell could put a link in its place. A kernel now keeps a copy of the folder, as a run does. What changed on either side is carried over before a call's cells and after them |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31245,3 +31246,49 @@ the file store or in the agent's environment.
 token refreshed at the gateway, a disconnected account, and headers from somebody else. `test_github_link.py`: a changed key.
 `test_admin_pull.py`: an opening that was cut and asked for again. Six breaks made on purpose each failed a test. Full
 suite: 7293 passed, 48 skipped, none failed.
+
+## Stage 360 — A live notebook kernel works in a copy {#stage-360}
+
+**Why.** Stage 352 took the links that sandboxed code leaves out of the host's way, in two places: where a conversation's folder is
+handed out, and where a whole folder is copied. About 25 other places read or write one file there. They look at its path, and then they open
+it. A run works in a copy, so none of its code is there at that moment. A notebook's live kernel had the folder itself, and
+its code goes on between two calls and while other tools work. It could put a link in the place of the file in between, and the host
+would have read, or written over, a file of its own.
+
+**What.** A kernel in the sandbox works in a copy of the conversation's folder too, and keeps it for as long as it lives
+(`live_kernels.KernelFolder`). `exchange` carries over what changed since the last time, before the cells of a call run and after them:
+first what the kernel did goes to the conversation's folder, then what others did there comes in.
+
+- The host copies by descriptor and follows no link. So the conversation's folder holds only what the host wrote, and none of the 25
+  places had to change.
+- A file that a cell deleted is deleted in the conversation's folder too, unless somebody changed it there since. Without that, the
+  journal that a database leaves behind for a moment would lie beside a newer database, and a folder that a notebook empties at its top would
+  be full again for the next kernel. A folder that a cell made unreadable has lost no file.
+- What could not be copied, because the disk is full for one, is named in the result and tried again at the next call. The
+  older copy on the other side never takes its place.
+- When a kernel is shut down, dies, or is idle for too long, what it did since its last call is carried over and its folder is removed.
+- A kernel on the hub has the hub's files, as before. The code execution service needed no change.
+- The gate holds a change to `live_kernels.py` for the owner of the sandbox, as it does one to `code_execution.py`.
+
+**What a notebook notices.** What a cell writes is there for other tools when the call ends, not while it runs. When a cell and
+another tool change the same file during one call, the cell's stays. Two notebooks of a conversation get each other's files at
+each call, but a file that one of them deleted stays in the other's running kernel.
+
+**Found on the way.** Every run looked through all the packages installed for its conversation, only to leave them out of the copy. With 20,000
+such files that took 297 ms, and now 2 ms.
+
+**What it costs.** An exchange, of which a call has two, takes 1.4 ms with 20 files, 4.3 ms with 200 and 86 ms with 5,000. A new
+kernel copies everything once: 120 ms for a file of 300 MB. Each kernel needs the disk space of its conversation's folder, for six kernels at most.
+
+**Seen** in containers with a real kernel: started by the agent, by the code execution service, and by the service for an agent that is not
+root and has no Docker. Files went both ways, one that only its owner may read among them. A cell's link stayed in its own folder. A cell that ran
+out of time and a kernel that was killed kept what they had written, and no folder was left.
+
+**What it leaves.** A kernel whose agent was killed leaves its folder until the sweep of old workspaces takes it, after 72 hours. What it
+wrote since its last call is then lost, which before was in the conversation's folder.
+
+**Tests.** `test_sandbox_kernel_folder.py`: what is carried over, deleted, refused and tried again, and what a container is given.
+`test_live_kernel.py`: the same with a real kernel, and a cell that is stopped and one that kills its kernel. `test_live_kernel_docker.py` (opt in): in
+containers. `test_code_execution.py`: the package cache is not walked. Thirteen breaks made on purpose each failed a test; a
+fourteenth failed none, and the line it broke was not needed and is gone. Full suite: 7305 passed, 51 skipped, none failed. (It has no Jupyter kernel
+here, so the tests that need one ran by themselves: 66 passed.)

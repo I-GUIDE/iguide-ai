@@ -72,8 +72,8 @@ def test_the_runs_record_is_not_written_through_a_link(outside, monkeypatch):
     assert outside.read_text() == "the host's"
 
 
-def test_a_link_a_live_kernel_left_is_gone_before_anything_uses_the_folder(tmp_path, outside):
-    """A kernel has the conversation's folder itself, so its links are there without a run."""
+def test_a_link_in_the_conversations_folder_is_gone_before_anything_uses_it(tmp_path, outside):
+    """No sandboxed code has that folder itself since stage 360. This holds if something ever does."""
     folder = ce.session_workspace_dir(S)
     (folder / "data").mkdir()
     (folder / "data" / "deep.txt").symlink_to(outside)
@@ -92,7 +92,7 @@ def test_a_link_a_live_kernel_left_is_gone_before_anything_uses_the_folder(tmp_p
 
 
 def test_no_link_is_followed_that_appears_after_the_check(tmp_path, outside):
-    """What a live kernel can do between the look at a path and its use."""
+    """What a live kernel can do in its folder between the look at a path and its use."""
     folder = ce.session_workspace_dir(S)
     (folder / "out.txt").symlink_to(outside)
     (folder / "elsewhere").symlink_to(tmp_path)

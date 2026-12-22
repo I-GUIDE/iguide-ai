@@ -9,12 +9,15 @@ ones left, as in Jupyter.
 ``execute_code`` uses:
 
 - Docker (``DockerCodeExecutor.build_kernel_argv``): the run's posture, network included, held
-  open with ``docker run -i``. The conversation's workspace is mounted itself, read-write, so a
-  file a cell writes is in the workspace at once; the dependency cache stays read-only.
+  open with ``docker run -i``. The dependency cache stays read-only.
 - the code execution service (gateway G2, ``AGENT_CODE_EXEC_SERVICE_URL``): the same container,
   started and held by the service (``/v1/kernels``), so the agent still needs no Docker socket.
 - local (``AGENT_CODE_EXEC_BACKEND=local``, development only, not a sandbox): a child process of
   the agent's own Python, which then needs ``ipykernel``.
+
+**Its files.** A kernel works in a copy of the conversation's folder, as a run does, and keeps it
+for as long as it lives (``KernelFolder``, stage 360). What changed on either side is carried over
+before a call's cells run and after them.
 
 **How the agent reaches it.** The container has no network, so the kernel's ZMQ ports cannot be
 reached from outside. ``kernel_bridge.py`` runs in the container beside the kernel and relays the
@@ -32,9 +35,12 @@ tool says so.
 from __future__ import annotations
 
 import collections
+import contextlib
 import json
 import logging
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -43,7 +49,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
 
 from agent_runtime import fork_safe
 
@@ -295,6 +301,86 @@ class ServiceChannel(_Lines):
             pass
 
 
+# --- its files ---------------------------------------------------------------------------------
+
+def _is_gone(path: Path) -> bool:
+    """Whether no file is there. One that cannot be looked at is not gone."""
+    try:
+        return not stat.S_ISREG(os.stat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+
+
+class KernelFolder:
+    """A sandboxed kernel's own copy of the conversation's folder (stage 360).
+
+    A kernel outlives a call, so its code can work while the host reads and writes files. In the
+    conversation's own folder it could put a link in the place of a file between the host's look at
+    it and its use. Here the host copies by descriptor, following no link (``_copy_tree``), and the
+    conversation's folder holds only what the host wrote."""
+
+    def __init__(self, workspace: Path) -> None:
+        self.workspace = Path(workspace).resolve()
+        # Named as the conversations' folders are: the code execution service mounts no other, and
+        # their sweep takes one that an agent left behind when it ended.
+        self.path = Path(tempfile.mkdtemp(prefix="agentws_kernel_", dir=self.workspace.parent))
+        #: For each of the two, its files as they were the last time.
+        self._seen: Dict[Path, Dict[str, Tuple[int, int]]] = {self.path: {}, self.workspace: {}}
+        self._lock = threading.Lock()
+
+    def exchange(self, last: bool = False) -> Set[str]:
+        """Carry over what changed since the last time: first what the kernel did goes to the
+        conversation's folder, where it replaces what is there, then what others did there comes in
+        (not the ``last`` time). Names what could not be copied."""
+        from agent_runtime import code_execution as ce
+
+        with self._lock:
+            if not (self.path.is_dir() and self.workspace.is_dir()):
+                return set()
+            os.utime(self.path)                          # in use, for the sweep
+            ce.drop_links(self.path)
+            self._delete_what_the_kernel_deleted()
+            failed = self._carry(self.path, self.workspace)
+            return failed if last else failed | self._carry(self.workspace, self.path)
+
+    def _carry(self, src: Path, dst: Path) -> Set[str]:
+        from agent_runtime import code_execution as ce
+
+        now, before = ce._stat_map(src), self._seen[src]
+        same = {rel for rel, sig in now.items() if before.get(rel) == sig}
+        failed = ce._copy_tree(src, dst, skip=same) if len(same) < len(now) else set()
+        self._seen[src] = {rel: sig for rel, sig in now.items() if rel not in failed}
+        copied = now.keys() - same - failed
+        if copied:
+            there = ce._stat_map(dst)
+            self._seen[dst].update({rel: there[rel] for rel in copied if rel in there})
+        return failed
+
+    def _delete_what_the_kernel_deleted(self) -> None:
+        """A file that a cell deleted goes from the conversation's folder too, unless it was changed
+        there since. (A folder that a cell made unreadable has lost no files.)"""
+        from agent_runtime import code_execution as ce
+
+        gone = [rel for rel in self._seen[self.path].keys() - ce._stat_map(self.path).keys()
+                if _is_gone(self.path / rel)]
+        if not gone:
+            return
+        seen, there = self._seen[self.workspace], ce._stat_map(self.workspace)
+        for rel in gone:
+            if rel in there and there[rel] == seen.get(rel):
+                with contextlib.suppress(OSError):
+                    (self.workspace / rel).unlink()
+
+    def close(self) -> None:
+        """Once the kernel has ended: keep what it did since the last call, and remove the folder."""
+        failed = self.exchange(last=True)
+        if failed:
+            logger.warning("not kept from a notebook's kernel: %s", ", ".join(sorted(failed)[:10]))
+        shutil.rmtree(self.path, ignore_errors=True)
+
+
 # --- starting one ------------------------------------------------------------------------------
 
 def _launch(executor: Any, workspace: Path, cwd: str, deps_cache: Optional[Path]) -> KernelChannel:
@@ -371,6 +457,7 @@ class LiveKernel:
     lock: threading.Lock = field(default_factory=threading.Lock)
     executed: int = 0              # cells run since the kernel (re)started
     ran: set = field(default_factory=set)   # which cells (by index) ran since then
+    folder: Optional[KernelFolder] = None   # None: it runs elsewhere, where the files are its own
 
     @property
     def backend(self) -> str:
@@ -378,6 +465,9 @@ class LiveKernel:
 
     def touch(self) -> None:
         self.last_used = time.monotonic()
+
+    def exchange(self) -> Set[str]:
+        return self.folder.exchange() if self.folder else set()
 
     def status(self) -> Dict[str, Any]:
         now = time.monotonic()
@@ -416,16 +506,23 @@ def start(workspace: Path, path: str, *, executor: Any = None,
     evicted = _make_room()
     parent = Path(path).parent.as_posix()
     cwd = "" if parent in (".", "") else parent.strip("/")
-    backend = chosen_backend()
-    if backend == SANDBOX:
-        channel = _launch(executor, Path(workspace), cwd, deps_cache)
-    elif backend in LAUNCHERS:
-        channel = LAUNCHERS[backend](Path(workspace), str(path))
-    else:
-        raise KernelUnavailable(f"{BACKEND_ENV}={backend!r} names no kernel backend; known: "
-                                f"{', '.join([SANDBOX, *sorted(LAUNCHERS)])}")
-    _wait_ready(channel, START_SECONDS)
-    kernel = LiveKernel(key=_key(workspace, path), channel=channel)
+    backend, folder = chosen_backend(), None
+    try:
+        if backend == SANDBOX:
+            folder = KernelFolder(workspace)
+            folder.exchange()
+            channel = _launch(executor, folder.path, cwd, deps_cache)
+        elif backend in LAUNCHERS:
+            channel = LAUNCHERS[backend](Path(workspace), str(path))
+        else:
+            raise KernelUnavailable(f"{BACKEND_ENV}={backend!r} names no kernel backend; known: "
+                                    f"{', '.join([SANDBOX, *sorted(LAUNCHERS)])}")
+        _wait_ready(channel, START_SECONDS)
+    except BaseException:
+        if folder:
+            folder.close()
+        raise
+    kernel = LiveKernel(key=_key(workspace, path), channel=channel, folder=folder)
     with _LOCK:
         _KERNELS[kernel.key] = kernel
     _ensure_reaper()
@@ -442,6 +539,8 @@ def shutdown(workspace: Path, path: str) -> bool:
         kernel.channel.close()
     except Exception:  # noqa: BLE001 - it is going either way
         pass
+    if kernel.folder:
+        kernel.folder.close()
     return True
 
 

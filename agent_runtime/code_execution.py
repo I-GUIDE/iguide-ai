@@ -30,6 +30,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -38,7 +39,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, List, Optional, Set, Tuple
 
 from agent_runtime.extraction_flag import extraction_enabled
 # Children are started through fork_safe, never subprocess directly: on macOS a fork of this
@@ -1401,7 +1402,7 @@ def drop_links(folder: Path) -> None:
 
 def _open_in(folder: Path, rel: Path, flags: int) -> int:
     """``folder/rel``, opened from one folder to the next so that no link on the way is followed, not
-    even one put there since the path was looked at: a live kernel has the workspace mounted."""
+    even one put there since the path was looked at: a live kernel writes in its folder at any time."""
     at = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
     try:
         for part in rel.parts[:-1]:
@@ -1632,33 +1633,38 @@ def resolve_workspace_file(session: Optional[str], path: str) -> Path:
 
 
 def _stat_map(directory: Path) -> Dict[str, Tuple[int, int]]:
-    """(size, mtime_ns) per relative path — used to tell new/changed files from carried ones."""
+    """(size, mtime_ns) per relative path — used to tell new/changed files from carried ones. Without
+    the package cache: it is mounted, never carried, and can hold tens of thousands of files."""
     out: Dict[str, Tuple[int, int]] = {}
-    for p in directory.rglob("*"):
-        if p.is_file():
-            try:
-                st = p.stat()
-                out[str(p.relative_to(directory))] = (st.st_size, st.st_mtime_ns)
-            except OSError:
-                continue
+    for at, dirs, names in os.walk(directory):
+        below = os.path.relpath(at, directory)
+        if below == ".":
+            dirs[:], names = [[n for n in found if n not in RESERVED_DIRS] for found in (dirs, names)]
+        for name in names:
+            with contextlib.suppress(OSError):
+                st = os.stat(os.path.join(at, name))
+                if stat.S_ISREG(st.st_mode):
+                    out[name if below == "." else os.path.join(below, name)] = (st.st_size, st.st_mtime_ns)
     return out
 
 
-def _copy_tree(src: Path, dst: Path, *, skip: Optional[set] = None) -> None:
-    """Copy the files of ``src`` into ``dst``. A link inside a folder stands for the file it names;
-    one that leads out of it is no file of the folder's, on either side."""
+def _copy_tree(src: Path, dst: Path, *, skip: Optional[Collection[str]] = None) -> Set[str]:
+    """Copy the files of ``src`` into ``dst``, and name those that could not be copied. A link inside a
+    folder stands for the file it names; one that leads out of it is no file of the folder's, on
+    either side."""
     src, dst = src.resolve(), dst.resolve()
-    for p in src.rglob("*"):
-        if not p.is_file():
-            continue
-        rel = str(p.relative_to(src))
-        if (skip and rel in skip) or rel.split(os.sep)[0] in {"__pycache__", DEPS_DIRNAME, PIPTMP_DIRNAME}:
+    failed: Set[str] = set()
+    for rel in _stat_map(src):
+        if skip and rel in skip:
             continue
         try:
-            _copy_file(src, Path(os.path.realpath(p)).relative_to(src),
+            _copy_file(src, Path(os.path.realpath(src / rel)).relative_to(src),
                        dst, Path(os.path.realpath(dst / rel)).relative_to(dst))
-        except (OSError, ValueError):                    # ValueError: a link out of the folder
+        except (FileNotFoundError, ValueError):          # deleted since; a link out of the folder
             continue
+        except OSError:
+            failed.add(rel)
+    return failed
 
 
 def _copy_file(src: Path, source: Path, dst: Path, target: Path) -> None:
@@ -2163,12 +2169,11 @@ class DockerCodeExecutor(CodeExecutor):
                           user_deps: Optional[Path] = None) -> List[str]:
         """A live notebook kernel (stage 210): the run posture, held open with ``-i``.
 
-        The same limits, read-only root, dropped capabilities and network as a run. Two
-        differences, both because the kernel outlives a call: the conversation's workspace is
-        mounted itself rather than a per-run copy, so what a cell writes is in the workspace at
-        once, and the container's stdin and stdout carry the kernel protocol
-        (``agent_runtime/kernel_bridge.py``, passed as ``source``). The dependency cache stays
-        read-only, as in a run."""
+        The same limits, read-only root, dropped capabilities and network as a run. The difference
+        is that the kernel outlives a call: ``workspace`` is its own copy of the conversation's
+        folder for as long as it lives (``live_kernels.KernelFolder``), and the container's stdin
+        and stdout carry the kernel protocol (``agent_runtime/kernel_bridge.py``, passed as
+        ``source``). The dependency cache stays read-only, as in a run."""
         egress = egress_args(name, turn, egress_profile, phase="run")
         argv = [
             "docker", "run", "-i", "--rm", "--init", "--name", name,

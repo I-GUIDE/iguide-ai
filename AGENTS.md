@@ -957,8 +957,9 @@ schools.geojson succeeded and the file existed nowhere afterwards. S30.8 has the
 that the host reads and writes as itself, so a link there would lead it to a file of its own. Get a
 conversation's folder from `session_workspace_dir`, which drops the links that lead out of it, and copy a
 whole one with `_copy_tree`. A new folder that a container can write needs `drop_links` when the container
-has ended and before the host reads it. A single file is still checked and then opened, and a live kernel
-can put a link there in between (open: a kernel that works in a copy).
+has ended and before the host reads it. **Never mount a conversation's folder in a container** (stage 360).
+About 25 places look at a path in it and then open the file, which is safe only while no sandboxed code has
+the folder itself: a run works in a copy, and a live kernel in one that it keeps.
 
 **Children start through `agent_runtime.fork_safe.run`, never `subprocess` directly.** On macOS,
 once the agent process has reprojected anything, a `fork()` of it can die before `exec`: PROJ's
@@ -1028,12 +1029,13 @@ suppress the reinstall for the life of the conversation. Both evictions rename t
 aside before deleting it, because another run of the same conversation may have it mounted into
 a live container — the analysis peer and the code peer share the `::codeexec` session.
 
-**A notebook can have a live kernel, and the kernel mounts the workspace itself** (stage 210,
-`agent_runtime/live_kernels.py`). `notebook_execute` runs cells in an IPython kernel kept alive in
+**A notebook can have a live kernel, which keeps a copy of the conversation's folder** (stages 210 and
+360, `agent_runtime/live_kernels.py`). `notebook_execute` runs cells in an IPython kernel kept alive in
 the sandbox, one per notebook, reaped when idle. The container keeps `--network none`:
-`kernel_bridge.py` runs inside it and relays the kernel protocol over its stdin and stdout. Unlike a
-run, it mounts the conversation's workspace read-write rather than a copy, because it outlives a
-call, so what a cell writes is there at once; the dependency cache is still read-only. Every
+`kernel_bridge.py` runs inside it and relays the kernel protocol over its stdin and stdout.
+`KernelFolder.exchange` carries over what changed on either side before a call's cells run and after
+them, deletions by a cell included, so a file a cell writes is in the conversation's folder when the call
+ends, not before. The dependency cache is mounted read-only. Every
 notebook tool call sends the notebook to the page as a `notebook` event, and the pane runs cells
 only through the panel actions the plugin declares. To ask about cells, the user selects them and
 writes in the chat (stage 210.4). The request names only the notebook and the cell indexes
