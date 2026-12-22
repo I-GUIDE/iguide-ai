@@ -824,25 +824,27 @@ export function ChatPanel(p: Props) {
           )}
           <SlotList name="composer.buttons" />
           <AttachButton onFiles={addFiles} />
-          <textarea ref={taRef} value={text} rows={1}
-            placeholder={pluginPlaceholder || (pending.length ? 'Ask about the attached files…' : p.mode === 'live' ? 'Ask me anything…' : 'Offline demo — try “show hospitals here”')}
-            onChange={(e) => setText(e.target.value)}
-            onPaste={(e) => {
-              // A pasted screenshot or copied file is attached like a picked one; pasted text is
-              // left to the textarea.
-              const fs = Array.from(e.clipboardData?.files || []);
-              if (fs.length) { e.preventDefault(); addFiles(fs); }
-            }}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(text); } }} />
-          {p.busy ? (
-            <button className="circle stop" onClick={p.onStop} title="Stop the agent" aria-label="Stop">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
-            </button>
-          ) : (
-            <button className="circle send" onClick={() => send(text)} disabled={!text.trim()} title="Send" aria-label="Send">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M7 11l5-5 5 5M12 6v12" /></svg>
-            </button>
-          )}
+          <div className="write">
+            <textarea ref={taRef} value={text} rows={1}
+              placeholder={pluginPlaceholder || (pending.length ? 'Ask about the attached files…' : p.mode === 'live' ? 'Ask me anything…' : 'Offline demo — try “show hospitals here”')}
+              onChange={(e) => setText(e.target.value)}
+              onPaste={(e) => {
+                // A pasted screenshot or copied file is attached like a picked one; pasted text is
+                // left to the textarea.
+                const fs = Array.from(e.clipboardData?.files || []);
+                if (fs.length) { e.preventDefault(); addFiles(fs); }
+              }}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(text); } }} />
+            {p.busy ? (
+              <button className="circle stop" onClick={p.onStop} title="Stop the agent" aria-label="Stop">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+              </button>
+            ) : (
+              <button className="circle send" onClick={() => send(text)} disabled={!text.trim()} title="Send" aria-label="Send">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M7 11l5-5 5 5M12 6v12" /></svg>
+              </button>
+            )}
+          </div>
         </div>
         {/* Connection settings live on the top bar's gear alone now. Two entry points to one
             dialog, one of them under the composer where it competed with the notice, was one

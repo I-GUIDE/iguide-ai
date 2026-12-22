@@ -386,6 +386,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 361 | [A turn goes on without its page](#stage-361) | 2026-12-22 | Closing the tab, a reload or a lost connection ended a turn. And a turn held one of the server's four threads for as long as it ran, so with four of them the health check got no answer, which is how a server that was only busy came to be restarted. A turn now runs to its end whoever reads it, and its page finds it again. At most eight work at once, and the others wait in order |
 | 362 | [JupyterHub as each user, behind the gateway](#stage-362) | 2026-12-22 | Behind the gateway the agent is told who a caller is and does not get their platform sign-in, so every JupyterHub tool refused. The gateway signs in at the hub now, and the agent asks it for the user's own hub token when a tool needs one. The platform's sign-in reaches the agent on no route any more |
 | 363 | [What a user approves is what runs](#stage-363) | 2026-12-22 | An approval counted only in a conversation that was not saved, with no file attached and nothing like a link in the command: 2 of 20 cases. In the others the user was asked again, however often they approved. All 20 count now. The question shows all of the code, where it showed 12 lines, and the agent makes the approved call itself, once |
+| 364 | [The chat fits a phone](#stage-364) | 2026-12-22 | Each plugin's button beside the message box took room from the text. On a phone, five of them left it 36 pixels, and with a sixth Send was off the screen. The text and Send go on a row of their own where the room is short |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31466,3 +31467,16 @@ approved unread. And after the approval the model had to repeat the call word fo
 **Tests.** `test_approvals.py`: whole turns through the chat service, the graph and the loop, with a scripted model and one guarded tool, over the 20
 cases and what may come between a question and its answer. `check:question` and `check:markdown`: the card. Sixteen breaks made on purpose each failed a
 test in the end. Four failed none at first, and have tests now.
+
+## Stage 364 — The chat fits a phone {#stage-364}
+
+**Why.** Every plugin of the page may put a button beside the message box. With those for the map, create mode, JupyterHub, notifications and files, a
+phone 390 pixels wide had 36 left for the text. A sixth, for an open notebook, made the chat 497 pixels wide, and Send was off the screen. A long path in an
+answer did the same. The live check of stage 362 found it.
+
+**What.** The text and Send are one group (`.box .write`), which goes on a row of its own where less than 150 pixels would be left for the text. The chat is
+never wider than its place, and a long word in an answer breaks. The box measures its height again when its width changes.
+
+**Tests.** The end of `npm run browser:turns`: on a phone, with two, three, four and six buttons and a long path in the answer, the text has room and Send is
+on the screen. Four breaks made on purpose each failed it in the end. Three failed nothing at first, because the check's long path had hyphens, where a line may
+break, and because nothing looked at the height after a change of width.

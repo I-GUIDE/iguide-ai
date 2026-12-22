@@ -1,8 +1,18 @@
-import { type RefObject, useLayoutEffect } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useState } from 'react';
 
 /** A message box as tall as what is typed in it, to `maxRows` lines, and scrolling past that. The
  *  chat's composer and the box of a change's conversation (stage 347) are this one box. */
 export function useGrow(ref: RefObject<HTMLTextAreaElement>, text: string, maxRows: number): void {
+  // As wide as it is now: a plugin's button that comes later, a turned phone or a dragged seam changes
+  // how the same text breaks (stage 364).
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const resized = new ResizeObserver(() => setWidth(el.clientWidth));
+    resized.observe(el);
+    return () => resized.disconnect();
+  }, [ref]);
   // Runs before paint, so a staged question that needs three lines is never shown at one and
   // then jumped. Measured from the element's own computed style rather than from hardcoded
   // pixels, so changing the composer's font or padding cannot silently move the ceiling.
@@ -33,5 +43,5 @@ export function useGrow(ref: RefObject<HTMLTextAreaElement>, text: string, maxRo
         && el.selectionEnd === el.value.length;
       el.scrollTop = atEnd ? el.scrollHeight : wasScrolledTo;
     }
-  }, [text, ref, maxRows]);
+  }, [text, ref, maxRows, width]);
 }

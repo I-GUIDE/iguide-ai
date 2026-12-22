@@ -69,7 +69,9 @@ a { color: var(--link); }
 .maintab-close { border-radius: 6px; }
 .maintab-name:focus-visible { outline: none; }
 .maintab:has(.maintab-name:focus-visible) { outline: 2px solid var(--brand); outline-offset: -2px; }
-.chat { height: 100%; width: 460px; flex: none; background: var(--bg); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+/* min-width: 0, or one long word of an answer (a path, a link) makes the column wider than a phone's
+   screen, with the send button beyond its edge (stage 364). */
+.chat { height: 100%; width: 460px; flex: none; background: var(--bg); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .app.chat-only .chat { flex: 1; width: auto; max-width: 900px; margin: 0 auto; border-left: none; }
 /* clamp() is the safety net the drag arithmetic cannot be: 100% resolves against .workspace, so
    the ceiling follows the window live — a width saved on a wide monitor, a half-screened window,
@@ -354,7 +356,7 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 @keyframes blink { 50% { opacity: 0; } }
 
 /* markdown */
-.md { font-size: 15px; }
+.md { font-size: 15px; overflow-wrap: break-word; }
 .md p { margin: .5em 0; }
 .md h1, .md h2, .md h3, .md h4 { font-weight: 600; margin: .7em 0 .35em; line-height: 1.3; }
 .md h1 { font-size: 1.35em; } .md h2 { font-size: 1.18em; } .md h3 { font-size: 1.05em; } .md h4 { font-size: 1em; }
@@ -444,6 +446,9 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 
 /* composer */
 .composer { padding: 8px 18px 12px; }
+/* The text, with Send beside it. Each plugin may add a button before them; where that leaves less than
+   150px for the text, the two go on a row of their own (stage 364). On a phone with five, it was 36px. */
+.box .write { flex: 1 1 200px; min-width: 0; display: flex; align-items: flex-end; gap: 8px; }
 .box { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; background: #fff; border: 1px solid var(--line); border-radius: 26px; box-shadow: var(--shadow); padding: 8px; }
 /* Without min-width:0 the textarea's automatic minimum is its cols-derived width (~180px),
    which put the composer's real floor above the pane's. */

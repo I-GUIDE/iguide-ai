@@ -11,6 +11,9 @@
 //      Chats list says that it is being answered and then that its answer is there;
 //   4. once the user may read it again, if they came back signed out;
 //   5. and a turn that a restart of the server cut must say so.
+//
+// Last, on a phone, with a button from each of several plugins and a long path in the answer, there must be room to
+// write the next message, and Send must be on the screen (stage 364).
 import type { ServerResponse } from 'node:http';
 import type { Page } from 'playwright-core';
 import { drivePage, eq } from './servedPage';
@@ -145,4 +148,26 @@ await drivePage('turns', ({ req, res, url, json }) => {
   await answered(page, 'left');
   await row(page, 'dropped').getByText('New answer').waitFor({ state: 'detached' });
   eq('a reply that could not be read is still there once it can be', [await times(page, 'Answer to: left'), await times(page, 'not signed in')], [1, 0]);
+
+  await page.locator('.box textarea').fill('How many dams are there in the counties along the river, and who owns them?');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(100);
+  eq('the box grows with what is in it when the page becomes narrow',
+    await page.locator('.box textarea').evaluate((e) => [e.clientHeight > 50, e.scrollHeight - e.clientHeight <= 1]), [true, true]);
+  const path = `/data/${'a_long_name_without_a_space'.repeat(4)}.csv`;
+  turn = await asked(page, path);
+  turn.answer();
+  await answered(page, path);
+  eq('a long path in an answer breaks', await page.locator('.answer-card .md').last().evaluate((e) => e.scrollWidth <= e.clientWidth + 1), true);
+  const box = async (buttons: number) => {
+    await page.locator('.box > .circle.attach').first().evaluate((attach, n) => {
+      const all = () => [...attach.parentElement!.querySelectorAll('.circle:not(.send)')];
+      while (all().length < n) attach.before(attach.cloneNode(true));
+      while (all().length > n) all()[0].remove();
+    }, buttons);
+    await page.waitForTimeout(100);
+    const text = (await page.locator('.box textarea').boundingBox())!, send = (await page.locator('.circle.send').boundingBox())!;
+    return { room: text.width >= 150, rows: text.height < 50 ? 1 : 2, sends: send.x + send.width <= 390 };
+  };
+  for (const n of [2, 3, 4, 6]) eq(`on a phone there is room to write beside ${n} buttons`, await box(n), { room: true, rows: 1, sends: true });
 }, 'a turn goes on without its page, and the page finds it again');
