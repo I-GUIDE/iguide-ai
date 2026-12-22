@@ -146,6 +146,14 @@ def links(repo: Path, base: str, head: str) -> List[str]:
             if line.split()[1] in ("120000", "160000")]
 
 
+def unsettled(changed: Sequence[Dict[str, str]], before: Callable[[str], bytes], now: Callable[[str], bytes]) -> List[str]:
+    """Why a change is not done with: the files that have the marks git leaves where two versions meet, and had
+    none before it (stage 357). ``before`` and ``now`` read a file by its path."""
+    marks = re.compile(rb"^<{7} .*?^={7}\n.*?^>{7} ", re.M | re.S)
+    return [f"{r['path']}: git's marks from <<<<<<< to >>>>>>> are still in it; settle the two versions" for r in changed
+            if r["status"] != "D" and marks.search(now(r["path"])) and not marks.search(before(r["path"]))]
+
+
 def protected_label(path: str) -> Optional[str]:
     if path.startswith(PACKAGES_DIR + "/") and path.count("/") > PACKAGES_DIR.count("/") + 1:
         return None                      # inside a plugin package: not the plugin host
@@ -1737,7 +1745,7 @@ def _own_tests_on_base(repo: Path, head: str, base_tree: Path, files: Sequence[s
 GUARD_TESTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("the admin gate", ("test_admin_gate*.py", "test_admin_engine*.py", "test_admin_run*.py", "test_admin_try*.py",
                         "test_admin_ask*.py", "test_admin_frontend*.py", "test_admin_browser*.py",
-                        "test_admin_containers*.py", "test_admin_page*.py")),
+                        "test_admin_containers*.py", "test_admin_page*.py", "test_admin_pull*.py")),
     ("identity", ("test_identity*.py", "test_signin*.py")),
     ("deployment mode", ("test_deployment_mode*.py", "test_platform_tier*.py", "test_platform_endpoints*.py")),
     ("thread scoping", ("test_thread_scope*.py",)),
@@ -1941,6 +1949,7 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
     reasons: List[str] = report["reasons"]
     reasons.extend(scope_reasons(found, scope, changed))
     reasons.extend(f"{path}: a link or another repository; put the file itself there" for path in links(repo, base, head))
+    reasons.extend(unsettled(changed, lambda p: _show(repo, base, p), lambda p: _show(repo, head, p)))
     if scope == "core":
         report["held"] = held_paths(changed)
     from agent_runtime import admin_frontend

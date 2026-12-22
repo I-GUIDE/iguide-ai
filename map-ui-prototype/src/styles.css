@@ -1110,6 +1110,13 @@ button.active { background: var(--brand); border-color: var(--brand); color: #ff
 .adm-tried .md { margin: 0 14px 12px; font-size: 13px; overflow-wrap: anywhere; }
 .adm-checks > ul.adm-review { margin: 0; padding: 10px 14px 10px 32px; list-style: disc; font-size: 13px; overflow-wrap: anywhere; }
 .adm-checks > ul.adm-review > li + li { border: 0; margin-top: 4px; }
+.adm-checks > ul.adm-said > li { padding: 10px 14px 12px; font-size: 13.5px; overflow-wrap: anywhere; }
+.adm-checks > ul.adm-said > li > p { color: var(--muted); font-size: 13px; }
+.adm-said strong { color: var(--ink); font-weight: 600; }
+.adm-checks .adm-said .md { display: block; margin: 6px 0; border: 0; padding: 0; }
+.adm-checks li a + .adm-link { margin-left: 12px; }
+.adm-checks > ul + button { margin-top: 10px; }
+.adm-checks > .adm-lead + .adm-lead { margin-top: 6px; }
 .adm-ask { max-width: 560px; margin: 0 auto; padding: 28px 18px; display: flex; flex-direction: column; gap: 14px; font-size: 14.5px; line-height: 1.55; }
 .adm-propose .adm-ask { margin: 0; padding: 4px 0 18px; }
 .adm-propose summary { cursor: pointer; margin-top: 12px; color: var(--muted); font-size: 13px; }

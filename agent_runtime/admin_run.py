@@ -39,7 +39,6 @@ can ask one question back, which ends its round in ``needs_input`` (``admin_ask`
 """
 from __future__ import annotations
 
-import base64
 import json
 import logging
 import os
@@ -52,7 +51,7 @@ from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from agent_runtime import admin_containers, admin_gate, fork_safe, turn_control
 from agent_runtime.plugins.profile import ADMIN_SCOPES
@@ -73,14 +72,17 @@ PLACES_ENV = "AGENT_ADMIN_MAX_RUNS"            # how many runs are at work at on
 DEFAULT_REPO = "I-GUIDE/iguide-ai"
 DEFAULT_BASE_BRANCH = "dev"
 AUTHOR = ("I-GUIDE admin agent", "admin-agent@users.noreply.github.com")
-MAX_TASK_CHARS = 4000
+#: What one request or message may hold: a written specification, or a review's comments.
+MAX_TASK_CHARS = 20_000
+EARLIER_CHARS = 2000                 # and what a later round is told again of one
 TRANSCRIPT_CHARS = 6000
 #: The change as a patch, kept on the job (stage 173.2): on a dry run it is the only copy, because
 #: the clone is deleted when the run ends and nothing is pushed.
 DIFF_CHARS = 100_000
-#: The part of it a pull request body carries. GitHub refuses a body over 65,536 characters, and
-#: the gate's report and the transcript share that.
+#: The part of it a pull request body carries, and the whole body: GitHub refuses one over 65,536
+#: characters.
 PR_DIFF_CHARS = 30_000
+PR_BODY_CHARS = 65_000
 
 #: Files and directories the engine leaves in /work that are its own state, not the change.
 ENGINE_STATE = ("opencode.json", ".local", ".cache", ".config", ".npm", ".opencode")
@@ -90,11 +92,10 @@ STATES = ("queued", "cloning", "working", "grading", "opening", "opened", "grade
 # ``needs_input`` (stage 305): the engine's model ran away twice and the run stopped for the admin
 # to say more. What it wrote is kept, as a stop keeps it.
 FINAL_STATES = frozenset({"opened", "graded", "failed", "rejected", "stopped", "needs_input"})
-# What a follow-up may continue (stage 175). An opened change is a pull request: a person reviews
-# what is there, and a later round would move it under them.
-CONTINUABLE = frozenset({"graded", "rejected", "failed", "stopped", "needs_input"})
+# Each of them can be continued (stage 175). What that comes to for a change that was proposed waits
+# here, graded, until the admin puts it on the pull request (stage 357).
 STOPPABLE = frozenset({"queued", "cloning", "working", "grading"})
-MAX_ROUNDS = 12
+MAX_ROUNDS = 40                      # a change is worked on for as long as its reviewers have something to say
 PATCH_BYTES = 5_000_000
 #: A run cut longer ago than this is not taken up by itself: whoever asked has moved on.
 TAKE_UP_S = 24 * 3600
@@ -123,6 +124,8 @@ class Job:
     report: Dict[str, Any] = field(default_factory=dict)
     verdict: str = ""
     pr_url: str = ""
+    into: str = ""                   # the branch the change goes into, once the first clone knows it (stage 357)
+    pull: Dict[str, Any] = field(default_factory=dict)    # what is there: its commit, that one's tree, since when, after how many messages
     error: str = ""
     transcript: str = ""
     dry_run: bool = False
@@ -213,8 +216,8 @@ def list_jobs(owner: str, limit: int = 20) -> List[Dict[str, Any]]:
         except (OSError, ValueError):      # deleted a moment ago, or not a record
             continue
         if record.get("owner") == owner:
-            rows.append({k: record.get(k) for k in ("id", "task", "state", "verdict", "pr_url", "error", "dry_run",
-                                                    "created", "updated")})
+            rows.append({**{k: record.get(k) for k in ("id", "state", "verdict", "pr_url", "error", "dry_run",
+                                                       "created", "updated")}, "task": record["task"][:500]})
     return sorted(rows, key=lambda r: -(r.get("created") or 0))[:limit]
 
 
@@ -502,7 +505,15 @@ def clone(job: Job, dest: Path) -> None:
                          capture_output=True, text=True, env=admin_gate.scrubbed_env())
     if proc.returncode != 0:
         raise AdminRunError(f"could not clone {src}: {(proc.stderr or '').strip()[:400]}")
+    if job.pr_url:                   # what it was brought up to date with may be on GitHub alone (stage 357)
+        from agent_runtime import admin_pull
+
+        admin_pull.fetch(job, dest)
     base = job.base or f"origin/{base_branch()}"
+    if not job.into:                 # a change made on a branch goes back into it (stage 357)
+        named = base.removeprefix("origin/")
+        there = _git(dest, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{named}", check=False).strip()
+        job.into = named if there and named != "HEAD" else base_branch()
     # A fresh clone has only the default branch locally; every other branch is origin/<name>. The
     # admin types a branch's name, so "dsh" is tried as given and then as origin/dsh (stage 173.1:
     # on the prototype server "dsh" failed as "no commit").
@@ -512,7 +523,8 @@ def clone(job: Job, dest: Path) -> None:
             job.base = found
             break
     else:
-        raise AdminRunError(f"no commit or branch {base!r} in {src}")
+        raise AdminRunError("GitHub could not be asked for what this change is made on; try again in a moment"
+                            if job.pr_url else f"no commit or branch {base!r} in {src}")
     job.branch = f"admin/{_slug(job.task)}-{job.id[:6]}"
     _git(dest, "checkout", "--quiet", "-b", job.branch, job.base)
 
@@ -610,38 +622,36 @@ def _opening_token(owner: str) -> str:
     return token
 
 
+def signature(job: Job) -> Tuple[List[str], str]:
+    """Who a commit is by, for git's argv, and the line that names the co-author. The admin who asked is
+    the author when they have connected a GitHub account, with the admin agent as co-author (stage 207);
+    else the admin agent."""
+    person = _admin_github(job.owner)
+    name, email = (person["name"], person["email"]) if person else AUTHOR
+    return (["-c", f"user.name={name}", "-c", f"user.email={email}"],
+            f"Co-authored-by: {AUTHOR[0]} <{AUTHOR[1]}>" if person else "")
+
+
 def commit(job: Job, work: Path, *, again: bool = False) -> bool:
-    """Commit what the engine changed. False when nothing changed. The admin who asked is the author
-    when they have connected a GitHub account, with the admin agent as co-author (stage 207); else
-    the admin agent. ``again`` gives it the time it had, so a rebuilt change is the same commit: one
-    already pushed is then there, not a second one beside it."""
+    """Commit what the engine changed. False when nothing changed. ``again`` gives it the time it had, so
+    a rebuilt change is the same commit: one already pushed is then there, not a second one beside it."""
     _clear_engine_state(work)
     _git(work, "add", "-A")
     if not _git(work, "status", "--porcelain").strip():
         return False
     first = job.task.strip().splitlines()[0][:60] if job.task.strip() else "change"
-    person = _admin_github(job.owner)
-    name, email = (person["name"], person["email"]) if person else AUTHOR
-    trailer = f"\n\nCo-authored-by: {AUTHOR[0]} <{AUTHOR[1]}>" if person else ""
+    who, co_author = signature(job)
     if not again or not job.committed:
         job.committed = int(time.time())
     when = f"{job.committed} +0000"
-    _git(work, "-c", f"user.name={name}", "-c", f"user.email={email}",
-         "commit", "--quiet", "--no-verify", "-m",
-         f"Admin mode: {first}\n\nTask:\n{job.task}\n\nJob {job.id}{trailer}",
+    _git(work, *who, "commit", "--quiet", "--no-verify", "-m",
+         f"Admin mode: {first}\n\nTask:\n{job.task}\n\nJob {job.id}" + (co_author and f"\n\n{co_author}"),
          env={"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when})
     job.head = _git(work, "rev-parse", "HEAD").strip()
     return True
 
 
 Opener = Callable[[Job, Path], str]
-
-
-def _auth_env(token: str) -> Dict[str, str]:
-    """The token for git, in the environment, never in an argv another process can read."""
-    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-    return {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
-            "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}", "GIT_TERMINAL_PROMPT": "0"}
 
 
 def change_diff(work: Path, base: str, head: str) -> str:
@@ -659,12 +669,18 @@ def _fenced(text: str) -> str:
     return text.replace("```", "``\u200b`")
 
 
+def own_words(message: str) -> str:
+    """An admin's message without what it quotes: a comment or a log, which is on GitHub as it is. Copied
+    into the pull request it would name people there again (stage 357)."""
+    return re.sub(r"(?m)^>.*\n?", "", message).strip()
+
+
 def pr_body(job: Job) -> str:
     transcript = job.transcript[-TRANSCRIPT_CHARS:]
     labels = sorted((job.report.get("protected") or {}).keys())
     parts = [f"Proposed by admin mode (job `{job.id}`). Draft: a person reviews and merges.",
              f"\n**Task**\n\n{job.task}",
-             *([("\n**Follow-ups from the admin**\n\n" + "\n".join(f"{i}. {m}" for i, m in enumerate(job.messages, 2)))]
+             *([("\n**Follow-ups from the admin**\n\n" + "\n".join(f"{i}. {own_words(m)}" for i, m in enumerate(job.messages, 2)))]
                if job.messages else []),
              "\n**The host's gate**\n\n" + admin_gate.render(job.report)]
     if job.tried:
@@ -685,32 +701,15 @@ def pr_body(job: Job) -> str:
     if transcript:
         parts.append("\n<details><summary>The engine's transcript (last part)</summary>\n\n```\n"
                      + _fenced(transcript) + "\n```\n</details>")
-    return "\n".join(parts)
+    body = "\n".join(parts)
+    return body if len(body) <= PR_BODY_CHARS else body[:PR_BODY_CHARS] + "\n… (cut here: GitHub takes no more)"
 
 
 def github_opener(job: Job, work: Path) -> str:
-    """Push the branch and open a draft pull request against the base branch; its URL. Asked again
-    after an opening that was cut, it answers with the pull request that is already there."""
-    import requests
+    """Open a draft pull request for the change, or put this version on the one it has; its address."""
+    from agent_runtime import admin_pull
 
-    token = _opening_token(job.owner)
-    name = repo_name()
-    _git(work, "push", "--quiet", f"https://github.com/{name}.git", f"{job.branch}:{job.branch}",
-         env=_auth_env(token))
-    first = job.task.strip().splitlines()[0][:70] if job.task.strip() else "change"
-    pulls = f"https://api.github.com/repos/{name}/pulls"
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
-    resp = requests.post(pulls, timeout=30, json={
-        "title": f"Admin mode: {first}", "head": job.branch, "base": base_branch(),
-        "body": pr_body(job), "draft": True}, headers=headers)
-    if resp.status_code == 422:
-        there = requests.get(pulls, timeout=30, headers=headers, params={
-            "head": f"{name.split('/')[0]}:{job.branch}", "state": "all"})
-        if there.status_code == 200 and there.json():
-            return str(there.json()[0].get("html_url") or "")
-    if resp.status_code >= 300:
-        raise AdminRunError(f"GitHub refused the pull request: HTTP {resp.status_code} {resp.text[:300]}")
-    return str(resp.json().get("html_url") or "")
+    return admin_pull.propose(job, work)
 
 
 def _keep_change(job: Job, work: Path) -> None:
@@ -796,7 +795,8 @@ def _prompt(job: Job, carried: Optional[List[str]]) -> str:
         prompt
         + "\n\nThis continues a change already made. The clone holds it, uncommitted"
         + (": " + ", ".join(carried) if carried else " (it had written nothing)") + ".\n"
-        + ("Earlier follow-ups from the admin:\n" + "".join(f"- {m}\n" for m in said) if said else "")
+        + ("Earlier follow-ups from the admin:\n" + "".join(
+            f"- {m[:EARLIER_CHARS]}{' […]' if len(m) > EARLIER_CHARS else ''}\n" for m in said) if said else "")
         + (f"Your last report:\n{report}\n" if report else "")
         + (f"\n{job.cut}\n" if job.cut else "")
         + (f"\n{job.ask}\n" if job.ask else "")
@@ -907,6 +907,10 @@ def _engine_round(job: Job, work: Path, engine: Engine) -> None:
     if job.cut or job.transcript or _patch_path(job.id).is_file():
         carried = _carry(job, work)
         record_event(job, "carried", files=carried)
+        if job.pr_url:
+            from agent_runtime import admin_pull
+
+            carried = admin_pull.join(job, work) or carried
     _hear(job, "The admin says" if job.question else "The admin also says" if carried is None else "The admin now asks")
     job.question = {}
     prompt = _prompt(job, carried)
@@ -914,7 +918,7 @@ def _engine_round(job: Job, work: Path, engine: Engine) -> None:
     _set_state(job, "working")
     result = engine(work, prompt)
     heading = (f"\n\n--- Going on by itself ({job.alone})\n" if job.alone else
-               f"\n\n--- Round {job.rounds}: {(job.messages or [''])[-1][:200]}\n" if job.rounds > 1 else "")
+               f"\n\n--- Round {job.rounds}: {own_words((job.messages or [''])[-1])[:200]}\n" if job.rounds > 1 else "")
     job.transcript = (job.transcript + heading + str(result.get("transcript") or ""))[-50_000:]
     ended, error = result.get("ended"), str(result.get("error") or "no reason given")
     # An engine that answers and leaves the change as it was did what it was asked, or said why not.
@@ -1020,9 +1024,10 @@ def run(job: Job, *, engine: Optional[Engine] = None, opener: Optional[Opener] =
 
 def _end(job: Job, held: Any) -> None:
     """A carried run ends: where it stands, its last event, and the right to carry it."""
-    if job.state in ("failed", "stopped") and job.verdict:
-        # Nothing came of what broke off, and the change is still the one that was graded.
-        job.state = "graded" if job.verdict == "pass" else "rejected"
+    if job.state in ("failed", "stopped", "graded") and job.verdict:
+        # Nothing came of what broke off, and the change is still the one that was graded, or proposed.
+        job.state = "opened" if job.pr_url and job.pull.get("tree") == job.tree else \
+            "graded" if job.verdict == "pass" else "rejected"
     if job.state == "graded":          # nothing is opened, and it can be
         job.dry_run, job.promoted = True, False
     with _RUNNING_LOCK:
@@ -1125,6 +1130,8 @@ def _load(job_id: str, owner: Optional[str]) -> Optional[Job]:
     job = Job(**{k: v for k, v in record.items() if k in known})
     if "heard" not in record:          # written before stage 348: the engine was given each message at once
         job.heard = len(job.messages)
+    if job.pr_url and not job.pull:    # and before stage 357: what was opened is what was graded
+        job.pull = {"head": job.head, "tree": job.tree, "at": job.updated}
     return job
 
 
@@ -1194,10 +1201,18 @@ def follow_up(job_id: str, owner: str, message: str, *, engine: Optional[Engine]
         return asdict(held)
     try:
         job = _load(job_id, owner)
-        if job.state not in CONTINUABLE:
-            raise AdminRunConflict(f"a run that is {job.state} cannot be continued"
-                                   + (": its pull request is open for review" if job.state == "opened" else ""))
+        if job.state not in FINAL_STATES:
+            raise AdminRunConflict(f"a run that is {job.state} cannot be continued")
+        if job.pr_url:
+            from agent_runtime import admin_pull
+
+            seen = admin_pull.last_seen(job)
+            if seen.get("state") in ("merged", "closed"):
+                raise AdminRunConflict(f"its pull request was {seen['state']} on GitHub; start a new change for anything more")
+            job.into = seen.get("into") or job.into
         _room_for_more(job)
+        if job.promoted:                         # the admin opened it, so the admin says when it is updated too
+            job.dry_run, job.promoted = True, False
         if not job.dry_run and opener is None and not can_open(job.owner):
             raise AdminRunError(f"{TOKEN_ENV} is not set and no GitHub account is connected, so this "
                                 "change cannot be opened")
@@ -1231,7 +1246,8 @@ def _open_graded(job: Job, opener: Opener, held: Any) -> Job:
         job.state = "opened"
     except Exception as exc:  # noqa: BLE001 - nothing was opened, and it can be tried again
         logger.warning("admin run %s: opening failed", job.id, exc_info=True)
-        job.state, job.error = "failed", f"opening failed: {type(exc).__name__}: {exc}"[:2000]
+        said = str(exc) if isinstance(exc, AdminRunError) else f"{type(exc).__name__}: {exc}"
+        job.state, job.error = "failed", f"opening failed: {said}"[:2000]
     finally:
         shutil.rmtree(_folder(job.id), ignore_errors=True)
         _CURRENT.reset(bound)
@@ -1330,7 +1346,7 @@ def forget(job_id: str, owner: str) -> Optional[bool]:
         return None
     held = _claim(job_id)
     try:
-        if _load(job_id, owner).state == "opened":
+        if _load(job_id, owner).pr_url:
             raise AdminRunConflict("this change was proposed; its run is the record of what was checked")
         for path in (_jobs_dir() / f"{job_id}.json", _patch_path(job_id), _events_path(job_id), *pictures(job_id)):
             path.unlink(missing_ok=True)

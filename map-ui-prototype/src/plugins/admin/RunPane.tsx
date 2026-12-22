@@ -5,14 +5,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { useShell } from '../../shell/ShellContext';
 import { useStore } from '../../shell/store';
-import { getPicture, openGraded, sendMessage, stopRun } from './api';
+import { getPicture, getPrinted, openGraded, sendMessage, stopRun } from './api';
 import { Conversation } from './Conversation';
-import { runs, shownRun, useRun } from './runs';
-import { type View, ago, checkTitle, conversation, duration, isMoving, layout, newest, standing, titleOf, viewsOf } from './standing';
+import { isOver, pulls, refreshPull, runs, shownRun, useRun } from './runs';
+import { type View, ago, checkTitle, conversation, duration, handOverCheck, isMoving, layout, newest, standingOf, titleOf, viewsOf, waitsFor } from './standing';
 import { Pictures } from './steps';
 import { buildRows, parseDiff } from './timeline';
 import { TryView } from './TryView';
-import { Checks, Files, Propose } from './views';
+import { Checks, Files, PullRequest } from './views';
 
 export function RunPane() {
   const id = useStore(shownRun, (s) => s.id);
@@ -62,17 +62,29 @@ function Change({ id }: { id: string }) {
   const { left, talk } = layout(state, views, width, picked, last.current);
   useEffect(() => { last.current = left ?? last.current; if (left === 'try') setTried(true); }, [left]);
 
+  // What reviewers say and how GitHub's checks go, while the change is with them (stage 357).
+  const pull = useStore(pulls, (s) => s[id]?.pull);
+  const over = isOver(pull);
+  useEffect(() => {
+    if (!job?.pr_url || over) return undefined;
+    const ask = () => { if (!document.hidden) void refreshPull(cfg, id); };
+    ask();
+    const timer = setInterval(ask, 60_000);
+    return () => clearInterval(timer);
+  }, [cfg, id, job?.pr_url, job?.pull?.head, over]);
+
   const latest = newest(blocks);
   const running = state === 'grading' && latest?.type === 'checks' ? latest.parts : undefined;
   const current = running?.find((p) => p.ok === undefined);
   const stale = moving && state !== 'grading' && state !== 'opening';
   const round = [...events].reverse().find((e) => e.kind === 'user' && !e.index) || events[0];
   const end = events[events.length - 1]?.t;
-  const { words, tone, next } = standing(state);
+  const { words, tone, next } = standingOf(state, !!job?.pr_url, pull);
 
   const mark = running || !job?.report?.verdict || stale ? '' : job.report.verdict === 'pass' ? ' ✓' : ' ✕';
   const labels: Record<View, string> = {
-    talk: 'Conversation', files: `Files ${files.length}`, checks: `Checks${mark}`, try: 'Try it', propose: 'Pull request',
+    talk: 'Conversation', files: `Files ${files.length}`, checks: `Checks${mark}`, try: 'Try it',
+    propose: `Pull request${waitsFor(pull).length ? ' •' : ''}`,
   };
   const shown = views.length ? [...(talk && left ? [] : ['talk' as const]), ...views] : [];
   const fix = useCallback((text: string) => { setDraft({ text }); if (!talk) setPicked('talk'); }, [talk]);
@@ -96,11 +108,14 @@ function Change({ id }: { id: string }) {
           <div className="adm-view" key={left}>
             {left === 'files' && <Files files={files} stale={stale} />}
             {left === 'checks' && <Checks job={job} running={running} stale={stale} usual={about?.checks_s} />}
-            {left === 'propose' && job && <Propose job={job} state={state} into={about && `${about.repo} (branch ${about.base})`} onOpen={() => void act(openGraded)} />}
+            {left === 'propose' && job && <PullRequest job={job} state={state} into={about && `${about.repo} (branch ${job.into || about.base})`}
+                                                       onOpen={() => void act(openGraded)} onAsk={fix} onSay={moving || over ? undefined : (text) => void say(text)}
+                                                       onCheck={async (c) => fix(handOverCheck(c.name, await getPrinted(cfg, id, c.id).then((r) => r.text, () => '')))} />}
           </div>
         )}
         <Pictures.Provider value={picture}>
-          <Conversation blocks={blocks} state={state} views={views} left={left} hidden={!talk} draft={draft} onView={setPicked}
+          <Conversation blocks={blocks} state={state} proposed={!!job?.pr_url} over={over ? pull?.state : ''} views={views} left={left} hidden={!talk}
+                        draft={draft} onView={setPicked}
                         onSay={say} onStop={() => void act(stopRun)} />
         </Pictures.Provider>
       </div>

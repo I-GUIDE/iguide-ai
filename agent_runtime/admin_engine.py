@@ -783,6 +783,7 @@ class RepoTools:
         changed = self.working_changes()
         found = admin_gate.classify(changed)
         reasons = admin_gate.scope_reasons(found, self.scope, changed)
+        reasons.extend(admin_gate.unsettled(changed, self._head_bytes, self._work_bytes))
         added = removed = 0
         if any(r["path"] == admin_gate.ARCH_DOC for r in changed):
             done = fork_safe.run(["git", "-C", str(self.work), "diff", "--numstat", "HEAD", "--",

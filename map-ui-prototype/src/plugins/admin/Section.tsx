@@ -6,14 +6,15 @@ import { useShell } from '../../shell/ShellContext';
 import { useStore } from '../../shell/store';
 import { type AdminJob, deleteJob, startJob } from './api';
 import { AccountLine, useGitHub } from './github';
-import { KEY, refreshRuns, runs, shownRun } from './runs';
-import { ago, groupJobs, isMoving, limitOf, standing, titleOf } from './standing';
+import { KEY, isOver, pulls, refreshPull, refreshRuns, runs, shownRun } from './runs';
+import { ago, groupJobs, isMoving, limitOf, standingOf, titleOf } from './standing';
 
 function Row({ job, open, onOpen, onGone }: { job: AdminJob; open: boolean; onOpen(): void; onGone(): void }) {
   const shell = useShell();
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState('');
-  const { words, tone } = standing(job.state);
+  const pull = useStore(pulls, (s) => s[job.id]?.pull);
+  const { words, tone } = standingOf(job.state, !!job.pr_url, pull);
   const title = titleOf(job);
   const remove = async () => {
     setAsking(false);
@@ -32,7 +33,7 @@ function Row({ job, open, onOpen, onGone }: { job: AdminJob; open: boolean; onOp
           <button type="button" className="hbtn hdanger" onClick={() => void remove()}>Delete</button>
           <button type="button" className="hbtn" onClick={() => setAsking(false)}>Cancel</button>
         </span>
-      ) : !isMoving(job.state) && job.state !== 'opened' && (
+      ) : !isMoving(job.state) && !job.pr_url && (
         <button type="button" className="chats-del" aria-label={`Delete "${title}"`} title="Delete this change" onClick={() => setAsking(true)}>×</button>
       )}
       {problem && <p className="chats-err" role="alert">{problem}</p>}
@@ -65,6 +66,19 @@ export function Section() {
     const timer = setInterval(() => void refreshRuns(cfg), 5000);
     return () => clearInterval(timer);
   }, [cfg, moving]);
+
+  // What came back on the proposed ones, so the list says which of them wait for the admin (stage 357).
+  const seen = useStore(pulls, (s) => s);
+  const proposed = (jobs || []).filter((j) => j.pr_url).map((j) => j.id).join(' ');
+  useEffect(() => {
+    if (!proposed) return undefined;
+    const ask = async () => {
+      for (const id of proposed.split(' ')) if (!document.hidden && !isOver(pulls.get()[id]?.pull)) await refreshPull(cfg, id);
+    };
+    void ask();
+    const timer = setInterval(() => void ask(), 300_000);
+    return () => clearInterval(timer);
+  }, [cfg, proposed]);
 
   const open = (job: AdminJob) => {
     shownRun.set({ id: job.id, title: titleOf(job) });
@@ -103,7 +117,7 @@ export function Section() {
         <p className="chats-empty">Describe a change to this agent and it is written for you. The server checks it, you try it here,
           and then you propose it on GitHub for a person to review. The agent in use does not change.</p>
       )}
-      {groupJobs(jobs || []).map((g) => (
+      {groupJobs(jobs || [], seen).map((g) => (
         <section key={g.group} className="chats-group" aria-label={g.group}>
           <h3 className="chats-grouphead">{g.group}</h3>
           <ul className="chats-list">{g.jobs.map((job) => (

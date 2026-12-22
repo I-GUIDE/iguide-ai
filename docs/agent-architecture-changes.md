@@ -379,6 +379,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 354 | [A tried change's code runs only in the folders that were checked](#stage-354) | 2026-12-22 | The agent of a change that is being tried has the folder where its code runs start. The service checked a path in it and then gave it to Docker, so another folder could be put in its place in between. Each container of a try now looks for a mark that the service left when it checked, and runs nothing in a folder without one. |
 | 355 | [Nobody is asked what a change will touch](#stage-355) | 2026-12-22 | The admin page asked before each run whether the change was one plugin or the agent itself, with one plugin chosen. Nobody can tell that from a request, and a request about the page or the core then reached an engine that could not write it, for all its rounds. A change may now touch what the deployment allows. The limit, where there is one, is in the deployment's profile, and the page says it before anything is typed |
 | 356 | [The checks of a change run at the same time](#stage-356) | 2026-12-22 | Each check began when the one before had ended, and the agent's own tests ran in one process, so a change waited about a quarter of an hour for its answer. The checks now begin together, each in a tree of its own, and the tests run in as many parts as the machine has room for. Here an answer came after 6 minutes instead of 17. What fails anywhere is in the one answer the engine gets |
+| 357 | [A change goes on after its pull request is open](#stage-357) | 2026-12-22 | A proposed change was final for admin mode, so what came back from its review had to be done outside the agent. The page now shows what became of the pull request: comments, GitHub's checks, a conflict, a commit of somebody else's. An admin hands any of it to the engine, the result is checked like the first version, and it goes on the same pull request as its next commit |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31099,3 +31100,56 @@ machine ended, that took too long or whose report cannot be read, what broke in 
 share each has of what is read, Stop, and how many parts there are. Nine deliberate breaks of the code were each caught by one
 of them. `timeline.check.ts`: checks that began together are listed in one order. Full suites: 7225 passed, 48 skipped, 74
 deselected and 0 failed (371 s, in three parts at once).
+
+## Stage 357 — A change goes on after its pull request is open {#stage-357}
+
+**Why.** Admin mode ended where a review begins. A proposed change could not be continued, "its pull request is open for review",
+and nothing on the page said that something had come back. A reviewer's comment, a check that failed on GitHub, a conflict
+with `dev` and a commit somebody pushed each had to be found on GitHub and answered with git, by an admin who had made the
+change without either. Besides, a change started from another branch was proposed into `dev`, with all that the other
+branch has.
+
+**What.** `agent_runtime/admin_pull.py`, and the pull request's view on the admin page.
+
+- **The page shows what became of it**: a draft, open, merged or closed; new comments and earlier ones; GitHub's checks; whether
+  it conflicts, and whether somebody else pushed to it. A change with something new is under "For you" in the list. The open
+  change is asked about each minute, the others every five.
+- **"Work on this"** puts a comment, or the failure of a check, in the message box, with who said it and where. The admin reads
+  it there, and may change it, before it is sent. Of a failed check's log only the failure is taken: 82 KB of a real one
+  became 1.5 KB.
+- **A follow-up is checked like the first version.** What passes waits until the admin presses "Update the pull request", and goes
+  there as one commit on top of what the branch has, so a reviewer sees what changed since they looked. The description is
+  written anew. A question that changes nothing leaves the change proposed.
+- **What others pushed is kept.** It is taken in before the engine works. When somebody pushes after that, the update is refused
+  and says so. Nothing is pushed by force.
+- **A conflict goes to the engine.** The branch that the change goes into is merged, and where both changed the same lines the
+  engine is told which files, and whose lines are whose. The checks refuse a file that still has git's marks in it. Two
+  entries at the end of this document are both kept, without the engine. Without a conflict the branch is left as it is,
+  because GitHub can merge it.
+- **A change goes into the branch it was made from**, or where somebody moved it on GitHub.
+- A merged or closed one takes no more. A change with a pull request cannot be removed from the list, since what it became is
+  built from its record.
+- A request or message may have 20,000 characters instead of 4,000, and a change 40 rounds instead of 12.
+
+**What reviewers write is other people's text.** Anyone can comment on a public repository, so the engine sees a comment only
+inside the admin's own message. What the admin quotes stays out of the pull request's description and its commits, where it
+would name people again or close what it mentions. Pictures and tags are taken out of a comment before the page shows it.
+
+**Not done, on purpose.** Nothing here marks a pull request ready, approves, merges or closes it. A person does that on GitHub.
+
+**Measured** in a browser, with a stand-in for GitHub and a scripted engine, at 1,500 and at 390 pixels wide: a change went from its
+request to its merge in two minutes, by way of three comments, a failed check, a conflict with `dev` and a question. No real
+pull request has been opened yet.
+
+**What it leaves.**
+
+- GitHub's REST interface does not say which comments were resolved. One is new when it came after the last update, and an
+  earlier one that the update did not answer has to be found under "Earlier comments".
+- The account has to be allowed to read checks and actions (`docs/DEPLOYMENT.md`), or the page says that it may not.
+- Only the admin who started a change can go on with it.
+- With the gateway's secrets taken out of the agent, admins' own GitHub accounts do not work yet.
+
+**Tests.** `test_admin_pull.py`: each of these against a real git repository in GitHub's place, among them an update cut between its push
+and its record, a push while the checks ran, two entries in this document, and an account that may not read the checks.
+`timeline.check.ts`: what a change waits for, in which words, and what is handed to the engine. Full suites: 7255 passed, 48
+skipped, 74 deselected and 0 failed (414 s, in three parts at once).

@@ -3,8 +3,8 @@
 // engine's steps are folded into one line each time; what it is doing now is under them.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useGrow } from '../../components/useGrow';
-import { CONTINUABLE, STOPPABLE } from './api';
-import { type Block, type View, checkTitle, duration, isMoving, newest, plain, sentence, standing, tally } from './standing';
+import { FINAL, STOPPABLE } from './api';
+import { type Block, type View, checkTitle, duration, isMoving, newest, plain, sentence, standing, standingOf, tally } from './standing';
 import { Markdown, Picture, Step } from './steps';
 import { callSummary, callVerb, lastPicture } from './timeline';
 
@@ -60,9 +60,10 @@ function End({ block, now, offers }: { block: Extract<Block, { type: 'end' }>; n
   if (state === 'opened') {
     return (
       <div className="adm-card good">
-        <strong>Proposed</strong>
-        <p>It is a draft pull request, for a person to review and merge.{' '}
+        <strong>{block.again ? 'Updated' : 'Proposed'}</strong>
+        <p>{block.again ? 'The pull request has this version now.' : 'It is a draft pull request, for a person to review and merge.'}{' '}
           {address && <a href={address} target="_blank" rel="noreferrer">Open it on GitHub</a>}</p>
+        <Offers offers={offers} />
       </div>);
   }
   const said = sentence(block.text);
@@ -82,6 +83,7 @@ const ASK: Record<string, string> = {
   grading: 'Say more, and the checks stop',
   opening: 'It is being proposed',
   graded: 'Ask for more. It is checked again.',
+  opened: 'Ask for more. It is checked again.',
   rejected: 'Say what to do about it',
   needs_input: 'Your answer',
 };
@@ -96,7 +98,8 @@ const READ: Record<string, string> = {
 /** Words for the box that the admin did not type: they read them and send them, or not. */
 type Draft = { text: string } | null;
 
-function Say({ state, draft, onSay, onStop }: { state: string; draft: Draft; onSay(text: string): Promise<boolean>; onStop(): void }) {
+/** `over`: how the change's pull request ended on GitHub, once it has. */
+function Say({ state, over, draft, onSay, onStop }: { state: string; over?: string; draft: Draft; onSay(text: string): Promise<boolean>; onStop(): void }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -108,14 +111,14 @@ function Say({ state, draft, onSay, onStop }: { state: string; draft: Draft; onS
     box.current?.focus();
   }, [draft]);
   const moving = isMoving(state);
-  const heard = CONTINUABLE.has(state) || STOPPABLE.has(state);
+  const heard = FINAL.has(state) || STOPPABLE.has(state);
   const send = async () => {
     if (!text.trim() || sending || !heard) return;
     setSending(true);
     if (await onSay(text.trim())) setText('');
     setSending(false);
   };
-  if (!moving && !heard) return <p className="adm-say-note">It is on GitHub now, so follow-ups go there.</p>;
+  if (over && !moving) return <p className="adm-say-note">It was {over}. For anything more, start a new change.</p>;
   return (
     <div className="composer">
       <div className="box">
@@ -137,8 +140,8 @@ function Say({ state, draft, onSay, onStop }: { state: string; draft: Draft; onS
   );
 }
 
-export function Conversation({ blocks, state, views, left, hidden, draft, onSay, onStop, onView }: {
-  blocks: Block[]; state: string; hidden: boolean; draft: Draft;
+export function Conversation({ blocks, state, proposed, over, views, left, hidden, draft, onSay, onStop, onView }: {
+  blocks: Block[]; state: string; proposed: boolean; over?: string; hidden: boolean; draft: Draft;
   /** The views there are, and the one beside the conversation. */
   views: View[]; left: View | null;
   onSay(text: string): Promise<boolean>; onStop(): void; onView(view: View): void;
@@ -154,7 +157,8 @@ export function Conversation({ blocks, state, views, left, hidden, draft, onSay,
   const see = (view: View, label: string): Offer[] => (views.includes(view) && left !== view ? [{ label, act: () => onView(view) }] : []);
   const say = (label: string, text: string): Offer[] => [{ label, act: () => { follow.current = true; void onSay(text); } }];
   const offers: Record<string, () => Offer[]> = {
-    graded: () => [...see('try', 'Try it'), ...see('propose', 'Propose it')],
+    graded: () => [...see('try', 'Try it'), ...see('propose', proposed ? 'Update the pull request' : 'Propose it')],
+    opened: () => see('propose', 'See what is said of it'),
     rejected: () => [...say('Let it try again', 'Try again: find why the check fails, and fix that.'), ...see('checks', 'See what failed')],
     failed: () => say('Go on', 'Go on from where it broke off.'),
     stopped: () => say('Go on', 'Go on from where you stopped.'),
@@ -181,9 +185,9 @@ export function Conversation({ blocks, state, views, left, hidden, draft, onSay,
             default: return <End key={b.key} block={b} now={b === last} offers={b === last ? offers[state]?.() : undefined} />;
           }
         })}
-        {quiet && <p className="adm-now" role="status"><Spinner /><span>{standing(state).words}</span></p>}
+        {quiet && <p className="adm-now" role="status"><Spinner /><span>{standingOf(state, proposed).words}</span></p>}
       </div>
-      <Say state={state} draft={draft} onSay={(text) => { follow.current = true; return onSay(text); }} onStop={onStop} />
+      <Say state={state} over={over} draft={draft} onSay={(text) => { follow.current = true; return onSay(text); }} onStop={onStop} />
     </section>
   );
 }

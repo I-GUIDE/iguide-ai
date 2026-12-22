@@ -31,14 +31,14 @@ export interface AdminJob {
   branch?: string; base?: string; head?: string; created?: number; updated?: number;
   report?: GateReport; dry_run?: boolean; pr_preview?: string; diff?: string;
   messages?: string[]; rounds?: number; tree?: string; promoted?: boolean;
+  /** The branch it goes into, and the commit its pull request has (stage 357). */
+  into?: string; pull?: { head?: string };
   /** What the engine asked the changed agent, as the change now stands, and what it answered (stage 348). */
   tried?: { message: string; answer: string; tools: string[]; seconds: number }[];
 }
 
-/** A run's states that will not change any more. */
+/** The states a run ends in. What the admin says next continues it (stages 175 and 357). */
 export const FINAL = new Set(['opened', 'graded', 'rejected', 'failed', 'stopped', 'needs_input']);
-/** The ended states a follow-up may continue (stage 175); an opened change is under review. */
-export const CONTINUABLE = new Set(['graded', 'rejected', 'failed', 'stopped', 'needs_input']);
 /** The states in which a run can be stopped. */
 export const STOPPABLE = new Set(['queued', 'cloning', 'working', 'grading']);
 
@@ -83,9 +83,27 @@ export const sendMessage = (cfg: AgentConfig, id: string, text: string): Promise
 /** End a run that is under way; what it wrote is kept. */
 export const stopRun = (cfg: AgentConfig, id: string): Promise<{ state: string }> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/stop`, { method: 'POST', body: '{}' });
-/** Open a graded dry run as a draft pull request, exactly as graded (stage 176). */
+/** Open a graded dry run as a draft pull request, exactly as graded (stage 176), or put it on the one the
+ *  change has (stage 357). */
 export const openGraded = (cfg: AgentConfig, id: string): Promise<AdminJob> =>
   call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/open`, { method: 'POST', body: '{}' });
+
+/** What somebody said of the pull request. `new`: of the version that is there now, and not by its author. */
+export interface Said { url: string; who: string; at: number; text: string; verdict: string; where: string; new: boolean }
+/** A change's pull request as GitHub has it (stage 357). */
+export interface Pull {
+  number: number; url: string; state: 'draft' | 'open' | 'merged' | 'closed'; into: string;
+  /** It cannot be merged as it is, and somebody else pushed to its branch. */
+  conflicts: boolean; pushed: boolean;
+  /** null where the account may not read them. */
+  checks: { id: number; name: string; url: string; state: 'passed' | 'failed' | 'running' | 'skipped' }[] | null;
+  said: Said[] | null;
+}
+export const getPull = (cfg: AgentConfig, id: string): Promise<Pull> =>
+  call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/pull`);
+/** What a check on GitHub printed of its failure. */
+export const getPrinted = (cfg: AgentConfig, id: string, check: number): Promise<{ text: string }> =>
+  call(cfg, `/agent/admin/changes/${encodeURIComponent(id)}/pull/checks/${check}`);
 
 /** A second agent made from a run's change, to use before anyone merges it (stage 345). */
 export interface TryState {

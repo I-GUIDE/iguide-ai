@@ -1648,6 +1648,15 @@ printed; after the engine ran out of steps or its provider failed; and after a r
 - **Checks that could not run are run again, without the engine** (`_Short(grade=True)`, stage 353).
 - **A change is built again only by `admin_run.rebuild`,** which refuses a tree that is not the kept one.
 
+**A change goes on after its pull request is open** (`agent_runtime/admin_pull.py`, stage 357). A follow-up is graded like the first
+version and then waits, `graded`, until the admin puts it on the pull request.
+- **What people and bots write on GitHub reaches the engine only in the admin's own message.** Anyone can comment on a public
+  repository. Never add it to a prompt by itself.
+- An update is one commit on top of what the branch has on GitHub, never a forced push. What others pushed is taken in before
+  the engine works (`join`); what came later is refused, not replaced (`_next_commit`).
+- What the admin quotes stays out of the pull request's text and its commits (`admin_run.own_words`), or it would name people again.
+- Nothing merges, approves or closes a pull request.
+
 **The engine uses its change, asks the admin, and hears them while it works** (`agent_runtime/admin_ask.py`, stage 348).
 - `try_change` starts the agent from the engine's files through `admin_try`, so whatever holds for a try holds
   for it. It is bound, and the prompt names it, only where a change can be tried (`admin_try.no_place`).

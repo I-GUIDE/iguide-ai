@@ -7,7 +7,9 @@ when the host's gate passes (a dry run ends graded, with the pull request it wou
 ``GET /agent/admin/changes/<id>/events?after=n`` is the run's live timeline (stage 174).
 ``POST /agent/admin/changes/<id>/messages`` ``{text}`` continues a finished run (stage 175), or is heard
 by one under way (stage 348), and ``POST /agent/admin/changes/<id>/stop`` stops one (stage 175). ``POST /agent/admin/changes/<id>/open`` opens
-a graded dry run as it stands (stage 176).
+a graded dry run as it stands (stage 176), or puts it on the pull request the change has. ``GET
+/agent/admin/changes/<id>/pull`` is what GitHub says of that one now, and ``.../pull/checks/<check>``
+what one of its checks printed of its failure (stage 357).
 
 ``/agent/admin/changes/<id>/try`` is a second agent, started from the run's change so an admin can use
 it before anyone merges it (stage 345, ``agent_runtime/admin_try.py``): ``POST`` starts it, ``GET`` says
@@ -128,6 +130,34 @@ def make_blueprint(caller: Caller) -> Blueprint:
             return jsonify({"error": "no such job"}), 404
         job.pop("diff", None)
         return jsonify(job), 202
+
+    @bp.route("/agent/admin/changes/<job_id>/pull", methods=["GET"])
+    def change_pull(job_id):
+        """The change's pull request as GitHub has it: open or not, its checks there, what was said (stage 357)."""
+        from agent_runtime import admin_pull
+
+        owner, refused = caller()
+        if refused is not None:
+            return refused
+        try:
+            found = admin_pull.look(job_id, owner)
+        except admin_run.AdminRunError as exc:
+            return jsonify({"error": str(exc)}), 409 if isinstance(exc, admin_run.AdminRunConflict) else 502
+        return jsonify(found) if found is not None else (jsonify({"error": "no such job"}), 404)
+
+    @bp.route("/agent/admin/changes/<job_id>/pull/checks/<int:check>", methods=["GET"])
+    def change_pull_check(job_id, check):
+        """What a check on the pull request printed of its failure: ``{text}`` (stage 357)."""
+        from agent_runtime import admin_pull
+
+        owner, refused = caller()
+        if refused is not None:
+            return refused
+        try:
+            text = admin_pull.printed(job_id, owner, check)
+        except admin_run.AdminRunError as exc:
+            return jsonify({"error": str(exc)}), 409 if isinstance(exc, admin_run.AdminRunConflict) else 502
+        return jsonify({"text": text}) if text is not None else (jsonify({"error": "no such check"}), 404)
 
     @bp.route("/agent/admin/changes/<job_id>/stop", methods=["POST"])
     def change_stop(job_id):

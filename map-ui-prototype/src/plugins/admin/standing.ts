@@ -2,7 +2,7 @@
 // it stands and what to do next, its place in the list, the conversation made of its timeline, the
 // checks made of the gate's report, and which of the pane's views fit. Pure functions, held by
 // `npm run check:admin`.
-import type { About, AdminJob, GateReport, TestRun } from './api';
+import type { About, AdminJob, GateReport, Pull, Said, TestRun } from './api';
 import type { Row } from './timeline';
 
 // --- where it stands --------------------------------------------------------------------------
@@ -18,7 +18,7 @@ const STANDING: Record<string, Standing> = {
   grading: { words: 'Being checked', tone: 'busy', next: 'You can already try it.' },
   opening: { words: 'Being proposed', tone: 'busy', next: 'It becomes a draft pull request on GitHub.' },
   graded: { words: 'Passed its checks', tone: 'good', next: 'Try it, then open the pull request.' },
-  opened: { words: 'Proposed', tone: 'good', next: 'A person reviews and merges it on GitHub.' },
+  opened: { words: 'Proposed', tone: 'good', next: 'A person reviews and merges it on GitHub. What they say shows here.' },
   rejected: { words: 'Did not pass its checks', tone: 'bad', next: 'Let it try again, or say what to do.' },
   failed: { words: 'Broke off', tone: 'bad', next: 'What was written is kept.' },
   stopped: { words: 'Stopped', tone: 'quiet', next: 'What was written is kept.' },
@@ -29,6 +29,36 @@ export function standing(state: string): Standing {
   return STANDING[state] || { words: state.replace(/_/g, ' '), tone: 'quiet', next: '' };
 }
 export const isMoving = (state: string): boolean => standing(state).tone === 'busy';
+
+/** What a proposed change waits for from the admin, the most pressing first (stage 357). */
+export function waitsFor(pull?: Pull): string[] {
+  if (!pull || pull.state === 'merged' || pull.state === 'closed') return [];
+  const said = (pull.said || []).filter((s) => s.new && s.verdict !== 'approves it').length;
+  const failed = (pull.checks || []).filter((c) => c.state === 'failed').length;
+  return [said ? count(said, 'comment') : '', failed ? `${count(failed, 'check')} failed on GitHub` : '',
+    pull.conflicts ? `it conflicts with ${pull.into}` : '', pull.pushed ? 'somebody pushed to it' : ''].filter(Boolean);
+}
+
+const quote = (text: string) => text.split('\n').map((line) => `> ${line}`).join('\n');
+/** What others said, as the admin's words to the engine: who said it, of what, and all of it (stage 357). */
+export const handOver = (said: Said[]): string =>
+  said.map((s) => `Take care of what ${s.who} says${s.where ? ` on ${s.where}` : ''}:\n${quote(s.text)}`).join('\n\n');
+/** A check that failed on GitHub, with what it printed where that could be read. */
+export const handOverCheck = (name: string, printed: string): string =>
+  `Take care of the check "${name}", which failed on GitHub${printed ? `:\n${quote(printed)}` : '. What it printed could not be read.'}`;
+
+/** Where a change stands once it may have a pull request: what is on GitHub, and what the server has of it. */
+export function standingOf(state: string, proposed: boolean, pull?: Pull): Standing {
+  const at = standing(state);
+  if (!proposed) return at;
+  if (state === 'graded') return { ...at, next: 'Try it, then update the pull request.' };
+  if (state === 'opening') return { ...at, words: 'Being updated', next: 'Its pull request gets this version.' };
+  if (state !== 'opened') return at;
+  if (pull?.state === 'merged') return { words: 'Merged', tone: 'good', next: `It is part of ${pull.into}. The agent in use has it after the next deployment.` };
+  if (pull?.state === 'closed') return { words: 'Closed on GitHub', tone: 'quiet', next: 'It was not merged.' };
+  const [first, ...more] = waitsFor(pull);
+  return first ? { words: `Proposed: ${first}`, tone: 'ask', next: `${more.length ? `And ${more.join(', ')}. ` : ''}Say what to do about it.` } : at;
+}
 
 /** The server's word for what went wrong, as a sentence without the names of its parts. */
 export function sentence(error: string): string {
@@ -48,14 +78,14 @@ export function limitOf(about?: Pick<About, 'scope' | 'page'>): string {
 
 export type Group = 'Working' | 'For you' | 'Earlier';
 const GROUPS: Group[] = ['Working', 'For you', 'Earlier'];
-/** A change that was proposed or stopped asks for nothing more; the rest wait for the admin. */
-export function groupOf(state: string): Group {
+/** A change that is with its reviewers or was stopped asks for nothing more; the rest wait for the admin. */
+export function groupOf(state: string, pull?: Pull): Group {
   if (isMoving(state)) return 'Working';
-  return state === 'opened' || state === 'stopped' ? 'Earlier' : 'For you';
+  return state === 'stopped' || (state === 'opened' && !waitsFor(pull).length) ? 'Earlier' : 'For you';
 }
-export function groupJobs(jobs: AdminJob[]): { group: Group; jobs: AdminJob[] }[] {
+export function groupJobs(jobs: AdminJob[], pulls: Record<string, { pull?: Pull }> = {}): { group: Group; jobs: AdminJob[] }[] {
   const at = (j: AdminJob) => j.updated || j.created || 0;
-  return GROUPS.map((group) => ({ group, jobs: jobs.filter((j) => groupOf(j.state) === group).sort((a, b) => at(b) - at(a)) }))
+  return GROUPS.map((group) => ({ group, jobs: jobs.filter((j) => groupOf(j.state, pulls[j.id]?.pull) === group).sort((a, b) => at(b) - at(a)) }))
     .filter((g) => g.jobs.length);
 }
 
@@ -85,8 +115,9 @@ export type Block =
   | { type: 'said'; key: string; text: string }
   | { type: 'checks'; key: string; parts: Part[]; verdict?: string; reasons: string[] }
   | { type: 'note'; key: string; text: string }
-  /** `options`: the answers to choose from, when the run ended with a question. */
-  | { type: 'end'; key: string; state: string; text: string; pr_url?: string; options?: string[] };
+  /** `options`: the answers to choose from, when the run ended with a question. `again`: the pull request
+   *  was there already and has a new version. */
+  | { type: 'end'; key: string; state: string; text: string; pr_url?: string; options?: string[]; again?: boolean };
 
 /** The run's timeline as a conversation: what the admin asked, what was done about it, what the
  *  engine reported, how the checks went. Clones, commits and the states in between are left out. */
@@ -95,6 +126,8 @@ export function conversation(task: string, rows: Row[]): Block[] {
   let work: Extract<Block, { type: 'work' }> | null = null;
   let checks: Extract<Block, { type: 'checks' }> | null = null;
   let judged = false;                    // whether this round's change has been graded
+  let opening = false;                   // and whether it was on its way to GitHub
+  let proposed = false;
   let options: string[] | undefined;
   // What was said while the run was under way stands where the engine read it, and until then at the end.
   const unread: { index: number; block: Extract<Block, { type: 'you' }>; placed: boolean }[] = [];
@@ -156,15 +189,19 @@ export function conversation(task: string, rows: Row[]): Block[] {
       judged = true;
     } else if (row.type === 'state') {
       if (row.state === 'grading') checking(row.key);
-      else if (isMoving(row.state)) { if (row.state !== 'working' && row.state !== 'opening') { settle(); judged = false; } }
+      else if (row.state === 'opening') opening = true;
+      else if (isMoving(row.state)) { if (row.state !== 'working') { settle(); judged = false; } }
       else {
         settle();
         place();
-        // The checks have said how it went, unless this round ended without them or something broke after.
-        if (row.state === 'rejected' ? !judged : row.state !== 'graded' || row.error) {
+        // The checks have said how it went, unless this round ended without them or something broke after. A
+        // proposed change that a round left as it was says nothing more.
+        if (row.state === 'rejected' ? !judged : row.state === 'opened' ? opening || row.error : row.state !== 'graded' || row.error) {
           out.push({ type: 'end', key: row.key, state: row.state, text: row.error || '', pr_url: row.pr_url,
-            ...(row.state === 'needs_input' && options?.length ? { options } : {}) });
+            ...(row.state === 'needs_input' && options?.length ? { options } : {}), ...(proposed ? { again: true } : {}) });
         }
+        proposed ||= row.state === 'opened';
+        opening = false;
         options = undefined;
       }
     }
@@ -302,13 +339,14 @@ export function checksOf(report: GateReport): Check[] {
 
 export type View = 'talk' | 'files' | 'checks' | 'try' | 'propose';
 
-/** The views that have something to show, in the order of the work. */
+/** The views that have something to show, in the order of the work. A proposed change keeps its pull request
+ *  through every later round. */
 export function viewsOf(job: AdminJob | undefined, state: string, files: number): View[] {
   return [
     ...(files ? ['files' as const] : []),
     ...(state === 'grading' || job?.report?.verdict ? ['checks' as const] : []),
     ...(files ? ['try' as const] : []),
-    ...(state === 'graded' || state === 'opening' ? ['propose' as const] : []),
+    ...(job?.pr_url || state === 'graded' || state === 'opening' ? ['propose' as const] : []),
   ];
 }
 
@@ -318,7 +356,7 @@ export const TALK_W = 400;
 export const fitsBoth = (width: number, view: View): boolean => width >= (view === 'try' ? 760 : 440) + TALK_W;
 
 /** What the admin has to look at next, which is what a change opens on. */
-const NEXT: Record<string, View> = { grading: 'checks', graded: 'try', rejected: 'checks', opening: 'propose' };
+const NEXT: Record<string, View> = { grading: 'checks', graded: 'try', rejected: 'checks', opening: 'propose', opened: 'propose' };
 
 /** What the pane shows: `left` of the conversation (null: the conversation alone), and whether the
  *  conversation is there too. `picked` is the admin's own choice, while there is one; without one the

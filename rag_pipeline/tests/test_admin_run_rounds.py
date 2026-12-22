@@ -193,10 +193,6 @@ def test_what_a_follow_up_refuses(source):  # noqa: F811
     with pytest.raises(ar.AdminRunError, match="a message is required"):
         ar.follow_up(job["id"], "admin-1", "  ")
     record = ar._load(job["id"], "admin-1")
-    record.state, record.pr_url = "opened", "https://example.org/pull/1"
-    ar._save(record)
-    with pytest.raises(ar.AdminRunConflict, match="pull request is open"):
-        ar.follow_up(job["id"], "admin-1", "more")
     record.state, record.rounds = "graded", ar.MAX_ROUNDS
     ar._save(record)
     with pytest.raises(ar.AdminRunError, match="at most"):

@@ -198,6 +198,9 @@ code connects to, does not hold the model keys.
   sets another number. Users' turns come first where both want the processors.
 - **A deployment can hold admin mode to plugins** (stage 355): `"admin": {"scope": "plugin"}` in the profile that
   `AGENT_PROFILE` names. Without it, an admin's change may touch all that can be checked. The page says which.
+- **The GitHub account that opens pull requests** (the App's, or the shared token's) needs contents and pull requests, read and
+  write. To show GitHub's own checks on the admin page, and what a failed one printed, it needs checks and actions, read
+  (stage 357).
 - **Users' own keys need a key pair.** `python -m gateway.egress.keys` prints one. The private half
   goes in `gateway.env` and the public half in `.env`. Compose already names where the egress proxy
   writes the CA bundle runs trust (`AGENT_CODE_EXEC_EGRESS_CA`, a bind at `/var/lib/iguide-egress-ca`

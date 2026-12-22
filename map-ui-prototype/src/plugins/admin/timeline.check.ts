@@ -1,8 +1,8 @@
 // Admin mode's run pane, read from what the server recorded (stage 174). Run: npm run check:admin
 import { returnAddress, takeReturn } from './github';
 import { buildRows, callSummary, callVerb, lastPicture, parseDiff, pictureOf, resultSummary, runawayText, type AdminEvent } from './timeline';
-import { CONTINUABLE, FINAL, STOPPABLE, type AdminJob, type GateReport } from './api';
-import { ago, checksOf, conversation, duration, fitsBoth, groupJobs, isMoving, layout, limitOf, newest, placesOf, plain, sentence, standing, tally, titleOf, viewsOf, type Block } from './standing';
+import { FINAL, STOPPABLE, type AdminJob, type GateReport, type Pull, type Said } from './api';
+import { ago, checksOf, conversation, duration, fitsBoth, groupJobs, handOver, handOverCheck, isMoving, layout, limitOf, newest, placesOf, plain, sentence, standing, standingOf, tally, titleOf, viewsOf, waitsFor, type Block } from './standing';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -118,7 +118,6 @@ eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]
     "The model's reply kept repeating itself without calling a tool (41,234 characters): stopped, asking once more at the provider's default temperature");
   eq('the second says the run stops', runawayText(second).endsWith('the run stops for your input'), true);
   eq('needs_input is an ended state', FINAL.has('needs_input'), true);
-  eq('that a follow-up continues', CONTINUABLE.has('needs_input'), true);
   eq('and has words on the page', standing('needs_input').words, 'Needs your answer');
 }
 
@@ -245,6 +244,10 @@ eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]
   eq('with nothing to show yet, the conversation alone', at('working', 2000, null, []), { left: null, talk: true });
   eq('a change opens on what is next: try it, see what failed, propose it', [at('graded', 1400), at('rejected', 1400), at('opening', 1400), at('opened', 1400)],
     [{ left: 'try', talk: true }, { left: 'checks', talk: true }, { left: 'propose', talk: true }, { left: 'files', talk: true }]);
+  const there = { ...passed, pr_url: 'u' };
+  eq('a proposed change opens on its pull request, which stays through the rounds after it',
+    [at('opened', 1400, null, viewsOf(there, 'opened', 2)).left, viewsOf(there, 'working', 2), viewsOf(there, 'rejected', 2)],
+    ['propose', ['files', 'checks', 'try', 'propose'], ['files', 'checks', 'try', 'propose']]);
   eq('asked for more, it stays on what the admin was looking at until there is something newer',
     [layout('working', viewsOf(passed, 'working', 2), 1400, null, 'try'), layout('grading', viewsOf(passed, 'grading', 2), 1400, null, 'try')],
     [{ left: 'try', talk: true }, { left: 'checks', talk: true }]);
@@ -306,6 +309,44 @@ eq('opening a graded run is a note', buildRows([{ n: 1, t: 1, kind: 'promote' }]
   eq('which are of that question alone', ends([...asks, e('user', { text: 'No' }), e('state', { state: 'queued' }), e('state', { state: 'needs_input', error: 'It wrote nothing' })]).pop(),
     ['It wrote nothing', undefined]);
   eq('a stretch of work says how often it was tried', tally(buildRows([call('a', 'write_file'), call('b', 'try_change'), call('c', 'try_change')])), 'wrote 1 file, tried it twice');
+}
+
+// --- stage 357: a change goes on after its pull request is open -----------------------------------
+{
+  const said = (more: Partial<Said>): Said => ({ url: 'u', who: 'ada', at: 1, text: 'Name it', verdict: '', where: '', new: true, ...more });
+  const pull = (more: Partial<Pull>): Pull => ({ number: 9, url: 'u', state: 'open', into: 'dev', conflicts: false, pushed: false, checks: [], said: [], ...more });
+  const checks = (...states: ('passed' | 'failed' | 'running')[]) => states.map((state, id) => ({ id, name: state, url: '', state }));
+  eq('what a proposed change waits for from the admin, the most pressing first', [
+    waitsFor(undefined), waitsFor(pull({ said: null, checks: null })),
+    waitsFor(pull({ said: [said({}), said({ new: false }), said({ verdict: 'approves it' })], checks: checks('passed', 'running') })),
+    waitsFor(pull({ said: [said({}), said({ verdict: 'asks for changes' })], checks: checks('failed', 'passed'), conflicts: true, pushed: true })),
+    waitsFor(pull({ state: 'merged', said: [said({})] }))],
+  [[], [], ['1 comment'], ['2 comments', '1 check failed on GitHub', 'it conflicts with dev', 'somebody pushed to it'], []]);
+
+  const at = (state: string, more?: Partial<Pull>) => { const s = standingOf(state, true, more && pull(more)); return [s.words, s.tone, s.next]; };
+  eq('where it stands is what GitHub has and what the server has of it', [
+    at('opened')[0], at('opened', {})[1], at('opened', { said: [said({})] }), at('opened', { conflicts: true, pushed: true })[2],
+    at('opened', { state: 'merged' }), at('opened', { state: 'closed' })[0], at('graded')[2], at('opening')[0], at('working', { said: [said({})] })[0],
+    standingOf('graded', false).next],
+  ['Proposed', 'good', ['Proposed: 1 comment', 'ask', 'Say what to do about it.'], 'And somebody pushed to it. Say what to do about it.',
+    ['Merged', 'good', 'It is part of dev. The agent in use has it after the next deployment.'], 'Closed on GitHub', 'Try it, then update the pull request.',
+    'Being updated', 'Being written', 'Try it, then open the pull request.']);
+  const jobs = ['a', 'b'].map((id, i) => ({ id, task: id, state: 'opened', pr_url: 'u', updated: i })) as AdminJob[];
+  eq('one that waits for the admin is with the others that do', groupJobs(jobs, { a: { pull: pull({ said: [said({})] }) } }).map((g) => [g.group, g.jobs.map((j) => j.id)]),
+    [['For you', ['a']], ['Earlier', ['b']]]);
+  eq('what others said becomes the admin\'s own words, and says whose they were', handOver([said({ where: 'a.py:2', text: 'Name it\nplease' }), said({ who: 'bo' })]),
+    'Take care of what ada says on a.py:2:\n> Name it\n> please\n\nTake care of what bo says:\n> Name it');
+  eq('and so does what a failed check printed', [handOverCheck('tests', '1 failed\nexit code 1'), handOverCheck('tests', '')],
+    ['Take care of the check "tests", which failed on GitHub:\n> 1 failed\n> exit code 1', 'Take care of the check "tests", which failed on GitHub. What it printed could not be read.']);
+
+  let n = 0;
+  const e = (kind: string, more: object = {}): AdminEvent => ({ n: (n += 1), t: n, kind, ...more }) as AdminEvent;
+  const states = (...names: string[]) => names.map((state) => e('state', { state, ...(state === 'opened' ? { pr_url: 'u' } : {}) }));
+  const ends = (events: AdminEvent[]) => conversation('', buildRows(events)).flatMap((b) => (b.type === 'end' ? [`${b.state}${b.again ? ' again' : ''}`] : []));
+  const first = [...states('queued', 'graded', 'opening', 'opened'), e('user', { text: 'Why?', round: 2 })];
+  eq('it was proposed once, a question leaves it so, and then it is updated',
+    ends([...first, ...states('queued', 'working', 'grading', 'opened'), e('user', { text: 'Name it', round: 3 }), ...states('queued', 'graded', 'opening', 'opened')]),
+    ['opened', 'opened again']);
 }
 
 if (failed) { console.error(`${failed} failed`); process.exit(1); }

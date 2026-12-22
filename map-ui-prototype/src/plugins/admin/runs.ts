@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AgentConfig } from '../../agentClient';
 import { useShell } from '../../shell/ShellContext';
 import { createStore } from '../../shell/store';
-import { type About, type AdminJob, getEvents, getJob, listJobs } from './api';
+import { type About, type AdminJob, type Pull, getEvents, getJob, getPull, listJobs } from './api';
 import type { AdminEvent } from './timeline';
 
 export const KEY = 'admin-run';
@@ -21,6 +21,17 @@ export async function refreshRuns(cfg: AgentConfig): Promise<void> {
     runs.set({ jobs: jobs || [], about, problem: '' });
   } catch (e) { runs.set((s) => ({ ...s, problem: text(e) })); }
 }
+
+/** What GitHub says of the proposed changes (stage 357), and why it could not be asked now. */
+export const pulls = createStore<Record<string, { pull?: Pull; problem?: string }>>({});
+
+export async function refreshPull(cfg: AgentConfig, id: string): Promise<void> {
+  try {
+    const pull = await getPull(cfg, id);
+    pulls.set((s) => ({ ...s, [id]: { pull } }));
+  } catch (e) { pulls.set((s) => ({ ...s, [id]: { ...s[id], problem: text(e) } })); }
+}
+export const isOver = (pull?: Pull): boolean => pull?.state === 'merged' || pull?.state === 'closed';
 
 const POLL_MS = 1500;
 
