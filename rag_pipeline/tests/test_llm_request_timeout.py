@@ -14,6 +14,9 @@ Three things are pinned:
 * the supervisor treats that as fatal: it answers with what it has instead of routing back to
   the stalled peer.
 
+And a call does not have to reach its timeout: Stop ends the turn while the provider is still
+silent (stage 337).
+
 The stalled server is a socket on 127.0.0.1 that this file opens; nothing leaves the machine.
 """
 from __future__ import annotations
@@ -24,12 +27,13 @@ import inspect
 import socket
 import threading
 import time
+from contextvars import ContextVar
 from pathlib import Path
 
 import pytest
 
 from agent_runtime import executor_factory as ef
-from agent_runtime import llm_timeout
+from agent_runtime import llm_timeout, turn_control
 from agent_runtime.llm_timeout import LLMCallTimeout
 
 
@@ -365,3 +369,88 @@ def test_the_failure_text_is_what_the_supervisor_records():
     assert "qwen3.8:27b (anvilgpt.rcac.purdue.edu)" in failure["error"]
     # An ordinary error is still not fatal.
     assert not G._is_fatal_peer_error(RuntimeError("boom"))
+
+
+# ------------------------------------------------------------------ Stop, before the timeout
+
+@pytest.fixture
+def turn():
+    handle = turn_control.begin(None)
+    with turn_control.bound(handle):
+        yield handle
+    turn_control.end(handle)
+
+
+def _stop_after(handle, seconds):
+    threading.Timer(seconds, turn_control.request_cancel, (handle.id, None)).start()
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+def test_stop_ends_a_call_that_the_provider_has_not_answered(stalled, turn, monkeypatch, streamed):
+    """Before: the turn waited out the timeout and its retry, then asked the answer writer, and
+    ended with an answer. Measured on a live server at a 20 s timeout: 37.5 s after Stop."""
+    server = stalled(first_chunk=streamed)
+    monkeypatch.setenv("AGENT_LLM_TIMEOUT_SECONDS", "30")
+    llm, got = _llm(), []
+    _stop_after(turn, 0.4)
+    started = time.monotonic()
+    with pytest.raises(turn_control.TurnCancelled):
+        if streamed:
+            for chunk in llm.stream("hi"):
+                got.append(chunk.content)
+        else:
+            llm.invoke("hi")
+    assert time.monotonic() - started < 5, "the call outlived Stop"
+    assert server.requests == 1
+    assert got == (["Th"] if streamed else []), "what arrived before Stop was delivered"
+
+
+def test_no_model_call_starts_once_the_turn_is_stopped(stalled, turn):
+    server = stalled()
+    turn_control.request_cancel(turn.id, None)
+    with pytest.raises(turn_control.TurnCancelled):
+        _llm().invoke("hi")
+    assert server.requests == 0
+
+
+def test_inside_a_turn_a_timeout_reads_as_it_does_outside_one(stalled, turn):
+    # The call runs on a helper thread there; its error has to reach the turn unchanged.
+    server = stalled()
+    with pytest.raises(LLMCallTimeout, match="gpt-4o-2024-11-20"):
+        _llm().invoke("hi")
+    assert server.requests == 2
+
+
+def test_a_reader_that_leaves_early_closes_what_it_was_reading(turn):
+    """A reply stopped for running away (stage 305) must not go on being generated and paid for."""
+    closed, more = threading.Event(), threading.Event()
+
+    def replies():
+        try:
+            yield "one"
+            more.wait(5)
+            yield "two"
+            yield "three"
+        finally:
+            closed.set()
+
+    reading = turn_control.until_stopped(replies())
+    assert next(reading) == "one"
+    reading.close()
+    more.set()
+    assert closed.wait(5)
+
+
+def test_the_call_sees_the_turns_context_and_outside_a_turn_nothing_changes():
+    who = ContextVar("who", default="nobody")
+
+    def source():
+        yield who.get(), threading.current_thread()
+
+    who.set("the caller")
+    assert list(turn_control.until_stopped(source())) == [("the caller", threading.current_thread())]
+    handle = turn_control.begin(None)
+    with turn_control.bound(handle):
+        [(seen, thread)] = turn_control.until_stopped(source())
+    turn_control.end(handle)
+    assert seen == "the caller" and thread is not threading.current_thread()

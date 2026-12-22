@@ -255,6 +255,13 @@ SYSTEM message, which the context budget never trims, so a retry whose latest hu
 bare observation still carries the task. Do not add a second record of "what happened"; derive a
 view from the log.
 
+**Stop has to reach a model call that is still waiting.** `turn_control.until_stopped` reads a call on
+a helper thread, so Stop ends the turn in 0.2 s while the provider is silent. Before stage 337 the
+turn went on until the call's time limit had passed twice, eight minutes by default. The
+OpenAI-compatible client wraps both its calls in it, and the agent's own client
+(`AGENT_MODEL_CLIENT=own`) has the same in its transport. Claude's does not. Wrap a new model client
+the same way, or Stop waits for its time limit.
+
 Which model actually answered is not visible in the transport log — it shows only the host,
 and a dropped `reasoning_effort` looks identical to an applied one. So each per-request build
 logs `per-request LLM: provider=… model=… reasoning_effort=…`, and

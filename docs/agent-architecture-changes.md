@@ -357,6 +357,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 331 | [Bypass, auto approval's second level](#stage-331) | 2026-12-13 | The user asked for a bypass mode that approves almost all commands. A second level of `auto_approve`, chosen in its banner after a confirmation: every `hub_shell` command runs without asking except those `classify.bypass_hold` names (a recursive delete of the home folder, the root, the parent or everything in a folder; sudo; keys or the environment; ssh, git push, uploads, publishing; a shell fed by a pipe or a download run as code; git reset --hard and clean -f; disks, power, every process, schedules; startup files). Only the shell ask is answered; running code, overwrites and deletes through the other hub tools still ask. Lexical, so it stops mistakes, not a model hiding what it runs, and the page says so. |
 | 333 | [The caller's remaining credit for today](#stage-333) | 2026-12-17 | The user asked for an endpoint that returns a user's remaining credit for the day, signed in with the user's token like the main agent entrance. `GET /agent/usage` runs the chat stream's own sign-in (`_require_user`, then the API-key gate) and returns the caller's `limit`, `spent` and `remaining` in credits, with `day` and `resetsAt`. It names no one and needs no admin role. `remaining` is null when no limit applies. |
 | 336 | [The single loop can load a dataset it found](#stage-336) | 2026-12-22 | The staging tools (`stage_element`, `stage_url`, `list_staged_inputs`) are the only way a platform dataset's file reaches the sandbox, and only the code peer bound them. The single loop resolves its tools as `analyze`, so the default loop could find a dataset and not open it. The Tools tab listed them as on, and the harness's check read only the code peer's lines, so it passed on nothing. `TurnContext.loops`: the single loop takes a plugin that either peer binds, for every hook. No manifest changed; the frozen peers bind what they did. 41 tools became 44, and the schemas 424 tokens longer (3%). |
+| 337 | [Stop ends a model call that is in flight](#stage-337) | 2026-12-22 | Stop was read between steps, so a model call already waiting ran to its time limit first. Against a provider that never answers, with a 20 s limit, the stream ended 37.5 s after Stop, two more model requests went out, and the user got a full answer to a question they had stopped. At the default 240 s that is up to eight minutes. `turn_control.until_stopped` reads the call on a helper thread while the turn watches Stop: 0.2 s, and no request after it. It wraps both calls of the OpenAI-compatible client, 64 lines, and changes nothing outside a turn. The abandoned request runs to its own limit, unread; Claude's client is not covered. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -29891,3 +29892,51 @@ No live turn has staged a platform element through the single loop yet. That nee
 search cluster, so it is the first thing to check after a deploy.
 
 Full suites, run together: `rag_pipeline/tests` and `tests/` 6984 passed, 42 skipped, 0 failed.
+
+## Stage 337 — Stop ends a model call that is in flight {#stage-337}
+
+**Why.** Stop was checked between steps and inside a code run (stage 78). A model call that was
+already waiting ran to its end first. A local server against a stub provider that accepts a request
+and never answers, with `AGENT_LLM_TIMEOUT_SECONDS=20`, measured what that means:
+
+- the stream ended 37.5 s after Stop;
+- two more model requests went out after Stop: the SDK's retry, and then the answer writer's;
+- the user was shown a complete answer to the question they had stopped.
+
+The time limit is what ends the wait, twice, so at the default 240 s a silent provider kept the
+turn alive for up to eight minutes. The turn holds one of the server's four threads for that time.
+
+The answer followed because the time-out is an error the loop reports, not a stop. By the time
+anything looked at Stop, the turn had already moved on to writing.
+
+**What.** `turn_control.until_stopped` reads a call on a helper thread, under the turn's context,
+while the calling thread looks at Stop every 0.2 s. The OpenAI-compatible client waits for both its
+calls through it (`_generate` and `_stream` of `ReasoningPreservingChatOpenAI`), so the single loop,
+the peers, the answer writer and the reviewers are all covered at one place. Outside a turn nothing
+changes: the call stays on its own thread.
+
+The two other ways were rejected:
+
+- `AGENT_MODEL_CLIENT=own` (stage 88) already ends a call on Stop, and shuts the socket too. Making
+  it the default would change the client under every model call to fix one behaviour.
+- A transport that shuts the socket under the SDK, which PR #187 does for an older base, came to 288
+  lines against 64 here. It buys one thing: the provider learns of the Stop.
+
+**What it does not do.**
+
+- The abandoned request is not cut. A streamed reply is closed at its next item. A request the
+  provider has not answered runs on to its own limit and the SDK's one retry, on a thread nobody
+  waits for.
+- Its cost is not added to the user's day, because the turn that would have recorded it is over.
+  With the model proxy on (stage G1), the proxy records it as it passes.
+- Claude's client is not covered. A turn on Claude still stops at the next step.
+- A tool that is not a code run still finishes its work before the turn ends.
+
+**Verified.**
+
+- The same reproduction after the change: the stream ended 0.2 s after Stop with `cancelled`
+  ("stopped by the user"), and no model request followed in the 3 s watched.
+- `test_llm_request_timeout.py`, six cases against a real local socket. Stop ends an unanswered call,
+  plain and streamed, long before its limit and with one request sent, and what had already arrived
+  is kept. A stopped turn starts no call. A time-out reads the same inside a turn as outside one. A
+  reader that leaves early closes what it was reading. The helper sees the turn's context.

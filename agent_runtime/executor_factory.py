@@ -265,7 +265,7 @@ def _reasoning_preserving_chat_openai() -> Any:
     import openai
     from langchain_openai import ChatOpenAI
 
-    from agent_runtime import llm_timeout
+    from agent_runtime import llm_timeout, turn_control
 
     _timeouts = (openai.APITimeoutError, httpx.TimeoutException)
 
@@ -308,9 +308,13 @@ def _reasoning_preserving_chat_openai() -> Any:
         # A refusal by the model proxy (over the daily limit, past the turn's deadline, a model
         # this deployment does not offer) reaches the turn as ModelProxyRefusal, whose message
         # is the proxy's sentence for the user. With the proxy off, _refused returns exc itself.
+        # Both synchronous calls are waited for under until_stopped, so Stop ends the turn while
+        # the provider is still silent, not at the next step (stage 337).
         def _generate(self, *args: Any, **kwargs: Any) -> Any:
+            generate = super()._generate
             try:
-                return super()._generate(*args, **kwargs)
+                [result] = turn_control.until_stopped(generate(*args, **kwargs) for _ in (0,))
+                return result
             except _timeouts as exc:
                 raise llm_timeout.from_client_timeout(exc, self) from exc
             except openai.APIStatusError as exc:
@@ -326,7 +330,7 @@ def _reasoning_preserving_chat_openai() -> Any:
 
         def _stream(self, *args: Any, **kwargs: Any) -> Any:
             try:
-                yield from super()._stream(*args, **kwargs)
+                yield from turn_control.until_stopped(super()._stream(*args, **kwargs))
             except _timeouts as exc:
                 raise llm_timeout.from_client_timeout(exc, self) from exc
             except openai.APIStatusError as exc:
