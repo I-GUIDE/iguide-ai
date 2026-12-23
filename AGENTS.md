@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8310 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8313 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -682,6 +682,10 @@ else's turn, its guards and checks included. Admin mode's prompt asks for it on 
 `resolve_tools` leaves its tools out, guards still run, and the deployment always wins. Anything
 cached for every caller must be built as nobody: `catalog.describe()` once leaked the first
 caller's switches and installs to everyone.
+
+**`docs/user-guide.md` is for the people who use the agent** (stage 399). A word in bold there is a label of
+the page, and `test_user_guide.py` looks it up in the page's source. So a button that gets another name gets
+it in the guide too, and a new part of the page that users press gets a line there.
 
 **A dev or local deployment can give the personal stores one shared owner** (`AGENT_DEV_USER`,
 `identity.personal_user()`, stage 126). It applies in local mode, and in dev mode only with

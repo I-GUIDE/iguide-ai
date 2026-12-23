@@ -5,6 +5,7 @@
 | Document | What it is |
 |---|---|
 | [system-components.md](system-components.md) | The parts of the running system, and why the gateway was split from the agent |
+| [user-guide.md](user-guide.md) | For the people who use the agent: files, notebooks, the Tools tab, skills, create mode |
 | [persistent-state.md](persistent-state.md) | Where each kind of data is kept, who owns it and what deletes it |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | How to deploy: order, settings, the gateway, JupyterHub, the GitHub App, a release's rules |
 | [spatial-toolkit.html](spatial-toolkit.html) | The tools of the deployed agent, as a page for readers ([below](#the-capability-atlas)) |

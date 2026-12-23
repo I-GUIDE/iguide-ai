@@ -422,6 +422,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 396 | [Each person has two notebook kernels, and none can use up the server](#stage-396) | 2026-12-23 | Whoever started a seventh kernel ended somebody else's, a running cell included, and what a cell printed or wrote had no limit |
 | 397 | [An entry that the knowledge base does not have names the next step](#stage-397) | 2026-12-23 | "Not found" and "0 results" read as "the platform does not have it", also where nothing was ever extracted or the store did not answer |
 | 398 | [A notebook outlives its conversation's working folder](#stage-398) | 2026-12-23 | The folder goes after 72 hours without use, and every change to a notebook went with it: the agent then opened the file as it was first attached, or none |
+| 399 | [A guide for the people who use it](#stage-399) | 2026-12-23 | Nothing told a user what the Tools tab, a notebook, a skill or create mode is for. The guide's labels are held to the page by a test |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32910,3 +32911,19 @@ lasting copy could be made.
 of a cell's run.
 
 **Tests.** `test_notebook_is_kept.py` (11). All 13 deliberate mistakes made a test fail. The full suite passes, run on stages 398 to 400 together (8,517 tests).
+
+## Stage 399 — A guide for the people who use it {#stage-399}
+
+**Why.** Three components of the plan each ask for user documentation: the notebook pane, the Tools tab, and create mode. All that was written was for developers.
+
+**What there is now.** [`docs/user-guide.md`](user-guide.md) is one page in plain words. It says what each part is for, how to do the usual things, and what somebody has to know
+who is surprised: that a kernel ends, that a cell has no internet access, what each label on a tool says about its tests, and what to do when something does not work. One guide
+for all releases was chosen over one for each, because a release leaves parts out, and its page does not show those.
+
+**How it stays true.** Words in bold are labels of the page. `test_user_guide.py` looks each of them up in the page's source, so a button that gets another name fails the test
+until the guide has it too. The limits that the guide names (two kernels, half an hour, 20 MB) are compared with the code.
+
+**What it leaves.** No page links to the guide yet: where users find it is the team's to decide. It has no pictures, because they would be out of date first, and no test would
+notice.
+
+**Tests.** `test_user_guide.py` (3). All 4 deliberate mistakes made a test fail. The full suite passes, run on stages 398 to 400 together (8,517 tests).
