@@ -239,7 +239,7 @@ def run(req: dict) -> dict:
     import geopandas as gpd
     import numpy as np
     from affine import Affine
-    from rasterio.features import rasterize
+    from rasterio.features import geometry_mask
 
     model = str(req.get("model") or "gse")
     tile_px = int(req.get("tile_px") or 200)
@@ -273,9 +273,7 @@ def run(req: dict) -> dict:
     from rs_embed import BBox, OutputSpec, TemporalSpec, get_embedding
 
     merc = gdf.to_crs("EPSG:3857")
-    # Burn value 0 means "no zone", so zones are numbered from 1.
-    shapes = [(geom, i + 1) for i, geom in enumerate(merc.geometry) if geom is not None and not geom.is_empty]
-    if not shapes:
+    if (merc.geometry.isna() | merc.geometry.is_empty).all():
         return {"ok": False, "error": "no usable polygon geometry in the input"}
 
     minx, miny, maxx, maxy = merc.total_bounds
@@ -297,8 +295,8 @@ def run(req: dict) -> dict:
     ny = int(math.ceil((maxy - oy) / step))
     planned = nx * ny
 
-    sums = np.zeros((len(gdf) + 1, dims), dtype=np.float64)
-    counts = np.zeros(len(gdf) + 1, dtype=np.int64)
+    sums = np.zeros((len(gdf), dims), dtype=np.float64)
+    counts = np.zeros(len(gdf), dtype=np.int64)
 
     # Optional pixel-level picture: the embedding INSIDE the shapes, which is the thing the
     # zone means are computed from. Colours come from projecting each pixel onto 3 axes fitted
@@ -311,7 +309,6 @@ def run(req: dict) -> dict:
     tiles_done = 0
     tile_errors: list[dict] = []
     pixel_size_warnings: list[str] = []
-    zone_index = {i + 1: i for i in range(len(gdf))}
 
     capped = False
     for ty in range(ny):
@@ -324,7 +321,8 @@ def run(req: dict) -> dict:
             if x0 > maxx or y0 > maxy:
                 continue
             # Skip tiles no zone touches — most of a bounding box is usually empty.
-            if not merc.sindex.query(_box(x0, y0, x1, y1), predicate="intersects").size:
+            here = merc.sindex.query(_box(x0, y0, x1, y1), predicate="intersects")
+            if not here.size:
                 continue
             try:
                 got = _fetch_tile(get_embedding, BBox, TemporalSpec, OutputSpec,
@@ -341,29 +339,18 @@ def run(req: dict) -> dict:
                     f"tile {tx},{ty}: implied pixel {px:.2f}x{py:.2f} m vs scale_m {scale:.0f}")
             # North-up affine: rows run from the tile's TOP edge downwards.
             transform = Affine(px, 0.0, x0, 0.0, -py, y1)
-            zmap = rasterize(shapes, out_shape=(h, w), transform=transform,
-                             fill=0, all_touched=False, dtype="int32")
-            present = np.unique(zmap)
-            present = present[present > 0]
-            if present.size:
-                flat = arr.reshape(_d, h * w)
-                zflat = zmap.reshape(h * w)
-                for z in present:
-                    m = zflat == z
-                    n = int(m.sum())
-                    if not n:
-                        continue
-                    vals = flat[:, m]
-                    good = np.isfinite(vals).all(axis=0)
-                    if not good.any():
-                        continue
-                    sums[z] += vals[:, good].sum(axis=1)
-                    counts[z] += int(good.sum())
-                if canvas is not None:
-                    inside = zmap > 0
-                    if inside.any():
-                        row0 = (ny - 1 - ty) * tile_px   # canvas rows run north -> south
-                        proj_pixels.append((row0, tx * tile_px, arr.copy(), inside))
+            inside = np.zeros((h, w), dtype=bool)
+            for i in here:
+                # Each zone by itself: where two overlap, a pixel belongs to both.
+                own = geometry_mask([merc.geometry.iloc[i]], (h, w), transform, invert=True)
+                inside |= own
+                vals = arr[:, own]
+                good = np.isfinite(vals).all(axis=0)
+                sums[i] += vals[:, good].sum(axis=1)
+                counts[i] += int(good.sum())
+            if canvas is not None and inside.any():
+                row0 = (ny - 1 - ty) * tile_px   # canvas rows run north -> south
+                proj_pixels.append((row0, tx * tile_px, arr.copy(), inside))
             tiles_done += 1
         if max_tiles is not None and tiles_done >= max_tiles:
             capped = True
@@ -371,15 +358,15 @@ def run(req: dict) -> dict:
 
     zones = []
     for i, zid in enumerate(zone_ids):
-        n = int(counts[i + 1])
+        n = int(counts[i])
         zones.append({
             "zone_id": zid,
             "pixels": n,
             "area_km2": round(float(areas[i]), 6),
             # sum + count, not a mean: a mean of means is wrong across unequal zones, while
             # sums roll up to any coarser partition exactly.
-            "sum": [round(float(v), 6) for v in sums[i + 1]] if n else None,
-            "mean": [round(float(v / n), 6) for v in sums[i + 1]] if n else None,
+            "sum": [round(float(v), 6) for v in sums[i]] if n else None,
+            "mean": [round(float(v / n), 6) for v in sums[i]] if n else None,
         })
 
     assign_look_alike_groups(zones, int(req.get("clusters") or 0))

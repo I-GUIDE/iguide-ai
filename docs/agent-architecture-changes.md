@@ -409,6 +409,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 383 | [The statistics of a large layer cannot use up the agent's memory](#stage-383) | 2026-12-23 | A regression on 6,000 polygons took 1.8 GB and regions of 20,000 took 4.7 GB, in the one process that answers everybody. A large regression is now fitted with sparse matrices, regions are made in a process of their own that Stop ends, pairs of neighbours are counted before they are held, and 100,000 areas take about 0.6 GB in each of these tools |
 | 384 | [Writing a large layer holds nobody else up](#stage-384) | 2026-12-23 | While a tool wrote a buffer around 100,000 polygons, every other answer of the one server process stood still for 19 seconds. A large layer is now written in parts, and the longest wait is 0.9 seconds. The file is the same byte for byte, and writing it takes no longer |
 | 385 | [Joining, overlaying or clustering large layers cannot use up the memory](#stage-385) | 2026-12-23 | A join held a row for every pair of features, 2.4 GB for 20,000 points in 20,000 large areas, and the clusters of one city's crimes took 1 GB. The tools now go over the pairs a part at a time, and the results are the same. A result that does not fit is refused beforehand, with the way on |
+| 386 | [Each zone gets its own pixels, also where zones overlap or share an edge](#stage-386) | 2026-12-23 | The zones of a raster summary were drawn into one grid, so a pixel went to one zone only. Buffers lost what a later one covered, and at 500 m 253 of Cook County's 1,332 tracts had no value. Each zone is now drawn by itself, and overlapping zones are sent to the embedding service in parts that do not overlap. The result names the dates that were asked for |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32446,3 +32447,52 @@ pairs took 9. A process of its own, as `regionalize` has, would take the same me
 **Tests.** `test_feature_pairs.py` (114) computes each result with the library beside ours: the pairs of nine kinds of join, the clusters of nine layouts at 24 settings each,
 seven statistics, two periods, and the distances. Four tools stay below 40 MB where a layer has more than two million pairs. Others look at each refusal and follow its advice,
 and end the work with Stop and with a call that was given up on. 52 deliberate mistakes were all noticed. The full suite passes (8,293 tests).
+
+## Stage 386 — Each zone gets its own pixels, also where zones overlap or share an edge {#stage-386}
+
+**Why.** `zonal_stats_for_raster` drew all zones into one grid. In such a drawing a pixel belongs to the last zone that covers it. So the mean elevation within a mile of each
+school came from the part of each circle that no later circle covered, and a zone that lay under later ones had no value. Nothing in the result said so.
+
+Neighbours were affected as well, because by default a zone gets every pixel that it touches, and the pixels along a shared edge are touched by both. Only one of them kept each.
+The error grows with the size of the pixels. Measured on made-up values of 200 ± 20 over real census tracts:
+
+| Tracts | Pixels | Pixels lost | A mean moved by up to | Tracts without a value |
+|---|---|---|---|---|
+| Champaign County, 48 | 30 m | 0.5 % | 0.17 | 0 |
+| Cook County, 1,332 | 30 m | 2.7 % | 0.46 | 0 |
+| Cook County | 100 m | 8.5 % | 2.11 | 1 |
+| Cook County | 500 m | 33.9 % | 10.47 | 253 |
+
+The independent check of stage 53 has always drawn each zone by itself. So it could put a warning on an answer that was about overlapping zones, while the table and the map kept
+the wrong numbers. It compares values, so it said nothing about a zone that had none.
+
+**What.** Each zone is drawn by itself, on the part of the grid around it (`_in_each_zone` in `agent_runtime/terrain_tools.py`). It costs about 0.4 ms for each zone, which is 4 s
+for 10,000. Stop ends it between two zones.
+
+**Embeddings.** `embed_zones` is swept by the embedding service, whose library is not published in this version. Whether it gives a shared pixel to both zones is not known here.
+So the agent does not depend on it. Zones that overlap are cut into parts that do not (`zone_sweeps.apart`), the service sweeps the parts, and the agent adds up the parts of each
+zone again (`zone_sweeps.together`). A mean of parts, weighted by their pixels, is the mean of the whole, so the result is exact.
+
+Only overlaps of more than a thousandth of the smaller zone count. Neighbours whose shared border was drawn twice are sent as they are, and so is every layer whose zones do not
+overlap. The service gives a zone the pixels whose centre lies in it, so neighbours lose nothing there.
+
+One sweep can now return at most 4 million numbers, which is 62,500 rows with the default model and 3,900 with the largest. The agent reads the answer whole, and 5 million
+numbers took 680 MB. 650 schools with a mile around each make 19,000 parts in about a second. More than fits is refused before the service is asked, and the user is not asked
+about a sweep that would then be refused.
+
+**What the result says.** A sweep of March to May 2025 was reported with `"year": 2022`, the default of an argument that nobody had given. That went into the record of the
+conversation too. The result now names the dates that were asked for. It also passes on how the imagery was made and which of the zone ids were not found. The code had looked
+both up and then left them out.
+
+**What it leaves.** The library on the server should be checked for overlapping zones by its owner, because other callers may use it. `fit_zone_model` tests its model on blocks
+of zones that it was not trained on. Where zones overlap, such blocks still share pixels, so its score is too good. The overlapping pairs are counted, not the parts, so a very
+regular pattern of overlapping windows can be refused although its parts would fit. Sorting tens of thousands of zones into groups that look alike takes up to a minute, and goes
+on after Stop, although nobody waits for it then.
+
+**Ways not taken.** A list of all zones for each pixel would need another way to draw. Several sweeps, each with zones that do not overlap, fetch the same imagery several times.
+Leaving the shared pixels out would change the numbers of every tract.
+
+**Tests.** `test_zones_keep_their_pixels.py` (42 tests) compares each zone in a crowd with the same zone alone in its layer, for both ways of choosing pixels. For the embeddings
+it has two stand-ins for the service, one that gives a pixel to all its zones and one that gives it to the last. Both have to lead to the same numbers for eleven kinds of
+overlap. A test in `test_large_rasters.py` had written the fault down as the expected result and is corrected. 41 deliberate mistakes were all noticed. The full suite passes
+(8,335 tests).

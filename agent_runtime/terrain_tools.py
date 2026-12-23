@@ -34,12 +34,14 @@ import tempfile
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
 # Region resolution and the map-layer descriptor are shared plumbing, not embedding-specific:
 # _resolve_bbox understands every way a region arrives (bbox, point+buffer, an uploaded file's
 # extent) and _raster_layer builds the descriptor the client drapes. Reimplementing either here
 # would be a second copy to keep in sync with the client's whitelist.
+from agent_runtime import turn_control
 from agent_runtime.map_layers import content_key
 from agent_runtime.reference_checks import MAX_PIXELS
 from agent_runtime.rs_embed_tools import (_layer_id, _layer_label, _raster_layer, _region_tag,
@@ -700,6 +702,30 @@ def _read_zones(path: str, frame: Any = None) -> Any:
     return gdf
 
 
+def _in_each_zone(zones: Any, values: Any, transform: Any, all_touched: bool) -> Iterator[tuple]:
+    """The position of each zone that has pixels, and their values.
+
+    Every zone is drawn by itself, on the part of the grid around it. In one drawing of all zones a pixel belongs to the
+    last zone that covers it. So zones that overlap lost what a later one covers, and neighbours lost the pixels along
+    their shared edge (stage 386).
+    """
+    import rasterio
+    from rasterio.features import geometry_mask
+    from rasterio.windows import transform as part_of
+
+    grid = SimpleNamespace(transform=transform, height=values.shape[0], width=values.shape[1])
+    with rasterio.Env():                         # one for all of them, or every drawing sets up its own
+        for i, zone in enumerate(zones):
+            if zone is None or zone.is_empty:
+                continue
+            turn_control.raise_if_cancelled()
+            part = _around(zone.bounds, grid)
+            inside = geometry_mask([zone], (part.height, part.width), part_of(part, transform),
+                                   all_touched=all_touched, invert=True)
+            if inside.any():
+                yield i, values[part.toslices()][inside]
+
+
 def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) -> List[Any]:
     try:
         from langchain_core.tools import StructuredTool
@@ -874,6 +900,8 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
         predicts terrain from embeddings, and elevation can be read beside them rather than only
         looked at.
 
+        Zones may overlap, as buffers do. Each is summarised from every pixel it touches.
+
         `prefix` names the columns: pass "elev" for elevation, "slope" for a slope raster, so two
         rasters summarised onto one layer do not overwrite each other. `zone_id_field` is the
         attribute identifying a zone (GEOID for census areas) and should be the SAME one given to
@@ -886,9 +914,6 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
 
         tmp = None
         try:
-            from rasterio.features import rasterize
-            from scipy.ndimage import find_objects
-
             from agent_runtime.file_store import create_output_file_from_path, file_content_key
             from agent_runtime.langchain_geo_tools import (_index_attached, _stage_vector_source,
                                                            artifact_name, source_content_key, write_geojson)
@@ -907,22 +932,8 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                     "error": f"no attribute named {zone_id_field!r} on this layer",
                     "available_fields": [str(c) for c in gdf.columns if c != "geometry"][:40]})
 
-            shapes = [(geom, i + 1) for i, geom in enumerate(gdf.geometry) if geom is not None]
-            zmap = rasterize(shapes, out_shape=values.shape, transform=transform, fill=0,
-                             all_touched=bool(all_touched), dtype="int32")
-            if not zmap.any():
-                return json.dumps({
-                    "ok": False,
-                    "raster_bounds": [round(b, 6) for b in bounds],
-                    "polygons_bounds": [round(float(b), 6) for b in
-                                        (gdf.to_crs(4326) if frame.projected
-                                         else gdf).total_bounds],
-                    "error": "no polygon overlaps the raster — not one zone covered a pixel",
-                    "hint": "the two are in different places, or the polygon layer declares no "
-                            "CRS and is not lon/lat. Compare the two lon/lat bounds above."})
-
             # Coverage is measured against the zone's OWN area, not against the pixels it got.
-            # rasterize only draws inside the grid, so a zone hanging off the edge of the raster
+            # A zone is drawn inside the grid only, so one hanging off the edge of the raster
             # simply has no pixels out there — count them and every such zone reports full
             # coverage while its mean comes from the half that happened to be inside. Measured:
             # a zone half outside the frame reported coverage 1.0. Pixel area and polygon area
@@ -931,20 +942,11 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
             # zone outwards — hence the clamp and the 0.95 threshold rather than 0.999.
             pixel_area = abs(transform.a) * abs(transform.e)
             rows: List[Any] = []
-            # Each zone is looked for in its own box, rather than through a boolean mask over the
-            # whole grid. embed_zones is built for 800-tract layers and this is meant to be
-            # callable on the same ones.
-            for z, box in enumerate(find_objects(zmap), start=1):
-                if box is None:                               # covers no pixel
-                    continue
-                block = values[box][zmap[box] == z]
+            for idx, block in _in_each_zone(gdf.geometry, values, transform, bool(all_touched)):
                 finite = block[np.isfinite(block)]
                 total = int(block.size)
-                geom = gdf.geometry.iloc[z - 1]
-                expected = ((float(geom.area) / pixel_area)
-                            if (geom is not None and pixel_area) else 0.0)
-                covered = (min(1.0, float(finite.size) / expected) if expected > 0
-                           else (float(finite.size) / total if total else 0.0))
+                expected = float(gdf.geometry.iloc[idx].area) / pixel_area
+                covered = min(1.0, float(finite.size) / expected) if expected > 0 else float(finite.size) / total
                 row: Dict[str, Any] = {
                     f"{prefix}_pixels": total,
                     f"{prefix}_coverage": round(covered, 4),
@@ -956,7 +958,17 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                                 f"{prefix}_max": round(hi_v, 4),
                                 f"{prefix}_relief": round(hi_v - lo_v, 4),
                                 f"{prefix}_std": round(float(finite.std()), 4)})
-                rows.append((z - 1, row))
+                rows.append((idx, row))
+            if not rows:
+                return json.dumps({
+                    "ok": False,
+                    "raster_bounds": [round(b, 6) for b in bounds],
+                    "polygons_bounds": [round(float(b), 6) for b in
+                                        (gdf.to_crs(4326) if frame.projected
+                                         else gdf).total_bounds],
+                    "error": "no polygon overlaps the raster — not one zone covered a pixel",
+                    "hint": "the two are in different places, or the polygon layer declares no "
+                            "CRS and is not lon/lat. Compare the two lon/lat bounds above."})
 
             cols = [f"{prefix}_{s}" for s in
                     ("mean", "min", "max", "relief", "std", "coverage", "pixels")]

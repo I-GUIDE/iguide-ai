@@ -139,12 +139,10 @@ def test_each_zone_is_summarised_from_exactly_its_own_pixels(store, where, some)
     for touched in (True, False):
         said = call("zonal_stats_for_raster", raster_file_id=dem, polygons_file_id=stored(store / "two.gpkg"), all_touched=touched)
         out = gpd.read_file(opened(said["geojson"]["file_id"]))
-        drawn = np.zeros(values.shape, dtype=int)
         with rasterio.open(opened(dem)) as src:
-            for n, shape in enumerate(frame.geometry):
-                drawn[~geometry_mask([shape], values.shape, src.transform, all_touched=touched)] = n + 1
+            drawn = [geometry_mask([shape], values.shape, src.transform, all_touched=touched, invert=True) for shape in frame.geometry]
         for n in range(len(some)):
-            own, got = values.astype("float32").astype("float64")[drawn == n + 1], out.iloc[n]
+            own, got = values.astype("float32").astype("float64")[drawn[n]], out.iloc[n]
             if some[n] == 7:
                 assert np.isnan(got["value_pixels"]) and not own.size
                 continue

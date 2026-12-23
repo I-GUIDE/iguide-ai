@@ -63,7 +63,7 @@ python3 -m pytest rag_pipeline/tests/ -q
 python3 -m pytest tests/ -q
 ```
 
-Baseline is **8124 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8166 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 without `ipykernel`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -759,6 +759,12 @@ around the polygons when it is given a layer of them. Compute per pixel through 
 through `drapable_geotiff`: a picture has at most 4,096 pixels on a side, and the result's `picture`
 says so where the raster has more. Both give a raster with its northern row first, whichever comes
 first in the file (stage 376).
+
+**A value for each zone comes from all of that zone's pixels** (stage 386). Draw each zone by
+itself, as `_in_each_zone` in `terrain_tools.py` does: in one drawing of all zones a pixel belongs
+to the last zone that covers it, and zones overlap, as buffers do. How the embedding service's
+library draws them is not known here, so it gets overlapping zones in parts that do not overlap
+(`zone_sweeps.apart`), and `zone_sweeps.together` adds the parts up again.
 
 **A tool must not hold a number for every pair of features** (stages 383 and 385), for the same
 reason. `agent_runtime/feature_pairs.py` goes over the pairs of a join a part at a time (`pairs`),

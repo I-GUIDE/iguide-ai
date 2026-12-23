@@ -5,6 +5,9 @@ for a city, 1,140 for the census tracts of one county, 65,000 for Illinois. ``em
 a cap leaves out is missing from the map and the picture does not show it. So the tiles are counted before the sweep,
 in the way that the service plans them. Above one limit the user is asked, and above a second one the sweep is refused
 (stage 381).
+
+Zones that overlap are sent in parts that do not, and put together again, so that each gets all of its own pixels
+(stage 386).
 """
 from __future__ import annotations
 
@@ -50,6 +53,17 @@ _LESS = "Embed fewer zones at a time (zone_ids), or a smaller area"
 
 #: The most squares that the count draws on. An area that would need more is counted on squares of several tiles.
 _MOST_SQUARES = 16_000_000
+
+#: The most numbers in one answer of the service, which the agent reads whole: 5 million took it 680 MB.
+_MOST_NUMBERS = 4_000_000
+
+#: The numbers that a model gives for a zone. A finished sweep reports its own, and until then a model has the most
+#: that is usual.
+_DIMS: Dict[str, int] = {"gse": 64}
+_USUAL_MOST = 1024
+
+#: Two zones overlap when they share more than this of the smaller one. Below it, two layers drew one border twice.
+_SHARED = 1e-3
 
 
 def ask_above() -> int:
@@ -175,6 +189,85 @@ def _name(model: Any) -> str:
     return str(model or MODEL).strip().lower()
 
 
+# --- zones that overlap ------------------------------------------------------------------------------------------
+
+def apart(zones: Any, model: str) -> Optional[Tuple[Any, Any]]:
+    """Zones that overlap, cut into shapes that do not: the shapes, and a matrix with a 1 where a shape (column) is a
+    part of a zone (row). None where no two zones overlap.
+
+    A pixel under two zones belongs to both. A sweep that draws all zones at once gives it to one of them, and how the
+    service's library does it is not known here. It lies in one of the shapes only, so ``together`` is right either way.
+    ``TooLarge`` where the answer would have more rows than fit."""
+    from agent_runtime.feature_pairs import TooLarge
+
+    most_rows = _MOST_NUMBERS // _DIMS.get(_name(model), _USUAL_MOST)
+    more = f"more than the {most_rows:,} that one sweep with {model} can return"
+    if len(zones) > most_rows:
+        raise TooLarge(f"these {len(zones):,} zones are {more}", _LESS)
+    try:
+        return _cut(zones, most_rows, TooLarge(f"these {len(zones):,} zones overlap so often that their parts are {more}", _LESS))
+    except TooLarge:
+        raise
+    except Exception:  # noqa: BLE001 - as they are, then: what is wrong with them is the service's to say
+        logger.warning("the zones of an %s sweep could not be compared", TOOL, exc_info=True)
+        return None
+
+
+def _cut(zones: Any, most_rows: int, too_many: Exception) -> Optional[Tuple[Any, Any]]:
+    import geopandas as gpd
+    import numpy as np
+    import pandas as pd
+    import shapely
+    from scipy.sparse import csr_matrix
+
+    from agent_runtime import turn_control
+    from agent_runtime.feature_pairs import pairs
+
+    shapes = np.array(zones.geometry.to_crs("EPSG:3857"))
+    # What crosses itself, or is not a polygon only. A line or a point has no area, so it overlaps nothing.
+    odd = ~(shapely.is_valid(shapes) & np.isin(shapely.get_type_id(shapes), (3, 6)))
+    shapes[odd] = shapely.buffer(shapely.make_valid(shapes[odd], method="structure", keep_collapsed=False), 0)
+    area, layer = shapely.area(shapes), gpd.GeoSeries(shapes)
+    overlaps, found = np.zeros(len(shapes), dtype=bool), 0
+    for a, b in pairs(layer, layer, "intersects"):
+        a, b = a[a < b], b[a < b]
+        for at in range(0, len(a), 1000):
+            turn_control.raise_if_cancelled()
+            i, j = a[at:at + 1000], b[at:at + 1000]
+            over = shapely.area(shapely.intersection(shapes[i], shapes[j])) > _SHARED * np.minimum(area[i], area[j])
+            overlaps[i[over]] = overlaps[j[over]] = True
+            found += int(over.sum())
+            if found > most_rows:            # two outlines that cross make about two more pieces
+                raise too_many
+    if not found:
+        return None
+    alone, cut = np.flatnonzero(~overlaps), np.flatnonzero(overlaps)
+    pieces = shapely.get_parts(shapely.polygonize([shapely.union_all(shapely.boundary(shapes[cut]))]))
+    piece, of = shapely.STRtree(shapes[cut]).query(shapely.point_on_surface(pieces), predicate="within")
+    used, piece = np.unique(piece, return_inverse=True)            # the others lie between zones
+    if len(alone) + len(used) > most_rows:
+        raise too_many
+    zone, shape = np.concatenate([alone, cut[of]]), np.concatenate([np.arange(len(alone)), len(alone) + piece])
+    parts = csr_matrix((np.ones(len(zone)), (zone, shape)), shape=(len(shapes), len(alone) + len(used)))
+    return pd.concat([zones.geometry.iloc[alone], gpd.GeoSeries(pieces[used], crs="EPSG:3857").to_crs("EPSG:4326")],
+                     ignore_index=True), parts
+
+
+def together(rows: List[Dict[str, Any]], parts: Any, names: List[str]) -> List[Dict[str, Any]]:
+    """The zones of a sweep that was sent ``apart``, from the rows of their parts, which are named by their position."""
+    import numpy as np
+
+    none: Dict[str, Any] = {"pixels": 0, "area_km2": 0.0, "mean": None}
+    by_name = {row["zone_id"]: row for row in rows}
+    rows = [by_name.get(str(i), none) for i in range(parts.shape[1])]
+    dims = max((len(row["mean"] or ()) for row in rows), default=0)
+    pixels = np.array([row["pixels"] for row in rows])
+    sums = np.array([row["mean"] or [0.0] * dims for row in rows]) * pixels[:, None]
+    pixels, area, sums = parts @ pixels, parts @ np.array([row["area_km2"] for row in rows]), parts @ sums
+    return [{"zone_id": name, "pixels": int(pixels[i]), "area_km2": float(area[i]),
+             "mean": (sums[i] / pixels[i]).tolist() if pixels[i] else None} for i, name in enumerate(names)]
+
+
 # --- how long a sweep takes here ---------------------------------------------------------------------------------
 
 def finished(model: str, tile_px: int, counted: Optional[int], seconds: float, meta: Dict[str, Any]) -> None:
@@ -188,6 +281,8 @@ def finished(model: str, tile_px: int, counted: Optional[int], seconds: float, m
             _RAN_OUT.pop(kind, None)
     if meta.get("scale_m"):
         _PIXEL_M[kind[0]] = float(meta["scale_m"])
+    if meta.get("dims"):
+        _DIMS[kind[0]] = int(meta["dims"])
     logger.info("%s sweep: model=%s tile_px=%s tiles=%s counted=%s seconds=%.1f", TOOL, *kind, tiles, counted, seconds)
 
 
@@ -214,6 +309,8 @@ def before_tool(call: Dict[str, Any]) -> Optional[Tuple[str, str]]:
 
     Nothing is said about zones that cannot be read. The tool reads them in the same way, and says what is wrong with
     them before it asks for a tile."""
+    from agent_runtime.feature_pairs import TooLarge
+
     args = dict(call.get("args") or {})
     if _done_this_turn(args):
         return None                    # the tool answers it from the first run
@@ -240,6 +337,10 @@ def before_tool(call: Dict[str, Any]) -> Optional[Tuple[str, str]]:
     limit = ask_above()
     if not limit or tiles <= limit:
         return None
+    try:
+        apart(zones, model)
+    except TooLarge as exc:            # nobody is asked about a sweep that the tool then refuses
+        return "deny", f"{exc}. {exc.hint}"
     return "ask", _question(len(zones), name, model, tiles, _period(args), _PACE.get((_name(model), tile_px)))
 
 

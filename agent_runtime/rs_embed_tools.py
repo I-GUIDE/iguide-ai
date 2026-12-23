@@ -1579,6 +1579,12 @@ def run_zonal_worker(payload: Dict[str, Any]) -> Dict[str, Any]:
     if gdf is None:
         return said
 
+    from agent_runtime.feature_pairs import TooLarge
+    try:
+        cut = zone_sweeps.apart(gdf, model)
+    except TooLarge as exc:
+        return {"ok": False, "error": str(exc), "hint": exc.hint}
+
     # Only the identifier travels with the geometry. The service keys zones by row index when
     # no field is named, and dropping columns cannot reorder rows, so the mapping is safe —
     # while a tract layer's forty attribute columns would otherwise be re-encoded into the
@@ -1586,19 +1592,23 @@ def run_zonal_worker(payload: Dict[str, Any]) -> Dict[str, Any]:
     # numeric id into a number and back, and 17031836500 that returns as "17031836500.0"
     # matches no polygon on the way home.
     keep = [id_field, "geometry"] if id_field else ["geometry"]
-    sending = gdf[keep].copy()
+    sending, sent_field = gdf[keep].copy(), id_field
     if id_field:
         sending[id_field] = sending[id_field].astype(str)
+    if cut:
+        sent_field, shapes = "part", cut[0]
+        sending = shapes.to_frame("geometry").assign(part=[str(i) for i in range(len(shapes))])
     body: Dict[str, Any] = {
         "zones_geojson": json.loads(sending.to_json()),
-        "model": model, "year": year, "zone_id_field": id_field,
+        "model": model, "year": year, "zone_id_field": sent_field,
         "tile_px": int(payload.get("tile_px") or 256),
         # The pixels themselves, masked to the zones. A 64-number average does not answer
         # "what does this area look like to the model", and the service declines the render
         # rather than degrade it when the extent is too large for one request.
         "image": bool(payload.get("image", True)),
     }
-    body.update(_zonal_service_body(payload))
+    period = _zonal_service_body(payload)
+    body.update(period)
     # `is not None`, not truthiness. max_tiles=0 is falsy, so it used to be dropped from the
     # body entirely, the service default of None applied, and the sweep ran COMPLETELY
     # UNCAPPED -- the exact opposite of what 0 asks for.
@@ -1632,6 +1642,8 @@ def run_zonal_worker(payload: Dict[str, Any]) -> Dict[str, Any]:
             "area_km2": float(row.get("area_km2") or 0.0),
             "mean": [float(row.get(k) or 0.0) for k in dim_keys] if pixels else None,
         })
+    if cut:
+        zones = zone_sweeps.together(zones, cut[1], [str(v) for v in (gdf[id_field] if id_field else gdf.index)])
     covered = sum(1 for z in zones if z["pixels"])
     if covered:
         # One clustering implementation, shared with the standalone worker: the map's groups
@@ -1643,14 +1655,16 @@ def run_zonal_worker(payload: Dict[str, Any]) -> Dict[str, Any]:
     out: Dict[str, Any] = {
         "ok": covered > 0,
         "model": str(meta.get("model") or model),
-        "year": year,
+        # The imagery's dates: the range that was asked for, or else the year.
+        **(period or {"year": year}),
         "dims": int(meta.get("dims") or len(dim_keys)),
         "bands": list(meta.get("bands") or []),
-        "zone_id_field": meta.get("zone_id_field", id_field),
-        # zones_total counts the polygons SENT, not the rows returned: a zone no tile reached
-        # comes back with pixels == 0 and must still be accounted for.
-        "zones_total": int(meta.get("zones_total") or len(zones)),
-        "zones_with_pixels": int(meta.get("zones_with_pixels") or covered),
+        "zone_id_field": id_field,
+        # zones_total counts the polygons of the request, not the rows returned: a zone no tile
+        # reached comes back with pixels == 0 and must still be accounted for.
+        "zones_total": len(gdf),
+        "zones_with_pixels": covered,
+        "zones_overlap": bool(cut),
         # scale_m is EPSG:3857 metres; pixel_ground_m is what a pixel actually covers.
         "scale_m": meta.get("scale_m"),
         "pixel_ground_m": meta.get("pixel_ground_m"),
@@ -1746,8 +1760,9 @@ def make_rs_embed_zonal_tools(default_input_file_ids: Optional[List[str]] = None
         and puts TWO things on the map: a PCA-RGB picture of the pixels themselves, cut to the
         shapes, and the zones grouped into `clusters` look-alike groups. Each zone
         also carries `pixels` and `area_km2` — its support — and because the pixel count is
-        there, the per-zone SUM is recoverable exactly, so zones roll up to a coarser
-        partition without error.
+        there, the per-zone SUM is recoverable exactly, so zones that do not overlap roll up to
+        a coarser partition without error. Zones may overlap, as buffers do: each gets all of
+        its own pixels.
         """
         # One name or several, however they were written — a bare string here would iterate
         # characters into the zone filter and match nothing.
@@ -1992,7 +2007,7 @@ def make_rs_embed_zonal_tools(default_input_file_ids: Optional[List[str]] = None
                                "vector_first_10": [round(float(v), 6) for v in vec[:10]]})
 
         out: Dict[str, Any] = {
-            "ok": True, "model": model, "year": int(year), "dims": dims,
+            "ok": True, "model": model, **{k: res[k] for k in ("year", "start", "end") if k in res}, "dims": dims,
             "zones_total": res["zones_total"], "zones_with_pixels": res["zones_with_pixels"],
             # scale_m is EPSG:3857 metres; the ground figure is what a pixel really covers.
             "scale_m_mercator": res["scale_m"], "pixel_ground_m": res["pixel_ground_m"],
@@ -2017,8 +2032,12 @@ def make_rs_embed_zonal_tools(default_input_file_ids: Optional[List[str]] = None
                                 f"{res['tiles_fetched']} of the {res.get('tiles_needed')} tiles "
                                 f"the zones touch; {res.get('tiles_skipped_by_cap')} tile(s) were "
                                 f"never fetched — the zones under them have no pixels")
-        if res.get("pixel_size_warnings"):
-            out["pixel_size_warnings"] = res["pixel_size_warnings"]
+        if res["zones_overlap"]:
+            out["note"] += (" Some of these zones overlap. A pixel under several of them counts in each, so their "
+                            "vectors do not add up to a larger area.")
+        for key in ("provenance", "zone_ids_not_found", "pixel_size_warnings"):
+            if res.get(key):
+                out[key] = res[key]
         if inline:
             out["zone_vectors"] = inline
         if res.get("tile_errors"):
