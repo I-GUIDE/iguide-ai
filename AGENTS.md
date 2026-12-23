@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8340 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8367 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -555,8 +555,12 @@ events it sends (`Plugin.events`, stage 138). New attach points are for the sing
   section can say what went (`ctx.handles["restricted"]`). Never per step: the list a turn starts
   with is the list it keeps. The first user, `unreachable_services`, leaves out the tools that
   declare a service (`ToolFlags.service`) while that service does not answer a short probe. A new
-  tool whose every call needs an outside service declares it there. The conftest answers the probe
-  "up" with no request, so a test that needs a service down replaces it.
+  tool whose every call needs an outside service declares it there (several with a space between), and
+  a new service gets a row in the plugin's `PROBES` and `SERVICE_NAMES`. The conftest answers the
+  probes "up" with no request, so a test that needs a service down replaces its probe.
+- **A search that could not look is not a search that found nothing** (stage 403). Where a search gives
+  an empty list because a server failed, it calls `rag_pipeline.search.failures.failed` as well, and its
+  tool passes on what it heard (`listening`). Otherwise the user is told that the platform has nothing.
 - **A failed model request of the single loop is a plugin's to answer** (`on_request_error`,
   `agent_runtime/request_errors.py`, stage 142): `retry`, `compact` or `fail`, a word, never a
   different model or effort. The host caps it at two per request, never asks about a time-out or a

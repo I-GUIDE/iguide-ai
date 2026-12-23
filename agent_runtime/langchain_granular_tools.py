@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
+from rag_pipeline.search import failures
 from rag_pipeline.search.utils import default_top_k
 
 from .langchain_file_tools import make_langchain_file_tools
@@ -118,49 +119,66 @@ def _normalize_hits(hits: List[Dict[str, Any]], source: str) -> List[Dict[str, A
     return normalized
 
 
-def _build_payload(hits: List[Dict[str, Any]], source: str) -> str:
+def _nothing_found(failed: Sequence[str]) -> Dict[str, Any]:
+    """Why a search came back empty, where that is not because there is nothing."""
+    return {} if not failed else {
+        "error": f"This is not a search that found nothing: {'; '.join(failed)}.",
+        "hint": "Search another way if there is one. Otherwise tell the user that this could not be looked up now; "
+                "it says nothing about what there is."}
+
+
+def _build_payload(hits: List[Dict[str, Any]], source: str, failed: Sequence[str] = ()) -> str:
     docs = _normalize_hits(hits, source=source)
     payload = {
         "source": source,
         "count": len(docs),
         "documents": docs,
         "citation_ids": [doc["doc_id"] for doc in docs],
+        **({} if docs else _nothing_found(failed)),
     }
     return json.dumps(payload, ensure_ascii=True, default=str)
 
 
 def keyword_search_tool(query: str, limit: Optional[int] = None) -> str:
-    hits = get_keyword_search_results(query, size=_safe_int(limit))
-    return _build_payload(hits, source="keyword")
+    with failures.listening() as failed:
+        hits = get_keyword_search_results(query, size=_safe_int(limit))
+    return _build_payload(hits, "keyword", failed)
 
 
 def semantic_search_tool(query: str, limit: Optional[int] = None) -> str:
-    hits = run_semantic_search(query, size=_safe_int(limit))
-    return _build_payload(hits, source="semantic")
+    with failures.listening() as failed:
+        hits = run_semantic_search(query, size=_safe_int(limit))
+    return _build_payload(hits, "semantic", failed)
 
 
 def neo4j_search_tool(query: str, limit: Optional[int] = None) -> str:
-    hits = get_neo4j_agent_results(query, limit=_safe_int(limit))
-    return _build_payload(hits, source="neo4j")
+    with failures.listening() as failed:
+        hits = get_neo4j_agent_results(query, limit=_safe_int(limit))
+    return _build_payload(hits, "neo4j", failed)
 
 
 def neo4j_get_element_by_id_tool(element_id: str) -> str:
-    hits = get_neo4j_element_by_id_results(element_id)
-    return _build_payload(hits, source="neo4j")
+    with failures.listening() as failed:
+        hits = get_neo4j_element_by_id_results(element_id)
+    return _build_payload(hits, "neo4j", failed)
 
 
 def neo4j_explore_related_nodes_tool(element_id: str, depth: int = 2, limit: int = 50) -> str:
-    payload = explore_neo4j_related_nodes(
-        element_id,
-        depth=_safe_int(depth, default=2, maximum=3),
-        limit=_safe_int(limit, default=50),
-    )
+    with failures.listening() as failed:
+        payload = explore_neo4j_related_nodes(
+            element_id,
+            depth=_safe_int(depth, default=2, maximum=3),
+            limit=_safe_int(limit, default=50),
+        )
+    if not payload.get("count"):
+        payload = {**payload, **_nothing_found(failed)}
     return json.dumps(payload, ensure_ascii=True, default=str)
 
 
 def spatial_search_tool(query: str, limit: Optional[int] = None) -> str:
-    hits = get_spatial_search_results(query, size=_safe_int(limit))
-    return _build_payload(hits, source="spatial")
+    with failures.listening() as failed:
+        hits = get_spatial_search_results(query, size=_safe_int(limit))
+    return _build_payload(hits, "spatial", failed)
 
 
 def agent_kb_search_tool(query: str, limit: Optional[int] = None) -> str:
@@ -234,8 +252,9 @@ def opengeodata_search_tool(query: str, limit: Optional[int] = None,
                 session_ctx = parsed
         except (json.JSONDecodeError, TypeError):
             session_ctx = None
-    hits = get_opengeodata_results(query, limit=_safe_int(limit), session_ctx=session_ctx)
-    return _build_payload(hits, source="opengeodata")
+    with failures.listening() as failed:
+        hits = get_opengeodata_results(query, limit=_safe_int(limit), session_ctx=session_ctx)
+    return _build_payload(hits, "opengeodata", failed)
 
 
 def overpass_search_tool(feature: str, place: str = "", bbox: str = "", limit: int = 60,

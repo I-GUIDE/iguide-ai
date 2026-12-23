@@ -40,6 +40,7 @@ from .neo4j_graph_tools import (
     run_user_author_fallback,
     _get_internal_labels,
 )
+from . import failures
 from .utils import snippet_chars, thumbnail_of, with_thumbnail
 from ..state import EvidenceEntry, ensure_state_shapes, get_query_text, merge_retrieval
 
@@ -482,6 +483,7 @@ def get_neo4j_element_by_id_results(element_id: str) -> List[Dict[str, Any]]:
         return []
     except Exception as exc:
         log.warning("Neo4j element ID lookup failed (%s).", exc)
+        failures.failed(failures.GRAPH, exc)
         return []
 
 
@@ -521,6 +523,7 @@ def explore_neo4j_related_nodes(
         return _empty_related_payload()
     except Exception as exc:
         log.warning("Neo4j related-node exploration failed (%s).", exc)
+        failures.failed(failures.GRAPH, exc)
         return _empty_related_payload()
 
 

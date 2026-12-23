@@ -15,6 +15,7 @@ so those carry one number per peer.
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import Any, Dict, List
 
 from agent_runtime.plugins.builtin_phrases import PHRASES
@@ -513,21 +514,22 @@ _MAP_TOOL = ToolFlags(map_only=True, map_delivery=True, map_layer=True)
 _SEARCH = ToolFlags(retrieval=True, ledger_search=True)
 # Not for a chat-only client: graph, knowledge-base and web hits do not fit its cards (stage 71).
 _OFF_PLATFORM_SEARCH = ToolFlags(retrieval=True, ledger_search=True, chat_only_blocked=True)
+_GRAPH = replace(_OFF_PLATFORM_SEARCH, service="graph")
 _KB_SEARCH = ToolFlags(retrieval=True, ledger_search=True, kb_source=True, chat_only_blocked=True)
 _KB_METHOD = ToolFlags(retrieval=True, method_source=True, kb_source=True, chat_only_blocked=True)
 TOOL_FLAGS = {
     "add_map_layer": _MAP_TOOL,
     "add_raster_layer": _MAP_TOOL,
-    "admin_boundary": ToolFlags(map_layer=True),
+    "admin_boundary": ToolFlags(map_layer=True, service="census"),
     # Its own limit: six mirrors, each asked for as long as the query itself may take.
     "overpass_search": ToolFlags(ledger_search=True, map_layer=True, chat_only_blocked=True, timeout_s=OWN_LIMIT),
-    "keyword_search": _SEARCH,
-    "semantic_search": _SEARCH,
+    "keyword_search": replace(_SEARCH, service="search"),
+    "semantic_search": replace(_SEARCH, service="search embedding"),
     "opengeodata_search": _SEARCH,
-    "spatial_search": ToolFlags(retrieval=True, ledger_search=True, map_layer=True),
-    "neo4j_search": _OFF_PLATFORM_SEARCH,
-    "neo4j_get_element_by_id": _OFF_PLATFORM_SEARCH,
-    "neo4j_explore_related_nodes": _OFF_PLATFORM_SEARCH,
+    "spatial_search": ToolFlags(retrieval=True, ledger_search=True, map_layer=True, service="search"),
+    "neo4j_search": _GRAPH,
+    "neo4j_get_element_by_id": _GRAPH,
+    "neo4j_explore_related_nodes": _GRAPH,
     "web_search": _OFF_PLATFORM_SEARCH,
     "web_fetch": ToolFlags(ledger_search=True, chat_only_blocked=True),
     "agent_kb_search": _KB_SEARCH,
@@ -538,6 +540,7 @@ TOOL_FLAGS = {
     "embed_region": ToolFlags(service="rs_embed", map_layer=True, timeout_s=OWN_LIMIT),
     "embed_zones": ToolFlags(service="rs_embed", map_layer=True, timeout_s=OWN_LIMIT),
     "fit_zone_model": ToolFlags(map_layer=True),
+    "dem_for_region": ToolFlags(service="elevation"),
     **{name: ToolFlags(timeout_s=OWN_LIMIT) for name in _QGIS_TOOLS},
 }
 
@@ -672,6 +675,7 @@ def builtin_plugins() -> List[Plugin]:
         # The first panel declared as elements (stage 118): two fields and buttons that put a
         # question built from them in the composer, for the user to read and send.
         Plugin(id="terrain", describe=PHRASES["terrain"], peers=BOTH, order=180, tools=_terrain, factory="make_terrain_tools",
+               flags=_flags("dem_for_region"),
                summary="elevation and terrain: a DEM for a bounding box or shape, slope and "
                        "aspect, zonal statistics over a raster, inundation at a water level",
                summary_order=40,

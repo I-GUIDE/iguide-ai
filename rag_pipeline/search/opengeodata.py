@@ -21,6 +21,7 @@ try:  # pragma: no cover - optional dependency
 except Exception:  # pragma: no cover
     dotenv_values = None  # type: ignore
 
+from . import failures
 from .utils import get_logger
 from ..state import EvidenceEntry, ensure_state_shapes, get_query_text, merge_retrieval
 from .utils import default_top_k  # shared retrieval window
@@ -436,8 +437,9 @@ def discover(
             stac_count += len(stac_results)
             results += stac_results
             logger.info(f"OpenGeoData STAC provider '{endpoint}' returned {len(stac_results)} results")
-        except Exception:
+        except Exception as exc:
             logger.exception("STAC search failed for %s", endpoint)
+            failures.failed(f"the catalogue {endpoint} did not answer", exc)
     
     records_count = 0
     for endpoint in providers.get("records", []):
@@ -446,8 +448,9 @@ def discover(
             records_count += len(records_results)
             results += records_results
             logger.info(f"OpenGeoData OGC Records provider '{endpoint}' returned {len(records_results)} results")
-        except Exception:
+        except Exception as exc:
             logger.exception("OGC Records search failed for %s", endpoint)
+            failures.failed(f"the catalogue {endpoint} did not answer", exc)
     
     ckan_count = 0
     for base, api_key in providers.get("ckan", []):
@@ -456,8 +459,9 @@ def discover(
             ckan_count += len(ckan_results)
             results += ckan_results
             logger.info(f"OpenGeoData CKAN provider '{base}' returned {len(ckan_results)} results")
-        except Exception:
+        except Exception as exc:
             logger.exception("CKAN search failed for %s", base)
+            failures.failed(f"the catalogue {base} did not answer", exc)
     
     cmr_count = 0
     if providers.get("cmr"):
@@ -466,8 +470,9 @@ def discover(
             cmr_count = len(cmr_results)
             results += cmr_results
             logger.info(f"OpenGeoData CMR provider returned {cmr_count} results")
-        except Exception:
+        except Exception as exc:
             logger.exception("CMR search failed")
+            failures.failed("NASA's catalogue did not answer", exc)
     
     logger.info(f"OpenGeoData discover() completed: total results={len(results)} (STAC:{stac_count}, Records:{records_count}, CKAN:{ckan_count}, CMR:{cmr_count})")
 
@@ -829,6 +834,7 @@ def get_opengeodata_results(
         return []
     if not wants_external_data(query):
         logger.info("OpenGeoData skipped: %r is not an external-data discovery request", query[:80])
+        failures.failed("this search takes a request for data, and this one does not read as one")
         return []
 
     payload = _payload_from_context(query, limit=limit, session_ctx=session_ctx)
@@ -846,9 +852,11 @@ def get_opengeodata_results(
             )
     except OpenGeoDataError as exc:
         logger.error("OpenGeoData processing failed: %s", exc)
+        failures.failed("the search of open data catalogues failed", exc)
         return []
     except Exception as exc:
         logger.error("OpenGeoData unexpected error: %s", exc)
+        failures.failed("the search of open data catalogues failed", exc)
         return []
 
     if not isinstance(data, dict):

@@ -426,6 +426,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 400 | [A load test that asks as the page does](#stage-400) | 2026-12-23 | The gate of release 1.0 asks for one, and the limits for turns and credits are to be set from it. There was no program for it, and an earlier measurement used a script that is gone |
 | 401 | [A dataset from a link comes from where it may, and under a name of its own](#stage-401) | 2026-12-23 | The link was checked and then followed anywhere it led on to, and two links that end alike were saved over each other, so code read the second file as the first |
 | 402 | [The map shows all that an answer put on it, and a check looks at its picture](#stage-402) | 2026-12-23 | An answer with two layers side by side showed the later one only, a reopened conversation with only a raster showed the whole country, and every check read the list of layers, which was right |
+| 403 | [A search whose server is down says so, and is not offered](#stage-403) | 2026-12-23 | With the search server down, every search of the knowledge base answered "0 results", which the model reads as "the platform has nothing on this" |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -33021,3 +33022,30 @@ noticed: with today's versions of the map libraries the picture appears without 
 
 **Tests.** `check:mapfit` (8 cases of `frame`), `browser:map` (10 looks). 5 of 6 deliberate mistakes are noticed; the sixth is the repaint above. Full suite: 8,531 passed, 0
 failed.
+
+## Stage 403 — A search whose server is down says so, and is not offered {#stage-403}
+
+**Why.** The plan asks that each tool declares the outside service it needs, so that a turn leaves the tool out while that service is down. Until now only the tools of the
+embedding service did (stage 143). Looking at what the others do without their service showed something worse. Each search gives an empty list when its request fails, because the
+peers ask several at once and one that is down must not end the turn. In a whole turn against a server that was not there, the model read `{"source": "keyword", "count": 0,
+"documents": []}`. Nothing in it says that nobody looked, so an answer could tell the user that the platform has no such dataset.
+
+**A search that failed says so.** `rag_pipeline/search/failures.py` is where a search leaves word that a server did not answer, and the tool that called it puts that into its
+result as an `error`, with a hint to say so instead of "there is nothing". It holds for the searches by word, by meaning and by place, the graph, and the open data catalogues,
+which are named one by one. A search that could not run for another reason says that too: no place in the request, a request that the catalogue search does not take, a graph that
+is not set up. Of a failure only the kind is passed on, because its text can hold an address. The peers' own searches hear nothing of it and work as before.
+
+**A place was forgotten for good.** The search by place remembers which names are no places. It also remembered a name when the geocoding service did not answer or refused for a
+spent quota, so that place stayed unknown until the agent was started again. Such an answer is not kept any more.
+
+**The tools go while their service is down.** `ToolFlags.service` is now declared for the searches (`search`, and `embedding` for the search by meaning), the graph's three tools,
+`admin_boundary` (`census`) and `dem_for_region` (`elevation`). It can name several services. The plugin asks all of a turn's services at the same time, so one that does not
+answer costs a turn 3 s at most, once a minute. The search server is asked as the searches ask it, with the same name and password. Two services belong to other people: they are
+asked every half hour while they answer (0.4 and 0.6 s, measured here), and one that is only slow has to be slow twice, because the tools themselves wait longer than the question
+does. A service that a deployment has not set up is called that, not "down".
+
+**What it leaves.** `overpass_search` has six servers and `web_search` several, so neither declares one. The Nominatim geocoder, OpenAlex and the user's JupyterHub are not asked
+beforehand; their tools say what failed. The answer to a question about the platform while its search is down is the model's to write; it was tried here with a stand-in model
+only, which shows what the model is given and not what it makes of it.
+
+**Tests.** `test_a_failed_search_says_so.py` (13) and `test_unreachable_services.py` (14 new). All 23 deliberate mistakes are noticed. Full suite: 8,558 passed, 0 failed.

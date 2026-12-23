@@ -70,7 +70,8 @@ class ToolFlags:
     timeout_s: Optional[float] = None
     #: Times a call that RAISED is tried again, for an idempotent tool only (at most 2).
     retries: int = 0
-    #: The outside service every call of this tool needs ("rs_embed"), or "" for none. A plugin
+    #: The outside service every call of this tool needs ("rs_embed"), several of them with a space
+    #: between ("search embedding"), or "" for none. A plugin
     #: that knows the service's health may leave the tool out of a turn while it is down (stage
     #: 143, ``unreachable_services``).
     service: str = ""

@@ -4,6 +4,7 @@ import re
 from functools import lru_cache
 from typing import Any, Dict, List, MutableMapping, Optional
 
+from . import failures
 from .utils import get_logger, getenv, normalize_source_fields, safe_score
 from ..state import EvidenceEntry, ensure_state_shapes, get_query_text, merge_retrieval
 from .utils import default_top_k  # shared retrieval window
@@ -79,6 +80,7 @@ def _neo4j_run(cypher: str, params: Dict[str, Any], driver: Optional[Any] = None
         return []
     db_driver = driver or _neo4j_driver()
     if db_driver is None:
+        failures.failed("the knowledge graph is not set up here")
         return []
 
     database = _neo4j_db()
@@ -250,6 +252,7 @@ def get_neo4j_search_results(
         records = _neo4j_run(cypher_stmt, params, driver=driver)
     except Exception as exc:
         log.error("Neo4j keyword query failed: %s", exc)
+        failures.failed(failures.GRAPH, exc)
         return []
 
     if not records:

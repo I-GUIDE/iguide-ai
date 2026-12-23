@@ -16,6 +16,7 @@ except Exception:  # pragma: no cover - optional dependency
 from opensearchpy import OpenSearch
 from dotenv import load_dotenv
 
+from . import failures
 from .utils import get_logger, getenv, normalize_source_fields, safe_score, default_top_k
 from ..state import EvidenceEntry, ensure_state_shapes, get_query_text, merge_retrieval
 
@@ -338,6 +339,7 @@ def get_bounding_box(location: str) -> Optional[Dict[str, Any]]:
     api_key = getenv("GOOGLE_MAPS_API_KEY", required=False, default="")
     if not api_key:
         logger.error("Google Maps API key not set.")
+        failures.failed(f"{failures.PLACES} is not set up here")
         return None
 
     geocode_url = "https://maps.googleapis.com/maps/api/geocode/json"
@@ -349,10 +351,14 @@ def get_bounding_box(location: str) -> Optional[Dict[str, Any]]:
         data = response.json()
     except requests.RequestException as exc:
         logger.error("Error fetching bounding box for %s: %s", location, exc)
+        failures.failed(f"{failures.PLACES} did not answer", exc)
         return None
 
     if not data.get("results"):
         logger.warning("No geocode results for location: %s", location)
+        # A refused key or a spent quota comes with HTTP 200, and is not a place that does not exist.
+        if data.get("status") not in (None, "OK", "ZERO_RESULTS"):
+            failures.failed(f"{failures.PLACES} refused ({str(data['status'])[:40]})")
         return None
 
     geometry = data["results"][0]["geometry"]
@@ -396,7 +402,8 @@ def resolve_query_bbox(user_query: str) -> Optional[Dict[str, Any]]:
 
 
 # Geocoding is a paid, rate-limited third-party call and the same places recur constantly. Failures
-# are cached too, so an unresolvable candidate is not retried on every query that mentions it.
+# are cached too, so an unresolvable candidate is not retried on every query that mentions it. A
+# service that did not answer is no such failure: the place would be unknown until the next restart.
 _BBOX_CACHE: Dict[str, Optional[Dict[str, Any]]] = {}
 
 
@@ -406,8 +413,11 @@ def _cached_bounding_box(location: str) -> Optional[Dict[str, Any]]:
         return None
     if key in _BBOX_CACHE:
         return _BBOX_CACHE[key]
-    bbox = get_bounding_box(location)
-    if len(_BBOX_CACHE) < 512:
+    with failures.listening() as heard:
+        bbox = get_bounding_box(location)
+    for line in heard:
+        failures.failed(line)
+    if not heard and len(_BBOX_CACHE) < 512:
         _BBOX_CACHE[key] = bbox
     return bbox
 
@@ -415,6 +425,7 @@ def _cached_bounding_box(location: str) -> Optional[Dict[str, Any]]:
 def get_spatial_search_results(user_query: str, size: int = 10) -> List[Dict[str, Any]]:
     bounding_box = resolve_query_bbox(user_query)
     if not bounding_box:
+        failures.failed("this search needs a place, and none was found in the request")
         return []
 
     search_body = {
@@ -439,6 +450,7 @@ def get_spatial_search_results(user_query: str, size: int = 10) -> List[Dict[str
         return _format_search_hits(hits)
     except Exception as exc:
         logger.error("Error performing NLP-based spatial search: %s", exc)
+        failures.failed(failures.SEARCH_SERVER, exc)
         return []
 
 

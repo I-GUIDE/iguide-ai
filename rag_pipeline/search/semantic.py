@@ -9,6 +9,7 @@ from opensearchpy import OpenSearch
 
 from dotenv import load_dotenv
 
+from . import failures
 from .utils import default_top_k, get_logger, getenv
 
 load_dotenv()
@@ -112,6 +113,7 @@ def semantic_search(query: str, size: Optional[int] = None) -> List[Dict[str, An
     embedding = get_embedding(query)
     if not embedding:
         logger.error("Failed to get embedding for the query")
+        failures.failed("the embedding server, which a search by meaning needs, did not answer")
         return []
 
     try:
@@ -131,6 +133,7 @@ def semantic_search(query: str, size: Optional[int] = None) -> List[Dict[str, An
         )
     except Exception as e:
         logger.error(f"OpenSearch query failed: {e}")
+        failures.failed(failures.SEARCH_SERVER, e)
         return []
 
     results = []

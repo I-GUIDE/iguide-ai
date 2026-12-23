@@ -5,6 +5,7 @@ from typing import Any, Dict, List, MutableMapping, Optional
 
 from opensearchpy import OpenSearch
 
+from . import failures
 from .utils import default_top_k, get_logger, getenv, normalize_source_fields, safe_score
 from ..state import EvidenceEntry, ensure_state_shapes, get_query_text, merge_retrieval
 
@@ -72,6 +73,7 @@ def get_keyword_search_results(
         hits = payload.get("hits", {}).get("hits", []) or []
     except Exception as exc:
         log.error("OpenSearch keyword query failed: %s", exc)
+        failures.failed(failures.SEARCH_SERVER, exc)
         return []
 
     results: List[Dict[str, Any]] = []

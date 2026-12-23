@@ -19,7 +19,7 @@ RS_TOOLS = ["list_embedding_models", "embed_region", "segment_region", "embeddin
             "compare_regions", "align_embedding_colors", "list_prediction_heads",
             "list_embedding_packages", "predict_for_region", "predict_from_package",
             "embed_zones", "fit_zone_model"]
-OTHERS = ["admin_boundary", "web_search"]
+OTHERS = ["overpass_search", "web_search"]
 
 
 @pytest.fixture(autouse=True)
@@ -66,6 +66,117 @@ def test_through_the_registry_the_turn_keeps_the_tools_that_work_without_it(monk
     kept = plugins.registry().restrict(tools, turn)
     assert sorted(t.name for t in kept) == sorted(["align_embedding_colors", "fit_zone_model"] + OTHERS)
     assert set(turn.handles["restricted"].values()) == {"unreachable_services"}
+
+
+NEEDS = {
+    "keyword_search": ["search"], "semantic_search": ["search", "embedding"], "spatial_search": ["search"],
+    "neo4j_search": ["graph"], "neo4j_get_element_by_id": ["graph"], "neo4j_explore_related_nodes": ["graph"],
+    "admin_boundary": ["census"], "dem_for_region": ["elevation"]}
+
+
+@pytest.mark.parametrize("service", ["search", "embedding", "graph", "census", "elevation"])
+def test_each_service_takes_only_its_own_tools_with_it(monkeypatch, service):
+    monkeypatch.setitem(us.PROBES, service, lambda: (False, "could not be reached (ConnectionError)"))
+    turn = TurnContext(peer="analyze")
+    assert us.restrict(turn, [*NEEDS, *OTHERS]) == [t for t, needs in NEEDS.items() if service in needs]
+    said = us.prompt_sections(turn)
+    assert us.SERVICE_NAMES[service] in said and "says nothing about what there is" in said
+
+
+def test_every_service_a_tool_declares_can_be_asked_and_has_a_name():
+    from agent_runtime.plugins.builtin import TOOL_FLAGS
+
+    declared = {s for f in TOOL_FLAGS.values() for s in f.service.split()}
+    assert declared == set(us.PROBES) == set(us.SERVICE_NAMES)
+
+
+def test_they_are_asked_at_the_same_time(monkeypatch):
+    together = threading.Barrier(5, timeout=5)
+    for service in ("search", "embedding", "graph", "census", "elevation"):
+        monkeypatch.setitem(us.PROBES, service, lambda: (together.wait() >= 0, ""))
+    assert us.restrict(TurnContext(peer="analyze"), list(NEEDS)) == []
+
+
+def test_one_that_is_not_set_up_is_not_called_down(monkeypatch):
+    for name in ("NEO4J_CONNECTION_STRING", "NEO4J_URI", "OPENSEARCH_NODE", "FLASK_EMBEDDING_URL"):
+        monkeypatch.delenv(name, raising=False)
+    assert us._probe_graph() == us._probe_search() == us._probe_embedding() == (False, us.NOT_SET_UP)
+    monkeypatch.setenv("NEO4J_URI", "bolt://127.0.0.1:9")
+    monkeypatch.setenv("NEO4J_ENABLED", "0")
+    assert us._probe_graph() == (False, us.NOT_SET_UP)
+    monkeypatch.setitem(us.PROBES, "graph", us._probe_graph)
+    turn = TurnContext(peer="analyze")
+    us.restrict(turn, list(NEEDS))
+    assert "is not set up" in us.prompt_sections(turn) and "id not answer" not in us.prompt_sections(turn)
+
+
+def test_a_public_service_has_to_be_slow_twice(monkeypatch):
+    answers = [(False, f"{us.SLOW} 3 s"), (False, f"{us.SLOW} 3 s"), (True, ""), (False, f"{us.SLOW} 3 s"),
+               (False, "could not be reached (ConnectionError)"), (True, "")]
+    monkeypatch.setitem(us.PROBES, "census", lambda: answers.pop(0))
+    minute = us.DOWN_TTL_S + 1
+    assert [us.status("census", now=n * minute)[0] for n in (0, 1, 2)] == [True, False, True]
+    later = 2 * minute + us.PUBLIC_UP_TTL_S
+    assert us.status("census", now=later - 1) == (True, "") and len(answers) == 3
+    assert [us.status("census", now=later + n * minute)[0] for n in (1, 2, 3)] == [True, False, True]
+
+
+class _Server:
+    """Answers each path with a status, and keeps what it was asked."""
+
+    def __init__(self, status):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        asked = self.asked = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append((self.command, self.path, self.headers.get("Authorization")))
+                self.send_response(status)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            do_HEAD = do_GET
+
+            def log_message(self, *_): pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.mark.parametrize("status, search, embedding", [
+    (200, True, True), (404, "does not have the index", True), (401, "could not be reached", True),
+    (503, "could not be reached", "answered HTTP 503")])
+def test_the_servers_are_asked_as_the_searches_ask_them(monkeypatch, status, search, embedding):
+    server = _Server(status)
+    try:
+        monkeypatch.setenv("OPENSEARCH_NODE", server.url)
+        monkeypatch.setenv("OPENSEARCH_INDEX", "kb")
+        monkeypatch.setenv("OPENSEARCH_USERNAME", "reader")
+        monkeypatch.setenv("OPENSEARCH_PASSWORD", "x")
+        monkeypatch.setenv("FLASK_EMBEDDING_URL", server.url + "/")
+        for probe, wanted in ((us._probe_search, search), (us._probe_embedding, embedding)):
+            up, why = probe()
+            assert up is (wanted is True) and (up or wanted in why), (up, why)
+            assert "reader" not in why and "127.0.0.1" not in why
+    finally:
+        server.close()
+    assert server.asked[0][:2] == ("HEAD", "/kb") and server.asked[0][2].startswith("Basic ")
+    assert server.asked[-1][:2] == ("GET", "/health")
+
+
+def test_a_graph_that_is_not_there_is_down_within_the_probe_limit(monkeypatch):
+    monkeypatch.setenv("AGENT_SERVICE_PROBE_TIMEOUT_S", "0.5")
+    monkeypatch.setenv("NEO4J_URI", "bolt://127.0.0.1:9")
+    monkeypatch.setenv("NEO4J_USER", "a")
+    monkeypatch.setenv("NEO4J_PASSWORD", "b")
+    started = time.monotonic()
+    up, why = us._probe_graph()
+    assert not up and "could not be reached" in why and time.monotonic() - started < 3
 
 
 def test_an_answer_is_kept_for_a_while(monkeypatch):

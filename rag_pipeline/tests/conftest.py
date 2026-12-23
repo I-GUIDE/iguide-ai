@@ -156,12 +156,13 @@ def _no_live_services(monkeypatch):
         monkeypatch.setitem(web._PROVIDERS, name, _no_search_engine)
     monkeypatch.setattr(graph, "_EMBED_MODELS_CACHE", frozenset())
     monkeypatch.setattr(lumen_coins, "_get", lambda path: None)
-    # The unreachable_services plugin probes rs-embed once a turn (stage 143). Answered "up"
+    # The unreachable_services plugin probes the services once a turn (stages 143 and 403). Answered "up"
     # here, with no request, so a turn binds the tools it always did; its own tests replace this.
     from agent_runtime.plugins.packages import unreachable_services
 
     unreachable_services.forget()
-    monkeypatch.setitem(unreachable_services.PROBES, "rs_embed", lambda: (True, ""))
+    for service in unreachable_services.PROBES:
+        monkeypatch.setitem(unreachable_services.PROBES, service, lambda: (True, ""))
     monkeypatch.setattr(langchain_mcp_tools, "_remote_mcp_list_tools_async", _no_mcp_server)
 
 
