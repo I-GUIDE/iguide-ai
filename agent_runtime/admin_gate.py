@@ -1979,6 +1979,9 @@ def gate(repo: Any, base: str, head: str, *, scope: str = "plugin", run: bool = 
             on_check("frontend", graded["ok"])
             return graded
 
+        grader = (frontend_runner or admin_frontend.runner()) if scope == "core" and front else None
+        if grader:                    # before the suite, which would run for minutes beside it
+            admin_frontend.fits(_show(repo, base, f"{admin_frontend.FRONTEND}/{admin_frontend.LOCK}"), grader)
         started = time.monotonic()
         report["tests"], graded = at_once(partial(
             run_tests, repo, base, head, None if scope == "core" else found["package"], targets=targets,

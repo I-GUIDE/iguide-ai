@@ -8,7 +8,7 @@ rendered by one thin function, exactly the contract the real agent will emit.
 ## Stack (matches the architecture decision)
 
 - **MapLibre GL JS** via **react-map-gl** — embeddable base map (OSM raster tiles, no key)
-- **deck.gl** (`MapboxOverlay`) — GPU rendering of large/complex layers (points, polygons, heatmaps)
+- **deck.gl** (`MapLibreOverlay`) — GPU rendering of large/complex layers (points, polygons, heatmaps)
 - **@turf/turf** — in-browser spatial analysis (stands in for the agent's sandboxed geoprocessing)
 - **Overpass API** — live OpenStreetMap queries, bounded by the drawn region or map view
 
@@ -16,9 +16,14 @@ rendered by one thin function, exactly the contract the real agent will emit.
 
 ```sh
 cd map-ui-prototype
-npm install
-npm run dev        # http://localhost:5173
+npm ci             # the packages that package-lock.json names
+npm run dev        # http://localhost:5173, for this machine only; -- --host opens it to the network
 ```
+
+The lock is what the page was tested with, so build a page to serve with `npm ci && npm run build` too. To take newer packages,
+run `npm update`, then every check below and the three in a browser (`npm run browser:turns`, `browser:panels`,
+`browser:layerrules`), and commit the new lock. The image that checks admins' changes to the page is built again then
+(`deploy/admin-frontend.Dockerfile`).
 
 Claude Code sessions can start this dev server directly via the Browser preview
 tool instead of a manual terminal command — `.claude/launch.json` (repo root)

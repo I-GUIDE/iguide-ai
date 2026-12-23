@@ -79,7 +79,7 @@ share.
 The page, at http://localhost:5173:
 
 ```sh
-cd map-ui-prototype && npm install
+cd map-ui-prototype && npm ci
 AGENT_TARGET=http://localhost:5055 npm run dev
 ```
 

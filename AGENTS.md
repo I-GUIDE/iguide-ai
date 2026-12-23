@@ -44,12 +44,20 @@ The rest still matters, and each failure is silent or misleading:
 Map UI prototype (`map-ui-prototype/`, Vite + React + MapLibre + deck.gl):
 
 ```bash
+cd map-ui-prototype && npm ci                      # the packages of package-lock.json
 AGENT_TARGET=http://localhost:5055 npm run dev     # proxies /agent/* same-origin
 ```
 
 The proxy in `vite.config.ts` is **dev-only**. A production build has no proxy: serve the
 static bundle and the API from one origin, or set an absolute endpoint in the UI's Connection
-panel. Node 18+ required.
+panel. The checks run with Node 22.
+
+**The page is built from its tracked `package-lock.json`** (stage 388), although `.gitignore` leaves
+other such files out. Without it, a fresh install took a map library that our build broke, and only
+the checks in a browser noticed. Take newer packages on purpose: `npm update`, every `check:*` and
+`browser:*` script, and a new image for admin mode's checks of the page. The development server
+listens on your machine only. `npm run dev -- --host` opens it to the network, and the agent behind
+it as well.
 
 ## Tests
 
@@ -63,8 +71,8 @@ python3 -m pytest rag_pipeline/tests/ -q
 python3 -m pytest tests/ -q
 ```
 
-Baseline is **8174 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
-without `ipykernel`). If something fails, it is yours.
+Baseline is **8191 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
 run reached eight search engines (the supervisor's web fallback, through `ddgs`), the Census
@@ -1812,8 +1820,9 @@ change says about itself:
   `package.json` and check files (`src/**/*.check.ts`, `scripts/check-*.mjs`) are put back. A
   change to `src/` code brings a check wired to a new `check:*` script (or rewrites a check file,
   reviewed like a rewritten test). `package.json` may only gain `check:*` scripts; the lock and
-  `tsconfig` are refused, because the image holds one lock's packages and the gate refuses an
-  image built from another. Each command is a fresh container: no network, tree read-only. A new
+  `tsconfig` are refused, because the image holds one lock's packages. With an image built from
+  another lock nothing is checked, and the run says so (`admin_frontend.fits`, stage 388). Each
+  command is a fresh container: no network, tree read-only. A new
   frontend check must be a `check:*` script, or the gate will not run it. Unset, the frontend stays
   refused (`UNGRADED`).
 

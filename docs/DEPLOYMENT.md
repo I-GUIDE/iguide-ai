@@ -259,7 +259,8 @@ code connects to, does not hold the model keys.
   check, open and try a change, and the browser that opens a draft's page. `.env` gives `AGENT_ADMIN_TEST_IMAGE`,
   `AGENT_ADMIN_FRONTEND_IMAGE` and `AGENT_VIEW_CHECK_IMAGE` to agent-api and to code-exec, so set them there, build the images on
   that host and recreate both. Where one is missing, admin mode's page says which. With an agent per user, `AGENT_POOL_ENV`
-  has to list `AGENT_VIEW_CHECK_IMAGE`, or create mode does not open a draft's page.
+  has to list `AGENT_VIEW_CHECK_IMAGE`, or create mode does not open a draft's page. The image for the page holds the packages of
+  `map-ui-prototype/package-lock.json`: build it again whenever that file has changed, since no change to the page is checked until then.
 - **QGIS works in a container too, with and without the gateway** (stage 370). It starts from the agent's own image, which has it, so there is
   nothing to build or name. `AGENT_QGIS_IMAGE` in `.env` names another. `.env` must not set `PROJ_LIB`, `PROJ_DATA` or `GDAL_DATA`: with the
   system's copy, which QGIS needed as a child of the agent, rasterio in the agent finds no coordinate system.

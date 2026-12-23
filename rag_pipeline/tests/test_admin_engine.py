@@ -777,6 +777,17 @@ def test_a_large_file_is_searched_and_one_left_out_is_named(repo, monkeypatch):
     assert "read_repo_file and a line range" in left_out["note"]
 
 
+def test_the_code_is_found_before_the_list_of_installed_packages(repo):
+    """Stage 388: the page's lock is in the repository, and "map" alone is on 99 of its lines."""
+    page = repo.work / "page"
+    (page / "src").mkdir(parents=True)
+    (page / "package-lock.json").write_text('"node_modules/maplibre-gl"\n' * (ae.MAX_SEARCH + 20), encoding="utf-8")
+    (page / "src/map.ts").write_text("export const map = 1;\n", encoding="utf-8")
+    found = repo.search_repo("map", "page")
+    assert found["matches"][0] == "page/src/map.ts:1: export const map = 1;"
+    assert found["matches"][1].startswith("page/package-lock.json:1:") and "truncated" in found
+
+
 def test_a_run_the_progress_rule_would_end_is_told_first_what_the_gate_would_refuse(source):  # noqa: F811
     """Stage 310: in seeded runs S2 (stages 300 and 308) the engine wrote its fix, then spent two
     steps that added nothing, and the progress rule ended the run before its end-of-run check could

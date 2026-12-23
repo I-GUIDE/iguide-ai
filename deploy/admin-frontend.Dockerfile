@@ -6,18 +6,15 @@
 # no network (--network none), so the packages are the ones installed here.
 #
 # The gate compares this image's lock with the base commit's and refuses to grade on a mismatch,
-# so rebuild after a deploy that changes the lock:
+# so build it again after a deploy that changes the lock:
 #
 #   docker build -f deploy/admin-frontend.Dockerfile -t iguide-admin-frontend .
 #
 # and set AGENT_ADMIN_FRONTEND_IMAGE=iguide-admin-frontend for agent-api.
 FROM node:22-bookworm-slim
 WORKDIR /opt/frontend
-# The lock is git-ignored (.gitignore), so a clone has none: the glob copies it only where a
-# checkout has one, and npm install resolves package.json otherwise (Stage G2.2). The gate skips
-# its lock comparison when the base commit carries no lock.
-COPY map-ui-prototype/package*.json ./
-RUN if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi \
+COPY map-ui-prototype/package.json map-ui-prototype/package-lock.json ./
+RUN npm ci --no-audit --no-fund \
  && npm cache clean --force \
  && mkdir -p /opt/frontend/app \
  && /opt/frontend/node_modules/.bin/tsc --version \

@@ -30,8 +30,11 @@ const replayPlugin = {
 
 export default defineConfig({
   plugins: [react(), ...(REPLAY_ROOT ? [replayPlugin] : [])],
+  // Vite's own list, but ES2021 for ES2020 and Firefox 79 for 78. For those two esbuild rewrites `??=`, which breaks the
+  // worker of MapLibre 6.22 and later: the map then does not show the area that a user draws (stage 388).
+  build: { target: ['es2021', 'edge88', 'firefox79', 'chrome87', 'safari14'] },
+  // It listens on this machine only. `npm run dev -- --host` opens it to the network, and the agent behind it as well.
   server: {
-    host: true,
     port: 5173,
     strictPort: true,
     proxy: {

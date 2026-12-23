@@ -10,7 +10,7 @@ Under test:
 - that a code change brings a check of its own;
 - that the base's checks run on the change, in the base's version;
 - that a rewritten check file is reviewed, with its base version's failure excused;
-- that an image built from another lock is refused;
+- that an image built from another lock says nothing about a change;
 - that the gate and the engine both use this, and only when a grader is configured;
 - that the page of a change is built in the same place, for a try (stage 349);
 - and, where this checkout has its node_modules, one real grade with tsc and a real check, and one
@@ -18,7 +18,9 @@ Under test:
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -99,7 +101,7 @@ class Recorder:
 
     isolation = "recorded"
 
-    def __init__(self, fail=(), lock=None):
+    def __init__(self, fail=(), lock=hashlib.sha256(b"{}\n").hexdigest()):
         self.fail, self.lock, self.calls = set(fail), lock, []
 
     def lock_digest(self):
@@ -167,11 +169,20 @@ def test_the_type_check_failing_fails_the_grade(tmp_path):
     assert not out["ok"] and not out["tsc"]["ok"] and "boom" in out["tsc"]["tail"]
 
 
-def test_an_image_built_from_another_lock_is_refused_before_anything_runs(tmp_path):
-    base = front(tmp_path, "base", BASE_FILES)
-    rec = Recorder(lock="0" * 64)
-    out = af.grade(base, base, [{"path": "src/styles.css", "status": "M"}], runner=rec, work_root=tmp_path / "w")
-    assert not out["ok"] and "another package-lock.json" in out["reason"] and rec.calls == []
+@pytest.mark.parametrize("lock", ["0" * 64, None])
+def test_an_image_built_from_another_lock_finds_out_nothing(tmp_path, repo, monkeypatch, lock):  # noqa: F811
+    """Not for the engine that asks, and in a grade before the suite starts, which would run for minutes. It is no
+    verdict on the change (stage 388)."""
+    base, rec = front(tmp_path, "base", BASE_FILES), Recorder(lock=lock)
+    with pytest.raises(af.admin_containers.NoContainer, match="not built from this base's package-lock.json; build it again"):
+        af.grade(base, base, [{"path": "src/styles.css", "status": "M"}], runner=rec, work_root=tmp_path / "w")
+    monkeypatch.setenv(af.IMAGE_ENV, "img")
+    with_frontend(repo)
+    main, head = change(repo, {"map-ui-prototype/src/styles.css": "a {}\n"})
+    monkeypatch.setattr(ag, "run_tests", lambda *a, **k: pytest.fail("the suite ran"))
+    with pytest.raises(af.admin_containers.NoContainer, match="build it again"):
+        ag.gate(repo, main, head, scope="core", targets=TARGETS, frontend_runner=rec)
+    assert rec.calls == []
 
 
 # --- configuration ---------------------------------------------------------------------------
@@ -302,7 +313,7 @@ def test_the_gate_fails_when_a_base_check_fails(repo, monkeypatch):
     assert report["verdict"] == "fail" and report["reasons"] == ["the frontend: check:tabs fails"], "and nothing of what passed"
     wrong = {"tsc": {"ok": False}, "failing": ["check:tabs"], "page": {"wrong": {"it shows nothing": ""}}}
     assert af.faults(wrong) == "tsc, check:tabs fail; it shows nothing"
-    assert af.faults({"ok": False, "reason": "another package-lock.json"}) == "another package-lock.json"
+    assert af.faults({"ok": False, "reason": "no frontend grader is configured"}) == "no frontend grader is configured"
 
 
 def test_the_engine_can_run_the_frontend_checks_and_is_told_about_them(tmp_path, monkeypatch):
@@ -441,6 +452,24 @@ def test_the_grading_image_copies_only_what_a_clone_has():
     for sources in copies:
         for src in sources:
             assert _tracked(src), f"COPY {src}: no tracked file matches it"
+
+
+def test_the_page_is_built_from_the_packages_that_were_tested():
+    """Stage 388: without a lock, a page built after 10 December took a map library that its build broke. ``npm ci``
+    refuses a lock that does not fit package.json, so this says it before a build does."""
+    page = Path(__file__).resolve().parents[2] / af.FRONTEND
+    wants, packages = json.loads((page / "package.json").read_text()), json.loads((page / af.LOCK).read_text())["packages"]
+    for kind in ("dependencies", "devDependencies"):
+        assert packages[""][kind] == wants[kind], f"run `npm install` in {af.FRONTEND} and commit its {af.LOCK}"
+    for name, package in packages.items():
+        from_npm = package.get("resolved", "").startswith("https://registry.npmjs.org/") and package.get("integrity")
+        assert not name or from_npm, name
+
+
+def test_the_development_server_listens_on_this_machine_only():
+    """Its requests to /agent/ go to the developer's agent, which asks nobody for a key."""
+    config = (Path(__file__).resolve().parents[2] / af.FRONTEND / "vite.config.ts").read_text(encoding="utf-8")
+    assert "server: {" in config and not re.search(r"\bhost\s*:", config)
 
 
 def test_gateway_env_is_never_committed():

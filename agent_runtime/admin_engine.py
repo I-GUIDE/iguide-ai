@@ -669,7 +669,8 @@ class RepoTools:
                     "the repository's root (list_repo_files shows them)"}
         hits: List[str] = []
         skipped: List[Dict[str, Any]] = []
-        for rel in self._under(rel_dir):
+        # The list of installed packages comes last: "map" is on 99 lines of the page's, and the search ends at 80.
+        for rel in sorted(self._under(rel_dir), key=lambda rel: rel.endswith("package-lock.json")):
             if glob and not (fnmatch.fnmatch(rel, glob) or fnmatch.fnmatch(rel.rsplit("/", 1)[-1], glob)):
                 continue
             target = self._abs(rel)

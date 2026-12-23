@@ -15,9 +15,8 @@ no Node toolchain. This module grades a frontend change the way ``admin_gate`` g
   as excused rather than counted, as a rewritten Python test is (stage 190). The change's
   version has to pass.
 - **No new packages.** The grading image holds the packages of one ``package-lock.json``, so a
-  change to dependencies, the lock or install settings is refused for a person to make. If the
-  base's lock is not the one the image was built from, nothing runs and the grade says to
-  rebuild.
+  change to dependencies, the lock or install settings is refused for a person to make. Where the
+  image was not built from the base's lock, nothing is checked, and the run says so (``fits``).
 
 ``AGENT_ADMIN_FRONTEND_IMAGE`` names the image (``deploy/admin-frontend.Dockerfile``). Each command
 runs in a fresh container with no network, no capabilities and a read-only tree, so code under
@@ -280,6 +279,14 @@ def _tail(text: str) -> str:
     return text[-TAIL:]
 
 
+def fits(lock: bytes, runner: Any) -> None:
+    """Raise ``NoContainer`` where ``runner`` has other packages than the base's ``lock`` names: what it runs
+    would say nothing about the change."""
+    if lock and hashlib.sha256(lock).hexdigest() != runner.lock_digest():
+        raise admin_containers.NoContainer(f"the image that checks the page was not built from this base's {LOCK}; "
+                                           "build it again (deploy/admin-frontend.Dockerfile)")
+
+
 def grade(base_dir: Path, head_dir: Path, changed: Sequence[Dict[str, str]], *, runner: Any,
           work_root: Optional[Path] = None, timeout: int = CHECK_TIMEOUT_S,
           only: Optional[Sequence[str]] = None) -> Dict[str, Any]:
@@ -288,13 +295,7 @@ def grade(base_dir: Path, head_dir: Path, changed: Sequence[Dict[str, str]], *, 
     from agent_runtime import admin_browser
 
     base_dir, head_dir = Path(base_dir), Path(head_dir)
-    lock = base_dir / LOCK
-    want = hashlib.sha256(lock.read_bytes()).hexdigest() if lock.is_file() else None
-    have = runner.lock_digest()
-    if want and have and want != have:
-        return {"ok": False, "where": runner.isolation,
-                "reason": f"the grading image was built from another {LOCK}; rebuild it from this base "
-                          "(deploy/admin-frontend.Dockerfile)"}
+    fits((base_dir / LOCK).read_bytes() if (base_dir / LOCK).is_file() else b"", runner)
     base_pkg = _load((base_dir / "package.json").read_bytes()) if (base_dir / "package.json").is_file() else {}
     head_pkg = _load((head_dir / "package.json").read_bytes()) if (head_dir / "package.json").is_file() else {}
     base_checks, head_checks = checks_of(base_pkg or {}), checks_of(head_pkg or {})

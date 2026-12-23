@@ -100,14 +100,6 @@ an existing test may be rewritten and is then listed for a person's review, stag
 - **What to look for.** The same pattern in nginx's access log: a 200 on `/agent/chat/stream`
   with no matching `chat_traces` write.
 
-### 7. A package lock for the map UI
-
-- **Origin.** Stage 187.1. `map-ui-prototype` has no lock file, so the server builds with
-  `npm install` and versions float within `package.json`'s ranges.
-- **What would change.** Commit a lock taken from the deployed build, and build with `npm ci`.
-- **Scope.** The dependency lock is a protected path.
-- **Through admin mode.** Not possible: the lock is protected, and the frontend is ungraded.
-
 ### 8. A panel button that acts on map layers
 
 - **Origin.** Stage 187. The plan's third kind of button (level 1). It needs a way for a panel
@@ -116,4 +108,5 @@ an existing test may be rewritten and is then listed for a person's review, stag
 
 ## Tried
 
-(None yet.)
+- **A package lock for the map UI** (item 7, from stage 187.1): done by hand in
+  [stage 388](agent-architecture-changes.md#stage-388), after a fresh install had broken the map.

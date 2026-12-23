@@ -27,6 +27,8 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 package-lock.json
+# The page is built from its lock (stage 388).
+!map-ui-prototype/package-lock.json
 
 # Gateway secrets (docker-compose.gateway.yml): never in the repository
 gateway.env

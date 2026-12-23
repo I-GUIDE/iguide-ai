@@ -411,6 +411,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 385 | [Joining, overlaying or clustering large layers cannot use up the memory](#stage-385) | 2026-12-23 | A join held a row for every pair of features, 2.4 GB for 20,000 points in 20,000 large areas, and the clusters of one city's crimes took 1 GB. The tools now go over the pairs a part at a time, and the results are the same. A result that does not fit is refused beforehand, with the way on |
 | 386 | [Each zone gets its own pixels, also where zones overlap or share an edge](#stage-386) | 2026-12-23 | The zones of a raster summary were drawn into one grid, so a pixel went to one zone only. Buffers lost what a later one covered, and at 500 m 253 of Cook County's 1,332 tracts had no value. Each zone is now drawn by itself, and overlapping zones are sent to the embedding service in parts that do not overlap. The result names the dates that were asked for |
 | 387 | [A calculation starts no more threads than it has processors](#stage-387) | 2026-12-23 | numpy, scikit-learn and torch start a thread for each processor of the machine, and beside other programs those threads mostly wait for one another. Four code runs at once took 37 s each instead of about 6, and the text model behind the search 0.5 s for a question instead of 5 ms. A run now gets one thread for each of its processors, and the agent's own calculations and the text model get one |
+| 388 | [The page is built from the versions that were tested](#stage-388) | 2026-12-23 | The page's packages were not pinned. A copy installed on 23 December got a newer map library, which our build broke: the map no longer showed the area that a user draws, and nothing said so. The lock is in the repository now, and the build works with today's newest packages too. Vite 6 replaces 5, whose development server has a hole that gets no repair, and that server now listens on the developer's machine only |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -15131,7 +15132,8 @@ This corrects stage 214's claim that the image holds one lock's packages. With n
 the base never has one, so the gate's lock comparison never applies. The image's packages are
 whatever `npm install` resolved when it was built. A change still cannot add a package: every
 `package.json` edit except added `check:*` scripts is refused. Tracking the lock would make the
-packages reproducible, but un-ignoring it is a repository decision left to the maintainer.
+packages reproducible, but un-ignoring it is a repository decision left to the maintainer. (Tracked
+since [stage 388](#stage-388).)
 
 **5. The notebook panel said the kernel has no network.** The text read "Cells run in a live
 kernel in the sandbox, with no network". On the scratch server, with egress on, a cell fetched
@@ -32541,3 +32543,47 @@ libraries count right: someone would have to keep account of which are free.
 
 **Tests.** `test_sandbox_threads.py` reads the arguments of a run and of a kernel for four limits, reads both images' files, and asks each library in a fresh Python how many
 threads it has. `test_admin_gate_parts.py` looks into a part of a grade. All 14 deliberate mistakes are noticed. The full suite passes (8,343 tests).
+
+## Stage 388 — The page is built from the versions that were tested {#stage-388}
+
+**Why.** The page's packages were not pinned. `.gitignore` leaves every `package-lock.json` out of the repository, so each `npm install` took the newest versions that
+`package.json` allows. A fresh copy, installed on 23 December, passed the type check and all 40 checks of the page. Two of the three checks that open the page in a browser
+failed: the map no longer showed the area that a user draws. With the packages of 24 November the same commit passes.
+
+MapLibre 6.22 of 10 December works by itself, and our build broke it. Vite writes JavaScript for a list of browsers. For the two oldest in it, ES2020 and Firefox 78, esbuild
+rewrites `??=` in the file that MapLibre runs beside the page, and that file then stops with "e is not defined". MapLibre draws nothing from GeoJSON after that, and the page
+shows no error. The agent's own layers are drawn by deck.gl and still appear, so the fault is easy to miss.
+
+There was a second reason. Version 5 of Vite has a known hole ([GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7), rated critical): where its development
+server is open to the network, others can run code on that machine. Our configuration opened it (`host: true`), and version 5 gets no repair.
+
+**What.**
+
+- **The lock is in the repository** (`map-ui-prototype/package-lock.json`), and `npm ci` installs what it names, on every system. It holds the versions that all checks have run
+with since 24 November, except for Vite, its esbuild and three small packages that the new Vite needs. [Stage G2.2](#stage-g2-2) had left this to the maintainer. To undo it,
+delete the file and its line in `.gitignore`.
+
+- **Vite 6.4.6** replaces 5.4.21. `npm audit` finds nothing any more (before: one critical and one moderate finding).
+
+- **The build writes for ES2021 and Firefox 79**, one step up for each of the two. With that, today's newest packages pass every check as well, those in a browser included.
+
+- **The development server listens on the developer's machine only.** `npm run dev -- --host` opens it to the network, and with it the agent behind it.
+
+- **The image that checks an admin's change to the page** is built with `npm ci`. The gate has compared the image's lock with the base commit's since stage 214, but no commit had
+a lock, so this never happened. Now it does whenever a merge changes the lock. An image with other packages, or built before there was a lock, now counts as checks that could not
+run ([stage 353](#stage-353)): the run says that the image has to be built again and keeps the change. Without this, it would have run the agent's whole suite for minutes first
+and then called the change rejected.
+
+- **The admin engine's search lists the lock last.** The word "map" is on 99 of its lines, and a search ends at 80.
+
+**What it leaves.** Newer packages are now a person's step: `npm update`, then every check, and a new image. The three checks that need a browser were the only ones that noticed
+this fault, and CI runs neither those nor the other 40. That is the next piece of work.
+
+**Ways not taken.** Holding MapLibre back at 6.21: the next pair of versions that do not fit would surprise us the same way. Writing for ES2022: it works too, but shuts out
+Safari before 16.4, and ES2021 costs only Firefox 78 of June 2020. Loading MapLibre's own file without building it: admin mode shows a changed page in one piece, where that file
+has to be part of it.
+
+**Tests.** `test_admin_frontend.py` holds that the lock fits `package.json`, that every package comes from npm's registry with its checksum, that the development server is not
+opened by its configuration, and that an image with another lock, or none, finds out nothing about a change. `test_admin_engine.py` holds the order of the search. A small change
+to the page was graded in an image built from a fresh copy: 41 checks, the build and the look in a browser, 48 s. All 16 deliberate mistakes are noticed. The full suite passes
+(8,360 tests). In 13 of them a real notebook kernel runs. The machine of the earlier stages lacked `ipykernel` and skipped them.
