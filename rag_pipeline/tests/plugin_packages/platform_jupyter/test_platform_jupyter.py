@@ -15,10 +15,11 @@ import traceback
 
 import pytest
 
-from agent_runtime import file_store, identity, plugins
+from agent_runtime import file_store, identity, plugins, turn_control
 from agent_runtime.code_execution import session_workspace_dir
 from agent_runtime.plugins.packages import notebook as nbp
 from agent_runtime.plugins.packages import platform_jupyter as pj
+from agent_runtime.plugins.packages.notebook import protocol
 from agent_runtime.plugins.packages.platform_jupyter import hub as hubmod
 
 SESSION = "conv-pj"
@@ -52,7 +53,8 @@ class FakeKernel:
     working directory is the notebook's folder under the server's root, ``shutil.rmtree`` of it
     removes everything there (hidden files included), and user expressions are evaluated. A
     ``language="r"`` kernel cannot evaluate Python expressions. ``HANG`` in a cell never answers;
-    ``WEDGE`` also leaves the kernel deaf to everything until it is restarted."""
+    ``WEDGE`` also leaves the kernel deaf to everything until it is restarted. The user presses Stop
+    while a cell with ``STOP`` in it runs."""
 
     def __init__(self, hub):
         self.hub = hub
@@ -112,6 +114,8 @@ class FakeKernel:
         if "WEDGE" in code:
             self.hub.wedged = True
             return
+        if "STOP" in code:
+            turn_control.current().event.set()
         if "HANG" in code:
             return                                  # nothing ever comes back
         self.count += 1
@@ -359,6 +363,18 @@ def test_a_cell_past_its_time_is_interrupted_and_reported():
     assert fake.interrupted == 1 and got["cleanup"] == {"removed": True, "via": "kernel"}
 
 
+def test_stop_interrupts_the_cell_keeps_what_ran_and_cleans_up():
+    ws = notebook([("code", "print(1)"), ("code", "HANG = 'STOP'"), ("code", "print('never')")])
+    fake = FakeHub()
+    with turn_control.bound(turn_control.begin(None)):
+        got = run(fake)
+    assert got["ok"] is False and "timed_out" not in got
+    assert got["error"] == {"cell": 1, "ename": "Stopped", "evalue": turn_control.STOPPED}
+    assert [c["index"] for c in got["ran"]] == [0, 1]
+    assert nbp.load(ws / "analysis.ipynb")["cells"][0]["outputs"][0]["text"] == ["1\n"]
+    assert fake.interrupted == 1 and got["cleanup"] == {"removed": True, "via": "kernel"}
+
+
 def test_a_stopped_server_is_started_first():
     notebook([("code", "2 + 2")])
     fake = FakeHub(running=False)
@@ -586,6 +602,56 @@ def test_a_timed_out_cell_keeps_its_stream_in_nbformat_shape():
     ws = Script([_m("stream", {"name": "stdout", "text": "a\nb\n"})])
     got = hubmod.execute(ws, "x", "s", 0.2)
     assert got["timed_out"] and got["outputs"][0]["text"] == ["a\n", "b\n"]
+
+
+def test_stop_ends_the_wait_and_what_comes_after_it_is_not_sent():
+    asked = []
+    ws = Script([_m("stream", {"name": "stdout", "text": "a\n"})])
+    got = hubmod.execute(ws, "x", "s", 600, stop=lambda: asked.append(1) or len(asked) > 5)
+    assert got["stopped"] and got["timed_out"] and got["outputs"][0]["text"] == ["a\n"]
+    ws = Script(_done())
+    assert hubmod.execute(ws, "x", "s", 600, stop=lambda: True)["stopped"] and ws.sent is None
+
+
+def test_a_wait_that_can_be_stopped_is_as_long_as_any_other():
+    waited = []
+
+    class Silent(Script):
+        def recv(self, timeout=None):
+            waited.append(timeout)
+            raise TimeoutError
+
+    got = hubmod.execute(Silent([]), "x", "s", 2.2, stop=lambda: False)
+    assert got["timed_out"] and "stopped" not in got
+    assert sum(waited) == pytest.approx(2.2, abs=0.1) and max(waited) == protocol.STOP_POLL_S
+
+
+class Answers:
+    """A kernel that answers each request with the next of ``statuses``, or not at all for None."""
+
+    def __init__(self, *statuses):
+        self.statuses, self.frames = list(statuses), []
+
+    def send(self, raw):
+        status = self.statuses.pop(0) if self.statuses else None
+        self.frames = [frame(json.loads(raw)["header"]["msg_id"]) for frame in (
+            _m("execute_reply", {"status": status}), _m("status", {"execution_state": "idle"}))] if status else []
+
+    def recv(self, timeout=None):
+        if not self.frames:
+            raise TimeoutError
+        return self.frames.pop(0)
+
+
+def test_a_kernel_is_interrupted_until_it_answers():
+    """One that has not begun with a cell yet lets the first interrupt pass, and runs the cell."""
+    interrupts, kernel = [], Answers(None, "aborted", "ok")
+    assert protocol.settle(kernel, "s", lambda: interrupts.append(1), 15) is True
+    assert len(interrupts) == 2, "and one that answers is left alone"
+    assert not kernel.statuses, "an aborted request says that it would abort the next cell too"
+    interrupts.clear()
+    assert protocol.settle(Answers(), "s", lambda: interrupts.append(1), 15) is False
+    assert len(interrupts) == 4
 
 
 def test_a_closed_socket_is_a_hub_error():

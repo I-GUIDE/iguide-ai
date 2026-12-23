@@ -630,7 +630,7 @@ def _reach_in(path: str, source: bytes, package: str,
 
 
 #: What a manifest may name from the manifest module (stage 319): its constants and its classes.
-_MANIFEST_CONSTANTS = {"BOTH", "ANALYZE", "CODE", "PEERS", "API_VERSION"}
+_MANIFEST_CONSTANTS = {"BOTH", "ANALYZE", "CODE", "PEERS", "API_VERSION", "OWN_LIMIT"}
 _MANIFEST_CLASSES = {"Plugin", "ToolFlags"}
 #: Builtins a written-down value may call: they only collect their arguments.
 _COLLECTORS = {"frozenset", "tuple", "set", "list", "dict"}

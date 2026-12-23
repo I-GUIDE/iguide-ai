@@ -141,6 +141,6 @@ def run(code: str, input_files: List[Dict[str, str]], requirements: List[str], s
         try:
             # The call's folder, then its parents while they are empty: nothing of a call stays.
             shell(hub, f"rm -rf {shlex.quote(root)}; rmdir {shlex.quote(base + '/plugin-runs')} "
-                       f"{shlex.quote(base)} {shlex.quote(FOLDER)} 2>/dev/null; true", "", 60)
+                       f"{shlex.quote(base)} {shlex.quote(FOLDER)} 2>/dev/null; true", "", 60, stop=None)
         except Exception:  # noqa: BLE001 - a leftover folder is reported nowhere, but never costs the call
             pass

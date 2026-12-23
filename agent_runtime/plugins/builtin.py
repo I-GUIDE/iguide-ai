@@ -18,7 +18,7 @@ import logging
 from typing import Any, Dict, List
 
 from agent_runtime.plugins.builtin_phrases import PHRASES
-from agent_runtime.plugins.manifest import ANALYZE, BOTH, CODE, Plugin, ToolFlags
+from agent_runtime.plugins.manifest import ANALYZE, BOTH, CODE, OWN_LIMIT, Plugin, ToolFlags
 
 logger = logging.getLogger(__name__)
 
@@ -488,15 +488,22 @@ def _unified_retrieval(ctx):
 # they work from geometry the peer already holds.
 # The remote-sensing tools whose every call goes to the rs-embed service (stage 143). Not
 # align_embedding_colors, which recolours packages already in the file store, and not
-# fit_zone_model, whose fit runs in this process.
-RS_EMBED_SERVICE_FLAGS = {name: ToolFlags(service="rs_embed") for name in (
-    "list_embedding_models", "embed_region", "segment_region", "embedding_change",
-    "compare_regions", "list_prediction_heads", "list_embedding_packages", "predict_for_region",
-    "predict_from_package")}
+# fit_zone_model, whose fit runs in this process. One that computes may take minutes, and has the
+# client's own limit for each request (RS_EMBED_TIMEOUT_S).
+RS_EMBED_SERVICE_FLAGS = {
+    **{name: ToolFlags(service="rs_embed") for name in (
+        "list_embedding_models", "list_prediction_heads", "list_embedding_packages")},
+    **{name: ToolFlags(service="rs_embed", timeout_s=OWN_LIMIT) for name in (
+        "embed_region", "segment_region", "embedding_change", "compare_regions",
+        "predict_for_region", "predict_from_package")}}
 
 GEO_VECTOR_FLAGS = {name: ToolFlags(vector_only=True) for name in
                      ("inspect_vector", "reproject_vector", "vector_spatial_join",
                       "vector_to_geojson")}
+
+# QGIS works in a container that is killed at the call's own timeout_sec (stage 370).
+_QGIS_TOOLS = ("qgis_processing_help", "qgis_processing_run", "qgis_metric_buffer",
+               "pyqgis_layer_summary", "qgis_map_image")
 
 # What the host does with a tool's result, declared once per tool (stage 204). These replaced
 # seven sets of names in supervisor/graph.py and client_profile.py. A tool two plugins bind takes
@@ -512,7 +519,8 @@ TOOL_FLAGS = {
     "add_map_layer": _MAP_TOOL,
     "add_raster_layer": _MAP_TOOL,
     "admin_boundary": ToolFlags(map_layer=True),
-    "overpass_search": ToolFlags(ledger_search=True, map_layer=True, chat_only_blocked=True),
+    # Its own limit: six mirrors, each asked for as long as the query itself may take.
+    "overpass_search": ToolFlags(ledger_search=True, map_layer=True, chat_only_blocked=True, timeout_s=OWN_LIMIT),
     "keyword_search": _SEARCH,
     "semantic_search": _SEARCH,
     "opengeodata_search": _SEARCH,
@@ -527,9 +535,10 @@ TOOL_FLAGS = {
     "kb_method_search": _KB_METHOD,
     "get_method_contract": _KB_METHOD,
     **RS_EMBED_SERVICE_FLAGS,
-    "embed_region": ToolFlags(service="rs_embed", map_layer=True),
-    "embed_zones": ToolFlags(service="rs_embed", map_layer=True),
+    "embed_region": ToolFlags(service="rs_embed", map_layer=True, timeout_s=OWN_LIMIT),
+    "embed_zones": ToolFlags(service="rs_embed", map_layer=True, timeout_s=OWN_LIMIT),
     "fit_zone_model": ToolFlags(map_layer=True),
+    **{name: ToolFlags(timeout_s=OWN_LIMIT) for name in _QGIS_TOOLS},
 }
 
 
@@ -559,7 +568,7 @@ def builtin_plugins() -> List[Plugin]:
                about="lets a peer ask the supervisor for another peer's help",
                enabled_by="the supervisor's peers only; the single loop has no supervisor to ask"),
         Plugin(id="qgis", describe=PHRASES["qgis"], peers=BOTH, order={"analyze": 10, "code": 75}, tools=_qgis,
-               factory="make_langchain_qgis_tools",
+               factory="make_langchain_qgis_tools", flags=_flags(*_QGIS_TOOLS),
                prompt_slot=_slots("qgis_intro", "basemaps", "metric_buffer"), summary="QGIS/PyQGIS processing algorithms",
                summary_order=100),
         Plugin(id="kb", describe=PHRASES["kb"], peers=BOTH, order={"analyze": 20, "code": 30}, tools=_kb,
@@ -714,6 +723,8 @@ def builtin_plugins() -> List[Plugin]:
         Plugin(id="code_exec", describe=PHRASES["code_exec"], peers=BOTH, order=200, tools=_code_exec, when=_code_exec_on,
                enabled_by="AGENT_CODE_EXEC (on by default; 0 turns it off)",
                factory="make_code_execution_tools",
+               # A run is killed at its own limit, which the operator sets (AGENT_CODE_EXEC_MAX_TIMEOUT).
+               flags={"execute_code": ToolFlags(timeout_s=OWN_LIMIT)},
                prompt_slot=_slots("code_exec", "geometry_code", "display_files",
                                   when=_code_exec_on), summary="running code in a sandbox",
                summary_order=150),
@@ -725,7 +736,7 @@ def builtin_plugins() -> List[Plugin]:
         Plugin(id="unified_retrieval", describe=PHRASES["unified_retrieval"], peers=ANALYZE, order=220, tools=_unified_retrieval,
                when=lambda ctx: bool(ctx.unified), yields=True,
                factory="make_langchain_granular_tools",
-               flags=_flags(*_RETRIEVAL_SET),
+               flags=_flags(*_RETRIEVAL_SET, *_QGIS_TOOLS),
                about="the search peer's retrieval tools, folded into the one agent that also "
                      "analyses",
                enabled_by="turns run as a unified agent or as the single loop; under the "
@@ -733,7 +744,7 @@ def builtin_plugins() -> List[Plugin]:
         # Users' own tools (stage 121): code that runs only in the sandbox, installed per user.
         # yields: a tool whose name is already bound is dropped, never a duplicate-name error.
         Plugin(id="user_plugins", peers=BOTH, order=245, tools=_user_plugins, when=_user_plugins_when,
-               yields=True,
+               yields=True, flags={"*": ToolFlags(timeout_s=OWN_LIMIT)},     # each runs as a code run does
                about="tools the signed-in user installed, written by them or shared with them; "
                      "their code runs only in the sandbox",
                enabled_by="code execution, and a signed-in user who installed a tool plugin"),
@@ -741,11 +752,13 @@ def builtin_plugins() -> List[Plugin]:
         # None idempotent: each write, test and submit acts, and a read must see the latest write.
         Plugin(id="create_mode", describe=PHRASES["create_mode"], peers=BOTH, order=250, tools=_create_mode_tools, when=_create_mode_on,
                prompt_sections=_create_mode_note, turn_end_check=_create_mode_check, right="create",
-               flags={name: ToolFlags(idempotent=False) for name in
-                      ("plugin_draft_write", "plugin_draft_read", "plugin_draft_test",
-                       "plugin_draft_submit", "plugin_gallery_search",
-                       "plugin_draft_from_conversation", "plugin_source_repository",
-                       "plugin_draft_start")},
+               flags={**{name: ToolFlags(idempotent=False) for name in
+                         ("plugin_draft_write", "plugin_draft_read", "plugin_gallery_search",
+                          "plugin_draft_from_conversation", "plugin_source_repository",
+                          "plugin_draft_start")},
+                      # Both run the draft's tests in the sandbox, and open its page in a browser.
+                      **{name: ToolFlags(idempotent=False, timeout_s=OWN_LIMIT) for name in
+                         ("plugin_draft_test", "plugin_draft_submit")}},
                about="writing a tool plugin for the user: draft, test in the sandbox, submit as a "
                      "draft they read and install",
                enabled_by="code execution (a draft is tested in the sandbox); then each turn the "
@@ -753,7 +766,8 @@ def builtin_plugins() -> List[Plugin]:
         # A child loop for long reading (stage 120). Off unless AGENT_SUBAGENTS is on; never at
         # depth 1, so a subagent cannot start another. Not idempotent: each call is a new run.
         Plugin(id="subagents", describe=PHRASES["subagents"], peers=ANALYZE, order=235, tools=_subagents, when=_subagents_on,
-               flags={"spawn_subagent": ToolFlags(idempotent=False)},
+               # Every model and tool call of it has a limit, and so has the number of its steps.
+               flags={"spawn_subagent": ToolFlags(idempotent=False, timeout_s=OWN_LIMIT)},
                about="handing long reading or searching to a subagent with its own context, "
                      "which reports back",
                enabled_by="AGENT_SUBAGENTS=1"),

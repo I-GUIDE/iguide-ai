@@ -5,14 +5,17 @@ going, the sandbox container kept computing for up to its whole time limit, and 
 after it were still made and charged. This module gives each streamed turn a handle the client
 can cancel by id, and the places that do slow work a way to notice.
 
-Three ways a cancellation takes effect:
+Four ways a cancellation takes effect:
 
 * **between steps** — the streaming callback handler calls :func:`raise_if_cancelled` at every
   model call and tool start, which raises :class:`TurnCancelled`;
 * **inside a model call** — :func:`until_stopped` waits for the provider on a helper thread and
   raises as soon as Stop is pressed;
 * **inside a code run** — the sandbox's supervision loop polls :func:`cancel_requested` and
-  kills the container (code_execution._supervise).
+  kills the container (code_execution._supervise), and a cell or a command on a kernel is
+  interrupted (``plugins/packages/notebook/protocol.py``);
+* **inside any other tool** — ``tool_limits`` waits for each call on a helper thread too, and the
+  turn ends without one that is still running (stage 382).
 
 :class:`TurnCancelled` derives from ``BaseException`` on purpose: the tool node, the callback
 manager and the supervisor's containment wrappers all catch ``Exception`` and turn it into a
@@ -22,7 +25,8 @@ something else. The two supervisor wrappers that catch ``BaseException`` re-rais
 **A turn has a place** (stage 361). At most ``AGENT_MAX_TURNS`` turns work at once, and at most
 ``AGENT_MAX_TURNS_PER_USER`` of one signed-in user. The others wait in order
 (:func:`wait_for_place`), and :func:`end` gives a place back. A handle that never asked for one,
-as an admin run's, is not counted.
+as an admin run's, is not counted. A tool that a stopped turn left running keeps one until it ends
+(:func:`leave_behind`).
 """
 
 from __future__ import annotations
@@ -53,17 +57,24 @@ class TurnHandle:
     started: float = field(default_factory=time.monotonic)
     event: threading.Event = field(default_factory=threading.Event)
     reason: Optional[str] = None
-    place: Optional[str] = None     # "waiting" for one, or "working" in one
+    place: Optional[str] = None     # "waiting" for one, "working" in one, or "left" in one
 
     @property
     def cancelled(self) -> bool:
         return self.event.is_set()
+
+    @property
+    def has_place(self) -> bool:
+        return self.place == "working" or (
+            self.place == "left" and time.monotonic() - self.started < LEFT_S)
 
 
 _TURNS: Dict[str, TurnHandle] = {}
 _LOCK = threading.Lock()
 _CHANGED = threading.Condition(_LOCK)     # a turn ended, was stopped, or took a place
 _CURRENT: ContextVar[Optional[TurnHandle]] = ContextVar("agent_turn_handle", default=None)
+# For each tool call that this context runs in: set once its turn has gone on without it.
+GONE_ON: ContextVar[Tuple[threading.Event, ...]] = ContextVar("agent_gone_on", default=())
 # A turn left in the table by a crashed worker must not hold memory forever.
 _MAX_AGE_S = 6 * 3600
 # How often a call waited for by until_stopped looks at Stop.
@@ -71,6 +82,11 @@ POLL_S = 0.2
 # How often a turn that waits for a place says so, and how many may wait.
 WAIT_S = 10.0
 MAX_WAITING = 32
+# How long work that nobody waits for any more is counted. A call that never returns would
+# otherwise take a place, or its tool (``tool_limits``), from everybody until the next restart.
+LEFT_S = 900.0
+# What a run that was ended by Stop says of itself.
+STOPPED = "stopped: the person who asked stopped this turn"
 
 
 def begin(owner: Optional[str]) -> TurnHandle:
@@ -105,14 +121,13 @@ def _limits() -> Tuple[int, int]:
 
 def _has_room(owner: Optional[str]) -> bool:
     each = _limits()[1]
-    return not (each and owner) or sum(
-        h.place == "working" and h.owner == owner for h in _TURNS.values()) < each
+    return not (each and owner) or sum(h.has_place and h.owner == owner for h in _TURNS.values()) < each
 
 
 def _is_next(handle: TurnHandle) -> bool:
     """Whether a place is free, and *handle* is the first in line whose user has room for a turn."""
     most = _limits()[0]
-    if most and sum(h.place == "working" for h in _TURNS.values()) >= most:
+    if most and sum(h.has_place for h in _TURNS.values()) >= most:
         return False
     return handle is next((h for h in _TURNS.values() if h.place == "waiting" and _has_room(h.owner)), None)
 
@@ -135,10 +150,25 @@ def wait_for_place(handle: TurnHandle) -> Iterator[str]:
                 _CHANGED.notify_all()       # there may be room for the next one too
                 return
             before = [h for h in _TURNS.values() if h.place == "waiting"].index(handle)
-            why = ("Waiting for one of your other conversations to finish" if not _has_room(handle.owner)
-                   else "Waiting for a free place" + (f", {before} before you" if before else ""))
+            left = any(h.place == "left" and h.has_place and h.owner == handle.owner for h in _TURNS.values())
+            why = ("Waiting for a free place" + (f", {before} before you" if before else "")
+                   if _has_room(handle.owner) else "Waiting for a step that you stopped to end" if left
+                   else "Waiting for one of your other conversations to finish")
         yield why
         timeout = WAIT_S
+
+
+def leave_behind() -> Optional[TurnHandle]:
+    """A place for work that this turn started and cannot end, as a tool that waits for a service.
+    The turn gives back its own when it ends; :func:`end` gives back this one, once the work has
+    ended. None for a turn that has no place."""
+    turn = _CURRENT.get()
+    if turn is None or not turn.has_place:
+        return None
+    left = TurnHandle(id=uuid.uuid4().hex, owner=turn.owner, place="left")
+    with _LOCK:
+        _TURNS[left.id] = left
+    return left
 
 
 @contextmanager
@@ -176,6 +206,12 @@ def raise_if_cancelled() -> None:
     handle = _CURRENT.get()
     if handle is not None and handle.cancelled:
         raise TurnCancelled(handle.reason or "stopped by the user")
+
+
+def gone_on() -> bool:
+    """Whether the turn has gone on without the tool call that this context runs (``tool_limits``).
+    What such a call still has to say is not sent to the page, which has told that it failed."""
+    return any(event.is_set() for event in GONE_ON.get())
 
 
 def until_stopped(source: Generator[Any, None, None]) -> Iterator[Any]:
@@ -252,11 +288,12 @@ def running() -> int:
 
 
 def places() -> Dict[str, int]:
-    """How many turns work, and how many wait: what a restart would cut."""
+    """How many turns work, and how many wait: what a restart would cut. Nobody waits for a tool
+    that a stopped turn left running."""
     with _LOCK:
         return {name: sum(h.place == name for h in _TURNS.values()) for name in ("working", "waiting")}
 
 
 __all__ = ["TooManyTurns", "TurnCancelled", "TurnHandle", "begin", "bound", "cancel_requested",
-           "current", "end", "in_place", "places", "raise_if_cancelled", "request_cancel", "running",
-           "until_stopped", "wait_for_place"]
+           "current", "end", "gone_on", "in_place", "leave_behind", "places", "raise_if_cancelled",
+           "request_cancel", "running", "until_stopped", "wait_for_place"]

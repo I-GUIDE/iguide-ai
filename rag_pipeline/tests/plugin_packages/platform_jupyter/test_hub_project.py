@@ -7,11 +7,15 @@ from __future__ import annotations
 
 import json
 import os
+import signal
+import subprocess
+import sys
+import threading
 import time
 
 import pytest
 
-from agent_runtime import file_store, identity, live_kernels
+from agent_runtime import file_store, identity, live_kernels, turn_control
 from agent_runtime.code_execution import session_workspace_dir
 from agent_runtime.plugins.packages import notebook as nbp
 from agent_runtime.plugins.packages import platform_jupyter as pj
@@ -173,6 +177,66 @@ def test_a_command_runs_in_its_folder_on_a_kernel_started_for_it_and_ended(monke
     assert "is a file, not a folder" in call(tools(fake), "hub_shell", command="ls", cwd="proj/main.py")["error"]
 
 
+def test_stop_ends_the_command_before_its_kernel():
+    """The command has a process group of its own, so it would go on after the kernel has ended."""
+    fake, turn = FakeHub(dict(FILES)), turn_control.begin(None)
+
+    class Kernel:
+        frames = []
+
+        def send(self, raw):
+            msg = json.loads(raw)
+            if "python long.py" in msg["content"]["code"]:
+                fake.calls.append("command")
+                turn_control.request_cancel(turn.id, None)      # pressed while it runs
+                return
+            self.frames = [json.dumps({"header": {"msg_type": kind}, "parent_header": msg["header"], "content": content})
+                           for kind, content in (("execute_reply", {"status": "ok"}), ("status", {"execution_state": "idle"}))]
+
+        def recv(self, timeout=None):
+            if not self.frames:
+                raise TimeoutError
+            return self.frames.pop(0)
+
+        def close(self):
+            fake.calls.append("closed")
+
+    fake.connect = lambda *a: Kernel()
+    fake.interrupt = lambda kernel_id: fake.calls.append(("interrupt", kernel_id))
+    with turn_control.bound(turn):
+        got = call(tools(fake), "hub_shell", command="python long.py")
+        assert not got["ok"] and turn_control.STOPPED in got["error"]
+        assert fake.calls[1:] == ["command", ("interrupt", "kern"), "closed", ("end", "sess")]
+        fake.calls.clear()
+        call(tools(fake), "hub_shell", command="python long.py")
+        assert "command" not in fake.calls, "nor does a stopped turn start another"
+    turn_control.end(turn)
+
+
+def test_an_interrupt_kills_what_the_command_started(tmp_path):
+    beat = tmp_path / "beat"
+    code = hub_project._shell_code(f"(while true; do echo x >> '{beat}'; sleep 0.05; done) & wait", 60)
+    kernel = subprocess.Popen([sys.executable, "-c", code], stderr=subprocess.DEVNULL)
+    _runs(beat)
+    kernel.send_signal(signal.SIGINT)
+    assert kernel.wait(20) != 0
+    assert _ended(beat)
+
+
+def _runs(beat):
+    for _ in range(400):
+        if beat.exists() and beat.stat().st_size > 4:
+            return
+        time.sleep(0.05)
+    raise AssertionError("the command did not start")
+
+
+def _ended(beat):
+    size = beat.stat().st_size
+    time.sleep(0.6)
+    return beat.stat().st_size == size
+
+
 def test_every_command_asks_the_user_and_names_the_command_and_folder():
     from agent_runtime.plugins.host import Decision
 
@@ -237,6 +301,15 @@ def test_a_project_on_a_real_hub(monkeypatch):
         assert ran["ok"] and ran["stdout"].splitlines()[0] == "42" and ran["stdout"].splitlines()[1].endswith("/proj193"), ran
         late = call(t, "hub_shell", command="sleep 30", cwd="proj193", timeout_seconds=2)
         assert late["timed_out"] and late["exit"] is None
+        turn = turn_control.begin(None)
+        threading.Timer(4, turn_control.request_cancel, [turn.id, None]).start()
+        with turn_control.bound(turn):
+            stopped = call(t, "hub_shell", command="(while true; do echo x >> beat; sleep 0.1; done) & wait",
+                           cwd="proj193", timeout_seconds=60)
+        assert stopped == {"ok": False, "error": turn_control.STOPPED}, stopped
+        size = "wc -c < beat; sleep 1; wc -c < beat"
+        first, second = call(t, "hub_shell", command=size, cwd="proj193")["stdout"].split()
+        assert int(first) == int(second) > 0, "what the command started is gone with it"
         failed = call(t, "hub_shell", command="python -c 'import sys; sys.exit(3)'", cwd="proj193")
         assert not failed["ok"] and failed["exit"] == 3
         assert {k["name"] for k in call(t, "hub_kernels")["kernels"]} >= {"python3"}

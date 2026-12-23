@@ -9,11 +9,13 @@ the process stubbed where it is used."""
 from __future__ import annotations
 
 import json
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
-from agent_runtime import file_store, identity, live_kernels, plugins
+from agent_runtime import file_store, identity, live_kernels, plugins, turn_control
 from agent_runtime.code_execution import (DisabledExecutor, DockerCodeExecutor, LocalSubprocessExecutor,
                                           session_workspace_dir)
 from agent_runtime.plugins.packages import notebook as nbp
@@ -162,6 +164,32 @@ def test_a_cell_past_its_time_is_interrupted_and_the_kernel_keeps_its_state():
     got = call(t["notebook_execute"], path="a.ipynb", cells="1", timeout_seconds=10)
     assert got["timed_out"]["cell"] == 1 and any("interrupted" in n for n in got["notes"])
     assert [f["filename"] for f in got["files"]] == ["so_far.csv"], "what it wrote until then is kept"
+    assert call(t["notebook_execute"], path="a.ipynb", cells="2")["ran"][0]["outputs"][0]["text"] == "7"
+
+
+@kernel
+def test_stop_interrupts_the_cell_and_the_kernel_keeps_its_state():
+    t = tools()
+    build(t, ["keep = 7", "import time\nopen('so_far.csv', 'w').write('x')\ntime.sleep(120)", "keep"])
+    turn, kernels = turn_control.begin(None), session_workspace_dir(SESSION).parent
+
+    def stop_once_the_cell_runs():
+        for _ in range(1200):
+            if any(kernels.glob("agentws_kernel_*/so_far.csv")):
+                break
+            time.sleep(0.05)
+        turn_control.request_cancel(turn.id, None)
+
+    threading.Thread(target=stop_once_the_cell_runs, daemon=True).start()
+    with turn_control.bound(turn):
+        got = call(t["notebook_execute"], path="a.ipynb", cells="")
+        assert got["error"] == {"cell": 1, "ename": "Stopped", "evalue": turn_control.STOPPED}
+        assert not got["ok"] and "timed_out" not in got and [r["index"] for r in got["ran"]] == [0, 1]
+        assert [f["filename"] for f in got["files"]] == ["so_far.csv"]
+        assert any("kept its other state" in n for n in got["notes"])
+        assert call(t["notebook_edit"], path="a.ipynb", action="insert", source="keep = 8")["ok"]
+        call(t["notebook_execute"], path="a.ipynb", cells="3")      # what the stopped turn still asks for
+    turn_control.end(turn)
     assert call(t["notebook_execute"], path="a.ipynb", cells="2")["ran"][0]["outputs"][0]["text"] == "7"
 
 

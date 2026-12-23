@@ -13,6 +13,9 @@ from agent_runtime.plugins.hookspecs import hookimpl
 from agent_runtime.plugins.profile import RIGHTS, PluginError   # which runs without the rest of this
 
 API_VERSION = 1
+#: ``ToolFlags.timeout_s`` of a tool that keeps a time limit of its own (stage 382), as one that
+#: runs code does. The host steps in only when that one failed: longer than any of them allows.
+OWN_LIMIT = 7200.0
 PEERS = frozenset({"analyze", "code"})
 #: The three values a manifest's ``peers`` takes, named once for builtin.py and for the plugins
 #: that live in package directories (stage 131).
@@ -61,8 +64,9 @@ class ToolFlags:
     chat_only_blocked: bool = False
     #: Needs a vector file: dropped when every upload is tabular.
     vector_only: bool = False
-    #: Seconds a call may take before the turn goes on without it (stage 141, ``tool_limits``).
-    #: None for no limit beyond the tool's own. ``AGENT_TOOL_TIMEOUTS`` overrides it per tool.
+    #: Seconds a call may take before the turn goes on without it (stages 141 and 382,
+    #: ``tool_limits``). None for the host's default, ``OWN_LIMIT`` for a tool with a time limit of
+    #: its own, 0 for none. ``AGENT_TOOL_TIMEOUTS`` overrides it per tool.
     timeout_s: Optional[float] = None
     #: Times a call that RAISED is tried again, for an idempotent tool only (at most 2).
     retries: int = 0
@@ -509,7 +513,8 @@ class Plugin:
     requires_extraction: bool = False
     requires_skills: bool = False
     requires_flag: str = ""
-    #: Per-tool flags, by tool name.
+    #: Per-tool flags, by tool name. ``"*"`` holds the limits (``timeout_s``, ``retries``) of every
+    #: tool it binds and does not name, for one whose tools' names are not known beforehand.
     flags: Dict[str, ToolFlags] = field(default_factory=dict)
     #: A tool of this plugin whose name is already bound is dropped, where otherwise a duplicate
     #: name is an error. For a toolset merged over others on purpose, and for tools listed by a
@@ -597,6 +602,9 @@ class Plugin:
         for name, flags in self.flags.items():
             if type(flags) is not ToolFlags:       # exactly, as for Plugin itself (stage 313)
                 raise PluginError(f"plugin {self.id}: flags[{name!r}] is not a ToolFlags")
+            if name == "*" and flags != ToolFlags(timeout_s=flags.timeout_s, retries=flags.retries):
+                raise PluginError(f"plugin {self.id}: flags['*'] may hold only timeout_s and retries; "
+                                  "the others are read as sets of tool names")
         if self.panel is not None:
             validate_panel(self.id, self.panel)
         if self.offer not in OFFERS:

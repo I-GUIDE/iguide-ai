@@ -405,6 +405,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 379 | [A release that says who may use it starts only where people sign in](#stage-379) | 2026-12-23 | With the `production` profile and no `AGENT_MODE`, the server logged that contributors may use it and answered a caller who was not signed in. It does not start now. A user's own agent is always told the mode, what is left out and the rules, and not only the profile |
 | 380 | [An update waits for the turns under way](#stage-380) | 2026-12-23 | A restart ends every turn under way: on 2026-10-02 a change of the default model cut eight. `deploy/update.py` builds the images while the agent works, has it take no new question, waits until no turn is under way, and starts what has changed. A question that comes meanwhile is refused before anything is done for it, and the page sends it again until the new agent answers |
 | 381 | [The tiles of an embedding sweep are counted before it starts, and a large sweep is the user's to approve](#stage-381) | 2026-12-23 | `embed_zones` has no cap, since what a cap leaves out does not show on the map. A county's 48 tracts need 1,140 tiles, each a request to the imagery provider. The tiles are now counted as the service plans them: above 300 the user is asked, above 3,000 the sweep is refused, and one that ran out of its 15 minutes is not started again for half an hour |
+| 382 | [Every tool call has a time limit, and Stop ends the wait for any tool](#stage-382) | 2026-12-23 | No built-in tool declared a limit, so a service that did not answer held the turn, and Stop only freed the page. A call now ends after 300 s unless its tool keeps a limit of its own, Stop ends the turn within about 3 s, a notebook cell or a hub command is interrupted, and what a call left behind returns later is dropped. A command shows how long each tool's calls take |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32230,3 +32231,67 @@ weights, so its pace can be far too low, and only a sweep that did run out of ti
 tries the question, the approval, the refusals, the pace and a shapefile that was uploaded in parts. 40 deliberate mistakes were all noticed. Where `AWS_ACCESS_KEY_ID` is set, as
 on the machine these tests ran on, rasterio makes a cloud session for every raster it draws, which took 15 to 20 ms each, so the test unsets it. The whole suite: 8,042 passed in
 496 s.
+
+## Stage 382 — Every tool call has a time limit, and Stop ends the wait for any tool {#stage-382}
+
+**Why.** A tool could have a time limit since stage 141, but no built-in tool declared one. So a tool whose service did not answer held its turn, one of the server's places and
+one of its user's, for as long as it liked. Stop did not reach it either. The page let go at once, but the turn behind it went on until the tool came back, and the next question
+of the same conversation ran beside it. A cell in a live notebook, or a command on the user's JupyterHub, went on for up to 30 minutes after Stop.
+
+**A call ends after 300 seconds unless its tool has a limit of its own.** The number comes from two measurements.
+
+| What was measured | Result |
+|---|---|
+| The 861 tool calls of November's recorded runs, with the real services, 32 tools | All but one tool ended within 51 s. Two calls of `overpass_search` took up to 196 s |
+| 17 local tools on 100,000 polygons (a file of 50 MB) | The slowest, `erase_layer`, took 31.6 s |
+| 31 local tools on 20,000 polygons | All within 8 s and 514 MB, except `regionalize` (32 s, 4.7 GB) and `spatial_regression` (not ended after 90 s) |
+
+So 300 seconds is about ten times what the slowest sound call needs. The last two tools use up memory before they use up time. That is the next stage's work.
+
+**A tool that keeps its own time declares `OWN_LIMIT`.** That is two hours, longer than any of them takes, so the host never cuts one off before its own time is over. It holds
+for the tools that are told how long they may take (code runs, notebooks, QGIS, everything on the hub) and for those that wait longer than 300 seconds for their service (the
+embedding tools and `overpass_search`). An operator can raise the limit of a code run, for example, and a second, tighter number in the host would then be wrong. A test finds
+every tool with an argument for its time and holds it to this. A plugin that does not know its tools' names, as the one for users' own tools, declares the limit under `"*"`.
+
+**Stop ends the wait for any tool.** The host runs every call on a helper thread and looks twice a second whether the turn was stopped. The call gets three seconds to end by
+itself, because a sandbox run is back 0.1 to 0.3 seconds after Stop, with its container ended. Then the turn ends without it.
+
+**What a tool started has to be ended by the tool,** because the host can only leave it behind. Five did not look at Stop and do now: `notebook_execute` interrupts the cell,
+`notebook_test_on_platform` interrupts the kernel on the hub, and `hub_shell`, `hub_run_code` and `hub_conda_kernel` end their command there, with everything that it started. A
+user's own tool that runs on the hub ends the same way. A kernel lets an interrupt pass that comes before it has begun with a cell. So it is interrupted again until it answers,
+and a live kernel then still has its variables.
+
+**A call that was given up on keeps running until its tool returns,** since a thread cannot be ended from outside. Three things follow.
+
+- Nothing of it is used. What it returns, and what it says to the page while it runs, is dropped. Before, its result row and its download could appear in a turn that had gone on
+without it.
+
+- After Stop it keeps one of its user's places, for at most 15 minutes. Without this, somebody who asks and stops again and again would start more and more work. A question that
+waits for such a place says so: "Waiting for a step that you stopped to end".
+
+- After a time-out, a tool with two such calls is refused, as in stage 141. A stopped call does not count there. It says nothing about the tool.
+
+**The page says what happened.** A call over its limit was in the trace as a result. It is now an error that reads "did not finish within 300 s, so this turn goes on without it",
+and the model is told the same with a way on.
+
+**An operator sees the durations.** Every call is one line of the log: `tool call: admin_boundary took 0.65 s, answered`. `python -m agent_runtime.tool_limits` reads such lines
+and prints, for each tool, how many calls there were, the median, the 95th percentile and the longest, beside the limit it has, and how many raised, were given up on or were
+stopped. `docs/DEPLOYMENT.md` has the command. `AGENT_TOOL_TIMEOUTS` and the profile set another limit, and 0 takes it away.
+
+**A thread for each call costs nothing that could be measured.** 300 calls of four tools took 52.5 s with it and 51.5 s without, in the same memory.
+
+**Tried live,** at two page widths, with a stand-in model and an embedding service that answers after 25 seconds. The page was free 0.1 s after Stop, the server had ended the
+turn after 3.3 s, and the next question of the conversation was answered. The model was told that the outcome of the stopped call is unknown. On a real JupyterHub 4.0.2, the
+platform's version, Stop ended a cell on a hub kernel, which kept its variables, and a command with what it had started.
+
+**What it leaves.** The limits rest on recorded runs and on synthetic layers, not on the production server's own calls, which the command will show. The step that installs
+packages before a code run does not look at Stop and has its own limit of 300 seconds. A tool that computes in the agent's own process goes on computing after Stop, and it slows
+the others down until it returns. A button on the page that runs a tool has the time limit, but there is no turn to stop. Admin mode's engine keeps the limits of its own steps.
+The peers' path gets the limit as well, because both loops call tools through one function.
+
+**Ways not taken.** A limit for each tool from its own durations: with one or two calls of most tools the numbers would mean little, and a tight one cuts off the first large
+layer. Running every tool in a process of its own, so that it can be ended: each call would import the geodata libraries again, and the tools share caches with the server. An end
+of the turn at the moment of Stop, without the three seconds: a code run could then not say what it had printed.
+
+**Tests.** `test_tool_limits.py` (25), and cases for a real notebook kernel, the hub's notebook runs, commands and users' tools, and the page's trace. 54 deliberate mistakes were
+all noticed. One of them first left a test waiting for ever, so the test now fails at once instead. The full suite passes (8,065 tests).

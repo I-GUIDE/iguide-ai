@@ -757,8 +757,7 @@ def _supervise(argv: Any, *, timeout: int, info: _RunInfo,
                     pass
                 elapsed = time.monotonic() - started
                 if turn_control.cancel_requested():
-                    info.interrupt = code_watch.Interrupt(
-                        "cancelled", "stopped: the person who asked stopped this turn")
+                    info.interrupt = code_watch.Interrupt("cancelled", turn_control.STOPPED)
                     break
                 if elapsed >= timeout + grace:
                     timed_out = True

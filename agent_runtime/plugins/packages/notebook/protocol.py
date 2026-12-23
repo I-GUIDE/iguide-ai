@@ -15,10 +15,18 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 PROTOCOL = "5.3"
+#: How often a request with a ``stop`` asks it.
+STOP_POLL_S = 0.5
+#: How long an interrupted kernel has to answer before it is interrupted again.
+AGAIN_S = 4.0
 
 
 class ChannelClosed(RuntimeError):
     """The channel to the kernel closed, or the kernel died, during a request."""
+
+
+class _Stopped(Exception):
+    pass
 
 
 def read_frame(raw: Any) -> Optional[Dict[str, Any]]:
@@ -49,16 +57,46 @@ def _send(ws: Any, msg: Dict[str, Any]) -> None:
         raise ChannelClosed(f"the kernel's channel closed ({type(exc).__name__})") from None
 
 
+def _recv(ws: Any, left: float, stop: Optional[Callable[[], bool]]) -> Any:
+    """The next frame, or TimeoutError after *left* seconds, or _Stopped once *stop* says so."""
+    while stop is not None:
+        if stop():
+            raise _Stopped
+        if left <= STOP_POLL_S:
+            break
+        try:
+            return ws.recv(timeout=STOP_POLL_S)
+        except TimeoutError:
+            left -= STOP_POLL_S
+    return ws.recv(timeout=left)
+
+
 def execute(ws: Any, code: str, session: str, timeout_s: float,
             clock: Callable[[], float] = time.monotonic, *, silent: bool = False,
-            user_expressions: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+            user_expressions: Optional[Dict[str, str]] = None,
+            stop: Optional[Callable[[], bool]] = None) -> Dict[str, Any]:
     """Run one cell's code on an open kernel channel. ``{outputs, status, execution_count,
     timed_out, user_expressions}`` with outputs in nbformat's shape.
 
     The request is done when both its ``execute_reply`` (shell) and its ``status: idle`` (iopub)
     have arrived, in either order: the two channels are not ordered with respect to each other, and
     iopub output can still arrive after the reply. Only messages whose parent is this request
-    count. A ``silent`` request (the host's own, never a cell) runs without history or a count."""
+    count. A ``silent`` request (the host's own, never a cell) runs without history or a count.
+
+    ``stop`` is for a request that runs what a user or the model wrote (stage 382). Once it is true
+    the request is not sent, or the wait ends as it does at the time limit, and the answer says
+    ``stopped`` too. The code may still run: the caller interrupts the kernel (``settle``)."""
+    outputs: List[Dict[str, Any]] = []
+    status, count, replied, idle = "ok", None, False, False
+    expressions: Dict[str, Any] = {}
+    clear_pending = False
+
+    def _gone(**why: bool) -> Dict[str, Any]:
+        return {"outputs": _finish(outputs), "status": "error", "execution_count": count,
+                "timed_out": True, "user_expressions": expressions, **why}
+
+    if stop is not None and stop():
+        return _gone(stopped=True)
     msg_id = uuid.uuid4().hex
     _send(ws, {
         "header": {"msg_id": msg_id, "username": "iguide-agent", "session": session,
@@ -69,22 +107,15 @@ def execute(ws: Any, code: str, session: str, timeout_s: float,
                     "user_expressions": user_expressions or {},
                     "allow_stdin": False, "stop_on_error": not silent},
     })
-    outputs: List[Dict[str, Any]] = []
-    status, count, replied, idle = "ok", None, False, False
-    expressions: Dict[str, Any] = {}
-    clear_pending = False
     deadline = clock() + timeout_s
-
-    def _gone() -> Dict[str, Any]:
-        return {"outputs": _finish(outputs), "status": "error", "execution_count": count,
-                "timed_out": True, "user_expressions": expressions}
-
     while not (replied and idle):
         left = deadline - clock()
         if left <= 0:
             return _gone()
         try:
-            raw = ws.recv(timeout=left)
+            raw = _recv(ws, left, stop)
+        except _Stopped:
+            return _gone(stopped=True)
         except TimeoutError:
             return _gone()
         except Exception as exc:  # noqa: BLE001 - the socket closed under the request
@@ -145,6 +176,23 @@ def execute(ws: Any, code: str, session: str, timeout_s: float,
             idle = True
     return {"outputs": _finish(outputs), "status": status, "execution_count": count,
             "timed_out": False, "user_expressions": expressions}
+
+
+def settle(ws: Any, session: str, interrupt: Callable[[], None], seconds: float) -> bool:
+    """Interrupt a kernel that runs something, and whether it answers again within *seconds*. A
+    kernel lets an interrupt pass that comes before it has begun with a request, so one that does
+    not answer is interrupted again."""
+    left, again = seconds, True
+    while left > 0:
+        if again:
+            interrupt()
+        got = execute(ws, "", session, min(left, AGAIN_S), silent=True)
+        again = got["timed_out"]
+        # ipykernel answers the first request after an error with "aborted", unrun: ask once more.
+        if not again and got["status"] != "aborted":
+            return True
+        left -= AGAIN_S if again else 0.2
+    return False
 
 
 def _finish(outputs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

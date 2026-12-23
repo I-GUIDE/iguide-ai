@@ -37,7 +37,7 @@ before you move anything across that boundary: its reasons and its traps still h
 | 1. Identity and authorization | `gateway/signin.py`. The front signs the caller in and tells the agent who it is (stages G3a, G3d and G3e) |
 | 2. Conversations and files | The front answers their routes, gives the agent a turn's history, and saves the turn (G3b). The search proxy holds the cluster's credentials (G3d) |
 | 3. Traces | Saved by the front with the turn (G3b) |
-| 4. Deadlines, budgets, limits | The model proxy ends a turn's model calls at a deadline and charges the day's credits (G1). Each model call has a time limit in the agent (85), and only so many turns work at once (361) |
+| 4. Deadlines, budgets, limits | The model proxy ends a turn's model calls at a deadline and charges the day's credits (G1). Each model call (85) and each tool call (382) has a time limit in the agent, and only so many turns work at once (361) |
 | 5. The request contract | `gateway/request_contract.py` (G3e). `gateway/model_proxy/policy.py` decides again which model a call may use |
 
 Three things differ from the proposal. The agent does send one event more, `gateway_turn_record`: the front saves what is in it and does not

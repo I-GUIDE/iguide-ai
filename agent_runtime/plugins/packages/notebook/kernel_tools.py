@@ -109,19 +109,14 @@ def _install(executor: Any, session: str, code: str, explicit: List[str]) -> Tup
 
 
 def _settle(kernel: Any) -> str:
-    """After an interrupt: ``interrupted`` once the kernel answers again, or ``restarted`` when it
-    does not within SETTLE_SECONDS (a cell stuck in C code that ignores SIGINT)."""
-    deadline = time.monotonic() + SETTLE_SECONDS
-    while time.monotonic() < deadline:
-        try:
-            got = protocol.execute(kernel.channel, "", kernel.session,
-                                   max(1.0, deadline - time.monotonic()), silent=True)
-        except protocol.ChannelClosed:
-            break
-        if got["timed_out"]:
-            break
-        if got.get("status") != "aborted":     # ipykernel aborts the first request after one
+    """Interrupt the running cell: ``interrupted`` once the kernel answers again, or ``restarted``
+    when it does not within SETTLE_SECONDS (a cell stuck in C code that ignores SIGINT)."""
+    try:
+        if protocol.settle(kernel.channel, kernel.session, lambda: kernel.channel.op("interrupt"),
+                           SETTLE_SECONDS):
             return "interrupted"
+    except protocol.ChannelClosed:
+        pass
     return restart(kernel)
 
 
@@ -154,7 +149,7 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
                   timeout_seconds: Optional[int], dependencies: Optional[List[str]],
                   restart_first: bool, executor: Any = None) -> Dict[str, Any]:
     from agent_runtime import code_execution as ce
-    from agent_runtime import live_kernels
+    from agent_runtime import live_kernels, turn_control
 
     from . import NotebookError, _range, cell_view, cells_named, load, save, source_of
 
@@ -218,7 +213,8 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
                 break
             source = source_of(nb["cells"][i])
             try:
-                got = protocol.execute(kernel.channel, _for_kernel(source), kernel.session, left)
+                got = protocol.execute(kernel.channel, _for_kernel(source), kernel.session, left,
+                                       stop=turn_control.cancel_requested)
             except protocol.ChannelClosed as exc:
                 live_kernels.shutdown(ws, rel)
                 error = {"cell": i, "ename": "KernelDied", "evalue": str(exc)}
@@ -229,12 +225,14 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
             ran.append((i, {"source": source, **got}))
             if got["timed_out"]:
                 try:
-                    kernel.channel.op("interrupt")
                     state_note = _settle(kernel)
                 except ConnectionError:
                     live_kernels.shutdown(ws, rel)
                     state_note = "dead"
-                timed_out = {"cell": i, "limit_seconds": int(budget)}
+                if got.get("stopped"):
+                    error = {"cell": i, "ename": "Stopped", "evalue": turn_control.STOPPED}
+                else:
+                    timed_out = {"cell": i, "limit_seconds": int(budget)}
                 break
             errors = [o for o in got["outputs"] if o.get("output_type") == "error"]
             if errors or got["status"] != "ok":

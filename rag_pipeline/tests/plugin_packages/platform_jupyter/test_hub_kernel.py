@@ -10,11 +10,12 @@ import importlib.util
 import json
 import os
 import queue
+import threading
 import time
 
 import pytest
 
-from agent_runtime import file_store, identity, live_kernels
+from agent_runtime import file_store, identity, live_kernels, turn_control
 from agent_runtime.code_execution import LocalSubprocessExecutor, session_workspace_dir
 from agent_runtime.plugins.packages import notebook as nbp
 from agent_runtime.plugins.packages.platform_jupyter import hub_kernel
@@ -401,6 +402,12 @@ def test_the_notebook_tools_on_a_real_hub(monkeypatch):
     assert call("notebook_execute", path="a.ipynb", cells="1")["ran"][0]["outputs"][0]["text"] == "42"
     slow = call("notebook_execute", path="a.ipynb", cells="2", timeout_seconds=10)
     assert any("interrupted" in n for n in slow["notes"]), slow
+    assert call("notebook_execute", path="a.ipynb", cells="3")["ran"][0]["outputs"][0]["text"] == "21"
+    turn, t0 = turn_control.begin(None), time.monotonic()
+    threading.Timer(3, turn_control.request_cancel, [turn.id, None]).start()
+    with turn_control.bound(turn):
+        stopped = call("notebook_execute", path="a.ipynb", cells="2")
+    assert stopped["error"]["ename"] == "Stopped" and time.monotonic() - t0 < 12, stopped
     assert call("notebook_execute", path="a.ipynb", cells="3")["ran"][0]["outputs"][0]["text"] == "21"
     t0 = time.monotonic()
     assert "restarted" in call("notebook_kernel", path="a.ipynb", action="restart")["note"]

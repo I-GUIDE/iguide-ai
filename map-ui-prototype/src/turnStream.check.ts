@@ -199,6 +199,14 @@ eq("a proxy's page about an error is not shown as one",
     await asks(undefined, new Response('\n<!doctype html>', { status: 504 }))],
    [['HTTP 502: Bad Gateway', []], ['HTTP 504: no answer from the agent', []]]);
 
+const trace = (type: string, name: string, more = {}) =>
+  `event: agent_trace\ndata: ${JSON.stringify({ type, detail: { name, ...more } })}\n\n`;
+eq('a call that failed is over: the results after its batch need no name', (await asks(undefined, new Response(
+  trace('tool_call', 'geocode') + trace('tool_call', 'buffer') + trace('tool_error', 'geocode', { message: 'did not finish' })
+  + trace('tool_result', 'buffer', { outcome: '3 zones' }) + trace('tool_call', 'buffer')
+  + trace('tool_result', 'buffer', { outcome: '4 zones' }) + 'event: result\ndata: {"answer":"done"}\n\n')))[1],
+   ['geocode failed: did not finish', 'buffer: 3 zones', '4 zones']);
+
 if (bad) { console.log(`${bad} check(s) FAILED`); process.exit(1); }
 console.log('all turn stream checks passed');
 process.exit(0);

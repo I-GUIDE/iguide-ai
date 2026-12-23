@@ -228,7 +228,9 @@ def test_the_hub_runner_puts_the_inputs_beside_the_harness_brings_outputs_back_a
     from agent_runtime import file_store
 
     hub = ShellHub(env.tmp)
-    monkeypatch.setattr(hub_plugins, "shell", lambda h, cmd, cwd, secs: hub.shell(cmd, cwd, secs))
+    how = []
+    monkeypatch.setattr(hub_plugins, "shell",
+                        lambda h, cmd, cwd, secs, **kw: how.append(kw) or hub.shell(cmd, cwd, secs))
     session = file_store.set_session(SESSION)
     try:
         ws = session_workspace_dir(SESSION)
@@ -245,6 +247,7 @@ def test_the_hub_runner_puts_the_inputs_beside_the_harness_brings_outputs_back_a
     assert art["filename"] == "words.txt" and art["download_url"].endswith(f"/{art['file_id']}/download")
     assert (ws / "plugin_out/count_words_tool/out/words.txt").read_text() == "one\ntwo\nthree\nfour"
     assert not any("plugin-runs/" in k for k in hub.files), "the call's folder is removed"
+    assert how == [{}, {"stop": None}], "after Stop too"
     assert got.backend == "hub" and got.error is None
 
 

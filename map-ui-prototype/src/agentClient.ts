@@ -622,6 +622,10 @@ async function receive(from: TurnSource, opts: TurnOpts, h: StreamHandlers): Pro
   // which reads as an oversight and makes the reader infer the odd one out. A batch is named
   // in full or not at all, and the counter resets when the batch drains.
   let batchWidth = 0;
+  const ended = (name: string) => {
+    pending.delete(name);
+    if (pending.size === 0) batchWidth = 0;
+  };
   const state: StreamResult = { answer: '', response: null, downloads: [], threadId: opts.threadId, memoryId: opts.memoryId ?? undefined };
   let begun = false;
 
@@ -682,9 +686,8 @@ async function receive(from: TurnSource, opts: TurnOpts, h: StreamHandlers): Pro
         // come back OUT of call order, so the indent was not merely unproven but wrong. Name
         // the tool for every result in a batch; stay quiet when there was only one call and
         // the row above it is unambiguous.
-        pending.delete(name);
         const batched = batchWidth > 1;
-        if (pending.size === 0) batchWidth = 0;
+        ended(name);
         const bits = [batched ? `${name}: ${p.outcome ?? 'done'}` : p.outcome,
                       typeof p.duration_s === 'number' ? `${p.duration_s}s` : null]
           .filter(Boolean);
@@ -704,9 +707,12 @@ async function receive(from: TurnSource, opts: TurnOpts, h: StreamHandlers): Pro
         if (msg) h.onTrace?.({ text: String(msg), kind: 'llm' });
         break;
       }
-      case 'tool_error':
-        h.onTrace?.({ text: `${p.tool_name || p.name || 'tool'} failed: ${p.message || 'error'}`, kind: 'warn' });
+      case 'tool_error': {
+        const name = p.tool_name || p.name || 'tool';
+        ended(name);
+        h.onTrace?.({ text: `${name} failed: ${p.message || 'error'}`, kind: 'warn' });
         break;
+      }
       // The repair story. Without these the transcript shows a tool called twice and never says
       // the first attempt failed — the reader cannot tell a retry from a duplicate.
       case 'tool_retry':

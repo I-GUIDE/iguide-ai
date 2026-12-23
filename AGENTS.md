@@ -63,7 +63,7 @@ python3 -m pytest rag_pipeline/tests/ -q
 python3 -m pytest tests/ -q
 ```
 
-Baseline is **7873 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **7896 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 without `ipykernel`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -521,12 +521,17 @@ events it sends (`Plugin.events`, stage 138). New attach points are for the sing
   plugins only: a user's plugin has no way to add one, because a note is text the model reads as
   evidence. The first user, `repeated_failure`, says when a tool has failed the same way again in
   the turn.
-- **A tool's time limit and retries are declared data** (`ToolFlags.timeout_s`, `retries`,
-  `agent_runtime/tool_limits.py`, stage 141), or set per tool by the operator
-  (`AGENT_TOOL_TIMEOUTS`, `AGENT_TOOL_RETRIES`). No built-in declares one: choose a limit from that
-  tool's measured durations. A timed-out call frees the turn and leaves a helper thread running
-  until the tool returns; a tool with two such threads is refused for the rest of their run. A
-  retry is only for a call that raised, on an idempotent tool.
+- **Every tool call has a time limit, and Stop ends the wait for it** (`agent_runtime/tool_limits.py`,
+  stages 141 and 382). The limit is 300 s, unless the tool's plugin declares another
+  (`ToolFlags.timeout_s`, under `"*"` for tools whose names it does not know) or the operator sets one
+  (`AGENT_TOOL_TIMEOUTS`, `AGENT_TOOL_RETRIES`). **A tool that is told how long it may take, or that
+  waits longer for its service, declares `OWN_LIMIT`,** or it is cut off before its own time is over.
+  One that starts something (code, a cell, a container) looks at `turn_control.cancel_requested()` and
+  ends it, because Stop can only leave a tool behind, still running. A call that was given up on or left
+  runs on a helper thread until the tool returns, and nothing of it is used or shown. After a time-out, a
+  tool with two such calls is refused. After Stop, the call keeps a place of its user's turns. A retry
+  is only for a call that raised, on an idempotent tool. `python -m agent_runtime.tool_limits` reads the
+  log and says how long each tool's calls took.
 - **A plugin may leave tools out of a turn, never add one** (`restrict`, stage 143). Asked once a
   turn in the single loop, after the tools resolve and before the prompt is built, so its prompt
   section can say what went (`ctx.handles["restricted"]`). Never per step: the list a turn starts

@@ -532,7 +532,7 @@ def test_a_manifest_that_is_computed_rather_than_written_is_named(files, what):
 def test_a_manifest_written_down_across_the_package_passes():
     files = {
         "__init__.py": _HEAD + textwrap.dedent('''
-            from agent_runtime.plugins.manifest import ToolFlags
+            from agent_runtime.plugins.manifest import OWN_LIMIT, ToolFlags
             from . import live as _live
             from .sel import FIELDS, read
             A, B = "map_layer", "map_action"
@@ -547,7 +547,7 @@ def test_a_manifest_written_down_across_the_package_passes():
                 events=frozenset({A, B, _live.EVENT}), request_fields=FIELDS, read_request=read,
                 about="doubles " "numbers", enabled_by=f"{FLAG}=1", requires_flag=FLAG,
                 when=hook, after_tool=_live.after, prompt_sections=lambda ctx: [],
-                flags={"double": ToolFlags(idempotent=False)}, panel=PANEL,
+                flags={"double": ToolFlags(idempotent=False, timeout_s=OWN_LIMIT)}, panel=PANEL,
             )
             '''),
         "live.py": "EVENT = 'doubled'\ndef after(*a):\n    return EVENT\n",

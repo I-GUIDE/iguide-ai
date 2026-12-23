@@ -50,7 +50,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
-from agent_runtime.plugins.manifest import ANALYZE, Plugin, ToolFlags
+from agent_runtime import turn_control
+from agent_runtime.plugins.manifest import ANALYZE, OWN_LIMIT, Plugin, ToolFlags
 from agent_runtime.plugins.packages.notebook import (NotebookError, cell_view, load, save,
                                                      source_of)
 
@@ -233,14 +234,18 @@ def run_on_hub(hub: Hub, nb: Dict[str, Any], name: str, files: List[Tuple[str, P
                     report["timed_out"] = {"cell": i, "after_seconds": int(total_seconds),
                                            "limit": "the whole run"}
                     break
-                got = execute(ws, source_of(cell), session_id, min(cell_seconds, left), clock=clock)
+                got = execute(ws, source_of(cell), session_id, min(cell_seconds, left), clock=clock,
+                              stop=turn_control.cancel_requested)
                 cell["outputs"] = got["outputs"]
                 cell["execution_count"] = got["execution_count"]
                 report["ran"].append(i)
                 if got["timed_out"]:
                     hub.interrupt(kernel_id)
-                    report["timed_out"] = {"cell": i, "after_seconds": int(min(cell_seconds, left)),
-                                           "limit": "one cell" if cell_seconds <= left else "the whole run"}
+                    if got.get("stopped"):
+                        report["error"] = {"cell": i, "ename": "Stopped", "evalue": turn_control.STOPPED}
+                    else:
+                        report["timed_out"] = {"cell": i, "after_seconds": int(min(cell_seconds, left)),
+                                               "limit": "one cell" if cell_seconds <= left else "the whole run"}
                     break
                 errors = [o for o in got["outputs"] if o.get("output_type") == "error"]
                 if errors or got["status"] != "ok":
@@ -703,19 +708,21 @@ PLUGIN = Plugin(
     id="platform_jupyter", peers=ANALYZE, order=206, tools=_tools, when=_when, describe=_describe,
     before_tool=_before_tool, prompt_sections=prompt_sections, restrict=restrict, result_note=result_note,
     request_fields=_hub_run.FIELDS, read_request=_hub_run.read_request, bind_request=_hub_run.bind_request,
-    flags={TOOL: ToolFlags(idempotent=False, executes_code=True),
+    # What runs code there ends at the call's own timeout_seconds, and what copies a file waits as
+    # long as the client does for each request.
+    flags={TOOL: ToolFlags(idempotent=False, executes_code=True, timeout_s=OWN_LIMIT),
            # A copy writes the working directory, and the hub's file may have changed since.
-           "hub_fetch": ToolFlags(idempotent=False),
-           "hub_save": ToolFlags(idempotent=False),
+           "hub_fetch": ToolFlags(idempotent=False, timeout_s=OWN_LIMIT),
+           "hub_save": ToolFlags(idempotent=False, timeout_s=OWN_LIMIT),
            "hub_manage": ToolFlags(idempotent=False),
            # Working on a project in place (stage 193.8).
            "hub_write": ToolFlags(idempotent=False),
            "hub_edit": ToolFlags(idempotent=False),
-           "hub_shell": ToolFlags(idempotent=False, executes_code=True),
+           "hub_shell": ToolFlags(idempotent=False, executes_code=True, timeout_s=OWN_LIMIT),
            "hub_kernels": ToolFlags(idempotent=False),
            # Code that needs what the sandbox does not have (stages 193.9 and 368).
-           "hub_run_code": ToolFlags(idempotent=False, executes_code=True),
-           "hub_conda_kernel": ToolFlags(idempotent=False)},
+           "hub_run_code": ToolFlags(idempotent=False, executes_code=True, timeout_s=OWN_LIMIT),
+           "hub_conda_kernel": ToolFlags(idempotent=False, timeout_s=OWN_LIMIT)},
     panel=PANEL,
     about="testing a notebook on the platform's JupyterHub, and working with the user's files there; "
           "what runs or replaces something is approved by the user",

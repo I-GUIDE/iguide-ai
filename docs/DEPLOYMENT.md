@@ -143,6 +143,16 @@ wait on at most 40 of the server's 64. A client that sends no `turnKey` is diffe
 turn works or waits. So with such clients and more than about 24 places, raise `--threads` too (the `CMD` of `rag_pipeline/Dockerfile`, and
 the `gateway` service's command in `docker-compose.yml`).
 
+**How long a tool call may take** ([stage 382](agent-architecture-changes.md#stage-382)): 300 seconds, unless the tool has a limit of its own,
+as code runs, notebooks and the embedding tools have. The turn then goes on without the call. Every call is a line of the log, and this
+shows how long the calls of each tool took, beside the limit that they have:
+
+```bash
+journalctl CONTAINER_NAME=agent-api --since "7 days ago" | docker compose exec -T agent-api python -m agent_runtime.tool_limits
+```
+
+Set another limit in `.env` with `AGENT_TOOL_TIMEOUTS=web_fetch=60,overpass_search=240`, or under `tools` in the release's profile. 0 is no limit.
+
 **To update, use `deploy/update.py`** on the machine that the agent runs on ([stage 380](agent-architecture-changes.md#stage-380)). A restart ends
 every turn under way, so this waits for them. It builds the images while the agent works, has it take no new question, lets the turns under way
 end, starts what has changed, and waits until the agent answers. Whoever asks something meanwhile reads that the agent is being updated, and the

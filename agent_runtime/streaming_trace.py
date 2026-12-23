@@ -318,7 +318,7 @@ def _emit_with_state(
     agent_role: Optional[str] = None,
     node: Optional[str] = None,
 ) -> None:
-    if state is None:
+    if state is None or turn_control.gone_on():
         return
     # Detail-tier events are suppressed unless dev mode is enabled. The
     # per-request flag on the trace state wins; otherwise fall back to AGENT_DEV.

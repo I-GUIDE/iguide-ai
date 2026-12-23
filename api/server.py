@@ -2282,9 +2282,10 @@ def agent_chat_cancel():
     """Stop a running turn.
 
     The turn is named by the `turn_id` that its stream's `turn` event has. A model call that is under way
-    is given up at once, code that runs ends within about a second, and another tool finishes its work
-    first. The stream then sends `cancelled` and a `result` that says so. Only the person who started a
-    turn can stop it.
+    is given up at once, and code that runs is ended, in the sandbox and on the user's JupyterHub. Any
+    other tool is given three seconds to finish and is then left behind. Its result is not used, and until
+    it has ended it counts as one of the turns that its user may run at once. The stream then sends
+    `cancelled` and a `result` that says so. Only the person who started a turn can stop it.
     ---
     tags:
       - Agent Chat

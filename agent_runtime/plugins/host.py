@@ -160,12 +160,15 @@ class PluginRegistry:
                       key=lambda p: (p.order_for(peer), p.id))
 
     def flags(self, tool_name: str) -> ToolFlags:
-        """The flags the tool's plugin declared for it, or the defaults."""
+        """The flags the tool's plugin declared for it, by its name or for all it binds (``"*"``),
+        or the defaults."""
         for plugin in self._plugins.values():
             found = plugin.flags.get(tool_name)
             if found is not None:
                 return found
-        return _DEFAULT_FLAGS
+        with self._built_by_lock:
+            owner = self._plugins.get(self._built_by.get(tool_name, ""))
+        return owner.flags.get("*", _DEFAULT_FLAGS) if owner else _DEFAULT_FLAGS
 
     def tool_names_flagged(self, flag: str) -> frozenset:
         return frozenset(name for plugin in self._plugins.values()

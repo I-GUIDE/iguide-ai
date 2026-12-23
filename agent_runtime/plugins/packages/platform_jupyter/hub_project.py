@@ -19,9 +19,12 @@ hub's packages, is worked on in place instead:
 """
 from __future__ import annotations
 
-import json
+import contextlib
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
+
+from agent_runtime import turn_control
+from agent_runtime.plugins.packages.notebook import protocol
 
 from .hub import Hub, HubError, execute, expression_value
 from .hub_files import HubFilesError, _exists, _lab, _parents, clean_path
@@ -36,6 +39,7 @@ READ_LINES = 400               # lines a read returns unless it asks for fewer
 OUTPUT_CHARS = 20000           # of stdout and of stderr, the end kept
 SHELL_SECONDS = 120            # unless the call says otherwise
 SHELL_MAX_SECONDS = 1800
+SETTLE_SECONDS = 10            # for a command that was interrupted to end
 SHELL_NOTEBOOK = ".iguide-agent-shell.ipynb"   # names the kernel's folder; never written
 
 
@@ -135,7 +139,8 @@ def edit(hub: Hub, path: Optional[str], old_text: Optional[str], new_text: Optio
 # --- commands ---------------------------------------------------------------------------------
 
 def _shell_code(command: str, seconds: int) -> str:
-    # A process group of its own, so the time limit kills what the shell started too.
+    # A process group of its own, so the time limit and an interrupt kill what the shell started
+    # too. The kernel's end would not reach it.
     return (
         "import subprocess as _iguide_s, os as _iguide_o, signal as _iguide_g\n"
         f"_iguide_p = _iguide_s.Popen({command!r}, shell=True, stdin=_iguide_s.DEVNULL, "
@@ -145,6 +150,9 @@ def _shell_code(command: str, seconds: int) -> str:
         "except _iguide_s.TimeoutExpired:\n"
         "    _iguide_o.killpg(_iguide_p.pid, _iguide_g.SIGKILL)\n"
         "    _iguide_out, _iguide_err = _iguide_p.communicate(); _iguide_late = True\n"
+        "except BaseException:\n"
+        "    _iguide_o.killpg(_iguide_p.pid, _iguide_g.SIGKILL)\n"
+        "    raise\n"
         "_iguide_r = {'exit': None if _iguide_late else _iguide_p.returncode, 'timed_out': _iguide_late, "
         "'cwd': _iguide_o.getcwd(), "
         f"'stdout': _iguide_out.decode('utf-8', 'replace')[-{OUTPUT_CHARS}:], "
@@ -164,7 +172,9 @@ def _python_kernel(hub: Hub) -> str:
 
 
 def shell(hub: Hub, command: Optional[str], cwd: Optional[str] = "", timeout_seconds: Optional[int] = None,
-          clock: Any = None) -> Dict[str, Any]:
+          clock: Any = None, stop: Optional[Callable[[], bool]] = turn_control.cancel_requested) -> Dict[str, Any]:
+    """Run a command in a kernel of its own there. ``stop=None`` for one that has to run after Stop
+    too, as a clean-up."""
     cmd = str(command or "").strip()
     if not cmd:
         raise HubFilesError("name the command to run")
@@ -182,7 +192,11 @@ def shell(hub: Hub, command: Optional[str], cwd: Optional[str] = "", timeout_sec
         try:
             kw = {"clock": clock} if clock else {}
             got = execute(ws, _shell_code(cmd, seconds), uuid.uuid4().hex, seconds + 30, silent=True,
-                          user_expressions={"r": "_iguide_r"}, **kw)
+                          user_expressions={"r": "_iguide_r"}, stop=stop, **kw)
+            if got["timed_out"]:
+                # The interrupt ends the command. The end of its kernel would not.
+                with contextlib.suppress(protocol.ChannelClosed):
+                    protocol.settle(ws, uuid.uuid4().hex, lambda: hub.interrupt(kernel_id), SETTLE_SECONDS)
         finally:
             try:
                 ws.close()
@@ -190,6 +204,8 @@ def shell(hub: Hub, command: Optional[str], cwd: Optional[str] = "", timeout_sec
                 pass
     finally:
         hub.end_session(session_id)
+    if got.get("stopped"):
+        raise HubFilesError(turn_control.STOPPED)
     result = expression_value(got, "r")
     if not isinstance(result, dict):
         errors = [o for o in got.get("outputs") or [] if o.get("output_type") == "error"]

@@ -2067,25 +2067,28 @@ def run_tool_with_memo(name: Any, args: Any, call_id: Optional[str],
 
 
 def _limited(name: Any, call_id: Optional[str], run: Callable[[], Any]) -> Callable[[], Any]:
-    """``run`` under the tool's declared time limit and retries (stage 141, ``tool_limits``).
-    Unchanged when the tool declares neither, which no built-in does."""
+    """``run`` under the tool's time limit and retries, and ended by Stop (stages 141 and 382,
+    ``tool_limits``)."""
     from langchain_core.messages import ToolMessage
 
-    from agent_runtime import plugins, tool_limits
+    from agent_runtime import plugins, tool_limits, turn_log
+    from agent_runtime.streaming_trace import emit_trace_event
 
     try:
-        flags = plugins.registry().flags(str(name))
+        # Admin mode's engine brings tools of its own. They keep to limits of their own and look at
+        # Stop themselves, and one of them starts an agent, which must not be left without an owner.
+        flags = None if turn_log.active_peer() == "admin" else plugins.registry().flags(str(name))
     except Exception:  # noqa: BLE001 - no registry, no declared limits; the operator's still apply
         flags = None
-    if tool_limits.limits_for(str(name), flags) == (None, 0, getattr(flags, "idempotent", True)):
-        return run
 
-    def limited() -> Any:
-        return tool_limits.run_limited(
-            str(name), run, flags,
-            on_error=lambda text: ToolMessage(content=text, tool_call_id=call_id, name=str(name),
-                                              status="error"))
-    return limited
+    def not_answered(text: str) -> Any:
+        # The tool's own events end with the call, which may still be running.
+        emit_trace_event("tool_error", {
+            "kind": "tool_error", "label": f"Tool error {name}", "tool_name": str(name),
+            "name": str(name), "message": text.removeprefix(f"Error: {name} ").split(". ")[0]})
+        return ToolMessage(content=text, tool_call_id=call_id, name=str(name), status="error")
+
+    return lambda: tool_limits.run_limited(str(name), run, flags, on_error=not_answered)
 
 
 def _show_result_to_plugins(log: Any, peer: str, name: Any, args: Any, call_id: Optional[str],

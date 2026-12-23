@@ -1625,8 +1625,9 @@ component.
      the work itself would need the tool run in another process.
    - *Proposal.* Declared data before a function: `timeout_s` and `retry` on `ToolFlags`, honoured
      by the host for tools that are `idempotent`. *Built (stage 141): `timeout_s` and `retries`,
-     and `AGENT_TOOL_TIMEOUTS` / `AGENT_TOOL_RETRIES` for the operator. No built-in declares one;
-     against a service that never answered, a 15 s limit took one turn from 687 s to 134 s.* Running calls in parallel belongs here too, as a
+     and `AGENT_TOOL_TIMEOUTS` / `AGENT_TOOL_RETRIES` for the operator. Against a service that never
+     answered, a 15 s limit took one turn from 687 s to 134 s. Since stage 382 a call has a limit of
+     300 s where its tool declares none, and Stop ends the wait for any tool.* Running calls in parallel belongs here too, as a
      `concurrency_safe` flag and a measured change of its own.
 
 4. **Rewriting a call or its result.**

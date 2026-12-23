@@ -42,7 +42,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from agent_runtime.plugins.manifest import ANALYZE, Plugin, ToolFlags
+from agent_runtime.plugins.manifest import ANALYZE, OWN_LIMIT, Plugin, ToolFlags
 
 RUNNER = ".notebook/runner.py"
 JOB = ".notebook/job.json"
@@ -692,9 +692,10 @@ PLUGIN = Plugin(
            "notebook_edit": ToolFlags(idempotent=False),
            "notebook_kernel": ToolFlags(idempotent=False),
            # A run is an execution record (stage 197): notebook_run runs execute_code itself, and
-           # notebook_execute runs cells in the sandbox's live kernel (stage 210).
-           "notebook_run": ToolFlags(idempotent=False, executes_code=True),
-           "notebook_execute": ToolFlags(idempotent=False, executes_code=True)},
+           # notebook_execute runs cells in the sandbox's live kernel (stage 210). Both end at the
+           # call's own timeout_seconds.
+           "notebook_run": ToolFlags(idempotent=False, executes_code=True, timeout_s=OWN_LIMIT),
+           "notebook_execute": ToolFlags(idempotent=False, executes_code=True, timeout_s=OWN_LIMIT)},
     after_tool=_live.after_tool, events=frozenset({_live.EVENT}), panel=PANEL,
     prompt_sections=prompt_sections,
     # The cells the user selected in the pane: where, from the page; what, from the file.
