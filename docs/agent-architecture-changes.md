@@ -428,6 +428,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 402 | [The map shows all that an answer put on it, and a check looks at its picture](#stage-402) | 2026-12-23 | An answer with two layers side by side showed the later one only, a reopened conversation with only a raster showed the whole country, and every check read the list of layers, which was right |
 | 403 | [A search whose server is down says so, and is not offered](#stage-403) | 2026-12-23 | With the search server down, every search of the knowledge base answered "0 results", which the model reads as "the platform has nothing on this" |
 | 404 | [What a user's guard costs, and nothing of it is stored](#stage-404) | 2026-12-23 | Each guarded call left the guard's program as a file among the user's own, which counts towards their room; the added time had never been measured |
+| 405 | [One command tries every tool on a server](#stage-405) | 2026-12-23 | The plan wants every analysis tool to have passed one live call on staging, and nothing made those calls; trying them here showed three tools that failed without a word the model can use |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -33075,3 +33076,33 @@ Forty guarded calls in a conversation left forty files that nobody asked for, an
 nothing of such a run, and of a user's own tool the files it wrote, but not the program that the host puts around it. That program was already left out of the tool's result.
 
 **Tests.** `test_sandboxed_hooks.py` (3 new, with the real executor in place of the stand-in). All seven deliberate mistakes are noticed. Full suite: 8,561 passed, 0 failed.
+
+## Stage 405 — One command tries every tool on a server {#stage-405}
+
+**Why.** The plan calls the analysis tools ready when each has passed one live call on staging. The agent has about 90 tools, and making those calls by asking a model for each
+would take a day, cost credits and show what the model did rather than what the tool does.
+
+**The command.** `python -m agent_runtime.tool_check`, in the agent's container, calls every tool that a turn has there once. Each call goes the way a turn's call goes: through
+the guards, under the tool's time limit, to the services the server names. The tools work on a made-up layer of 64 square zones, 400 points and a raster that rises evenly. So the
+right answers are known, and a tool that answers wrongly is told from one that does not answer: the zones measure 256 km², a circle of 1 km has 3.14 km², the slope is 5.7°
+everywhere, and in February there are 37 points. An example that needs what another makes waits for it, and is "not tried" where that one failed. The files belong to a user of
+its own and are deleted at the end.
+
+**What it does not call** is in `NOT_CALLED` with the reason: the JupyterHub tools need a person's hub, and some tools ask a person or a model.
+
+**What it found here.** In this container 63 tools answered rightly, the public services among them that can be reached from here (boundaries, elevation, geocoding,
+OpenStreetMap). What failed needs a service that is not here: the embedding service, the search cluster, the graph. Three tools failed in a way that told the model nothing:
+
+- `kb_select_rows` opened tables as Parquet only, so a CSV or a GeoJSON ended in "Parquet magic bytes not found". The two image tools beside it had been corrected for the same
+fault long ago. A column that is not there now names those that are. - `fit_zone_model` with a table that `embed_zones` had not made ended in `KeyError: 'zone_id'`. Where only
+the vectors' column names differed it was worse: it fitted a model to no column at all and said `ok`. Both are refused with the way on. - `keyword_search` raised where no search
+server is set up, while the searches beside it said so (stage 403).
+
+**A new tool needs an example.** `test_tool_check.py` holds every tool of `builtin.py` to a row in `EXAMPLES`, or a reason in `NOT_CALLED`. A plugin in a directory of its own is
+not held to it, because a change of admin mode in plugin scope may not touch this file; its tool is listed as one without an example. The same test runs the 51 examples that need
+no service, so CI calls those tools with every change.
+
+**What it leaves.** The examples for QGIS, the embedding service, the platform's searches and the graph have not run against the real thing, because none of it is here. The first
+run on staging shows whether they are right as well. It has to be run there by someone with access to the server.
+
+**Tests.** `test_tool_check.py` (10). All 14 deliberate mistakes are noticed. Full suite: 8,571 passed, 0 failed.

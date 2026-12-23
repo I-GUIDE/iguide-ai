@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8370 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8380 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -454,6 +454,9 @@ stops at boot (`agent_runtime/plugins/local.py`, stage 233). Read
 the manifests for the current inventory rather than a count in this file. This paragraph has been
 wrong twice: "36 tools in six families" stood for weeks, and the correction to "53 in nine" was
 already one tool out ten days later.
+
+**A new tool gets an example** in `agent_runtime/tool_check.py` (stage 405), with its right answer where one is known. That
+command calls every tool once on a server, and the tests run the examples that need no service.
 
 **A tool opens stored files only** (stage 372). What a model wrote for a file goes through
 `file_store.require_stored_file`: it knows a file by its id, its filename and its path in the store, checks

@@ -64,11 +64,8 @@ def get_keyword_search_results(
     size = max(1, min(int(size or default_top_k()), 100))
     body = {"size": size, "query": {"match": {"contents": query}}}
 
-    os_client = client or _os_client()
-    os_index = _os_index(index)
-
     try:
-        response = os_client.search(index=os_index, body=body)
+        response = (client or _os_client()).search(index=_os_index(index), body=body)
         payload = response if isinstance(response, dict) else response.body
         hits = payload.get("hits", {}).get("hits", []) or []
     except Exception as exc:

@@ -539,6 +539,12 @@ def fit(req: dict) -> dict:
     # with FIPS 01-09 fitted no zone at all, and a layer mixing California and Illinois tracts
     # fitted only Illinois and still said ok.
     df = pd.read_csv(req["vectors_csv"], dtype={"zone_id": str})
+    feat = [c for c in df.columns if c.startswith("e") and c[1:].isdigit()]
+    if "zone_id" not in df.columns or not feat:
+        return {"ok": False, "error": "this is not a table of embed_zones, which has a zone_id column and the "
+                                      "vectors in columns e000, e001, ...",
+                "hint": "pass the csv file_id of an embed_zones result; for a table of your own, use "
+                        "spatial_regression or execute_code", "columns": [str(c) for c in df.columns[:40]]}
     gdf = gpd.read_file(req["polygons_path"])
     if gdf.crs is None:
         gdf = gdf.set_crs("EPSG:4326")
@@ -561,7 +567,6 @@ def fit(req: dict) -> dict:
     # them the text 'nan' (pandas 2) and leaves others missing (pandas 3).
     read_as_missing = df["zone_id"].isna().tolist()
     df["zone_id"] = df["zone_id"].astype(str)
-    feat = [c for c in df.columns if c.startswith("e") and c[1:].isdigit()]
     # Each side brings only what it owns to the join: the polygons their shape, the key and
     # the label; the CSV the vectors and their support. pandas does not refuse a name both
     # frames carry — it renames the two copies <name>_x and <name>_y, and the bare name stops

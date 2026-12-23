@@ -58,11 +58,16 @@ def read_geodata(file_id: str) -> Any:
     if path.suffix.lower() in {".pkl", ".pickle"}:
         raise ValueError("a pickle is not opened here, because opening one runs the code in it. Read it with "
                          "execute_code and save the table as Parquet")
+    import pandas as pd
+
+    if path.suffix.lower() in {".csv", ".tsv"}:
+        return pd.read_csv(path, sep="\t" if path.suffix.lower() == ".tsv" else ",")
+    if path.suffix.lower() != ".parquet":
+        return _read_any_vector(file_id)
     try:
         import geopandas as gpd
         return gpd.read_parquet(path)    # geometry-aware
     except Exception:
-        import pandas as pd
         return pd.read_parquet(path)
 
 
@@ -254,6 +259,8 @@ def kb_select_rows(df_file_id: str, column: str, values_csv: str) -> str:
     import geopandas as gpd  # noqa: F401
 
     def _select(df, column, values_csv):  # local; annotations resolved at wrap time
+        if column not in df.columns:
+            raise ValueError(f"there is no column {column!r}; it has {', '.join(map(str, df.columns[:40]))}")
         vals = {v.strip().upper() for v in values_csv.split(",")}
         return df[df[column].astype(str).str.upper().isin(vals)]
     _select.__annotations__ = {"df": "DataFrame", "column": str, "values_csv": str, "return": "DataFrame"}
