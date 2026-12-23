@@ -40,7 +40,8 @@ A structured value has no type of its own. Pass it as a `string` holding JSON an
 
 The deployed sandbox image has numpy, pandas, scipy, geopandas, shapely, pyproj, rasterio and
 fiona, so a plugin that uses those lists no requirements. If an import fails in the test run, add
-that package. Each requirement is installed before the tests run, which makes the first run slower.
+that package. Each requirement is installed before the tests run, which makes the first run slower. In a package
+with hooks it is installed for every call that a hook looks at, so write hooks with Python's own library.
 
 A tool runs in the sandbox, which has no network on most deployments. So take data as a `file`
 parameter: it is fetched or attached first, and the tool reads it, on every deployment. Where the

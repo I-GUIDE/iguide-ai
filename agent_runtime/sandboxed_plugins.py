@@ -182,6 +182,9 @@ def check(files: Mapping[str, bytes]) -> Dict[str, Any]:
         if rejected:
             error("requirements outside what the sandbox may install: " + ", ".join(rejected))
         out["requirements"] = allowed
+        if allowed and out["hooks"]:
+            warn("a guard or an answer check runs by itself each time, so a package that the sandbox lacks "
+                 "is installed again for every call it looks at; write hooks with Python's own library")
     if not runs_code and TESTS not in files:
         tests = []          # nothing the host can run: the view is checked by its reader
     else:
@@ -812,7 +815,7 @@ def run_tests(files: Mapping[str, bytes], *, timeout: int = 180) -> Dict[str, An
     with plugin_run_network(OFFLINE):
         result = _executor().execute(_harness(files, checked["entry"], calls), timeout=timeout,
                                      dependencies=checked.get("requirements") or None,
-                                     label=f"test_{checked['name']}")
+                                     stores=(), label=f"test_{checked['name']}")
     rows = _parse(result.stdout)
     if rows is None:
         return {"ok": False, "grade": None, "results": [],
@@ -830,7 +833,8 @@ def run_hook(record: Mapping[str, Any], files: Mapping[str, bytes], kind: str,
              payload: Mapping[str, Any], *, timeout: int) -> Tuple[bool, Any, str]:
     """Run one of an installed plugin's hooks in the sandbox (stage 123): ``(ok, value, error)``.
     ``value`` is the hook's dict for before_tool and its observation (or None) for answer_check.
-    No conversation file and no workspace: the hook sees only the payload it is handed."""
+    No conversation file and no workspace: the hook sees only the payload it is handed, and nothing
+    of its run is stored (stage 404)."""
     m = manifest_of(files)
     spec = (m.get("hooks") or {}).get(kind) or {}
     func = str(spec.get("function") or kind)
@@ -842,7 +846,7 @@ def run_hook(record: Mapping[str, Any], files: Mapping[str, bytes], kind: str,
         result = _executor().execute(
             _harness(files, entry, [{"name": kind, "hook": kind, "function": func, "input": dict(payload)}]),
             timeout=timeout, dependencies=requirements or None,
-            label=f"hook_{record.get('name') or 'plugin'}")
+            stores=(), label=f"hook_{record.get('name') or 'plugin'}")
     rows = _parse(result.stdout)
     if not rows:
         return False, None, (result.error or "the hook printed no result") + " " + (result.stderr or "")[-600:]
@@ -974,7 +978,7 @@ def make_tool(record: Mapping[str, Any], files: Mapping[str, bytes], session: Op
             profile, network = run_network(m, record.get("allow_hosts") or ())
             with plugin_run_network(profile):
                 result = _executor().execute(code, dependencies=requirements or None, input_files=staging,
-                                             session=session, label=tool["name"])
+                                             session=session, label=tool["name"], stores=("files",))
         elif where not in RUNNERS or where not in runners_available():
             return json.dumps({"ok": False, "untrusted": mark, "ran_on": where,
                                "error": f"this plugin is set to run on {where!r}, which is not available "

@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8367 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8370 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -658,7 +658,8 @@ page is model-written. `admin_containers` starts it, so it works behind the gate
 **A user's guards and checks run in the sandbox too** (`agent_runtime/sandboxed_hooks.py`, stage 123).
 A plugin may declare a `before_tool` guard for the tools it names (no wildcard) and an `answer_check`.
 Only the turn's own user's installed hooks run, and each sees only its payload. A guard that times
-out or fails denies; a failing check is silent. Per-turn state is keyed by the turn's log, because
+out or fails denies; a failing check is silent. A run that the host makes for itself stores
+nothing (`execute(stores=())`, stage 404). Per-turn state is keyed by the turn's log, because
 every tool call builds a fresh `TurnContext`.
 
 **Each user has a compute environment** (`agent_runtime/compute_env.py`, stage 124): a network level

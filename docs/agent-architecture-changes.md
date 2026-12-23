@@ -427,6 +427,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 401 | [A dataset from a link comes from where it may, and under a name of its own](#stage-401) | 2026-12-23 | The link was checked and then followed anywhere it led on to, and two links that end alike were saved over each other, so code read the second file as the first |
 | 402 | [The map shows all that an answer put on it, and a check looks at its picture](#stage-402) | 2026-12-23 | An answer with two layers side by side showed the later one only, a reopened conversation with only a raster showed the whole country, and every check read the list of layers, which was right |
 | 403 | [A search whose server is down says so, and is not offered](#stage-403) | 2026-12-23 | With the search server down, every search of the knowledge base answered "0 results", which the model reads as "the platform has nothing on this" |
+| 404 | [What a user's guard costs, and nothing of it is stored](#stage-404) | 2026-12-23 | Each guarded call left the guard's program as a file among the user's own, which counts towards their room; the added time had never been measured |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -33049,3 +33050,28 @@ beforehand; their tools say what failed. The answer to a question about the plat
 only, which shows what the model is given and not what it makes of it.
 
 **Tests.** `test_a_failed_search_says_so.py` (13) and `test_unreachable_services.py` (14 new). All 23 deliberate mistakes are noticed. Full suite: 8,558 passed, 0 failed.
+
+## Stage 404 — What a user's guard costs, and nothing of it is stored {#stage-404}
+
+**Why.** A guard or an answer check that a user installs runs in the sandbox on every call it names, or on every answer (stage 123). The plan asks how much time that adds before
+a release offers it.
+
+**The time.** Measured with a small guard in Docker containers, on 4 processors that were busy with a test run as well:
+
+| | Added to each call |
+| --- | --- |
+| one call at a time (12) | 0.29 s, at most 0.37 s |
+| eight calls at once (24) | 0.65 s, at most 0.86 s |
+
+The first run of a server took 1.4 s, because it looks once at what the image holds. An answer check goes the same way and costs the same. A model step takes seconds, so this
+alone is no reason to keep guards out of a release. It was not measured through the code execution service or on the deployed machine.
+
+**A package is installed again every time.** A guard sees nothing of the conversation, so it has no folder in which an installed package could stay. The smallest package took 1.5
+s, for every call. A package with hooks that asks for one now gets a warning when it is checked, and create mode's guide says to write hooks with Python's own library.
+
+**Every run left a file.** `CodeExecutor.execute` keeps the program it ran and what the program wrote, as files of the user's. That is right for code that the agent wrote for
+them. It did the same for a guard, for an answer check, for the tests of a package and for the claim check, whose programs are the host's own, with the whole package in them.
+Forty guarded calls in a conversation left forty files that nobody asked for, and they count towards the user's room (stage 391). `execute(stores=…)` now says what is kept:
+nothing of such a run, and of a user's own tool the files it wrote, but not the program that the host puts around it. That program was already left out of the tool's result.
+
+**Tests.** `test_sandboxed_hooks.py` (3 new, with the real executor in place of the stand-in). All seven deliberate mistakes are noticed. Full suite: 8,561 passed, 0 failed.

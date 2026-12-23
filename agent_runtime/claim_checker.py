@@ -208,7 +208,7 @@ def run_checks(plan: Dict[str, Any], files: Sequence[Dict[str, Any]],
 
         executor = get_code_executor()
     script = build_script(plan)
-    res = executor.execute(script, timeout=timeout, label="claim check",
+    res = executor.execute(script, timeout=timeout, label="claim check", stores=(),
                            input_files=[{"source": f["path"], "dest": f["name"]} for f in files])
     out = getattr(res, "stdout", "") or ""
     results: Dict[str, Dict[str, Any]] = {}

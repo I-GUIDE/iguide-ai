@@ -112,6 +112,48 @@ def test_the_host_runs_hook_cases(env):
     assert not report["ok"] and report["results"][0]["failed"]["decision"]["got"] == "deny"
 
 
+@pytest.fixture
+def real(env, monkeypatch, tmp_path):
+    """The host's own executor, in place of the stand-in, so that what it stores can be looked at."""
+    from agent_runtime.code_execution import LocalSubprocessExecutor
+
+    monkeypatch.setattr(sp, "_executor", lambda: LocalSubprocessExecutor())
+    return lambda: sorted(p.name.split("__", 1)[1] for p in (tmp_path / "store").glob("outputs/*"))
+
+
+WRITES = GUARD_PY.replace(b"def before_tool(call):", b"def before_tool(call):\n    open('note.txt', 'w').write('x')")
+
+
+def test_a_run_the_host_makes_for_itself_leaves_no_file(real, alice):
+    """Each guarded call left the guard's program among the user's files (stage 404)."""
+    assert sp.run_tests(package(source=WRITES))["ok"]
+    rec = user_skills.create(alice, package(source=WRITES))
+    assert decide("embed_zones", {"max_tiles": 900}).verdict == "deny"
+    turn = {"answer": "Done.", "task": "", "tool_calls": [{"name": "embed_zones", "args": {}}]}
+    ok, said, _ = sp.run_hook(rec, package(source=WRITES), "answer_check", turn, timeout=30)
+    assert ok and "which year" in said and real() == []
+
+
+def test_a_users_tool_keeps_what_it_wrote_and_not_the_program_around_it(real, alice):
+    manifest = json.loads(package()["plugin.json"])
+    manifest.pop("hooks")
+    manifest["tool"] = {"name": "write_note", "description": "Writes a note.", "parameters": {}}
+    files = {"plugin.json": json.dumps(manifest).encode(),
+             "tool.py": b"def run(args, files):\n    open('note.txt', 'w').write('x')\n    return {'n': 1}\n",
+             "tests.json": json.dumps([{"name": "one", "args": {}, "expect": {"n": 1}}]).encode()}
+    assert sp.run_tests(files)["ok"] and real() == []
+    said = json.loads(sp.make_tool(user_skills.create(alice, files), files, None).invoke({}))
+    assert said["ok"] and [a["filename"] for a in said["artifacts"]] == ["note.txt"] == real()
+
+
+def test_a_package_for_a_hook_is_warned_about():
+    def warnings(files):
+        return [i["message"] for i in sp.check(files)["issues"] if i["level"] == "warning"]
+
+    assert any("installed again for every call" in m for m in warnings(package(requirements=["humanize"])))
+    assert not any("installed again" in m for m in warnings(package()))
+
+
 def test_a_hooks_only_plugin_binds_no_tool(alice):
     rec = user_skills.create(alice, package())
     assert rec["tool"] == "" and rec["hooks"]["before_tool"]["tools"] == ["embed_zones"]

@@ -1843,8 +1843,12 @@ class CodeExecutor:
                 label: Optional[str] = None,
                 session: Optional[str] = None,
                 entrypoint: Optional[str] = None,
-                watch: Optional["code_watch.RunWatch"] = None, bridged: bool = False) -> ExecResult:
-        """``bridged``: the code is the agent's own, so it may call the agent's capabilities where the
+                watch: Optional["code_watch.RunWatch"] = None, bridged: bool = False,
+                stores: Tuple[str, ...] = ("code", "files")) -> ExecResult:
+        """``stores``: what of the run becomes a file of the user's, its program and what it wrote. A run
+        that the host makes for itself, such as a guard's, stores nothing.
+
+        ``bridged``: the code is the agent's own, so it may call the agent's capabilities where the
         tool bridge is on. Nobody else's code may: a package reaches what it declares (stage 254)."""
         if (language or "python").lower() != "python":
             return ExecResult(exit_code=None, error=f"unsupported language: {language}",
@@ -2051,15 +2055,16 @@ class CodeExecutor:
             inputs_kept = [name for name in staged if name not in rewritten]
             unchanged = {rel for rel, sig in _stat_map(work).items()
                          if carried.get(rel) == sig}  # carried in and untouched -> not an output
-            source_artifacts = _persist_source(code, label=label) if (code or "").strip() else []
+            source_artifacts = (_persist_source(code, label=label)
+                                if "code" in stores and (code or "").strip() else [])
             # The gate's own record (environment.json, declared_outputs.json) is provenance, not a
             # result. It stays in the workspace and the run record, beside checks.json, but is not
             # offered as a download: the map UI listed both again after every run.
             no_room: List[str] = []
             kept = info.interrupt is None or info.interrupt.kind != "too_much"
-            artifacts = [*source_artifacts,
-                         *_persist_artifacts(work, {"script.py", CHECKS_FILENAME, ENVIRONMENT_FILENAME,
-                                                    DECLARED_FILENAME, *inputs_kept, *unchanged}, no_room)
+            artifacts = [*source_artifacts, *([] if "files" not in stores else
+                         _persist_artifacts(work, {"script.py", CHECKS_FILENAME, ENVIRONMENT_FILENAME,
+                                                    DECLARED_FILENAME, *inputs_kept, *unchanged}, no_room))
                          ][:None if kept else len(source_artifacts)]
             if no_room:
                 names = ", ".join(line.split(": ", 1)[0] for line in no_room)
