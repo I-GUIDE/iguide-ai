@@ -19,6 +19,9 @@ PROTOCOL = "5.3"
 STOP_POLL_S = 0.5
 #: How long an interrupted kernel has to answer before it is interrupted again.
 AGAIN_S = 4.0
+#: How many characters one cell may put out, and how much of its text is kept once it has put out more.
+MAX_OUTPUT = 20_000_000
+KEPT_OF_TOO_MUCH = 100_000
 
 
 class ChannelClosed(RuntimeError):
@@ -85,14 +88,16 @@ def execute(ws: Any, code: str, session: str, timeout_s: float,
 
     ``stop`` is for a request that runs what a user or the model wrote (stage 382). Once it is true
     the request is not sent, or the wait ends as it does at the time limit, and the answer says
-    ``stopped`` too. The code may still run: the caller interrupts the kernel (``settle``)."""
+    ``stopped`` too. The code may still run: the caller interrupts the kernel (``settle``). The same
+    holds for ``too_much``: the request's output passed ``MAX_OUTPUT``."""
     outputs: List[Dict[str, Any]] = []
+    size = 0
     status, count, replied, idle = "ok", None, False, False
     expressions: Dict[str, Any] = {}
     clear_pending = False
 
     def _gone(**why: bool) -> Dict[str, Any]:
-        return {"outputs": _finish(outputs), "status": "error", "execution_count": count,
+        return {"outputs": _finish(outputs, KEPT_OF_TOO_MUCH if why.get("too_much") else None), "status": "error", "execution_count": count,
                 "timed_out": True, "user_expressions": expressions, **why}
 
     if stop is not None and stop():
@@ -132,6 +137,7 @@ def execute(ws: Any, code: str, session: str, timeout_s: float,
         if clear_pending and kind in ("stream", "display_data", "execute_result", "error"):
             # clear_output(wait=True): the clear happens when the next output arrives.
             outputs.clear()
+            size = 0
             clear_pending = False
         if kind == "stream":
             if outputs and outputs[-1].get("output_type") == "stream" and outputs[-1]["name"] == content.get("name"):
@@ -165,6 +171,7 @@ def execute(ws: Any, code: str, session: str, timeout_s: float,
                 clear_pending = True
             else:
                 outputs.clear()
+                size = 0
         elif kind == "execute_input":
             count = content.get("execution_count", count)
         elif kind == "execute_reply":
@@ -174,6 +181,12 @@ def execute(ws: Any, code: str, session: str, timeout_s: float,
             expressions = content.get("user_expressions") or {}
         elif kind == "status" and content.get("execution_state") == "idle":
             idle = True
+        if kind in ("stream", "display_data", "execute_result"):
+            if kind == "stream":             # what the bridge left out of it was printed too
+                size += int(msg.get("left_out") or 0)
+            size += len(content.get("text") or "") + sum(len(str(v)) for v in (content.get("data") or {}).values())
+            if size > MAX_OUTPUT:
+                return _gone(too_much=True)
     return {"outputs": _finish(outputs), "status": status, "execution_count": count,
             "timed_out": False, "user_expressions": expressions}
 
@@ -195,10 +208,12 @@ def settle(ws: Any, session: str, interrupt: Callable[[], None], seconds: float)
     return False
 
 
-def _finish(outputs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _finish(outputs: List[Dict[str, Any]], text_most: Optional[int] = None) -> List[Dict[str, Any]]:
     done = []
     for out in outputs:
         out = {k: v for k, v in out.items() if k != "_display_id"}
+        if text_most and len(out.get("text") or "") > text_most:
+            out["text"] = out["text"][:text_most] + "\n[the rest was left out]\n"
         if out.get("output_type") == "stream" and isinstance(out.get("text"), str):
             out["text"] = out["text"].splitlines(True)
         done.append(out)

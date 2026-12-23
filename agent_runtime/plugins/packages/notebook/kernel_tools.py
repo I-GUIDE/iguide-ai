@@ -177,6 +177,9 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
         return {"ok": False, "path": rel, "error": install_error}
     new_kernel = kernel is None
     if kernel is None:
+        ended = live_kernels.why_ended(ws, rel)
+        if ended:
+            notes.append(f"the kernel this notebook had was shut down: {ended}. Its variables are gone")
         chosen = live_kernels.chosen_backend()
         try:
             kernel, evicted = live_kernels.start(ws, rel, executor=executor,
@@ -217,7 +220,7 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
                                        stop=turn_control.cancel_requested)
             except protocol.ChannelClosed as exc:
                 live_kernels.shutdown(ws, rel)
-                error = {"cell": i, "ename": "KernelDied", "evalue": str(exc)}
+                error = {"cell": i, "ename": "KernelDied", "evalue": live_kernels.why_ended(ws, rel) or str(exc)}
                 state_note = "dead"
                 break
             kernel.executed += 1
@@ -227,10 +230,15 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
                 try:
                     state_note = _settle(kernel)
                 except ConnectionError:
-                    live_kernels.shutdown(ws, rel)
                     state_note = "dead"
+                if state_note == "dead":
+                    live_kernels.shutdown(ws, rel)
                 if got.get("stopped"):
                     error = {"cell": i, "ename": "Stopped", "evalue": turn_control.STOPPED}
+                elif got.get("too_much"):
+                    error = {"cell": i, "ename": "TooMuchOutput", "evalue": (
+                        f"stopped: the cell's output passed {protocol.MAX_OUTPUT // 1_000_000} MB. Print a summary, "
+                        "and write data to a file")}
                 else:
                     timed_out = {"cell": i, "limit_seconds": int(budget)}
                 break

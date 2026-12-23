@@ -704,7 +704,13 @@ def _read_tail(fh: Any, limit: int) -> str:
 
 
 def _held(work: Optional[Path]) -> int:
-    return sum(size for size, _when in _stat_map(work).values()) if work is not None else 0
+    """How many bytes are in a folder that code writes to, the reserved ones in it included."""
+    total = 0
+    for at, _dirs, names in os.walk(work) if work is not None else ():
+        for name in names:
+            with contextlib.suppress(OSError):
+                total += os.lstat(os.path.join(at, name)).st_size
+    return total
 
 
 def _too_much(work: Optional[Path], before: int, *printed: Any) -> Optional["code_watch.Interrupt"]:

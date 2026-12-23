@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8268 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8290 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -1230,6 +1230,11 @@ asks, so what reads `identity.current_user()` answers there for nobody: pass the
 does. Every plugin has a
 settings page in the Tools tab (stage 193.12), and a user may allow a host a plugin declared for that
 plugin only (`user_skills.set_plugin_hosts`, `allow_hosts`), within their level and the deployment's.
+
+**A kernel is somebody's** (stage 396). To make room, `live_kernels` ends a person's own idle kernel, or
+somebody else's that nobody used for five minutes, never one that runs a cell. Whatever ends a kernel
+without its user's word goes through `_take`, which keeps the reason for their next call. What a kernel
+sends is not trusted to be small: `PipeProcess` and `protocol.execute` each have their limit.
 
 **A loaded skill's files are in the workspace.** `load_skill` copies the skill's directory to
 `skills/<name>/` in the conversation's workspace, so a run finds its scripts and assets at

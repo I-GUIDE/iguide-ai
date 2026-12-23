@@ -363,6 +363,7 @@ def _readers():
         # For someone their hub lets in: for anyone else a kernel starts in the sandbox (test_hub_kernel).
         "AGENT_NOTEBOOK_KERNEL": ("hub", lambda: _where_a_kernel_starts(live_kernels), "hub"),
         "AGENT_NOTEBOOK_KERNELS_MAX": (2, live_kernels.max_kernels, 2),
+        "AGENT_NOTEBOOK_KERNELS_PER_USER": (3, live_kernels.kernels_each, 3),
         "AGENT_NOTEBOOK_KERNEL_IDLE_S": (60, live_kernels.idle_seconds, 60),
         "AGENT_SKILLS_MAX_PER_USER": (3, user_skills.max_skills_per_user, 3),
         "AGENT_SKILLS_MAX_FILES": (3, user_skills.max_files, 3),

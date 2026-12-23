@@ -584,7 +584,8 @@ turn can build on what the last one wrote instead of re-uploading it. `.deps/` i
 conversation's dependency cache, bind-mounted read-only into runs.
 
 A notebook's live kernel works in a copy of its conversation's folder, `agentws_kernel_<random>`, which
-goes with the kernel (stage 360). At most `AGENT_NOTEBOOK_KERNELS_MAX` (6) of them exist for one agent.
+goes with the kernel (stage 360). At most `AGENT_NOTEBOOK_KERNELS_MAX` (6) of them exist for one agent, and each
+holds at most `AGENT_CODE_EXEC_DISK_MB` (4,000) and what its kernel writes in the two seconds between looks ([Stage 396](agent-architecture-changes.md#stage-396)).
 One whose agent ended without shutting it down stays until the sweep takes it.
 
 Swept on `AGENT_CODE_EXEC_WS_TTL_HOURS` (default **72**), throttled to one walk per

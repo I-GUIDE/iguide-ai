@@ -419,6 +419,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 393 | [What a code run writes has a limit, and tools clean up](#stage-393) | 2026-12-23 | A run could fill the disk that everybody's files are on, and what it printed was read into the agent's memory whole. Tools never removed their temporary folders, so every result was stored twice |
 | 394 | [A failed model is told in words](#stage-394) | 2026-12-23 | The answer to a failed turn was the exception's text: a provider's JSON, a proxy's HTML page, a class name. It now says what happened, whether asking again helps, and which steps were done. A model that timed out or refuses the key is not asked a second time in the same turn. |
 | 395 | [The agent's data can be backed up and brought back](#stage-395) | 2026-12-23 | Nothing copied what users had made: a lost volume was the end of it. And a process that ran for weeks kept up to 1.7 GB of old conversations in memory beside their logs |
+| 396 | [Each person has two notebook kernels, and none can use up the server](#stage-396) | 2026-12-23 | Whoever started a seventh kernel ended somebody else's, a running cell included, and what a cell printed or wrote had no limit |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32813,3 +32814,43 @@ How long a log is kept does not change: 30 days since it was last written.
 
 **Tests.** `test_deploy_backup.py` (15), and one more in `test_conversation_log.py`. All 25 deliberate mistakes are noticed. The suite: 8,268 and 169 passed, and 8,459 with the
 browser and the other folders in the way CI runs it, on Linux.
+
+## Stage 396 — Each person has two notebook kernels, and none can use up the server {#stage-396}
+
+**What was wrong.** Six live kernels fit in the process, and a seventh ended the one that had been used least recently, whoever's it was and also while it ran a cell. Its user
+was not told why, and the one who started the new kernel was told the name of the other person's notebook. One person could take all six places. Stage 393's limits hold for a run
+and not for a kernel: what a cell wrote had no limit, and what it printed was collected in the agent's memory, also between two calls when a cell had left a thread running.
+
+**What holds now** (`agent_runtime/live_kernels.py`).
+
+- **Two for each person** (`AGENT_NOTEBOOK_KERNELS_PER_USER`), six in all (`AGENT_NOTEBOOK_KERNELS_MAX`). A profile can hold both. A kernel on a hub is not counted, because it
+takes nothing here.
+
+- **A kernel that runs a cell is never ended for another.** To make room, a person's own least recently used kernel goes. Somebody else's goes only when nobody has used it for
+five minutes. When no place can be made, the answer says so, and that `notebook_run` works without a kernel.
+
+- **Whoever loses a kernel hears why** with the next call: idle for 30 minutes, for another notebook, out of memory, or too much written. The name of a notebook is only told to
+its own user.
+
+- **A kernel's folder holds as much as a run's** (`AGENT_CODE_EXEC_DISK_MB`). It is measured every two seconds, so it also covers what a cell left running. Above it the kernel
+ends, and what was written since the last call is not kept. What the conversation held before does not count, so that a cell can still make room. The count now includes the
+folders that a run may use and that are never kept, such as `__pycache__`, for a run too.
+
+- **A cell may put out 20 MB.** One that prints without end is interrupted. The first 100,000 characters stay in the notebook, and the kernel keeps its state. One larger output,
+such as a web page of 26 MB, is left out with a word in its place.
+
+- **What nobody reads stays in the container.** The agent takes 60 MB at most and then lets the kernel wait. A single line above 30 MB is dropped.
+
+- **A container that does not end by itself is ended by its name.** Ending the `docker` command alone left it running.
+
+**In a real container.** A first call took 2.9 s and an idle kernel 68 MB. A cell that prints as fast as it can was stopped after 4.2 s, the agent's memory stayed below 95 MB,
+and the kernel kept its variables. One that writes as fast as it can had written 1.7 GB when it was ended after 1.4 s, with a limit of 300 MB: between two looks a fast disk takes
+a few GB, so the disk needs that much room above the limit. A kernel that stopped its own bridge was gone 10 s after it was shut down.
+
+**Also here.** A turn whose end the page had read was still said to be running for a moment, until its thread let go of the log. GitHub's checks of stage 394 failed on it.
+`turn_jobs.state` now looks at the log's end first.
+
+**What it leaves.** Whether six kernels in all are right for the server is for the load test. A kernel is still lost when the agent restarts.
+
+**Tests.** `test_sandbox_kernel_limits.py`, five more with a real kernel in `plugin_packages/notebook/test_live_kernel.py`, and one in `test_gateway_turn_jobs.py`. All 33
+deliberate mistakes are noticed. The suite: 8,290 and 169 passed, and 8,481 with the browser and the other folders in the way CI runs it, on Linux.

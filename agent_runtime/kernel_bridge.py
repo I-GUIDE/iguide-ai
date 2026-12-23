@@ -44,6 +44,16 @@ def main(cwd):  # pragma: no cover - runs in the sandbox; exercised by test_live
             line = json.dumps(obj, default=str)
         except (TypeError, ValueError):
             return
+        if len(line) > 25_000_000:        # the agent drops a line above live_kernels.MAX_LINE
+            content = obj.get("content") or {}
+            obj["left_out"] = len(line)
+            note = f"[an output of {len(line) // 1_000_000} MB was left out: write it to a file]"
+            if "data" in content:
+                content["data"] = {"text/plain": note}
+            else:
+                obj["content"] = {k: v[:100_000] + "\n" + note if isinstance(v, str) and len(v) > 100_000 else
+                                  [note] if k == "traceback" else v for k, v in content.items()}
+            line = json.dumps(obj, default=str)
         with lock:
             out.write(line + "\n")
             out.flush()

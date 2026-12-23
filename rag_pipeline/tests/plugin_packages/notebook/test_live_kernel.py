@@ -168,6 +168,16 @@ def test_a_cell_past_its_time_is_interrupted_and_the_kernel_keeps_its_state():
 
 
 @kernel
+def test_a_kernel_that_does_not_come_back_is_ended_and_the_next_call_has_a_new_one(monkeypatch):
+    monkeypatch.setattr(kernel_tools, "_settle", lambda _kernel: "dead")
+    t = tools()
+    build(t, ["import time; time.sleep(30)", "1"])
+    got = call(t["notebook_execute"], path="a.ipynb", cells="0", timeout_seconds=10)
+    assert got["timed_out"] and got["kernel"] == {"state": "none"}, got["kernel"]
+    assert call(t["notebook_execute"], path="a.ipynb", cells="1")["new_kernel"]
+
+
+@kernel
 def test_stop_interrupts_the_cell_and_the_kernel_keeps_its_state():
     t = tools()
     build(t, ["keep = 7", "import time\nopen('so_far.csv', 'w').write('x')\ntime.sleep(120)", "keep"])
@@ -191,6 +201,56 @@ def test_stop_interrupts_the_cell_and_the_kernel_keeps_its_state():
         call(t["notebook_execute"], path="a.ipynb", cells="3")      # what the stopped turn still asks for
     turn_control.end(turn)
     assert call(t["notebook_execute"], path="a.ipynb", cells="2")["ran"][0]["outputs"][0]["text"] == "7"
+
+
+@kernel
+def test_a_cell_that_prints_without_end_is_stopped_and_the_kernel_keeps_its_state(monkeypatch):
+    monkeypatch.setattr(kernel_tools.protocol, "MAX_OUTPUT", 2_000_000)
+    t = tools()
+    build(t, ["kept = 5", "import time\nwhile True:\n    print('x' * 10_000)\n    time.sleep(0.001)", "kept"])
+    call(t["notebook_execute"], path="a.ipynb", cells="0")
+    got = call(t["notebook_execute"], path="a.ipynb", cells="1")
+    assert got["error"]["ename"] == "TooMuchOutput" and "passed 2 MB" in got["error"]["evalue"]
+    assert "timed_out" not in got and any("interrupted" in n for n in got["notes"]), got["notes"]
+    assert (session_workspace_dir(SESSION) / "a.ipynb").stat().st_size < 200_000, "its beginning is kept"
+    assert call(t["notebook_execute"], path="a.ipynb", cells="2")["ran"][0]["outputs"][0]["text"] == "5"
+
+
+@kernel
+def test_one_output_that_is_too_large_is_left_out_and_said():
+    t = tools()
+    build(t, ["class Page:\n    def _repr_html_(self): return 'h' * 26_000_000\nPage()", "'after'"])
+    got = call(t["notebook_execute"], path="a.ipynb")
+    assert got["ok"], got
+    assert "an output of 26 MB was left out" in str(got["ran"][0]["outputs"])
+    assert "after" in str(got["ran"][1]["outputs"])
+
+
+@kernel
+def test_a_cell_that_writes_too_much_ends_its_kernel_and_says_why(monkeypatch):
+    from agent_runtime import code_execution
+
+    monkeypatch.setattr(code_execution, "MAX_WORK_MB", 5)
+    monkeypatch.setattr(live_kernels, "LOOK_S", 0.2)
+    monkeypatch.setattr(live_kernels, "_reaper", None)
+    t = tools()
+    build(t, ["import time\nout = open('big.bin', 'wb')\nfor i in range(300):\n    out.write(b'0' * 100_000)\n"
+              "    out.flush()\n    time.sleep(0.02)", "1"])
+    got = call(t["notebook_execute"], path="a.ipynb", cells="0")
+    assert got["error"]["ename"] == "KernelDied" and "may hold 5 MB" in got["error"]["evalue"], got
+    assert got["kernel"] == {"state": "none"}
+    assert not (session_workspace_dir(SESSION) / "big.bin").exists()
+    assert call(t["notebook_execute"], path="a.ipynb", cells="1")["ok"]
+
+
+@kernel
+def test_the_next_call_says_why_the_kernel_is_gone():
+    t = tools()
+    build(t, ["x = 1", "x"])
+    call(t["notebook_execute"], path="a.ipynb", cells="0")
+    assert live_kernels.reap(time.monotonic() + 3600) == ["a.ipynb"]
+    got = call(t["notebook_execute"], path="a.ipynb", cells="1")
+    assert any("shut down: nobody used it for 30 minutes. Its variables are gone" in n for n in got["notes"]), got
 
 
 @kernel
@@ -255,8 +315,9 @@ def test_the_service_starts_a_kernel_only_in_a_workspace_under_its_root(tmp_path
     started = {}
 
     class Proc:
-        def __init__(self, argv):
+        def __init__(self, argv, container):
             started["argv"] = argv
+            assert container == argv[argv.index("--name") + 1], "ended by its name where it does not end by itself"
 
         def alive(self):
             return True

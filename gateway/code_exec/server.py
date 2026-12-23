@@ -473,7 +473,7 @@ def start_kernel(request: Request, spec: Dict[str, Any]) -> JSONResponse:
     from gateway.code_exec import records
 
     records.note(_turn(spec), name)
-    proc = live_kernels.PipeProcess(argv)
+    proc = live_kernels.PipeProcess(argv, container=name)
     with _lock:
         _kernels[name] = {"proc": proc, "last": time.monotonic(), "workspace": workspace}
     _keep_minding()

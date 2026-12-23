@@ -266,10 +266,10 @@ def _is_theirs(key: str, user: Any) -> bool:
 
 def state(key: str) -> str:
     """``running``, ``ended``, or ``cut`` by a restart."""
-    if key in _RUNNING:
-        return "running"
     with open(_path(key), "rb") as log:
-        runs = _held(log)
+        # Asked before the read. A turn whose end is written has ended for whoever reads it, a moment before
+        # its thread lets go of the log.
+        runs = key in _RUNNING or _held(log)
         log.seek(0, 2)
         log.seek(max(0, log.tell() - len(_END) - 2))
         return "ended" if log.read() == _END + b"\n\n" else "running" if runs else "cut"

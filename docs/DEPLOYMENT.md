@@ -136,6 +136,9 @@ same feature and are not.
 |---|---|---|
 | `AGENT_MAX_TURNS` | 8 | turns that work at the same time; 0 is no limit |
 | `AGENT_MAX_TURNS_PER_USER` | 3 | the same, of one signed-in user |
+| `AGENT_NOTEBOOK_KERNELS_MAX` | 6 | notebook kernels alive in the sandbox at once. An idle one takes about 70 MB, and one may take as much memory as a code run |
+| `AGENT_NOTEBOOK_KERNELS_PER_USER` | 2 | the same, of one signed-in user |
+| `AGENT_NOTEBOOK_KERNEL_IDLE_S` | 1800 | seconds after which a kernel that nobody uses is shut down |
 
 The other turns wait in order, and their pages say so. When 32 wait, the next is told that the agent is busy.
 A button that runs a tool, and the test run of a tool that somebody stores, count as turns. They give up after 20 seconds without a place.

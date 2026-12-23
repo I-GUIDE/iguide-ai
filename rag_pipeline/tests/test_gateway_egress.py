@@ -412,7 +412,7 @@ def test_a_container_runs_as_the_owner_of_the_directory_it_works_in(service, pha
     started = []
 
     class Kernel:
-        def __init__(self, argv):
+        def __init__(self, argv, container=""):
             started.append(argv)
 
         def alive(self):

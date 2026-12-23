@@ -109,6 +109,27 @@ def test_a_turn_goes_on_when_its_reader_leaves_and_is_read_from_any_point(app):
     assert turn_jobs.state(KEY) == "ended"
 
 
+def test_a_turn_has_ended_for_its_reader_once_its_end_is_written(app, monkeypatch):
+    """Its thread lets go of the log a moment later. On a busy machine a page that asked in between was told
+    that the turn is running."""
+    class Running(dict):
+        def pop(self, *key):                                # its thread begins to let go
+            asked.append(turn_jobs.state(KEY))
+            return super().pop(*key)
+
+    monkeypatch.setattr(turn_jobs, "_RUNNING", Running())
+    asked, turn = [], Turn()
+    answer = turn_jobs.respond({"turnKey": KEY}, None, turn)
+    turn.says("one", None)
+    b"".join(answer.response)
+    assert turn.ended.wait(10)
+    for _ in range(100):
+        if asked:
+            break
+        time.sleep(0.02)
+    assert asked == ["ended"]
+
+
 def test_a_reader_follows_a_turn_that_is_still_running(app):
     turn, got = Turn(), []
     turn_jobs.respond({"turnKey": KEY}, None, turn)

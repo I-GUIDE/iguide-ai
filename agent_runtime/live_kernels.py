@@ -26,16 +26,21 @@ kernel protocol over the container's stdin and stdout, one JSON object per line.
 plugin's protocol client (``plugins/packages/notebook/protocol.py``) runs a cell over it.
 
 **Lifetime.** A kernel is keyed by (conversation workspace, notebook path). It is shut down when
-idle for ``AGENT_NOTEBOOK_KERNEL_IDLE_S`` (default 1,800 s), when the process holds more than
-``AGENT_NOTEBOOK_KERNELS_MAX`` (default 6; the least recently used goes), on request, or when the
-agent process ends: the bridge ends when its stdin closes, and the container with it (``--rm``).
-Kernels are process memory: after a restart of the agent a notebook starts a new kernel, and the
-tool says so.
+idle for ``AGENT_NOTEBOOK_KERNEL_IDLE_S`` (default 1,800 s), when its folder holds too much, on
+request, or when the agent process ends: the bridge ends when its stdin closes, and the container
+with it (``--rm``). Kernels are process memory: after a restart of the agent a notebook starts a new
+kernel, and the tool says so.
+
+**How many** (stage 396). In the sandbox the process holds ``AGENT_NOTEBOOK_KERNELS_MAX`` (6), and
+one person ``AGENT_NOTEBOOK_KERNELS_PER_USER`` (2). To make room, a person's own least recently used
+kernel goes, or somebody else's that nobody used for ``SPARED_S``. One that runs a cell never goes. What
+runs elsewhere (a hub) takes no place here and is not counted.
 """
 from __future__ import annotations
 
 import collections
 import contextlib
+import itertools
 import json
 import logging
 import os
@@ -65,6 +70,12 @@ LAUNCHERS: Dict[str, Callable[..., Any]] = {}
 #: name -> whether this request's caller may have a kernel there.
 AVAILABLE: Dict[str, Callable[[], bool]] = {}
 MAX_ENV = "AGENT_NOTEBOOK_KERNELS_MAX"
+EACH_ENV = "AGENT_NOTEBOOK_KERNELS_PER_USER"
+SPARED_S = 300                 # somebody else's kernel is not taken before it was idle for this long
+MAX_LINE = 30_000_000          # bytes of one message from a kernel; a longer one is dropped
+MAX_WAITING = 60_000_000       # characters nobody has read yet, before the kernel has to wait
+GONE = "its sandbox ended (out of memory, or the process was killed)"
+LOOK_S = 2                     # between two looks at how much the kernels' folders hold
 START_SECONDS = 120            # from launch to the bridge's "ready"
 STDERR_KEEP = 4000             # characters of the bridge's stderr kept for an error message
 
@@ -110,6 +121,14 @@ def idle_seconds() -> float:
         return 1800.0
 
 
+def kernels_each() -> int:
+    """How many one person may have in the sandbox at once."""
+    try:
+        return max(1, int(os.getenv(EACH_ENV) or 2))
+    except ValueError:
+        return 2
+
+
 def max_kernels() -> int:
     try:
         return max(1, int(os.getenv(MAX_ENV) or 6))
@@ -122,13 +141,17 @@ def max_kernels() -> int:
 class PipeProcess:
     """A child whose stdin takes lines and whose stdout gives lines. A thread reads stdout into a
     queue and another keeps the end of stderr. Used by the agent (local, Docker) and by the code
-    execution service, which holds the Docker child for the service backend."""
+    execution service, which holds the Docker child for the service backend. ``container`` is the
+    name of the container it holds, which is ended by name where it does not end by itself."""
 
     def __init__(self, argv: List[str], *, env: Optional[Dict[str, str]] = None,
-                 cwd: Optional[str] = None) -> None:
+                 cwd: Optional[str] = None, container: str = "") -> None:
+        self.container = container
         self.proc = fork_safe.popen(argv, env=env, cwd=cwd, stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self._lines: Deque[str] = collections.deque()
+        self._waiting = 0                    # characters in _lines
+        self._closing = False
         self._cv = threading.Condition()
         self._err: Deque[str] = collections.deque(maxlen=200)
         self._ended = False
@@ -137,16 +160,25 @@ class PipeProcess:
         threading.Thread(target=self._read_err, daemon=True).start()
 
     def _read_out(self) -> None:
-        for raw in iter(self.proc.stdout.readline, b""):
+        whole = True
+        for raw in iter(lambda: self.proc.stdout.readline(MAX_LINE), b""):
+            begins, whole = whole, raw.endswith(b"\n")
+            if not (begins and whole):
+                continue                     # part of a line that is too long
+            line = raw.decode("utf-8", "replace").rstrip("\n")
             with self._cv:
-                self._lines.append(raw.decode("utf-8", "replace").rstrip("\n"))
+                # What a cell's thread prints between calls is read with the next one. Until then
+                # it waits in the pipe, and the kernel with it, not in this process.
+                self._cv.wait_for(lambda: self._waiting < MAX_WAITING or self._closing)
+                self._lines.append(line)
+                self._waiting += len(line)
                 self._cv.notify_all()
         with self._cv:
             self._ended = True
             self._cv.notify_all()
 
     def _read_err(self) -> None:
-        for raw in iter(self.proc.stderr.readline, b""):
+        for raw in iter(lambda: self.proc.stderr.readline(STDERR_KEEP), b""):
             self._err.append(raw.decode("utf-8", "replace"))
 
     def send_line(self, line: str) -> None:
@@ -165,6 +197,8 @@ class PipeProcess:
                 self._cv.wait(timeout=max(0.0, wait))
             out = list(self._lines)
             self._lines.clear()
+            self._waiting = 0
+            self._cv.notify_all()
             return out, self._ended and not out
 
     def stderr_tail(self) -> str:
@@ -174,6 +208,9 @@ class PipeProcess:
         return self.proc.poll() is None
 
     def close(self) -> None:
+        with self._cv:
+            self._closing = True
+            self._cv.notify_all()
         try:
             self.proc.stdin.close()      # the bridge ends on EOF, and the container with it
         except OSError:
@@ -181,6 +218,9 @@ class PipeProcess:
         try:
             self.proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
+            if self.container:           # to end the docker command alone would leave it running
+                with contextlib.suppress(Exception):
+                    fork_safe.run(["docker", "kill", self.container], capture_output=True, timeout=30)
             self.proc.kill()
 
 
@@ -336,6 +376,14 @@ class KernelFolder:
         #: For each of the two, its files as they were the last time.
         self._seen: Dict[Path, Dict[str, Tuple[int, int]]] = {self.path: {}, self.workspace: {}}
         self._lock = threading.Lock()
+        self.dropped = False             # it holds too much, and nothing more of it is kept
+        self.before = 0                  # bytes in it when the kernel began
+
+    def held(self) -> int:
+        """How many bytes are in it."""
+        from agent_runtime import code_execution as ce
+
+        return ce._held(self.path)
 
     def exchange(self, last: bool = False) -> Set[str]:
         """Carry over what changed since the last time: first what the kernel did goes to the
@@ -344,7 +392,7 @@ class KernelFolder:
         from agent_runtime import code_execution as ce
 
         with self._lock:
-            if not (self.path.is_dir() and self.workspace.is_dir()):
+            if self.dropped or not (self.path.is_dir() and self.workspace.is_dir()):
                 return set()
             os.utime(self.path)                          # in use, for the sweep
             ce.drop_links(self.path)
@@ -412,7 +460,7 @@ def _launch(executor: Any, workspace: Path, cwd: str, deps_cache: Optional[Path]
                                           turn=ce._current_turn_id(),
                                           egress_profile=ce.user_egress_profile(),
                                           **({"user_deps": user_deps} if user_deps else {}))
-        return PipeChannel(PipeProcess(argv), "docker")
+        return PipeChannel(PipeProcess(argv, container=name), "docker")
     if isinstance(executor, ce.LocalSubprocessExecutor):
         runtime = tempfile.mkdtemp(prefix="agentkernel_")
         paths = [str(deps_cache)] if deps_cache is not None else []
@@ -465,6 +513,7 @@ class LiveKernel:
     executed: int = 0              # cells run since the kernel (re)started
     ran: set = field(default_factory=set)   # which cells (by index) ran since then
     folder: Optional[KernelFolder] = None   # None: it runs elsewhere, where the files are its own
+    owner: str = ""                # whose it is; "" where nobody signs in
 
     @property
     def backend(self) -> str:
@@ -485,6 +534,9 @@ class LiveKernel:
 
 _LOCK = threading.Lock()
 _KERNELS: Dict[Tuple[str, str], LiveKernel] = {}
+_STARTING: List[str] = []          # the owners of the sandbox's kernels that are being started
+#: Why a kernel was shut down that its user did not shut down, until their next call hears it.
+_ENDED: "collections.OrderedDict[Tuple[str, str], str]" = collections.OrderedDict()
 _reaper: Optional[threading.Thread] = None
 
 
@@ -505,12 +557,25 @@ def get(workspace: Path, path: str) -> Optional[LiveKernel]:
 def start(workspace: Path, path: str, *, executor: Any = None,
           deps_cache: Optional[Path] = None) -> Tuple[LiveKernel, List[str]]:
     """A new kernel for the notebook at ``path`` (relative to ``workspace``), replacing one that
-    was there. Returns it and the notebooks whose kernels were shut down to make room."""
+    was there. Returns it and the user's own notebooks whose kernels were shut down to make room."""
     from agent_runtime import code_execution as ce
+    from agent_runtime import identity
 
     executor = executor if executor is not None else ce.get_code_executor()
     shutdown(workspace, path)
-    evicted = _make_room()
+    user = identity.current_user()
+    owner = user.id if user else ""
+    if chosen_backend() != SANDBOX:
+        return _started(workspace, path, executor, deps_cache, owner), []
+    evicted = _make_room(owner)
+    try:
+        return _started(workspace, path, executor, deps_cache, owner), evicted
+    finally:
+        with _LOCK:
+            _STARTING.remove(owner)
+
+
+def _started(workspace: Path, path: str, executor: Any, deps_cache: Optional[Path], owner: str) -> LiveKernel:
     parent = Path(path).parent.as_posix()
     cwd = "" if parent in (".", "") else parent.strip("/")
     backend, folder = chosen_backend(), None
@@ -518,6 +583,7 @@ def start(workspace: Path, path: str, *, executor: Any = None,
         if backend == SANDBOX:
             folder = KernelFolder(workspace)
             folder.exchange()
+            folder.before = folder.held()
             channel = _launch(executor, folder.path, cwd, deps_cache)
         elif backend in LAUNCHERS:
             channel = LAUNCHERS[backend](Path(workspace), str(path))
@@ -529,12 +595,12 @@ def start(workspace: Path, path: str, *, executor: Any = None,
         if folder:
             folder.close()
         raise
-    kernel = LiveKernel(key=_key(workspace, path), channel=channel, folder=folder)
+    kernel = LiveKernel(key=_key(workspace, path), channel=channel, folder=folder, owner=owner)
     with _LOCK:
         _KERNELS[kernel.key] = kernel
     _ensure_reaper()
     logger.info("Live kernel started for %s (%s)", path, channel.backend)
-    return kernel, evicted
+    return kernel
 
 
 def shutdown(workspace: Path, path: str) -> bool:
@@ -542,13 +608,34 @@ def shutdown(workspace: Path, path: str) -> bool:
         kernel = _KERNELS.pop(_key(workspace, path), None)
     if kernel is None:
         return False
+    _end(kernel)
+    return True
+
+
+def _end(kernel: LiveKernel) -> None:
+    """End a kernel that is out of the registry."""
     try:
         kernel.channel.close()
     except Exception:  # noqa: BLE001 - it is going either way
         pass
     if kernel.folder:
         kernel.folder.close()
-    return True
+
+
+def _take(key: Tuple[str, str], why: str) -> Optional[LiveKernel]:
+    """Out of the registry (whose lock is held), with a word for its user's next call."""
+    kernel = _KERNELS.pop(key, None)
+    if kernel is not None:
+        _ENDED[key] = why
+        while len(_ENDED) > 500:
+            _ENDED.popitem(last=False)
+    return kernel
+
+
+def why_ended(workspace: Path, path: str) -> str:
+    """Why this notebook has no kernel any more, told once; "" where there is nothing to tell."""
+    with _LOCK:
+        return _ENDED.pop(_key(workspace, path), "")
 
 
 def kernels_in(workspace: Path) -> Dict[str, LiveKernel]:
@@ -565,15 +652,57 @@ def shutdown_all() -> int:
     return len(keys)
 
 
-def _make_room() -> List[str]:
-    gone: List[str] = []
-    while True:
+def _make_room(owner: str) -> List[str]:
+    """Take a place in the sandbox for a kernel of ``owner``'s (``_STARTING``), and shut down what is in
+    the way. Names the notebooks of theirs that lost their kernel."""
+    each, most, now = kernels_each(), max_kernels(), time.monotonic()
+    going: List[LiveKernel] = []
+    refused = ""
+    with _LOCK:
+        while True:
+            here = [k for k in _KERNELS.values() if k.folder]
+            own = [k for k in here if k.owner == owner]
+            mine = bool(owner) and len(own) + _STARTING.count(owner) >= each
+            if not mine and len(here) + len(_STARTING) < most:
+                _STARTING.append(owner)
+                break
+            idle = [k for k in own if not k.lock.locked()] or [
+                k for k in here if not (mine or k.lock.locked()) and now - k.last_used > SPARED_S]
+            if not idle:
+                refused = (f"you have {each} notebook kernels, which is the most at once, and they are all at work. "
+                           "Wait for one, or shut one down with notebook_kernel" if mine else
+                           "every place for a notebook kernel is in use. Try again in a few minutes")
+                break
+            going.append(_take(min(idle, key=lambda k: k.last_used).key, "to make room for another notebook's kernel"))
+    for kernel in going:
+        _end(kernel)
+    if refused:
+        raise KernelUnavailable(refused)
+    return [k.key[1] for k in going if k.owner == owner]
+
+
+def _drop_the_too_large() -> None:
+    """Shut down each kernel whose folder holds more than a run's may (stage 393's limit), whether a cell
+    writes there or something that a cell left running."""
+    from agent_runtime import code_execution as ce
+
+    most = ce.MAX_WORK_MB * 1_000_000
+    with _LOCK:
+        here = [k for k in _KERNELS.values() if k.folder] if most > 0 else []
+    for kernel in here:
+        held = kernel.folder.held()
+        # What the conversation already held is no reason, so that a cell can still make room there.
+        if held <= max(most, kernel.folder.before + 1_000_000):
+            continue
+        why = (f"its working directory held {held // 1_000_000:,} MB, and may hold {ce.MAX_WORK_MB:,} MB. What it wrote "
+               "since the call before is not kept. Write less, or delete what is no longer needed")
         with _LOCK:
-            if len(_KERNELS) < max_kernels():
-                return gone
-            oldest = min(_KERNELS.values(), key=lambda k: k.last_used)
-        shutdown(Path(oldest.key[0]), oldest.key[1])
-        gone.append(oldest.key[1])
+            if _KERNELS.get(kernel.key) is not kernel:
+                continue
+            kernel.folder.dropped = True
+            _take(kernel.key, why)
+        logger.warning("a notebook's kernel was shut down: %s", why)
+        _end(kernel)
 
 
 def reap(now: Optional[float] = None) -> List[str]:
@@ -581,11 +710,12 @@ def reap(now: Optional[float] = None) -> List[str]:
     now = time.monotonic() if now is None else now
     limit = idle_seconds()
     with _LOCK:
-        stale = [k for k, v in _KERNELS.items()
+        stale = [_take(k, f"nobody used it for {int(limit // 60)} minutes" if v.channel.alive() else GONE)
+                 for k, v in list(_KERNELS.items())
                  if (now - v.last_used > limit and not v.lock.locked()) or not v.channel.alive()]
-    for root, path in stale:
-        shutdown(Path(root), path)
-    return [p for _, p in stale]
+    for kernel in stale:
+        _end(kernel)
+    return [kernel.key[1] for kernel in stale]
 
 
 def _ensure_reaper() -> None:
@@ -595,10 +725,12 @@ def _ensure_reaper() -> None:
             return
 
         def loop() -> None:
-            while True:
-                time.sleep(60)
+            for second in itertools.count(1):
+                time.sleep(LOOK_S)
                 try:
-                    reap()
+                    _drop_the_too_large()
+                    if second * LOOK_S % 60 < LOOK_S:
+                        reap()
                 except Exception:  # noqa: BLE001 - the reaper never dies of one kernel
                     logger.warning("kernel reaper: %s", sys.exc_info()[1])
 
@@ -608,4 +740,4 @@ def _ensure_reaper() -> None:
 
 __all__ = ["KernelChannel", "KernelUnavailable", "LiveKernel", "PipeChannel", "PipeProcess",
            "ServiceChannel", "bridge_source", "get", "kernels_in", "reap", "shutdown",
-           "shutdown_all", "start"]
+           "shutdown_all", "start", "why_ended"]
