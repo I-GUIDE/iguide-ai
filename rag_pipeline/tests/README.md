@@ -26,7 +26,7 @@ service. To see whether one does, put `scripts/offline.sh` before the command (L
 | To run | Give |
 |---|---|
 | what is marked `integration`, against real services | `-m integration`, and the service that the test names |
-| the page in a real browser (`test_admin_browser.py`) | `RUN_BROWSER_TESTS_IMAGE`, an image built from `sandbox/viewcheck.Dockerfile` |
+| a page in a real browser (`test_admin_browser.py`, `test_view_check.py`) | `RUN_BROWSER_TESTS_IMAGE`, an image built from `sandbox/viewcheck.Dockerfile` |
 | the JupyterHub tests against a real hub | `-m integration`, `AGENT_TEST_JUPYTERHUB_JWT_URL` and `AGENT_TEST_JUPYTERHUB_JWT_SECRET` |
 
 A skipped test says what it is missing (`-rs` lists them). Programs that try a part by hand are in [`scripts/`](../../scripts/).

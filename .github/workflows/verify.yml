@@ -8,10 +8,11 @@ name: verify
 # the development Mac, which hides platform failures: ~/.local there supplies packages a clean
 # install lacks, and arm64 rounds floating point differently from x86-64.
 #
-# No secrets, and none should be added. The tests ask nobody but this machine: each folder runs
-# under scripts/offline.sh, which fails when one tried to reach another machine, and says which.
+# No secrets, and none should be added. The tests ask nobody but this machine: they run under
+# scripts/offline.sh, which fails when one tried to reach another machine, and says which.
 #
-# A new folder with tests is run here, or test_deployment_contract.py fails (stage 390).
+# Every test file of the repository runs here, in whatever folder. test_deployment_contract.py lists
+# the two folders that are left out, each with its reason (stage 390).
 #
 # The file is named like origin/backend_swap's on purpose. If that branch merges, the two
 # conflict and get reconciled into one, instead of two workflows both running the suite.
@@ -28,12 +29,12 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-latest
-    # A comparable install and a larger suite took under three minutes on a sibling branch. The
-    # cap is for a test that blocks on the network instead of failing; without one GitHub waits
-    # six hours.
+    # The cap is for a test that waits for ever instead of failing; without one GitHub waits six hours.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0        # five tests read earlier commits, and skip where they are missing
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -90,21 +91,33 @@ jobs:
         # that test would skip on every run. A failed fetch fails here instead of becoming a skip.
         run: python3 -c "import tiktoken; tiktoken.get_encoding('o200k_base')"
 
-      - name: Run the test suite
-        # `python3 -m pytest` is the documented command (AGENTS.md). Unlike bare `pytest`, -m
-        # also puts the repo root on sys.path. -rfEs adds skip reasons to the summary, so a test
-        # that skips here for want of something the image has is visible as a skip.
-        run: scripts/offline.sh python3 -m pytest rag_pipeline/tests/ -q -rfEs
-
-      - name: Run the other two test folders
-        # Each in a process of its own, and whatever the suite above found.
-        if: ${{ !cancelled() }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: map-ui-prototype/package-lock.json
+      - name: Get what the tests of admin mode's page checks need
+        # The page's packages, and the browser that a deployment opens a page in. Those tests skip
+        # without them.
         run: |
-          failed=0
-          for folder in tests/ MCP_server/; do
-            scripts/offline.sh python3 -m pytest "$folder" -q -rfEs || failed=1
-          done
-          exit $failed
+          npm ci --prefix map-ui-prototype --no-audit --no-fund
+          docker build -q -f sandbox/viewcheck.Dockerfile -t iguide-viewcheck sandbox
+
+      - name: Run every test
+        # In three parts at the same time, because one process takes 16 minutes. `python3 -m pytest`
+        # is the documented command (AGENTS.md): unlike bare `pytest`, -m also puts the repo root on
+        # sys.path. -rfEs adds skip reasons to the summary, so a test that skips here for want of
+        # something the image has is visible as a skip. A test that hangs is named after ten minutes,
+        # and its part ends after twenty.
+        env:
+          RUN_BROWSER_TESTS_IMAGE: iguide-viewcheck
+          OMP_NUM_THREADS: 1
+        run: |
+          out="$RUNNER_TEMP"; export out; failed=0
+          git ls-files '*/test_*.py' ':!experiments/' ':!scripts/' > "$out/files"
+          seq 0 2 | xargs -P 3 -I{} sh -c 'timeout 20m scripts/offline.sh python3 -m pytest -q -rfEs \
+            -o faulthandler_timeout=600 $(awk "NR % 3 == {}" "$out/files") > "$out/part{}.log" 2>&1' || failed=1
+          cat "$out"/part?.log; exit $failed
 
       - name: Validator benchmark on the fixture subset
         if: ${{ !cancelled() }}

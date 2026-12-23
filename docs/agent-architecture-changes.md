@@ -32638,14 +32638,17 @@ has to be counted.
 `scripts/offline.sh python3 -m pytest rag_pipeline/tests/ -q`. It stands before the C library, so it also sees clients that Python's `socket` module does not (the search engines'
 client, GDAL). It tries itself first, and says so when it cannot count.
 
-- **CI runs all three test folders under it.** The four tests use stand-ins now. The one for Lumen is in the shared `conftest.py`, because any test with Lumen as the default
-would ask it.
+- **CI runs every test file of the repository under it**, in whatever folder, in three parts at the same time: 7 minutes instead of 16. The four tests use stand-ins now. The one
+for Lumen is in the shared `conftest.py`, because any test with Lumen as the default would ask it.
+
+- **CI has what the tests need.** Seventeen tests skipped on GitHub for want of the repository's history, the page's packages or a browser. Twelve of them hold the checks that
+admin mode makes of a changed page. The browser is the image that a deployment uses.
 
 - **A new job, `page`,** checks the types, runs every `check:*` script and then every `browser:*` script, with the packages of the lock file. It finds them by their names, so a
 new check runs in CI by itself. Each one runs whatever the others found, and the log names those that failed.
 
-- **A test notices what CI leaves out.** Every folder with tests is run by the workflow, or stands in a short list with its reason. Every check of the page has a name that the
-workflow's pattern finds.
+- **A test notices what CI leaves out.** It lists the test files with the workflow's own command. What is missing there stands in a short list of folders, each with its reason.
+Every check of the page has a name that the workflow's pattern finds.
 
 - **One test needed a terminal.** `test_an_interrupt_kills_what_the_command_started` failed when the tests were started in the background of a script, because a program started
 like that ignores an interrupt, and its children do too.
@@ -32653,8 +32656,11 @@ like that ignores an interrupt, and its children do too.
 - **Another failed at random**, about once in a dozen runs. The small server that shows admin mode's browser a changed page passes requests on to the changed agent. When the
 agent refused one before it had read all of it, the server said that no agent answers. It passes on the refusal now, and the test sends enough to meet this every time.
 
+- **The first run on GitHub found one more.** The job that checks the deployment's settings installs only four packages, and one of its tests had needed another since
+[stage 346](#stage-346). What needs it is now tested with the runs of admin mode.
+
 **What it leaves.** A child that is started with an environment of its own is not counted, nor is a statically linked program. On macOS nothing counts. CI still runs on pull
-requests and on pushes to `prototype` only.
+requests and on pushes to `prototype` only. The tests against a real Jupyter server skip there, because it needs 27 packages that the image does not have.
 
 **Tests.** The new job's commands were run here as they stand in the workflow: 6 s for the types, 7 s for the 40 checks, 41 s for the three in a browser. With one check made to
-fail, the other 39 still ran, and the log named it. All 11 deliberate mistakes are noticed. The full suite passes (8,368 tests) and tries to reach no other machine.
+fail, the other 39 still ran, and the log named it. All 11 deliberate mistakes are noticed. The full suite passes (8,393 tests, run with the workflow's own step) and tries to reach no other machine.

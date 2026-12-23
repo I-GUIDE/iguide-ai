@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import runpy
 import signal
 import subprocess
 import sys
@@ -24,6 +25,7 @@ from agent_runtime import admin_run as ar
 from rag_pipeline.tests.test_admin_run import (ENTRY, PKG, PKG_TESTS, PLUGIN, engine_writing, git,  # noqa: F401
                                                source, write)
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
 INIT = f"{PKG}/doubler/__init__.py"
 TEST = f"{PKG_TESTS}/doubler/test_doubler.py"
 
@@ -463,6 +465,14 @@ def test_a_run_another_server_carries_is_left_alone(next_server):
     theirs.close()
     assert ar.stop(job_id, "admin-1") == "stopping", "a cut run nothing took up can be ended"
     assert ar.get(job_id)["state"] == "stopped" and not asked
+
+
+def test_the_image_s_server_takes_them_up(monkeypatch):
+    """That its command names this file is in test_deployment_contract.py."""
+    taken = []
+    monkeypatch.setattr(ar, "take_up_cut_runs", lambda: taken.append(1))
+    runpy.run_path(str(REPO_ROOT / "deploy/gunicorn.conf.py"))["post_worker_init"](None)
+    assert taken == [1]
 
 
 def test_a_server_that_cannot_grade_takes_nothing_up(next_server, monkeypatch):

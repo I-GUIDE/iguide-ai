@@ -32,21 +32,14 @@ def test_the_image_copies_every_package_the_agent_imports():
         assert f"COPY {package}" in text, f"{package} is not copied into the image"
 
 
-def test_the_image_s_server_goes_on_with_cut_admin_runs(monkeypatch):
+def test_the_image_s_server_goes_on_with_cut_admin_runs():
     """The hook is a file the server's command names, copied into the image, and the gateway's front,
-    which loads the same application, does not name it (stage 346)."""
-    import runpy
-
-    from agent_runtime import admin_run
-
+    which loads the same application, does not name it (stage 346). What it does is tested with the
+    runs, in test_admin_run_goes_on.py, because CI reads this file with a few packages only."""
     text = _dockerfile()
     assert "COPY deploy/gunicorn.conf.py ./deploy/" in text
     assert '"gunicorn", "--config", "deploy/gunicorn.conf.py"' in text
     assert "gunicorn.conf.py" not in COMPOSE.read_text(encoding="utf-8")
-    taken = []
-    monkeypatch.setattr(admin_run, "take_up_cut_runs", lambda: taken.append(1))
-    runpy.run_path(str(REPO / "deploy" / "gunicorn.conf.py"))["post_worker_init"](None)
-    assert taken == [1]
 
 
 def test_the_image_copies_the_skill_bundles():
@@ -179,21 +172,21 @@ def test_ci_installs_with_the_pinned_constraints():
 
 # Tests that CI leaves out, each with the reason.
 NOT_IN_CI = {
-    "experiments/cli_peers/tests": "nothing that runs uses what they test (stage 171)",
-    "scripts": "programs that try a real service by hand, named like tests",
+    "experiments/": "nothing that runs uses what they test (stage 171)",
+    "scripts/": "programs that try a real service by hand, named like tests",
 }
 
 
-def test_ci_runs_every_folder_that_has_tests():
+def test_ci_runs_every_test_file():
     """Until stage 390 the second test folder and the MCP server's tests ran only where somebody thought of them."""
-    files = subprocess.run(["git", "-C", str(REPO), "ls-files", "test_*.py", "*/test_*.py"], capture_output=True, text=True,
-                           check=True).stdout.split()
-    folders = {str(Path(name).parent) for name in files}
-    assert "tests" in folders and set(NOT_IN_CI) <= folders
-    run = {word.rstrip("/") for line in _workflow().splitlines() if "pytest" in line or line.strip().startswith("for folder in")
-           for word in re.findall(r"[\w/]+/(?=[ ;])", line)}
-    left_out = {folder for folder in folders if not any(f"{folder}/".startswith(f"{one}/") for one in run | set(NOT_IN_CI))}
-    assert not left_out, f"CI runs no test of {sorted(left_out)}"
+    def listed(command):
+        return set(subprocess.run(command, shell=True, cwd=REPO, capture_output=True, text=True, check=True).stdout.split())
+
+    command, = re.findall(r"^ *(git ls-files .*) > ", _workflow(), re.M)
+    files, run = listed("git ls-files 'test_*.py' '*/test_*.py'"), listed(command)
+    left_out = {name for name in files if not name.startswith(tuple(NOT_IN_CI))} - run
+    assert run < files and not left_out, f"CI does not run {sorted(left_out)}"
+    assert all(any(name.startswith(folder) for name in files - run) for folder in NOT_IN_CI)
 
 
 def test_every_check_of_the_page_has_a_name_that_ci_finds():

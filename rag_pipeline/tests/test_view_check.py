@@ -3,13 +3,14 @@
 Under test: the frame and helper are the page's own (read from bridge.ts); the check is off unless
 ``AGENT_VIEW_CHECK_IMAGE`` is set, and ``local`` only in local mode; the container it starts has no
 network, a read-only root and no capabilities; ``plugin_draft_test`` reports what the check saw and
-fails a draft whose view threw, was refused or tried to load from outside; and, where Python
-Playwright and a Chromium are installed, the shipped view template passes in a real browser while
-broken pages fail for the reason they are broken."""
+fails a draft whose view threw, was refused or tried to load from outside; and, where there is a
+browser (Python Playwright with a Chromium, or the image that ``RUN_BROWSER_TESTS_IMAGE`` names), the
+shipped view template passes in it while broken pages fail for the reason they are broken."""
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 from pathlib import Path
 
@@ -20,12 +21,14 @@ from agent_runtime import admin_containers, create_mode, view_check as vc
 from .test_create_mode_guide import call, env, tools, write  # noqa: F401
 
 BRIDGE = Path(__file__).resolve().parents[2] / "map-ui-prototype/src/plugins/views/bridge.ts"
+NAMED = os.environ.get("RUN_BROWSER_TESTS_IMAGE")
+IMAGE = NAMED or ("local" if importlib.util.find_spec("playwright") else "")
 
 
 @pytest.fixture
 def local(monkeypatch):
     monkeypatch.setenv("AGENT_MODE", "local")
-    monkeypatch.setenv(vc.ENV, "local")
+    monkeypatch.setenv(vc.ENV, IMAGE or "local")
 
 
 # --- the page's frame, not a copy that drifted ---------------------------------------------------
@@ -200,15 +203,21 @@ def test_a_tool_with_a_view_that_throws_is_not_ok(monkeypatch):
 
 # --- in a real browser ---------------------------------------------------------------------------
 
-needs_browser = pytest.mark.skipif(importlib.util.find_spec("playwright") is None,
-                                   reason="Python Playwright is not installed here")
+needs_browser = pytest.mark.skipif(
+    not IMAGE, reason="Python Playwright is not installed here, and RUN_BROWSER_TESTS_IMAGE names no image")
+
+
+def seen(out):
+    """What the browser saw. Playwright alone may have no Chromium to start; an image that was named has one."""
+    if not out.get("checked") and not NAMED:
+        pytest.skip(f"no browser: {out.get('error')}")
+    assert out.get("checked"), out
+    return out
 
 
 @needs_browser
 def test_the_shipped_view_template_passes_in_a_browser(local):
-    out = vc.check_package(create_mode.template_files("view"))
-    if not out.get("checked"):
-        pytest.skip(f"no browser: {out.get('error')}")
+    out = seen(vc.check_package(create_mode.template_files("view")))
     assert out["ok"], out
     assert {"files.list", "files.read", "files.save", "composer.stage"} <= set(out["requests"])
     assert out["saved"] and out["staged"]
@@ -219,9 +228,7 @@ def test_a_broken_page_fails_for_each_reason_in_a_browser(local):
     page = ('<button onclick="nope()">Go</button>'
             '<script>iguide.call("files.list").catch(() => {});</script>'
             '<img src="https://example.com/a.png">')
-    out = vc.check(page, title="Broken", capabilities=[])
-    if not out.get("checked"):
-        pytest.skip(f"no browser: {out.get('error')}")
+    out = seen(vc.check(page, title="Broken", capabilities=[]))
     assert out["ok"] is False
     assert any("nope" in e["message"] for e in out["errors"])
     assert out["refused"] and out["refused"][0]["type"] == "files.list"
@@ -247,10 +254,8 @@ def test_the_case_studys_bug_is_caught_in_a_browser(local):
     """docs/case-studies/csv-view-editor.md: the page wrote a row count to an element it never
     created, inside its own try/catch, and showed "Could not read it: Cannot set properties of
     null (setting 'textContent')" in a status line. Nothing went uncaught."""
-    out = vc.check(CASE_PAGE.read_text(encoding="utf-8"), title="CSV table editor",
-                   capabilities=["files.read", "files.save"])
-    if not out.get("checked"):
-        pytest.skip(f"no browser: {out.get('error')}")
+    out = seen(vc.check(CASE_PAGE.read_text(encoding="utf-8"), title="CSV table editor",
+                        capabilities=["files.read", "files.save"]))
     assert out["ok"] is False
     assert out["errors"] == [{"message": "TypeError: Cannot set properties of null (setting 'textContent')",
                               "where": "line 17, caught by the page"}]
@@ -259,7 +264,5 @@ def test_the_case_studys_bug_is_caught_in_a_browser(local):
 @needs_browser
 def test_a_refusal_the_page_catches_is_a_refusal_not_an_error(local):
     page = "<script>iguide.call('files.list').catch((e) => { document.title = e.message; });</script>"
-    out = vc.check(page, title="T", capabilities=[])
-    if not out.get("checked"):
-        pytest.skip(f"no browser: {out.get('error')}")
+    out = seen(vc.check(page, title="T", capabilities=[]))
     assert out["errors"] == [] and [r["type"] for r in out["refused"]] == ["files.list"]

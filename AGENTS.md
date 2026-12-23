@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8199 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8200 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -96,7 +96,7 @@ machine that had fetched it once, which is why the development Mac never showed 
 reads tiktoken's cache or skips, and CI fetches the file in its own step before the suite.
 
 **`scripts/offline.sh python3 -m pytest …` fails when a test tried to reach another machine**
-(Linux, stage 390), and CI runs every test folder with it. It stands before libc, because `ddgs`
+(Linux, stage 390), and CI runs every test file with it. It stands before libc, because `ddgs`
 sends through `primp`, a Rust client, and its requests never pass through Python's `socket`
 module. On macOS, `sandbox-exec` with outbound IP denied blocks them, but its kernel log drops
 reports, so it cannot count them. Neither shows what a warm cache of the machine hides.
