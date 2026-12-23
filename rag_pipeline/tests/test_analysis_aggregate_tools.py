@@ -9,7 +9,6 @@ and every metric number (grid cell size, DBSCAN eps, nearest distance) is metres
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -350,13 +349,6 @@ def test_cluster_points_noise_and_drop_noise(two_clusters):
     dropped = _call("cluster_points", file_id=two_clusters, eps_km=0.5, min_samples=8,
                     drop_noise=True)
     assert dropped["ok"] is False and "noise" in dropped["error"]
-
-
-def test_cluster_points_degrades_clearly_without_sklearn(monkeypatch, two_clusters):
-    monkeypatch.setitem(sys.modules, "sklearn.cluster", None)   # -> ImportError on import
-    res = _call("cluster_points", file_id=two_clusters)
-    assert res["ok"] is False and "scikit-learn" in res["hint"]
-    assert "aggregate_to_grid" in res["hint"]                   # a usable alternative
 
 
 def test_cluster_points_rejects_bad_parameters(two_clusters):

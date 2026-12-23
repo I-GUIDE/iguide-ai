@@ -164,7 +164,7 @@ def test_a_watched_child_ends_with_what_it_works_for(why):
         threading.Timer(0.3, (turn.event if why == "stopped" else gone_on).set).start()
     try:
         with turn_control.bound(turn), pytest.raises(
-                turn_control.TurnCancelled if why == "stopped" else subprocess.TimeoutExpired):
+                subprocess.TimeoutExpired if why == "too long" else turn_control.TurnCancelled):
             fork_safe.run_watched([sys.executable, "-c", "import time; time.sleep(30)"], 1 if why == "too long" else 60)
     finally:
         turn_control.GONE_ON.reset(token)

@@ -489,6 +489,7 @@ def test_geo_artifact_name_prefers_caller_then_source():
     assert artifact_name(None, "geojson", source="chicago_tracts.zip") == "chicago_tracts.geojson"
     assert artifact_name(None, "png", source=None, default="vector_plot") == "vector_plot.png"
     assert artifact_name(None, ".png", source="/vsizip//tmp/a/rivers.zip") == "rivers.png"
+    assert artifact_name(None, "geojson", source="/store/uploads/file_0123456789ab__Wards.geojson") == "wards.geojson"
 
 
 def test_signal_deaths_are_diagnosed_in_both_conventions():

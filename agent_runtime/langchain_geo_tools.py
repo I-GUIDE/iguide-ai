@@ -202,7 +202,8 @@ def artifact_name(stem: Optional[str], suffix: str, *, source: Optional[str] = N
     the caller supplies; otherwise fall back to the input file's own stem, which is
     already meaningful (``chicago_tracts.zip`` -> ``chicago_tracts.geojson``).
     """
-    raw = (stem or "").strip() or Path(str(source or "")).stem or default
+    # A stored file's path begins with its id: <file_id>__<name>.
+    raw = (stem or "").strip() or re.sub(r"^file_[0-9a-f]{12}__", "", Path(str(source or "")).stem) or default
     slug = re.sub(r"[^A-Za-z0-9]+", "_", raw).strip("_").lower()[:48] or default
     return f"{slug}.{suffix.lstrip('.')}"
 
@@ -803,6 +804,8 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
         out = None
         try:
             import geopandas as gpd
+            import shapely
+            from agent_runtime.feature_pairs import check_room
             from agent_runtime.file_store import create_output_file_from_path
 
             lp, t1 = _stage(left_file_id, left_siblings)
@@ -815,6 +818,14 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
                     right = right.to_crs(left.crs)
             else:
                 note = "one or both inputs lack a CRS; join performed without reprojection"
+            # Each row of the result repeats the outline of its feature on the left.
+            kept = shapely.get_num_coordinates((right if how == "right" else left).geometry.values)
+            columns = left.shape[1] + right.shape[1]
+            check_room(left, right, predicate,
+                       lambda i, j: len(i) * columns + 2 * int(kept[j if how == "right" else i].sum()),
+                       "for the number of points in each area, or a statistic of them, use count_points_in_areas. "
+                       "Otherwise put the points on the left, because each row repeats the shape of the left layer, "
+                       "or take fewer features with select_by_attribute first.")
             joined = gpd.sjoin(left, right, how=how, predicate=predicate)
             # GeoJSON unless the result is big enough that parquet earns its keep: a
             # .geojson artifact is readable by every other tool AND auto-loads on the
@@ -848,7 +859,8 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
                 res["note"] = note
             return json.dumps(res, default=str)
         except Exception as exc:
-            return json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}", "hint": _SIB})
+            return json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}",
+                               "hint": getattr(exc, "hint", _SIB)})
         finally:
             for t in (t1, t2):
                 if t:

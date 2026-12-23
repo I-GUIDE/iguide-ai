@@ -27,6 +27,7 @@ from shapely.geometry import box  # noqa: E402
 
 from agent_runtime import analysis_spatial_stats_tools as stats  # noqa: E402
 from agent_runtime import file_store, turn_control  # noqa: E402
+from agent_runtime.feature_pairs import pairs_within  # noqa: E402
 
 RHO = 0.5
 
@@ -279,7 +280,6 @@ def test_the_search_for_a_distance_is_short_whatever_the_points_are(monkeypatch,
     """Every step of it counts all the pairs of the layer again."""
     from scipy import spatial
 
-    monkeypatch.setattr(stats, "_NEIGHBOUR_PAIRS", 1000)
     tried = []
 
     class Tree(spatial.cKDTree):
@@ -289,7 +289,7 @@ def test_the_search_for_a_distance_is_short_whatever_the_points_are(monkeypatch,
 
     monkeypatch.setattr(spatial, "cKDTree", Tree)
     points = np.r_[np.zeros((together, 2)), np.random.default_rng(1).random((100 - together, 2)) * spread]
-    pairs, fits = stats._pairs_within(points, reach)
+    pairs, fits = pairs_within(points, reach, 1000)
     assert pairs == 9900 and least <= fits <= most and len(tried) <= 11
     if fits:
         held, wider = (spatial.cKDTree(points).count_neighbors(spatial.cKDTree(points), r) - 100
@@ -398,8 +398,7 @@ def test_the_regions_end_with_the_call_that_wants_them(layer, worker, how):
         else:
             gone_on.set()
         thread.join(10)
-        assert not thread.is_alive() and _gone(pid) and not folder.exists()
-        assert (ended == ["stopped"]) == (how == "stopped")
+        assert not thread.is_alive() and _gone(pid) and not folder.exists() and ended == ["stopped"]
     finally:
         turn_control.end(handle)
         if not _gone(pid):

@@ -79,6 +79,7 @@ from agent_runtime.analysis_aggregate_tools import (  # reuse, do not reinvent
     _write_csv,
     _write_geojson,
 )
+from agent_runtime.feature_pairs import TooLarge, pairs_within
 from agent_runtime.langchain_geo_tools import _index_attached, artifact_name, input_content_key
 from agent_runtime.map_layers import content_key
 from agent_runtime.tool_args import accept_null_defaults
@@ -116,14 +117,6 @@ _RESHUFFLED_NEIGHBOURS = 50_000_000
 # A tool has five minutes. Reading the layer and writing the map need some of them.
 _REGIONS_S = 240
 _REGIONS_WORKER = Path(__file__).with_name("analysis_regions_worker.py")
-
-
-class TooLarge(ValueError):
-    """A request that would hold more than one call may, with the way on."""
-
-    def __init__(self, message: str, hint: str) -> None:
-        super().__init__(message)
-        self.hint = hint
 
 
 def _fmt(value: Any, digits: int = 4) -> Any:
@@ -168,28 +161,6 @@ def _interpret_global(stat: str, value: float, expected: float, p: Optional[floa
     return (f"significant NEGATIVE spatial autocorrelation ({stat} = {_fmt(value)} vs "
             f"{_fmt(expected)} expected): neighbours tend to be DISSIMILAR — a checkerboard-"
             "like pattern, which is unusual and worth double-checking against the map")
-
-
-def _pairs_within(coords: Any, reach_m: float) -> Tuple[int, float]:
-    """How many neighbours all points together have within *reach_m*, and about the largest distance up to that
-    at which a weights matrix can hold them, 0 below a metre. Counting them holds none."""
-    from scipy.spatial import cKDTree
-
-    tree = cKDTree(coords)
-    reach_m = min(reach_m, 1.001 * math.hypot(*(tree.maxes - tree.mins)))       # farther than that there is nobody
-
-    def count(reach: float) -> int:
-        return int(tree.count_neighbors(tree, reach)) - len(coords)
-
-    pairs, low, high = count(reach_m), 1.0, reach_m
-    if pairs <= _NEIGHBOUR_PAIRS:
-        return pairs, reach_m
-    if count(low) > _NEIGHBOUR_PAIRS:
-        return pairs, 0.0
-    while high > 1.05 * low:        # nine counts at most, each a second or two for 100,000 points
-        middle = math.sqrt(low * high)
-        low, high = (middle, high) if count(middle) <= _NEIGHBOUR_PAIRS else (low, middle)
-    return pairs, low
 
 
 def _hold_neighbours(areas: int, k: int) -> None:
@@ -270,7 +241,7 @@ def _weights_for(gdf: Any, kind: str, k: int, threshold_km: Optional[float],
                 thresh = float(threshold_km) * 1000.0
                 if not (thresh > 0) or not math.isfinite(thresh):
                     raise ValueError(f"threshold_km must be a positive number, got {threshold_km!r}")
-            pairs, fits = _pairs_within(coords, thresh)
+            pairs, fits = pairs_within(coords, thresh, _NEIGHBOUR_PAIRS)
             if pairs > _NEIGHBOUR_PAIRS:
                 asked = (f"the smallest distance that leaves no area without a neighbour is {thresh / 1000.0:.3g} km, and "
                          "it" if threshold_km is None else f"threshold_km={threshold_km:g}")

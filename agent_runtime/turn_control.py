@@ -203,9 +203,12 @@ def cancel_requested() -> bool:
 
 
 def raise_if_cancelled() -> None:
+    """End work that nobody waits for any more: its turn was stopped, or its tool call given up on."""
     handle = _CURRENT.get()
     if handle is not None and handle.cancelled:
         raise TurnCancelled(handle.reason or "stopped by the user")
+    if gone_on():
+        raise TurnCancelled("the turn went on without this call")
 
 
 def gone_on() -> bool:

@@ -40,6 +40,7 @@ import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
+from agent_runtime.feature_pairs import pairs
 from agent_runtime.langchain_geo_tools import (  # reuse, do not reinvent
     _epsg,
     _index_attached,
@@ -1118,7 +1119,7 @@ def make_temporal_tools(default_input_file_ids: Optional[List[str]] = None) -> L
         accept 2026-07, 2026, or a range like 2026-01-01..2026-06-30. Also returns a CSV of
         area / a / b / change / pct_change. """
         try:
-            import geopandas as gpd
+            import numpy as np
             import pandas as pd
 
             events, source = _load(file_id, sibling_file_ids)
@@ -1141,31 +1142,22 @@ def make_temporal_tools(default_input_file_ids: Optional[List[str]] = None) -> L
 
             label_col = _label_column(areas, areas_label_column)
             areas = areas.reset_index(drop=True)
-            areas["_area_idx"] = range(len(areas))
-            frames = areas[["_area_idx", "geometry"]]
 
             def _count(lo: Any, hi: Any) -> Any:
                 mask = parsed.notna() & (parsed >= lo) & (parsed <= hi)
-                subset = events.loc[mask.fillna(False).to_numpy()]
-                if subset.empty:
-                    return pd.Series(0, index=areas["_area_idx"], dtype="int64")
-                joined = gpd.sjoin(subset[["geometry"]], frames, how="inner", predicate=pred)
-                counts = joined["_area_idx"].value_counts()
-                return counts.reindex(areas["_area_idx"], fill_value=0).astype("int64")
+                counts = np.zeros(len(areas), dtype="int64")
+                for _, area in pairs(events.loc[mask.fillna(False).to_numpy()], areas, pred):
+                    counts += np.bincount(area, minlength=len(areas))
+                return counts
 
-            count_a = _count(a_start, a_end)
-            count_b = _count(b_start, b_end)
-
-            keep = ["_area_idx", "geometry"] + ([label_col] if label_col else [])
-            out = areas[keep].copy()
-            out["count_a"] = count_a.to_numpy()
-            out["count_b"] = count_b.to_numpy()
+            out = areas[["geometry"] + ([label_col] if label_col else [])].copy()
+            out["count_a"] = _count(a_start, a_end)
+            out["count_b"] = _count(b_start, b_end)
             out["change"] = (out["count_b"] - out["count_a"]).astype("int64")
             # pct_change has NO meaning against a zero baseline — leave it null rather than
             # emitting inf, which would blow up both the CSV and the colour ramp.
             pct = (out["change"] / out["count_a"].replace(0, pd.NA)) * 100.0
             out["pct_change"] = pd.to_numeric(pct, errors="coerce").round(2)
-            out = out.drop(columns=["_area_idx"])
             out = out.to_crs("EPSG:4326")                      # web maps are lon/lat
 
             csv_frame = pd.DataFrame({

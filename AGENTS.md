@@ -63,7 +63,7 @@ python3 -m pytest rag_pipeline/tests/ -q
 python3 -m pytest tests/ -q
 ```
 
-Baseline is **8010 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8124 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 without `ipykernel`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -760,12 +760,14 @@ through `drapable_geotiff`: a picture has at most 4,096 pixels on a side, and th
 says so where the raster has more. Both give a raster with its northern row first, whichever comes
 first in the file (stage 376).
 
-**A tool must not hold a number for every pair of features** (stage 383), for the same reason. The
-limits are at the top of `analysis_spatial_stats_tools.py`. Count the pairs first, which holds none
-of them (`_pairs_within`), and raise `TooLarge` with the way on: its hint reaches the model through
-`_fail`. A library call that can hold much or run for minutes goes into a process of its own through
-`fork_safe.run_watched`, which ends it with the turn, as `regionalize` does. A thread cannot be
-ended.
+**A tool must not hold a number for every pair of features** (stages 383 and 385), for the same
+reason. `agent_runtime/feature_pairs.py` goes over the pairs of a join a part at a time (`pairs`),
+counts neighbours without holding them (`pairs_within`), and looks beforehand whether a result with
+a row for each pair fits (`check_room`). What does not fit raises `TooLarge` with the way on: its
+hint reaches the model through `_fail`. The limits are at the top of that file and of
+`analysis_spatial_stats_tools.py`. A library call that can hold much or run for minutes goes into a
+process of its own through `fork_safe.run_watched`, which ends it with the turn, as `regionalize`
+does. A thread cannot be ended, so a long loop of ours calls `turn_control.raise_if_cancelled()`.
 
 **A tool writes a layer with `write_geojson`, never with `to_file`** (stage 384). GDAL lets no other
 thread run until it has written a file, so the function writes a large layer in parts, in

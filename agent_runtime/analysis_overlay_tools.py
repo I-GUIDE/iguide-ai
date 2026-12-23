@@ -28,8 +28,9 @@ import json
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from agent_runtime.feature_pairs import check_room
 from agent_runtime.langchain_geo_tools import (
     _MAP_LAYER_MAX_FEATURES,
     _epsg,
@@ -220,7 +221,32 @@ _GENERIC_HINT = ("check the inputs with inspect_vector first — the usual cause
 
 
 def _fail(exc: BaseException, hint: str = _GENERIC_HINT) -> str:
-    return json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}", "hint": hint})
+    return json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}", "hint": getattr(exc, "hint", hint)})
+
+
+def _overlap_size(left: Any, right: Any) -> Callable[[Any, Any], float]:
+    """For ``check_room``: about how many numbers the overlaps of these pairs of features take. The outline of an
+    overlap has the share of both outlines that lies in both boxes, and where a line crosses an area, that of the
+    line. This was up to a third too much for census tracts, and is more for lines that cross lines. A shape takes
+    as much memory as 90 numbers more."""
+    import numpy as np
+    import shapely
+
+    layers = [(layer.bounds.to_numpy(), shapely.get_num_coordinates(layer.geometry.values),
+               shapely.get_dimensions(layer.geometry.values)) for layer in (left, right)]
+    columns = left.shape[1] + right.shape[1]
+
+    def numbers(i: Any, j: Any) -> float:
+        (a, mine, kind), (b, theirs, other) = ([value[at] for value in layer] for layer, at in zip(layers, (i, j)))
+        both = np.minimum(a[:, 2:], b[:, 2:]) - np.maximum(a[:, :2], b[:, :2])
+        found = len(i) * (90 + columns)
+        for box, outline in ((a, mine * (kind <= other)), (b, theirs * (other <= kind))):
+            with np.errstate(invalid="ignore"):         # 0 / 0 for a point, which is all there
+                share = np.nan_to_num(both / (box[:, 2:] - box[:, :2]), nan=1.0).prod(axis=1)
+            found += 2 * float((outline * share).sum())
+        return found
+
+    return numbers
 
 
 def _repair(gdf: Any) -> Any:
@@ -568,6 +594,10 @@ def make_overlay_tools(default_input_file_ids: Optional[List[str]] = None) -> Li
             left, lpath, t1 = _load(left_file_id, left_siblings)
             right, rpath, t2 = _load(right_file_id, right_siblings)
             left, right, crs_note = _align(_repair(left), _repair(right))
+            check_room(left, right, "intersects", _overlap_size(left, right),
+                       "to cut one layer by the whole of the other use clip_layer or erase_layer, and for the number of "
+                       "features in each area count_points_in_areas. Otherwise merge features with dissolve_layer first, "
+                       "or take fewer with select_by_attribute.")
             try:
                 result = gpd.overlay(left, right, how=mode, keep_geom_type=bool(keep_geom_type))
                 method = f"overlay({mode})"

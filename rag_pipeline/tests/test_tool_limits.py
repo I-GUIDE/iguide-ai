@@ -216,6 +216,19 @@ def test_a_call_that_ends_after_its_turn_went_on_tells_the_page_nothing(monkeypa
     assert [(e["event"], e["data"]["tool_name"]) for e in seen] == [("tool_error", name), ("tool_result", "next")]
 
 
+def test_a_call_that_was_given_up_on_ends_at_its_next_look_at_stop(monkeypatch, gate):
+    """It would compute on for nobody, and its tool is refused while two such calls run."""
+    _declare(monkeypatch, loops=ToolFlags(timeout_s=0.1))
+
+    def loops():
+        while not gate.is_set():
+            turn_control.raise_if_cancelled()
+            time.sleep(0.01)
+
+    assert "did not finish" in _call("loops", loops).content
+    assert _until(lambda: tool_limits.abandoned("loops") == 0)
+
+
 def test_admin_modes_engine_keeps_to_limits_of_its_own(monkeypatch):
     """One of its tools starts an agent, which nobody would end if the call were given up on."""
     _declare(monkeypatch, plain=ToolFlags(timeout_s=0.01))      # a plugin's tool of the same name

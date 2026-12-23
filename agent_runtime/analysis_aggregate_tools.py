@@ -29,6 +29,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from agent_runtime.feature_pairs import dbscan, pairs
 from agent_runtime.langchain_geo_tools import (
     _MAP_LAYER_MAX_FEATURES,
     _epsg,
@@ -458,7 +459,7 @@ def make_aggregate_tools(default_input_file_ids: Optional[List[str]] = None) -> 
         """
         notes: List[str] = []
         try:
-            import geopandas as gpd
+            import numpy as np
             import pandas as pd
 
             stat = str(statistic or "count").strip().lower()
@@ -501,33 +502,28 @@ def make_aggregate_tools(default_input_file_ids: Optional[List[str]] = None) -> 
                 if values is None:
                     return _missing_column("value", value_column, points, numeric=True)
 
-            # Carry an explicit area key rather than trusting sjoin's index_right naming.
             areas = areas.reset_index(drop=True)
-            areas["_area_key"] = range(len(areas))
-            geom_left = _geom_name(points)
-            left = points[[geom_left]].copy()
-            if values is not None:
-                left["_value"] = values.to_numpy()
-            joined = gpd.sjoin(left, areas[["_area_key", _geom_name(areas)]],
-                               how="inner", predicate=pred)
+            counts, inside, parts = np.zeros(len(areas), dtype="int64"), np.zeros(len(points), dtype=bool), []
+            for point, area in pairs(points, areas, pred):
+                counts += np.bincount(area, minlength=len(areas))
+                inside[point] = True
+                if values is not None:
+                    parts.append(values.iloc[point].groupby(area).agg(stat))
 
-            reserved = [c for c in areas.columns if c != "_area_key"]
+            reserved = list(areas.columns)
             count_col = _unique_column(reserved, "point_count")
             out_col = count_col if stat == "count" else _unique_column(
                 reserved + [count_col],
                 f"{stat}_{str(value_column).strip().lower().replace(' ', '_')}"[:60])
-            counts = joined.groupby("_area_key").size()
             result = areas.copy()
-            result[count_col] = counts.reindex(result["_area_key"]).fillna(0).astype("int64").to_numpy()
+            result[count_col] = counts
             if stat != "count":
-                agg = joined.groupby("_area_key")["_value"].agg(stat)
                 # Areas with no points stay NULL for mean/median/min/max (0 would be a lie);
                 # a sum of nothing is genuinely 0.
-                agg = agg.reindex(result["_area_key"])
+                agg = pd.concat(parts).reindex(result.index)
                 if stat == "sum":
                     agg = agg.fillna(0)
                 result[out_col] = agg.to_numpy()
-            result = result.drop(columns=["_area_key"])
 
             style_by = out_col
             # Both inputs as read, the statistic, its value column (which only matters when
@@ -555,7 +551,7 @@ def make_aggregate_tools(default_input_file_ids: Optional[List[str]] = None) -> 
             csv_rec = _write_csv(table, f"{base}_table", _source_stem(areas_file_id),
                                  "points_in_areas_table")
 
-            matched = int(joined.index.nunique())
+            matched = int(inside.sum())
             payload: Dict[str, Any] = {
                 "ok": True, "file_id": rec["file_id"], "filename": rec.get("filename"),
                 "download_url": rec.get("download_url"), "feature_count": int(len(result)),
@@ -790,7 +786,6 @@ def make_aggregate_tools(default_input_file_ids: Optional[List[str]] = None) -> 
         """
         notes: List[str] = []
         try:
-            import geopandas as gpd
             import pandas as pd
 
             unit = str(units or "km").strip().lower()
@@ -816,27 +811,19 @@ def make_aggregate_tools(default_input_file_ids: Optional[List[str]] = None) -> 
             metric, metric_crs = _to_metric(source, notes, "from layer")
             target = target.to_crs(metric.crs)
 
-            keep = [_geom_name(target)]
-            renamed = None
-            if to_label_column:
-                if to_label_column not in target.columns:
-                    return _missing_column("to_label", to_label_column, target, numeric=False)
-                renamed = "nearest_label"
-                target = target.rename(columns={to_label_column: renamed})
-                keep = [renamed, _geom_name(target)]
-            right = target[keep]
+            if to_label_column and to_label_column not in target.columns:
+                return _missing_column("to_label", to_label_column, target, numeric=False)
 
-            # A clean RangeIndex keeps the tie de-duplication below unambiguous.
-            left = metric.drop(columns=[c for c in ("index_left", "index_right", "distance_m",
-                                                    "distance_km", "nearest_label")
-                                        if c in metric.columns]).reset_index(drop=True)
-            joined = gpd.sjoin_nearest(left, right, how="left", distance_col="distance_m",
-                                       max_distance=limit_m)
-            # Ties return one row per equidistant neighbour; keep the closest single match and
-            # restore the caller's feature order.
-            joined = joined.sort_values("distance_m", na_position="last")
-            joined = joined[~joined.index.duplicated(keep="first")].reindex(left.index)
-            joined = joined.drop(columns=[c for c in ("index_right",) if c in joined.columns])
+            joined = metric.drop(columns=[c for c in ("index_left", "index_right", "distance_m",
+                                                      "distance_km", "nearest_label")
+                                          if c in metric.columns]).reset_index(drop=True)
+            # One match for each feature. Every point in an area is at distance 0 from it, and a table
+            # of all of them can be millions of rows (stage 385).
+            (mine, theirs), metres = target.sindex.nearest(joined.geometry, return_all=False,
+                                                           max_distance=limit_m, return_distance=True)
+            if to_label_column:
+                joined["nearest_label"] = target[to_label_column].iloc[theirs].set_axis(mine)
+            joined["distance_m"] = pd.Series(metres, index=mine, dtype="float64")
             joined["distance_km"] = (joined["distance_m"] / 1000.0).round(4)
             if unit not in ("m", "km"):
                 joined[f"distance_{unit}"] = (joined["distance_m"] / _UNITS[unit]).round(4)
@@ -865,8 +852,8 @@ def make_aggregate_tools(default_input_file_ids: Optional[List[str]] = None) -> 
                 "distance_m": joined["distance_m"].to_numpy(),
                 "distance_km": joined["distance_km"].to_numpy(),
             })
-            if renamed and renamed in joined.columns:
-                table["nearest_label"] = joined[renamed].to_numpy()
+            if to_label_column:
+                table["nearest_label"] = joined["nearest_label"].to_numpy()
             table = table.sort_values("distance_m", na_position="last")
             csv_rec = _write_csv(table, f"{base}_table", _source_stem(from_file_id),
                                  "nearest_distance_table")
@@ -919,12 +906,6 @@ def make_aggregate_tools(default_input_file_ids: Optional[List[str]] = None) -> 
         except Exception as exc:
             return _fail(exc, "the geopandas stack is unavailable in this runtime")
         try:
-            from sklearn.cluster import DBSCAN
-        except Exception as exc:  # scikit-learn is optional in slimmer images
-            return _fail(exc, "clustering needs scikit-learn, which is not installed in this "
-                              "runtime: `pip install scikit-learn`. For density without it, use "
-                              "aggregate_to_grid (hex/square bins) or count_points_in_areas.")
-        try:
             try:
                 eps_m = float(eps_km) * 1000.0
                 min_pts = int(min_samples)
@@ -951,11 +932,10 @@ def make_aggregate_tools(default_input_file_ids: Optional[List[str]] = None) -> 
             if not finite.all():
                 notes.append(f"ignored {int((~finite).sum())} feature(s) with missing coordinates")
             coords = np.column_stack([xs[finite], ys[finite]])
+            labels = np.full(len(metric), -1, dtype="int64")
             # eps is metres because coords are metres — a degree-space eps would mean 111 km
             # near the equator and a few km near the poles.
-            labels_finite = DBSCAN(eps=eps_m, min_samples=min_pts).fit(coords).labels_
-            labels = np.full(len(metric), -1, dtype="int64")
-            labels[finite] = labels_finite
+            labels[finite] = dbscan(coords, eps_m, min_pts)
 
             classified = metric.copy()
             classified["cluster"] = labels
@@ -1358,7 +1338,7 @@ def make_aggregate_tools(default_input_file_ids: Optional[List[str]] = None) -> 
                 "coloured by cluster id. `eps_km` is the neighbourhood radius in real kilometres "
                 "and `min_samples` the minimum points per cluster; unclustered points are noise "
                 "(cluster = -1). Returns the classified points plus a CSV of cluster, n, "
-                "centroid and radius. Needs scikit-learn. " + _SIB)),
+                "centroid and radius. " + _SIB)),
         StructuredTool.from_function(func=accept_null_defaults(summary_statistics), name="summary_statistics", metadata=meta,
             description=(
                 "Descriptive statistics for a dataset's attributes: count, min, max, mean, "

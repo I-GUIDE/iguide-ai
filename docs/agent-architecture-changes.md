@@ -408,6 +408,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 382 | [Every tool call has a time limit, and Stop ends the wait for any tool](#stage-382) | 2026-12-23 | No built-in tool declared a limit, so a service that did not answer held the turn, and Stop only freed the page. A call now ends after 300 s unless its tool keeps a limit of its own, Stop ends the turn within about 3 s, a notebook cell or a hub command is interrupted, and what a call left behind returns later is dropped. A command shows how long each tool's calls take |
 | 383 | [The statistics of a large layer cannot use up the agent's memory](#stage-383) | 2026-12-23 | A regression on 6,000 polygons took 1.8 GB and regions of 20,000 took 4.7 GB, in the one process that answers everybody. A large regression is now fitted with sparse matrices, regions are made in a process of their own that Stop ends, pairs of neighbours are counted before they are held, and 100,000 areas take about 0.6 GB in each of these tools |
 | 384 | [Writing a large layer holds nobody else up](#stage-384) | 2026-12-23 | While a tool wrote a buffer around 100,000 polygons, every other answer of the one server process stood still for 19 seconds. A large layer is now written in parts, and the longest wait is 0.9 seconds. The file is the same byte for byte, and writing it takes no longer |
+| 385 | [Joining, overlaying or clustering large layers cannot use up the memory](#stage-385) | 2026-12-23 | A join held a row for every pair of features, 2.4 GB for 20,000 points in 20,000 large areas, and the clusters of one city's crimes took 1 GB. The tools now go over the pairs a part at a time, and the results are the same. A result that does not fit is refused beforehand, with the way on |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32395,3 +32396,53 @@ GeoJSON. Rounding the coordinates makes the file smaller, but other tools go on 
 **Tests.** `test_large_layers_are_written_in_parts.py` (68) compares the file with the one that a single write makes, for four kinds of geometry, five sets of columns and three
 coordinate systems. Missing and empty geometries, time zones, lists and quotes in a text are among them. Another test measures that a thread waits less than before while a layer
 is written. 21 deliberate mistakes were all noticed. The full suite passes (8,179 tests).
+
+## Stage 385 — Joining, overlaying or clustering large layers cannot use up the memory {#stage-385}
+
+**Why.** One process answers everybody, so one call must not take the memory of all. A join held a row for every pair of features. 20,000 points and 20,000 areas with a radius of
+20 km make 13 million pairs, and `vector_spatial_join` took 2.4 GB for them. `intersect_layers` was at 3.2 GB when it was ended after a minute. scikit-learn's DBSCAN holds the
+neighbours of all points at once. That is 1 GB for a year of one city's crimes at 500 m, which is the default of `cluster_points`, and 3.4 GB at 1 km.
+
+**What.** The new module `agent_runtime/feature_pairs.py` goes over the pairs about a million at a time.
+
+`count_points_in_areas` and `compare_periods` add up each part. `nearest_distance` asks for one match for each feature. Before, every point inside an area was a match at distance
+0, and all of them went into a table first.
+
+`vector_spatial_join` and `intersect_layers` do need a row for each pair. They now add up beforehand how many coordinates and attributes the result will have, and refuse it above
+50 million, which is a little under 1 GB. The refusal says what to do instead: `count_points_in_areas` for a number for each area, the points on the left so that no outline is
+repeated, or `clip_layer`, `erase_layer` or `dissolve_layer` first.
+
+`cluster_points` has a DBSCAN of its own, which gives the same labels as scikit-learn. It looks at each place once, because points at one place share their neighbours and their
+cluster. Crimes are reported by block and addresses are geocoded, so real layers have many of them. Above 2,000 million neighbours, which take about two minutes, it refuses and
+names an `eps_km` that fits. The search for that distance is shared with the statistics tools of stage 383. It now asks a sample of 10,000 points, because one count of all points
+takes seconds, and minutes where many of them lie at one place.
+
+A loop like these also ends when the turn went on without its call. `turn_control.raise_if_cancelled` looked only at Stop before, so a call that had passed its time limit went on
+computing for nobody.
+
+| Call | Before | Now |
+|---|---|---|
+| `count_points_in_areas`, 20,000 points in those areas | 5.0 s, 673 MB | 2.8 s, 151 MB |
+| `compare_periods`, the same | 4.7 s, 378 MB | 2.9 s, 158 MB |
+| `nearest_distance`, from those areas to the points | 10.9 s, 1,177 MB | 2.5 s, 141 MB |
+| `vector_spatial_join`, the same | 12.4 s, 2,424 MB | refused after 1.3 s, 152 MB |
+| `intersect_layers`, 20,000 cells with those areas | ended after 60 s at 3,237 MB | refused after 1.4 s, 291 MB |
+| The clusters of 260,000 points within 500 m | 6.4 s, 1,024 MB | 9.4 s, 196 MB |
+| The same number of points at 45,000 places | 6.1 s, 1,038 MB | 1.4 s, 156 MB |
+
+Calls of the usual kind take as long as before, for example 100,000 points in 100,000 areas.
+
+**Names.** `vector_spatial_join`, `vector_to_geojson`, `add_map_layer` and the static vector map named a result without a name after the path of its input, which begins with the
+file's id. The map said "file d6f1834c555e points" and says "points" now.
+
+**What it leaves.** The size of an overlay is estimated from the boxes of the features. For census tracts the estimate was up to a third too high, and it is higher for lines that
+cross lines, so a result a little under the limit can be refused. The largest results that are allowed take 700 to 800 MB. Two calls of that kind at the same time still take 1.6
+GB.
+
+**Ways not taken.** scikit-learn with a limit would have refused a city's crimes at the default distance. Clusters can be found from a triangulation without any pairs, but its
+rounding gave other clusters than scikit-learn for groups 5 cm wide in an area of 4,000 km. Sorting the points into squares took 59 seconds for the city where going over the
+pairs took 9. A process of its own, as `regionalize` has, would take the same memory on the same machine.
+
+**Tests.** `test_feature_pairs.py` (114) computes each result with the library beside ours: the pairs of nine kinds of join, the clusters of nine layouts at 24 settings each,
+seven statistics, two periods, and the distances. Four tools stay below 40 MB where a layer has more than two million pairs. Others look at each refusal and follow its advice,
+and end the work with Stop and with a call that was given up on. 52 deliberate mistakes were all noticed. The full suite passes (8,293 tests).

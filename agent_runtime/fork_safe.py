@@ -119,7 +119,7 @@ def popen(args: Union[StrPath, Sequence[StrPath]], *, cwd: Optional[StrPath] = N
 def run_watched(argv: Sequence[str], timeout: float, **kwargs: Any) -> Tuple[int, str, str]:
     """``(returncode, stdout, stderr)`` of one child, which ends with the turn or the admin run
     that it works for (stage 346), and with a tool call that was given up on. Raises
-    ``TurnCancelled`` after a Stop, and ``TimeoutExpired`` past ``timeout``, with the child dead."""
+    ``TurnCancelled`` then, and ``TimeoutExpired`` past ``timeout``, with the child dead."""
     from agent_runtime import turn_control
 
     child = popen(list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kwargs)
