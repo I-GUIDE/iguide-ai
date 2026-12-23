@@ -153,6 +153,10 @@ journalctl CONTAINER_NAME=agent-api --since "7 days ago" | docker compose exec -
 
 Set another limit in `.env` with `AGENT_TOOL_TIMEOUTS=web_fetch=60,overpass_search=240`, or under `tools` in the release's profile. 0 is no limit.
 
+**How many processors a calculation takes** ([stage 387](agent-architecture-changes.md#stage-387)): a code run gets two (`AGENT_CODE_EXEC_CPUS`)
+and one calculation thread for each. The agent's own tools and the text model behind the search calculate with one thread, set in their images.
+`OMP_NUM_THREADS` in `.env` sets another number for both. More threads are faster only while processors are idle.
+
 **To update, use `deploy/update.py`** on the machine that the agent runs on ([stage 380](agent-architecture-changes.md#stage-380)). A restart ends
 every turn under way, so this waits for them. It builds the images while the agent works, has it take no new question, lets the turns under way
 end, starts what has changed, and waits until the agent answers. Whoever asks something meanwhile reads that the agent is being updated, and the

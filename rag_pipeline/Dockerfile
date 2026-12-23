@@ -128,6 +128,12 @@ COPY scripts/build_method_library.py scripts/smoke_end_to_end.py ./scripts/
 # outbound network access to HuggingFace on first request
 RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2')"
 
+# One processor for a calculation (stage 387). numpy, scikit-learn and torch start a thread for each processor of
+# the machine. As soon as other programs keep some of those busy, the threads wait for one another: beside two
+# code runs, a regression over 400 areas took 9 s instead of 0.05 s (4 processors).
+# .env may set another number.
+ENV OMP_NUM_THREADS=1
+
 # Create writable upload directory and non-root user
 RUN useradd -m -u 1000 appuser \
     && mkdir -p /app/agent_chat_files/uploads /app/agent_chat_files/skills \

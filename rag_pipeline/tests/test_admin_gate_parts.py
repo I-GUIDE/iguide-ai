@@ -196,6 +196,12 @@ def test_how_many_parts_there_are(monkeypatch, tmp_path, named, cpus, free_gb, p
     assert ag.parts() == parts
 
 
+def test_each_part_calculates_with_one_thread(tmp_path, monkeypatch):
+    """In a container the image sees to it (``test_sandbox_threads.py``)."""
+    monkeypatch.setenv("OMP_NUM_THREADS", "8")
+    assert ag.local_runner(tmp_path, ["-c", "import os; print(os.environ['OMP_NUM_THREADS'])"], 60) == (0, "1\n")
+
+
 def test_the_files_are_dealt_by_what_they_took_the_last_time():
     tests = [f"{f}.py::test_{n}" for f, held in (("a", 4), ("b", 3), ("c", 2), ("d", 1)) for n in range(held)]
     assert ag.deal(tests, 2, {}) == [["a.py", "d.py"], ["b.py", "c.py"]], "nobody timed them: by how many tests"

@@ -410,6 +410,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 384 | [Writing a large layer holds nobody else up](#stage-384) | 2026-12-23 | While a tool wrote a buffer around 100,000 polygons, every other answer of the one server process stood still for 19 seconds. A large layer is now written in parts, and the longest wait is 0.9 seconds. The file is the same byte for byte, and writing it takes no longer |
 | 385 | [Joining, overlaying or clustering large layers cannot use up the memory](#stage-385) | 2026-12-23 | A join held a row for every pair of features, 2.4 GB for 20,000 points in 20,000 large areas, and the clusters of one city's crimes took 1 GB. The tools now go over the pairs a part at a time, and the results are the same. A result that does not fit is refused beforehand, with the way on |
 | 386 | [Each zone gets its own pixels, also where zones overlap or share an edge](#stage-386) | 2026-12-23 | The zones of a raster summary were drawn into one grid, so a pixel went to one zone only. Buffers lost what a later one covered, and at 500 m 253 of Cook County's 1,332 tracts had no value. Each zone is now drawn by itself, and overlapping zones are sent to the embedding service in parts that do not overlap. The result names the dates that were asked for |
+| 387 | [A calculation starts no more threads than it has processors](#stage-387) | 2026-12-23 | numpy, scikit-learn and torch start a thread for each processor of the machine, and beside other programs those threads mostly wait for one another. Four code runs at once took 37 s each instead of about 6, and the text model behind the search 0.5 s for a question instead of 5 ms. A run now gets one thread for each of its processors, and the agent's own calculations and the text model get one |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32496,3 +32497,47 @@ Leaving the shared pixels out would change the numbers of every tract.
 it has two stand-ins for the service, one that gives a pixel to all its zones and one that gives it to the last. Both have to lead to the same numbers for eleven kinds of
 overlap. A test in `test_large_rasters.py` had written the fault down as the expected result and is corrected. 41 deliberate mistakes were all noticed. The full suite passes
 (8,335 tests).
+
+## Stage 387 — A calculation starts no more threads than it has processors {#stage-387}
+
+**Why.** `--cpus 2` limits the time that a container gets. It does not hide the other processors. numpy, scikit-learn and torch count the machine's processors, start a thread for
+each, and deal every step of a calculation out to all of them. A step is over when the last thread is done, and the others keep their processors busy while they wait. As soon as
+other programs run, one of the threads always comes late. The same goes for the agent's own process, where the statistics tools calculate, and for the text model that turns a
+question into numbers for the search.
+
+Measured here, on four processors. "Before" is the usual number of threads:
+
+| What | Alone | Beside others, before | Beside others, now |
+|---|---|---|---|
+| A code run with a regression, a k-means and a decomposition, four of them at once | 6 to 8 s | 35 to 37 s each | 5 to 6 s each |
+| The regression in it (400 areas) | 0.05 s | 20 to 21 s | 0.1 s |
+| Two such regressions in the agent's process, beside two busy programs | 0.09 s | 11 s | 0.1 s |
+| A question of 12 words in the text model, beside two busy code runs | 5 ms | 496 ms | 12 ms |
+| The same beside four | 5 ms | 1,412 ms | 13 ms |
+
+So one user's code could make another user's search or regression take a hundred times as long. The server has 16 processors. This was not measured there.
+
+**What.** One variable, `OMP_NUM_THREADS`, says how many threads to start, and every library of ours that calculates in threads listens to it.
+
+- **A code run and a live notebook kernel** get one thread for each processor that they get (`code_execution.processor_args`, from `AGENT_CODE_EXEC_CPUS`). Two more settings let
+a thread that waits sleep. Code that sets its own number keeps it.
+
+- **The images of the agent and of the text model** set 1, because several turns and services share the processors. The gateway's services, an admin run's checks, a try, QGIS and
+a user's own agent run from the agent's image, so it holds for them too. `.env` may set another number.
+
+- **A grade on a developer's machine** sets 1 for each of its parts, as the image does in a container.
+
+**What it costs.** For code runs, almost nothing: with two threads instead of four, a product of two 4,000 × 4,000 matrices took 1.2 s (before: 1.3 s) and a k-means over 300,000
+points 4.9 s (5.0 s). Gradient boosting, which takes many small steps, went from 0.3 to 0.8 s. The agent's largest dense regression takes 0.7 s on an idle machine instead of 0.4,
+and a text of 400 words 110 ms in the text model instead of 37.
+
+**What it leaves.** The satellite embedding service runs on the server's own system and is not started from here. Its model has the same trouble when other programs run. A model
+that works on whole images gains from many threads, so there `OMP_WAIT_POLICY=passive` in its unit is the better setting: with it, and all four threads, the text model needed 12
+ms beside two busy runs. `n_jobs=-1` needs nothing, because joblib reads a container's limit itself, and pysheds took as long with two threads as with four.
+
+**Ways not taken.** One thread for code runs as well: four at once then take 3 to 5 s, but a large matrix product takes twice as long, and a deployment that gives its runs more
+processors would gain little from them. Only the number, without the sleep: four at once took 10 s. Tying each container to processors of its own (`--cpuset-cpus`), so that the
+libraries count right: someone would have to keep account of which are free.
+
+**Tests.** `test_sandbox_threads.py` reads the arguments of a run and of a kernel for four limits, reads both images' files, and asks each library in a fresh Python how many
+threads it has. `test_admin_gate_parts.py` looks into a part of a grade. All 14 deliberate mistakes are noticed. The full suite passes (8,343 tests).

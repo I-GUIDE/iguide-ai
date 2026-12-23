@@ -31,6 +31,12 @@ COPY embedding-server/ ./embedding-server/
 # Pre-download HuggingFace model so the container starts without network access
 RUN python -c "from transformers import AutoTokenizer, AutoModel; AutoTokenizer.from_pretrained('sentence-transformers/all-MiniLM-L6-v2'); AutoModel.from_pretrained('sentence-transformers/all-MiniLM-L6-v2')"
 
+# One processor for a calculation (stage 387). numpy, scikit-learn and torch start a thread for each processor of
+# the machine. As soon as other programs keep some of those busy, the threads wait for one another: beside two
+# code runs, one question took 0.5 s instead of 5 ms (4 processors). With one thread it takes 12 ms.
+# .env may set another number.
+ENV OMP_NUM_THREADS=1
+
 # Create a non-root user
 RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
 USER appuser

@@ -1338,7 +1338,8 @@ def local_runner(tree: Path, argv: List[str], timeout: int) -> Tuple[int, str]:
     """``python <argv>`` inside ``tree`` with this interpreter and a scrubbed environment. The
     branch's code runs in this process's container, with its network: for a developer's machine
     (local mode), not a deployment."""
-    env = scrubbed_env({"PYTHONPATH": str(tree), "PYTHONDONTWRITEBYTECODE": "1"})
+    # One calculation thread, as the image sets it for a container: a grade runs in several parts at once.
+    env = scrubbed_env({"PYTHONPATH": str(tree), "PYTHONDONTWRITEBYTECODE": "1", "OMP_NUM_THREADS": "1"})
     try:
         code, out, err = run_watched([sys.executable, *argv], timeout, cwd=str(tree), env=env)
     except Exception as exc:  # noqa: BLE001 - a timeout or a start failure is a failed run

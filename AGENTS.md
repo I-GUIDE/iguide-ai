@@ -63,7 +63,7 @@ python3 -m pytest rag_pipeline/tests/ -q
 python3 -m pytest tests/ -q
 ```
 
-Baseline is **8166 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8174 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 without `ipykernel`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -997,6 +997,12 @@ Consequences: code cannot fetch anything at runtime — an API call belongs in a
 process, not in generated code — and abnormal exits are translated
 (`_diagnose_abnormal_exit`: 137 is the OOM kill, 139 a segfault) because the raw signal
 surfaced as an empty stderr.
+
+**A calculation starts no more threads than it has processors** (stage 387). numpy, scikit-learn and
+torch count the machine's processors, whatever `--cpus` says, and beside other programs their
+threads mostly wait for one another: two regressions took 11 s instead of 0.1. So a new container
+that calculates gets its processors from `code_execution.processor_args`, and an image of ours sets
+`OMP_NUM_THREADS=1`. Set that too when you run several test processes at once.
 
 **Public data reaches the code through the agent, and the sandbox stays offline.**
 `fetch_public_data` (`agent_runtime/public_data_tools.py`) downloads one URL into a

@@ -523,6 +523,14 @@ def egress_args(run_id: str, turn_id: Optional[str], profile: Optional[Dict[str,
     return args
 
 
+def processor_args(cpus: str) -> List[str]:
+    """A container's processors, and one calculation thread for each (stage 387). ``--cpus`` limits the time
+    that a container gets. numpy and scikit-learn count the machine's processors instead and start a thread
+    for each, and those spend that time waiting for one another. The last two let a thread that waits sleep."""
+    return ["--cpus", cpus, "--env", f"OMP_NUM_THREADS={max(1, int(float(cpus)))}",
+            "--env", "OMP_WAIT_POLICY=passive", "--env", "OPENBLAS_THREAD_TIMEOUT=4"]      # 4 is its least
+
+
 def _user_deps_args(user_deps: Optional[Path], pythonpath: str) -> List[str]:
     """``PYTHONPATH`` for a run, with the user's package cache after everything else on it and
     mounted read-only (stage 295). Without one, exactly the variable it was."""
@@ -2188,7 +2196,7 @@ class DockerCodeExecutor(CodeExecutor):
             "--cap-drop", "ALL",            # drop all capabilities
             "--security-opt", "no-new-privileges",
             "--memory", self.memory,
-            "--cpus", self.cpus,
+            *processor_args(self.cpus),
             "--pids-limit", self.pids,
             "--workdir", "/work",
             "--tmpfs", "/tmp:rw,size=64m,exec",
@@ -2242,7 +2250,7 @@ class DockerCodeExecutor(CodeExecutor):
             "docker", "run", "-i", "--rm", "--init", "--name", name,
             *(egress or ["--network", exec_network() or "none"]),
             "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--memory", self.memory, "--cpus", self.cpus, "--pids-limit", self.pids,
+            "--memory", self.memory, *processor_args(self.cpus), "--pids-limit", self.pids,
             "--workdir", "/work",
             "--tmpfs", "/tmp:rw,size=256m,exec",
             "--env", "HOME=/tmp",
