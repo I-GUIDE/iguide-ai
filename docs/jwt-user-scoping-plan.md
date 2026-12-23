@@ -1,6 +1,6 @@
 # Per-user identity for the agent: JWT, owned files, owned chat history
 
-**Status:** plan, not yet implemented. Step 0 (below) is DONE and deployed.
+**Status:** built since. This is the plan as it was written; `AGENTS.md` ("Who is calling, and which deployment this is") says how it works now.
 **Written:** 2026-09-17
 
 ## Goal

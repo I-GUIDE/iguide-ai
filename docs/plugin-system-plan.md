@@ -1,8 +1,9 @@
 # Plugins, create mode and admin mode: a plan
 
-**Status:** Phase 0 and Phase 1 are built (stages 106 to 112). Phases 2 to 4, skills, subagents,
-frontend contributions, the per-user compute environment, plugins in the loop and the gateway
-are proposed (2026-11-30). This plans three features in dependency order:
+**Status:** Written on 2026-11-30, when Phases 0 and 1 were built (stages 106 to 112), and kept as it was. Most of the rest has been
+built since: skills, create mode, subagents and rules (stages 114 to 130), admin mode (133, 168 and after), the page as plugins (134), the gateway
+(G1 to G3e), and an agent per user (277, off). [agent-architecture-changes.md](agent-architecture-changes.md) says what was built and
+where it differs. This plans three features in dependency order:
 
 1. **Plugins.** The agent's toolsets, prompt clauses and checks become declared units a deployment
    can switch on and off.

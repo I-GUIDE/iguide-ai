@@ -333,3 +333,26 @@ and takes them off again. The list is `access/people.json` in the file store.
 **What people list for everyone** waits until a moderator approves it (stage 367): every skill, tool, subagent and workflow, and every new version of
 one. Moderators are content moderators and above, and the people an admin named for reviewing. They find what waits in the Tools section, under Review,
 and what people reported with it. So before a release opens sharing, name the moderators. With sharing off, only workflows can be listed, and only by moderators.
+
+## 12. Signed-in users
+
+A release is for people who sign in on the platform: conversations and files are their own, and the profile's rights go by their role on the platform
+([section 11](#11-the-releases-rules)). That needs `AGENT_MODE=token`. Without it the mode is `dev`, which identifies nobody, so whoever has the API key uses the
+agent, whatever the profile says.
+
+| In `.env` | Value |
+|---|---|
+| `AGENT_MODE` | `token` |
+| `PLATFORM_TIER` | `dev` or `prod`: the platform that people sign in on. It decides the page they are sent to, where their sign-in is renewed, and who is asked about a caller |
+| `JWT_ACCESS_TOKEN_NAME` | the name of that platform's cookie, `jwt-access-token-dev` or `jwt-access-token-prod`. The boot log says when it does not fit the tier |
+| `AGENT_TOKEN_VERIFY` | `introspect`: the platform is asked who each caller is. Without it the caller's token is checked here, with `JWT_ACCESS_TOKEN_SECRET`. That secret can make a sign-in for anybody on the platform, so do not put production's on this host |
+
+Behind the gateway the front signs people in, from the same settings.
+
+**On the platform's side**, two lists have to know this deployment: the origins that its backend lets renew a sign-in, or people are signed out as soon as their token
+ends, and its frontend's `redirect-whitelist.json`, or they do not come back here after signing in. The page has to be served under the platform's own domain,
+or the browser does not send the cookie.
+
+**A caller without a browser**, such as a script, sends `AGENT_CHAT_API_KEY` instead, and is nobody: it has no conversations or files of its own.
+
+**To check it**, open `/agent/whoami` in the browser that is signed in. It says who you are, or why not.

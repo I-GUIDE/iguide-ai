@@ -60,11 +60,11 @@ the variable is set, and `tests/live/` is skipped without it.
 
 ```bash
 python3 -m pytest rag_pipeline/tests/ -q
-python3 -m pytest tests/ -q        # 135 passed, 32 skipped (all of tests/live/)
+python3 -m pytest tests/ -q
 ```
 
-Baseline is **2137 passed, 4 skipped, 0 failed** (3 Oct 2026, on the development Mac; CI's Linux
-run reports 2135 passed and 6 skipped). If something fails, it is yours.
+Baseline is **7736 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+without `ipykernel`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
 run reached eight search engines (the supervisor's web fallback, through `ddgs`), the Census
@@ -1261,17 +1261,15 @@ It goes stale silently — it sat for eleven days missing `admin_boundary`, `emb
 `admin_boundary` had made false. Re-enumerate and update it whenever the tool surface, the
 delivery contract or the stated limits change. `docs/README.md` says how.
 
-## Where the pieces are, and where they might go
+## Where the pieces are
 
-`docs/system-components.md` maps the running system — frontend, HTTP surface, agent runtime,
-tools, sandbox, storage, external services — and then proposes (but does not build) a middleware
-between the frontend and the agent, with what would move into it and what must not.
+`docs/system-components.md` maps the running system — page, gateway, HTTP surface, agent runtime,
+tools, sandbox, storage, external services — and then says why the gateway is separate from the
+agent, what moved into it and what must not.
 
-Read it before moving anything across that boundary. Two of its conclusions are easy to get
-wrong from first principles: `api/server.py` is **already** a middleware fused into the agent's
-process, so the work is mostly extraction; and `thread_id` is not a label — it hashes to the
-sandbox workspace directory, so minting a fresh one per request silently hands every turn an
-empty `/work`.
+Read it before moving anything across that boundary. One of its conclusions is easy to get wrong
+from first principles: `thread_id` is not a label — it hashes to the sandbox workspace directory,
+so minting a fresh one per request silently hands every turn an empty `/work`.
 
 ## The agent KB and extraction
 
@@ -1324,7 +1322,7 @@ turn"). That is evidence of what the user saw. It does not replace driving a liv
 
 ## Who is calling, and which deployment this is
 
-Three named modes, exactly one active (`AGENT_MODE=dev|demo|token`,
+Four named modes, exactly one active (`AGENT_MODE=dev|demo|token|local`,
 `agent_runtime/deployment_mode.py`), replacing three booleans whose eight combinations included
 five that made no sense (*"settings hidden AND a key required"* demands a credential with no
 field to enter it in). An unrecognised value **raises** rather than falling back — this selects

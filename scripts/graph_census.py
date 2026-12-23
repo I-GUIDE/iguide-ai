@@ -100,7 +100,7 @@ def main() -> int:
 
     if not platform_graph.is_enabled():
         print("NEO4J not configured in this environment — NOT ESTABLISHED, not estimated.\n"
-              "Set these in .env (see .env.example:44-49), then re-run:\n"
+              "Set these in .env, then re-run:\n"
               "  NEO4J_CONNECTION_STRING=bolt://<host>:7687   (or NEO4J_URI)\n"
               "  NEO4J_USER=neo4j                             (or NEO4J_USERNAME)\n"
               "  NEO4J_PASSWORD=<password>\n"

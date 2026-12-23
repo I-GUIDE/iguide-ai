@@ -1,210 +1,132 @@
 # I-GUIDE Platform Flask Servers
 
-A multi-agent RAG (Retrieval-Augmented Generation) system for geospatial research on the [I-GUIDE Platform](https://platform.i-guide.io). Searches across keyword, semantic, spatial, knowledge graph, and external data catalogs to answer research questions with cited, grounded answers.
+The agent of the [I-GUIDE Platform](https://platform.i-guide.io), for geospatial research. It searches the platform's knowledge base,
+public data catalogs and the web, analyses data with geospatial tools and with code that it writes, and answers with its sources, with
+layers on a map and with files to download.
 
-## Architecture
+| To | Read |
+|---|---|
+| change the code | [AGENTS.md](AGENTS.md): how to run and test it, and the rules that hold |
+| see how the parts work together | [docs/system-components.md](docs/system-components.md) |
+| deploy it | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
+| review the development branch `dsh` | [docs/review-map.md](docs/review-map.md) |
+| find out why something is as it is | [docs/agent-architecture-changes.md](docs/agent-architecture-changes.md) |
 
-The codebase has four main packages:
-
-```
-api/                   Flask REST API layer (thin routing over the services)
-rag_pipeline/          Search, retrieval, generation (the RAG engine)
-agent_runtime/         Multi-agent orchestration (decides how to answer)
-MCP_server/            Geospatial analysis tools exposed via Model Context Protocol
-```
-
-Plus supporting services:
-
-```
-embedding-server/              Dense embedding generation (port 5000)
-metadata-extraction-server/    Spatial metadata extraction (port 5001)
-```
-
-### How a query flows
+## The parts
 
 ```
-User query
-  -> agent_runtime: OrchestratorAgent decides which sub-agents to invoke
-       -> SearchAgent: retrieves evidence using search tools
-       -> AnalysisAgent: synthesizes answer from evidence
-       -> CodeAgent: generates executable code when needed
-       -> DirectAnswerAgent: answers from chat history alone
-  -> rag_pipeline: search backends + generation
-       -> search/keyword.py:          BM25 via OpenSearch
-       -> search/semantic.py:         Vector kNN via embedding service
-       -> search/neo4j.py:            Knowledge graph (3-tier: pattern tools -> Text2Cypher -> keyword)
-       -> search/spatial.py:          Geographic filtering via NLP + Google Maps geocoding
-       -> search/opengeodata.py:      Federated STAC/OGC/CKAN/NASA CMR catalog search
-       -> generation.py:              LLM answer synthesis with citations
-  -> Response with answer, citations, and evidence
+map-ui-prototype/             The page: a chat, with the map, notebooks and the tools as plugins of it
+gateway/                      Between the page and the agent, optional: sign-in, keys, limits, records,
+                              and the service that starts the containers for code
+api/                          The agent's HTTP interface (Flask, port 5002)
+agent_runtime/                The agent: its loop, its tools as plugins, the checks on an answer, admin mode
+rag_pipeline/                 Search, answers with citations, and the QGIS tools
+extractors/                   Turns the platform's knowledge elements into what the agent can search and run
+skills/                       Skills that come with the agent
+sandbox/                      The image that generated code runs in
+MCP_server/                   Geospatial tools over the Model Context Protocol and over REST (port 8000)
+embedding-server/             Sentence embeddings for semantic search (port 5000)
+metadata-extraction-server/   Takes in new knowledge elements (port 5001)
+deploy/                       Release profiles, the server's settings, the watchdog
+gis_harness/                  Designed tasks that measure the agent
 ```
 
-## Project Structure
+### How a question is answered
 
 ```
-agent_runtime/                   Multi-agent orchestration (canonical home for all agent code)
-  graph_runtime.py               Public API: run_agent_query(), stream_agent_query_events(), run_code_agent_query()
-  graph_nodes.py                 Tool factories that expose sub-agents (search/analysis/code/direct) as tools
-  graph_state.py                 Type definitions, tool-name constants
-  executor_factory.py            Agent prompts, LLM config, executor builders (full_pipeline + granular strategies)
-  tool_policy.py                 Tool filtering by intent
-  skills.py                      Filesystem-backed SKILL.md skill discovery/loading
-  agent_chat_service.py          Chat session management
-  file_store.py                  File upload/download storage
-  langchain_tool.py              RAG pipeline as a LangChain StructuredTool
-  langchain_granular_tools.py    Individual search backends as LangChain tools
-  langchain_mcp_tools.py         MCP server bridge into LangChain
-  langchain_file_tools.py        File I/O tools for agents
-  langchain_agent_executor.py    AgentExecutor wiring helpers
-  runtime_utils.py               Response parsing, trace building
-  streaming_trace.py             SSE event streaming for /agent/chat/stream
-  trace_analyzer.py              Trace post-processing / analysis
-  trace_store.py                 Trace persistence
-
-api/                             Flask REST API layer
-  server.py                      All HTTP routes (/query, /agent/chat, /agent/files/*) (port 5002)
-
-rag_pipeline/                    RAG engine
-  pipeline.py                    Pipeline orchestration (memory -> search -> rerank -> generate)
-  routing.py                     Retrieval -> reranking -> generation glue
-  state.py                       Shared AgentState schema
-  generation.py                  LLM answer synthesis with citations
-  reranker_llm.py                LLM-as-judge reranking
-  reranker.py                    ColBERT reranking (optional)
-  hallucination_check.py         Post-generation audit (optional)
-  router_llm.py                  LLM-based search method selection
-  memory_module.py               Chat history, follow-up detection, query augmentation
-  llm_utils.py                   LLM client wrapper (OpenAI-compatible)
-  qgis_headless_tools.py         Headless QGIS Processing / metric-buffer tools
-  qgis_pyqgis_worker.py          Standalone PyQGIS subprocess worker (layer summary, map render)
-  agent_chat_service.py          Compat shim -> agent_runtime.agent_chat_service
-  agent_file_store.py            Compat shim -> agent_runtime.file_store
-  langchain_tool.py              Compat shim -> agent_runtime.langchain_tool
-  langchain_granular_tools.py    Compat shim -> agent_runtime.langchain_granular_tools
-  langchain_mcp_tools.py         Compat shim -> agent_runtime.langchain_mcp_tools
-  langchain_file_tools.py        Compat shim -> agent_runtime.langchain_file_tools
-  langchain_agent_executor.py    Compat shim -> agent_runtime.langchain_agent_executor
-  search/                        Search backends
-    core.py                      Search orchestrator (runs all backends)
-    keyword.py                   OpenSearch BM25 keyword search
-    semantic.py                  Vector embedding kNN search
-    neo4j.py                     Neo4j knowledge graph search
-    neo4j_graph_tools.py         Prewritten Cypher templates + pattern detection
-    agents.py                    3-tier Neo4j dispatcher + LLM-generated OpenSearch DSL
-    spatial.py                   Geographic search (NLP + geocoding + geo_shape)
-    opengeodata.py               Federated search (STAC, OGC, CKAN, NASA CMR)
-    utils.py                     Logging, env parsing, normalization
-
-MCP_server/                      Model Context Protocol tool server
-  server.py                      FastMCP server with auto-discovery (port 8000)
-  tools/
-    data_tools.py                Chicago community areas + crime data loading
-    spatial_analysis_tools.py    Spatial joins, choropleth maps, resource search
-    search_tools.py              External resource search (DuckDuckGo)
-    image_tools.py               Vision model image/map analysis
-    notebook_workflow_tools.py   Jupyter notebook -> callable tool conversion
-    generated_notebook_tools.py  Shared executor body for generated workflow manifests
-    generic_executor_tools.py    run_notebook_workflow / run_code_element (one generic executor)
-    ingest_tools.py              ingest_github_repo (agent-callable ingestion)
-  notebook_workflow_builder.py   Notebook AST parsing and artifact generation
-
-embedding-server/                Dense embedding service
-  dense_embedding_server.py      Flask server for all-MiniLM-L6-v2 embeddings (port 5000)
-  dense_embedding.py             Embedding model wrapper
-  create_embedding_for_existing.py  Batch embedding generation
-  reindex_wkt_spatial.py         WKT to GeoJSON conversion
-
-metadata-extraction-server/      Metadata extraction
-  minio_webhook.py               MinIO webhook listener (port 5001)
-  extract_metadata.py            Spatial metadata extraction
-  extract_metadata_code_notebooks.py  Code/notebook metadata extraction
+question, POST /agent/chat/stream
+  -> gateway/front/server.py               who is asking, and what they may ask for (where a gateway runs)
+  -> agent_runtime/agent_chat_service.py   the turn: history, files, the stream of events
+  -> agent_runtime/single_loop.py          one loop: ask the model, make the calls it wants, ask again
+       agent_runtime/plugins/              the tools. The guards are asked before each call
+       rag_pipeline/search/                the searches, below
+  -> agent_runtime/supervisor/graph.py     checks on the answer, outside of the loop
+  -> the answer, its sources, map layers and files
 ```
 
-> **Note:** All agent code now lives in `agent_runtime/`. The agent-related
-> modules under `rag_pipeline/` (`agent_chat_service.py`, `agent_file_store.py`,
-> `langchain_*.py`) are thin backward-compatibility shims that re-export from
-> `agent_runtime/` so existing `rag_pipeline.*` import paths keep working. Import
-> from `agent_runtime` directly in new code.
+An older design, a supervisor over three agents, can still be chosen with `AGENT_LOOP=peers`. `POST /query` works without the agent: it
+searches, reranks and writes one answer with citations (`rag_pipeline/pipeline.py`).
 
-## Quick Start
+| Search | How |
+|---|---|
+| `keyword.py` | BM25 in OpenSearch |
+| `semantic.py` | Nearest vectors, through the embedding service |
+| `neo4j.py`, `neo4j_graph_tools.py` | The knowledge graph: prepared queries, then a query that a model writes, then keywords |
+| `spatial.py` | By place: finds the places in the question and compares shapes |
+| `opengeodata.py` | Public catalogs: STAC, OGC, CKAN, NASA CMR |
+| `agent_kb.py` | The agent's own knowledge base, which `extractors/` fills |
+| `web.py`, `web_fetch.py` | The web, and one page of it |
 
-### Prerequisites
+## Quick start
 
-- Python 3.11+
-- OpenSearch instance
-- LLM endpoint (OpenAI-compatible, e.g., AnvilGPT or vLLM)
-
-### Setup
+Python 3.11, a model behind an OpenAI-compatible interface, and OpenSearch for the knowledge base. Running code needs Docker, and the page
+needs Node 18 or later.
 
 ```sh
-cp .env.example .env
-# Edit .env with your OpenSearch, LLM, and Neo4j credentials
-
-pip install -r requirements.txt
+cp .env.example .env          # then fill in the model and OpenSearch
+pip install -r requirements.txt -c constraints.txt
 ```
 
-### Run the API server
+The agent on your own machine:
 
 ```sh
-python -m api.server
-# Runs on port 5002
+PYTHONPATH="$PWD" PORT=5055 AGENT_MODE=local AGENT_CHAT_API_KEY= python3 api/server.py
 ```
 
-### Run the agent from CLI
+`AGENT_MODE=local` matters: without it, a run on your machine writes its conversations into the stores that `.env` names, which others may
+share.
+
+The page, at http://localhost:5173:
 
 ```sh
-python -m agent_runtime.graph_runtime \
-  "Generate the code for a RAG grader" \
-  --tool-strategy granular \
-  --include-mcp-tools
+cd map-ui-prototype && npm install
+AGENT_TARGET=http://localhost:5055 npm run dev
 ```
+
+One question from the command line (`--help` lists the options):
 
 ```sh
-python -m agent_runtime.graph_runtime \
-  "What's the risk of aging dams" \
-  --tool-strategy full_pipeline
+AGENT_MODE=local python -m agent_runtime.graph_runtime "What's the risk of aging dams"
 ```
+
+### With Docker Compose
 
 ```sh
-python -m agent_runtime.graph_runtime \
-  "Analyze: What's the community in Chicago with most theft" \
-  --tool-strategy granular \
-  --include-mcp-tools
+docker compose up
 ```
 
-### Run with Docker Compose
-
-```sh
-docker-compose up
-```
-
-Starts three services: embedding-server (5000), mcp-server (8000) and agent-api (3500 → 5002).
+This starts embedding-server (5000), mcp-server (8000) and agent-api (3500 → 5002).
 Each is published on 127.0.0.1 only, so from another machine go through a reverse proxy or an
 SSH tunnel (`ssh -L 8000:127.0.0.1:8000 <host>`, then the Swagger UI at
-http://localhost:8000/api/docs). `--profile ingestion` adds metadata-extraction-server (5001).
+http://localhost:8000/api/docs). `--profile ingestion` adds metadata-extraction-server (5001), and `--profile extraction` the database of
+the agent's own knowledge base. For the gateway, see [section 8 of docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#8-the-gateways-services-and-their-secrets).
 
-## API Endpoints
+## API
 
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/health` | GET | Health check |
-| `/query` | POST | RAG pipeline (retrieval + generation) |
-| `/agent/chat` | POST | Agent-backed conversation |
-| `/agent/chat/stream` | POST | Streaming agent responses (SSE) |
-| `/agent/files/upload` | POST | Upload files for analysis |
-| `/agent/files/<id>/download` | GET | Download files |
-| `/query/batch` | POST | Batch query processing |
+The server describes all of its routes at `/apidocs/`. The main ones:
+
+| Endpoint | Method | What it does |
+|----------|--------|--------------|
+| `/agent/chat/stream` | POST | A question to the agent, with events while it works (SSE) |
+| `/agent/chat` | POST | The same, answered in one piece |
+| `/agent/files/upload`, `/agent/files/<id>/download` | POST, GET | Files for a question, and files that the agent made |
+| `/agent/conversations` | GET | A user's conversations |
+| `/agent/models`, `/agent/plugins` | GET | The models one can choose, and the tools that this deployment has |
+| `/query`, `/query/batch` | POST | Search and an answer, without the agent |
+| `/health` | GET | Whether the server is well, and how many turns are under way |
 
 ## Configuration
 
-See [.env.example](.env.example) for all configuration options. Key variables:
+[.env.example](.env.example) has the variables worth setting, with what each does. The ones to start with:
 
 | Variable | Required | Description |
 |----------|----------|-------------|
+| `AGENT_MODE` | No | `local` on your own machine, `dev`, `demo`, or `token` for signed-in users (default: `dev`) |
+| `AGENT_PROFILE` | No | A release's plugins, rights and limits in one file of `deploy/profiles/` (default: every plugin) |
 | `OPENSEARCH_NODE` | Yes | OpenSearch endpoint |
 | `OPENSEARCH_INDEX` | Yes | Document index name |
 | `VLLM_API_KEY` or `OPENAI_KEY` | Yes | LLM API key |
-| `VLLM_PROXY` or `OPENAI_BASE_URL` | Yes | LLM endpoint URL |
+| `VLLM_PROXY` or `OPENAI_BASE_URL` | No | Where the model is (default: OpenAI's own service) |
 | `FLASK_EMBEDDING_URL` | Yes | Embedding service URL |
 | `NEO4J_URI` | No | Neo4j connection (enables graph search) |
 | `GOOGLE_MAPS_API_KEY` | No | Enables NLP-based spatial search |
@@ -217,7 +139,7 @@ See [.env.example](.env.example) for all configuration options. Key variables:
 | `AGENT_SKILL_PATHS` | No | Comma-separated extra skill roots; defaults also scan `skills/` and `.agents/skills/` |
 | `AGENT_SKILL_MAX_RESOURCE_BYTES` | No | Max bytes loaded from a skill resource (default: `65536`) |
 
-### Headless QGIS Tools
+### QGIS tools
 
 The agent has five headless QGIS tools:
 
@@ -231,14 +153,14 @@ Each call works in a container of its own, on copies of the files it names, with
 download links, and its folder is removed. The container starts from the agent's image, so it needs Docker or the code execution service. In
 local mode QGIS runs as a child of the agent, on your own installation, unless `AGENT_QGIS_IMAGE` names an image.
 
-## Agent Skills
+## Tools and skills
 
-Native skills are filesystem bundles that add reusable workflow guidance without
-loading the full instructions into every prompt. Put skills under `skills/` or
-`.agents/skills/`, or pass explicit roots via `AGENT_SKILL_PATHS`, CLI
-`--skill-paths`, or API `skillPaths`.
+A **tool** of the agent belongs to a plugin: a manifest that says which tools it has, when they are offered, what the model is told about
+them, and what is checked before and after a call. The built-in ones are in `agent_runtime/plugins/builtin.py`, and a new one goes into a
+folder of its own under `agent_runtime/plugins/packages/`. `AGENTS.md` has the rules ("The tool surface").
 
-Each skill lives in its own directory:
+A **skill** is guidance for one kind of work, in a folder of its own under `skills/` or `.agents/skills/`. `AGENT_SKILL_PATHS` and the
+command line's `--skill-paths` name further folders. So does the API's `skillPaths`, in `local` and `dev` mode only.
 
 ```text
 skills/
@@ -250,14 +172,15 @@ skills/
       validate.py
 ```
 
-`SKILL.md` requires YAML-style front matter:
+`SKILL.md` begins with YAML, in the [Agent Skills format](https://agentskills.io/specification):
 
 ```md
 ---
 name: geospatial-report
 description: Use when producing a cited geospatial analysis report.
-allowed-tools: keyword_search, semantic_search, spatial_search
-tags: [geospatial, reporting]
+allowed-tools: keyword_search semantic_search spatial_search
+metadata:
+  tags: geospatial, reporting
 ---
 
 # Geospatial Report
@@ -265,35 +188,34 @@ tags: [geospatial, reporting]
 Follow this workflow when the user asks for a report...
 ```
 
-At runtime, agents see only skill names and descriptions through the
-`list_available_skills` and `load_skill` tools. When a skill is relevant, the
-agent calls `load_skill(skill_name=...)` to load the full instructions, and can
-call it again with `resource_path` for listed reference files.
+The model sees only names and descriptions until it calls `load_skill`, which returns the text and copies the skill's folder to where its code
+runs, so `execute_code` finds the scripts. A skill of this repository is trusted like its code.
 
-Treat skills as trusted developer-controlled assets. The native loader reads
-instructions and text resources only; executable actions should still be exposed
-as MCP or LangChain tools with schemas, permissions, and audit logging.
+**Users** can make skills and tools too, for themselves or to share, in the page's Tools section. Their tools never run in the agent's own
+process, only in the sandbox or on their own JupyterHub.
 
-## Testing
+## Tests
 
 ```sh
-# Run unit tests (no live services needed)
-python -m pytest MCP_server/ rag_pipeline/tests/test_opengeodata_search.py rag_pipeline/tests/test_mcp_cache.py -v
-
-# Run integration tests (requires OpenSearch, LLM, etc.)
-python -m pytest rag_pipeline/tests/ -v
-
-# Dev verification scripts — runnable E2E checks (see scripts/ dir)
-python scripts/check_neo4j_search.py            # Neo4j 3-tier search
-python scripts/run_local_rag_test.py            # Full pipeline with connectivity checks
-python scripts/run_full_pipeline.py             # Full pipeline with step-by-step output
-python scripts/check_hallucination.py           # Hallucination audit on a sample query
-python scripts/demo_reranker.py                 # ColBERT reranker demo
-python scripts/check_mcp_install.py             # MCP dependency sanity check
-python scripts/check_memory_thread.py           # Multi-turn memory thread verification
+python3 -m pytest rag_pipeline/tests/ -q
+python3 -m pytest tests/ -q
 ```
 
-## LangSmith Tracing
+They need no service and no key. Those that do are skipped unless `RUN_LIVE_BACKEND_TESTS=1`. The page has its own checks, in
+`map-ui-prototype/`: `npx tsc --noEmit -p .` and the `check:*` scripts of its `package.json`.
+
+These scripts try one part each against real services:
+
+```sh
+python scripts/run_local_rag_test.py            # Search and an answer, with a check of each connection
+python scripts/run_full_pipeline.py             # The same, showing each step
+python scripts/check_neo4j_search.py            # The knowledge graph's three ways to search
+python scripts/check_hallucination.py           # The audit of one answer
+python scripts/check_memory_thread.py           # Several turns of one conversation
+python scripts/check_mcp_install.py             # Whether the MCP server's packages are there
+```
+
+## Tracing with LangSmith
 
 ```sh
 export LANGSMITH_TRACING=true
@@ -301,12 +223,5 @@ export LANGSMITH_API_KEY=your_langsmith_api_key
 export LANGSMITH_PROJECT=i-guide-agent
 ```
 
-Agent execution from `agent_runtime.graph_runtime` will appear in LangSmith traces.
-
-## Inspect Agent Flow
-
-```sh
-python tools/inspect_agent_query_graph.py
-python tools/inspect_agent_query_graph.py --format mermaid
-python tools/inspect_agent_query_graph.py --format json
-```
+Each turn's model calls and tool calls then appear there. What is sent includes the question and the results of the tools, so ask first
+whether they may leave your machine.
