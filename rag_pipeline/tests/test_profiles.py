@@ -322,6 +322,7 @@ def _readers():
     from agent_runtime import (admin_run, ask_user, client_profile, code_execution, conversation_log, file_store,
                                live_kernels, lumen_failover, public_data_tools, single_loop, skill_sources, subagents,
                                turn_control, usage_limit, user_examples, user_skills, zone_sweeps)
+    from gateway import request_contract
     from gateway.egress import policy as egress
     from gateway.model_proxy import meter, policy as models
     from rag_pipeline.search import web_utils
@@ -374,6 +375,8 @@ def _readers():
         "AGENT_CONVERSATION_LOG": (True, conversation_log.enabled, True),
         "AGENT_CONVERSATION_LOG_TTL_DAYS": (0, conversation_log.ttl_days, 0),
         "AGENT_FILE_RETENTION_DAYS": (0.5, file_store._retention_seconds, 43200),
+        "AGENT_FILES_MAX_MB_PER_USER": (3, file_store.limit_bytes, 3 * mb),
+        "AGENT_UPLOAD_MAX_MB": (0, request_contract.upload_max_mb, 0),
         "AGENT_ADMIN_MAX_RUNS": (4, lambda: admin_run._setting(admin_run.PLACES_ENV, 2, 1), 4),
         "AGENT_ADMIN_AUTO_ROUNDS": (0, admin_run.auto_rounds, 0),
     }

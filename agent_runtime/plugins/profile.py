@@ -178,6 +178,8 @@ SETTINGS: Dict[str, Callable[[Any], str]] = {
     "AGENT_CONVERSATION_LOG": _flag,
     "AGENT_CONVERSATION_LOG_TTL_DAYS": _number(0),
     "AGENT_FILE_RETENTION_DAYS": _number(0, whole=False),
+    "AGENT_FILES_MAX_MB_PER_USER": _number(0),
+    "AGENT_UPLOAD_MAX_MB": _number(0),
     # Admin mode.
     "AGENT_ADMIN_MAX_RUNS": _number(1),
     "AGENT_ADMIN_AUTO_ROUNDS": _number(0),

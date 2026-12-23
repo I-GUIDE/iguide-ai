@@ -45,7 +45,7 @@ from agent_runtime import access, catalogue
 from agent_runtime.catalogue import (Invalid, LimitReached, NotFound, NotOpen, OneWriter, SignInRequired,
                                      StoreError, digest as _digest, now as _now, read_json as _read_json,
                                      write_json as _write_json)
-from agent_runtime.file_store import storage_root
+from agent_runtime.file_store import limit_bytes, storage_root
 
 ExampleError = StoreError
 
@@ -433,9 +433,9 @@ def view(example: Dict[str, Any], user: Any, *, full: bool = False) -> Dict[str,
 
 # --- files --------------------------------------------------------------------------------
 
-def _save_stream(stream: BinaryIO, target: Path, budget: int) -> int:
-    """Copy at most ``budget`` bytes. Over it, nothing is kept and LimitReached says by how much
-    the limit was exceeded in terms a user can act on (the limit, not the byte count read)."""
+def _save_stream(stream: BinaryIO, target: Path, budget: int, too_much: str) -> int:
+    """Copy at most ``budget`` bytes. Over it, nothing is kept and LimitReached says ``too_much``, in
+    terms a user can act on (the limit, not the byte count read)."""
     written = 0
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -446,8 +446,7 @@ def _save_stream(stream: BinaryIO, target: Path, budget: int) -> int:
                     break
                 written += len(chunk)
                 if written > budget:
-                    raise LimitReached(
-                        f"an example's data may total at most {max_bytes() // (1024 * 1024)} MB")
+                    raise LimitReached(too_much)
                 out.write(chunk)
     except BaseException:
         target.unlink(missing_ok=True)
@@ -456,8 +455,9 @@ def _save_stream(stream: BinaryIO, target: Path, budget: int) -> int:
 
 
 def _store_files(example_id: str, kept: List[Dict[str, Any]],
-                 uploads: Iterable[Tuple[str, BinaryIO]]) -> List[Dict[str, Any]]:
-    """Write the new uploads beside the kept files, enforcing the count and total size.
+                 uploads: Iterable[Tuple[str, BinaryIO]], owner: str) -> List[Dict[str, Any]]:
+    """Write the new uploads beside the kept files, enforcing the count and total size. The data of all
+    *owner*'s workflows together may take as much as their files may (``file_store.limit_bytes``).
     A new file with a kept file's name replaces it. On any failure the new files are removed."""
     uploads = list(uploads)
     names = [_safe_name(name) for name, _ in uploads]
@@ -466,13 +466,21 @@ def _store_files(example_id: str, kept: List[Dict[str, Any]],
     kept = [f for f in kept if f["name"] not in names]
     if len(kept) + len(names) > max_files():
         raise LimitReached(f"an example may have at most {max_files()} files")
-    budget = max_bytes() - sum(int(f.get("bytes") or 0) for f in kept)
+    most, too_much = max_bytes(), "an example's data may total at most {} MB"
+    if limit_bytes():
+        room = limit_bytes() - sum(int(f.get("bytes") or 0) for e in _all_defs() for f in e.get("files") or []
+                                   if e.get("owner_id") == owner and e["id"] != example_id)
+        if room < most:
+            most, too_much = room, ("the data of all your workflows together may take {} MB; delete one that "
+                                    "you no longer need")
+    too_much = too_much.format((max_bytes() if most == max_bytes() else limit_bytes()) // (1024 * 1024))
+    budget = most - sum(int(f.get("bytes") or 0) for f in kept)
     folder = _files_dir(example_id)
     staged: List[Tuple[Path, Path, str, int]] = []
     try:
         for name, (_, stream) in zip(names, uploads):
             tmp = folder / f".upload.{secrets.token_hex(6)}.{name}"
-            size = _save_stream(stream, tmp, budget)
+            size = _save_stream(stream, tmp, budget, too_much)
             budget -= size
             staged.append((tmp, folder / name, name, size))
     except BaseException:
@@ -527,7 +535,7 @@ def create(user: Any, data: Any, uploads: Iterable[Tuple[str, BinaryIO]] = ()) -
                                "delete one to add another")
         example_id = f"ex_{secrets.token_hex(8)}"
         try:
-            files = _store_files(example_id, [], uploads)
+            files = _store_files(example_id, [], uploads, uid)
         except BaseException:
             shutil.rmtree(_files_dir(example_id), ignore_errors=True)
             raise
@@ -555,7 +563,7 @@ def update(user: Any, example_id: str, data: Any, keep_files: Optional[Iterable[
         if kept == current and not uploads and all(example.get(k) == v for k, v in clean.items()):
             return example
         _keep_version(example)
-        files = _store_files(example_id, kept, uploads)
+        files = _store_files(example_id, kept, uploads, str(example.get("owner_id")))
         _prune_files(example_id, [f["name"] for f in files])
         example.update(clean, files=files, version=str(int(example["version"]) + 1), updated_at=_now())
         _write_def(example)

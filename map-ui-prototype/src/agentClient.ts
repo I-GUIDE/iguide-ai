@@ -69,7 +69,11 @@ export interface UiConfig {
    *  one bundle runs against either tier — dev and production are different backends. */
   refresh_url?: string;
   signin_url?: string;
+  /** How much one upload may bring; 0 or absent: no limit. */
+  max_upload_mb?: number;
 }
+
+let maxUploadMb = 0;
 
 /** Ask the deployment whether it is open, BEFORE trying to authenticate against it.
  *
@@ -89,6 +93,7 @@ export async function fetchUiConfig(cfg: AgentConfig): Promise<UiConfig | null> 
     // this is the one call that happens before the page can authenticate at all.
     setRefreshUrl(parsed.refresh_url);
     setSigninUrl(parsed.signin_url);
+    maxUploadMb = parsed.max_upload_mb || 0;
     return TRY_RUN ? { mode: 'local', demo_mode: false, api_key_required: false, persistent_memory: false } : parsed;
   } catch {
     return null;
@@ -225,16 +230,16 @@ export async function getConversation(cfg: AgentConfig, memoryId: string): Promi
 export type DeleteOutcome = { ok: true } | { ok: false; message: string };
 
 /** Delete one of THIS USER's conversations on the server, permanently: the conversation and
- *  every recorded turn of it. Files it made are kept (they are shared by id).
+ *  every recorded turn of it. Its files are kept unless `withFiles`, since other conversations may use them.
  *
  *  A 404 counts as done. The row came from this user's own list, so "no such conversation" means
  *  it is already gone, deleted from another tab or device, and the right thing is to drop it.
  *  Anything else is a failure the caller must SHOW, leaving the row in place: the old × removed
  *  only the browser's copy, said nothing, and the conversation came back on the next refresh. */
-export async function deleteConversation(cfg: AgentConfig, memoryId: string): Promise<DeleteOutcome> {
+export async function deleteConversation(cfg: AgentConfig, memoryId: string, withFiles = false): Promise<DeleteOutcome> {
   try {
     return await withTokenRetry(async () => {
-      const r = await fetch(absoluteUrl(`/agent/conversations/${encodeURIComponent(memoryId)}`, cfg), {
+      const r = await fetch(absoluteUrl(`/agent/conversations/${encodeURIComponent(memoryId)}${withFiles ? '?files=1' : ''}`, cfg), {
         method: 'DELETE', headers: authHeaders(cfg, false), credentials: CREDENTIALS,
       });
       if (isAuthStatus(r.status)) throw await authErrorFrom(r);
@@ -497,6 +502,11 @@ function parseMaybeJson(raw: any): any {
  *  the server stores them with no conversation, which keeps them out of the agent's listing of
  *  this conversation's files and, outside token mode, lets every conversation find them by name. */
 export async function uploadFiles(files: File[], cfg: AgentConfig, threadId?: string): Promise<FileRecord[]> {
+  // Said here, because a server that refuses while the browser still sends is seen as a lost connection.
+  if (maxUploadMb && files.reduce((sum, f) => sum + f.size, 0) > maxUploadMb * 1024 * 1024) {
+    throw new Error(`These files are larger than the ${maxUploadMb} MB that can be sent at once. `
+                    + 'Send fewer at a time, or a smaller part of the data.');
+  }
   const fd = new FormData();
   if (threadId) fd.append('thread_id', threadId);
   files.forEach((f) => fd.append('files', f, f.name));

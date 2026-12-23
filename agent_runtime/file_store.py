@@ -687,7 +687,89 @@ def _with_lineage(record: Dict[str, Any], target: Path) -> Dict[str, Any]:
     return record
 
 
+# ---------------------------------------------------------------------------
+# What one person may keep (stage 391)
+# ---------------------------------------------------------------------------
+LIMIT_ENV = "AGENT_FILES_MAX_MB_PER_USER"
+#: A text of up to this size is stored for somebody without room as well. The code of a run and a long result
+#: are such texts, and a conversation goes on with them.
+ALWAYS_BYTES = 256 * 1024
+
+
+class StoreFull(ValueError):
+    """The caller's files take all the room that one account has. The message says how to make some."""
+
+
+def limit_bytes() -> int:
+    """How much one signed-in user's files may take together. 0: no limit."""
+    try:
+        return max(0, int(float(os.getenv(LIMIT_ENV) or 0) * 1024 * 1024))
+    except ValueError:
+        logger.warning("%s is not a number; no limit applies", LIMIT_ENV)
+        return 0
+
+
+# Whose each record is, and its size, by the record's file name. A record does not change once it is
+# written, unless this process writes it again, so each is read once and a look at the folder's names finds
+# what other processes added or removed.
+_SIZES: Dict[str, Tuple[Optional[str], int]] = {}
+_SIZES_LOCK = threading.Lock()
+
+
+def stored_bytes(owner: str) -> int:
+    """What *owner*'s files take together, uploads and results alike."""
+    folder = str(_metadata_dir())
+    with _SIZES_LOCK:
+        there = {entry.path for entry in os.scandir(folder) if entry.name.endswith(".json")}
+        for path in [p for p in _SIZES if p not in there]:
+            del _SIZES[path]
+        for path in there - _SIZES.keys():
+            try:
+                record = json.loads(Path(path).read_text(encoding="utf-8"))
+                _SIZES[path] = (record_owner(record), int(record.get("size_bytes") or 0))
+            except Exception:  # noqa: BLE001 - being written, or already gone: the next look reads it
+                continue
+        return sum(size for whose, size in _SIZES.values() if whose == owner)
+
+
+def require_room(adding: int) -> None:
+    """Raise ``StoreFull`` when *adding* bytes more would take the caller's files over the limit."""
+    limit, owner = limit_bytes(), current_owner()
+    if not limit or not owner:
+        return
+    used = stored_bytes(owner)
+    if used + adding > limit:
+        mb = 1024 * 1024
+        raise StoreFull(f"Your stored files take {used / mb:,.0f} MB of the {limit / mb:,.0f} MB that one account "
+                        f"may keep, and this needs {adding / mb:,.1f} MB. To make room, delete a conversation "
+                        "together with its files, in the list of chats.")
+
+
+def delete_conversation_files(session: Optional[str]) -> Dict[str, int]:
+    """Delete the CURRENT caller's files of the conversation *session*: ``{"files", "bytes"}``. The links to
+    them stop working. Nothing without a caller or a conversation, whose files nobody could tell apart."""
+    owner, gone = current_owner(), {"files": 0, "bytes": 0}
+    if not session or not owner:
+        return gone
+    for meta in list(_metadata_dir().glob("*.json")):
+        try:
+            record = json.loads(meta.read_text(encoding="utf-8"))
+            if record.get("session") != session or record_owner(record) != owner:
+                continue
+            # The data first: a record without it is found again and removed, data without a record never is.
+            _record_path(record).unlink(missing_ok=True)
+            meta.unlink(missing_ok=True)
+        except Exception:  # noqa: BLE001 - one file that cannot be removed does not keep the others
+            logger.warning("could not delete the file of %s", meta.name, exc_info=True)
+            continue
+        gone["files"] += 1
+        gone["bytes"] += int(record.get("size_bytes") or 0)
+    _hidden_path(session).unlink(missing_ok=True)
+    return gone
+
+
 def _write_record(record: Dict[str, Any]) -> Dict[str, Any]:
+    _SIZES.pop(str(_metadata_path(record["file_id"])), None)
     _metadata_path(record["file_id"]).write_text(json.dumps(record, ensure_ascii=True, indent=2), encoding="utf-8")
     return record
 
@@ -721,8 +803,16 @@ def _record_path(record: Dict[str, Any]) -> Path:
     raise ValueError(f"file record missing path for file_id: {record.get('file_id')}")
 
 
+def upload_bytes(file_storage: FileStorage) -> int:
+    """How large an upload is, before it is stored."""
+    size = file_storage.stream.seek(0, os.SEEK_END)
+    file_storage.stream.seek(0)
+    return size
+
+
 def save_uploaded_file(file_storage: FileStorage) -> Dict[str, Any]:
     maybe_sweep_expired_files()
+    require_room(upload_bytes(file_storage))
     original_name = secure_filename(file_storage.filename or "upload.bin") or "upload.bin"
     file_id = f"file_{uuid4().hex[:12]}"
     relative_path = Path("uploads") / f"{file_id}__{original_name}"
@@ -779,6 +869,9 @@ def _output_to_replace(safe_name: str) -> Optional[Dict[str, Any]]:
 
 def create_output_file(filename: str, content: str, overwrite: bool = False) -> Dict[str, Any]:
     maybe_sweep_expired_files()
+    size = len((content or "").encode("utf-8", "replace"))
+    if size > ALWAYS_BYTES:
+        require_room(size)
     safe_name = secure_filename(filename or "agent_output.txt") or "agent_output.txt"
     existing_record = _output_to_replace(safe_name) if overwrite else None
 
@@ -819,6 +912,7 @@ def create_output_file_from_path(
     source = Path(source_path).expanduser().resolve()
     if not source.is_file():
         raise ValueError(f"source file does not exist: {source}")
+    require_room(source.stat().st_size)
 
     safe_name = secure_filename(filename or source.name or "agent_output.bin") or "agent_output.bin"
     existing_record = _output_to_replace(safe_name) if overwrite else None

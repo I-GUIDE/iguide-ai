@@ -704,13 +704,13 @@ export default function App() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<{ id: string; text: string } | null>(null);
-  const removeConversation = useCallback(async (id: string) => {
+  const removeConversation = useCallback(async (id: string, withFiles: boolean) => {
     setConfirmDelete(null);
     setDeleteError(null);
     setDeletingId(id);
     try {
       if (tokenMode) {
-        const out = await deleteConversation(asAgentConfig(), id);
+        const out = await deleteConversation(asAgentConfig(), id, withFiles);
         if (!out.ok) { setDeleteError({ id, text: out.message }); return; }
         await deleteLocalCopies(id);
       } else {
@@ -1126,7 +1126,7 @@ export default function App() {
                 confirmDelete={confirmDelete} deletingId={deletingId} deleteError={deleteError}
                 onAskDelete={(id) => { setDeleteError(null); setConfirmDelete(id); }}
                 onCancelDelete={() => setConfirmDelete(null)}
-                onDelete={(id) => void removeConversation(id)} />
+                onDelete={(id, withFiles) => void removeConversation(id, withFiles)} />
             ) : sidebar && <sidebar.Sidebar />}
           </div>
         </aside>

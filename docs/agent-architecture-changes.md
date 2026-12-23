@@ -414,6 +414,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 388 | [The page is built from the versions that were tested](#stage-388) | 2026-12-23 | The page's packages were not pinned. A copy installed on 23 December got a newer map library, which our build broke: the map no longer showed the area that a user draws, and nothing said so. The lock is in the repository now, and the build works with today's newest packages too. Vite 6 replaces 5, whose development server has a hole that gets no repair, and that server now listens on the developer's machine only |
 | 389 | [The servers a developer starts listen on this machine only](#stage-389) | 2026-12-23 | An agent started by hand listened on every address of the machine, and in local mode it asks nobody for a key. So everybody in the same network could use it, with its model keys, its code runs and admin mode. It and five other servers now listen on 127.0.0.1. `AGENT_HOST` names another address, and the start script for developers uses local mode unless told otherwise |
 | 390 | [CI runs every test, and sees what a test tries to reach](#stage-390) | 2026-12-23 | A pull request was checked by one of the three test folders and by none of the page's checks, so a page that no longer built right went unnoticed for days. CI now runs all of them, the page in a browser too. It also fails when a test tries to reach another machine. Four tests did so and passed all the same, because the code goes on without a service that does not answer |
+| 391 | [What one person can store has a limit](#stage-391) | 2026-12-23 | Nothing limited the size of an upload, or what a user's files take together, and nobody could remove a file. An operator sets both limits now, and a conversation can be deleted together with its files |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32664,3 +32665,36 @@ requests and on pushes to `prototype` only. The tests against a real Jupyter ser
 
 **Tests.** The new job's commands were run here as they stand in the workflow: 6 s for the types, 7 s for the 40 checks, 41 s for the three in a browser. With one check made to
 fail, the other 39 still ran, and the log named it. All 11 deliberate mistakes are noticed. The full suite passes (8,393 tests, run with the workflow's own step) and tries to reach no other machine.
+
+## Stage 391 — What one person can store has a limit {#stage-391}
+
+**What was wrong.** The number of a user's tools and workflows had a limit, and so had each one's size. Their files had none. An upload could be as large as the disk, unless
+nginx refused it, and any request could be: a question of several hundred megabytes was read into memory before anybody was asked to sign in. Everything a tool makes is stored as
+well, and kept for ever unless an operator sets a retention. A user could not remove any of it. Deleting a conversation leaves its files, because other conversations and earlier
+answers may use them. Fifty workflows of 100 MB each made 5 GB more.
+
+**What was built.**
+
+- **A limit for each account** (`AGENT_FILES_MAX_MB_PER_USER`). Uploads and results count together. The data of a user's workflows may take as much again, all workflows together.
+There is no limit unless one is set. The `production` profile sets 2,000 MB, which the load test has to confirm: the prototype's store holds 7.3 GB of everybody's.
+
+- **The refusal says what to do.** An upload of several files is stored whole or not at all. A tool that has no room fails with the same words, which the model passes on. A code
+run names the files that got no download link. They stay in the working directory.
+
+- **A conversation can be deleted together with its files.** The question before a delete has a box for it, which is not ticked. Only the caller's own files of that conversation
+go.
+
+- **A limit for each request** (`AGENT_UPLOAD_MAX_MB`, 500), on the agent and on the gateway's front. A request without files may bring 64 MB. Both are refused before anything is
+read. The page knows the limit and says so before it sends, because a browser that is refused while it sends reports a lost connection.
+
+**How it counts.** Each stored file has a small record with its owner and size. The process reads each record once and afterwards only looks which names are there, so files that
+the front, a user's own agent or the clean-up added or removed are counted too. With 20,000 files the first count takes 0.36 s and each later one 0.02 s.
+
+**What still works without room.** Texts of up to 256 KB are stored all the same. The code of a run and the long result of a tool are such texts, and without them a conversation
+would not go on.
+
+**What it leaves.** Two results stored at the same moment can pass the limit together, by the size of one. Working directories are not counted; they go after 72 hours. In dev and
+demo mode nobody is signed in, so only the limit for a request holds there. A file that an edited message left behind counts until its conversation is deleted.
+
+**Tests.** `test_what_a_person_may_keep.py` (13), and the page's checks of uploads and conversations. The dialog was used in a browser. All 16 deliberate mistakes made a test
+fail. The full suite passes (8,384 tests).

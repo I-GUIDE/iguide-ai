@@ -128,6 +128,7 @@ _OWN_HEADERS = {"x-iguide-gateway-token", "x-iguide-principal", "x-iguide-github
 _AGENT_COOKIES = {"iguide_try"}
 
 app = Flask(__name__)
+request_contract.limit_bodies(app)
 
 
 def _install_cors() -> None:

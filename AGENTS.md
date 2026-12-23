@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8200 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8215 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -1393,6 +1393,12 @@ expiry raises separately from invalidity, so a client can tell "refresh and retr
 The platform's role scale runs **backwards** — lower is more privileged — and is sparse (6, 7, 9
 are not roles), so `identity.ROLE_NAMES` lives next to the scale it names rather than as a
 second copy in TypeScript that stops matching the day the platform adds a tier.
+
+**What one person may keep has a limit** (stage 391, `AGENT_FILES_MAX_MB_PER_USER`). `file_store`
+counts it as it stores a file and raises `StoreFull`, whose message says how to make room. Code that
+stores a file and catches everything lets that one through, or says in its result what was not
+stored. A request that is too large is refused before it is read (`request_contract.limit_bodies`);
+a new Flask app of ours calls that too.
 
 **Ownership.** Every file and conversation id is effectively a public link once printed into an
 answer, so both are checked at the edge: `GET /agent/files/<id>/download` and the routes that

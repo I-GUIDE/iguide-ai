@@ -44,6 +44,10 @@ calls = [];
 await deleteConversation(cfg, 'a/b?c');
 eq('the id is encoded, never a path', calls[0].url, 'https://agent.example/agent/conversations/a%2Fb%3Fc');
 
+calls = [];
+await deleteConversation(cfg, MID, true);
+eq('its files go only when asked for', calls[0].url, `https://agent.example/agent/conversations/${MID}?files=1`);
+
 // --- outcomes ---------------------------------------------------------------------------
 answer = async () => reply(404, { error: 'No conversation found for that id.' });
 eq('a 404 is done: it is already gone', await deleteConversation(cfg, MID), { ok: true });

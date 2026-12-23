@@ -14,7 +14,7 @@ import re
 import os
 from typing import Any, Optional
 
-from flask import request
+from flask import jsonify, request
 
 from agent_runtime import deployment_mode
 from agent_runtime.strict_json import strict_dumps
@@ -74,6 +74,41 @@ def _cors_origins() -> list:
         "origin must call this API."
     )
     return []
+
+
+# --- how large a request may be (stage 391) ------------------------------------------------------
+
+UPLOAD_ENV = "AGENT_UPLOAD_MAX_MB"
+#: Anything but an upload of files: a question, a stored conversation, a setting.
+OTHER_MAX_MB = 64
+
+
+def upload_max_mb() -> int:
+    """How much one upload may bring, all its files together. 0: no limit."""
+    try:
+        return max(0, int(os.getenv(UPLOAD_ENV) or 500))
+    except ValueError:
+        logger.warning("%s is not a whole number; 500 applies", UPLOAD_ENV)
+        return 500
+
+
+def limit_bodies(app: Any) -> None:
+    """Refuse a request that is too large before any of it is read. Without this, one request can fill the
+    memory or the disk of the process that answers everybody."""
+    @app.before_request
+    def _limit_body():
+        files = (request.mimetype or "") == "multipart/form-data"
+        mb = upload_max_mb() if files else OTHER_MAX_MB
+        if not mb:
+            return None
+        # What names no length is counted while it is read.
+        request.max_content_length = mb * 1024 * 1024
+        if (request.content_length or 0) <= request.max_content_length:
+            return None
+        what = "These files are" if files else "This request is"
+        return jsonify({"error": f"{what} larger than the {mb} MB that can be sent at once."
+                                 + (" Send fewer at a time, or a smaller part of the data." if files else ""),
+                        "reason": "too_large"}), 413
 
 
 def _coalesce(*values):

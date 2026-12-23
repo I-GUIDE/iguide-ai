@@ -143,6 +143,16 @@ wait on at most 40 of the server's 64. A client that sends no `turnKey` is diffe
 turn works or waits. So with such clients and more than about 24 places, raise `--threads` too (the `CMD` of `rag_pipeline/Dockerfile`, and
 the `gateway` service's command in `docker-compose.yml`).
 
+**How much one person may send and keep** ([stage 391](agent-architecture-changes.md#stage-391)):
+
+| Variable | Default | What it limits |
+|---|---|---|
+| `AGENT_UPLOAD_MAX_MB` | 500 | one upload, all its files together; 0 is no limit |
+| `AGENT_FILES_MAX_MB_PER_USER` | none; 2,000 in `production` | a signed-in user's uploads and results together, and as much again for the data of their workflows |
+
+Whoever has no room left is told how to make some: delete a conversation together with its files. nginx has a limit of its own for one request
+(`client_max_body_size`). Keep it at `AGENT_UPLOAD_MAX_MB` or above, or its refusal comes first and says nothing helpful.
+
 **How long a tool call may take** ([stage 382](agent-architecture-changes.md#stage-382)): 300 seconds, unless the tool has a limit of its own,
 as code runs, notebooks and the embedding tools have. The turn then goes on without the call. Every call is a line of the log, and this
 shows how long the calls of each tool took, beside the limit that they have:

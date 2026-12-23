@@ -28,7 +28,7 @@ interface Props {
   deleteError: { id: string; text: string } | null;
   onAskDelete: (id: string) => void;
   onCancelDelete: () => void;
-  onDelete: (id: string) => void;
+  onDelete: (id: string, withFiles: boolean) => void;
 }
 
 /** How the replies stand that other conversations were left waiting for: asked while one is still running and the page
@@ -56,6 +56,7 @@ function useReplies(keys: string, ask: Props['askReplies']): Replies {
 
 export function ChatsSection(p: Props) {
   const [query, setQuery] = useState('');
+  const [withFiles, setWithFiles] = useState(false);
   const replies = useReplies(p.sessions.filter((s) => s.turnKey && !p.isOpen(s.id)).map((s) => s.turnKey).join(','), p.askReplies);
   const shown = useMemo(() => filterByTitle(p.sessions, query), [p.sessions, query]);
   const groups = useMemo(() => groupByDay(shown), [shown]);
@@ -101,7 +102,13 @@ export function ChatsSection(p: Props) {
                   {p.confirmDelete === s.id ? (
                     <span className="chats-confirm" role="group" aria-label="Confirm delete">
                       <span>{p.tokenMode ? 'Delete from your account?' : 'Delete from this browser?'}</span>
-                      <button type="button" className="hbtn hdanger" onClick={() => p.onDelete(s.id)}>Delete</button>
+                      {p.tokenMode && (
+                        <label title="Every file you sent or got here. Links to them stop working.">
+                          <input type="checkbox" checked={withFiles} onChange={(e) => setWithFiles(e.target.checked)} />
+                          {' '}and its files
+                        </label>
+                      )}
+                      <button type="button" className="hbtn hdanger" onClick={() => p.onDelete(s.id, p.tokenMode && withFiles)}>Delete</button>
                       <button type="button" className="hbtn" onClick={p.onCancelDelete}>Cancel</button>
                     </span>
                   ) : p.deletingId === s.id ? (
@@ -113,7 +120,7 @@ export function ChatsSection(p: Props) {
                       title={running
                         ? 'Wait for the answer to finish before deleting this conversation'
                         : 'Delete this conversation'}
-                      onClick={() => p.onAskDelete(s.id)}>×</button>
+                      onClick={() => { setWithFiles(false); p.onAskDelete(s.id); }}>×</button>
                   )}
                   {p.deleteError?.id === s.id && (
                     <p className="chats-err" role="alert">{p.deleteError.text}</p>

@@ -748,22 +748,24 @@ prod with nothing erroring.
 
 | | size | reclaimed |
 | --- | ---: | --- |
-| `agent_chat_files` | 7.3 GB | no — `AGENT_FILE_RETENTION_DAYS=0` |
+| `agent_chat_files` | 7.3 GB | no — `AGENT_FILE_RETENTION_DAYS=0`. A user can delete a conversation together with its files (Stage 391) |
 | `iguide_codeexec` | 5.3 GB | yes — 72-hour TTL |
 | `chat_memory` | 5.27 MB | only when its owner deletes a conversation |
 | `agent_db_data` | 83 MB (2026-10-10) | no, and nothing writes it, so it does not grow |
 
 About **12.6 GB on one volume**, with only the workspaces expiring. The file store's retention is
 off by configuration rather than by omission, so turning it on is one variable — but note that
-every answer publishes file ids as download links, and `outputs/` is where those point.
+every answer publishes file ids as download links, and `outputs/` is where those point. What one
+signed-in user may keep has a limit since Stage 391 (`AGENT_FILES_MAX_MB_PER_USER`, 2,000 in the
+`production` profile, none otherwise).
 
 ---
 
 ## Reproducing a session
 
 A stored conversation is close to self-contained, because the pieces cross-reference each other:
-the record's `fileIds` and each `artifacts[].file_id` point into the file store, which never
-deletes; `layers[].sourceUrl` are those same files; `threadId` identifies the agent thread and,
+the record's `fileIds` and each `artifacts[].file_id` point into the file store, which deletes
+only when its owner asks; `layers[].sourceUrl` are those same files; `threadId` identifies the agent thread and,
 through `sha256(f"{threadId}::codeexec")`, the code workspace directory. In token mode the
 `threadId` there carries the owner's scope, `@u-<16 hex of sha256(owner id)>` (S9.15), so the
 record's `ownerId` is needed to find the directory.

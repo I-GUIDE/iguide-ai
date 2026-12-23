@@ -12,10 +12,11 @@ from flask import Flask, Response, jsonify, request, send_file, stream_with_cont
 from flask_cors import CORS
 from flasgger import NO_SANITIZER, Swagger
 
-from rag_pipeline.agent_file_store import (may_read as file_store_may_read,
-                                           require_file_record, reset_session as reset_file_store_session,
+from rag_pipeline.agent_file_store import (StoreFull, delete_conversation_files, may_read as file_store_may_read,
+                                           require_file_record, require_room,
+                                           reset_session as reset_file_store_session,
                                            resolve_file_id, save_uploaded_file,
-                                           set_session as set_file_store_session)
+                                           set_session as set_file_store_session, upload_bytes)
 from rag_pipeline.agent_chat_service import run_agent_chat, stream_agent_chat_events
 from agent_runtime import access, deployment_mode, identity, platform_endpoints
 from agent_runtime.strict_json import strict_dumps, strict_json_bytes
@@ -34,7 +35,7 @@ from gateway.request_contract import (DEMO_MODEL_DEFAULT, DEMO_PROVIDER_DEFAULT,
                                       _daily_limit_refusal, _demo_mode, _demo_model,
                                       _chat_request_body, _normalize_agent_chat_request,
                                       _parse_enabled_search_methods, _parse_mcp_modules,
-                                      _persistent_memory_allowed, _sse_event)
+                                      _persistent_memory_allowed, _sse_event, limit_bodies, upload_max_mb)
 from gateway.signin import (_extract_presented_api_key, _extract_user_token,  # noqa: F401
                             _get_agent_chat_api_key, _identity_error_response, _identity_reason,
                             _request_chat_only, _require_agent_chat_api_key, _require_user,
@@ -47,6 +48,7 @@ from rag_pipeline.memory_module import (ConversationDeleted, MemoryAccessDenied,
 from rag_pipeline.pipeline import run_pipeline
 
 app = Flask(__name__)
+limit_bodies(app)
 
 # Load environment variables, then what the deployment's profile decides (stage 365)
 load_dotenv()
@@ -642,6 +644,8 @@ def agent_ui_config():
         # False in local mode. Additive: a client that ignores it is unaffected, and one that
         # reads it can stop offering to save what the server will not keep.
         "persistent_memory": deployment_mode.persistent_memory_allowed(),
+        # What the page checks before it sends files (0: no limit), so that nobody waits for a refusal.
+        "max_upload_mb": upload_max_mb(),
     }
     if deployment_mode.is_token():
         # Where the CLIENT refreshes an expired token. The agent never handles refresh tokens:
@@ -905,13 +909,19 @@ def agent_conversation_delete(memory_id):
         name: memory_id
         type: string
         required: true
+      - in: query
+        name: files
+        type: boolean
+        required: false
+        description: >-
+          `1` deletes the files that the conversation uploaded or produced as well. Without it they are kept:
+          a file id is a download link that other conversations and earlier answers may still use.
     responses:
       200:
         description: >-
-          `{ deleted: true, memoryId, traces }`. The conversation (agent memory and the client's
+          `{ deleted: true, memoryId, traces, files }`. The conversation (agent memory and the client's
           stored view) is gone, and so is every recorded turn of it (`traces` counts them).
-          Files it uploaded or produced are kept: a file id is a download link that other
-          conversations and earlier answers may still use.
+          `files`, when asked for, counts the files that went with it.
       401:
         description: The access token expired. Refresh it and retry.
       403:
@@ -946,6 +956,7 @@ def agent_conversation_delete(memory_id):
                 logger.info("Conversation delete refused: %s is not this caller's", memory_id)
                 return jsonify({"error": "No conversation found for that id.",
                                 "reason": "not_your_conversation"}), 404
+            gone = {}
             result = delete_conversation(memory_id)
             if result.get("deleted") and result.get("threadId"):
                 # The agent's durable log of the conversation goes with it (stage 135). Scoped
@@ -958,14 +969,16 @@ def agent_conversation_delete(memory_id):
                 session_memory.forget(thread_key)
                 code_loop.THREADS.forget(thread_key)
                 turn_jobs.forget(user, result["threadId"])
+                if str(request.args.get("files") or "").strip().lower() in {"1", "true"}:
+                    gone = {"files": delete_conversation_files(result["threadId"])["files"]}
         finally:
             identity.reset_user(token)
         if not result["deleted"]:
             return jsonify({"error": "No conversation found for that id."}), 404
         # Ids only: this line is the record that a deletion happened, not of what was deleted.
-        logger.info("Conversation deleted: memory_id=%s owner=%s traces=%d",
-                    memory_id, user.id, result["traces"])
-        return jsonify({"deleted": True, "memoryId": memory_id, "traces": result["traces"]})
+        logger.info("Conversation deleted: memory_id=%s owner=%s traces=%d files=%d",
+                    memory_id, user.id, result["traces"], gone.get("files", 0))
+        return jsonify({"deleted": True, "memoryId": memory_id, "traces": result["traces"], **gone})
     except PersistentMemoryDisabled:
         return jsonify({"error": "Conversations are not stored in local mode.",
                         "reason": "persistent_memory_disabled"}), 404
@@ -1817,6 +1830,11 @@ def upload_agent_files():
               example: 2
       400:
         description: No files provided or invalid request.
+      413:
+        description: >-
+          `reason` says which limit. `too_large`: the files are larger than one upload may be (`max_upload_mb`
+          of `/agent/ui-config`). `storage_full`: the account has no room left; `error` says how to make some.
+          Nothing of the upload was stored.
       500:
         description: Internal server error.
     """
@@ -1859,6 +1877,7 @@ def upload_agent_files():
         thread_id = _upload_thread_id()
         _session_token = set_file_store_session(thread_id)
         try:
+            require_room(sum(upload_bytes(f) for f in files))      # all of them, or none
             uploaded = [save_uploaded_file(file_storage) for file_storage in files]
             # What the loaded plugins add to each record (the map's id for its preview of the
             # upload, stage 157).
@@ -1873,6 +1892,8 @@ def upload_agent_files():
             logger.info("Upload with no thread id: %d file(s) stored with no conversation",
                         len(uploaded))
         return jsonify({"files": uploaded, "count": len(uploaded)}), 200
+    except StoreFull as e:
+        return jsonify({"error": str(e), "reason": "storage_full"}), 413
     except ValueError as e:
         logger.error(f"Agent file upload validation error: {str(e)}")
         return jsonify({"error": str(e)}), 400

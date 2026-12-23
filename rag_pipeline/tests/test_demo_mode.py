@@ -99,14 +99,14 @@ def test_no_key_configured_is_open_with_or_without_demo_mode(monkeypatch):
 def test_ui_config_says_a_key_is_required_when_one_is_enforced(monkeypatch):
     monkeypatch.setenv("AGENT_CHAT_API_KEY", KEY)
     assert _ui_config() == {"mode": "dev", "demo_mode": False, "api_key_required": True,
-                            "persistent_memory": True}
+                            "persistent_memory": True, "max_upload_mb": 500}
 
 
 def test_ui_config_stops_asking_for_a_key_in_demo_mode(monkeypatch):
     monkeypatch.setenv("AGENT_CHAT_API_KEY", KEY)
     monkeypatch.setenv("DEMO_MODE", "true")
     assert _ui_config() == {"mode": "demo", "demo_mode": True, "api_key_required": False,
-                            "persistent_memory": True}
+                            "persistent_memory": True, "max_upload_mb": 500}
 
 
 def test_ui_config_needs_no_key_of_its_own(monkeypatch):

@@ -1105,9 +1105,10 @@ class ExecResult:
         }
 
 
-def _persist_artifacts(work: Path, exclude: set) -> List[Dict[str, Any]]:
-    """Persist files the run created in *work* to the agent file store."""
-    from agent_runtime.file_store import create_output_file_from_path
+def _persist_artifacts(work: Path, exclude: set, no_room: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    """Persist files the run created in *work* to the agent file store. ``no_room`` collects what the store
+    said of each one that its user has no room for."""
+    from agent_runtime.file_store import StoreFull, create_output_file_from_path
 
     artifacts: List[Dict[str, Any]] = []
     for path in sorted(work.rglob("*")):
@@ -1128,6 +1129,9 @@ def _persist_artifacts(work: Path, exclude: set) -> List[Dict[str, Any]]:
                     "size_bytes": rec.get("size_bytes"),
                 }
             )
+        except StoreFull as exc:
+            if no_room is not None:
+                no_room.append(f"{rel}: {exc}")
         except Exception:
             continue
     return artifacts
@@ -2016,9 +2020,14 @@ class CodeExecutor:
             # The gate's own record (environment.json, declared_outputs.json) is provenance, not a
             # result. It stays in the workspace and the run record, beside checks.json, but is not
             # offered as a download: the map UI listed both again after every run.
+            no_room: List[str] = []
             artifacts = [*source_artifacts,
                          *_persist_artifacts(work, {"script.py", CHECKS_FILENAME, ENVIRONMENT_FILENAME,
-                                                    DECLARED_FILENAME, *inputs_kept, *unchanged})]
+                                                    DECLARED_FILENAME, *inputs_kept, *unchanged}, no_room)]
+            if no_room:
+                names = ", ".join(line.split(": ", 1)[0] for line in no_room)
+                stderr = (f"[these files of the run have no download link and are in the working directory "
+                          f"only: {names}. {no_room[0].split(': ', 1)[1]}]\n{stderr or ''}").strip()
             verification = _note_printed_outputs(_read_checks(work, stdout, code=code), stdout, work)
             # The reproducible record: run.py + manifest.json (image DIGEST, in-sandbox
             # environment, input hashes, library slice_shas) + inputs.jsonl. Written into the

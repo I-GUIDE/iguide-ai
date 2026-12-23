@@ -6,7 +6,7 @@
  * agent's listing of this conversation's files never includes it. Outside token mode, any
  * conversation can then find it by name. Measured on 2026-10-02: every upload was stored that way.
  */
-import { uploadFiles, type AgentConfig } from './agentClient';
+import { fetchUiConfig, uploadFiles, type AgentConfig } from './agentClient';
 
 let bad = 0;
 const eq = (label: string, got: unknown, want: unknown) => {
@@ -19,7 +19,7 @@ const eq = (label: string, got: unknown, want: unknown) => {
 let sent = new FormData();
 (globalThis as unknown as { fetch: unknown }).fetch = async (_url: unknown, init?: RequestInit) => {
   sent = init?.body as FormData;
-  return { ok: true, status: 200, json: async () => ({ files: [], count: 0 }) } as unknown as Response;
+  return { ok: true, status: 200, json: async () => ({ files: [], count: 0, max_upload_mb: 1 }) } as unknown as Response;
 };
 
 const cfg = { endpoint: 'https://agent.example/agent/chat/stream',
@@ -36,6 +36,14 @@ await uploadFiles([file], cfg);
 eq('no thread id sends no field', sent.has('thread_id'), false);
 await uploadFiles([file], cfg, '');
 eq('an empty thread id sends no field', sent.has('thread_id'), false);
+
+// The server says how much one upload may bring. More is refused here, all files together, before any is sent.
+await fetchUiConfig(cfg);
+const half = new File(['x'.repeat(600 * 1024)], 'half.csv');
+eq('an upload within the limit is sent', await uploadFiles([half], cfg), []);
+sent = new FormData();
+eq('a larger one says so', await uploadFiles([half, half], cfg).then(() => '', (e: Error) => e.message.includes('1 MB')), true);
+eq('  ...and is not sent', sent.has('files'), false);
 
 console.log(bad ? `\n${bad} FAILED` : '\nall passed');
 process.exit(bad ? 1 : 0);

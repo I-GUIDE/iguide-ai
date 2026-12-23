@@ -400,7 +400,7 @@ def _fetch_package(service_path: str, stem: str) -> Optional[Dict[str, Any]]:
     """Copy the service's .npz export into the agent file store so the user can actually get it."""
     import requests
 
-    from agent_runtime.file_store import create_output_file_from_path
+    from agent_runtime.file_store import StoreFull, create_output_file_from_path
 
     try:
         r = requests.get(f"{RS_EMBED_URL}{service_path}", timeout=_TIMEOUT_S)
@@ -409,6 +409,8 @@ def _fetch_package(service_path: str, stem: str) -> Optional[Dict[str, Any]]:
         out = Path(tempfile.mkdtemp(prefix="rsembed_")) / f"{stem}.npz"
         out.write_bytes(r.content)
         return create_output_file_from_path(out, filename=out.name)
+    except StoreFull:
+        raise                       # its reason is the user's to act on
     except Exception:  # noqa: BLE001
         return None
 
