@@ -1030,6 +1030,18 @@ Some of its algorithms run Python or make web requests, so it must not run besid
 **Nothing in the agent's process opens a pickle** (stage 371), because opening one runs the code in it, whoever made
 the file. `test_no_peer_execs_stored_code.py` reads the source for it. Such a file is read with `execute_code`.
 
+**The agent's process opens a geodata file and nothing that the file names** (stage 373, `agent_runtime/gdal_formats.py`).
+A virtual raster is a small text that names other files or addresses, and GDAL goes there. So `agent_runtime` leaves such
+formats out as it is imported, and turns off GDAL's web requests. NetCDF and HDF files are among them.
+
+- GDAL reads the list while it is loaded. So import geopandas, rasterio, pyogrio or fiona inside a function, and a new
+  program that opens geodata imports `agent_runtime` first.
+- `gpd.read_file(url)` fails in our processes. Download the file, then open it. Rasterio's
+  `calculate_default_transform` fails too, with "Unknown GDAL Error", because it builds a virtual raster;
+  `terrain_tools._to_lonlat_grid` computes that grid itself.
+- When `test_sandbox_geodata.py` fails after an update of the libraries, they brought a new format. Put it on one of the two
+  lists: does such a file name another file, or ask a service?
+
 **Children start through `agent_runtime.fork_safe.run`, never `subprocess` directly.** On macOS,
 once the agent process has reprojected anything, a `fork()` of it can die before `exec`: PROJ's
 fork handler closes its proj.db handle in the child, Apple's SQLite reports the failed close

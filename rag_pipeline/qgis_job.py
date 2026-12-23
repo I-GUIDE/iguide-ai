@@ -25,7 +25,7 @@ from contextlib import suppress
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from agent_runtime import admin_containers, code_execution, deployment_mode, fork_safe, lineage
+from agent_runtime import admin_containers, code_execution, deployment_mode, fork_safe, gdal_formats, lineage
 from agent_runtime.file_store import (MINTED_ID, create_output_file_from_path, get_file_record, managed_path_record,
                                       resolve_file_id, stored_file)
 
@@ -60,7 +60,7 @@ def start(operation: str, folder: Path, timeout: float, python: str) -> Tuple[in
     """``(returncode, stdout, stderr)`` of the worker, at work on ``folder``/spec.json."""
     if contained():
         return admin_containers.run("qgis", timeout, job=folder, operation=operation)
-    env = {name: value for name, value in os.environ.items() if _QGIS_READS.fullmatch(name)}
+    env = {name: value for name, value in os.environ.items() if _QGIS_READS.fullmatch(name) and name not in gdal_formats.SETTINGS}
     env.update(dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(folder / "tmp")))
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
     # fork_safe, not subprocess: on macOS a fork after the server's first reprojection dies before exec.

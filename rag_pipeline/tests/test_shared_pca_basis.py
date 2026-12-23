@@ -156,6 +156,16 @@ def test_a_package_without_a_grid_is_named_not_silently_dropped(monkeypatch, tmp
     assert "pooled vector only" in rejected[0]["error"]
 
 
+def test_a_file_that_is_no_package_is_named_as_one(monkeypatch, tmp_path):
+    """numpy says of a layer that it holds pickled data, and how to load it all the same."""
+    (tmp_path / "layer.geojson").write_text('{"type": "FeatureCollection", "features": []}')
+    pkgs = _two_regions(tmp_path)
+    pkgs["file_c"] = tmp_path / "layer.geojson"
+    out, _ = _run(monkeypatch, tmp_path, pkgs)
+    assert out["ok"] is True
+    assert out["packages_rejected"] == [{"file_id": "file_c", "error": "ValueError: it is not an embedding package (.npz)"}]
+
+
 def test_packages_with_no_model_in_common_are_refused_with_the_reason(monkeypatch, tmp_path):
     other = tmp_path / "other_model.npz"
     np.savez(other, **{"grid__clay": _grid(2, 1.0), "meta": np.array("{}")})

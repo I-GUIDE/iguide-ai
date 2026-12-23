@@ -396,6 +396,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 370 | [QGIS works in a container of its own](#stage-370) | 2026-12-23 | QGIS was a child of the agent's process, with the agent's disk, network and settings, and some of its algorithms run Python, make web requests or read settings. Each call works in a container without a network now, on copies of the files it names, and what it makes becomes stored files. On the way: a buffer in metres was made in the UTM zone of Illinois wherever the data lay, so 500 m were 445 m in San Francisco. It is made in the layer's own zone now |
 | 371 | [Opening a stored file runs no code](#stage-371) | 2026-12-23 | A pickle runs code as it is opened, and two tools opened them in the agent's process: `kb_select_rows` a stored table, and `align_embedding_colors` an embedding package. A file that a user uploaded, or that sandboxed code saved, could so run code outside the sandbox. Neither opens one now, and a test reads all of the agent's code for it |
 | 372 | [A tool opens only what its caller may read](#stage-372) | 2026-12-23 | 37 of the 90 tools opened any path on the agent's disk that they were given, and `add_map_layer` put such a file on the map with a link to download it. Every tool now finds its files through one lookup in the file store, by id, filename or path in the store, for the caller only. A test calls every tool with files that its caller may not read |
+| 373 | [A geodata file is opened, and nothing that it names](#stage-373) | 2026-12-23 | Some geodata files hold no data and name other files or web addresses, and the library went there from the agent's own process: one raster of four by four pixels made 17 requests. An ordinary GeoJSON whose coordinate system is a web address made one too. The process now leaves 75 such formats out and makes no web request through the library. NetCDF and HDF files are read in code only |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31859,7 +31860,7 @@ output that this conversation made, as stage 30 decided, and nothing else.
 **What went.** The list of allowed folders, the variable `UPLOAD_FOLDER`, and the names that `execute_code` made up for inputs without an id. Every input has one now.
 
 **A test calls every tool.** `test_tools_open_stored_files.py` goes through every argument, of every tool of the single loop, whose name says that it may be a file.
-It expects each to ask the store. Then it gives each the names of six files that the caller may not read, and expects the answer that a name of nothing gets. A
+It expects each to ask the store. Then it gives each six names of files that the caller may not read, and expects the answer that a name of nothing gets. A
 new tool is included without a line of its own. This is the test that found stage 371.
 
 **What it leaves.** A filename is found by reading all records, 74 to 91 ms at 1,400 of them (stage 21). An id costs one read, and tools hand ids on. In a QGIS call, a
@@ -31867,3 +31868,47 @@ filename without an ending is not looked up, because most texts there are fields
 own container and keeps its own list of folders.
 
 **Tests.** Seventeen deliberate mistakes each fail one. Full suite: 7,809 passed, 51 skipped, none failed.
+
+## Stage 373 — A geodata file is opened, and nothing that it names {#stage-373}
+
+**Why.** Some geodata formats hold no data. A GDAL virtual raster is a small text that names other files or web addresses, and so is the description of a tile
+service. GDAL, the library under geopandas and rasterio, goes where such a file points. The agent's own process opens geodata in about twenty places, and it
+reaches whatever its host reaches. Measured with a web server on the same machine: one raster of four by four pixels made the process send 17 requests, and a
+layer 2. The file's name does not matter, because GDAL looks at the first bytes. A raster and a layer in another folder were read. An ordinary GeoJSON made a
+request as well, when it gave its coordinate system as an address. All of this is older than this branch.
+
+**Three settings close it.** `agent_runtime/gdal_formats.py` holds them, and `agent_runtime` sets them as it is imported, before anything there loads GDAL. The
+first is a list of 75 formats that this process does without: those whose data is somewhere else, those that ask a service or a database, and those that may keep
+parts in other files. The second gives GDAL's web requests a proxy at which nothing listens, so a request of any format ends on this machine. That is what closes
+the GeoJSON's. The third refuses files that are read by address, because no proxy is used for the hosts in `NO_PROXY`. What the machine's owner left out with
+`GDAL_SKIP` stays left out.
+
+**NetCDF and HDF files are read in code only.** An HDF5 file can keep its values in another file, and a test file of that kind was followed. In `execute_code` a
+file leads to nothing but the files of the same run, so the sandbox keeps every format, and QGIS keeps them too (stage 370).
+
+**The refusal says why and what to do.** GDAL itself says only that a file is "not recognized as being in a supported file format". The one lookup of the geo tools
+now looks at the first 4 KB, and names the reason and the way on: open the file in code, and save what is needed as a GeoTIFF or a GeoPackage. It also refuses a
+GeoJSON whose coordinate system is an address, because GDAL now reads such a file as if it were in degrees.
+
+**Three answers that hid a reason.** `embed_region` and the tools beside it said that they could not read an extent, without why. The terrain tools cut the reason
+at 250 characters, and with it the list of files that stage 372 gives. `align_embedding_colors` passed on numpy's advice to load pickled data.
+
+**Two uses of our own needed another way.** One tool of the MCP server read a web address through GDAL. It downloads the file itself now. And rasterio builds a virtual
+raster of its own to choose the grid that a raster in UTM is drawn on. `terrain_tools` computes that grid now. It has the same size, compared for 900 random rasters in
+UTM, Web Mercator, Albers and state-plane coordinates. Its edges are the raster's own, where rasterio's were up to half a pixel off.
+
+**A new format cannot come in unseen.** `test_sandbox_geodata.py` starts the agent's server and compares what the three libraries offer with two lists: what is left
+out, and the 130 formats that stay. A format on neither list fails it.
+
+**What it leaves.** A GeoTIFF can name another raster as its smaller copy, and that raster is still found if it is on the same disk. No tool reads a smaller copy. An
+address that stands after the first 4 KB of a GeoJSON is not refused, and the layer is read as degrees. Its request ends on this machine, unless the host is in
+`NO_PROXY`. A library prints one line for each name on the list that it does not know, once: 10 lines from pyogrio. The two scripts of
+`metadata-extraction-server/`, which is not deployed, do not import `agent_runtime`.
+
+**Ways not taken.** A container for each file, as QGIS has: 0.3 to 0.9 s more for each call, and these tools are called much more often. Naming the formats at each
+call: about twenty places would have to, and the next one would not. Looking for addresses in a file's text: each of about 200 formats has its own way to name one.
+
+**Tests.** `test_sandbox_geodata.py`: the two lists, eight files that name another file or an address, opened with the settings and without them beside a local web server
+that notes what it is asked for, what the tools answer about such files and about ordinary ones, and the grid of six projected rasters against rasterio's. Tests of the environment that a QGIS child and a
+tried change get were extended. Of 24 deliberate mistakes 22 were noticed. For the one a test was added; the other was a fourth setting that did nothing, and it is
+gone. Full suite: 7,832 passed, 74 deselected, 51 skipped, 0 failed (438 s).

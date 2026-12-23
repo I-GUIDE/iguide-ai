@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import sys
 import types
 from pathlib import Path
@@ -118,7 +119,8 @@ def test_count_crimes_per_community_auto_loads_once_then_uses_cache(monkeypatch)
     spatial_tools._dataframe_cache.clear()
     calls = {"read_file": 0, "read_json": 0}
 
-    def fake_read_file(_url):
+    def fake_read_file(downloaded):
+        assert downloaded.read() == b"{}"
         calls["read_file"] += 1
         return gpd.GeoDataFrame(
             {
@@ -146,6 +148,7 @@ def test_count_crimes_per_community_auto_loads_once_then_uses_cache(monkeypatch)
             }
         )
 
+    monkeypatch.setattr(data_tools, "urlopen", lambda url, timeout: io.BytesIO(b"{}"))
     monkeypatch.setattr(data_tools.gpd, "read_file", fake_read_file)
     monkeypatch.setattr(data_tools.pd, "read_json", fake_read_json)
 

@@ -49,10 +49,14 @@ _SHAPE_PARTS = {".shp", ".shx", ".dbf", ".prj", ".cpg", ".qix", ".sbn", ".sbx", 
 
 
 def _resolve(ref: str) -> Tuple[Path, Dict[str, Any]]:
-    """The path and record of the stored file that ``ref`` names."""
+    """The path and record of the stored file that ``ref`` names, if GDAL may open it here."""
     from agent_runtime.file_store import require_stored_file
+    from agent_runtime.gdal_formats import why_not
 
-    return require_stored_file(ref)
+    path, record = require_stored_file(ref)
+    if reason := why_not(path):
+        raise ValueError(f"{record['filename']} {reason}")
+    return path, record
 
 
 def _true_name(path: Path, record: Optional[Dict[str, Any]]) -> str:

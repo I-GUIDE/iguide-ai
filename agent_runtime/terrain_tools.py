@@ -433,7 +433,7 @@ def _open_raster(raster_file_id: str, band: int = 1) -> Any:
     try:
         path, _rec = _resolve(raster_file_id)
     except Exception as exc:  # noqa: BLE001
-        return {"error": f"could not resolve {raster_file_id!r}: {exc}"[:250]}
+        return {"error": str(exc)}
     _ensure_proj()
     try:
         with rasterio.open(path) as src:
@@ -487,20 +487,27 @@ def _to_lonlat_grid(grid: Any, frame: Any) -> tuple:
     if not frame.projected:
         return grid, [float(b) for b in frame.lonlat_bounds]
     import numpy as np
-    from rasterio.transform import array_bounds
-    from rasterio.warp import Resampling, calculate_default_transform, reproject
+    from rasterio.transform import from_bounds
+    from rasterio.warp import Resampling, reproject, transform
 
     wgs = _wgs84()
     rows, cols = grid.shape
-    dst_transform, w, h = calculate_default_transform(
-        frame.crs, wgs, cols, rows, *frame.bounds)
+    # As many pixels along the diagonal as the source has. rasterio's calculate_default_transform gives the
+    # same grid, but it builds a virtual raster for it, and this process opens none (gdal_formats).
+    left, bottom, right, top = frame.bounds
+    west, south, east, north = (float(b) for b in frame.lonlat_bounds)
+    if east < west:                                                   # across the date line
+        west, east = -180.0, 180.0
+    (x0, x1), (y0, y1) = transform(frame.crs, wgs, [left, right], [top, bottom])
+    across, down = (x1 - x0, y1 - y0) if x0 != x1 and y0 != y1 else (east - west, north - south)
+    pixel = math.hypot(across, down) / math.hypot(cols, rows)
+    w, h = max(1, round((east - west) / pixel)), max(1, round((north - south) / pixel))
     out = np.full((h, w), np.nan, dtype="float64")
     reproject(source=grid.astype("float64"), destination=out,
               src_transform=frame.transform, src_crs=frame.crs, src_nodata=np.nan,
-              dst_transform=dst_transform, dst_crs=wgs, dst_nodata=np.nan,
+              dst_transform=from_bounds(west, south, east, north, w, h), dst_crs=wgs, dst_nodata=np.nan,
               resampling=Resampling.nearest)
-    west, south, east, north = array_bounds(h, w, dst_transform)
-    return out, [float(west), float(south), float(east), float(north)]
+    return out, [west, south, east, north]
 
 
 def drapable_geotiff(path: Any) -> Dict[str, Any]:

@@ -27,6 +27,7 @@ import os
 import re
 import tempfile
 import time
+import zipfile
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -263,8 +264,8 @@ def _mercator_square(lon: float, lat: float, buffer_m: float) -> List[float]:
     return [round(minlon, 6), round(minlat, 6), round(maxlon, 6), round(maxlat, 6)]
 
 
-def _vector_extent(file_id: str) -> Optional[Dict[str, Any]]:
-    """WGS84 bbox of an uploaded vector dataset, plus what its geometry IS.
+def _vector_extent(file_id: str) -> Dict[str, Any]:
+    """WGS84 bbox of an uploaded vector dataset, plus what its geometry IS. Or ``{"error": why}``.
 
     The geometry kind decides whether a bounding box is a fair reading of "this area": a
     point cloud has no shape to respect, a polygon layer does.
@@ -278,7 +279,7 @@ def _vector_extent(file_id: str) -> Optional[Dict[str, Any]]:
             gdf = gdf.to_crs("EPSG:4326")
         b = [float(v) for v in gdf.total_bounds]
         if not all(v == v for v in b):
-            return None
+            return {"error": "it has no geometry"}
         kinds = {str(k) for k in gdf.geometry.geom_type.unique()}
         shaped = bool(kinds & {"Polygon", "MultiPolygon", "LineString", "MultiLineString"})
         fill = None
@@ -293,8 +294,8 @@ def _vector_extent(file_id: str) -> Optional[Dict[str, Any]]:
                 fill = None
         return {"bounds": [round(v, 6) for v in b], "geom_kinds": sorted(kinds),
                 "features": int(len(gdf)), "shaped": shaped, "fill_fraction": fill}
-    except Exception:  # noqa: BLE001
-        return None
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc)}
 
 
 def _resolve_bbox(bbox: Optional[List[float]], lon: Optional[float], lat: Optional[float],
@@ -315,7 +316,10 @@ def _resolve_bbox(bbox: Optional[List[float]], lon: Optional[float], lat: Option
         return _mercator_square(float(lon), float(lat), buffer_m)
     if file_id:
         info = _vector_extent(file_id)
-        if info and info["shaped"] and not polygon_extent_ok:
+        if "error" in info:
+            return {"error": f"could not read a geographic extent from {file_id}: {info['error']}",
+                    "hint": "Pass bbox=[minlon, minlat, maxlon, maxlat], or lon/lat for a point."}
+        if info["shaped"] and not polygon_extent_ok:
             # Observed: asked for "the embeddings for the area with geoid 17031330100", the
             # agent called BOTH embed_zones and this tool, and reported this one — because a
             # bbox tool that accepts a file_id looks like the direct answer. It embedded the
@@ -335,10 +339,7 @@ def _resolve_bbox(bbox: Optional[List[float]], lon: Optional[float], lat: Option
                             "will then be of that rectangle, wider than the shape, and the answer "
                             "should say so.",
                     "bounding_box": info["bounds"]}
-        if info:
-            return info["bounds"]
-        return {"error": f"could not read a geographic extent from {file_id}",
-                "hint": "Pass bbox=[minlon, minlat, maxlon, maxlat], or lon/lat for a point."}
+        return info["bounds"]
     return {"error": "no region given",
             "hint": "Pass ONE of: bbox=[minlon, minlat, maxlon, maxlat] (what the map's Region "
                     "tool produces), lon+lat for a point, or file_id of an uploaded layer."}
@@ -1219,7 +1220,10 @@ def make_rs_embed_tools(default_input_file_ids: Optional[List[str]] = None) -> L
         loaded, problems = [], []
         for fid in ids:
             try:
-                with np.load(resolve_file_id(fid), allow_pickle=False) as z:  # see read_manifest
+                path = resolve_file_id(fid)
+                if not zipfile.is_zipfile(path):
+                    raise ValueError("it is not an embedding package (.npz)")
+                with np.load(path, allow_pickle=False) as z:  # see read_manifest
                     keys = [k for k in z.files if k.startswith("grid__")]
                     entry = {"file_id": fid,
                              "grids": {k[len("grid__"):]: np.asarray(z[k], dtype=np.float32)

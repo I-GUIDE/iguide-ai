@@ -5,8 +5,10 @@ They return compact summaries instead of full GeoJSON to avoid context overflow.
 """
 
 import datetime as _dt
+import io
 import json
 from typing import Dict, List, Any
+from urllib.request import urlopen
 import pandas as pd
 import geopandas as gpd
 
@@ -59,7 +61,9 @@ def load_chicago_community_areas(force_reload: bool = False) -> Dict[str, Any]:
         "https://raw.githubusercontent.com/RandomFractals/ChicagoCrimes/refs/heads/"
         "master/data/chicago-community-areas.geojson"
     )
-    gdf = gpd.read_file(url)
+    # Downloaded here, because GDAL makes no web request in our processes (agent_runtime/gdal_formats.py).
+    with urlopen(url, timeout=60) as reply:
+        gdf = gpd.read_file(io.BytesIO(reply.read()))
 
     # Cache for local use
     _dataframe_cache['chicago_community_areas'] = gdf

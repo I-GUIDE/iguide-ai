@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import socket
 import sys
@@ -357,6 +358,7 @@ def test_a_change_to_the_profile_is_tried_as_the_change_has_it(monkeypatch):
     monkeypatch.setenv("AGENT_MAX_TURNS_PER_USER", "3")
     env = admin_try.environment({"tree": "/work", "run": "/try", "door": "/door", "exec": "/w/exec"}, False)
     assert "AGENT_CREATE_ROLE" not in env and "AGENT_MAX_TURNS" not in env
+    assert "GDAL_SKIP" in os.environ and "GDAL_SKIP" not in env, "the changed code says what it may open"
     assert env["AGENT_MAX_TURNS_PER_USER"] == "3" and env["AGENT_PROFILE"].startswith("{")
 
 

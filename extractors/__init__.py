@@ -17,6 +17,8 @@ contract and follow-on implementation order.
 
 from __future__ import annotations
 
+import agent_runtime  # noqa: F401 - it sets what GDAL may open, before anything here can load it
+
 SCHEMA_VERSION = 1
 
 __all__ = ["SCHEMA_VERSION"]

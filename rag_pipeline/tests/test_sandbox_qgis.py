@@ -20,7 +20,7 @@ import pytest
 
 from agent_runtime import admin_containers as ac
 from agent_runtime import code_execution as ce
-from agent_runtime import file_store, identity
+from agent_runtime import file_store, gdal_formats, identity
 from rag_pipeline import qgis_job
 from rag_pipeline.qgis_headless_tools import qgis_processing_run_tool
 from rag_pipeline.qgis_job import Job
@@ -108,6 +108,7 @@ def test_a_child_is_given_what_qgis_reads_and_no_setting_of_the_agents(at_home, 
     seen = set(run(INPUT=a_file(), OUTPUT="x.gpkg")["results"]["ENVIRONMENT"])
     assert {"PATH", "GDAL_DATA", "QGIS_PREFIX_PATH", "QT_QPA_PLATFORM", "TMPDIR"} <= seen
     assert not {name for name in seen if name.startswith(("AGENT", "LUMEN", "OPENSEARCH", "CLAUDE", "HTTP"))}, seen
+    assert set(gdal_formats.SETTINGS) <= set(os.environ) and not set(gdal_formats.SETTINGS) & seen, "what this process may open"
     # Python's own switches come along, for the developer whose QGIS needs them.
     assert not {name for name in seen if not qgis_job._QGIS_READS.fullmatch(name)
                 and name not in ("TMPDIR", "TEMP", "TMP", "XDG_RUNTIME_DIR", "__CF_USER_TEXT_ENCODING")}, seen
