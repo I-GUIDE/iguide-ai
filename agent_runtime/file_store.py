@@ -833,7 +833,7 @@ def save_uploaded_file(file_storage: FileStorage) -> Dict[str, Any]:
     return _with_public_url(_write_record(record))
 
 
-def _output_to_replace(safe_name: str) -> Optional[Dict[str, Any]]:
+def _output_to_replace(safe_name: str, workspace_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """The record ``overwrite=True`` may reuse: an output named ``safe_name`` that THIS
     conversation wrote for THIS caller, the newest if there are several. None otherwise.
 
@@ -844,7 +844,8 @@ def _output_to_replace(safe_name: str) -> Optional[Dict[str, Any]]:
     the conversation that made it. find_files was scoped to the conversation and the owner; this
     scan never was.
 
-    Which records qualify is may_replace's rule, which a write by path follows too.
+    Which records qualify is may_replace's rule, which a write by path follows too. With
+    ``workspace_path``, only an earlier copy of that same file does (stage 398).
     """
     session = current_session()
     if not session:
@@ -856,6 +857,8 @@ def _output_to_replace(safe_name: str) -> Optional[Dict[str, Any]]:
         except Exception:  # noqa: BLE001 - a half-written record must not break a write
             continue
         if record.get("filename") != safe_name or not may_replace(record):
+            continue
+        if workspace_path and record.get("workspace_path") != workspace_path:
             continue
         try:
             mtime = _record_path(record).stat().st_mtime
@@ -907,6 +910,7 @@ def create_output_file_from_path(
     overwrite: bool = False,
     content_key: Optional[str] = None,
     layer_source_key: Optional[str] = None,
+    workspace_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     maybe_sweep_expired_files()
     source = Path(source_path).expanduser().resolve()
@@ -915,7 +919,7 @@ def create_output_file_from_path(
     require_room(source.stat().st_size)
 
     safe_name = secure_filename(filename or source.name or "agent_output.bin") or "agent_output.bin"
-    existing_record = _output_to_replace(safe_name) if overwrite else None
+    existing_record = _output_to_replace(safe_name, workspace_path) if overwrite or workspace_path else None
 
     if existing_record:
         file_id = str(existing_record["file_id"])
@@ -948,6 +952,10 @@ def create_output_file_from_path(
     # drawing this copy again restyles that layer instead of adding a second one.
     if layer_source_key:
         record["layer_source_key"] = str(layer_source_key)
+    # Where the conversation's working folder has the file this is a copy of (a notebook, stage 398). The next copy
+    # replaces this one, and no other file of that name.
+    if workspace_path:
+        record["workspace_path"] = str(workspace_path)
     return _with_public_url(_write_record(_with_lineage(record, target)))
 
 

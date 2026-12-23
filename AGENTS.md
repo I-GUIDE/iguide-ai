@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8299 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8310 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -1230,6 +1230,10 @@ asks, so what reads `identity.current_user()` answers there for nobody: pass the
 does. Every plugin has a
 settings page in the Tools tab (stage 193.12), and a user may allow a host a plugin declared for that
 plugin only (`user_skills.set_plugin_hosts`, `allow_hosts`), within their level and the deployment's.
+
+**A conversation's working folder goes after 72 hours without use.** So whatever a user makes there has a
+copy in the file store. A notebook's is made by `keep` (stage 398) after each change. A new way to change
+one calls it, or the change is lost on the fourth day.
 
 **A kernel is somebody's** (stage 396). To make room, `live_kernels` ends a person's own idle kernel, or
 somebody else's that nobody used for five minutes, never one that runs a cell. Whatever ends a kernel

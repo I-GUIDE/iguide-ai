@@ -421,6 +421,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 395 | [The agent's data can be backed up and brought back](#stage-395) | 2026-12-23 | Nothing copied what users had made: a lost volume was the end of it. And a process that ran for weeks kept up to 1.7 GB of old conversations in memory beside their logs |
 | 396 | [Each person has two notebook kernels, and none can use up the server](#stage-396) | 2026-12-23 | Whoever started a seventh kernel ended somebody else's, a running cell included, and what a cell printed or wrote had no limit |
 | 397 | [An entry that the knowledge base does not have names the next step](#stage-397) | 2026-12-23 | "Not found" and "0 results" read as "the platform does not have it", also where nothing was ever extracted or the store did not answer |
+| 398 | [A notebook outlives its conversation's working folder](#stage-398) | 2026-12-23 | The folder goes after 72 hours without use, and every change to a notebook went with it: the agent then opened the file as it was first attached, or none |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32883,3 +32884,29 @@ It was tried on a real Postgres: empty, with one element, and stopped.
 
 **Tests.** `test_agent_kb_says_what_to_do.py` (9). All 16 deliberate mistakes are noticed. The suite: 8,299 and 169 passed, and 8,490 with the browser and the other folders in
 the way CI runs it, on Linux.
+
+## Stage 398 — A notebook outlives its conversation's working folder {#stage-398}
+
+**What was wrong.** A notebook is edited and run in its conversation's working folder, and that folder is removed after 72 hours without use. Someone who worked on a notebook on
+Friday and came back on Tuesday still saw it in the pane, because the browser keeps what it showed. But the agent had it no more. A notebook that the agent had written was gone,
+and an attached one was copied in again as it was first attached, without the edits and the outputs. Nothing said so. It was found while the user guide was written, by asking
+what to tell people about where their notebook is.
+
+**What happens now.** Each change copies the notebook into the conversation's files (`keep` in the notebook plugin): an edit, a run and a cell run in the pane. It is one file,
+replaced each time, with the path of the notebook in its record (`workspace_path`). When the working folder has no such notebook, that copy is taken first, before the file that
+was attached. A notebook in a folder goes back to that folder.
+
+- The attached file itself is never changed, and neither is a notebook that the agent had offered as a download: only the copy made before is replaced. If a file of the same name
+is attached later, that is the newer one and is taken.
+
+- The copy counts towards what a person may keep and goes with the conversation's files. Where there is no room for it, the edit is made all the same, and its result says that no
+lasting copy could be made.
+
+- Without a conversation, nothing is kept: the file would be nobody's, and everybody would find it.
+
+**What it costs.** An edit takes about 0.1 s in a store with 8,000 files, because the store has no index and is read through to find the copy that is replaced.
+
+**What it leaves.** Other files in the working folder still go after 72 hours. What a run writes there is stored as a download when it is written, and so are the first ten files
+of a cell's run.
+
+**Tests.** `test_notebook_is_kept.py` (11). All 13 deliberate mistakes made a test fail. The full suite passes, run on stages 398 to 400 together (8,517 tests).

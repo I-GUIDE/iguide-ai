@@ -93,6 +93,30 @@ def save(path: Path, nb: Dict[str, Any]) -> None:
     path.write_text(json.dumps(nb, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def keep(path: Path, rel: str) -> Dict[str, str]:
+    """Copy the notebook ``rel`` into the conversation's files, over the copy kept before. Its working folder goes
+    when the conversation is not used for three days, and what the user changed used to go with it (stage 398).
+    Returns what the result has to say when that did not work, and nothing when it did."""
+    from agent_runtime.file_store import StoreFull, create_output_file_from_path, current_session
+
+    if not current_session():               # nobody's file: no conversation would find it again
+        return {}
+    try:
+        create_output_file_from_path(path, filename=rel, workspace_path=rel)
+    except (StoreFull, OSError) as exc:
+        return {"not_kept": f"the notebook is saved for now, but no lasting copy of it could be made: {exc}"}
+    return {}
+
+
+def _kept(name: str) -> Optional[Dict[str, Any]]:
+    """The copy ``keep`` made of the notebook ``name`` (its path or its file's name), unless a file of that name
+    came to the conversation later."""
+    from agent_runtime.file_store import conversation_files
+
+    return next((r for filename, r in conversation_files().items()
+                 if r.get("workspace_path") and name in (r["workspace_path"], filename)), None)
+
+
 def new_cell(cell_type: str, source: str) -> Dict[str, Any]:
     if cell_type not in ("code", "markdown", "raw"):
         raise NotebookError(f"cell_type {cell_type!r} is not one of code, markdown, raw")
@@ -318,7 +342,7 @@ def list_notebooks(workspace: Optional[Path]) -> List[Dict[str, Any]]:
         owner = current_owner()
         for record in find_files(suffix=".ipynb", session=session, include_unowned=False,
                                  limit=LIST_LIMIT):
-            name = str(record.get("filename") or "")
+            name = str(record.get("workspace_path") or record.get("filename") or "")
             if (name and name not in found and record.get("session") == session
                     and record_owner(record) == owner):
                 found[name] = {"path": name, "where": "conversation files",
@@ -366,8 +390,10 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
         from agent_runtime.file_store import get_file_record, resolve_file_id
 
         name = str(path).strip()
-        record = None
-        if re.fullmatch(r"file_[0-9a-f]{12}", name):
+        record = _kept(name)
+        if record is not None:
+            pass
+        elif re.fullmatch(r"file_[0-9a-f]{12}", name):
             ok, _refused = lex._readable_ids([name])
             record = get_file_record(name) if ok else None
         else:
@@ -383,7 +409,8 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
             raise NotebookError(
                 f"no notebook {name!r} in the working directory or among this conversation's "
                 "files; notebook_edit with action='insert' creates a new one")
-        filename = str(record.get("filename") or name)
+        record = _kept(str(record.get("filename"))) or record
+        filename = str(record.get("workspace_path") or record.get("filename") or name)
         if not filename.lower().endswith(".ipynb"):
             raise NotebookError(f"{name!r} is {filename!r}, not a notebook")
         dest = _target(filename)
@@ -431,6 +458,7 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
             save(target, nb)
         except (NotebookError, ValueError, OSError) as exc:
             return _fail(exc)
+        got.update(keep(target, _rel(target)))
         return json.dumps({"ok": True, "path": _rel(target), "cells_total": len(nb["cells"]), **got},
                           ensure_ascii=False)
 
@@ -491,6 +519,7 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
             after = load(target)
             report = run_report(after, run_id)
             save(target, after)                      # without the run marks
+            report.update(keep(target, rel))
             total = len(after["cells"])
         except NotebookError as exc:
             report = {"ran": [], "error": None, "notebook_error": str(exc)}

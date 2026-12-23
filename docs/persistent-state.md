@@ -588,6 +588,9 @@ goes with the kernel (stage 360). At most `AGENT_NOTEBOOK_KERNELS_MAX` (6) of th
 holds at most `AGENT_CODE_EXEC_DISK_MB` (4,000) and what its kernel writes in the two seconds between looks ([Stage 396](agent-architecture-changes.md#stage-396)).
 One whose agent ended without shutting it down stays until the sweep takes it.
 
+A notebook in a workspace also has a copy among the conversation's files, replaced with each change ([Stage 398](agent-architecture-changes.md#stage-398)).
+Its record's `workspace_path` says where it belongs. It outlives the sweep, and the next look at the notebook brings it back.
+
 Swept on `AGENT_CODE_EXEC_WS_TTL_HOURS` (default **72**), throttled to one walk per
 `SWEEP_INTERVAL_S` = 600 s because every `execute_code` resolves a workspace and globbing the root
 each time is pure waste. ~24 workspaces, 5.3 GB.

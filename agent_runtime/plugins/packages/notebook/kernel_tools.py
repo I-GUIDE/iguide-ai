@@ -151,7 +151,7 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
     from agent_runtime import code_execution as ce
     from agent_runtime import live_kernels, turn_control
 
-    from . import NotebookError, _range, cell_view, cells_named, load, save, source_of
+    from . import NotebookError, _range, cell_view, cells_named, keep, load, save, source_of
 
     nb = load(target)
     picked = [i for i in _range(cells, len(nb["cells"])) if nb["cells"][i].get("cell_type") == "code"
@@ -267,6 +267,8 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
         nb["cells"][i]["outputs"] = got["outputs"]
         nb["cells"][i]["execution_count"] = got["execution_count"]
     save(target, nb)
+    if "not_kept" in (kept := keep(target, rel)):
+        notes.append(kept["not_kept"])
     out: Dict[str, Any] = {
         "ok": bool(ran) and error is None and timed_out is None,
         "path": rel, "ran_cells": cells_named([i for i, _ in ran], len(nb["cells"])),
