@@ -63,7 +63,7 @@ python3 -m pytest rag_pipeline/tests/ -q
 python3 -m pytest tests/ -q
 ```
 
-Baseline is **7782 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **7821 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 without `ipykernel`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -1889,7 +1889,7 @@ many sessions move it in parallel. `snapshot` is the stable branch the deploymen
 what is live is always one named commit someone chose and tested. PRs still target `prototype`;
 nothing is committed to `snapshot` directly. To deploy, test a `prototype` commit, fast-forward
 `snapshot` to it (`git push origin <sha>:snapshot`, which refuses anything but a fast-forward;
-never force it), then `git pull --ff-only` on the VM and rebuild. Set up 2026-10-13 at the
+never force it), then `git pull --ff-only` and `deploy/update.py` on the VM. Set up 2026-10-13 at the
 user's request, at `345e6e5`, the commit the VM was already running.
 
 Runs as Docker Compose services behind nginx: `agent-api`, `mcp-server` and `embedding-server`, plus `agent-db` under the `extraction` profile (running on the VM since 2026-10-08) and `metadata-extraction-server` under the `ingestion` profile (not running). nginx terminates TLS and needs
@@ -1912,18 +1912,23 @@ state, and `py-spy` stacks for every thread. If you are debugging a hang, look t
 restarting anything, and never recover with `--force-recreate`: it deletes the container and the
 evidence with it. `journalctl -u iguide-agent-watchdog` is every decision it has made.
 
-**A recreate is an outage for whoever is mid-turn.** Changing `.env` (model, tier, cookie name)
-needs the container recreated, and that hard-stops every open SSE stream — an agent turn runs for
-tens of seconds to minutes. Switching the default model on 2026-10-02 cut off eight live turns:
-four 502s and four 200 streams truncated mid-answer, across the prod platform backend and real
-users, with nothing reported until a user complained hours later. Two habits prevent it. Wait until
-no turn is under way: `curl -s http://127.0.0.1:3500/health` counts them (`turns`: how many work, and
-how many wait for a place), and since stage 361 the page of one that was cut says so. A server from
-before that has no count; look for recent `POST /agent/chat/stream` lines in the nginx access log, or
-`Streaming agent chat` in the agent's journal without a matching `chat_traces` PUT. And use
-`docker compose up -d --no-deps --force-recreate agent-api`: without `--no-deps`, the same
-command also recreated `mcp-server` and `embedding-server`, and agent-api then waited on their
-health checks, lengthening the outage for a change that touched neither.
+**A recreate is an outage for whoever is mid-turn, so replace the agent with `deploy/update.py`**
+(stage 380; `docs/DEPLOYMENT.md`, section 5). A new image or a change of `.env` (model, tier, cookie
+name) needs the container recreated, and that ends every turn under way. Switching the default model
+on 2026-10-02 with a bare `docker compose` cut off eight live turns: four 502s and four 200 streams
+truncated mid-answer, across the prod platform backend and real users, with nothing reported until a
+user complained hours later. The command pauses the agent (`gateway/pause.py`), waits until `/health`
+of the agent and of the gateway counts no turn, and starts what has changed. A question that comes
+meanwhile is refused with `being_updated`, before anything is done for it, and the page sends it again.
+
+- **A new route on which a user waits for a turn or a tool** asks `pause.refusal()` first and is counted
+  by `pause.answering()`, or an update cuts it.
+- Name a service to replace it alone (`deploy/update.py --no-build agent-api`). On 2026-10-02 `mcp-server` and
+  `embedding-server` were recreated as well, and agent-api waited on their health checks for a change that touched neither.
+- An agent from before that stage cannot be paused, and one from before stage 361 has no count. For those look
+  for recent `POST /agent/chat/stream` lines in the nginx access log, or `Streaming agent chat` in the
+  agent's journal without a matching `chat_traces` PUT.
+
 **The images install through `constraints.txt`, the deployed image's own `pip freeze`.** Every
 `pip install` in `rag_pipeline/Dockerfile`, `MCP_server/Dockerfile` and
 `metadata-extraction-server/Dockerfile` passes `-c constraints.txt`, so a rebuild reproduces the

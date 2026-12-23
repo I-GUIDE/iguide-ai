@@ -12,6 +12,9 @@
 //   4. once the user may read it again, if they came back signed out;
 //   5. and a turn that a restart of the server cut must say so.
 //
+// A question that comes while the server is being updated waits for the new one, unless the user stops it or leaves the
+// conversation (stage 380).
+//
 // An edit is of one message of one conversation (stage 369): another one that is opened meanwhile keeps all its
 // messages, a question's choice is sent as it is, and files that could not be uploaded cost nothing.
 //
@@ -64,6 +67,9 @@ class Turn {
 
 const turns = new Map<string, Turn>();
 let signedOut = false, uploads = false;
+/** What the server answers a question with while it is being updated, and then while it is away. */
+let away: [number, string] | undefined;
+const UPDATING: [number, string] = [503, JSON.stringify({ error: 'The agent is being updated.', code: 'being_updated' })];
 /** The turn that was asked with `text`, once the page has sent it. */
 const sent = async (page: Page, text: string) => {
   for (let i = 0; i < 500; i += 1) {
@@ -73,11 +79,11 @@ const sent = async (page: Page, text: string) => {
   }
   throw new Error(`"${text}" was not sent`);
 };
-const asked = async (page: Page, text: string) => {
+const asks = async (page: Page, text: string) => {
   await page.locator('textarea').first().fill(text);
   await page.keyboard.press('Enter');
-  return sent(page, text);
 };
+const asked = async (page: Page, text: string) => { await asks(page, text); return sent(page, text); };
 const times = async (page: Page, words: string) => (await page.locator('.transcript').innerText()).split(words).length - 1;
 const steps = (page: Page, text: string) => page.getByText(`Looking at ${text}`);
 const answered = async (page: Page, text: string) => {
@@ -100,6 +106,7 @@ await drivePage('turns', ({ req, res, url, json }) => {
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
+      if (away) { res.writeHead(away[0]); res.end(away[1]); return; }
       const { turnKey, user_input, rewindTo } = JSON.parse(body);
       if (!turns.has(turnKey)) turns.set(turnKey, new Turn(turnKey, user_input, rewindTo));
       turns.get(turnKey)!.read(res, 0);
@@ -142,6 +149,33 @@ await drivePage('turns', ({ req, res, url, json }) => {
   await page.getByRole('button', { name: 'Send', exact: true }).waitFor();
   eq('a turn that a restart cut says so', await times(page, 'Answer to: cut'), 0);
 
+  away = UPDATING;
+  await asks(page, 'stopped while it waits');
+  const updating = page.locator('.tally', { hasText: 'The agent is being updated.' });
+  await updating.waitFor();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'New conversation' }).click();
+  await asks(page, 'left while it waits');
+  await updating.waitFor();
+  await opens(page, 'reloaded');
+  await page.getByText('Stopped').first().waitFor();
+  await opens(page, 'left while it waits');
+  await page.getByText('Ask it again.').waitFor();
+  await opens(page, 'reloaded');
+  await page.getByText('Stopped').first().waitFor();
+  await asks(page, 'meanwhile');
+  await updating.waitFor();
+  away = [502, '<html>Bad Gateway</html>'];
+  await page.waitForTimeout(1500);                // the server is away when the question is sent again
+  away = undefined;
+  turn = await sent(page, 'meanwhile');
+  turn.answer();
+  await answered(page, 'meanwhile');
+  eq('a question that comes during an update is answered once, by the new server', await times(page, 'Answer to: meanwhile'), 1);
+  eq('  ...and one that its user stopped or left is not sent any more',
+    [...turns.values()].filter((t) => t.asked.includes('while it waits')).length, 0);
+
   await page.getByRole('button', { name: 'New conversation' }).click();
   turn = await asked(page, 'dropped');
   await begins(page, turn);
@@ -157,7 +191,7 @@ await drivePage('turns', ({ req, res, url, json }) => {
   turn.answer();
   await row(page, 'dropped').getByText('New answer').waitFor();
   eq('another conversation is shown as it was, and the Chats list says when the reply is there',
-    [await times(page, 'left'), await times(page, 'Stopped'), await times(page, 'The server restarted.')], [0, 0, 1]);
+    [await times(page, 'left'), await times(page, 'Stopped'), await times(page, 'The server restarted.')], [0, 1, 1]);
 
   signedOut = true;
   await opens(page, 'dropped');
@@ -177,7 +211,8 @@ await drivePage('turns', ({ req, res, url, json }) => {
   turn = await asked(page, 'more');
   turn.answer();
   await answered(page, 'more');
-  eq('and keeps every message of its own', [turn.rewindTo, await said(page)], [undefined, ['reloaded', 'cut', 'more']]);
+  eq('and keeps every message of its own', [turn.rewindTo, await said(page)],
+    [undefined, ['reloaded', 'cut', 'stopped while it waits', 'meanwhile', 'more']]);
 
   turn = await asked(page, 'which');
   turn.answer({ question: 'Which county?', options: [{ label: 'Polk' }, { label: 'Dallas' }] });
@@ -189,16 +224,16 @@ await drivePage('turns', ({ req, res, url, json }) => {
   turn.answer();
   await answered(page, 'Polk');
   eq('a choice is sent as it is, and what is in the box stays there',
-    [turn.rewindTo, (await said(page)).length, await inBox(page)], [undefined, 5, [['cut'], 'cut', 1]]);
+    [turn.rewindTo, (await said(page)).length, await inBox(page)], [undefined, 7, [['cut'], 'cut', 1]]);
 
   await page.locator('.box textarea').press('Enter');
   await page.getByText('The upload failed').waitFor();
   eq('a file that could not be uploaded costs no message, and the edit goes on',
-    [(await said(page)).length, await inBox(page)], [5, [['cut'], 'cut', 1]]);
+    [(await said(page)).length, await inBox(page)], [7, [['cut'], 'cut', 1]]);
   uploads = true;
   await page.locator('.box textarea').fill('cut and mended');
   await page.locator('.box textarea').dispatchEvent('keydown', { key: 'Enter', isComposing: true });
-  eq('the Enter that ends the composing of a character sends nothing', (await said(page)).length, 5);
+  eq('the Enter that ends the composing of a character sends nothing', (await said(page)).length, 7);
   await page.locator('.box textarea').press('Enter');
   turn = await sent(page, 'cut and mended');
   turn.answer();

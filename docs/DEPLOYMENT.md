@@ -143,18 +143,43 @@ wait on at most 40 of the server's 64. A client that sends no `turnKey` is diffe
 turn works or waits. So with such clients and more than about 24 places, raise `--threads` too (the `CMD` of `rag_pipeline/Dockerfile`, and
 the `gateway` service's command in `docker-compose.yml`).
 
-**Before a restart, wait until no turn is under way.** A restart ends them all, though since stage 361 each page says so.
+**To update, use `deploy/update.py`** on the machine that the agent runs on ([stage 380](agent-architecture-changes.md#stage-380)). A restart ends
+every turn under way, so this waits for them. It builds the images while the agent works, has it take no new question, lets the turns under way
+end, starts what has changed, and waits until the agent answers. Whoever asks something meanwhile reads that the agent is being updated, and the
+page sends the question again until it is answered.
 
 ```bash
-until curl -s http://127.0.0.1:3500/health | grep -Eq '"turns": ?\{"waiting": ?0, ?"working": ?0\}'; do sleep 5; done
+git pull --ff-only
 ```
 
 ```bash
-docker compose up -d --no-deps --force-recreate agent-api
+deploy/update.py
 ```
 
-The same count holds for a restart of the gateway's front, which relays these turns. Without `--no-deps` the services that
-agent-api depends on are recreated as well, and the outage is longer.
+- **After a change of `.env` alone** leave the build out: `deploy/update.py --no-build`. Name a service to replace only that one, as in
+  `deploy/update.py --no-build agent-api`. The services that it depends on are then left as they are, and the outage is shorter.
+- **Behind the gateway, `.env` has to name the gateway's files and its profile.** The command knows what `docker compose` knows in this checkout. Without
+  these lines it says that the gateway is missing, and changes nothing.
+
+  ```bash
+  COMPOSE_FILE=docker-compose.yml:docker-compose.gateway.yml:docker-compose.gateway-secrets.yml
+  COMPOSE_PROFILES=gateway
+  ```
+
+- **If the turns do not end within 35 minutes** (`--wait`), nothing is changed, and the agent takes questions again. `--now` ends them without waiting.
+- **It does not wait for** an admin's run, which the next server takes up, for an upload, or for a live notebook kernel, whose variables are lost.
+- **An agent from before stage 380 cannot be paused.** The command says so and changes nothing. For that one update build first, wait for a moment
+  without a turn, and use `--now`. (An agent from before stage 361 does not count its turns either. Look in its journal for one that has not ended.)
+
+  ```bash
+  docker compose build
+  ```
+
+  ```bash
+  until curl -s http://127.0.0.1:3500/health | grep -Eq '"turns": ?\{"waiting": ?0, ?"working": ?0\}'; do sleep 5; done; deploy/update.py --no-build --now
+  ```
+
+A restart by other means (`docker compose restart`, the watchdog, a reboot) ends the turns under way, and their pages say so.
 
 ---
 
@@ -213,9 +238,9 @@ code connects to, does not hold the model keys.
 - **Put no password inside a URL setting** (`https://user:password@host`). Secrets are recognised by
   the variable's name.
 - **agent-api stops being root.** `shared-files`, which runs once at each `up` and ends, gives `appuser`
-  what root wrote in the file store and in `/tmp/iguide_codeexec`. Check that no turn is running
-  first, as before any recreate: what the old agent-api writes after that step stays root's until the
-  next `up`. Going back to `docker-compose.yml` alone needs nothing, since root can write either.
+  what root wrote in the file store and in `/tmp/iguide_codeexec`. Use `deploy/update.py`
+  ([section 5](#5-single-worker-deliberately)), so that no turn is under way then: what the old agent-api writes after that
+  step stays root's until the next `up`. Going back to `docker-compose.yml` alone needs nothing, since root can write either.
 - **Admin mode's images are named for both services** (stage 353). Behind the gateway code-exec starts the containers that
   check, open and try a change, and the browser that opens a draft's page. `.env` gives `AGENT_ADMIN_TEST_IMAGE`,
   `AGENT_ADMIN_FRONTEND_IMAGE` and `AGENT_VIEW_CHECK_IMAGE` to agent-api and to code-exec, so set them there, build the images on

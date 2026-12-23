@@ -514,7 +514,7 @@ export async function uploadFiles(files: File[], cfg: AgentConfig, threadId?: st
 async function describeError(res: Response): Promise<string> {
   const raw = await res.text().catch(() => '');
   try { const j = JSON.parse(raw); return `HTTP ${res.status}: ${j.error || j.message || raw}`; }
-  catch { return `HTTP ${res.status}: ${raw || res.statusText}`; }
+  catch { return `HTTP ${res.status}: ${(/^\s*</.test(raw) ? '' : raw) || res.statusText || 'no answer from the agent'}`; }
 }
 
 /** What reading a turn needs, whether it is sent or taken up again. */
@@ -601,7 +601,10 @@ const eventsOf = (key: string, cfg: AgentConfig) => (after: number, signal: Abor
 /** A response's stream, or the reason why there is none. */
 async function streamOf(r: Response): Promise<ReadableStream<Uint8Array>> {
   if (isAuthStatus(r.status)) throw await authErrorFrom(r);
-  if (r.status >= 500) throw new Unavailable(await describeError(r));
+  if (r.status >= 500) {
+    const said = await r.clone().json().catch(() => null);
+    throw new Unavailable(await describeError(r), said?.code === 'being_updated');
+  }
   if (!r.ok || !r.body) throw new Error(await describeError(r));
   return r.body;      // narrowed here; a Response would lose it crossing the await
 }
@@ -807,7 +810,8 @@ async function receive(from: TurnSource, opts: TurnOpts, h: StreamHandlers): Pro
 
   await readTurn(from, {
     onBlock: handleBlock, signal: opts.signal, begun: () => begun,
-    onLost: () => h.onTrace?.({ text: 'The connection was lost. Trying again…', kind: 'warn' }),
+    onLost: (updating) => h.onTrace?.({ kind: 'warn', text: updating
+      ? 'The agent is being updated. Stay in this conversation, and your question is sent when it is back.' : 'The connection was lost. Trying again…' }),
   });
   state.downloads = [...downloads.values()];
   return state;

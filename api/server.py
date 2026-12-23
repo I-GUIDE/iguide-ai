@@ -27,7 +27,7 @@ from api import internal_routes as _internal_routes  # gateway G3a; inert unless
 # Gateway G3e: who the caller is, and what a chat request means, live in the gateway
 # (gateway/signin.py, gateway/request_contract.py) and are imported back, so the routes below
 # read as they did. A new sign-in or request rule goes there, not here.
-from gateway import turn_jobs
+from gateway import pause, turn_jobs
 from gateway.request_contract import (DEMO_MODEL_DEFAULT, DEMO_PROVIDER_DEFAULT,  # noqa: F401
                                       PERSISTENT_MEMORY_ENV, _assert_chat_memory_owner,
                                       _client_may_choose_the_model, _coalesce, _cors_origins, cors_allowed_origins,
@@ -605,7 +605,10 @@ def health():
               type: object
               description: How many turns work now, and how many wait for a place. A restart cuts them.
     """
-    return jsonify({"status": "healthy", "service": "rag-pipeline", "turns": turn_control.places()}), 200
+    turns = turn_control.places()
+    # A turn that has done its work still has its answer to save and to send.
+    turns["working"] = max(turns["working"], pause.under_way() - turns["waiting"])
+    return jsonify({"status": "healthy", "service": "rag-pipeline", "turns": turns}), 200
 
 
 # Read relative to the repository root, which is /app in the agent-api image, so the page is a
@@ -1612,6 +1615,7 @@ app.register_blueprint(_plugin_prefs_blueprint(_personal_caller))
 
 
 @app.route("/agent/plugins/<plugin_id>/run", methods=["POST"])
+@pause.answering()
 def run_panel_tool(plugin_id: str):
     """A panel button that runs one of its plugin's own tools (stage 187,
     ``agent_runtime/panel_run.py``). ``{tool, args, threadId, approve?}``: only a call a button
@@ -1632,6 +1636,8 @@ def run_panel_tool(plugin_id: str):
                                    "use_persistent_memory": _persistent_memory_allowed()})
     except MemoryAccessDenied:
         return jsonify({"error": "Conversation not found"}), 404
+    if paused := pause.refusal():
+        return paused
     user_token = identity.set_user(user)
     session_token = set_file_store_session(thread_id)
     try:
@@ -2124,6 +2130,7 @@ responses:
 
 
 @app.route('/agent/chat', methods=['POST'])
+@pause.answering()
 def agent_chat():
     """Run one turn of the agent and answer when it is done.
 
@@ -2163,6 +2170,10 @@ def agent_chat():
         description: The caller's use for today is spent (`daily_limit`). `resets_at` says when the next day begins.
       500:
         description: The turn failed. `error` says how, sometimes with `diagnostics`.
+      503:
+        description: >-
+          The agent is being updated and takes no new question now (`code` is `being_updated`). Nothing
+          was begun, so send the same request again, after the seconds that `Retry-After` names.
     """
     try:
         # Identity first: it can satisfy the credential check on its own, and running the key
@@ -2189,6 +2200,8 @@ def agent_chat():
         _limit_refusal = _daily_limit_refusal(_request_user)
         if _limit_refusal:
             return jsonify(_limit_refusal), 429
+        if paused := pause.refusal():
+            return paused
 
         logger.info(f"Processing agent chat: {user_query[:100]}...")
         # Bind the conversation for the whole turn, so every file a tool writes records who
@@ -2427,6 +2440,10 @@ def agent_chat_stream():
         description: Not signed in, not allowed, or a wrong key. `reason` or `error` says which.
       404:
         description: The `turnKey` names a turn of somebody else.
+      503:
+        description: >-
+          The agent is being updated and takes no new question now (`code` is `being_updated`). Nothing
+          was begun, so send the same request again, after the seconds that `Retry-After` names.
     definitions:
       AgentChatRequest:
         type: object
@@ -2654,6 +2671,9 @@ def agent_chat_stream():
                 mimetype="text/event-stream",
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
             )
+        # A turn that has begun is not a new one: its page lost the connection, and asks for it again.
+        if not turn_jobs.begun(data, _request_user) and (paused := pause.refusal()):
+            return paused
 
         logger.info(f"Streaming agent chat: {user_query[:100]}...")
         _stream_chat_only = _request_chat_only(data)
@@ -2926,9 +2946,14 @@ def agent_chat_stream():
                 single_loop.reset_requested(stream_loop_token)
                 stream_plugin_request_undo()
                 create_mode.reset(stream_create_token)
+
+        def answered():
+            with pause.answering():
+                yield from generate()
+
         # A turn whose page may leave it and come back runs on its own thread (gateway/turn_jobs.py).
-        return turn_jobs.respond(data, _request_user, generate) or Response(
-            stream_with_context(generate()),
+        return turn_jobs.respond(data, _request_user, answered) or Response(
+            stream_with_context(answered()),
             mimetype="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",

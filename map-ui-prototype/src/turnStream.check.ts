@@ -3,6 +3,7 @@
  * A connection breaks where no developer sees it: a laptop sleeps, a proxy gives up, the server is replaced. Read
  * wrongly, the page repeats events, loses the answer, asks the question twice, or waits for ever.
  */
+import { streamChat, type AgentConfig } from './agentClient';
 import { NoSuchTurn, readTurn, TIMES, Unavailable, type TurnReader } from './turnStream';
 
 let bad = 0;
@@ -40,7 +41,7 @@ function body({ sends, then }: Conn, signal: AbortSignal): ReadableStream<Uint8A
 function turn(steps: (Conn | Error)[], opts: { keyed?: boolean; resumed?: boolean; signal?: AbortSignal; onBlock?: (b: string) => void } = {}) {
   const calls: string[] = [];
   const heard: string[] = [];
-  let lost = 0;
+  const told: string[] = [];
   let open = 0;
   let begun = false;
   const answer = (call: string) => async (signal: AbortSignal) => {
@@ -54,14 +55,14 @@ function turn(steps: (Conn | Error)[], opts: { keyed?: boolean; resumed?: boolea
   };
   const to: TurnReader = {
     onBlock: (b) => { const name = /event: (\w+)/.exec(b)![1]; heard.push(name); begun ||= name === 'turn'; opts.onBlock?.(b); },
-    onLost: () => { lost += 1; },
+    onLost: (updating) => { told.push(updating ? 'updating' : 'lost'); },
     begun: () => begun, signal: opts.signal, times: FAST,
   };
   const done = readTurn({
     ask: opts.resumed ? undefined : answer('ask'),
     read: opts.keyed === false ? undefined : (after, signal) => answer(`after ${after}`)(signal),
   }, to).then(() => 'read', (e: Error) => `${e.name}: ${e.message}`);
-  return { calls, heard, done, lost: () => lost, open: () => open };
+  return { calls, heard, done, told, lost: () => told.length, open: () => open };
 }
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -79,6 +80,8 @@ eq('a character cut in two by the network is whole', [await t.done, text.include
 t = turn([conn('break', ev(1, 'turn'), ev(2, 'tool_call')), conn('close', ev(3, 'answer'), END)]);
 eq('a broken connection is taken up after the last event', [await t.done, t.calls], ['read', ['ask', 'after 2']]);
 eq('  ...no event comes twice, and the page is told once', [t.heard, t.lost()], [['turn', 'tool_call', 'answer'], 1]);
+t = turn([conn('break', ev(1, 'turn')), conn('break', ev(2, 'tool_call')), conn('close', ev(3, 'answer'), END)]);
+eq('  ...and told again when it breaks again', [await t.done, t.lost()], ['read', 2]);
 
 t = turn([conn('break', ev(1, 'turn')), new TypeError('Failed to fetch'), new Unavailable('HTTP 502'), new TypeError('Failed to fetch'),
           new TypeError('Failed to fetch'), conn('close', ev(2, 'answer'), END)]);
@@ -99,8 +102,23 @@ t = turn([new TypeError('Failed to fetch'), conn('close'), conn('close', ev(1, '
 eq('a request that reached nobody is sent again', [await t.done, t.calls, t.heard], ['read', ['ask', 'ask', 'ask'], ['turn', 'answer']]);
 t = turn([new TypeError('Failed to fetch'), new TypeError('Failed to fetch'), new TypeError('Failed to fetch')]);
 eq('  ...and not for ever', [await t.done, t.calls.length], ['TypeError: Failed to fetch', 3]);
+const waits = Array.from({ length: TIMES.asks - 1 }, (_, i) => TIMES.waitMs[Math.min(i, TIMES.waitMs.length - 1)]);
+eq('  ...but for longer than a server takes to start', waits.reduce((all, ms) => all + ms) >= 60_000, true);
 t = turn([new Error('HTTP 429: the daily limit is used up')]);
 eq('a refusal is not asked again', [await t.done, t.calls.length], ['Error: HTTP 429: the daily limit is used up', 1]);
+
+// --- a server that is being updated -------------------------------------------------------------
+const updating = () => new Unavailable('HTTP 503: The agent is being updated.', true);
+t = turn([updating(), updating(), updating(), updating(), new Unavailable('HTTP 502'), new TypeError('Failed to fetch'),
+          conn('close', ev(1, 'turn'), ev(2, 'answer'), END)]);
+eq('a question that comes during an update is sent until it is answered', [await t.done, t.calls.length, t.heard], ['read', 7, ['turn', 'answer']]);
+eq('  ...and the page is told once, and not of a lost connection too', t.told, ['updating']);
+t = turn([updating(), new Unavailable('HTTP 502'), new Unavailable('HTTP 502'), new Unavailable('HTTP 502')]);
+eq('  ...but not for ever by a server that does not come back', [await t.done, t.calls.length], ['Error: HTTP 502', 4]);
+t = turn([new TypeError('Failed to fetch'), updating(), conn('close', ev(1, 'turn'), END)]);
+eq('a page that lost the connection first is told both', [await t.done, t.told], ['read', ['lost', 'updating']]);
+t = turn([updating()], { keyed: false });
+eq('a turn without a key is not sent again', [await t.done, t.calls.length], ['Error: HTTP 503: The agent is being updated.', 1]);
 
 // --- a turn taken up from a record --------------------------------------------------------------
 t = turn([conn('close', ev(1, 'turn'), ev(2, 'answer'), END)], { resumed: true });
@@ -143,8 +161,43 @@ await t.done;
 await pause(20);
 eq('  ...and so it is with a turn that was asked for before', [t.heard, t.open()], [['turn'], 0]);
 
+stop = new AbortController();
+t = turn([updating(), updating(), updating(), updating(), updating(), updating(), updating()], { signal: stop.signal });
+await pause(3);
+stop.abort();
+await t.done;
+const sent = t.calls.length;
+await pause(20);
+eq('a question that waits for an update is not sent once its page stops listening', [t.calls.length - sent, sent < 7], [0, true]);
+
+stop = new AbortController();
+t = turn([updating(), conn('silence', ev(1, 'status')), conn('silence', ev(2, 'turn'))], { signal: stop.signal });
+await pause(10);
+stop.abort();
+await t.done;
+eq('  ...and a try that was on its way is held like any other', t.open(), 1);
+await pause(90);
+eq('  ...until the turn has begun', [t.heard, t.open()], [['status', 'turn'], 0]);
+
 t = turn([conn('silence', ev(1, 'turn'))], { onBlock: () => { throw new TypeError('a mistake in the page'); } });
 eq('a mistake in handling an event is not a lost connection', [await t.done, t.calls], ['TypeError: a mistake in the page', ['ask']]);
+
+// --- the answers themselves, read by the page's client -------------------------------------------
+async function asks(turnKey: string | undefined, ...answers: Response[]) {
+  const told: string[] = [];
+  (globalThis as unknown as { fetch: unknown }).fetch = async () => answers.shift()!;
+  const done = await streamChat('q', { threadId: 't', turnKey }, { endpoint: '/agent/chat/stream', apiKey: '' } as AgentConfig,
+                                { onTrace: (l) => told.push(l.text) }).then((r) => r.answer, (e: Error) => e.message);
+  return [done, told];
+}
+const updated = () => new Response(JSON.stringify({ error: 'The agent is being updated.', code: 'being_updated' }), { status: 503 });
+eq('the page knows by its code that the server is being updated, and says so',
+   await asks('turn-0123456789abcdef', updated(), new Response(`${ev(1, 'turn')}event: result\ndata: {"answer":"two dams"}\n\n${END}`)),
+   ['two dams', ['The agent is being updated. Stay in this conversation, and your question is sent when it is back.']]);
+eq("a proxy's page about an error is not shown as one",
+   [await asks(undefined, new Response('<html>nginx</html>', { status: 502, statusText: 'Bad Gateway' })),
+    await asks(undefined, new Response('\n<!doctype html>', { status: 504 }))],
+   [['HTTP 502: Bad Gateway', []], ['HTTP 504: no answer from the agent', []]]);
 
 if (bad) { console.log(`${bad} check(s) FAILED`); process.exit(1); }
 console.log('all turn stream checks passed');

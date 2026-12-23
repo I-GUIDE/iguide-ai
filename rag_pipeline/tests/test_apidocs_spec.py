@@ -29,6 +29,7 @@ import api.server as server  # noqa: E402
 from agent_runtime import client_profile, plugins, search_methods, single_loop  # noqa: E402
 from agent_runtime.executor_factory import REASONING_EFFORTS  # noqa: E402
 from agent_runtime.plugins.manifest import HOST_REQUEST_FIELDS  # noqa: E402
+from gateway import pause  # noqa: E402
 
 #: Fields that the chat routes read and the page leaves out on purpose.
 LEFT_OUT = {
@@ -227,6 +228,12 @@ def test_the_codes_of_an_error_are_described():
         written |= set(re.findall(r'"code": "([a-z_]+)"', (ROOT / path).read_text(encoding="utf-8")))
     assert written >= {"busy", "turn_cut"}          # the pattern still finds them
     assert {code for code in written if f"`{code}`" not in _chat_text()} == set()
+
+
+@pytest.mark.parametrize("path", ["/agent/chat", "/agent/chat/stream"])
+def test_the_answer_of_an_agent_that_is_being_updated_is_described(path):
+    said = _spec()["paths"][path]["post"]["responses"]["503"]["description"]
+    assert f"`{pause.SAID['code']}`" in said and "`Retry-After`" in said
 
 
 @pytest.mark.parametrize("path", ["/agent/chat", "/agent/chat/stream"])

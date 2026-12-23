@@ -58,7 +58,7 @@ import os
 from contextvars import ContextVar
 from typing import Any, Callable, Iterable, Iterator, Optional
 
-from flask import Blueprint, Response, abort, request
+from flask import Blueprint, Response, abort, make_response, request
 
 from agent_runtime import pushed_memory
 
@@ -233,7 +233,7 @@ def make_blueprint(stream_view: Callable[[], Response]) -> Blueprint:
         try:
             # The view decides everything before it returns its streaming response; the caller
             # is captured then, so the variable is needed only for the duration of this call.
-            response = stream_view()
+            response = make_response(stream_view())     # a refusal is a tuple, not a response
         finally:
             _FORWARDED.reset(token)
         if pushed is not None:

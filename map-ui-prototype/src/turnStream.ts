@@ -16,8 +16,9 @@ export interface TurnSource {
 
 export interface TurnReader {
   onBlock: (block: string) => void;
-  /** A connection broke, and the turn is being taken up again. Said once until it is back. */
-  onLost?: () => void;
+  /** A connection broke, and the turn is being taken up again. Or the server is being updated, and the request is sent
+   *  again until it is back. Each is said once. */
+  onLost?: (updating: boolean) => void;
   /** Aborted when the page stops listening. */
   signal?: AbortSignal;
   /** Whether the server has begun the turn, as far as its events tell. */
@@ -26,7 +27,10 @@ export interface TurnReader {
 }
 
 /** The server cannot answer just now: it is starting, or a proxy finds nothing behind it. */
-export class Unavailable extends Error {}
+export class Unavailable extends Error {
+  /** `updating`: the server itself says that it is being updated (gateway/pause.py). It began nothing. */
+  constructor(message: string, readonly updating = false) { super(message); }
+}
 
 /** The server has no such turn, or no longer has it. */
 export class NoSuchTurn extends Error {}
@@ -34,8 +38,9 @@ export class NoSuchTurn extends Error {}
 export const TIMES = {
   /** A connection that brings nothing for this long is broken. The server sends a comment every 15 s. */
   quietMs: 60_000,
-  /** How often a request that reaches nobody is sent before its error is shown. */
-  asks: 4,
+  /** How often a request that reaches nobody is sent before its error is shown: for a minute and a half, which is
+   *  longer than the server takes to start. */
+  asks: 10,
   /** The waits between tries; the last one repeats. */
   waitMs: [1_000, 2_000, 4_000, 8_000, 15_000],
 };
@@ -59,12 +64,16 @@ async function follow(from: TurnSource, to: TurnReader): Promise<void> {
   const times = to.times ?? TIMES;
   // A page that stops listening before the turn has begun cannot know what became of it. So the request is held
   // until it has: then Stop has an id to cancel, and a page that comes back finds the turn.
-  const held = () => !!from.read && !to.begun?.();
+  let updating = false;     // the last request was refused for an update, so nothing became of it
+  const held = () => !!from.read && !updating && !to.begun?.();
   const done = () => !!to.signal?.aborted && !held();
   let last = 0;             // the newest event's number
   let heard = false;        // whether any event came
   let tries = 0;            // since the last one that did
+  let nobody = 0;           // how many of them, in a row, reached nobody
+  let told: boolean | undefined;      // what `onLost` was told
   while (!done()) {
+    updating = false;
     const conn = new AbortController();
     const leave = () => { if (done()) conn.abort(); };
     to.signal?.addEventListener('abort', leave);
@@ -101,6 +110,7 @@ async function follow(from: TurnSource, to: TurnReader): Promise<void> {
           if (!block.trim() || block.startsWith(':')) continue;
           heard = true;
           tries = 0;
+          told = undefined;
           last = Number(/^id: (\d+)$/m.exec(block)?.[1] ?? last);
           to.onBlock(block);
           if (done()) return;
@@ -119,13 +129,16 @@ async function follow(from: TurnSource, to: TurnReader): Promise<void> {
       to.signal?.removeEventListener('abort', leave);
       conn.abort();
     }
+    updating = lost instanceof Unavailable && lost.updating;
     if (done()) return;
     if (!from.read) throw lost;
     tries += 1;
-    if (!heard && from.ask && !silent && tries >= times.asks) {
+    nobody = updating ? 0 : nobody + 1;
+    if (!heard && from.ask && !silent && nobody >= times.asks) {
       throw lost ?? new Error('the connection closed before the reply began');
     }
-    if (lost !== undefined && tries === 1) to.onLost?.();
+    // That the server goes away is part of an update.
+    if (lost !== undefined && !told && told !== updating) to.onLost?.(told = updating);
     await new Promise((r) => setTimeout(r, times.waitMs[Math.min(tries, times.waitMs.length) - 1]));
   }
 }

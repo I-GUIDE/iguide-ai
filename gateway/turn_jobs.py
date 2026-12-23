@@ -167,6 +167,12 @@ def claim(key: str, user: Any, data: Mapping[str, Any]) -> Optional[Job]:
     return job
 
 
+def begun(data: Mapping[str, Any], user: Any) -> bool:
+    """Whether a chat request names a turn of the caller's that has begun already."""
+    key = key_in(data)
+    return key is not None and _is_theirs(key, user)
+
+
 def respond(data: Mapping[str, Any], user: Any, stream: Callable[[], Iterable[Union[str, bytes]]]) -> Optional[Response]:
     """The answer to a chat request that names a key: its turn, started now unless it has been already. None
     for a request without a key."""
@@ -374,4 +380,4 @@ def make_blueprint() -> Blueprint:
     return bp
 
 
-__all__ = ["FIELDS", "Job", "claim", "forget", "key_in", "make_blueprint", "reading", "respond", "state"]
+__all__ = ["FIELDS", "Job", "begun", "claim", "forget", "key_in", "make_blueprint", "reading", "respond", "state"]

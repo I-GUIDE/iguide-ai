@@ -403,6 +403,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 377 | [A tool that code calls goes to the same guards](#stage-377) | 2026-12-23 | Where the tool bridge is on, which is in no release, code in the sandbox calls five functions of the agent's. No rule or guard was asked about such a call, a tool that the user had switched off was still there for the code, and a user's own tool had the bridge too, although it is to reach only what it declares. Each call now goes to the guards, a function goes with its plugin, and only `execute_code`'s runs have the bridge |
 | 378 | [The page about the API says what the server does](#stage-378) | 2026-12-23 | The page at `/apidocs/` described five fields of a chat request that are of no use and left out nine that the server reads. It named an event that nothing sends, and it told a client to begin a conversation in a way that a signed-in caller gets a 404 for. The chat routes are described anew, the request and the result once for both, and a test takes the fields, events and error codes from the code and fails when the page says something else |
 | 379 | [A release that says who may use it starts only where people sign in](#stage-379) | 2026-12-23 | With the `production` profile and no `AGENT_MODE`, the server logged that contributors may use it and answered a caller who was not signed in. It does not start now. A user's own agent is always told the mode, what is left out and the rules, and not only the profile |
+| 380 | [An update waits for the turns under way](#stage-380) | 2026-12-23 | A restart ends every turn under way: on 2026-10-02 a change of the default model cut eight. `deploy/update.py` builds the images while the agent works, has it take no new question, waits until no turn is under way, and starts what has changed. A question that comes meanwhile is refused before anything is done for it, and the page sends it again until the new agent answers |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32125,3 +32126,49 @@ read either. A mode that does not exist and a setting that contradicts the profi
 **Tests.** 16 in `test_access.py`, and the one for the pool in `test_gateway_agent_pool.py` rewritten. They failed on the old code. 13 deliberate mistakes were each noticed. The
 real server was started with the `production` profile before the change, where it answered, and after it: without a mode it ends, under gunicorn too, in local mode it answers,
 and in token mode it asks to sign in. The full suite: 7,951 passed, 0 failed, 51 skipped.
+
+## Stage 380 — An update waits for the turns under way {#stage-380}
+
+**Why.** A restart of the agent ends every turn under way. On 2 October 2026 a change of the default model cut eight of them. Since then the advice was to look for a moment
+without a turn and then to replace the agent by hand. With more users there is no such moment, and nothing kept a new question out between the look and the restart. Such a
+question was lost too: the page sent it four times within seven seconds, and a start takes longer than that.
+
+**What.** `deploy/update.py` does it in one command. It builds the images while the agent works. Then it pauses the agent, waits until no turn is under way, lets Docker Compose
+start what has changed, and waits until the agent answers.
+
+**The pause** (`gateway/pause.py`) is a small file in the file store, which says when it began and when it ends at the latest. Meanwhile a new question is answered with 503 and
+the code `being_updated`, and so is a panel's button that runs a tool. That comes before anything is done for it, so nothing is charged or saved. A turn that has begun goes on,
+and its page may come back to it. The pause holds the servers that ran when it began, and none that starts later. So the new agent answers whatever became of the command. The
+command renews the pause for ten minutes at a time, so an agent that was left as it is takes questions again by itself.
+
+**The count.** `/health` says how many turns are under way, at the agent and now at the gateway's front too. A turn stopped counting when its work was done, while its answer was
+still to be saved and sent. It counts until its last word now. The command asks the agent first and then the front, because a turn that the agent has ended is still the front's
+to save.
+
+**The page** says that the agent is being updated, and sends the same request again until it is answered: for as long as the server says so, and for a minute and a half when
+nothing answers. Stop ends that at once, and the question is not sent any more. Nor is it once its user leaves the conversation, so the page asks them to stay. A conversation
+that was left is in the Chats list, with a note to ask again.
+
+**When the command changes nothing.** If the turns do not end in time (35 minutes, `--wait`). If an image cannot be built. If the agent does not say how many turns it works on.
+And if the gateway runs, but `.env` does not name its files and profile: Compose would then start an agent that goes around it.
+
+**A fault found on the way.** Behind the gateway, where the front keeps the conversations, whatever the agent refused before a turn began arrived as a bare "500 Internal Server
+Error". The internal route took every answer for a stream, to which it adds the turn's record. So a request with `filePaths` ([stage 378](#stage-378)) was answered like that, and
+the 503 would have been. The refusal arrives as it is now.
+
+**What it leaves.** A live notebook kernel ends with the agent, and its variables are lost. An admin's run is not waited for, because the next server takes it up ([stage
+346](#stage-346)). An upload under way is cut, and the page says so. A signed-in user who leaves a new conversation while its first question waits does not find it in the list,
+which comes from the server. The older routes `/query` and `/query/batch` are neither held nor counted. Users' own agents ([stage 277](#stage-277)) keep the old image until they
+are reclaimed; no release uses them. A restart without the command ends the turns under way as before. And the first update to this version still needs a quiet moment, because
+the agent that runs then cannot be paused. The command says so and changes nothing.
+
+**Ways not taken.** Two agents side by side, where the new one takes over: turns, Stop and the pages' places in them live in the memory of one process. Keeping the refused
+questions at the server and answering them later: they carry their user's sign-in. A long grace period for the container alone: gunicorn takes no connection while it waits, so
+for minutes nobody would hear anything, not even why. Renewing the pause while Compose starts the new agent: it would hold the new one too.
+
+**Tests.** 23 in `test_gateway_pause.py`, 14 in `test_deploy_update.py`, whose last one runs what the command sends into the container against the real server, and two more in
+`test_apidocs_spec.py`. The page's side is in `check:turnstream` and in `browser:turns`. 47 deliberate mistakes were each noticed. The update was rehearsed with the agent and the
+gateway in containers behind Docker Compose, the built page and a real browser, at the sizes of a desktop and a phone. Three people used it. One had a turn of 25 seconds under
+way as the command began and got the answer before the new agent started. One asked during the pause and had the answer once, three seconds after the new agent answered. One
+pressed Stop while the question waited, and it was never asked. New questions had to wait for 46 to 51 seconds. The full suite: 7,990 passed, 0 failed,
+51 skipped.

@@ -588,11 +588,15 @@ export default function App() {
   /** The page stops listening to the turn under way, to show another conversation. The turn goes on at the server, and
    *  its reply is there when its conversation is opened again. */
   const leave = useCallback(() => {
-    for (const turn of running.current) { turn.left = true; turn.ctl.abort(); }
+    for (const turn of running.current) {
+      turn.left = true;
+      turn.ctl.abort();
+      if (!turn.begun) void turn.saved.then(refreshSessions);     // kept in this browser, and not listed yet
+    }
     running.current.clear();
     turnRef.current = null;
     setBusy(false);
-  }, []);
+  }, [refreshSessions]);
 
   /** Whether a History row is the conversation on screen. A row's id is the client's session id
    *  in dev and demo but the server's in token mode, which is the thread's until a turn has said

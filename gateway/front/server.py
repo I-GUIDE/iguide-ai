@@ -96,7 +96,7 @@ from typing import Any, Callable, Dict, Iterator, Optional
 import requests
 from flask import Flask, Response, jsonify, request, stream_with_context
 
-from gateway import agent_pool, checks, hub_tokens, request_contract, signin, turn_jobs
+from gateway import agent_pool, checks, hub_tokens, pause, request_contract, signin, turn_jobs
 
 logger = logging.getLogger("gateway.front")
 
@@ -466,6 +466,7 @@ def chat_stream():
         lease_stack.close()
         logger.error("agent unreachable: %s", exc)
         return jsonify(_UNREACHABLE), 502
+    lease_stack.enter_context(pause.answering())        # until the turn's record is written
     # The agent's CORS headers are dropped here; the front's own CORS adds them once.
     out_headers = [(k, v) for k, v in upstream.raw.headers.items()
                    if k.lower() not in _HOP and not k.lower().startswith("access-control-")]
@@ -582,7 +583,7 @@ def _install_storage_routes() -> None:
 
 @app.route("/health", methods=["GET"])
 def health():
-    out = {"service": "gateway", "status": "healthy"}
+    out = {"service": "gateway", "status": "healthy", "turns": {"working": pause.under_way(), "waiting": 0}}
     if agent_pool.enabled():
         out["agent_pool"] = agent_pool.pool().stats()
     return jsonify(out)
