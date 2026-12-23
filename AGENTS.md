@@ -63,7 +63,7 @@ python3 -m pytest rag_pipeline/tests/ -q
 python3 -m pytest tests/ -q
 ```
 
-Baseline is **7821 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **7873 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 without `ipykernel`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -955,11 +955,12 @@ premise that a polygon layer could only arrive by upload. That premise is gone, 
 gate would have hidden the tool that consumes what `admin_boundary` produces — the model would
 fetch a county and have nothing to embed it with.
 
-Measured, and worth knowing before pairing them: Champaign County's 48 tracts planned **1140**
-tiles. `embed_zones` is **uncapped by default**, so that sweep runs in full — 1140 requests to
-the imagery provider — rather than returning a few per cent. Pass `max_tiles` for a bounded look
-or `zone_ids` for a few zones; either way `admin_boundary` says it up front in `coverage_hint`,
-while the budget can still be chosen.
+Measured, and worth knowing before pairing them: Champaign County's 48 tracts need **1140** tiles, each a
+request to the imagery provider. `embed_zones` has no cap, because what a cap leaves out is missing from the map
+and the picture does not show it. Its plugin counts the tiles before a sweep instead (stage 381,
+`agent_runtime/zone_sweeps.py`): above 300 the user is asked, above 3,000 the sweep is refused, and one that ran
+out of its 15 minutes is not started again for half an hour. The count has to be the service's own, so
+`test_zone_sweeps.py` holds it to the reference sweep; change how tiles are laid in one place and change the other.
 
 ## Code execution
 

@@ -151,9 +151,10 @@ def test_subdivide_returns_the_tracts_inside_the_county(tool, monkeypatch):
     assert out["geoids"][0] == "17019000100"
     # scoped by the resolved county's own FIPS, not by re-matching the name
     assert "STATE='17'" in seen[-1][1] and "COUNTY='019'" in seen[-1][1]
-    # The default tile budget covers a few per cent of a county; say so while it can still
-    # be changed, rather than only afterwards in embed_zones' `truncated`.
-    assert "max_tiles" in out["coverage_hint"]
+    # A sweep of a whole county is a large one; say so while a smaller one can still be chosen.
+    assert "zone_ids" in out["coverage_hint"] and "asks the user before a sweep of more than 300" in out["coverage_hint"]
+    monkeypatch.setenv("AGENT_EMBED_ASK_ABOVE_TILES", "0")
+    assert "asks the user" not in call(tool, area="Champaign", state="IL", subdivide="tracts")["coverage_hint"]
 
 
 def test_subdividing_a_city_is_refused_because_tracts_do_not_nest_in_one(tool, monkeypatch):

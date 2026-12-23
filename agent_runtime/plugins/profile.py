@@ -151,6 +151,9 @@ SETTINGS: Dict[str, Callable[[Any], str]] = {
     "AGENT_PUBLIC_FETCH_HOSTS": _hosts,
     "AGENT_PUBLIC_FETCH_PER_TURN": _number(1),
     "AGENT_PUBLIC_FETCH_MAX_MB": _number(1),
+    # How large a sweep of satellite embeddings may be: asked about above the first, refused above the second.
+    "AGENT_EMBED_ASK_ABOVE_TILES": _number(0),
+    "AGENT_EMBED_MAX_TILES": _number(0),
     # Code runs, and what they may reach.
     "AGENT_CODE_EXEC": _flag,
     "AGENT_CODE_EXEC_EGRESS": _one_of("off", "packages", "geodata", "all"),

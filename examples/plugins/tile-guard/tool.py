@@ -1,8 +1,9 @@
 """A guard and a check, run in the sandbox (stage 123).
 
-embed_zones is uncapped by default, and one county's tracts planned 1140 tiles (AGENTS.md, "Named
-areas without an upload"). This guard asks before a sweep with no cap or more than 300 tiles, and
-refuses one over 2000.
+embed_zones has no cap, and one county's tracts need 1140 tiles (AGENTS.md, "Named areas without an
+upload"). The agent itself counts a sweep's tiles and asks above 300 of them (stage 381). This guard
+is stricter: it asks before every sweep that has no cap, whatever its size, and refuses a cap over
+2000.
 """
 ASK_ABOVE = 300
 REFUSE_ABOVE = 2000

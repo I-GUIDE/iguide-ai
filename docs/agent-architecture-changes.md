@@ -404,6 +404,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 378 | [The page about the API says what the server does](#stage-378) | 2026-12-23 | The page at `/apidocs/` described five fields of a chat request that are of no use and left out nine that the server reads. It named an event that nothing sends, and it told a client to begin a conversation in a way that a signed-in caller gets a 404 for. The chat routes are described anew, the request and the result once for both, and a test takes the fields, events and error codes from the code and fails when the page says something else |
 | 379 | [A release that says who may use it starts only where people sign in](#stage-379) | 2026-12-23 | With the `production` profile and no `AGENT_MODE`, the server logged that contributors may use it and answered a caller who was not signed in. It does not start now. A user's own agent is always told the mode, what is left out and the rules, and not only the profile |
 | 380 | [An update waits for the turns under way](#stage-380) | 2026-12-23 | A restart ends every turn under way: on 2026-10-02 a change of the default model cut eight. `deploy/update.py` builds the images while the agent works, has it take no new question, waits until no turn is under way, and starts what has changed. A question that comes meanwhile is refused before anything is done for it, and the page sends it again until the new agent answers |
+| 381 | [The tiles of an embedding sweep are counted before it starts, and a large sweep is the user's to approve](#stage-381) | 2026-12-23 | `embed_zones` has no cap, since what a cap leaves out does not show on the map. A county's 48 tracts need 1,140 tiles, each a request to the imagery provider. The tiles are now counted as the service plans them: above 300 the user is asked, above 3,000 the sweep is refused, and one that ran out of its 15 minutes is not started again for half an hour |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32172,3 +32173,60 @@ gateway in containers behind Docker Compose, the built page and a real browser, 
 way as the command began and got the answer before the new agent started. One asked during the pause and had the answer once, three seconds after the new agent answered. One
 pressed Stop while the question waited, and it was never asked. New questions had to wait for 46 to 51 seconds. The full suite: 7,990 passed, 0 failed,
 51 skipped.
+
+## Stage 381 — The tiles of an embedding sweep are counted before it starts, and a large sweep is the user's to approve {#stage-381}
+
+**Why.** `embed_zones` asks the imagery provider for every tile that the polygons touch, and it has no cap. A cap once cut a city's 44 tiles to 20, the map did not show what was
+missing, and the answer had to disown it. But without one, a short request can start a very large job. The 48 census tracts of Champaign County need 1,140 tiles, and Illinois
+would need 65,000. There is one embedding service for everybody. It answers only when the last tile is done, and the agent waits for at most 15 minutes, so a sweep that takes
+longer costs all of its requests and gives nothing.
+
+**The count is the service's own plan.** `agent_runtime/zone_sweeps.py` reads the zones as the tool does, lays the service's grid of tiles over them, and draws all zones once on
+a raster that has one cell for a tile. On boundaries from `admin_boundary`:
+
+| Area | Zones | Tiles | To read the file and count |
+|---|---|---|---|
+| City of Urbana | 1 | 30 | 0.01 s |
+| City of Champaign | 1 | 44 | 0.01 s |
+| City of Chicago | 1 | 350 | 0.01 s |
+| Champaign County, by tract | 48 | 1,140 | 0.02 s |
+| Rhode Island | 1 | 1,922 | 0.01 s |
+| Cook County, by tract | 1,332 | 2,032 | 0.34 s |
+| Illinois | 1 | 65,094 | 0.05 s |
+
+The reference sweep (`rs_embed_zonal_worker.run`), which asks a search tree about each tile, plans the same number for the first six. The 44 and the 1,140 are also what the
+deployed service itself reported.
+
+**Above 300 tiles the call asks the user, and above 3,000 it is refused.** In 15 minutes, 300 tiles leave three seconds for each, and 3,000 leave 0.3. No time for a tile was ever
+recorded, so the limits rest on the counts: a city stays below the first or close to it, a county lies between the two, and a state lies above the second. The user's word is not
+enough for a job that would keep the service from everybody else for hours. A release may set both (`AGENT_EMBED_ASK_ABOVE_TILES`, `AGENT_EMBED_MAX_TILES`), and 0 takes a limit
+away. The question names the zones, the file, the model, the period and the tiles, and says that a sweep which is not finished after 15 minutes ends without a result.
+
+**The server learns how long a sweep takes.** One that finishes leaves its seconds per tile, for its model and tile size, in the process and in the log: `embed_zones sweep:
+model=gse tile_px=200 tiles=1140 counted=1140 seconds=…`. The next question then says how long that sweep will take at this pace. The size of a model's pixels is learnt in the
+same way, because the count depends on it.
+
+**A sweep that ran out of time is not started again for half an hour,** nor is one as large with the same model, approved or not. The service is not told to stop, so it may still
+be working on the first. The hint after a time-out used to say "Retry". It now says how to go on: fewer zones at a time, or a smaller area.
+
+**It belongs to the plugin that owns the tool.** The check is the `before_tool` of `rs_embed_zonal`, so the core has not changed, and it holds for a call from code or from a
+button as well. A call that is repeated after it succeeded is answered from the turn's record, so nobody is asked about it. About zones that cannot be read the check says
+nothing, because the tool itself says what is wrong before it asks for a tile. Both read the zones through one function, `read_zones`, moved out of `run_zonal_worker` with its
+texts.
+
+**The texts said the opposite.** The template of a saved skill told people to pass `max_tiles=200` for a county's tracts, and to check for 48 rows with values, which that cap
+makes impossible. It has no cap now. `admin_boundary`'s hint, the tool's own description and AGENTS.md say that the call asks.
+
+**What it leaves.** The time of a tile is still not known; the log line above will show it on the first deployment that sweeps. What the process learnt is gone after a restart.
+The deployed library is a branch that is not public, so the count rests on the reference and on the two numbers above. Where the plan ever differs, the log line shows it, because
+it has both. A model with pixels of another size than the count knows is counted at 10 m until it has finished once. The service goes on with a sweep that nobody waits for, after
+a time-out or a Stop. The question has not been seen with the real model here, for want of a key.
+
+**Ways not taken.** A default cap, for the reason above. Sending a sweep in parts, so that a county ends within the time limit: this could not be checked against the real service
+here, and at several seconds a tile a county would then pass the turn's 30 minutes. Refusing by the estimated time: the first sweep of a model may include the download of its
+weights, so its pace can be far too low, and only a sweep that did run out of time refuses the next.
+
+**Tests.** `test_zone_sweeps.py` (50) holds the count to the tiles that the reference sweep fetches, for eight kinds of shapes in two tile sizes and for 40 random layers, and
+tries the question, the approval, the refusals, the pace and a shapefile that was uploaded in parts. 40 deliberate mistakes were all noticed. Where `AWS_ACCESS_KEY_ID` is set, as
+on the machine these tests ran on, rasterio makes a cloud session for every raster it draws, which took 15 to 20 ms each, so the test unsets it. The whole suite: 8,042 passed in
+496 s.

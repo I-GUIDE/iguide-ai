@@ -31,6 +31,7 @@ import zipfile
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
+from agent_runtime import zone_sweeps
 from agent_runtime.map_layers import content_key, content_layer_id
 from agent_runtime.tool_args import accept_null_defaults
 
@@ -193,7 +194,7 @@ def _svc(path: str, payload: Optional[Dict[str, Any]] = None, *, method: str = "
                         "--port 8077 (from the rs-embed repo), or set RS_EMBED_URL to where it runs. "
                         "Without it no embedding tool can run — say so rather than inventing values."}
     except requests.exceptions.Timeout:
-        return {"error": f"the rs-embed service did not answer within {timeout:.0f}s",
+        return {"error": f"the rs-embed service did not answer within {timeout:.0f}s", "timed_out": True,
                 "hint": "On-the-fly models download checkpoints on first use. Retry, use a smaller "
                         "region, or use a precomputed model (gse / tessera / copernicus)."}
     if r.status_code >= 400:
@@ -1436,7 +1437,6 @@ def make_rs_embed_tools(default_input_file_ids: Optional[List[str]] = None) -> L
 
 
 # --- zonal embeddings: pixels inside a polygon, aggregated ----------------------
-_ZONAL_TIMEOUT_S = float(os.getenv("RS_EMBED_ZONAL_TIMEOUT_S", "900"))
 # The most look-alike groups a zone map makes: past eight, groups stop being tellable apart on
 # the map. Their colours are the map client's (palette.ts); the layer sends group names only.
 _MAX_CLUSTERS = 8
@@ -1572,68 +1572,12 @@ def run_zonal_worker(payload: Dict[str, Any]) -> Dict[str, Any]:
         from agent_runtime.rs_embed_zonal_worker import fit as _fit
         return _fit(payload)
 
-    import geopandas as gpd
-
     id_field = payload.get("zone_id_field")
     model = str(payload.get("model") or "gse")
     year = int(payload.get("year") or 2022)
-    try:
-        gdf = gpd.read_file(payload.get("polygons_path"))
-        if gdf.crs is None:
-            gdf = gdf.set_crs("EPSG:4326")
-        gdf = gdf.to_crs("EPSG:4326")
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"could not read the polygons: {exc}"}
-    if id_field:
-        if id_field not in gdf.columns:
-            return {"ok": False,
-                    "error": f"zone_id_field {id_field!r} is not in the layer",
-                    "available_columns": [c for c in gdf.columns if c != "geometry"][:40],
-                    "hint": "Name a column that identifies each polygon, or omit zone_id_field "
-                            "to key zones by row number — but then use the same setting when "
-                            "fitting, or the vectors and the labels will not meet."}
-        # The id is the ONLY thing joining a returned vector back to a polygon — on the map,
-        # in the CSV, and in fit_zone_model's merge. A column that cannot key uniquely does
-        # not fail: it quietly paints one zone's vector onto every polygon that shares its
-        # value, and puts the same feature row in both sides of a cross-validation split.
-        blank = gdf[id_field].isna()
-        if bool(blank.any()):
-            return {"ok": False,
-                    "error": f"{int(blank.sum())} of {len(gdf)} polygons have no value in "
-                             f"{id_field!r}, so their vectors could not be joined back",
-                    "hint": "Fill the column, pick another, or omit zone_id_field to key zones "
-                            "by row number — but then use the same setting when fitting."}
-        dup = gdf[id_field][gdf[id_field].duplicated(keep=False)]
-        if len(dup):
-            examples = sorted({str(v) for v in dup})[:4]
-            return {"ok": False,
-                    "error": f"{id_field!r} does not identify a polygon uniquely: {len(dup)} "
-                             f"polygons share {dup.nunique()} value(s), e.g. {examples}",
-                    "hint": "Pick a unique column, or omit zone_id_field to key zones by row "
-                            "number — but then use the same setting when fitting.",
-                    "available_columns": [c for c in gdf.columns if c != "geometry"][:40]}
-
-    wanted = payload.get("zone_ids")
-    if wanted:
-        if not id_field:
-            return {"ok": False,
-                    "error": "zone_ids needs zone_id_field, or there is nothing to match them "
-                             "against",
-                    "hint": "Pass zone_id_field=<the column holding the identifier>, or drop "
-                            "zone_ids to embed every polygon in the layer."}
-        wanted = {str(z) for z in wanted}
-        gdf = gdf[gdf[id_field].astype(str).isin(wanted)].reset_index(drop=True)
-        if gdf.empty:
-            return {"ok": False,
-                    "error": f"none of the {len(wanted)} requested zone_ids are in "
-                             f"{id_field!r}",
-                    "hint": "Check the identifiers against the layer, or drop zone_ids to "
-                            "embed every polygon."}
-        missing = wanted - {str(v) for v in gdf[id_field]}
-        if missing:
-            # Embedding the ones that exist beats refusing the lot, but a silently short answer
-            # is how "I asked for five and got three" goes unnoticed.
-            payload = {**payload, "_missing_zone_ids": sorted(missing)[:10]}
+    gdf, said = zone_sweeps.read_zones(payload.get("polygons_path"), id_field, payload.get("zone_ids"))
+    if gdf is None:
+        return said
 
     # Only the identifier travels with the geometry. The service keys zones by row index when
     # no field is named, and dropping columns cannot reorder rows, so the mapping is safe —
@@ -1660,7 +1604,11 @@ def run_zonal_worker(payload: Dict[str, Any]) -> Dict[str, Any]:
     # UNCAPPED -- the exact opposite of what 0 asks for.
     if payload.get("max_tiles") is not None:
         body["max_tiles"] = int(payload["max_tiles"])
-    res = _svc("/api/zones", body, timeout=_ZONAL_TIMEOUT_S)
+    tiles = zone_sweeps.count(gdf, model, body["tile_px"], body.get("max_tiles"))
+    began = time.monotonic()
+    res = _svc("/api/zones", body, timeout=zone_sweeps.TIMEOUT_S)
+    if res.get("timed_out"):
+        res["hint"] = zone_sweeps.ran_out(model, body["tile_px"], tiles)
     if res.get("error") or not res.get("ok"):
         out = {"ok": False,
                "error": str(res.get("error") or "the zones service returned no result")[:400]}
@@ -1672,6 +1620,7 @@ def run_zonal_worker(payload: Dict[str, Any]) -> Dict[str, Any]:
         return out
 
     meta = res.get("meta") or {}
+    zone_sweeps.finished(model, body["tile_px"], tiles, time.monotonic() - began, meta)
     rows = res.get("rows") or []
     dim_keys = _dimension_keys(rows)
     zones: List[Dict[str, Any]] = []
@@ -1726,8 +1675,7 @@ def run_zonal_worker(payload: Dict[str, Any]) -> Dict[str, Any]:
         "image": res.get("image") or {"error": "the service returned no pixel image"},
         "error": None if covered else "no zone received any pixels",
     }
-    if payload.get("_missing_zone_ids"):
-        out["zone_ids_not_found"] = payload["_missing_zone_ids"]
+    out.update(said)
     if not covered:
         out["hint"] = ("Check that the polygons are where you think they are, that the model "
                        "has coverage for this year, and -- if you passed max_tiles -- that "
@@ -1741,8 +1689,8 @@ def make_rs_embed_zonal_tools(default_input_file_ids: Optional[List[str]] = None
 
     meta = {"category": "geo"}
 
-    def embed_zones(file_id: str, zone_id_field: Optional[str] = None, model: str = "gse",
-                    year: int = 2022, clusters: int = 5, tile_px: int = 200,
+    def embed_zones(file_id: str, zone_id_field: Optional[str] = None, model: str = zone_sweeps.MODEL,
+                    year: int = 2022, clusters: int = 5, tile_px: int = zone_sweeps.TILE_PX,
                     max_tiles: Optional[int] = None, name: Optional[str] = None,
                     zone_ids: Optional[Union[str, List[str]]] = None,
                     sibling_file_ids: Optional[Union[str, List[str]]] = None,
@@ -1777,7 +1725,9 @@ def make_rs_embed_zonal_tools(default_input_file_ids: Optional[List[str]] = None
 
         There is NO tile cap by default, so the sweep fetches every tile the polygons touch
         and the answer covers all of them. Each tile is one request to the imagery provider,
-        and a large layer can need hundreds.
+        and a county's tracts can need over a thousand. They are counted before anything is
+        fetched: the call itself asks the user about a large sweep, and one that is too large
+        is not run.
 
         DO NOT set `max_tiles` for an area the user named — a city, a county, a boundary from
         admin_boundary. A cap there produces a map that is WRONG IN A WAY THE PICTURE DOES NOT

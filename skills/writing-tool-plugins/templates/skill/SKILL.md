@@ -12,8 +12,9 @@ What worked in the conversation this was saved from, in the order it ran.
 
 1. `admin_boundary(area="<county>", level="county", state="<state>", subdivide="tracts")`. It
    returns the tracts as one GeoJSON with a `GEOID` column, already on the map.
-2. `embed_zones(file_id=<the boundary's file_id>, zone_id_field="GEOID", year=<year>, max_tiles=200)`.
-   Without `max_tiles` a county's tracts plan over a thousand tiles; say so if the user wants all.
+2. `embed_zones(file_id=<the boundary's file_id>, zone_id_field="GEOID", year=<year>)`. A county's
+   tracts can need over a thousand image tiles, so the user is asked before it starts. For a few
+   tracts, pass their GEOIDs as `zone_ids`.
 3. `add_map_layer(file_id=<embed_zones' file_id>, style="choropleth", column="pc1")`.
 
 Check before answering: the layer has one row per tract (48 for Champaign County, Illinois), and

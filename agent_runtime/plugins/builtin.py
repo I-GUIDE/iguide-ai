@@ -271,6 +271,17 @@ def _rs_embed_zonal(ctx):
     return make_rs_embed_zonal_tools(default_input_file_ids=ctx.file_ids_or_none())
 
 
+def _rs_embed_zonal_before_tool(call, ctx):
+    # On its number of tiles, a large sweep is the user's to approve and a very large one refused (stage 381).
+    if call.get("name") != "embed_zones":
+        return None
+    from agent_runtime import zone_sweeps
+    from agent_runtime.plugins.host import Decision
+
+    found = zone_sweeps.before_tool(call)
+    return Decision(*found) if found else None
+
+
 def _code_exec(ctx):
     # One workspace per conversation, shared by both peers and by the staging tools: the role
     # string is the key, and deployed conversations already use it.
@@ -696,7 +707,7 @@ def builtin_plugins() -> List[Plugin]:
                     "map": {"action": "hide", "layers": {"tool": _TERRAIN_LAYER_TOOLS}}},
                ]}),
         Plugin(id="rs_embed_zonal", describe=PHRASES["rs_embed_zonal"], peers=BOTH, order=190, tools=_rs_embed_zonal,
-               factory="make_rs_embed_zonal_tools",
+               factory="make_rs_embed_zonal_tools", before_tool=_rs_embed_zonal_before_tool,
                flags=_flags("embed_zones", "fit_zone_model"),
                summary="segmenting a region into look-alike zones from those embeddings",
                summary_order=120),

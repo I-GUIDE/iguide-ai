@@ -321,7 +321,7 @@ def _readers():
     then answers."""
     from agent_runtime import (admin_run, ask_user, client_profile, code_execution, conversation_log, file_store,
                                live_kernels, lumen_failover, public_data_tools, single_loop, skill_sources, subagents,
-                               turn_control, usage_limit, user_examples, user_skills)
+                               turn_control, usage_limit, user_examples, user_skills, zone_sweeps)
     from gateway.egress import policy as egress
     from gateway.model_proxy import meter, policy as models
     from rag_pipeline.search import web_utils
@@ -349,6 +349,8 @@ def _readers():
         "AGENT_PUBLIC_FETCH_HOSTS": (["a.org", ".b.org"], public_data_tools.allowed_hosts, ["a.org", ".b.org"]),
         "AGENT_PUBLIC_FETCH_PER_TURN": (4, lambda: public_data_tools._int_env("AGENT_PUBLIC_FETCH_PER_TURN", 10), 4),
         "AGENT_PUBLIC_FETCH_MAX_MB": (4, lambda: public_data_tools._int_env("AGENT_PUBLIC_FETCH_MAX_MB", 50), 4),
+        "AGENT_EMBED_ASK_ABOVE_TILES": (0, zone_sweeps.ask_above, 0),
+        "AGENT_EMBED_MAX_TILES": (70, zone_sweeps.most, 70),
         "AGENT_CODE_EXEC": (False, code_execution.is_code_exec_enabled, False),
         "AGENT_CODE_EXEC_EGRESS": ("packages", egress.level, "packages"),
         "AGENT_CODE_EXEC_EGRESS_ALLOW_ALL": (True, lambda: _with("AGENT_CODE_EXEC_EGRESS", "all", egress.level), "all"),

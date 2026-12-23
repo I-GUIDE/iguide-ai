@@ -6,8 +6,8 @@ already had a boundary file and knew the GEOID inside it. This closes that gap: 
 a WGS84 GeoJSON out, already on the map and already shaped for `embed_zones`.
 
 Source is the Census TIGERweb REST API, NOT Earth Engine. Three reasons: the agent container
-has no `ee` and no Earth Engine credential (that lives only in the rs-embed service, under a
-personal Google account); TIGERweb needs no credential at all; and it carries the one layer
+has no `ee` and no Earth Engine credential (that lives only in the rs-embed service);
+TIGERweb needs no credential at all; and it carries the one layer
 Earth Engine's catalogue does not have — incorporated places, i.e. cities. `TIGER/*/Places`
 does not exist in Earth Engine, so a city boundary is unavailable there at any level, and
 GAUL/geoBoundaries stop at district (their ADM2 for Kenya is sub-counties; nothing is named
@@ -26,6 +26,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from agent_runtime import zone_sweeps
 from agent_runtime.map_layers import boundary_layer_id, content_key
 from agent_runtime.tool_args import accept_null_defaults
 
@@ -451,15 +452,17 @@ def make_admin_boundary_tools() -> List[Any]:
             result["truncated"] = (f"only the first {MAX_FEATURES} features were kept "
                                    f"(AGENT_TIGERWEB_MAX_FEATURES)")
         if zone_note and len(feats) > 8:
-            # Measured, not guessed: Champaign County's 48 tracts planned 1140 tiles at the
-            # default tile_px. embed_zones no longer caps itself, so that sweep now RUNS —
-            # every one of those tiles is a request to the imagery provider. Say it here,
-            # while the budget can still be chosen, rather than after the sweep is spent.
+            # Measured, not guessed: Champaign County's 48 tracts need 1140 tiles at the
+            # default tile_px. embed_zones has no cap, so every one of them is a request to the
+            # imagery provider. Say it here, while a smaller sweep can still be chosen.
+            asked = zone_sweeps.ask_above()
             result["coverage_hint"] = (
                 f"embedding all {len(feats)} zones sweeps the whole county: a county of tracts "
-                "planned ~1140 tiles in testing, and embed_zones is uncapped by default, so it "
-                "will fetch every tile the zones touch. Pass max_tiles=<n> for a bounded, "
-                "partial look, or zone_ids=[...] to embed a few zones properly and cheaply.")
+                "needed 1140 tiles in testing, and embed_zones has no cap, so it fetches every "
+                "tile the zones touch. "
+                + (f"embed_zones asks the user before a sweep of more than {asked} tiles. " if asked else "")
+                + "Pass zone_ids=[...] to embed a few zones properly and cheaply, or max_tiles=<n> "
+                "for a bounded, partial look.")
         if len(matched) > 1:
             result["note"] = (f"{len(matched)} areas matched {area_text!r} in this state; all "
                               "are included")
