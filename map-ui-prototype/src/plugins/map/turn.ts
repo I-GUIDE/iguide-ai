@@ -7,11 +7,11 @@ import { describeMapAction, mapStateOf, parseMapAction } from './layerHost';
 import { ruleActions } from './layerRules';
 import { refreshRules, rulesNow } from './ruleStore';
 import { inOrder, loadLayerData, settledWithin, undrawnLine, type LayerLoad } from './layerLoad';
-import { bboxToFC } from './mapFit';
+import type { Box } from './mapFit';
 import type { Shell, TurnCtx, TurnHooks } from '../../shell/plugin';
 import { extractFeatures, parseMapLayer, type MapLayerEvent } from './events';
 import {
-  bboxPolygon, changeLayers, fileKey, fitLayer, fitView, layersNow, polygonBBox, putLayer, refs,
+  bboxPolygon, changeLayers, fileKey, fitLayer, fitLayers, fitView, layersNow, polygonBBox, putLayer, refs,
   regionNow, setRegion, spatialOn,
 } from './store';
 
@@ -38,6 +38,7 @@ const ORDER_WAIT_MS = 5_000;
 // images (PNG plots) stay as attachments — that is the other visualization route.
 async function loadVectorArtifacts(files: FileRecord[], shell: Shell, signal?: AbortSignal): Promise<void> {
   if (!spatialOn()) return;
+  const ids: string[] = [];
   for (const f of files) {
     const name = f.filename || f.download_url || '';
     if (!/\.(geo)?json$/i.test(name)) continue;
@@ -78,7 +79,8 @@ async function loadVectorArtifacts(files: FileRecord[], shell: Shell, signal?: A
           ? { opacity: 0.85 }
           : { fill: [201, 138, 26, 110], line: [201, 138, 26, 255], lineWidth: 2, pointRadius: 5 },
       });
-      fitView(fc);
+      ids.push(layerId);
+      fitLayers(ids);
     } catch { /* not loadable as GeoJSON — leave it as a download */ }
   }
 }
@@ -124,6 +126,11 @@ export function mapTurn(turn: TurnCtx): TurnHooks {
   // (stage 183).
   const before = new Set(layersNow().map((l) => l.id));
 
+  // All that this turn drew is in view (stage 402): two layers side by side, not only the later one.
+  const drawn = new Map<string, Box>();
+  const show = (id: string) => { drawn.delete(id); ids = [...ids.filter((x) => x !== id), id]; fitLayers(ids, drawn); };
+  let ids: string[] = [];
+
   // The user's layer rules (stage 220) on a layer just put on the map: each change they make is
   // an ordinary layer change, and is said in the trace.
   const applyRules = (id: string) => {
@@ -149,7 +156,7 @@ export function mapTurn(turn: TurnCtx): TurnHooks {
         ...(layer.tool ? { tool: layer.tool } : {}),
       });
       applyRules(layer.id);
-      fitView(bboxToFC(bounds));
+      show(layer.id);
       turn.addTrace({ text: `map: raster — ${layer.label}`, kind: 'tool' });
       return;
     }
@@ -199,7 +206,7 @@ export function mapTurn(turn: TurnCtx): TurnHooks {
       ...(layer.tool ? { tool: layer.tool } : {}),
     });
     applyRules(layer.id);
-    fitView(fc);
+    show(layer.id);
     turn.addTrace({ text: `map: ${layer.render || 'layer'} — ${layer.label} `
       + (layer.sampled && layer.total
           ? `(SAMPLE: ${layer.count ?? fc.features.length} of ${layer.total})`

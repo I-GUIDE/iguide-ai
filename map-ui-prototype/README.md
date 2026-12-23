@@ -21,8 +21,8 @@ npm run dev        # http://localhost:5173, for this machine only; -- --host ope
 ```
 
 The lock is what the page was tested with, so build a page to serve with `npm ci && npm run build` too. To take newer packages,
-run `npm update`, then every check below and the three in a browser (`npm run browser:turns`, `browser:panels`,
-`browser:layerrules`), and commit the new lock. The image that checks admins' changes to the page is built again then
+run `npm update`, then every check below and the four in a browser (`npm run browser:turns`, `browser:map`,
+`browser:panels`, `browser:layerrules`), and commit the new lock. The image that checks admins' changes to the page is built again then
 (`deploy/admin-frontend.Dockerfile`).
 
 Claude Code sessions can start this dev server directly via the Browser preview
@@ -91,6 +91,7 @@ npm run check:shell    # the shell reaches no plugin code by a static import
 npm run check:views    # what goes into a view's frame, and what one message from it may do
 npm run check:turnstream  # a turn's events over as many connections as it takes
 npm run browser:turns  # in a browser: a turn goes on without its page, and the page finds it again
+npm run browser:map    # in a browser: the pixels of the map, after an answer, a change and a reload
 VITE_UI_WITHOUT=map npm run build     # a chat page; or add ?ui-without=map to the address
                                       # several: ?ui-without=map,tools,workflows
 ```

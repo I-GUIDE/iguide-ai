@@ -1396,7 +1396,9 @@ calling it done. API-level checks reported success while the map was broken twic
 mounted in a `display:none` container never fires `load` and freezes its canvas, and a layer
 delivered three times buried a density surface under raw points. `"tests pass"` and `"the SSE
 stream contains the event"` are necessary, not sufficient — count the layers on screen and
-confirm the render mode.
+confirm the render mode. `npm run browser:map` does so for a layer of areas, a picture and a
+`map_action`, from the colours of the map's canvas (stage 402). Extend it when you change how something
+is drawn, and bring layers into view with `fitLayers`, not `fitView`, or an earlier one is lost.
 
 A recorded turn can be put back on screen without the server that produced it:
 `python -m gis_harness.screenshots <run dir>` replays each `<task>.events.jsonl` through the

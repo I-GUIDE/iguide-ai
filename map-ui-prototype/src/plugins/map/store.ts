@@ -7,7 +7,7 @@ import type { SelectedFeature } from './LeftPanel';
 import type { LayerArtifact } from '../../contracts';
 import type { MapView } from './AgentMap';
 import { applyLayerAction, type LayerAction } from './layerHost';
-import { bboxToFC } from './mapFit';
+import { bboxToFC, frame, type Box } from './mapFit';
 import { host } from '../../shell/host';
 import { createStore, useStore } from '../../shell/store';
 
@@ -128,6 +128,18 @@ export function onSeamReleased(): void {
   const m = mapHandle();
   if (m) { try { m.resize(); } catch { /* */ } }
   refitAfterResize();
+}
+
+/** Bring these layers into view, as `frame` says. A hidden one is not looked for. */
+export function fitLayers(ids: string[], boxes = new Map<string, Box>()): void {
+  const layers = layersNow();
+  for (const id of ids) {
+    const l = layers.find((x) => x.id === id);
+    if (!l || l.visible === false) boxes.delete(id);
+    else if (!boxes.has(id)) boxes.set(id, l.kind === 'raster' ? l.bounds : layerBBox(l.data));
+  }
+  const f = frame(ids.map((id) => boxes.get(id)).filter((b): b is Box => !!b && b.every(Number.isFinite)));
+  if (f) fitView(bboxToFC(f));
 }
 
 export function fitLayer(id: string): void {

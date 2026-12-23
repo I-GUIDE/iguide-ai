@@ -425,6 +425,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 399 | [A guide for the people who use it](#stage-399) | 2026-12-23 | Nothing told a user what the Tools tab, a notebook, a skill or create mode is for. The guide's labels are held to the page by a test |
 | 400 | [A load test that asks as the page does](#stage-400) | 2026-12-23 | The gate of release 1.0 asks for one, and the limits for turns and credits are to be set from it. There was no program for it, and an earlier measurement used a script that is gone |
 | 401 | [A dataset from a link comes from where it may, and under a name of its own](#stage-401) | 2026-12-23 | The link was checked and then followed anywhere it led on to, and two links that end alike were saved over each other, so code read the second file as the first |
+| 402 | [The map shows all that an answer put on it, and a check looks at its picture](#stage-402) | 2026-12-23 | An answer with two layers side by side showed the later one only, a reopened conversation with only a raster showed the whole country, and every check read the list of layers, which was right |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32995,3 +32996,28 @@ so its record has no line for it. `stage_url` still loads from any public addres
 that is open. The proxy variables of the environment are no longer used, because a proxy would look up the name itself.
 
 **Tests.** `test_staging_downloads.py` (14). All 19 deliberate mistakes in the code are noticed. Full suite: 8,531 passed, 0 failed.
+
+## Stage 402 — The map shows all that an answer put on it, and a check looks at its picture {#stage-402}
+
+**Why.** The plan asks for a kept check that counts the layers on the screen and confirms how each is drawn. The checks that were there read the stream or the list of layers.
+Twice before, both were right while the map was empty.
+
+**The check.** `npm run browser:map` asks for two layers in the real page and reads the colours of the map's own canvas at four places: an area with a low value, one with a high
+value, a picture's place, and a place with nothing. It does so after the answer, after the agent hides and shows a layer, after the map was closed and opened, after the window
+changed its size, and after a reload. It also looks at Downloads. It takes about 11 s after the build and runs on GitHub with the others, which are found by their names. In all
+browser checks, nothing outside the machine is asked now: the basemap's tiles are white.
+
+**What it found in its first run.**
+
+- **An answer with two layers side by side showed the later one only.** Each layer that arrived took the view for itself. Now the map shows the last one, and also each other
+layer of the same answer that would be wholly off the screen (`frame`). So a city stays in full view although the outline of its state was drawn before it. Files that code wrote
+and that the page puts on the map by itself follow the same rule. A layer that a user's rule hides is not looked for.
+
+- **A reopened conversation whose map had only a raster was not brought into view.** It showed the United States, with the picture as a dot or not at all. Only layers of shapes
+were looked for. Now it is the same rule as in an answer.
+
+**What it leaves.** A reopened conversation does not come back to where the user had moved the map. Taking out the repaint that `AgentMap` does when a picture has loaded is not
+noticed: with today's versions of the map libraries the picture appears without it, even 1.8 s after the map stood still. It costs nothing, so it stays.
+
+**Tests.** `check:mapfit` (8 cases of `frame`), `browser:map` (10 looks). 5 of 6 deliberate mistakes are noticed; the sixth is the repaint above. Full suite: 8,531 passed, 0
+failed.

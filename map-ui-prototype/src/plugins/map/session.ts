@@ -5,7 +5,7 @@ import { fetchAgentFile } from '../../agentClient';
 import type { LayerArtifact } from '../../contracts';
 import { toStoredLayer } from '../../sessionStore';
 import type { SessionHooks, Shell, UploadHooks } from '../../shell/plugin';
-import { fileKey, fitView, layersNow, mapStore, putLayer, refs, regionNow, setLayers } from './store';
+import { fileKey, fitLayers, fitView, layersNow, mapStore, putLayer, refs, regionNow, setLayers } from './store';
 
 export const mapSession: SessionHooks = {
   snapshot: () => ({
@@ -58,8 +58,7 @@ export const mapSession: SessionHooks = {
     setLayers(restored);
     if (restored.length) {
       shell.openMain('map');
-      const first = restored.find((l) => l.kind === 'geojson') as any;
-      if (first?.data) fitView(first.data);
+      fitLayers(restored.map((l) => l.id));
     }
     const missing = (rec.layers || []).length - restored.length;
     return missing > 0 ? [`${missing} map layer(s) no longer available`] : [];
