@@ -627,6 +627,7 @@ def _take(key: Tuple[str, str], why: str) -> Optional[LiveKernel]:
     kernel = _KERNELS.pop(key, None)
     if kernel is not None:
         _ENDED[key] = why
+        logger.info("Live kernel ended for %s: %s (%d left)", key[1], why, len(_KERNELS))
         while len(_ENDED) > 500:
             _ENDED.popitem(last=False)
     return kernel

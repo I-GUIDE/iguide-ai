@@ -57,6 +57,11 @@ Output: `gis_harness/runs/<label>/<provider>_<model>/<task>.json` (score, answer
 tokens, cost) and `<task>.events.jsonl` (every SSE event), plus `summary.json`. `runs/` is
 gitignored. Baselines worth keeping are copied to `baselines/`.
 
+## Many people at once
+
+`python -m gis_harness.load_test --base-url … --at-once 8 --turns 40` asks as the page does, closes some of the pages in the middle, and says whether everybody got an
+answer, how long they waited and what it cost. See [DEPLOYMENT.md, section 13](../docs/DEPLOYMENT.md#13-a-load-test).
+
 ## Screenshots
 
 `--screenshots` replays every turn of the run through the map UI at the end and writes

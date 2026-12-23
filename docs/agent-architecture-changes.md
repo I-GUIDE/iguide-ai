@@ -423,6 +423,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 397 | [An entry that the knowledge base does not have names the next step](#stage-397) | 2026-12-23 | "Not found" and "0 results" read as "the platform does not have it", also where nothing was ever extracted or the store did not answer |
 | 398 | [A notebook outlives its conversation's working folder](#stage-398) | 2026-12-23 | The folder goes after 72 hours without use, and every change to a notebook went with it: the agent then opened the file as it was first attached, or none |
 | 399 | [A guide for the people who use it](#stage-399) | 2026-12-23 | Nothing told a user what the Tools tab, a notebook, a skill or create mode is for. The guide's labels are held to the page by a test |
+| 400 | [A load test that asks as the page does](#stage-400) | 2026-12-23 | The gate of release 1.0 asks for one, and the limits for turns and credits are to be set from it. There was no program for it, and an earlier measurement used a script that is gone |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32927,3 +32928,33 @@ until the guide has it too. The limits that the guide names (two kernels, half a
 notice.
 
 **Tests.** `test_user_guide.py` (3). All 4 deliberate mistakes made a test fail. The full suite passes, run on stages 398 to 400 together (8,517 tests).
+
+## Stage 400 — A load test that asks as the page does {#stage-400}
+
+**Why.** Release 1.0 may open only after a load test on staging: as many people at once as are expected, every turn inside its time limit, no 5xx from the agent, and a turn whose
+page is closed still finishes. The number of turns at once (8, and 3 for one person), the credits for each person (3 a day) and the size of the coin pool are guesses until then.
+
+**What there is now.** `python -m gis_harness.load_test --base-url … --at-once 8 --turns 40`. It asks as the page does, over the stream with a `turnKey`, and each question is a
+conversation of its own. The five questions are one of each kind of work: two searches, a boundary on the map, code in the sandbox, and a notebook with a kernel. A quarter of the
+pages are closed in the middle of a turn and opened again five seconds later, from the last event that they had. Meanwhile `/health` is asked every second.
+
+- **It passes or it does not,** by its exit code. It does not when a question got no answer, when the server gave a 5xx, or when `/health` failed or took longer than two seconds.
+The summary gives each reason with its number.
+
+- **A turn that failed counts as failed.** Since stage 394 such a turn still ends with an answer in words, so the test looks at the turn's steps and not only for an answer.
+
+- **It says what the limits are to be set from:** how many questions waited for a place and how long, how long half and 95 % of the answers took, answers in an hour, and credits
+for an answer.
+
+- **Who asks** comes from a file with a platform token on each line. One person has only three turns at once in the `production` profile, so eight at once need three accounts.
+Tokens are neither printed nor written to the results.
+
+**What was measured.** Only that the program works: against this repository's agent in local mode with a stand-in model, 40 questions at 8 at once, all answered, ten of them
+after their page was closed, `/health` at most 239 ms. With three places, 19 of 24 questions waited and all were answered. The numbers for the limits need staging, with the real
+model, and that has not been run.
+
+**What it leaves.** It cannot see whether kernels are given back, which the plan also asks. The agent's log now has a line for each kernel that it ends, with the reason and how
+many are left, beside the line for each start that it had. How to run it is in [DEPLOYMENT.md, section 13](DEPLOYMENT.md#13-a-load-test).
+
+**Tests.** `test_load_test.py` (13), with a small server whose turns are written by the real `gateway/turn_jobs.py`. All 12 deliberate mistakes made a test fail. The full suite
+passes, run on stages 398 to 400 together (8,517 tests).

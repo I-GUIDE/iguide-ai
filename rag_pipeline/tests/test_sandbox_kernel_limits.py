@@ -143,12 +143,14 @@ def test_a_kernel_elsewhere_takes_no_place(monkeypatch):
     assert start("ana", "s.ipynb")[1] == [] and len(running()) == 4
 
 
-def test_an_idle_kernel_ends_and_its_user_hears_why():
+def test_an_idle_kernel_ends_and_its_user_hears_why(caplog):
     kernel, _ = start("ana")
     assert lk.reap(time.monotonic() + lk.idle_seconds() - 5) == []
     with kernel.lock:
         assert lk.reap(time.monotonic() + lk.idle_seconds() + 5) == []
-    assert lk.reap(time.monotonic() + lk.idle_seconds() + 5) == ["a.ipynb"]
+    with caplog.at_level("INFO", logger=lk.logger.name):
+        assert lk.reap(time.monotonic() + lk.idle_seconds() + 5) == ["a.ipynb"]
+    assert "Live kernel ended for a.ipynb: nobody used it for 30 minutes (0 left)" in caplog.text
     assert kernel.channel.closed and not kernel.folder.path.exists()
     assert lk.why_ended(folder("ana"), "a.ipynb") == "nobody used it for 30 minutes"
 

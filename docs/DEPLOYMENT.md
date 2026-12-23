@@ -435,3 +435,21 @@ or the browser does not send the cookie.
 **A caller without a browser**, such as a script, sends `AGENT_CHAT_API_KEY` instead, and is nobody: it has no conversations or files of its own.
 
 **To check it**, open `/agent/whoami` in the browser that is signed in. It says who you are, or why not.
+
+## 13. A load test
+
+It shows whether a server holds as many people at once as you expect, and it gives the numbers from which `AGENT_MAX_TURNS`, `AGENT_MAX_TURNS_PER_USER`,
+`AGENT_DAILY_CREDIT_LIMIT` and the coin pool are set. Run it on staging, with the settings of the release. **It spends real model credits**, and on the deployment that
+people use, their questions would wait behind these.
+
+```bash
+export LOAD_TEST_TOKENS_FILE=~/load-test-tokens     # one platform token on each line, readable by you alone
+python -m gis_harness.load_test --base-url https://<staging> --at-once 2 --turns 4      # first a small one
+python -m gis_harness.load_test --base-url https://<staging> --at-once 8 --turns 40
+```
+
+- **Accounts.** One person may have three turns at once in the `production` profile, so eight at once need three accounts. Each has its daily limit too: raise it for them
+  (Tools > People, as an admin), or the test ends in refusals.
+- **Tokens** are good for an hour. Take them just before, and delete the file afterwards.
+- The command ends with 1 when the test did not pass. `gis_harness/runs/load-<time>/summary.md` says why, and `turns.jsonl` has each turn.
+- Look at the journal of the agent for the same time: `Live kernel ended for …` says how many kernels are left, and there are the time-outs and warnings that no user sees.
