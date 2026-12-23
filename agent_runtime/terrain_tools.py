@@ -452,8 +452,18 @@ def _open_raster(raster_file_id: str, band: int = 1) -> Any:
         return {"error": f"could not read the raster: {type(exc).__name__}: {exc}"[:250]}
     if nodata is not None and np.isfinite(nodata):
         values[values == nodata] = np.nan
-    values[values <= _NODATA + 1] = np.nan
+    values[(values <= _NODATA + 1) | np.isinf(values)] = np.nan
     return _grid_frame(values, transform, bounds, crs)
+
+
+def _rise(values: Any, spacing_m: float, axis: int) -> Any:
+    """How much the ground rises per metre along *axis*: over both neighbours of a pixel, or over the one that
+    has data. NaN where neither has, and where the pixel itself has none."""
+    import numpy as np
+
+    steps = np.diff(values, axis=axis, prepend=np.nan, append=np.nan) / spacing_m
+    before, after = (steps[:-1], steps[1:]) if axis == 0 else (steps[:, :-1], steps[:, 1:])
+    return np.where(np.isnan(before), after, np.where(np.isnan(after), before, (before + after) / 2.0))
 
 
 def _write_grid(path: Path, grid: Any, frame: Any) -> None:
@@ -998,20 +1008,19 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                                    "error": "the raster's pixel size works out to zero on the "
                                             "ground; it is not a geographic grid"})
 
-            # np.gradient over NaN spreads it; filling with the nearest finite value would
-            # invent a slope at the edge of the data. The holes are restored afterwards so a
-            # NoData pixel has no slope rather than a fabricated one.
-            holes = ~np.isfinite(values)
-            filled = np.where(holes, float(np.nanmean(values)) if (~holes).any() else 0.0,
-                              values)
-            # Rows run north -> south (the transform's e is negative), so the row gradient is
+            # Rows run north -> south (the transform's e is negative), so the rise down a column is
             # already -dz/dnorth; negated here so dz_dy points north like a map reader expects.
-            dz_dy, dz_dx = np.gradient(filled, dy_m, dx_m)
-            dz_dy = -dz_dy
+            dz_dx, dz_dy = _rise(values, dx_m, 1), -_rise(values, dy_m, 0)
+            if np.isnan(dz_dx + dz_dy).all():
+                return json.dumps({
+                    "ok": False,
+                    "error": f"no pixel of this raster ({values.shape[0]} rows, {values.shape[1]} columns, "
+                             f"{int(np.isfinite(values).sum())} pixels with data) has a neighbour with data both "
+                             f"in its row and in its column, so there is no slope to take",
+                    "hint": "use a larger region or a finer grid; dem_for_region takes `size`"})
 
             if kind == "slope":
                 grid = np.degrees(np.arctan(np.hypot(dz_dx, dz_dy)))
-                grid[holes] = np.nan
                 cmap, label, unit = "YlOrRd", "Slope", "degrees from horizontal"
             elif kind == "aspect":
                 # The compass bearing of the DOWNSLOPE direction (-dz_dx east, -dz_dy north),
@@ -1023,7 +1032,6 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                 # Flat ground faces nowhere. Reporting 0 there would put a hard "due north"
                 # band across every plain in the region.
                 grid[np.hypot(dz_dx, dz_dy) < 1e-9] = np.nan
-                grid[holes] = np.nan
                 cmap, label, unit = "twilight", "Aspect", "degrees clockwise from north"
             else:
                 az, alt = math.radians(360.0 - float(azimuth) + 90.0), math.radians(float(altitude))
@@ -1035,7 +1043,6 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                 grid = 255.0 * ((np.sin(alt) * np.cos(slope)) +
                                 (np.cos(alt) * np.sin(slope) * np.cos(az - aspect)))
                 grid = np.clip(grid, 0.0, 255.0)
-                grid[holes] = np.nan
                 cmap, label, unit = "gray", "Hillshade", "0-255, not a measurement"
 
             box = list(frame.lonlat_bounds)

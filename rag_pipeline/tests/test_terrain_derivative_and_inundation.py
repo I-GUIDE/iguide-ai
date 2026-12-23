@@ -167,6 +167,50 @@ def test_nodata_gets_no_slope_rather_than_an_invented_one(store, tmp_path):
     assert np.isnan(grid[6, 6])
 
 
+def _written(out):
+    import rasterio
+
+    from agent_runtime.file_store import resolve_file_id
+    with rasterio.open(resolve_file_id(out["geotiff"]["file_id"])) as src:
+        return src.read(1)
+
+
+@pytest.mark.parametrize("kind, everywhere", [("slope", math.degrees(math.atan(5 / 30))), ("aspect", 323.13),
+                                              ("hillshade", None)])
+def test_a_dem_that_is_cut_to_a_shape_is_as_steep_at_the_cut_as_the_ground(store, tmp_path, kind, everywhere):
+    """dem_for_region cuts a county's elevation to the county. What is missing was filled with the mean of the rest
+    before the gradient was taken, so each pixel beside the cut had a slope against that mean: 35 degrees on ground
+    of at most 5 (stage 374). Ground that rises evenly has one slope, one aspect and one shade."""
+    n = 60
+    y, x = np.mgrid[:n, :n]
+    values = 300.0 + 3.0 * x + 4.0 * y
+    values[np.hypot(x - 30, y - 30) > 20.4] = np.nan                   # each pixel of it has a neighbour on each axis
+    values[28:31, 28:31] = np.inf                                      # a division by zero: no data either
+    out = json.loads(_tools()["terrain_derivative"].func(
+        raster_file_id=_raster(tmp_path, values, _equator_box(n, 30.0)), kind=kind))
+
+    assert out["ok"] is True and out["max"] == pytest.approx(out["min"], abs=0.02), out
+    if everywhere is not None:
+        assert out["mean"] == pytest.approx(everywhere, abs=0.3)
+    assert (np.isfinite(_written(out)) == np.isfinite(values)).all(), "each pixel with data has one, and no other"
+
+
+def test_a_pixel_that_stands_alone_on_an_axis_has_no_slope(store, tmp_path):
+    values = np.tile(np.arange(20, dtype="float64") * 30.0, (20, 1))
+    values[14] = np.nan
+    values[16:] = np.nan                                                # row 15 is one pixel high
+    out = json.loads(_tools()["terrain_derivative"].func(raster_file_id=_raster(tmp_path, values, _equator_box(20, 30.0))))
+    grid = _written(out)
+    assert np.isnan(grid[14:]).all() and np.isfinite(grid[:14]).all() and out["max"] == pytest.approx(45.0, abs=0.5)
+
+
+@pytest.mark.parametrize("values", [np.arange(20.0)[None, :], np.full((9, 9), np.nan)], ids=["one row", "no data"])
+def test_a_raster_with_no_slope_anywhere_is_refused_and_not_drawn(store, tmp_path, values):
+    out = json.loads(_tools()["terrain_derivative"].func(raster_file_id=_raster(tmp_path, values, (0.0, 0.0, 0.01, 0.01))))
+    assert out["ok"] is False and "map_layer" not in out
+    assert "no pixel" in out["error"] and "dem_for_region" in out["hint"]
+
+
 def test_unknown_kind_names_the_ones_that_exist(store, tmp_path):
     rid = _raster(tmp_path, np.full((10, 10), 1.0), _equator_box(10, 30.0))
 

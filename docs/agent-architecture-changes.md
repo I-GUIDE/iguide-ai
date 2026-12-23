@@ -397,6 +397,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 371 | [Opening a stored file runs no code](#stage-371) | 2026-12-23 | A pickle runs code as it is opened, and two tools opened them in the agent's process: `kb_select_rows` a stored table, and `align_embedding_colors` an embedding package. A file that a user uploaded, or that sandboxed code saved, could so run code outside the sandbox. Neither opens one now, and a test reads all of the agent's code for it |
 | 372 | [A tool opens only what its caller may read](#stage-372) | 2026-12-23 | 37 of the 90 tools opened any path on the agent's disk that they were given, and `add_map_layer` put such a file on the map with a link to download it. Every tool now finds its files through one lookup in the file store, by id, filename or path in the store, for the caller only. A test calls every tool with files that its caller may not read |
 | 373 | [A geodata file is opened, and nothing that it names](#stage-373) | 2026-12-23 | Some geodata files hold no data and name other files or web addresses, and the library went there from the agent's own process: one raster of four by four pixels made 17 requests. An ordinary GeoJSON whose coordinate system is a web address made one too. The process now leaves 75 such formats out and makes no web request through the library. NetCDF and HDF files are read in code only |
+| 374 | [The ground is as steep at the edge of the data as it is](#stage-374) | 2026-12-23 | For a DEM cut to a county, slope, aspect and hillshade had a false steep rim, because what is missing was filled with the mean of the rest: 35 degrees on ground of at most 5. The slope of a pixel beside the edge is now taken from the neighbour that has data. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31912,3 +31913,30 @@ call: about twenty places would have to, and the next one would not. Looking for
 that notes what it is asked for, what the tools answer about such files and about ordinary ones, and the grid of six projected rasters against rasterio's. Tests of the environment that a QGIS child and a
 tried change get were extended. Of 24 deliberate mistakes 22 were noticed. For the one a test was added; the other was a fourth setting that did nothing, and it is
 gone. Full suite: 7,832 passed, 74 deselected, 51 skipped, 0 failed (438 s).
+
+## Stage 374 — The ground is as steep at the edge of the data as it is {#stage-374}
+
+**Why.** `dem_for_region` cuts a county's elevation to the county, and does so unless it is told otherwise. `terrain_derivative` then filled what is missing with the mean
+of the rest before it took the gradient, and blanked those pixels afterwards. The pixels beside the cut keep their data, though, and their slope was taken against that
+mean. Measured on made-up ground of 500 by 500 pixels of 10 m, cut to a round shape, against the same ground uncut:
+
+| Relief | Steepest slope | reported | Mean slope | reported | Steeper than 15 degrees | reported |
+|---|---|---|---|---|---|---|
+| 30 m | 5.00 | 34.62 | 1.33 | 1.42 | 0 % | 0.26 % |
+| 100 m | 18.28 | 70.42 | 4.75 | 4.98 | 0.05 % | 0.75 % |
+| 400 m | 52.26 | 83.20 | 17.90 | 18.23 | 59.63 % | 59.95 % |
+
+The flatter the ground, the more of the answer was the cut. On the map the county had a steep rim. The code is from 8 October, so it is older than this branch. Its test
+looked at the missing pixels only, and they were right.
+
+**What.** `_rise` in `agent_runtime/terrain_tools.py` takes the difference to both neighbours of a pixel, as before, and to the one that has data where the other has none.
+That is what `np.gradient` does at the edge of the whole raster. All three kinds use it. With it, every figure in the table is the uncut ground's. A pixel that stands alone
+in its row or its column has no slope. A raster where that is so everywhere, or that has no data, is refused, where a blank layer was put on the map before. An infinite
+value counts as missing in all the terrain tools.
+
+**Ways not taken.** Leaving out each pixel that lacks a neighbour, as GDAL does by default: every cut would take one more pixel from around the county. Taking the pixel's own
+height for the missing neighbour's, as ArcGIS's planar method does: the slope there comes out too small.
+
+**Tests.** In `test_terrain_derivative_and_inundation.py`: evenly rising ground, cut to a shape, has the same slope, aspect and hillshade at every pixel, the cut included;
+a pixel alone in its row or column has none; one row, and a raster without data, are refused. All failed before. Eight deliberate mistakes, each noticed. Full suite:
+7,838 passed, 74 deselected, 51 skipped, 0 failed (480 s).
