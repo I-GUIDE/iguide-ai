@@ -34,13 +34,14 @@ import tempfile
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 # Region resolution and the map-layer descriptor are shared plumbing, not embedding-specific:
 # _resolve_bbox understands every way a region arrives (bbox, point+buffer, an uploaded file's
 # extent) and _raster_layer builds the descriptor the client drapes. Reimplementing either here
 # would be a second copy to keep in sync with the client's whitelist.
 from agent_runtime.map_layers import content_key
+from agent_runtime.reference_checks import MAX_PIXELS
 from agent_runtime.rs_embed_tools import (_layer_id, _layer_label, _raster_layer, _region_tag,
                                           _resolve_bbox, _round_bbox, _slug)
 from agent_runtime.tool_args import accept_null_defaults
@@ -56,6 +57,11 @@ _MAX_SIZE = 1536
 _MIN_SIZE = 64
 _TIMEOUT_S = float(os.getenv("AGENT_DEM_TIMEOUT_S", "60"))
 _NODATA = -999999.0
+#: The most pixels a picture for the map has on a side. Practically every graphics card can draw that.
+_PICTURE = 4096
+#: What is worked out for each pixel is worked out for about so many at a time, so that the steps on the way take
+#: little memory, however large the raster.
+_AT_ONCE = 1_000_000
 # A square-metre area beyond which the requested frame cannot hold real detail. Not a refusal:
 # the note says what the pixel size worked out to, so an answer cannot call a 2 km pixel "10 m".
 _UA = "iguide-agent/1.0 (+https://iguide.illinois.edu)"
@@ -221,32 +227,6 @@ def _pixel_size_m(transform: Any, bbox: List[float]) -> float:
                      abs(transform.e) * 110_540.0), 2)
 
 
-def _render(values: Any, path: Path) -> None:
-    """A terrain-coloured PNG, ONE image pixel per DEM cell.
-
-    Not a matplotlib figure: axes, margins and a colorbar would become part of the image, and a
-    draped layer is positioned by its bounds — so the pixels would no longer line up with the
-    ground. `embed_region`'s docstring warns about exactly this for composed layers; the same
-    trap applies to anything drawn here.
-    """
-    import numpy as np
-    import matplotlib
-    from PIL import Image
-
-    finite = values[np.isfinite(values)]
-    lo, hi = (float(finite.min()), float(finite.max())) if finite.size else (0.0, 1.0)
-    span = (hi - lo) or 1.0
-    norm = np.clip((values - lo) / span, 0.0, 1.0)
-    # matplotlib.colormaps, not cm.get_cmap: that was deprecated for removal in 3.11 and the
-    # deployed container runs 3.11.1, so the old call is a production AttributeError waiting on
-    # an image nobody rendered locally.
-    rgba = (matplotlib.colormaps["terrain"](np.nan_to_num(norm)) * 255).astype("uint8")
-    # NoData must be TRANSPARENT, not the bottom of the ramp: a nodata hole coloured deep blue
-    # reads as water, and the sea-level end of `terrain` is exactly that colour.
-    rgba[..., 3] = np.where(np.isfinite(values), 255, 0)
-    Image.fromarray(rgba, mode="RGBA").save(path)
-
-
 def _clip_to(values: Any, transform: Any, file_id: str) -> Any:
     """*values* with everything outside the polygons in *file_id* set to NaN, or unchanged.
 
@@ -316,7 +296,7 @@ class _Grid:
     """
 
     __slots__ = ("values", "transform", "bounds", "crs", "crs_name", "projected",
-                 "lonlat_bounds", "dx_m", "dy_m")
+                 "lonlat_bounds", "dx_m", "dy_m", "zones")
 
     def __init__(self, **kw: Any) -> None:
         for k in self.__slots__:
@@ -345,8 +325,8 @@ def _crs_name(crs: Any) -> str:
         return "unnamed CRS"
 
 
-def _grid_frame(values: Any, transform: Any, bounds: Any, crs: Any) -> Any:
-    """A :class:`_Grid`, or an error dict when the raster cannot be placed on the ground.
+def _grid_frame(shape: Any, transform: Any, bounds: Any, crs: Any) -> Any:
+    """A :class:`_Grid` without its values, or an error dict when the raster cannot be placed on the ground.
 
     The rule that made an uploaded UTM DEM unusable is gone. These tools used to read only the
     transform and treat every raster as EPSG:4326, because dem_for_region always writes 4326
@@ -382,7 +362,7 @@ def _grid_frame(values: Any, transform: Any, bounds: Any, crs: Any) -> Any:
                     "hint": "the file's georeferencing is inconsistent; reproject or re-tag it "
                             "with execute_code (rasterio) and pass the result"}
         mid_lat = (bounds[1] + bounds[3]) / 2.0
-        return _Grid(values=values, transform=transform, bounds=bounds, crs=crs,
+        return _Grid(transform=transform, bounds=bounds, crs=crs,
                      crs_name=_crs_name(crs) if crs is not None else "EPSG:4326 (assumed)",
                      projected=False, lonlat_bounds=list(bounds),
                      dx_m=abs(transform.a) * 111_320.0 * math.cos(math.radians(mid_lat)),
@@ -402,8 +382,7 @@ def _grid_frame(values: Any, transform: Any, bounds: Any, crs: Any) -> Any:
     try:
         lonlat = list(transform_bounds(crs, wgs, *bounds, densify_pts=21))
         # One pixel's step along a row and down a column, from the grid's centre.
-        rows, cols = values.shape
-        r, c = rows / 2.0, cols / 2.0
+        r, c = shape[0] / 2.0, shape[1] / 2.0
         pts = [transform @ (c, r), transform @ (c + 1, r), transform @ (c, r + 1)]
         lons, lats = warp_transform(crs, wgs, [p[0] for p in pts], [p[1] for p in pts])
     except Exception as exc:  # noqa: BLE001
@@ -411,13 +390,41 @@ def _grid_frame(values: Any, transform: Any, bounds: Any, crs: Any) -> Any:
                          f"{type(exc).__name__}: {exc}"[:300]}
     dx_m = _ground_step_m(lons[0], lats[0], lons[1], lats[1])
     dy_m = _ground_step_m(lons[0], lats[0], lons[2], lats[2])
-    return _Grid(values=values, transform=transform, bounds=bounds, crs=crs,
+    return _Grid(transform=transform, bounds=bounds, crs=crs,
                  crs_name=_crs_name(crs), projected=True, lonlat_bounds=lonlat,
                  dx_m=dx_m, dy_m=dy_m)
 
 
-def _open_raster(raster_file_id: str, band: int = 1) -> Any:
+def _numbers(src: Any, band: int, dtype: str = "float64", **part: Any) -> Any:
+    """The values of *band*, or of a *part* of it (rasterio's ``window`` or ``out_shape``), NaN where there is no data."""
+    import numpy as np
+
+    read = src.read(band, masked=True, out_dtype=dtype, **part)
+    values, nodata = read.data, src.nodata
+    values[read.mask] = np.nan
+    if nodata is not None and np.isfinite(nodata):       # beside a mask of its own, a file may have such a value too
+        values[values == nodata] = np.nan
+    return values
+
+
+def _around(box: Any, src: Any) -> Any:
+    """The part of a raster that the bounds *box* take. Where they lie beside the raster, or have no place in its CRS
+    (NaN), it is a pixel at its edge."""
+    import numpy as np
+    from rasterio.windows import Window
+
+    corners = np.array([~src.transform @ (x, y) for x in box[::2] for y in box[1::2]])
+    size = np.array([src.width, src.height])
+    first = np.clip(np.floor(np.nan_to_num(np.fmin.reduce(corners))), 0, size - 1)
+    last = np.clip(np.ceil(np.nan_to_num(np.fmax.reduce(corners))), first + 1, size)
+    return Window(*(int(n) for n in (*first, *(last - first))))
+
+
+def _open_raster(raster_file_id: str, band: int = 1, zones: Optional[str] = None) -> Any:
     """A :class:`_Grid` for a stored raster, or an error dict.
+
+    With *zones*, the path of a polygon layer, only the part around its polygons is read, and they are in
+    ``frame.zones``, in the raster's CRS.
 
     The CRS IS read now, after _ensure_proj. If reading it still fails, the bounds decide:
     degree-shaped bounds are taken as EPSG:4326, which is what dem_for_region writes, and
@@ -427,6 +434,7 @@ def _open_raster(raster_file_id: str, band: int = 1) -> Any:
     """
     import numpy as np
     import rasterio
+    from rasterio.windows import Window
 
     from agent_runtime.langchain_geo_tools import _resolve
 
@@ -440,20 +448,48 @@ def _open_raster(raster_file_id: str, band: int = 1) -> Any:
             if int(band) < 1 or int(band) > src.count:
                 return {"error": f"band {band} does not exist",
                         "hint": f"this raster has {src.count} band(s)"}
-            values = src.read(int(band), masked=True).astype("float64").filled(np.nan)
-            transform = src.transform
-            bounds = tuple(float(b) for b in src.bounds)
-            nodata = src.nodata
             try:
                 crs = src.crs
             except Exception:  # noqa: BLE001 - PROJ still broken: the bounds decide instead
                 crs = None
+            frame = _grid_frame((src.height, src.width), src.transform, src.bounds, crs)
+            if isinstance(frame, dict):
+                return frame
+            window = Window(0, 0, src.width, src.height)
+            if zones is not None:
+                frame.zones = _read_zones(zones, frame)
+                if isinstance(frame.zones, dict):
+                    return frame.zones
+                window = _around(frame.zones.total_bounds, src)
+            if window.width * window.height > MAX_PIXELS:
+                return {"error": f"{'the part of the raster around the polygons' if zones else 'the raster'} has "
+                                 f"{window.width * window.height:,} pixels, and this tool reads at most {MAX_PIXELS:,}",
+                        "hint": "with execute_code, cut the raster to the region in question (rasterio reads a part of "
+                                "it with window=) or save a coarser copy, and pass that file. Say which pixel size was used"}
+            values, frame.transform = _numbers(src, int(band), window=window), src.window_transform(window)
     except Exception as exc:  # noqa: BLE001
         return {"error": f"could not read the raster: {type(exc).__name__}: {exc}"[:250]}
-    if nodata is not None and np.isfinite(nodata):
-        values[values == nodata] = np.nan
     values[(values <= _NODATA + 1) | np.isinf(values)] = np.nan
-    return _grid_frame(values, transform, bounds, crs)
+    frame.values = values
+    return frame
+
+
+def _some_rows(shape: Any) -> Iterator[slice]:
+    """The rows of a grid, as many at a time as hold about _AT_ONCE pixels."""
+    step = max(1, _AT_ONCE // max(1, shape[1]))
+    for top in range(0, shape[0], step):
+        yield slice(top, min(top + step, shape[0]))
+
+
+def _by_rows(values: Any, work: Callable[[Any], Any], beside: int = 0) -> Any:
+    """What *work* makes of *values*, some rows at a time and as float32. It is given *beside* rows more on each side."""
+    import numpy as np
+
+    out = np.empty(values.shape, dtype="float32")
+    for rows in _some_rows(values.shape):
+        first = max(0, rows.start - beside)
+        out[rows] = work(values[first:rows.stop + beside])[rows.start - first:][:rows.stop - rows.start]
+    return out
 
 
 def _rise(values: Any, spacing_m: float, axis: int) -> Any:
@@ -479,7 +515,7 @@ def _write_grid(path: Path, grid: Any, frame: Any) -> None:
     with rasterio.open(path, "w", driver="GTiff", height=grid.shape[0], width=grid.shape[1],
                        count=1, dtype="float32", crs=crs, transform=frame.transform,
                        nodata=float("nan")) as dst:
-        dst.write(grid.astype("float32"), 1)
+        dst.write(grid.astype("float32", copy=False), 1)
 
 
 def _to_lonlat_grid(grid: Any, frame: Any) -> tuple:
@@ -511,9 +547,9 @@ def _to_lonlat_grid(grid: Any, frame: Any) -> tuple:
     (x0, x1), (y0, y1) = transform(frame.crs, wgs, [left, right], [top, bottom])
     across, down = (x1 - x0, y1 - y0) if x0 != x1 and y0 != y1 else (east - west, north - south)
     pixel = math.hypot(across, down) / math.hypot(cols, rows)
-    w, h = max(1, round((east - west) / pixel)), max(1, round((north - south) / pixel))
-    out = np.full((h, w), np.nan, dtype="float64")
-    reproject(source=grid.astype("float64"), destination=out,
+    w, h = (min(max(1, round(side / pixel)), _PICTURE) for side in (east - west, north - south))
+    out = np.full((h, w), np.nan, dtype=grid.dtype)
+    reproject(source=grid, destination=out,
               src_transform=frame.transform, src_crs=frame.crs, src_nodata=np.nan,
               dst_transform=from_bounds(west, south, east, north, w, h), dst_crs=wgs, dst_nodata=np.nan,
               resampling=Resampling.nearest)
@@ -521,21 +557,26 @@ def _to_lonlat_grid(grid: Any, frame: Any) -> tuple:
 
 
 def drapable_geotiff(path: Any) -> Dict[str, Any]:
-    """``{"values", "bounds", "georeferenced", "crs"}`` for drawing a GeoTIFF, or an error.
+    """``{"values", "bounds", "georeferenced", "crs", "picture"}`` for drawing a GeoTIFF, or an error. A raster of more
+    than _PICTURE pixels on a side is read as a smaller one, and ``picture`` says so.
 
     add_raster_layer's GeoTIFF path, kept here so it shares _ensure_proj, _grid_frame and the
     warp with the terrain tools. Before, that path compared the file's CRS with _wgs84(). When
     the one-shot repair had gone stale, _wgs84() was None and every GeoTIFF failed with "CRS
     is invalid: None". It also stretched a projected grid over its lon/lat box unwarped.
     """
-    import numpy as np
     import rasterio
 
     _ensure_proj()
     try:
-        with rasterio.open(str(path)) as src:
-            values = src.read(1, masked=True).astype("float64").filled(np.nan)
-            transform, bounds = src.transform, tuple(float(b) for b in src.bounds)
+        # A smaller copy of itself that the file names is not used: that may be anybody's file.
+        with rasterio.open(str(path), OVERVIEW_LEVEL="NONE") as src:
+            cols, rows = min(src.width, _PICTURE), min(src.height, _PICTURE)
+            values = _numbers(src, 1, "float32", out_shape=(rows, cols))
+            transform = src.transform @ rasterio.Affine.scale(src.width / cols, src.height / rows)
+            bounds = tuple(float(b) for b in src.bounds)
+            picture = None if (cols, rows) == (src.width, src.height) else (
+                f"{cols} x {rows} of the raster's {src.width} x {src.height} pixels are on the map; the file has them all")
             try:
                 crs = src.crs
             except Exception:  # noqa: BLE001
@@ -544,21 +585,22 @@ def drapable_geotiff(path: Any) -> Dict[str, Any]:
         return {"error": f"could not read the GeoTIFF: {type(exc).__name__}: {exc}"[:300]}
     if crs is None and not _degree_like(bounds):
         # No CRS and no way to place it: the caller's box is all there is.
-        return {"values": values, "bounds": list(bounds), "georeferenced": False, "crs": None}
-    frame = _grid_frame(values, transform, bounds, crs)
+        return {"values": values, "bounds": list(bounds), "georeferenced": False, "crs": None, "picture": picture}
+    frame = _grid_frame(values.shape, transform, bounds, crs)
     if isinstance(frame, dict):
         return frame
     pixels, box = _to_lonlat_grid(values, frame)
     return {"values": pixels, "bounds": box, "georeferenced": crs is not None,
-            "crs": frame.crs_name}
+            "crs": frame.crs_name, "picture": picture}
 
 
-def _render_grid(grid: Any, path: Path, cmap: str, vmin: Optional[float] = None) -> None:
-    """One image pixel per cell, NoData transparent — the same contract _render holds.
+def _render_grid(grid: Any, path: Path, cmap: str = "terrain", vmin: Optional[float] = None) -> None:
+    """A PNG, ONE image pixel per cell, NoData transparent.
 
-    Not a matplotlib figure, for the reason _render gives: axes and margins would become part
-    of an image the map positions by its bounds, so the pixels would stop lining up with the
-    ground.
+    Not a matplotlib figure: axes, margins and a colorbar would become part of the image, and a
+    draped layer is positioned by its bounds — so the pixels would no longer line up with the
+    ground. `embed_region`'s docstring warns about exactly this for composed layers; the same
+    trap applies to anything drawn here.
     """
     import numpy as np
     import matplotlib
@@ -568,10 +610,18 @@ def _render_grid(grid: Any, path: Path, cmap: str, vmin: Optional[float] = None)
     lo = float(vmin) if vmin is not None else (float(finite.min()) if finite.size else 0.0)
     hi = float(finite.max()) if finite.size else 1.0
     span = (hi - lo) or 1.0
-    norm = np.clip((grid - lo) / span, 0.0, 1.0)
-    rgba = (matplotlib.colormaps[cmap](np.nan_to_num(norm)) * 255).astype("uint8")
-    rgba[..., 3] = np.where(np.isfinite(grid), 255, 0)
-    Image.fromarray(rgba, mode="RGBA").save(path)
+    # matplotlib.colormaps, not cm.get_cmap: that was deprecated for removal in 3.11 and the
+    # deployed container runs 3.11.1, so the old call is a production AttributeError waiting on
+    # an image nobody rendered locally.
+    colours = matplotlib.colormaps[cmap]
+    rgba = np.empty((*grid.shape, 4), dtype="uint8")
+    for rows in _some_rows(grid.shape):
+        part = grid[rows]
+        rgba[rows] = colours(np.nan_to_num(np.clip((part - lo) / span, 0.0, 1.0)), bytes=True)
+        # NoData must be TRANSPARENT, not the bottom of the ramp: a nodata hole coloured deep blue
+        # reads as water, and the sea-level end of `terrain` is exactly that colour.
+        rgba[rows][..., 3] = np.where(np.isfinite(part), 255, 0)
+    Image.fromarray(rgba).save(path)
 
 
 def _read_zones(path: str, frame: Any = None) -> Any:
@@ -593,6 +643,8 @@ def _read_zones(path: str, frame: Any = None) -> Any:
         return {"error": f"could not read the polygon layer: {type(exc).__name__}: {exc}"[:300]}
     if gdf.empty:
         return {"error": "the polygon layer has no features"}
+    if gdf.geometry.isna().all() or gdf.geometry.is_empty.all():
+        return {"error": "the polygon layer has no geometry"}
     if frame is not None and frame.projected:
         try:
             if gdf.crs is None:
@@ -723,7 +775,7 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                            crs=crs, transform=transform, nodata=float("nan")) as dst:
             dst.write(values.astype("float32"), 1)
         png = tmp / f"{stem}.png"
-        _render(values, png)
+        _render_grid(values, png)
 
         # WHICH shape the pixels were cut to, not only whether they were: two shapes with one
         # bounding box (a city and its own bbox from geometry_summary) are two different
@@ -799,6 +851,7 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
         tmp = None
         try:
             from rasterio.features import rasterize
+            from scipy.ndimage import find_objects
 
             from agent_runtime.file_store import create_output_file_from_path, file_content_key
             from agent_runtime.langchain_geo_tools import (_index_attached, _stage_vector_source,
@@ -807,15 +860,11 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
             attached = _index_attached(default_input_file_ids)
             poly_path, tmp = _stage_vector_source(polygons_file_id, sibling_file_ids, attached)
 
-            frame = _open_raster(raster_file_id, band=band)
+            frame = _open_raster(raster_file_id, band=band, zones=poly_path)
             if isinstance(frame, dict):
                 return json.dumps({"ok": False, **frame})
-            values, transform = frame.values, frame.transform
+            values, transform, gdf = frame.values, frame.transform, frame.zones
             bounds = list(frame.lonlat_bounds)
-
-            gdf = _read_zones(poly_path, frame)
-            if isinstance(gdf, dict):
-                return json.dumps({"ok": False, **gdf})
             if zone_id_field and zone_id_field not in gdf.columns:
                 return json.dumps({
                     "ok": False,
@@ -823,13 +872,9 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                     "available_fields": [str(c) for c in gdf.columns if c != "geometry"][:40]})
 
             shapes = [(geom, i + 1) for i, geom in enumerate(gdf.geometry) if geom is not None]
-            if not shapes:
-                return json.dumps({"ok": False, "error": "the polygon layer has no geometry"})
             zmap = rasterize(shapes, out_shape=values.shape, transform=transform, fill=0,
                              all_touched=bool(all_touched), dtype="int32")
-            present = np.unique(zmap)
-            present = present[present > 0]
-            if present.size == 0:
+            if not zmap.any():
                 return json.dumps({
                     "ok": False,
                     "raster_bounds": [round(b, 6) for b in bounds],
@@ -839,15 +884,6 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                     "error": "no polygon overlaps the raster — not one zone covered a pixel",
                     "hint": "the two are in different places, or the polygon layer declares no "
                             "CRS and is not lon/lat. Compare the two lon/lat bounds above."})
-
-            # One pass: sort the zone index once and slice, rather than build a boolean mask
-            # per zone over the whole grid. embed_zones is built for 800-tract layers and this
-            # is meant to be callable on the same ones.
-            zflat, vflat = zmap.reshape(-1), values.reshape(-1)
-            order = np.argsort(zflat, kind="stable")
-            zsorted, vsorted = zflat[order], vflat[order]
-            starts = np.searchsorted(zsorted, present, side="left")
-            ends = np.searchsorted(zsorted, present, side="right")
 
             # Coverage is measured against the zone's OWN area, not against the pixels it got.
             # rasterize only draws inside the grid, so a zone hanging off the edge of the raster
@@ -859,11 +895,16 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
             # zone outwards — hence the clamp and the 0.95 threshold rather than 0.999.
             pixel_area = abs(transform.a) * abs(transform.e)
             rows: List[Any] = []
-            for z, lo, hi in zip(present, starts, ends):
-                block = vsorted[lo:hi]
+            # Each zone is looked for in its own box, rather than through a boolean mask over the
+            # whole grid. embed_zones is built for 800-tract layers and this is meant to be
+            # callable on the same ones.
+            for z, box in enumerate(find_objects(zmap), start=1):
+                if box is None:                               # covers no pixel
+                    continue
+                block = values[box][zmap[box] == z]
                 finite = block[np.isfinite(block)]
-                total = int(hi - lo)
-                geom = gdf.geometry.iloc[int(z) - 1]
+                total = int(block.size)
+                geom = gdf.geometry.iloc[z - 1]
                 expected = ((float(geom.area) / pixel_area)
                             if (geom is not None and pixel_area) else 0.0)
                 covered = (min(1.0, float(finite.size) / expected) if expected > 0
@@ -879,7 +920,7 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                                 f"{prefix}_max": round(hi_v, 4),
                                 f"{prefix}_relief": round(hi_v - lo_v, 4),
                                 f"{prefix}_std": round(float(finite.std()), 4)})
-                rows.append((int(z) - 1, row))
+                rows.append((z - 1, row))
 
             cols = [f"{prefix}_{s}" for s in
                     ("mean", "min", "max", "relief", "std", "coverage", "pixels")]
@@ -893,7 +934,7 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
             if with_data == 0:
                 return json.dumps({
                     "ok": False, "zone_count": int(len(gdf)),
-                    "zones_overlapping_raster": int(present.size),
+                    "zones_overlapping_raster": len(rows),
                     "error": "every overlapping zone was all-NoData — no zone has a value",
                     "hint": "the polygons sit over a hole in the raster. dem_for_region refuses "
                             "an all-NoData frame, so a DEM that got here has data somewhere; "
@@ -926,7 +967,7 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
             out: Dict[str, Any] = {
                 "ok": True,
                 "zone_count": int(len(gdf)),
-                "zones_overlapping_raster": int(present.size),
+                "zones_overlapping_raster": len(rows),
                 "zones_with_values": int(with_data),
                 "zones_partially_covered": int(partial),
                 "columns_added": cols,
@@ -1008,42 +1049,47 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                                    "error": "the raster's pixel size works out to zero on the "
                                             "ground; it is not a geographic grid"})
 
-            # Rows run north -> south (the transform's e is negative), so the rise down a column is
-            # already -dz/dnorth; negated here so dz_dy points north like a map reader expects.
-            dz_dx, dz_dy = _rise(values, dx_m, 1), -_rise(values, dy_m, 0)
-            if np.isnan(dz_dx + dz_dy).all():
+            az, alt = math.radians(360.0 - float(azimuth) + 90.0), math.radians(float(altitude))
+            measured: List[bool] = []
+
+            def shape_of(part: Any) -> Any:
+                # Rows run north -> south (the transform's e is negative), so the rise down a column is
+                # already -dz/dnorth; negated here so dz_dy points north like a map reader expects.
+                dz_dx, dz_dy = _rise(part, dx_m, 1), -_rise(part, dy_m, 0)
+                steep = np.hypot(dz_dx, dz_dy)
+                measured.append(not np.isnan(steep).all())
+                if kind == "slope":
+                    return np.degrees(np.arctan(steep))
+                if kind == "aspect":
+                    # The compass bearing of the DOWNSLOPE direction (-dz_dx east, -dz_dy north),
+                    # measured clockwise from north: atan2(east, north). The earlier
+                    # atan2(dz_dy, -dz_dx) was a maths angle from east with the wrong north sign.
+                    # It called a west-facing slope 180 and a south-facing one 90, wrong in every
+                    # direction. Only the flat case was tested.
+                    facing = (np.degrees(np.arctan2(-dz_dx, -dz_dy)) + 360.0) % 360.0
+                    # Flat ground faces nowhere. Reporting 0 there would put a hard "due north"
+                    # band across every plain in the region.
+                    facing[steep < 1e-9] = np.nan
+                    return facing
+                slope = np.arctan(steep)
+                # The standard (Burrough / ArcGIS) shading formula. Its aspect is a maths angle
+                # whose dz/dy runs SOUTHWARD, down the rows; dz_dy here runs north, hence the
+                # minus. Without it the light came from the mirror image of `azimuth`.
+                aspect = np.arctan2(-dz_dy, -dz_dx)
+                return np.clip(255.0 * ((np.sin(alt) * np.cos(slope)) +
+                                        (np.cos(alt) * np.sin(slope) * np.cos(az - aspect))), 0.0, 255.0)
+
+            grid = _by_rows(values, shape_of, beside=1)
+            if not any(measured):
                 return json.dumps({
                     "ok": False,
                     "error": f"no pixel of this raster ({values.shape[0]} rows, {values.shape[1]} columns, "
                              f"{int(np.isfinite(values).sum())} pixels with data) has a neighbour with data both "
                              f"in its row and in its column, so there is no slope to take",
                     "hint": "use a larger region or a finer grid; dem_for_region takes `size`"})
-
-            if kind == "slope":
-                grid = np.degrees(np.arctan(np.hypot(dz_dx, dz_dy)))
-                cmap, label, unit = "YlOrRd", "Slope", "degrees from horizontal"
-            elif kind == "aspect":
-                # The compass bearing of the DOWNSLOPE direction (-dz_dx east, -dz_dy north),
-                # measured clockwise from north: atan2(east, north). The earlier
-                # atan2(dz_dy, -dz_dx) was a maths angle from east with the wrong north sign.
-                # It called a west-facing slope 180 and a south-facing one 90, wrong in every
-                # direction. Only the flat case was tested.
-                grid = (np.degrees(np.arctan2(-dz_dx, -dz_dy)) + 360.0) % 360.0
-                # Flat ground faces nowhere. Reporting 0 there would put a hard "due north"
-                # band across every plain in the region.
-                grid[np.hypot(dz_dx, dz_dy) < 1e-9] = np.nan
-                cmap, label, unit = "twilight", "Aspect", "degrees clockwise from north"
-            else:
-                az, alt = math.radians(360.0 - float(azimuth) + 90.0), math.radians(float(altitude))
-                slope = np.arctan(np.hypot(dz_dx, dz_dy))
-                # The standard (Burrough / ArcGIS) shading formula. Its aspect is a maths angle
-                # whose dz/dy runs SOUTHWARD, down the rows; dz_dy here runs north, hence the
-                # minus. Without it the light came from the mirror image of `azimuth`.
-                aspect = np.arctan2(-dz_dy, -dz_dx)
-                grid = 255.0 * ((np.sin(alt) * np.cos(slope)) +
-                                (np.cos(alt) * np.sin(slope) * np.cos(az - aspect)))
-                grid = np.clip(grid, 0.0, 255.0)
-                cmap, label, unit = "gray", "Hillshade", "0-255, not a measurement"
+            cmap, label, unit = {"slope": ("YlOrRd", "Slope", "degrees from horizontal"),
+                                 "aspect": ("twilight", "Aspect", "degrees clockwise from north"),
+                                 "hillshade": ("gray", "Hillshade", "0-255, not a measurement")}[kind]
 
             box = list(frame.lonlat_bounds)
             stem = _slug(name or _region_tag(None, box) or "region") + f"_{kind}"
@@ -1051,8 +1097,8 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
             tif = tmp_dir / f"{stem}.tif"
             _write_grid(tif, grid, frame)
             png = tmp_dir / f"{stem}.png"
-            shown, drawn = _to_lonlat_grid(grid, frame)
-            _render_grid(shown, png, cmap)
+            shown = drapable_geotiff(tif)
+            _render_grid(shown["values"], png, cmap)
 
             from agent_runtime.file_store import create_output_file_from_path, file_content_key
             # The raster it was computed FROM. Keyed on the bbox alone, the slope of a clipped
@@ -1067,7 +1113,7 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                 content_key=content_key(kind, _region_tag(None, box), **derived))
             png_rec = create_output_file_from_path(png, filename=png.name)
             layer = _raster_layer(
-                png_rec, drawn, f"{label} — {name or _region_tag(None, box)}",
+                png_rec, shown["bounds"], f"{label} — {name or _region_tag(None, box)}",
                 _layer_id(kind, _region_tag(None, box), **derived))
 
             finite = grid[np.isfinite(grid)]
@@ -1079,19 +1125,20 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                 "geotiff": _file_ref(tif_rec),
                 "image": _file_ref(png_rec),
                 "on_map": True, "map_layer": layer,
+                **({"picture": shown["picture"]} if shown["picture"] else {}),
             }
             if finite.size:
+                mean = float(finite.mean(dtype="float64"))
                 out.update({"min": round(float(finite.min()), 2),
                             "max": round(float(finite.max()), 2),
-                            "mean": round(float(finite.mean()), 2)})
+                            "mean": round(mean, 2)})
                 if kind == "slope":
                     out["outputs"] = [typed_value("mean_slope", out["mean"], "degree",
                                                   source="terrain_derivative", op="slope"),
                                       typed_value("ground_resolution", out["ground_resolution_m"],
                                                   "m", source="terrain_derivative")]
                 if kind == "slope":
-                    out["mean_percent"] = round(
-                        float(np.tan(np.radians(finite.mean())) * 100.0), 2)
+                    out["mean_percent"] = round(math.tan(math.radians(mean)) * 100.0, 2)
                     out["steep_over_15_deg_fraction"] = round(
                         float((finite > 15.0).mean()), 4)
             out["note"] = (f"Computed at {out['ground_resolution_m']} m per pixel. Slope is a "
@@ -1139,12 +1186,12 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
             if isinstance(frame, dict):
                 return json.dumps({"ok": False, **frame})
             values = frame.values
-            finite = values[np.isfinite(values)]
-            if finite.size == 0:
+            known = int(np.isfinite(values).sum())
+            if not known:
                 return json.dumps({"ok": False,
                                    "error": "the raster has no elevation data at all"})
 
-            lo, hi = float(finite.min()), float(finite.max())
+            lo, hi = float(np.nanmin(values)), float(np.nanmax(values))
             level = float(level_m) if level_m is not None else lo + float(depth_above_min_m)
             # A level outside the region's range is not an error — "nothing floods" is a real
             # answer — but it is stated rather than left to be inferred from a blank layer.
@@ -1156,15 +1203,14 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                 verdict = (f"the whole region is at or below {round(level, 2)} m; its highest "
                            f"point is {round(hi, 2)} m")
 
-            wet = np.isfinite(values) & (values <= level)
             # Ground area of one pixel, in square metres whatever the raster's CRS.
             px_m2 = frame.dx_m * frame.dy_m
-            wet_km2 = float(wet.sum()) * px_m2 / 1_000_000.0
-            land_km2 = float(np.isfinite(values).sum()) * px_m2 / 1_000_000.0
+            wet_km2 = float((values <= level).sum()) * px_m2 / 1_000_000.0
+            land_km2 = known * px_m2 / 1_000_000.0
 
             # Depth of water, not a flag: a mask says where, this says how deep, and a mean
             # depth is what an exposure figure is usually multiplied by.
-            depth = np.where(wet, level - values, np.nan)
+            depth = _by_rows(values, lambda part: np.where(part <= level, level - part, np.nan))
 
             box = list(frame.lonlat_bounds)
             stem = _slug(name or _region_tag(None, box) or "region") + "_inundation"
@@ -1172,8 +1218,8 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
             tif = tmp_dir / f"{stem}.tif"
             _write_grid(tif, depth, frame)
             png = tmp_dir / f"{stem}.png"
-            shown, drawn = _to_lonlat_grid(depth, frame)
-            _render_grid(shown, png, "Blues", vmin=0.0)
+            shown = drapable_geotiff(tif)
+            _render_grid(shown["values"], png, "Blues", vmin=0.0)
 
             from agent_runtime.file_store import create_output_file_from_path, file_content_key
             # The raster and the level as RESOLVED, so a depth above the minimum and the
@@ -1186,7 +1232,7 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                 content_key=content_key("inundation", _region_tag(None, box), **flooded))
             png_rec = create_output_file_from_path(png, filename=png.name)
             layer = _raster_layer(
-                png_rec, drawn, f"Under {round(level, 2)} m — {name or _region_tag(None, box)}",
+                png_rec, shown["bounds"], f"Under {round(level, 2)} m — {name or _region_tag(None, box)}",
                 _layer_id("inundation", _region_tag(None, box), **flooded))
 
             wet_depths = depth[np.isfinite(depth)]
@@ -1202,7 +1248,7 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                 "region_bbox": [round(float(b), 6) for b in box],
                 **frame.describe(),
                 "flooded_fraction": round(wet_km2 / land_km2, 4) if land_km2 else 0.0,
-                "mean_depth_m": (round(float(wet_depths.mean()), 2) if wet_depths.size else 0.0),
+                "mean_depth_m": (round(float(wet_depths.mean(dtype="float64")), 2) if wet_depths.size else 0.0),
                 "max_depth_m": (round(float(wet_depths.max()), 2) if wet_depths.size else 0.0),
                 # Typed where the number is made (stage 43).
                 "outputs": [
@@ -1214,6 +1260,7 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                 "depth_geotiff": _file_ref(tif_rec),
                 "image": _file_ref(png_rec),
                 "on_map": True, "map_layer": layer,
+                **({"picture": shown["picture"]} if shown["picture"] else {}),
                 "note": "A bathtub fill: ground at or below the level, with no account of where "
                         "water comes from, whether it could reach a hollow, or of drainage and "
                         "defences. Call it 'ground below this height', not a floodplain. Pass "

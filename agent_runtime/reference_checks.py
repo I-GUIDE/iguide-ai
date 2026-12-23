@@ -38,9 +38,11 @@ CHECK = "reference"
 # with --reexec, 462 replayable turns, 77 wrong): 33 turns, all wrong.
 KIND = "problem"
 THRESHOLDS = (1.645, 1.96, 2.576)
-# Size caps for recomputing a tool's result in the agent process.
+# Size caps for recomputing a tool's result in the agent process. The terrain tools read no more pixels than this either.
 MAX_FEATURES = 20000
 MAX_PIXELS = 40_000_000
+# A slope is recomputed for so many pixels at a time.
+AT_ONCE = 1_000_000
 
 Resolver = Callable[[str], Any]
 
@@ -407,6 +409,7 @@ def _tool_slope(args: Dict[str, Any], body: Dict[str, Any], call_id: Optional[st
                 resolve: Resolver) -> Optional[Reference]:
     import numpy as np
     import rasterio
+    from rasterio.windows import Window
 
     if str(args.get("kind") or "slope").lower() != "slope" or body.get("mean") is None:
         return None
@@ -419,16 +422,19 @@ def _tool_slope(args: Dict[str, Any], body: Dict[str, Any], call_id: Optional[st
         spacing = _ground_spacing(src)
         if spacing is None:
             return None
-        z = src.read(1, masked=True).astype("float64").filled(np.nan)
-        nod = src.nodata
-    if nod is not None and np.isfinite(nod):
-        z[z == nod] = np.nan
-    z[z < -1e5] = np.nan                  # the 3DEP sentinel the tools also sweep
-    s = horn_slope_degrees(z, *spacing)
-    finite = s[np.isfinite(s)]
-    if not finite.size:
+        total, count, step = 0.0, 0, max(1, AT_ONCE // src.width)
+        for top in range(0, src.height - 2, step):       # the first and the last row given have no slope
+            z = src.read(1, masked=True, window=Window(0, top, src.width, min(step + 2, src.height - top))
+                         ).astype("float64").filled(np.nan)
+            if src.nodata is not None and np.isfinite(src.nodata):
+                z[z == src.nodata] = np.nan
+            z[z < -1e5] = np.nan          # the 3DEP sentinel the tools also sweep
+            s = horn_slope_degrees(z, *spacing)
+            finite = s[np.isfinite(s)]
+            total, count = total + float(finite.sum()), count + finite.size
+    if not count:
         return None
-    ref_mean = float(finite.mean())
+    ref_mean = total / count
     # Horn's kernel smooths and central differences do not: on real terrain the two means
     # differ by a few percent, so only a difference a method choice cannot explain counts.
     return Reference("slope", call_id, "numpy (Horn 1981)",
@@ -461,7 +467,9 @@ def _tool_zonal(args: Dict[str, Any], body: Dict[str, Any], call_id: Optional[st
         if src.width * src.height > MAX_PIXELS:
             return None
         band = int(args.get("band") or 1)
-        vals = src.read(band, masked=True).astype("float64").filled(np.nan)
+        read = src.read(band, masked=True, out_dtype="float64")
+        vals = read.data
+        vals[read.mask] = np.nan
         if src.nodata is not None and np.isfinite(src.nodata):
             vals[vals == src.nodata] = np.nan
         vals[vals < -1e5] = np.nan

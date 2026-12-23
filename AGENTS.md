@@ -743,6 +743,12 @@ satellite embeddings with no change to that tool. Band math, reclassify and mult
 still have no dedicated tool: route them through `execute_code` (rasterio is available) or a
 GDAL algorithm via `qgis_processing_run`.
 
+**A raster tool reads at most 40 million pixels at once** (stage 375), because one process answers
+everybody. Open a raster through `_open_raster` in `terrain_tools.py`, which reads only the part
+around the polygons when it is given a layer of them. Compute per pixel through `_by_rows`, and draw
+through `drapable_geotiff`: a picture has at most 4,096 pixels on a side, and the result's `picture`
+says so where the raster has more.
+
 A raster reaches the map as an actual layer, not only as a static picture: `add_raster_layer`
 reads its bounds from the file itself rather than from a caller-restated box, specifically
 because a restated box that disagrees with the pixels draws a plausible layer in the wrong

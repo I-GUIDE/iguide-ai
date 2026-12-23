@@ -195,8 +195,8 @@ said = []
 for crs, cols, rows, *box in json.loads(sys.argv[1]):
     here = from_bounds(*box, cols, rows)
     there, width, height = calculate_default_transform(crs, "EPSG:4326", cols, rows, *box)
-    frame = terrain_tools._grid_frame(np.ones((rows, cols)), here, box, rasterio.crs.CRS.from_string(crs))
-    drawn, bounds = terrain_tools._to_lonlat_grid(frame.values, frame)
+    frame = terrain_tools._grid_frame((rows, cols), here, box, rasterio.crs.CRS.from_string(crs))
+    drawn, bounds = terrain_tools._to_lonlat_grid(np.ones((rows, cols)), frame)
     off = np.abs(np.subtract(bounds, array_bounds(height, width, there))).max() / there.a
     said.append([[height, width], list(drawn.shape), float(off), float(np.isfinite(drawn).mean())])
 print(json.dumps(said))
@@ -250,6 +250,21 @@ def test_the_answer_says_why_a_file_is_not_opened_and_what_to_do(store, name):
         geo._resolve(file_id)
     assert str(said.value).startswith(f"{name} is not opened here, because ") and reason in str(said.value)
     assert "Open it in code" in str(said.value)
+
+
+def test_a_picture_is_made_from_the_raster_itself_and_not_from_a_smaller_copy_that_it_names(store, monkeypatch):
+    """GDAL takes the copy when it is asked for fewer pixels (stage 375), and the copy may be anybody's file."""
+    import rasterio
+
+    from agent_runtime import terrain_tools
+
+    raster(store / "small.tif", 4, 9)
+    raster(store / "own.tif", 8, 7, OVERVIEW_FILE=str(store / "small.tif"))
+    with rasterio.open(store / "own.tif") as src:
+        assert (src.read(1, out_shape=(4, 4)) == 9).all()
+    monkeypatch.setattr(terrain_tools, "_PICTURE", 4)
+    drawn = terrain_tools.drapable_geotiff(store / "own.tif")["values"]
+    assert drawn.shape == (4, 4) and (drawn == 7).all()
 
 
 def test_every_tool_for_layers_and_rasters_passes_the_reason_on(store):

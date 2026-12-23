@@ -839,7 +839,7 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
             # bounds — so the pixels would stop lining up with the ground. drapable_geotiff
             # also warps a projected grid to lon/lat, so the pixels match the bounds they are
             # stretched over, and repairs PROJ for this call instead of trusting a stale repair.
-            from agent_runtime.terrain_tools import _render, drapable_geotiff
+            from agent_runtime.terrain_tools import _render_grid, drapable_geotiff
         except ImportError:
             return {"ok": False, "error": "raster rendering is unavailable in this deployment"}
         import tempfile
@@ -849,12 +849,12 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
                 return {"ok": False, "error": f"could not place {name_on_disk}: {drawn['error']}",
                         **({"hint": drawn["hint"]} if drawn.get("hint") else {})}
             out = Path(tempfile.mkdtemp()) / (Path(name_on_disk).stem + "_preview.png")
-            _render(drawn["values"], out)
+            _render_grid(drawn["values"], out)
             rec = create_output_file_from_path(str(out), filename=out.name)
         except Exception as exc:  # noqa: BLE001 - a bad raster is a tool error, not a dead turn
             return {"ok": False, "error": f"could not render {name_on_disk}: {exc}"}
         return {"ok": True, "file_id": rec["file_id"], "georeferenced": drawn["georeferenced"],
-                "crs": drawn.get("crs"),
+                "crs": drawn.get("crs"), "picture": drawn["picture"],
                 "bounds": [round(float(v), 6) for v in drawn["bounds"]]}
 
     def add_raster_layer(file_id: str, bounds: Optional[List[float]] = None,
@@ -883,6 +883,7 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
         try:
             path, rec = _resolve(file_id)
             name_on_disk = _true_name(path, rec)
+            drawn: Dict[str, Any] = {}
             if Path(name_on_disk).suffix.lower() in _GEOTIFF_EXTS:
                 drawn = _geotiff_to_drapable(path, name_on_disk)
                 if not drawn.get("ok"):
@@ -950,6 +951,7 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
                      "source_key": source_content_key(file_id)}
             return json.dumps({
                 "ok": True, "map_layer": layer, "bounds": box, "file_id": file_id,
+                **({"picture": drawn["picture"]} if drawn.get("picture") else {}),
                 "note": "A raster carries no legend and nothing on it can be clicked. If the "
                         "classes or values matter to the answer, say what the colours mean in "
                         "the text — the map will not.",

@@ -398,6 +398,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 372 | [A tool opens only what its caller may read](#stage-372) | 2026-12-23 | 37 of the 90 tools opened any path on the agent's disk that they were given, and `add_map_layer` put such a file on the map with a link to download it. Every tool now finds its files through one lookup in the file store, by id, filename or path in the store, for the caller only. A test calls every tool with files that its caller may not read |
 | 373 | [A geodata file is opened, and nothing that it names](#stage-373) | 2026-12-23 | Some geodata files hold no data and name other files or web addresses, and the library went there from the agent's own process: one raster of four by four pixels made 17 requests. An ordinary GeoJSON whose coordinate system is a web address made one too. The process now leaves 75 such formats out and makes no web request through the library. NetCDF and HDF files are read in code only |
 | 374 | [The ground is as steep at the edge of the data as it is](#stage-374) | 2026-12-23 | For a DEM cut to a county, slope, aspect and hillshade had a false steep rim, because what is missing was filled with the mean of the rest: 35 degrees on ground of at most 5. The slope of a pixel beside the edge is now taken from the neighbour that has data. |
+| 375 | [A large raster leaves the process its memory](#stage-375) | 2026-12-23 | One process answers everybody, and the raster tools took up to 120 bytes of its memory for each pixel, so a whole state at 30 m would have taken about 20 GB. A tool now reads at most 40 million pixels, or only the part around the polygons, works on some rows at a time, and gives the map a picture of at most 4,096 pixels on a side. A state is drawn with 0.9 GB |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31940,3 +31941,45 @@ height for the missing neighbour's, as ArcGIS's planar method does: the slope th
 **Tests.** In `test_terrain_derivative_and_inundation.py`: evenly rising ground, cut to a shape, has the same slope, aspect and hillshade at every pixel, the cut included;
 a pixel alone in its row or column has none; one row, and a raster without data, are refused. All failed before. Eight deliberate mistakes, each noticed. Full suite:
 7,838 passed, 74 deselected, 51 skipped, 0 failed (480 s).
+
+## Stage 375 — A large raster leaves the process its memory {#stage-375}
+
+**Why.** One process answers everybody. The raster tools read a raster into it whole, as numbers of 8 bytes, and each step on the way took as much again. Measured with a
+GeoTIFF of 5,000 by 5,000 pixels:
+
+| Tool | Time before | after | Memory before | after |
+|---|---|---|---|---|
+| `add_raster_layer` | 2.8 s | 1.3 s | 2.0 GB | 0.4 GB |
+| `terrain_derivative` | 4.4 s | 2.9 s | 3.0 GB | 0.7 GB |
+| `inundation_at_level` | 3.3 s | 2.0 s | 2.4 GB | 0.7 GB |
+| `zonal_stats_for_raster`, 100 zones | 2.0 s | 1.2 s | 1.1 GB | 0.7 GB |
+
+That was up to 120 bytes for each pixel. A Sentinel-2 band has 121 million pixels, and Illinois at 30 m has about 240 million, which would have taken about 20 GB. The size of
+the file says little about it, because rasters are compressed: a file of a few kilobytes can hold 3.6 billion pixels. Compose sets no memory limit for agent-api, so such a call
+could end every other person's turn.
+
+**What a tool reads.** At most 40 million pixels, and it looks at the raster's size first. It is the number up to which the independent checks recompute a result
+(`reference_checks.MAX_PIXELS`), and at the limit a tool takes 0.9 GB. The refusal gives the number of pixels and the way on: cut the raster or save a coarser copy with
+`execute_code`, and say which pixel size was used. `zonal_stats_for_raster` reads only the part around the polygons, so the tracts of one county work on the raster of a whole
+state.
+
+**What it computes** is computed for about a million pixels at a time and kept as numbers of 4 bytes (`_by_rows`). The independent slope does the same, and takes 0.3 GB at the
+limit instead of 2.0. On 400 random rasters, in five coordinate systems and with holes, each tool gave what it gave before. Colours differ by at most 4 of 255 in a few pixels.
+
+**What it draws** is a picture of at most 4,096 pixels on a side. A browser draws no picture that is larger than its graphics card takes, and 4,096 is what practically every one
+takes. Where the raster has more pixels, `picture` in the result says how many of them are on the map. The GeoTIFF has them all. A raster of 240 million pixels is drawn in 2.5 s
+with 0.9 GB. Most of that is the library's own store of what it reads, which is at most 5 % of the machine's memory.
+
+**A smaller copy that a file names is not used.** The library takes a file's smaller copy when it is asked for fewer pixels, and a file may name any other file as its smaller
+copy. It is told not to, so that a picture shows the raster itself (compare stage 373).
+
+**What is missing** is decided in one place, `_numbers`: what the file's mask leaves out, and the value that stands for missing. A picture used the mask only.
+
+**What it leaves.** A result is a GeoTIFF as large as its raster, at most 160 MB. A layer of polygons is bounded only by the upload limit of 500 MB.
+
+**Way not taken.** Working through a raster of any size block by block. It would take little memory, but minutes of the one process, and it would write results as large as the
+raster to the shared store. The sandbox has a memory limit of its own, and that is where such work belongs.
+
+**Tests.** `test_large_rasters.py`: a raster of 60,000 by 60,000 pixels is refused before it is read; the part around the polygons is enough, and each zone has exactly its own
+pixels, against a mask of the whole grid; some rows at a time give what all at once do; the bytes that each tool takes for a pixel; what a file calls missing counts nowhere; a
+smaller picture has each value where it lies. 29 deliberate mistakes were each noticed, five of them only after more tests. The full suite: 7,870 passed, 0 failed.
