@@ -1488,7 +1488,8 @@ def deal(tests: Sequence[str], among: int, took: Dict[str, float]) -> List[List[
     weight = {path: took.get(path, n * 0.1) for path, n in held.items()}
     hands: List[List[str]] = [[] for _ in range(min(among, len(held)))]
     for path in sorted(weight, key=weight.__getitem__, reverse=True):
-        min(hands, key=lambda hand: sum(weight[p] for p in hand)).append(path)
+        # The shorter list where two are as quick: pytest runs everything when it is given an empty one.
+        min(hands, key=lambda hand: (sum(weight[p] for p in hand), len(hand))).append(path)
     return [sorted(hand) for hand in hands]
 
 

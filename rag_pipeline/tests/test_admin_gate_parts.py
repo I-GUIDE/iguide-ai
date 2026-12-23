@@ -201,6 +201,8 @@ def test_the_files_are_dealt_by_what_they_took_the_last_time():
     assert ag.deal(tests, 2, {}) == [["a.py", "d.py"], ["b.py", "c.py"]], "nobody timed them: by how many tests"
     assert ag.deal(tests, 2, {"d.py": 60.0, "a.py": 2.0, "b.py": 1.0}) == [["d.py"], ["a.py", "b.py", "c.py"]]
     assert ag.deal(tests, 9, {}) == [["a.py"], ["b.py"], ["c.py"], ["d.py"]], "no part is empty"
+    quick = {"a.py": 1.0, "b.py": 0.0, "c.py": 0.0, "d.py": 0.0}
+    assert ag.deal(tests, 3, quick) == [["a.py"], ["b.py", "d.py"], ["c.py"]], "nor where files took no time at all"
     assert ag.deal([], 3, {}) == []
 
 

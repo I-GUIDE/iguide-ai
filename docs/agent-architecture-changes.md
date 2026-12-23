@@ -379,6 +379,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 354 | [A tried change's code runs only in the folders that were checked](#stage-354) | 2026-12-22 | The agent of a change that is being tried has the folder where its code runs start. The service checked a path in it and then gave it to Docker, so another folder could be put in its place in between. Each container of a try now looks for a mark that the service left when it checked, and runs nothing in a folder without one. |
 | 355 | [Nobody is asked what a change will touch](#stage-355) | 2026-12-22 | The admin page asked before each run whether the change was one plugin or the agent itself, with one plugin chosen. Nobody can tell that from a request, and a request about the page or the core then reached an engine that could not write it, for all its rounds. A change may now touch what the deployment allows. The limit, where there is one, is in the deployment's profile, and the page says it before anything is typed |
 | 356 | [The checks of a change run at the same time](#stage-356) | 2026-12-22 | Each check began when the one before had ended, and the agent's own tests ran in one process, so a change waited about a quarter of an hour for its answer. The checks now begin together, each in a tree of its own, and the tests run in as many parts as the machine has room for. Here an answer came after 6 minutes instead of 17. What fails anywhere is in the one answer the engine gets |
+| 356.1 | [No part of the checks is empty](#stage-356-1) | 2026-12-23 | A part of the tests could be given no file at all, and pytest runs everything when it is given none. That happened when all the quick files had been recorded as taking no time. Of two parts that are as quick, the one with fewer files gets the next file now. |
 | 357 | [A change goes on after its pull request is open](#stage-357) | 2026-12-22 | A proposed change was final for admin mode, so what came back from its review had to be done outside the agent. The page now shows what became of the pull request: comments, GitHub's checks, a conflict, a commit of somebody else's. An admin hands any of it to the engine, the result is checked like the first version, and it goes on the same pull request as its next commit |
 | 358 | [Files go along with a request for a change](#stage-358) | 2026-12-22 | A request for a change took words only, so a tool that reads somebody's table was written without a look at the table. Files now go along with a request or a message. The engine reads them: a text, a document, a table, a map layer. It puts one into the change only by a step of its own, and the report names it to whoever proposes and reviews the change |
 | 359 | [Admins' own GitHub accounts behind the gateway](#stage-359) | 2026-12-22 | Connecting a GitHub account needs a secret that the agent may not hold behind the gateway, so there every pull request could open only in one shared name. The gateway now keeps the accounts. It sends an admin's along with that admin's own requests, and the agent keeps in memory only a token that runs out |
@@ -31118,6 +31119,19 @@ machine ended, that took too long or whose report cannot be read, what broke in 
 share each has of what is read, Stop, and how many parts there are. Nine deliberate breaks of the code were each caught by one
 of them. `timeline.check.ts`: checks that began together are listed in one order. Full suites: 7225 passed, 48 skipped, 74
 deselected and 0 failed (371 s, in three parts at once).
+
+## Stage 356.1 — No part of the checks is empty {#stage-356-1}
+
+**Why.** The files of the agent's own tests are dealt by how long each took the last time, and pytest reports that in thousandths of a second. In a full suite of
+2026-12-23 every quick file of the test's small repository had been recorded as 0.000 s. All of them then went to one part, because it still added up to nothing,
+and the next part got no file. Pytest runs everything when it is given no file, so that part ran the change's own tests too, and kept their time under no name.
+In a real grade such a part would run the whole suite a second time. That needs a base whose files, apart from one or two, all take no time, so it has probably
+never happened.
+
+**What.** `deal` in `agent_runtime/admin_gate.py` gives the next file to the quickest part, and of two that are as quick to the one with fewer files.
+
+**Tests.** `test_the_files_are_dealt_by_what_they_took_the_last_time` has the case, and failed before. Full suite, with stage 373: 7,832 passed, 74 deselected, 51
+skipped, 0 failed.
 
 ## Stage 357 — A change goes on after its pull request is open {#stage-357}
 
