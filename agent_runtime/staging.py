@@ -24,15 +24,15 @@ is a credential-exfiltration path with extra steps.
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import logging
 import os
 import re
 import socket
+import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from urllib.parse import urljoin, urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,13 @@ CONTAINER_WORK = "/work"
 _ALLOW_PRIVATE_ENV = "AGENT_STAGING_ALLOW_PRIVATE"
 
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+
+#: A link to a dataset often goes through a DOI and one or two landing addresses first.
+MAX_REDIRECTS = 10
+#: Seconds for a whole download, inside the time limit that every tool call has.
+DEADLINE_S = 240
+#: What may be loaded from the platform's own object store, in MB: as much as somebody may attach.
+MAX_OBJECT_MB = 500
 
 
 class StagingError(RuntimeError):
@@ -85,7 +92,7 @@ def _assert_fetchable(url: str) -> str:
 
     Resolution happens BEFORE the fetch and every returned address must pass, because a hostname
     that resolves to a public address for one lookup and a private one for the next is the whole
-    trick behind DNS rebinding.
+    trick behind DNS rebinding. ``_open`` asks this for each address that it is sent on to.
     """
     parsed = urlparse(str(url or "").strip())
     if parsed.scheme not in ("http", "https"):
@@ -97,21 +104,84 @@ def _assert_fetchable(url: str) -> str:
     if _allow_private():
         return url
 
-    for address in _addresses_for(parsed.hostname):
-        try:
-            ip = ipaddress.ip_address(address)
-        except ValueError:                                  # pragma: no cover - defensive
-            raise StagingError(f"host {parsed.hostname!r} resolved to something that is not an "
-                               f"IP address: {address!r}", kind="blocked")
-        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
-                or ip.is_multicast or ip.is_unspecified):
-            raise StagingError(
-                f"refusing to stage from {parsed.hostname!r}: it resolves to {address}, which is "
-                f"a private, loopback or link-local address. This agent can reach the platform's "
-                f"internal services and its own API, so fetching one on request would be a "
-                f"credential-exfiltration path. Set {_ALLOW_PRIVATE_ENV}=1 only in an environment "
-                f"holding no credentials.", kind="blocked")
+    addresses = _addresses_for(parsed.hostname)
+    for address in addresses:
+        _assert_address(parsed.hostname, address)
+    hosts, own = _own_services()
+    if parsed.hostname.lower().rstrip(".") in hosts or own.intersection(addresses):
+        raise StagingError(f"refusing to stage from {parsed.hostname!r}: it is one of this deployment's own services",
+                           kind="blocked")
     return url
+
+
+def _assert_address(host: str, address: str) -> None:
+    """Refuse an address that is not public, by the rule that every way out of the deployment has."""
+    from agent_runtime.public_data_tools import public_address
+
+    if not public_address(address):
+        raise StagingError(
+            f"refusing to stage from {host!r}: it resolves to {address}, which is "
+            f"a private, loopback or link-local address. This agent can reach the platform's "
+            f"internal services and its own API, so fetching one on request would be a "
+            f"credential-exfiltration path. Set {_ALLOW_PRIVATE_ENV}=1 only in an environment "
+            f"holding no credentials.", kind="blocked")
+
+
+def _own_services() -> Tuple[Set[str], Set[str]]:
+    """``(hosts, addresses)`` of what this deployment itself runs, some of it on public addresses. Not the object
+    store: elements link to their files there, and without a key it gives only what is public."""
+    from rag_pipeline.search.web_fetch import internal_targets
+
+    hosts, addresses = internal_targets()
+    store = str(os.getenv("MINIO_ENDPOINT") or "")
+    if store:
+        name = (urlparse(store if "//" in store else "//" + store).hostname or "").lower()
+        try:
+            behind = _addresses_for(name)
+        except StagingError:
+            behind = []
+        return set(hosts) - {name}, set(addresses) - {name, *behind}
+    return set(hosts), set(addresses)
+
+
+def _open(url: str) -> Any:
+    """The answer to a GET of ``url``. It follows redirects itself, because the next address has to pass the same
+    check as the first, and looks where the connection really went (stage 401)."""
+    from extractors.sources import SourceError
+    from rag_pipeline.search import web_fetch
+
+    session = web_fetch.fetch_session()
+    session.headers.update({"User-Agent": "I-GUIDE-agent/1.0 (+https://platform.i-guide.io)"})
+    try:
+        for _ in range(MAX_REDIRECTS + 1):
+            _assert_fetchable(url)
+            answer = session.get(url, stream=True, allow_redirects=False, timeout=60)
+            peer = web_fetch._peer_address(answer)
+            if peer and not _allow_private():
+                _assert_address(urlparse(url).hostname or "", peer)
+            to = answer.headers.get("Location") if answer.status_code in (301, 302, 303, 307, 308) else None
+            if not to:
+                return answer
+            answer.close()
+            url = urljoin(url, to)
+    except StagingError as exc:
+        raise SourceError(str(exc), kind=exc.kind) from exc
+    raise SourceError(f"the link leads through more than {MAX_REDIRECTS} other addresses", kind="network")
+
+
+def _within_time() -> Callable[[], None]:
+    """Called for each part of a download: ends it when the turn was stopped, or when it takes too long."""
+    from agent_runtime import turn_control
+    from extractors.sources import SourceError
+
+    until = time.monotonic() + DEADLINE_S
+
+    def look() -> None:
+        turn_control.raise_if_cancelled()
+        if time.monotonic() > until:
+            raise SourceError(f"the download took longer than {DEADLINE_S} s", kind="too_slow")
+
+    return look
 
 
 def safe_filename(name: str, *, fallback: str = "input.bin") -> str:
@@ -154,6 +224,26 @@ def _destination(session_id: str, filename: str) -> Path:
     if target.parent != directory.resolve():
         raise StagingError("the destination escapes the inputs directory", kind="unsafe_path")
     return target
+
+
+def _free_name(session_id: str, name: str, origin: str) -> str:
+    """``name``, or ``name-2`` where a file from somewhere else has that name. Many links end alike (every ArcGIS
+    layer's in ``query``), and code that opened the first file would find the second one's data in it."""
+    name = safe_filename(name)
+    came_from = {row.get("filename"): row.get("origin") for row in staged_inputs(session_id) if isinstance(row, dict)}
+    directory, (stem, ending) = inputs_dir(session_id), os.path.splitext(name)
+    n = 1
+    while (came_from[name] != origin if name in came_from else (directory / name).exists()):
+        n += 1
+        name = f"{stem}-{n}{ending}"
+    return name
+
+
+def _failed(exc: Any) -> StagingError:
+    """A failed download in words, with the way on where there is one."""
+    kind = getattr(exc, "kind", "error")
+    more = " Ask the user to download the file and attach it here." if kind == "too_large" else ""
+    return StagingError(f"{exc}.{more}" if more else str(exc), kind=kind)
 
 
 def _container_path(session_id: str, target: Path) -> str:
@@ -222,12 +312,12 @@ def stage_url(url: str, session_id: str, *, filename: str = "") -> Dict[str, Any
     from extractors.sources import SourceError, fetch_url
 
     _assert_fetchable(url)
-    name = filename or os.path.basename(urlparse(url).path) or "input.bin"
+    name = filename or _free_name(session_id, os.path.basename(urlparse(url).path) or "input.bin", url)
     target = _destination(session_id, name)
     try:
-        source = fetch_url(url, target, element_id=session_id)
+        source = fetch_url(url, target, element_id=session_id, open_url=_open, each=_within_time())
     except SourceError as exc:
-        raise StagingError(f"{exc}", kind=getattr(exc, "kind", "error")) from exc
+        raise _failed(exc) from exc
     return _staged_result(session_id, Path(source.local_path), source, url)
 
 
@@ -241,11 +331,12 @@ def stage_object(bucket: str, key: str, session_id: str, *,
 
     if not str(bucket or "").strip() or not str(key or "").strip():
         raise StagingError("both a bucket and a key are required", kind="bad_request")
-    target = _destination(session_id, filename or os.path.basename(key) or "object.bin")
+    target = _destination(session_id, filename or _free_name(session_id, os.path.basename(key) or "object.bin",
+                                                             f"{bucket}/{key}"))
     try:
-        source = fetch_object(bucket, key, target, element_id=session_id)
+        source = fetch_object(bucket, key, target, element_id=session_id, max_bytes=MAX_OBJECT_MB * 1_000_000)
     except SourceError as exc:
-        raise StagingError(f"{exc}", kind=getattr(exc, "kind", "error")) from exc
+        raise _failed(exc) from exc
     return _staged_result(session_id, Path(source.local_path), source, f"{bucket}/{key}")
 
 

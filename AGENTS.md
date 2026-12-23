@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8326 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8340 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -1040,6 +1040,11 @@ container with network reaches whatever its host can, not just the internet, and
 runs is written by a model reading untrusted text. Stage 34 of
 `docs/agent-architecture-changes.md` has the measurements. With `AGENT_PUBLIC_FETCH_SERVICE_URL`
 set, the gateway's fetch proxy makes the download instead (below, stage 284).
+
+**Whatever follows a link that somebody else wrote checks every address it leads to** (stage 401).
+`requests` follows a redirect anywhere, so do it by hand, as `staging._open` and
+`web_fetch._http_get` do. A file that is loaded gets its name only when all of it is there, and never
+the name of a file from another place: `staging._free_name`.
 
 **With `AGENT_CODE_BRIDGE=1`, which no release sets, code calls five functions of the agent's while it
 runs** (`agent_runtime/tool_bridge.py`, stage 49). Each belongs to a plugin and to the tool that a guard

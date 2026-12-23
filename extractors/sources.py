@@ -28,7 +28,7 @@ import os
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 from urllib.parse import quote, unquote, urlparse
 
 logger = logging.getLogger(__name__)
@@ -186,10 +186,17 @@ def _s3_client():
     return boto3.client("s3", **kwargs)
 
 
-def fetch_object(bucket: str, key: str, dest: Path, *, element_id: str = "") -> ResolvedSource:
+def fetch_object(bucket: str, key: str, dest: Path, *, element_id: str = "",
+                 max_bytes: Optional[int] = None) -> ResolvedSource:
     dest.parent.mkdir(parents=True, exist_ok=True)
     try:
-        _s3_client().download_file(bucket, key, str(dest))
+        client = _s3_client()
+        if max_bytes:                   # asked before any of it is on the disk
+            size = client.head_object(Bucket=bucket, Key=key)["ContentLength"]
+            if size > max_bytes:
+                raise SourceError(f"{bucket}/{key} has {size / 1e6:,.0f} MB, and at most {max_bytes / 1e6:,.0f} MB "
+                                  "can be loaded", kind="too_large", element_id=element_id)
+        client.download_file(bucket, key, str(dest))
     except SourceError:
         raise
     except Exception as exc:
@@ -222,8 +229,13 @@ def _looks_like_html(content_type: str, path: Path) -> bool:
 
 
 def fetch_url(url: str, dest: Path, *, element_id: str = "",
-              timeout: int = DEFAULT_TIMEOUT, allow_html: bool = False) -> ResolvedSource:
-    """Fetch *url* into *dest*.
+              timeout: int = DEFAULT_TIMEOUT, allow_html: bool = False,
+              open_url: Optional[Callable[[str], Any]] = None,
+              each: Optional[Callable[[], None]] = None) -> ResolvedSource:
+    """Fetch *url* into *dest*, which is touched only once all of it is there.
+
+    ``open_url`` makes the request instead of ``requests`` (which follows a redirect anywhere), and
+    ``each`` is called for each part that arrives and may raise to end the download (stage 401).
 
     ``allow_html`` says HTML is the payload the CALLER asked for. Without it, HTML is refused as a
     landing page — correct for a dataset, where an HTML response means the link points at a web
@@ -236,8 +248,9 @@ def fetch_url(url: str, dest: Path, *, element_id: str = "",
     import requests
 
     dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
     try:
-        with requests.get(url, stream=True, timeout=timeout) as r:
+        with (open_url(url) if open_url else requests.get(url, stream=True, timeout=timeout)) as r:
             if r.status_code == 404:
                 raise SourceError(f"source not found: {url}", kind="not_found",
                                   element_id=element_id)
@@ -247,17 +260,18 @@ def fetch_url(url: str, dest: Path, *, element_id: str = "",
             r.raise_for_status()
             content_type = (r.headers.get("Content-Type") or "").split(";")[0].strip()
             total = 0
-            with open(dest, "wb") as fh:
+            with open(part, "wb") as fh:
                 for chunk in r.iter_content(chunk_size=65536):
+                    if each:
+                        each()
                     if not chunk:
                         continue
                     total += len(chunk)
                     if total > MAX_BYTES:
                         # Streamed and capped rather than read into memory: one oversized
                         # raster must not take the ingest process down with it.
-                        fh.close()
-                        dest.unlink(missing_ok=True)
-                        raise SourceError(f"source exceeds {MAX_BYTES} bytes: {url}",
+                        raise SourceError(f"the file has more than {MAX_BYTES / 1e6:,.0f} MB, the most that can be "
+                                          f"loaded from a link: {url}",
                                           kind="too_large", element_id=element_id)
                     fh.write(chunk)
             # A landing page is not data. Measured on the curated dataset corpus: 66 of 130
@@ -265,16 +279,18 @@ def fetch_url(url: str, dest: Path, *, element_id: str = "",
             # the extractor then reported a schema for a web page. Detected from the DECLARED
             # content type and confirmed against the leading bytes, because a server that lies
             # about Content-Type is common and the magic bytes are not negotiable.
-            if _looks_like_html(content_type, dest) and not (allow_html or _wants_html(url)):
-                dest.unlink(missing_ok=True)
+            if _looks_like_html(content_type, part) and not (allow_html or _wants_html(url)):
                 raise SourceError(
                     f"source returned an HTML page, not data ({content_type or 'no type'}): "
                     f"{url}", kind="landing_page", element_id=element_id)
+        os.replace(part, dest)
     except SourceError:
         raise
     except Exception as exc:
         raise SourceError(f"fetch failed for {url}: {exc}", kind="network",
                           element_id=element_id) from exc
+    finally:
+        part.unlink(missing_ok=True)
 
     src = _finish(dest, origin_url=url, backend="github" if "raw.githubusercontent" in url else "http")
     src.content_type = content_type or src.content_type
@@ -385,14 +401,15 @@ def _finish(dest: Path, *, origin_url: str = "", bucket: str = "", key: str = ""
     import datetime as _dt
     import mimetypes
 
-    data = dest.read_bytes()
+    with open(dest, "rb") as fh:          # a part at a time: a deposited dataset can be large
+        sha256 = hashlib.file_digest(fh, "sha256").hexdigest()
     return ResolvedSource(
         local_path=str(dest),
         origin_url=origin_url,
         bucket=bucket,
         key=key,
-        sha256=hashlib.sha256(data).hexdigest(),
-        bytes=len(data),
+        sha256=sha256,
+        bytes=dest.stat().st_size,
         content_type=mimetypes.guess_type(dest.name)[0] or "",
         fetched_at=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
         backend=backend or "local",

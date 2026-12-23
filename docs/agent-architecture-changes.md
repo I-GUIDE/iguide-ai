@@ -424,6 +424,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 398 | [A notebook outlives its conversation's working folder](#stage-398) | 2026-12-23 | The folder goes after 72 hours without use, and every change to a notebook went with it: the agent then opened the file as it was first attached, or none |
 | 399 | [A guide for the people who use it](#stage-399) | 2026-12-23 | Nothing told a user what the Tools tab, a notebook, a skill or create mode is for. The guide's labels are held to the page by a test |
 | 400 | [A load test that asks as the page does](#stage-400) | 2026-12-23 | The gate of release 1.0 asks for one, and the limits for turns and credits are to be set from it. There was no program for it, and an earlier measurement used a script that is gone |
+| 401 | [A dataset from a link comes from where it may, and under a name of its own](#stage-401) | 2026-12-23 | The link was checked and then followed anywhere it led on to, and two links that end alike were saved over each other, so code read the second file as the first |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32958,3 +32959,39 @@ many are left, beside the line for each start that it had. How to run it is in [
 
 **Tests.** `test_load_test.py` (13), with a small server whose turns are written by the real `gateway/turn_jobs.py`. All 12 deliberate mistakes made a test fail. The full suite
 passes, run on stages 398 to 400 together (8,517 tests).
+
+## Stage 401 — A dataset from a link comes from where it may, and under a name of its own {#stage-401}
+
+**What was wrong.** `stage_url` and `stage_element` load a dataset into the conversation's working folder, where code can open it. Anybody who may add an element to the platform
+writes the link that is followed.
+
+- **Only the first address was checked.** It has to be a public one. But the download then followed redirects by itself, and nobody looked at where those led.
+
+- **Two links that end alike were one file.** The name comes from the end of the link, and every layer of a map service ends in `query`. Loading a second layer replaced the
+first, and the answer gave both the same path. Code that opened "the counties" then read the roads, and nothing said so.
+
+- **A download that broke off left what had come.** The next run found a file, and half of it was missing.
+
+- **Nothing ended it in time.** After Stop or the tool's time limit it went on, for as long as the server sent something. A dataset from the platform's own store had no limit on
+its size, and was read into memory whole to compute its checksum.
+
+**What happens now.**
+
+- `_open` follows redirects itself, at most ten, and each address passes the check that the first one passes. It then looks where the connection really went, as the reader of web
+pages does. The rule for a public address is the one that every way out of the deployment uses (`public_address`), and this deployment's own services are refused by name and by
+address. Its object store is not: elements link to their files there.
+
+- A second file from another place gets a name of its own (`query-2`). The same link again replaces its own file, and a name that the model asked for is used as it is.
+
+- A file appears under its name only when all of it is there. Before that it is `<name>.part`, which goes when the download fails.
+
+- A download ends with its turn, or after 240 s. From a link, 64 MB can be loaded, as before. From the platform's store it is 500 MB, as much as a person may attach. The refusal
+says to ask the user to attach the file.
+
+- The model is no longer told where the file lies on the server.
+
+**What it leaves.** Another port than 80 and 443 is allowed here, unlike for web pages, because data portals use them. The download does not go through the gateway's fetch proxy,
+so its record has no line for it. `stage_url` still loads from any public address that the model names, while `fetch_public_data` has a list of hosts. Whether a release wants
+that is open. The proxy variables of the environment are no longer used, because a proxy would look up the name itself.
+
+**Tests.** `test_staging_downloads.py` (14). All 19 deliberate mistakes in the code are noticed. Full suite: 8,531 passed, 0 failed.

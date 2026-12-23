@@ -830,6 +830,11 @@ def make_langchain_osm_tools() -> List[Any]:
 # Staging — putting a platform dataset's bytes where the sandbox can read them
 # --------------------------------------------------------------------------- #
 
+def _for_the_model(row: Dict[str, Any]) -> Dict[str, Any]:
+    """A staged file's record without its place on this server, which no code of the model's can open."""
+    return {k: v for k, v in row.items() if k != "host_path"}
+
+
 def _staging_result(fn, *args, **kwargs) -> str:
     """Run one staging call and return JSON, turning a refusal into a readable answer.
 
@@ -840,7 +845,7 @@ def _staging_result(fn, *args, **kwargs) -> str:
     from agent_runtime.staging import StagingError
 
     try:
-        return json.dumps({"ok": True, **fn(*args, **kwargs)}, ensure_ascii=True, default=str)
+        return json.dumps({"ok": True, **_for_the_model(fn(*args, **kwargs))}, ensure_ascii=True, default=str)
     except StagingError as exc:
         return json.dumps({"ok": False, "kind": exc.kind, "error": str(exc)},
                           ensure_ascii=True, default=str)
@@ -867,7 +872,7 @@ def list_staged_inputs_tool(session_id: str = "") -> str:
     """Everything staged into this session so far, with provenance."""
     from agent_runtime.staging import staged_inputs
 
-    rows = staged_inputs(session_id or "default")
+    rows = [_for_the_model(r) for r in staged_inputs(session_id or "default") if isinstance(r, dict)]
     return json.dumps({"count": len(rows), "inputs": rows}, ensure_ascii=True, default=str)
 
 
