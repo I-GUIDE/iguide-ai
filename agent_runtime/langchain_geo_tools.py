@@ -29,6 +29,7 @@ import tempfile
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from agent_runtime import scratch
 from agent_runtime.tool_args import accept_null_defaults
 
 # Above this, a GeoJSON is too bulky to ship and parquet is written instead.
@@ -157,7 +158,7 @@ def _stage_vector_source(ref: str, sibling_file_ids: Optional[List[str]],
             raise ValueError(
                 f"no .shp found for '{name}'; attach the .shp together with its .shx/.dbf/.prj, "
                 "or upload the shapefile as a single .zip")
-        tmp = tempfile.mkdtemp(prefix="vec_")
+        tmp = scratch.folder("vec_")
         shp_stem = Path(shp_name).stem
         for n, sp in members.items():
             sext = Path(n).suffix.lower()
@@ -745,7 +746,7 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
                 gdf = gdf.to_crs(target_crs)
             fname = artifact_name(name, "geojson", source=str(read_path),
                                   default="vector")
-            out = Path(tempfile.mkdtemp(prefix="vec_gj_")) / fname
+            out = Path(scratch.folder("vec_gj_")) / fname
             write_geojson(gdf, out)
             rec = create_output_file_from_path(out, filename=fname)
             return json.dumps({
@@ -776,7 +777,7 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
             if getattr(gdf, "crs", None) is None:
                 return json.dumps({"ok": False, "error": "source has no CRS (.prj missing); cannot reproject"})
             gdf = gdf.to_crs(target_crs)
-            out = Path(tempfile.mkdtemp(prefix="vec_rp_")) / "reprojected.parquet"
+            out = Path(scratch.folder("vec_rp_")) / "reprojected.parquet"
             gdf.to_parquet(out)
             rec = create_output_file_from_path(out, filename="reprojected.parquet")
             return json.dumps({
@@ -833,7 +834,7 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
             as_geojson = len(joined) <= _GEOJSON_MAX_FEATURES
             suffix = "geojson" if as_geojson else "parquet"
             fname = artifact_name(name, suffix, source=str(lp), default="spatial_join")
-            out = Path(tempfile.mkdtemp(prefix="vec_sj_")) / fname
+            out = Path(scratch.folder("vec_sj_")) / fname
             if as_geojson:
                 write_geojson(joined.to_crs("EPSG:4326"), out)
             else:
@@ -901,7 +902,7 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
             if "error" in drawn:
                 return {"ok": False, "error": f"could not place {name_on_disk}: {drawn['error']}",
                         **({"hint": drawn["hint"]} if drawn.get("hint") else {})}
-            out = Path(tempfile.mkdtemp()) / (Path(name_on_disk).stem + "_preview.png")
+            out = Path(scratch.folder("preview_")) / (Path(name_on_disk).stem + "_preview.png")
             _render_grid(drawn["values"], out)
             rec = create_output_file_from_path(str(out), filename=out.name)
         except Exception as exc:  # noqa: BLE001 - a bad raster is a tool error, not a dead turn
@@ -1176,7 +1177,7 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
                         f"({ceiling * 100 // total}%) — the layer on the map is a SAMPLE")
                 gdf = gdf.sample(ceiling, random_state=0)
             fname = artifact_name(name, "geojson", source=str(read_path), default=f"{mode}_layer")
-            out = Path(tempfile.mkdtemp(prefix="map_layer_")) / fname
+            out = Path(scratch.folder("map_layer_")) / fname
             write_geojson(gdf, out)
             # GDAL nulls a NaN scalar but copies a list property through as raw JSON, NaN and
             # all, and JSON.parse in the browser throws on it (r59's route, 2026-10-17). The

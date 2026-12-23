@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import re
-import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
@@ -32,6 +31,7 @@ from rag_pipeline.qgis_headless_tools import (
     qgis_processing_help_tool,
     qgis_processing_run_tool,
 )
+from agent_runtime import scratch
 from agent_runtime.tool_args import accept_null_defaults
 from agent_runtime.extraction_flag import extraction_enabled
 
@@ -356,7 +356,7 @@ def _road_network_result(feature: str, place: str = "", bbox: str = "",
                 "diagnostics": {"warnings": ["no road lines matched in this area; check the "
                                              "bbox order (minLon,minLat,maxLon,maxLat) and the "
                                              "filter"]}}
-    out_dir = Path(tempfile.mkdtemp(prefix="osm_network_"))
+    out_dir = Path(scratch.folder("osm_network_"))
     path = out_dir / "osm_road_network.geojson"
     path.write_text(json.dumps({"type": "FeatureCollection", "features": rows}), encoding="utf-8")
     rec = create_output_file_from_path(path, filename=path.name)
@@ -778,7 +778,7 @@ def osm_features_tool(feature: str, place: str = "", bbox: str = "",
                           "osm_id": feat.get("osm_id"), "feature_type": feat.get("feature_type")})
             rows.append({"type": "Feature", "geometry": feat.get("geometry"), "properties": props})
         stem = re.sub(r"[^A-Za-z0-9_]+", "_", f"osm_{feature}").strip("_")[:40] or "osm_features"
-        out = Path(tempfile.mkdtemp(prefix="osm_features_")) / f"{stem}.geojson"
+        out = Path(scratch.folder("osm_features_")) / f"{stem}.geojson"
         out.write_text(json.dumps({"type": "FeatureCollection", "features": rows}),
                        encoding="utf-8")
         rec = create_output_file_from_path(out, filename=out.name)

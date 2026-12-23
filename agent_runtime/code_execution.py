@@ -90,6 +90,10 @@ DEFAULT_CPUS = os.getenv("AGENT_CODE_EXEC_CPUS", "2.0")
 DEFAULT_PIDS = os.getenv("AGENT_CODE_EXEC_PIDS", "256")
 MAX_OUTPUT_CHARS = 20_000
 MAX_ARTIFACTS = 20
+# What one run may leave in its working directory, and what it may print (stage 393). The disk is
+# everybody's, and what a run printed is read into the agent's memory.
+MAX_WORK_MB = int(_num_env("AGENT_CODE_EXEC_DISK_MB", 4000))
+MAX_PRINTED_MB = 50
 # Above this, an output file is called out in the run result. Cost was invisible: a 37 MB CSV
 # was converted into an 89 MB intermediate GeoJSON and then immediately downsampled, every
 # turn, with nothing in the transcript hinting that it had happened.
@@ -659,6 +663,7 @@ class _RunInfo:
     every backend's ``_run`` returns. Filled in by :func:`_supervise`."""
     watch: Optional["code_watch.RunWatch"] = None
     runtime: Optional[Path] = None          # the run's .iguide_rt directory (stack dumps)
+    work: Optional[Path] = None              # its working directory, whose size has a limit
     script: str = "script.py"
     line_offset: int = 0                     # lines the invariant gate put before the code
     code_lines: int = 0
@@ -698,12 +703,30 @@ def _read_tail(fh: Any, limit: int) -> str:
         return ""
 
 
+def _held(work: Optional[Path]) -> int:
+    return sum(size for size, _when in _stat_map(work).values()) if work is not None else 0
+
+
+def _too_much(work: Optional[Path], before: int, *printed: Any) -> Optional["code_watch.Interrupt"]:
+    """Why a run may not go on, once it has printed or written too much. What was in its folder *before* is no
+    reason, so that a run can still make room there."""
+    if sum(os.fstat(out.fileno()).st_size for out in printed) > MAX_PRINTED_MB * 1_000_000:
+        return code_watch.Interrupt("too_much", f"stopped: the code printed more than {MAX_PRINTED_MB} MB. "
+                                                "Print a summary, and write data to a file")
+    held = _held(work) if MAX_WORK_MB > 0 else 0
+    if held > max(before + 1_000_000, MAX_WORK_MB * 1_000_000):       # a run always leaves its own record
+        return code_watch.Interrupt("too_much", (
+            f"stopped: the working directory holds {held // 1_000_000:,} MB, and may hold {MAX_WORK_MB:,} MB. None "
+            "of the files of this run was kept. Write less, or delete what is no longer needed"))
+    return None
+
+
 def _supervise(argv: Any, *, timeout: int, info: _RunInfo,
                kill: Callable[[Any], None], signal_stack: Callable[[Any], None],
                grace: float = 0.0, cwd: Optional[Path] = None,
                env: Optional[Dict[str, str]] = None,
                popen: Optional[Callable[..., Any]] = None) -> Tuple[Optional[int], str, str, bool]:
-    """Run *argv* and watch it: a Stop, the time limit, the heartbeat and the concurrent review.
+    """Run *argv* and watch it: a Stop, the time limit, how much it writes, and the concurrent review.
 
     Replaces a single blocking ``run(timeout=...)``, which could do none of those things: the
     agent learned only "execution timed out", the browser saw nothing for a minute, and Stop
@@ -746,7 +769,8 @@ def _supervise(argv: Any, *, timeout: int, info: _RunInfo,
                                       code_lines=info.code_lines)
 
     with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
-        started = time.monotonic()
+        before = _held(info.work)
+        started = looked = time.monotonic()
         # ``popen`` is the code execution service's client when there is one (gateway G2): a
         # remote run that behaves like a Popen and fills these same files as it goes.
         proc = (popen or fork_safe.popen)(argv, stdout=out_f, stderr=err_f, cwd=cwd, env=env)
@@ -760,6 +784,7 @@ def _supervise(argv: Any, *, timeout: int, info: _RunInfo,
             while True:
                 try:
                     returncode = proc.wait(timeout=0.25)
+                    info.interrupt = _too_much(info.work, before, out_f, err_f)
                     break
                 except subprocess.TimeoutExpired:
                     pass
@@ -767,6 +792,11 @@ def _supervise(argv: Any, *, timeout: int, info: _RunInfo,
                 if turn_control.cancel_requested():
                     info.interrupt = code_watch.Interrupt("cancelled", turn_control.STOPPED)
                     break
+                if time.monotonic() - looked >= 1:
+                    info.interrupt = _too_much(info.work, before, out_f, err_f)
+                    if info.interrupt is not None:
+                        break
+                    looked = time.monotonic()
                 if elapsed >= timeout + grace:
                     timed_out = True
                     info.frames = sample()     # where it was, before it is gone
@@ -786,13 +816,12 @@ def _supervise(argv: Any, *, timeout: int, info: _RunInfo,
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     returncode = proc.wait()
-                if timed_out or info.interrupt is not None:
-                    returncode = None
+            if timed_out or info.interrupt is not None:
+                returncode = None
             info.ran_s = round(time.monotonic() - started, 1)
         out_f.seek(0)
         err_f.seek(0)
-        stdout = out_f.read().decode("utf-8", errors="replace")
-        stderr = err_f.read().decode("utf-8", errors="replace")
+        stdout, stderr = (f.read(MAX_PRINTED_MB * 1_000_000).decode("utf-8", errors="replace") for f in (out_f, err_f))
     if watch is not None:
         outcome = ("timed_out" if timed_out else info.interrupt.kind if info.interrupt
                    else "ok" if returncode == 0 else "failed")
@@ -1960,7 +1989,7 @@ class CodeExecutor:
             # The supervision record, for a backend whose _run takes it (both real ones do; an
             # executor written against the older signature runs unwatched, as it always did).
             if "info" in inspect.signature(self._run).parameters:
-                info.runtime = _prepare_runtime(work)
+                info.runtime, info.work = _prepare_runtime(work), work
                 extra_run["info"] = info
             try:
                 exit_code, stdout, stderr, timed_out, error = self._run(
@@ -2021,9 +2050,11 @@ class CodeExecutor:
             # result. It stays in the workspace and the run record, beside checks.json, but is not
             # offered as a download: the map UI listed both again after every run.
             no_room: List[str] = []
+            kept = info.interrupt is None or info.interrupt.kind != "too_much"
             artifacts = [*source_artifacts,
                          *_persist_artifacts(work, {"script.py", CHECKS_FILENAME, ENVIRONMENT_FILENAME,
-                                                    DECLARED_FILENAME, *inputs_kept, *unchanged}, no_room)]
+                                                    DECLARED_FILENAME, *inputs_kept, *unchanged}, no_room)
+                         ][:None if kept else len(source_artifacts)]
             if no_room:
                 names = ", ".join(line.split(": ", 1)[0] for line in no_room)
                 stderr = (f"[these files of the run have no download link and are in the working directory "
@@ -2043,7 +2074,7 @@ class CodeExecutor:
                                 # which bytes the run READ, not what it left behind.
                                 input_sources=rewritten,
                                 verification=verification)
-            if workspace:
+            if workspace and kept:
                 _copy_tree(work, workspace, skip={"script.py", CHECKS_FILENAME, *inputs_kept})
             if rejected:
                 stderr = (str(stderr or "") + f"\n[ignored unsafe dependencies: {rejected}]").strip()

@@ -44,7 +44,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from agent_runtime import turn_control
+from agent_runtime import scratch, turn_control
 from agent_runtime.plugins.manifest import OWN_LIMIT
 
 logger = logging.getLogger(__name__)
@@ -165,6 +165,15 @@ def _within(name: str, run: Callable[[], Any], timeout: Optional[float]) -> Any:
     return box["result"]
 
 
+def _clearing(run: Callable[[], Any]) -> Callable[[], Any]:
+    """``run``, whose temporary folders go when it has really ended, also if the turn went on without it."""
+    def cleared() -> Any:
+        with scratch.cleared():
+            return run()
+
+    return cleared
+
+
 def timed_out_text(name: str, timeout: float) -> str:
     return (f"Error: {name} did not finish within {timeout:g} s, so this turn goes on without it. "
             "The service behind it may not be answering, or this was too much work for one call; "
@@ -183,6 +192,7 @@ def run_limited(name: str, run: Callable[[], Any], flags: Any = None,
     """``run()`` under the tool's limits, and ended by Stop. A time-out or a refusal comes back as
     ``on_error(text)`` (a ToolMessage, from the caller), never raised. A tool that is no plugin's
     (*flags* None) and has no limit of an operator's is ``run()`` exactly."""
+    run = _clearing(run)
     timeout, retries, idempotent = limits_for(name, flags)
     if flags is None and timeout is None and not retries:
         return run()

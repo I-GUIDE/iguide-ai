@@ -26,10 +26,10 @@ from __future__ import annotations
 
 import json
 import shutil
-import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from agent_runtime import scratch
 from agent_runtime.feature_pairs import check_room
 from agent_runtime.langchain_geo_tools import (
     _MAP_LAYER_MAX_FEATURES,
@@ -324,7 +324,7 @@ def _write_table(df: Any, *, name: Optional[str], default: str, source: Optional
     # would name every result after its input ("tracts.csv" for both the dissolve and the
     # buffer of tracts.geojson), which is exactly the indistinguishable-downloads problem.
     fname = artifact_name(name or default, "csv", source=source, default=default)
-    tmpdir = Path(tempfile.mkdtemp(prefix="ovl_csv_"))
+    tmpdir = Path(scratch.folder("ovl_csv_"))
     try:
         out = tmpdir / fname
         geom_name = getattr(getattr(df, "geometry", None), "name", "geometry")
@@ -388,7 +388,7 @@ def _finish(gdf: Any, *, name: Optional[str], default: str, render: str = "auto"
     # `default` already carries the OPERATION ("tracts_clipped"), so it is the stem to use
     # when the model supplied no name — see _write_table for why source alone is not enough.
     fname = artifact_name(name or default, "geojson", source=source, default=default)
-    tmpdir = Path(tempfile.mkdtemp(prefix="ovl_gj_"))
+    tmpdir = Path(scratch.folder("ovl_gj_"))
     try:
         out = tmpdir / fname
         if len(gdf) == 0:

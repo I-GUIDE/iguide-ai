@@ -17,10 +17,10 @@ import ast
 import inspect
 import os
 import re
-import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
+from agent_runtime import scratch
 from agent_runtime.file_store import create_output_file_from_path, resolve_file_id
 
 
@@ -38,7 +38,7 @@ def _is_frame_type(ann: Any) -> bool:
 def write_geodata(obj: Any, name: str) -> str:
     """Persist a (Geo)DataFrame to a GeoParquet file and return its file_id. Parquet has no type for a column
     that mixes text and numbers, so such a column is written as text."""
-    parquet = Path(tempfile.mkdtemp(prefix="geohandle_")) / f"{name}.parquet"
+    parquet = Path(scratch.folder("geohandle_")) / f"{name}.parquet"
     try:
         obj.to_parquet(parquet)          # GeoParquet for GeoDataFrame, parquet for DataFrame
     except Exception:
@@ -73,7 +73,7 @@ def capture_current_fig(name: str) -> str | None:
     import matplotlib.pyplot as plt
     if not plt.get_fignums():
         return None
-    tmp = Path(tempfile.mkdtemp(prefix="geohandle_")) / name
+    tmp = Path(scratch.folder("geohandle_")) / name
     plt.gcf().savefig(tmp, dpi=130, bbox_inches="tight")
     plt.close("all")
     return create_output_file_from_path(tmp, filename=tmp.name)["file_id"]

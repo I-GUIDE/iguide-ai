@@ -26,6 +26,8 @@ import shlex
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from agent_runtime import scratch
+
 from .hub import Hub, HubError
 from .hub_files import _parents
 from .hub_kernel import FOLDER
@@ -77,8 +79,6 @@ def run(code: str, input_files: List[Dict[str, str]], requirements: List[str], s
         label: str, timeout: int, hub: Optional[Hub] = None) -> Any:
     """``sandboxed_plugins``' runner contract: an ``ExecResult`` with the harness's stdout and the
     files the call made as artifacts."""
-    import tempfile
-
     from agent_runtime.code_execution import ExecResult, session_workspace_dir
     from agent_runtime.file_store import create_output_file_from_path
 
@@ -106,7 +106,7 @@ def run(code: str, input_files: List[Dict[str, str]], requirements: List[str], s
         before, _ = _walk(hub, root)
         ran = shell(hub, command(requirements), root, timeout)
         after, unseen = _walk(hub, root)
-        out_dir = (ws / "plugin_out" / label) if ws is not None else Path(tempfile.mkdtemp(prefix="hubplugin-"))
+        out_dir = (ws / "plugin_out" / label) if ws is not None else Path(scratch.folder("hubplugin-"))
         total = 0
         for rel in sorted(r for r, stamp in after.items() if before.get(r) != stamp and r not in sent):
             size = after[rel][1]

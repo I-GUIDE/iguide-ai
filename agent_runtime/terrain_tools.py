@@ -30,7 +30,6 @@ from __future__ import annotations
 import json
 import math
 import os
-import tempfile
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -41,7 +40,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional
 # _resolve_bbox understands every way a region arrives (bbox, point+buffer, an uploaded file's
 # extent) and _raster_layer builds the descriptor the client drapes. Reimplementing either here
 # would be a second copy to keep in sync with the client's whitelist.
-from agent_runtime import turn_control
+from agent_runtime import scratch, turn_control
 from agent_runtime.map_layers import content_key
 from agent_runtime.reference_checks import MAX_PIXELS
 from agent_runtime.rs_embed_tools import (_layer_id, _layer_label, _raster_layer, _region_tag,
@@ -829,7 +828,7 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
                     "hint": "Call again with clip_to_shape=false to get the bounding box."})
 
         stem = _slug(name or _region_tag(None, box) or "region") + "_dem"
-        tmp = Path(tempfile.mkdtemp(prefix="dem_"))
+        tmp = Path(scratch.folder("dem_"))
         tif = tmp / f"{stem}.tif"
         crs = _wgs84()
         with rasterio.open(tif, "w", driver="GTiff", height=values.shape[0],
@@ -996,7 +995,7 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
             polygons_key = source_content_key(polygons_file_id, poly_path)
             zonal = {"raster": file_content_key(raster_file_id), "polygons": polygons_key,
                      "prefix": prefix, "band": int(band), "all_touched": bool(all_touched)}
-            out_dir = Path(tempfile.mkdtemp(prefix="zonal_"))
+            out_dir = Path(scratch.folder("zonal_"))
             gj = out_dir / artifact_name(name, "geojson", default=f"{prefix}_by_zone")
             write_geojson(gdf, gj)
             # Recorded, because fit_zone_model reads this layer as its polygons.
@@ -1141,7 +1140,7 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
 
             box = list(frame.lonlat_bounds)
             stem = _slug(name or _region_tag(None, box) or "region") + f"_{kind}"
-            tmp_dir = Path(tempfile.mkdtemp(prefix=f"{kind}_"))
+            tmp_dir = Path(scratch.folder(f"{kind}_"))
             tif = tmp_dir / f"{stem}.tif"
             _write_grid(tif, grid, frame)
             png = tmp_dir / f"{stem}.png"
@@ -1262,7 +1261,7 @@ def make_terrain_tools(*, default_input_file_ids: Optional[List[str]] = None) ->
 
             box = list(frame.lonlat_bounds)
             stem = _slug(name or _region_tag(None, box) or "region") + "_inundation"
-            tmp_dir = Path(tempfile.mkdtemp(prefix="inund_"))
+            tmp_dir = Path(scratch.folder("inund_"))
             tif = tmp_dir / f"{stem}.tif"
             _write_grid(tif, depth, frame)
             png = tmp_dir / f"{stem}.png"

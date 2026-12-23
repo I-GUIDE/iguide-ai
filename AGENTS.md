@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8220 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8230 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -1070,6 +1070,12 @@ while its bytes still equal the source (`_rewritten_inputs`, `filecmp` against t
 A rewritten one is persisted as an artifact, copied back to the workspace, and its manifest row
 hashes the bytes the run read. Before this, `gdf.to_file("schools.geojson")` over a staged
 schools.geojson succeeded and the file existed nowhere afterwards. S30.8 has the details.
+
+**What a run writes and prints has a limit** (stage 393): 4,000 MB in its folder and 50 MB of text. `_too_much`
+looks once a second, and nothing of a run that it stops is kept but the code.
+
+**A tool makes a temporary folder with `scratch.folder`, never with `tempfile`** (stage 393). The folder goes when the
+tool's call has really ended, also where the turn went on without it.
 
 **The host follows no link that sandboxed code leaves** (stage 352). A run or a live kernel writes in folders
 that the host reads and writes as itself, so a link there would lead it to a file of its own. Get a

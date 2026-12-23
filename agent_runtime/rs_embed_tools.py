@@ -25,13 +25,12 @@ import json
 import logging
 import os
 import re
-import tempfile
 import time
 import zipfile
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
-from agent_runtime import zone_sweeps
+from agent_runtime import scratch, zone_sweeps
 from agent_runtime.map_layers import content_key, content_layer_id
 from agent_runtime.tool_args import accept_null_defaults
 
@@ -359,7 +358,7 @@ def _save_png(data_uri: str, stem: str) -> Optional[Dict[str, Any]]:
     if not isinstance(data_uri, str) or "base64," not in data_uri:
         return None
     raw = base64.b64decode(data_uri.split("base64,", 1)[1])
-    out = Path(tempfile.mkdtemp(prefix="rsembed_")) / f"{stem}.png"
+    out = Path(scratch.folder("rsembed_")) / f"{stem}.png"
     out.write_bytes(raw)
     return create_output_file_from_path(out, filename=out.name)
 
@@ -406,7 +405,7 @@ def _fetch_package(service_path: str, stem: str) -> Optional[Dict[str, Any]]:
         r = requests.get(f"{RS_EMBED_URL}{service_path}", timeout=_TIMEOUT_S)
         if r.status_code >= 400 or not r.content:
             return None
-        out = Path(tempfile.mkdtemp(prefix="rsembed_")) / f"{stem}.npz"
+        out = Path(scratch.folder("rsembed_")) / f"{stem}.npz"
         out.write_bytes(r.content)
         return create_output_file_from_path(out, filename=out.name)
     except StoreFull:
@@ -853,7 +852,7 @@ def make_rs_embed_tools(default_input_file_ids: Optional[List[str]] = None) -> L
 
         from agent_runtime.file_store import create_output_file_from_path
 
-        out = Path(tempfile.mkdtemp(prefix="rsembed_")) / f"{_slug(name or 'change')}_{model}.csv"
+        out = Path(scratch.folder("rsembed_")) / f"{_slug(name or 'change')}_{model}.csv"
         out.write_text("year,distance_from_baseline\n"
                        + "".join(f"{y},{d:.6f}\n" for y, d in rows), encoding="utf-8")
         rec = create_output_file_from_path(out, filename=out.name)
@@ -1128,7 +1127,7 @@ def make_rs_embed_tools(default_input_file_ids: Optional[List[str]] = None) -> L
 
         # Only the pooled keys go over the wire. The service reads the whole body into memory and
         # then uses nothing else, and packages in the store reach 216 MB because of their grids.
-        packed = domain.repack_pooled(path, Path(tempfile.mkdtemp(prefix="rsembed_head_")) / "pooled.npz",
+        packed = domain.repack_pooled(path, Path(scratch.folder("rsembed_head_")) / "pooled.npz",
                                       usable)
         res = _svc_upload("/api/predict_package", packed["path"])
         if res.get("error"):
@@ -1334,7 +1333,7 @@ def make_rs_embed_tools(default_input_file_ids: Optional[List[str]] = None) -> L
             if seen_before:
                 tag = f"{tag} ({seen_before + 1})"
             stem = f"{_slug(tag)}_{model}_shared_pca"
-            out_png = Path(tempfile.mkdtemp(prefix="rsembed_shared_")) / f"{stem}.png"
+            out_png = Path(scratch.folder("rsembed_shared_")) / f"{stem}.png"
             Image.fromarray((img * 255).astype(np.uint8)).save(out_png)
             rec = create_output_file_from_path(out_png, filename=out_png.name)
             # RE-COLOUR IN PLACE. This is the same embedding of the same region, period and
@@ -1820,7 +1819,7 @@ def make_rs_embed_zonal_tools(default_input_file_ids: Optional[List[str]] = None
             logger.warning("embed_zones failed fast: could not read %s: %s", file_id, exc)
             return json.dumps({"ok": False, "error": f"could not read {file_id}: {exc}"})
 
-        png_path = Path(tempfile.mkdtemp(prefix="rsembed_zonal_")) / artifact_name(
+        png_path = Path(scratch.folder("rsembed_zonal_")) / artifact_name(
             name, "png", default=f"{model}_zone_pixels")
         res = run_zonal_worker({"polygons_path": str(read_path), "zone_id_field": zone_id_field,
                                 "model": model, "year": int(year), "tile_px": int(tile_px),
@@ -1877,7 +1876,7 @@ def make_rs_embed_zonal_tools(default_input_file_ids: Optional[List[str]] = None
 
         # --- CSV of per-zone vectors: the artifact an ML step consumes ---
         stem = artifact_name(name, "csv", default=f"{model}_zone_embeddings")
-        out_csv = Path(tempfile.mkdtemp(prefix="rsembed_zonal_")) / stem
+        out_csv = Path(scratch.folder("rsembed_zonal_")) / stem
         cols = ["zone_id", "pixels", "area_km2"] + [f"e{i:03d}" for i in range(dims)]
         lines = [",".join(cols)]
         for z in with_px:
@@ -1922,7 +1921,7 @@ def make_rs_embed_zonal_tools(default_input_file_ids: Optional[List[str]] = None
                 sub["pixels"] = [grouped[ids[i]]["pixels"] for i in keep]
                 sub["area_km2"] = [round(grouped[ids[i]]["area_km2"], 4) for i in keep]
                 sub["look_alike_group"] = [f"group {grouped[ids[i]]['group']}" for i in keep]
-                gj = Path(tempfile.mkdtemp(prefix="rsembed_zonal_")) / artifact_name(
+                gj = Path(scratch.folder("rsembed_zonal_")) / artifact_name(
                     name, "geojson", default=f"{model}_zone_groups")
                 write_geojson(sub, gj)
                 rec = create_output_file_from_path(
@@ -2125,7 +2124,7 @@ def make_rs_embed_zonal_tools(default_input_file_ids: Optional[List[str]] = None
             csv_path, _rec = _resolve(vectors_csv_file_id)
             attached = _index_attached(default_input_file_ids)
             poly_path, tmp = _stage_vector_source(polygons_file_id, sibling_file_ids, attached)
-            gj = Path(tempfile.mkdtemp(prefix="rsembed_fit_")) / artifact_name(
+            gj = Path(scratch.folder("rsembed_fit_")) / artifact_name(
                 name, "geojson", default=f"{label_column}_predicted")
 
             # Fitting needs no model runtime and no Earth Engine, so it runs here rather

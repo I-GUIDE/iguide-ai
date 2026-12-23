@@ -24,11 +24,11 @@ from __future__ import annotations
 import json
 import math
 import shutil
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from agent_runtime import scratch
 from agent_runtime.feature_pairs import dbscan, pairs
 from agent_runtime.langchain_geo_tools import (
     _MAP_LAYER_MAX_FEATURES,
@@ -314,7 +314,7 @@ def _write_geojson(gdf: Any, name: Optional[str], source: str, default: str,
     if getattr(gdf, "crs", None) is not None:
         gdf = gdf.to_crs("EPSG:4326")
     fname = artifact_name(name, "geojson", source=source, default=default)
-    tmpdir = Path(tempfile.mkdtemp(prefix="agg_gj_"))
+    tmpdir = Path(scratch.folder("agg_gj_"))
     try:
         out = tmpdir / fname
         write_geojson(gdf, out)
@@ -327,7 +327,7 @@ def _write_csv(frame: Any, name: Optional[str], source: str, default: str) -> Di
     from agent_runtime.file_store import create_output_file_from_path
 
     fname = artifact_name(name, "csv", source=source, default=default)
-    tmpdir = Path(tempfile.mkdtemp(prefix="agg_csv_"))
+    tmpdir = Path(scratch.folder("agg_csv_"))
     try:
         out = tmpdir / fname
         frame.to_csv(out, index=False)
@@ -1170,7 +1170,7 @@ def make_aggregate_tools(default_input_file_ids: Optional[List[str]] = None) -> 
                         ax.set_xlabel("mean")
                         ax.set_title("Mean of each numeric column")
                     fig.tight_layout()
-                    png_dir = Path(tempfile.mkdtemp(prefix="agg_png_"))
+                    png_dir = Path(scratch.folder("agg_png_"))
                     try:
                         png_name = artifact_name(base, "png", source=_source_stem(file_id),
                                                  default="summary_chart")

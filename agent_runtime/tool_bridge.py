@@ -61,6 +61,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from agent_runtime import scratch
+
 logger = logging.getLogger(__name__)
 
 ENABLE_ENV = "AGENT_CODE_BRIDGE"
@@ -723,7 +725,8 @@ class BridgeServer:
         if hit is not None and time.monotonic() - hit[0] < MEMO_TTL_S:
             # The same answer, not a new fetch: the files are copied in again for this run.
             return self._materialise({**hit[1], "repeat_of_earlier_call": True})
-        result = handler(**args)
+        with scratch.cleared():
+            result = handler(**args)
         if not isinstance(result, dict):
             result = _as_dict(result)
         if result.get("ok") is False or (result.get("error") and result.get("ok") is not True):

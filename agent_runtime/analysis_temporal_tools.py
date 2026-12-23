@@ -35,11 +35,11 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import tempfile
 import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
+from agent_runtime import scratch
 from agent_runtime.feature_pairs import pairs
 from agent_runtime.langchain_geo_tools import (  # reuse, do not reinvent
     _epsg,
@@ -653,7 +653,7 @@ def _publish_geojson(gdf: Any, filename: str, key: Optional[str] = None) -> Dict
     next (see file_store.file_content_key)."""
     from agent_runtime.file_store import create_output_file_from_path
 
-    tmpdir = Path(tempfile.mkdtemp(prefix="temporal_gj_"))
+    tmpdir = Path(scratch.folder("temporal_gj_"))
     try:
         out = tmpdir / filename
         write_geojson(_stringify(gdf), out)
@@ -665,7 +665,7 @@ def _publish_geojson(gdf: Any, filename: str, key: Optional[str] = None) -> Dict
 def _publish_table(frame: Any, filename: str) -> Dict[str, Any]:
     from agent_runtime.file_store import create_output_file_from_path
 
-    tmpdir = Path(tempfile.mkdtemp(prefix="temporal_csv_"))
+    tmpdir = Path(scratch.folder("temporal_csv_"))
     try:
         out = tmpdir / filename
         frame.to_csv(out, index=False)
@@ -677,7 +677,7 @@ def _publish_table(frame: Any, filename: str) -> Dict[str, Any]:
 def _publish_figure(fig: Any, filename: str) -> Dict[str, Any]:
     from agent_runtime.file_store import create_output_file_from_path
 
-    tmpdir = Path(tempfile.mkdtemp(prefix="temporal_png_"))
+    tmpdir = Path(scratch.folder("temporal_png_"))
     try:
         out = tmpdir / filename
         fig.savefig(out, bbox_inches="tight", dpi=150)

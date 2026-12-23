@@ -800,7 +800,7 @@ def parse_verdict(text: str) -> Optional[Dict[str, Any]]:
 
 @dataclass
 class Interrupt:
-    kind: str                      # "review" | "cancelled"
+    kind: str                      # "review" | "cancelled" | "too_much"
     message: str
     review: Optional[Dict[str, Any]] = None
 

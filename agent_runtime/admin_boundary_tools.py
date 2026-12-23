@@ -22,11 +22,10 @@ import json
 import logging
 import os
 import re
-import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from agent_runtime import zone_sweeps
+from agent_runtime import scratch, zone_sweeps
 from agent_runtime.map_layers import boundary_layer_id, content_key
 from agent_runtime.tool_args import accept_null_defaults
 
@@ -169,7 +168,7 @@ def _write_layer(features: List[Dict[str, Any]], stem: str,
     fname = re.sub(r"[^A-Za-z0-9_.-]+", "_", stem).strip("_")[:60] or "boundary"
     if not fname.endswith(".geojson"):
         fname += ".geojson"
-    out = Path(tempfile.mkdtemp(prefix="admin_boundary_")) / fname
+    out = Path(scratch.folder("admin_boundary_")) / fname
     out.write_text(json.dumps({"type": "FeatureCollection", "features": features}),
                    encoding="utf-8")
     return create_output_file_from_path(out, filename=fname, content_key=key)

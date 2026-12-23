@@ -57,6 +57,7 @@ CORE = {
     "pushed_memory.py": "a history the gateway hands in",
     "thread_scope.py": "whose conversation a thread id names",
     "file_store.py": "the conversation's files",
+    "scratch.py": "a tool call's temporary files",
     "lineage.py": "where a file or a number came from",
     "rag_pipeline/trace_mapping.py": "a turn's trace, cut to what the search cluster takes",
     # who is calling, and which deployment this is

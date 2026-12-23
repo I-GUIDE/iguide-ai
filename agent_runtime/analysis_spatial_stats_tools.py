@@ -51,13 +51,12 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
-from agent_runtime import fork_safe
+from agent_runtime import fork_safe, scratch
 from agent_runtime.analysis_aggregate_tools import (  # reuse, do not reinvent
     _asset,
     _attribute_columns,
@@ -374,7 +373,7 @@ def _sparse_ml(kind: str, y: Any, x: Any, w: Any, names: List[str]) -> Any:
 
 def _regions(job: Dict[str, Any]) -> Dict[str, Any]:
     """The regions of *job*, made by ``analysis_regions_worker`` in a process that ends with the user's Stop."""
-    folder = Path(tempfile.mkdtemp(prefix="regions_"))
+    folder = Path(scratch.folder("regions_"))
     meth, areas = job["method"], len(job["neighbours"])
     other = ("" if meth == "ward" else "method='ward' groups touching areas by all the columns within seconds, or "
              ) + "select a part of the layer first"
@@ -691,7 +690,7 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
                 base = _stem(name, _source_stem(file_id), f"{weights}_weights")
                 fname = artifact_name(base, suffix, source=_source_stem(file_id),
                                       default=f"{weights}_weights")
-                tmpdir = Path(tempfile.mkdtemp(prefix="w_gal_"))
+                tmpdir = Path(scratch.folder("w_gal_"))
                 try:
                     out_path = tmpdir / fname
                     handle = libpysal.io.open(str(out_path), "w")
@@ -1141,7 +1140,7 @@ def make_spatial_stats_tools(default_input_file_ids: Optional[List[str]] = None)
             fig.tight_layout()
 
             base = _stem(name, _source_stem(file_id), f"{column}_moran_scatter")
-            png_dir = Path(tempfile.mkdtemp(prefix="moran_png_"))
+            png_dir = Path(scratch.folder("moran_png_"))
             try:
                 png_name = artifact_name(base, "png", source=_source_stem(file_id),
                                          default="moran_scatterplot")

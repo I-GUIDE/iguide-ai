@@ -416,6 +416,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 390 | [CI runs every test, and sees what a test tries to reach](#stage-390) | 2026-12-23 | A pull request was checked by one of the three test folders and by none of the page's checks, so a page that no longer built right went unnoticed for days. CI now runs all of them, the page in a browser too. It also fails when a test tries to reach another machine. Four tests did so and passed all the same, because the code goes on without a service that does not answer |
 | 391 | [What one person can store has a limit](#stage-391) | 2026-12-23 | Nothing limited the size of an upload, or what a user's files take together, and nobody could remove a file. An operator sets both limits now, and a conversation can be deleted together with its files |
 | 392 | [What a user starts beside a turn takes a place too](#stage-392) | 2026-12-23 | Turns take one of 8 places and 3 of one user's. Buttons that run a tool, and the test runs of a tool that is stored, took none, so any number of them could run at once |
+| 393 | [What a code run writes has a limit, and tools clean up](#stage-393) | 2026-12-23 | A run could fill the disk that everybody's files are on, and what it printed was read into the agent's memory whole. Tools never removed their temporary folders, so every result was stored twice |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32720,3 +32721,30 @@ try again.
 **What it leaves.** A quick button, one that lists files for example, waits like a slow one when its user already has three turns at work.
 
 **Tests.** Five new ones, in the files that test places, buttons and stored tools. All 8 deliberate mistakes made a test fail. The full suite passes (8,389 tests).
+
+## Stage 393 — What a code run writes has a limit, and tools clean up {#stage-393}
+
+**What was wrong.** A code run has limits on memory, processors, processes and time. It had none on what it writes. Its folder is on the host's disk, beside the file store, so a
+loop that writes can fill the disk for everybody within its three minutes. What it prints went to a file without a limit too, and the agent then read that file into its memory
+whole, to show the first 20,000 characters.
+
+A tool of the agent's own writes its result into a temporary folder, and the file store takes a copy. About 35 places made such a folder, and most never removed it. One run of
+the test suite left 364 MB in `/tmp`.
+
+**What was built.**
+
+- **A run that writes or prints too much is stopped.** The loop that watches a run for Stop and for its time looks once a second at the size of its folder and at what it has
+printed, and once more when it has ended. The limits are 4,000 MB (`AGENT_CODE_EXEC_DISK_MB`) and 50 MB of printed text. The result says which one it was and what to do instead.
+
+- **Nothing of such a run is kept but its code.** The conversation's folder stays as it was before. Files that a run was stopped in the middle of writing are no result.
+
+- **A folder that is already too full stops nobody,** as long as the run adds next to nothing. So the next one can delete something there.
+
+- **A tool's temporary folders are removed when its call has ended** (`scratch.folder`). It is the call that counts and not the turn: a call that the turn gave up on still runs,
+and may still need them. A test finds a tool that makes a temporary folder another way.
+
+**What it leaves.** A live notebook kernel has a folder too, and nothing limits that yet. A run that ends within a second can write more than the limit in that second; it is
+found afterwards, and its files go. The packages that a run installs have had a limit of their own since they are kept.
+
+**Tests.** `test_sandbox_run_size.py` (6) with real runs, and `test_scratch_folders.py` (4). All 13 deliberate mistakes made a test fail. The full suite passes (8,399 tests), and
+so does CI's own step with the page's browser tests.
