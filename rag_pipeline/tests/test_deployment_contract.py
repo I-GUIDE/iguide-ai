@@ -9,6 +9,9 @@ list in every deployed container.
 
 from __future__ import annotations
 
+import json
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -172,6 +175,34 @@ def test_ci_installs_with_the_pinned_constraints():
     """Without -c constraints.txt the host resolves different versions than the image, and the
     suite proves something about an environment nobody deploys."""
     assert "-c constraints.txt" in _workflow()
+
+
+# Tests that CI leaves out, each with the reason.
+NOT_IN_CI = {
+    "experiments/cli_peers/tests": "nothing that runs uses what they test (stage 171)",
+    "scripts": "programs that try a real service by hand, named like tests",
+}
+
+
+def test_ci_runs_every_folder_that_has_tests():
+    """Until stage 390 the second test folder and the MCP server's tests ran only where somebody thought of them."""
+    files = subprocess.run(["git", "-C", str(REPO), "ls-files", "test_*.py", "*/test_*.py"], capture_output=True, text=True,
+                           check=True).stdout.split()
+    folders = {str(Path(name).parent) for name in files}
+    assert "tests" in folders and set(NOT_IN_CI) <= folders
+    run = {word.rstrip("/") for line in _workflow().splitlines() if "pytest" in line or line.strip().startswith("for folder in")
+           for word in re.findall(r"[\w/]+/(?=[ ;])", line)}
+    left_out = {folder for folder in folders if not any(f"{folder}/".startswith(f"{one}/") for one in run | set(NOT_IN_CI))}
+    assert not left_out, f"CI runs no test of {sorted(left_out)}"
+
+
+def test_every_check_of_the_page_has_a_name_that_ci_finds():
+    """CI takes them out of what `npm run` prints, with these patterns. A name they cut short would run nothing."""
+    names = json.loads((REPO / "map-ui-prototype" / "package.json").read_text(encoding="utf-8"))["scripts"]
+    for kind in ("check", "browser"):
+        assert f"grep -o '{kind}:[a-z]*'" in _workflow()
+        its_own = [name for name in names if name.startswith(kind)]
+        assert its_own and all(re.fullmatch(f"{kind}:[a-z]+", name) for name in its_own), its_own
 
 
 # ------------------------------------------------------------------ declared vs inherited deps

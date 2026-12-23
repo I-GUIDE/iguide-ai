@@ -60,7 +60,7 @@ The tests need no network and no keys:
 PYTHONPATH="$PWD" python3 -m pytest rag_pipeline/tests/ tests/ -q
 ```
 
-The page's checks need Node 18 or later:
+The page's checks need Node 22:
 
 ```bash
 cd map-ui-prototype && npm ci && npx tsc --noEmit -p . && npm run | grep -o 'check:[a-z]*' | sort -u | xargs -n1 npm run -s

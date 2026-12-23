@@ -216,7 +216,9 @@ def test_stop_ends_the_command_before_its_kernel():
 def test_an_interrupt_kills_what_the_command_started(tmp_path):
     beat = tmp_path / "beat"
     code = hub_project._shell_code(f"(while true; do echo x >> '{beat}'; sleep 0.05; done) & wait", 60)
-    kernel = subprocess.Popen([sys.executable, "-c", code], stderr=subprocess.DEVNULL)
+    # As a kernel does: whoever starts the tests may have it ignored, as a script's background job has.
+    listens = "import signal; signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+    kernel = subprocess.Popen([sys.executable, "-c", listens + code], stderr=subprocess.DEVNULL)
     _runs(beat)
     kernel.send_signal(signal.SIGINT)
     assert kernel.wait(20) != 0

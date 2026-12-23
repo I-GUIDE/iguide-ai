@@ -83,7 +83,7 @@ and below, or below 1,018 px while the map is open) it is a drawer over the page
 asked for.
 
 ```sh
-# every check of the page (about 40, no browser), or one by its name
+# every check of the page (about 40, no browser), or one by its name; CI runs them all, and the browser:* ones
 npm run | grep -o 'check:[a-z]*' | sort -u | xargs -n1 -P4 npm run -s
 npm run check:slots    # the slot registry's rules
 npm run check:chats    # the Chats list: the title search and the Today / Yesterday / Earlier groups

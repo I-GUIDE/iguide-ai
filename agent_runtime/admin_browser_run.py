@@ -92,8 +92,11 @@ def serve(folder, agent):
             try:
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 up = Agent(agent)
-                up.request(self.command, self.path, body or None,
-                           {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection")})
+                try:
+                    up.request(self.command, self.path, body or None,
+                               {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection")})
+                except (BrokenPipeError, ConnectionResetError):
+                    pass        # it may refuse a file before it has read all of it, and its answer is there
                 got = up.getresponse()
                 self.send_response(got.status)
                 for name, value in got.getheaders():

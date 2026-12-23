@@ -350,7 +350,7 @@ def test_the_supervisor_stops_rerouting_after_a_model_timeout(monkeypatch):
 
     out = G.run_supervisor("What Chicago crime data does the platform have?",
                            search_fn=stalled_search, analyze_fn=stalled_search,
-                           code_fn=stalled_search, decide_fn=lambda *_a, **_k: "search")
+                           code_fn=stalled_search, decide_fn=lambda *_a, **_k: "search", llm=lambda _prompt: "")
     assert calls["n"] == 1, f"the stalled model was asked {calls['n']} times"
     failures = out.get("peer_failures") or []
     assert any(f.get("fatal") for f in failures)

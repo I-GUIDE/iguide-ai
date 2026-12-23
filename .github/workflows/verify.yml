@@ -8,8 +8,10 @@ name: verify
 # the development Mac, which hides platform failures: ~/.local there supplies packages a clean
 # install lacks, and arm64 rounds floating point differently from x86-64.
 #
-# No secrets, and none should be added. rag_pipeline/tests/conftest.py replaces dotenv's loader
-# with a no-op, and nothing here sets RUN_LIVE_BACKEND_TESTS, so the suite runs offline.
+# No secrets, and none should be added. The tests ask nobody but this machine: each folder runs
+# under scripts/offline.sh, which fails when one tried to reach another machine, and says which.
+#
+# A new folder with tests is run here, or test_deployment_contract.py fails (stage 390).
 #
 # The file is named like origin/backend_swap's on purpose. If that branch merges, the two
 # conflict and get reconciled into one, instead of two workflows both running the suite.
@@ -92,9 +94,20 @@ jobs:
         # `python3 -m pytest` is the documented command (AGENTS.md). Unlike bare `pytest`, -m
         # also puts the repo root on sys.path. -rfEs adds skip reasons to the summary, so a test
         # that skips here for want of something the image has is visible as a skip.
-        run: python3 -m pytest rag_pipeline/tests/ -q -rfEs
+        run: scripts/offline.sh python3 -m pytest rag_pipeline/tests/ -q -rfEs
+
+      - name: Run the other two test folders
+        # Each in a process of its own, and whatever the suite above found.
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          for folder in tests/ MCP_server/; do
+            scripts/offline.sh python3 -m pytest "$folder" -q -rfEs || failed=1
+          done
+          exit $failed
 
       - name: Validator benchmark on the fixture subset
+        if: ${{ !cancelled() }}
         # Replays every validation check over 22 recorded, hand-scored turns (no model call, no
         # network) and compares each check's precision and recall with the committed
         # gis_harness/fixtures/validators_bench/expected.md. A change to a check that moves them
@@ -102,6 +115,36 @@ jobs:
         # gis_harness.validators_bench --fixtures --update-expected`), so the pull request's
         # diff shows the delta. Architecture stage 52.
         run: python3 -m gis_harness.validators_bench --fixtures --check
+
+  page:
+    # What the page is held to: its types, its checks, and the page itself in a browser. The checks
+    # are found by their names, so a new check:* or browser:* script runs here by itself.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: map-ui-prototype
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: map-ui-prototype/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Check the types
+        run: npx tsc --noEmit -p .
+      - name: Run every check of the page
+        if: ${{ !cancelled() }}
+        run: |
+          npm run | grep -o 'check:[a-z]*' | sort -u |
+            xargs -I{} sh -c 'echo "== {}"; npm run -s {} || { echo "::error::{} failed"; exit 1; }'
+      - name: Use the page in a browser
+        if: ${{ !cancelled() }}
+        run: |
+          npx playwright-core install --with-deps chromium
+          npm run | grep -o 'browser:[a-z]*' | sort -u |
+            xargs -I{} sh -c 'echo "== {}"; npm run -s {} || { echo "::error::{} failed"; exit 1; }'
 
   deployment-contract:
     runs-on: ubuntu-latest

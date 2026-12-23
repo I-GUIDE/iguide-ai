@@ -103,7 +103,7 @@ if not _LIVE:
     dotenv.dotenv_values = lambda *a, **k: {}    # noqa: E731
 
 # Nor does any test reach a live service, unless it stubs one in on purpose. The code under test
-# calls these three on its own, deep inside paths the tests drive for other reasons, and each
+# calls these four on its own, deep inside paths the tests drive for other reasons, and each
 # degrades quietly when it fails: so every test passed with the network blocked, and nothing
 # ever failed while they were reaching the real thing. Measured 2026-10-02 from a worktree,
 # blocking and logging every attempt so that nothing was reached:
@@ -119,13 +119,15 @@ if not _LIVE:
 #   * A peer built with MCP tools first asks the remote MCP server at 127.0.0.1:8000 for its tool
 #     list, and keeps the answer for 60 s, so which test pays for it depends on timing. On the
 #     machine this was measured on, that port was a local rs-embed webapp.
+#   * With Lumen as the default provider, building a model asks Lumen how many coins are left, at
+#     most once a minute (stage 390).
 #
 # Each is replaced with what an unreachable service produces, at the seam the module's own tests
 # use: an offline provider in `web._PROVIDERS` (test_web_search.py), an empty catalogue in
 # `_EMBED_MODELS_CACHE` (test_artifact_claims.py), and a failed remote listing, which
 # `_make_remote_mcp_tools` turns into its local-import fallback. A test that wants one of them
 # answering patches over it as usual. `RUN_LIVE_BACKEND_TESTS=1` leaves this in place: the live
-# tests above use none of the three. The imports are inside the fixture so that the lines above
+# tests above use none of the four. The imports are inside the fixture so that the lines above
 # and below still run before anything imports the code under test.
 #
 # CI's `deployment-contract` job runs this directory with only pytest, pyyaml, python-dotenv and
@@ -136,7 +138,7 @@ if not _LIVE:
 @pytest.fixture(autouse=True)
 def _no_live_services(monkeypatch):
     try:
-        from agent_runtime import langchain_mcp_tools
+        from agent_runtime import langchain_mcp_tools, lumen_coins
         from agent_runtime.supervisor import graph
         from rag_pipeline.search import web
     except ModuleNotFoundError as exc:
@@ -153,6 +155,7 @@ def _no_live_services(monkeypatch):
     for name in list(web._PROVIDERS):     # duckduckgo and the keyless APIs (stage 273)
         monkeypatch.setitem(web._PROVIDERS, name, _no_search_engine)
     monkeypatch.setattr(graph, "_EMBED_MODELS_CACHE", frozenset())
+    monkeypatch.setattr(lumen_coins, "_get", lambda path: None)
     # The unreachable_services plugin probes rs-embed once a turn (stage 143). Answered "up"
     # here, with no request, so a turn binds the tools it always did; its own tests replace this.
     from agent_runtime.plugins.packages import unreachable_services

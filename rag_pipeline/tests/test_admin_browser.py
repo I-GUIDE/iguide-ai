@@ -175,8 +175,8 @@ def test_the_page_is_served_as_a_deployment_serves_it(tmp_path, agent):
     assert httpx.get(address + "words.svg").headers["content-type"] == "image/svg+xml"
     assert [httpx.get(address + part).status_code for part in ("none.js", "%2e%2e/outside.txt", "../outside.txt")] == [404] * 3
 
-    asked = httpx.put(address + "agent/files/upload?x=1", content=b"body", headers={"X-Page": "yes"})
-    assert asked.status_code == 501, "what the agent does not take is answered by the agent"
+    asked = httpx.put(address + "agent/files/upload?x=1", content=b"body" * 1_000_000, headers={"X-Page": "yes"})
+    assert asked.status_code == 501, "what the agent does not take is answered by the agent, before it has read it"
     asked = httpx.post(address + "agent/files/upload?x=1", content=b"body", headers={"X-Page": "yes"})
     assert asked.json() == ["POST", "/agent/files/upload?x=1", "body", "yes"] and asked.headers["x-agent"] == "changed"
 

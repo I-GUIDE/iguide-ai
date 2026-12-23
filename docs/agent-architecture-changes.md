@@ -413,6 +413,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 387 | [A calculation starts no more threads than it has processors](#stage-387) | 2026-12-23 | numpy, scikit-learn and torch start a thread for each processor of the machine, and beside other programs those threads mostly wait for one another. Four code runs at once took 37 s each instead of about 6, and the text model behind the search 0.5 s for a question instead of 5 ms. A run now gets one thread for each of its processors, and the agent's own calculations and the text model get one |
 | 388 | [The page is built from the versions that were tested](#stage-388) | 2026-12-23 | The page's packages were not pinned. A copy installed on 23 December got a newer map library, which our build broke: the map no longer showed the area that a user draws, and nothing said so. The lock is in the repository now, and the build works with today's newest packages too. Vite 6 replaces 5, whose development server has a hole that gets no repair, and that server now listens on the developer's machine only |
 | 389 | [The servers a developer starts listen on this machine only](#stage-389) | 2026-12-23 | An agent started by hand listened on every address of the machine, and in local mode it asks nobody for a key. So everybody in the same network could use it, with its model keys, its code runs and admin mode. It and five other servers now listen on 127.0.0.1. `AGENT_HOST` names another address, and the start script for developers uses local mode unless told otherwise |
+| 390 | [CI runs every test, and sees what a test tries to reach](#stage-390) | 2026-12-23 | A pull request was checked by one of the three test folders and by none of the page's checks, so a page that no longer built right went unnoticed for days. CI now runs all of them, the page in a browser too. It also fails when a test tries to reach another machine. Four tests did so and passed all the same, because the code goes on without a service that does not answer |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32613,3 +32614,47 @@ well, and is corrected.
 **Tests.** `test_compose_ports_loopback.py` reads every Python file outside the tests and allows no call with the address 0.0.0.0. It starts the agent's own file with three
 settings and looks at the address it would listen on, and it runs the start script beside a `.env` that names another mode. Tried by hand: with the default, the agent and the
 page answer on 127.0.0.1 and not on the machine's own address, and the page reaches the agent. All 10 deliberate mistakes are noticed. The full suite passes (8,366 tests).
+
+## Stage 390 — CI runs every test, and sees what a test tries to reach {#stage-390}
+
+**Why.** CI ran the 8,000 tests of `rag_pipeline/tests/` on every pull request, and nothing else that this repository tests. Left out were the 169 tests of `tests/`, the 14 of
+the MCP server, and everything that holds the page: its types, its 40 checks and the three that use it in a browser. In [stage 388](#stage-388) those three were the only ones to
+notice that a fresh install of the page no longer worked, and nobody runs them on every change by hand.
+
+The other gap was in the tests that did run. They are meant to ask nobody but this machine, but nothing checked it. Counted now, four of them reached out:
+
+| Test | It asked | |
+|---|---|---|
+| how many results a search of open data takes | four data catalogues, 16 requests | 10 s for a test of one number |
+| two on Lumen as the default provider | Lumen, how many coins are left | with a key made up for the test |
+| a turn after the model timed out | OpenAI, for an answer | with a key made up for the test |
+
+All four passed whether or not somebody answered, because the code goes on without a service that does not answer. That is why blocking the network shows nothing, and why this
+has to be counted.
+
+**What.**
+
+- **`scripts/offline.sh` runs a command and fails when it tried to reach another machine**, with the tests that did. It works on Linux, for developers as well:
+`scripts/offline.sh python3 -m pytest rag_pipeline/tests/ -q`. It stands before the C library, so it also sees clients that Python's `socket` module does not (the search engines'
+client, GDAL). It tries itself first, and says so when it cannot count.
+
+- **CI runs all three test folders under it.** The four tests use stand-ins now. The one for Lumen is in the shared `conftest.py`, because any test with Lumen as the default
+would ask it.
+
+- **A new job, `page`,** checks the types, runs every `check:*` script and then every `browser:*` script, with the packages of the lock file. It finds them by their names, so a
+new check runs in CI by itself. Each one runs whatever the others found, and the log names those that failed.
+
+- **A test notices what CI leaves out.** Every folder with tests is run by the workflow, or stands in a short list with its reason. Every check of the page has a name that the
+workflow's pattern finds.
+
+- **One test needed a terminal.** `test_an_interrupt_kills_what_the_command_started` failed when the tests were started in the background of a script, because a program started
+like that ignores an interrupt, and its children do too.
+
+- **Another failed at random**, about once in a dozen runs. The small server that shows admin mode's browser a changed page passes requests on to the changed agent. When the
+agent refused one before it had read all of it, the server said that no agent answers. It passes on the refusal now, and the test sends enough to meet this every time.
+
+**What it leaves.** A child that is started with an environment of its own is not counted, nor is a statically linked program. On macOS nothing counts. CI still runs on pull
+requests and on pushes to `prototype` only.
+
+**Tests.** The new job's commands were run here as they stand in the workflow: 6 s for the types, 7 s for the 40 checks, 41 s for the three in a browser. With one check made to
+fail, the other 39 still ran, and the log named it. All 11 deliberate mistakes are noticed. The full suite passes (8,368 tests) and tries to reach no other machine.

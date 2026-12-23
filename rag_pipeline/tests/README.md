@@ -7,7 +7,7 @@ python3 -m pytest rag_pipeline/tests/test_raster_routing.py -q
 
 They run offline and need no `.env`: `conftest.py` keeps one from being read, takes the settings of a deployment out of the environment, and
 answers in place of the services that the code would call. `AGENTS.md` ("Tests") says why, and what to do when a new test's code calls another
-service.
+service. To see whether one does, put `scripts/offline.sh` before the command (Linux). CI does the same.
 
 **What a file's name says**
 

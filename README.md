@@ -199,10 +199,12 @@ process, only in the sandbox or on their own JupyterHub.
 ```sh
 python3 -m pytest rag_pipeline/tests/ -q
 python3 -m pytest tests/ -q
+python3 -m pytest MCP_server/ -q
 ```
 
 They need no service and no key. Those that do are skipped unless `RUN_LIVE_BACKEND_TESTS=1`. The page has its own checks, in
-`map-ui-prototype/`: `npx tsc --noEmit -p .` and the `check:*` scripts of its `package.json`.
+`map-ui-prototype/`: `npx tsc --noEmit -p .` and the `check:*` and `browser:*` scripts of its `package.json`. CI runs all of this on every
+pull request.
 
 These scripts try one part each against real services:
 

@@ -101,6 +101,7 @@ def test_opengeodata_none_becomes_the_window_not_one(monkeypatch):
         return original(query, limit=limit, session_ctx=session_ctx, **kw)
 
     monkeypatch.setattr(og, "_payload_from_context", spy)
+    monkeypatch.setattr(og, "run_opengeodata", lambda **_payload: {"count": 0, "assets": []})
     og.get_opengeodata_results("satellite imagery of wildfires in California")
     assert seen.get("limit") == 17, f"limit collapsed to {seen.get('limit')!r}"
 
