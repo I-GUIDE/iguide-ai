@@ -50,6 +50,9 @@ DEFAULT_START_TIMEOUT_S = 90
 DEFAULT_PORT = 5002
 NAME_PREFIX = "iguide-agent-u-"
 SWEEP_EVERY_S = 60
+#: What each agent is told, whether ``AGENT_POOL_ENV`` lists it or not: without one of these it would allow what
+#: the deployment does not, and nothing would say so (stages 365 and 379).
+ALWAYS = ("AGENT_PROFILE", "AGENT_MODE", "AGENT_PLUGINS_DISABLED", "AGENT_RULES_FILE")
 
 
 def enabled() -> bool:
@@ -102,11 +105,9 @@ class DockerLauncher:
         def names(var: str) -> List[str]:
             return [x.strip() for x in (os.getenv(var) or "").split(",") if x.strip()]
 
-        # With the deployment's profile always, named there or not: an agent without it would have every
-        # plugin and give every right to everyone (stage 365).
         return cls(image=os.getenv("AGENT_POOL_IMAGE") or "", network=os.getenv("AGENT_POOL_NETWORK") or "",
                    runtime=(os.getenv("AGENT_POOL_RUNTIME") or "runsc").strip(),
-                   env_names=list(dict.fromkeys([*names("AGENT_POOL_ENV"), "AGENT_PROFILE"])),
+                   env_names=list(dict.fromkeys([*names("AGENT_POOL_ENV"), *ALWAYS])),
                    mounts=names("AGENT_POOL_MOUNTS"),
                    memory=os.getenv("AGENT_POOL_MEMORY") or "2g", cpus=os.getenv("AGENT_POOL_CPUS") or "2",
                    port=_int_env("AGENT_POOL_PORT", DEFAULT_PORT, 1))

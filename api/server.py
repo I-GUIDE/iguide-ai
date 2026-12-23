@@ -50,7 +50,7 @@ app = Flask(__name__)
 
 # Load environment variables, then what the deployment's profile decides (stage 365)
 load_dotenv()
-deployment_profile.apply()
+access.check_mode(deployment_profile.apply())
 
 # Configure logging (before _cors_origins, which warns)
 logging.basicConfig(level=logging.INFO)

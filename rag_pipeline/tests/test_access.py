@@ -11,6 +11,7 @@ Offline: the store is a temporary directory and identity is a locally signed JWT
 from __future__ import annotations
 
 import json
+import runpy
 import sys
 import time
 from pathlib import Path
@@ -22,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import api.server as server  # noqa: E402
 from agent_runtime import access, create_mode, identity, plugin_prefs, plugins, user_skills  # noqa: E402
+from agent_runtime.plugins import profile  # noqa: E402
 from rag_pipeline.tests.moderation import listed  # noqa: E402
 
 SECRET = "s" * 64
@@ -344,6 +346,35 @@ def test_create_mode_is_no_part_of_the_turns_of_someone_who_may_not_create(monke
     access.name(ALICE, ["create"])
     assert drafting(user())[0] and plugin_prefs.held(user()) == {}
     assert plugin_prefs.held(None) == {}, "nobody is not someone without a right"
+
+
+# --- a deployment in which nobody signs in --------------------------------------------------------
+
+@pytest.mark.parametrize("release", ["production", "beta"])
+@pytest.mark.parametrize("mode, starts", [("token", True), ("local", True), ("dev", False), ("", False), ("demo", False)])
+def test_a_release_starts_only_where_people_sign_in(monkeypatch, release, mode, starts):
+    """Stage 379. Elsewhere nobody has a role, so whoever holds the API key would use it, whatever the profile says."""
+    monkeypatch.setenv("AGENT_MODE", mode)
+    if starts:
+        access.check_mode(profile.load(release))
+    else:
+        with pytest.raises(profile.PluginError, match=f"the {release} profile .* AGENT_MODE=token"):
+            access.check_mode(profile.load(release))
+
+
+@pytest.mark.parametrize("ref", ["", "full", "prototype", '{"access": {"create": "admin", "share": "nobody"}}',
+                                 '{"extends": "production", "access": {"use": "everyone"}}'])
+def test_a_profile_that_keeps_nobody_out_starts_in_any_mode(monkeypatch, ref):
+    """The other rights need an account, so without one nobody has them anyway."""
+    monkeypatch.setenv("AGENT_MODE", "dev")
+    access.check_mode(profile.load(ref) if ref else profile.NONE)
+
+
+def test_the_server_asks_this_as_it_starts(monkeypatch):
+    monkeypatch.setenv("AGENT_MODE", "dev")
+    monkeypatch.setattr(profile, "apply", lambda env=None: profile.load("production"))
+    with pytest.raises(profile.PluginError, match="AGENT_MODE=token"):
+        runpy.run_path(server.__file__)
 
 
 def test_people_is_a_file_of_the_store_and_no_reader_sees_half_of_it(store):

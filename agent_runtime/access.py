@@ -23,9 +23,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Iterable, Iterator, List
 
-from agent_runtime import identity
+from agent_runtime import deployment_mode, identity
 from agent_runtime.file_store import storage_root
-from agent_runtime.plugins.profile import EVERYONE, NOBODY, RIGHTS, WHO
+from agent_runtime.plugins.profile import EVERYONE, NOBODY, RIGHTS, WHO, PluginError, Profile
 
 try:
     import fcntl
@@ -79,6 +79,16 @@ def may(user: Any, right: str) -> bool:
     if least >= EVERYONE or (right != "moderate" and identity.is_stand_in(user)):
         return True
     return (isinstance(role, int) and role <= least) or right in named(uid)
+
+
+def check_mode(profile: Profile) -> None:
+    """Stop a server whose profile says who may use it, in a mode in which nobody signs in (stage 379): it would
+    answer whoever has the API key, or anybody where there is no key. A developer's own machine is theirs to use."""
+    use, mode = profile.access.get("use", "everyone"), deployment_mode.current_mode()
+    if use != "everyone" and mode not in (deployment_mode.TOKEN, deployment_mode.LOCAL):
+        raise PluginError(f"the {profile.name} profile says who may use the agent (access.use: {use}), and in {mode} mode "
+                          "nobody signs in. Set AGENT_MODE=token (docs/DEPLOYMENT.md, 12), or AGENT_MODE=local on your "
+                          "own machine")
 
 
 def refusal(right: str) -> str:
@@ -185,5 +195,5 @@ def name(uid: Any, rights: Iterable[Any], note: Any = "", by: str = "") -> None:
             people[uid] = {"rights": sorted({*rights, "use"}), "note": _note(note), "at": time.time(), "by": by}
 
 
-__all__ = ["AccessError", "DEFAULTS", "ask", "asked", "limit", "may", "name", "named", "off", "people", "refusal",
-           "refusals", "roles"]
+__all__ = ["AccessError", "DEFAULTS", "ask", "asked", "check_mode", "limit", "may", "name", "named", "off", "people",
+           "refusal", "refusals", "roles"]

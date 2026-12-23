@@ -63,7 +63,7 @@ python3 -m pytest rag_pipeline/tests/ -q
 python3 -m pytest tests/ -q
 ```
 
-Baseline is **7766 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **7782 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 without `ipykernel`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -1378,6 +1378,8 @@ for `use`, `create`, `share` and `moderate`. The profile gives each to a role, a
 - Ask it in the store that does the thing (`user_skills._require_user(user, "create")`), and send the page why not
   (`access.refusals`). Never compare `user.role` for one of these: a named person would be refused.
 - Being an admin is still a role (`_require_admin`). Naming makes nobody one.
+- A right holds only where people sign in. So a server whose profile says who may use it does not start in dev or
+  demo mode (`access.check_mode`, stage 379).
 - A plugin that takes a right says so (`Plugin.right`), and is then no part of the turns of someone without it.
 - `/agent/access/requests` answers someone every other route refuses, so behind the gateway the front answers it.
 
@@ -1720,6 +1722,9 @@ cannot name still goes to `AGENT_GATEWAY_AGENT_URL`.
   `runc` gets no isolation beyond the container.
 - **A variable passes to an agent by name only** (`AGENT_POOL_ENV`, `-e NAME`), with its value in
   the docker CLI's environment, never in the argv. Container names are random, never the user's.
+- **`agent_pool.ALWAYS` names the variables that each agent gets, listed or not** (stage 379): the profile, the
+  mode, the plugins left out and the rules. A new variable that forbids something belongs there, or users' own
+  agents allow it.
 
 ## Admin mode
 

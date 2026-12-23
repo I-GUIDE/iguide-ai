@@ -324,7 +324,8 @@ Without `AGENT_PROFILE` nothing changes: every plugin, contributors use the agen
   service of the gateway.
 - **After a change**, recreate agent-api and the gateway's services together, so that they hold the same limits. The images carry the profiles, the egress
   proxy's too, so a changed file needs them built again.
-- **With an agent per user**, each gets `AGENT_PROFILE` whether or not `AGENT_POOL_ENV` lists it.
+- **With an agent per user**, each gets `AGENT_PROFILE`, `AGENT_MODE`, `AGENT_PLUGINS_DISABLED` and `AGENT_RULES_FILE`, whether or not `AGENT_POOL_ENV`
+  lists them. List there whatever else `.env` sets for the agent, and mount the rules file (`AGENT_POOL_MOUNTS`).
 
 **Letting people in.** Someone without access presses "No access" at the top of the page and writes who they are. An admin sees the request in the Admin section,
 under People, and allows or declines it. There an admin also names somebody for making tools or for reviewing, sets what one person may spend in a day,
@@ -337,8 +338,8 @@ and what people reported with it. So before a release opens sharing, name the mo
 ## 12. Signed-in users
 
 A release is for people who sign in on the platform: conversations and files are their own, and the profile's rights go by their role on the platform
-([section 11](#11-the-releases-rules)). That needs `AGENT_MODE=token`. Without it the mode is `dev`, which identifies nobody, so whoever has the API key uses the
-agent, whatever the profile says.
+([section 11](#11-the-releases-rules)). That needs `AGENT_MODE=token`. Without it the mode is `dev`, which identifies nobody, and a server whose profile says who
+may use the agent does not start there: it would answer whoever has the API key.
 
 | In `.env` | Value |
 |---|---|

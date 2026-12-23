@@ -402,6 +402,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 376 | [A raster is read the right way up](#stage-376) | 2026-12-23 | The raster tools took every raster as if its first row were the northern one. In a GeoTIFF written from a NetCDF file it is often the southern one, and then the aspect was mirrored: 146° where the ground falls towards 34°. A raster now goes through every tool with its northern row first. A grid that is turned is refused where that matters and drawn where it lies, and a raster without a transform is no longer taken to lie at 0, 0 |
 | 377 | [A tool that code calls goes to the same guards](#stage-377) | 2026-12-23 | Where the tool bridge is on, which is in no release, code in the sandbox calls five functions of the agent's. No rule or guard was asked about such a call, a tool that the user had switched off was still there for the code, and a user's own tool had the bridge too, although it is to reach only what it declares. Each call now goes to the guards, a function goes with its plugin, and only `execute_code`'s runs have the bridge |
 | 378 | [The page about the API says what the server does](#stage-378) | 2026-12-23 | The page at `/apidocs/` described five fields of a chat request that are of no use and left out nine that the server reads. It named an event that nothing sends, and it told a client to begin a conversation in a way that a signed-in caller gets a 404 for. The chat routes are described anew, the request and the result once for both, and a test takes the fields, events and error codes from the code and fails when the page says something else |
+| 379 | [A release that says who may use it starts only where people sign in](#stage-379) | 2026-12-23 | With the `production` profile and no `AGENT_MODE`, the server logged that contributors may use it and answered a caller who was not signed in. It does not start now. A user's own agent is always told the mode, what is left out and the rules, and not only the profile |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32099,3 +32100,28 @@ names, and the gateway shares it, so it would have to be written again. And the 
 **Tests.** 25 new ones in `test_apidocs_spec.py`, and six in `test_gateway_front.py` for the same refusals through the gateway. 23 deliberate mistakes were each noticed. In a
 browser the page was looked at before and after. An older test in `test_trace_messages.py` held one phrase about one event, and failed on the new text. It is gone, because the
 new one holds every event. The full suite: 7,935 passed, 0 failed.
+
+## Stage 379 — A release that says who may use it starts only where people sign in {#stage-379}
+
+**Why.** A release's profile says who may use the agent ([stage 365](#stage-365)). That goes by the caller's role on the platform, and only token mode knows a caller. The mode is
+a setting of its own, `AGENT_MODE`, and unset it is `dev`. So a server with `AGENT_PROFILE=production` and no mode logged "Who may, by role: use contributor" and answered a
+caller who was not signed in. Where there is an API key, it answered whoever has that.
+
+**What.** Such a server does not start. `access.check_mode` asks for token mode, or for local mode, which is a developer's own machine, wherever the profile keeps anybody from
+using the agent. The message names both. It does not ask about the other three rights: each needs an account, so without one nobody has them. The server asks as soon as it has
+read the profile, before it listens, and gunicorn ends with it.
+
+**A user's own agent** ([stage 277](#stage-277)) was told the profile, but the mode only where `AGENT_POOL_ENV` listed it. Without the mode it was an agent for developers: it
+took the model, the folders with skills and `codeExec: true` from a request, which token mode refuses to a signed-in user. Every agent gets four names now, listed or not
+(`agent_pool.ALWAYS`): the profile, the mode, the plugins that the operator left out (`AGENT_PLUGINS_DISABLED`) and the deployment's rules (`AGENT_RULES_FILE`). Without one of
+them an agent allows what the deployment does not, and nothing says so. A rules file that is not mounted there stops that agent, as it stops the shared one.
+
+**What it leaves.** A caller with the API key is nobody in token mode too, and is answered, because that is how a program without a browser calls. Whatever else `.env` sets for
+the agent still has to be listed for users' own agents. No release uses those yet.
+
+**Way not taken.** A warning at the start, which was the first plan. The log already said who may use the agent, and it was wrong, so a second line below it would not have been
+read either. A mode that does not exist and a setting that contradicts the profile stop the start for the same reason.
+
+**Tests.** 16 in `test_access.py`, and the one for the pool in `test_gateway_agent_pool.py` rewritten. They failed on the old code. 13 deliberate mistakes were each noticed. The
+real server was started with the `production` profile before the change, where it answered, and after it: without a mode it ends, under gunicorn too, in local mode it answers,
+and in token mode it asks to sign in. The full suite: 7,951 passed, 0 failed, 51 skipped.

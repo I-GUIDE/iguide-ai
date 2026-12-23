@@ -213,14 +213,26 @@ def test_the_launcher_passes_variables_by_name_and_defaults_to_gvisor(monkeypatc
     assert {"--cap-drop", "ALL", "no-new-privileges"} <= set(argv)
 
 
-def test_every_agent_has_the_deployments_profile(monkeypatch):
-    """Stage 365. Without it an agent would have every plugin, and everyone every right."""
-    monkeypatch.setenv("AGENT_POOL_IMAGE", "iguide-agent:x")
-    monkeypatch.setenv("AGENT_POOL_NETWORK", "iguide-agents")
-    monkeypatch.setenv("AGENT_POOL_ENV", "OPENAI_BASE_URL, AGENT_PROFILE")
-    assert AP.DockerLauncher.from_env().env_names == ["OPENAI_BASE_URL", "AGENT_PROFILE"]
-    monkeypatch.setenv("AGENT_POOL_ENV", "")
-    assert AP.DockerLauncher.from_env().env_names == ["AGENT_PROFILE"]
+def test_every_agent_is_told_what_the_deployment_does_not_allow(monkeypatch):
+    """Stages 365 and 379. Without the profile an agent would have every plugin, and everyone every right. Without
+    the mode it would be one for developers, and without the other two it would not know what is switched off, or
+    asked about first."""
+    rules = {"AGENT_PROFILE": "production", "AGENT_MODE": "token", "AGENT_PLUGINS_DISABLED": "auto_approve",
+             "AGENT_RULES_FILE": "/etc/iguide/rules.json"}
+    for name, value in {**rules, "AGENT_POOL_IMAGE": "iguide-agent:x", "AGENT_POOL_NETWORK": "iguide-agents",
+                        "OPENAI_BASE_URL": "http://model-proxy:5056"}.items():
+        monkeypatch.setenv(name, value)
+    for listed in ("OPENAI_BASE_URL, AGENT_PROFILE", ""):
+        monkeypatch.setenv("AGENT_POOL_ENV", listed)
+        ran = []
+        launcher = AP.DockerLauncher.from_env()
+        launcher._run = lambda argv, **kw: ran.append((argv, kw["env"])) or SimpleNamespace(returncode=0)
+        launcher.start("iguide-agent-u-abc")
+        (argv, env), = ran
+        given = [argv[i + 1] for i, word in enumerate(argv) if word == "-e"]
+        assert set(rules) <= set(given) and len(given) == len(set(given))
+        assert {name: env[name] for name in rules} == rules
+        assert ("OPENAI_BASE_URL" in env) is bool(listed), "anything else is passed only where it is listed"
 
 
 def test_a_failed_docker_run_names_the_runtime():
