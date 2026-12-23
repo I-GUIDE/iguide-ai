@@ -74,6 +74,7 @@ PROTECTED: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("deployment mode", ("agent_runtime/deployment_mode.py", "agent_runtime/platform_endpoints.py")),
     ("thread scoping", ("agent_runtime/thread_scope.py",)),
     ("the sandbox", ("agent_runtime/code_execution.py", "agent_runtime/sandboxed_*.py", "sandbox/*",
+                     "agent_runtime/tool_bridge.py",
                      "gateway/code_exec/*", "gateway/egress/*", "agent_runtime/fork_safe.py",
                      "agent_runtime/live_kernels.py", "rag_pipeline/qgis_job.py", "agent_runtime/gdal_formats.py",
                      # What holds a page nobody reviewed, in the browser: a user's view, and a try's page.
@@ -91,7 +92,8 @@ PROTECTED: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("the dependency lock", ("constraints.txt", "requirements.txt", "*/requirements*.txt",
                              "Dockerfile*", "*/Dockerfile*", "docker-compose*.yml")),
     ("the plugin host", ("agent_runtime/plugins/*.py",)),
-    ("the gateway", ("gateway/*",)),
+    # With the one rule for which addresses may be reached, which two of its proxies import.
+    ("the gateway", ("gateway/*", "agent_runtime/public_data_tools.py")),
 )
 
 #: Protected paths a core change may still touch (stage 213): graded like any other path, then held
@@ -1755,14 +1757,14 @@ GUARD_TESTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("identity", ("test_identity*.py", "test_signin*.py", "test_access*.py")),
     ("deployment mode", ("test_deployment_mode*.py", "test_platform_tier*.py", "test_platform_endpoints*.py")),
     ("thread scoping", ("test_thread_scope*.py",)),
-    ("the sandbox", ("test_code_execution*.py", "test_sandbox*.py", "test_fork_safe*.py")),
+    ("the sandbox", ("test_code_execution*.py", "test_sandbox*.py", "test_fork_safe*.py", "test_code_bridge*.py")),
     ("the answer checks", ("test_supervisor_graph*.py", "test_claim_checker*.py", "test_answer_checks*.py",
                            "test_turn_verdict*.py")),
     ("the harness", ("test_gis_harness*.py",)),
     ("the dependency lock", ("test_image_installs_through_lock*.py",)),
     ("the plugin host", ("test_plugins.py", "test_plugin_attach_points*.py", "test_plugin_packages*.py",
                          "test_profiles*.py", "test_supervisor_knows_its_peers*.py")),
-    ("the gateway", ("test_gateway_*.py", "test_model_proxy*.py", "test_search_proxy*.py")),
+    ("the gateway", ("test_gateway_*.py", "test_model_proxy*.py", "test_search_proxy*.py", "test_public_data_tools*.py")),
 )
 
 #: Where a change's own new tests may go in the core scope.

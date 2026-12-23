@@ -243,7 +243,11 @@ def _restore_warnings_warn(monkeypatch):
 @pytest.fixture(autouse=True)
 def _isolate_generated_state(tmp_path_factory, monkeypatch):
     """Point the method library, the local agent KB and the Overpass cache at empty per-test
-    directories."""
+    directories, and let no test's notes on a tool stand for the next one's."""
+    from agent_runtime import lineage
+
+    # What the code bridge says about its hosts is registered for the whole process (stage 56).
+    monkeypatch.setattr(lineage, "_TOOL_NOTES", {})
     monkeypatch.setenv("AGENT_METHOD_LIBRARY_DIR",
                        str(tmp_path_factory.mktemp("empty_method_library")))
     monkeypatch.setenv("AGENT_KB_STORE_DIR", str(tmp_path_factory.mktemp("empty_agent_kb")))

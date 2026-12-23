@@ -400,6 +400,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 374 | [The ground is as steep at the edge of the data as it is](#stage-374) | 2026-12-23 | For a DEM cut to a county, slope, aspect and hillshade had a false steep rim, because what is missing was filled with the mean of the rest: 35 degrees on ground of at most 5. The slope of a pixel beside the edge is now taken from the neighbour that has data. |
 | 375 | [A large raster leaves the process its memory](#stage-375) | 2026-12-23 | One process answers everybody, and the raster tools took up to 120 bytes of its memory for each pixel, so a whole state at 30 m would have taken about 20 GB. A tool now reads at most 40 million pixels, or only the part around the polygons, works on some rows at a time, and gives the map a picture of at most 4,096 pixels on a side. A state is drawn with 0.9 GB |
 | 376 | [A raster is read the right way up](#stage-376) | 2026-12-23 | The raster tools took every raster as if its first row were the northern one. In a GeoTIFF written from a NetCDF file it is often the southern one, and then the aspect was mirrored: 146° where the ground falls towards 34°. A raster now goes through every tool with its northern row first. A grid that is turned is refused where that matters and drawn where it lies, and a raster without a transform is no longer taken to lie at 0, 0 |
+| 377 | [A tool that code calls goes to the same guards](#stage-377) | 2026-12-23 | Where the tool bridge is on, which is in no release, code in the sandbox calls five functions of the agent's. No rule or guard was asked about such a call, a tool that the user had switched off was still there for the code, and a user's own tool had the bridge too, although it is to reach only what it declares. Each call now goes to the guards, a function goes with its plugin, and only `execute_code`'s runs have the bridge |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -9186,7 +9187,8 @@ and each call is answered by the agent while the code waits.
   Docker Desktop cannot bind-mount one from macOS into a container, and two directories work the
   same on the Mac and on the VM. Measured round trip in the real sandbox image on the Mac:
   0.28 s for a call whose handler returns at once.
-- **What the host enforces, per call.** Four functions, JSON arguments under 64 KB, and only the
+- **What the host enforces, per call.** (Since [stage 377](#stage-377) the guards of a tool call too, and the
+  user's switches.) Four functions, JSON arguments under 64 KB, and only the
   arguments each handler declares. `fetch_public_data` goes through stage 34's `fetch`: HTTPS GET,
   an allowlist, every resolved address `is_global`, redirects re-checked per hop, 50 MB per file,
   no proxy, `.netrc` or cookies, ArcGIS errors-as-200 refused. The bridge's allowlist is
@@ -32014,3 +32016,42 @@ another grid than the raster. That is a choice for whoever asks, so the refusal 
 **Tests.** `test_raster_orientation.py`: the same ground stored from each of its four corners, in degrees and in metres, gives the same files, figures, boxes and pictures from each of
 the six tools; a turned grid is refused, or drawn with each value where it lies; a raster without a transform. 20 deliberate mistakes were each noticed. The 400 random rasters of
 stage 375 give the same results as before, byte for byte. The full suite: 7,890 passed, 0 failed.
+
+## Stage 377 — A tool that code calls goes to the same guards {#stage-377}
+
+**Why.** Where `AGENT_CODE_BRIDGE=1`, code in the sandbox can call five functions of the agent's while it runs ([stage 49](#stage-49)): a download from an approved host, two for
+OpenStreetMap, boundaries and elevation. No release sets it. Reading it for the reviewers' map showed that such a call was held to less than a call of the model's own, in
+three ways.
+
+- **No guard was asked.** A rule of the deployment or of the user, such as "ask before the tracts of a whole county", held for the tool and not for the function of the same name.
+  So did a guard that the user wrote.
+- **A switch did not reach it.** What the deployment leaves out, or the user switched off, was still there for the code, and the model was still told about it.
+- **Every run had it**, and not only the agent's own code. A user's tool, its tests and its guard run through the same executor. A tool is to reach only the hosts that its
+  package declares, and its tests and a guard nothing at all ([stage 254](#stage-254)).
+
+**What.** `executor_factory.refusal` is what the guards say about a call. It was part of `_refused_before_tool`, which goes on recording it. The bridge asks it for each call,
+before it looks for an answer it has kept. The code gets a refusal as it gets one for a host that is not on the list, with the reason. A call that needs the user's approval is
+refused too, because nobody can be asked while code runs, and the refusal says the way on: make the call as a tool call first, where the user is asked, and let the code read the
+file.
+
+Each function belongs to a plugin, and to the tool that a guard knows it by (`tool_bridge.BELONGS_TO`). A query that the code writes itself is no tool, so what is said about
+`overpass_search` holds for it. A function is there only while its plugin is, and the model is told only about those that are. With all five there, it is told the same words as
+before, to the byte.
+
+`execute` gives a run the bridge only when asked to (`bridged=True`). `execute_code` asks, and the other five callers do not.
+
+**The admin gate** holds a change to `tool_bridge.py` for the owner of the sandbox, and one to `public_data_tools.py` for the owner of the gateway: the one rule for which
+addresses may be reached is in it, and the gateway's proxies import it.
+
+**What it leaves.** A plugin's `after_tool` does not see a call that code makes, as before; the map would otherwise get a layer for each file that code fetches. An approval that
+the user gave for a tool call does not count for the same call from code. `AGENT_PUBLIC_FETCH` still switches the tool and not the function, which stage 49 measured with the tool
+off.
+
+**Way not taken.** Ending the turn on the question, as a tool call does. After the answer the code would start from its beginning and ask again, because an approval is for one
+call.
+
+**Tests.** In `test_code_bridge.py`: a rule that denies, one that asks, a guard that fails, a call that was answered before; a function goes with its plugin, whether the user
+switched that off or the deployment left it out, and so do the words about it; each function takes the arguments of its tool, so that a rule about an argument means the same; a
+user's tool, its tests and its guard find no bridge, and `execute_code` does. The 13 new tests failed on the old code. 19 deliberate mistakes were each noticed. The first run
+of the full suite failed in `test_lineage.py`: what the bridge says about its hosts is registered for the whole process, so the note of one test supported the claim of another.
+The shared set-up gives each test a registry of its own now. The full suite: 7,905 passed, 0 failed.

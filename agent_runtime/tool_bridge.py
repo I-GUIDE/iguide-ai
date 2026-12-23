@@ -18,7 +18,10 @@ nothing but requests.
 
 What the host enforces, per call:
 
-* only the five functions below, with JSON arguments under ``MAX_REQUEST_BYTES``;
+* only the five functions below, with JSON arguments under ``MAX_REQUEST_BYTES``, and of those only
+  the ones whose tools the caller has: not what the deployment leaves out or the user switched off;
+* the guards that a tool call of the model's is put to (``executor_factory.refusal``). A call that
+  needs the user's approval does not run, because nobody can be asked while code runs;
 * ``overpass_query`` sends the code's own Overpass QL to the configured mirrors only, with JSON
   output, ``[timeout:]``/``[maxsize:]`` capped and the text capped at
   ``OVERPASS_RAW_MAX_CHARS`` (the text reaches a public server); per-run cap
@@ -36,7 +39,9 @@ What the host enforces, per call:
 Credentials never enter the container: the capabilities run in the agent process, and the
 container sees only their results.
 
-Off unless ``AGENT_CODE_BRIDGE=1``. Design note and threat model: docs/agent-architecture-
+Off unless ``AGENT_CODE_BRIDGE=1``, and then only for a run that asks for it, which is
+``execute_code``'s. A user's tool, its tests and its guard reach what their package declares and
+nothing else. Design note and threat model: docs/agent-architecture-
 changes.md, "Three ways to reach public data".
 """
 from __future__ import annotations
@@ -182,10 +187,35 @@ def _lineage() -> Any:
     return lineage
 
 
+#: Each function: the plugin it is part of, and the tool that a guard knows it by. The raw Overpass
+#: query is no tool of its own, so what is said about overpass_search holds for it.
+BELONGS_TO: Dict[str, Tuple[str, str]] = {
+    "fetch_public_data": ("public_data", "fetch_public_data"),
+    "overpass_search": ("osm", "overpass_search"),
+    "overpass_query": ("osm", "overpass_search"),
+    "admin_boundary": ("admin_boundary", "admin_boundary"),
+    "dem_for_region": ("terrain", "dem_for_region"),
+}
+
+
+def offered() -> List[str]:
+    """The functions the caller's code may call: not one of a plugin that the deployment leaves out
+    or the caller switched off."""
+    from agent_runtime import plugins
+    from agent_runtime.plugin_prefs import off_for_turn
+
+    on = {plugin.id for plugin in plugins.registry().plugins()} - off_for_turn()
+    return [name for name, (plugin, _) in BELONGS_TO.items() if plugin in on]
+
+
 def model_note() -> str:
-    """What execute_code's description and the code peer's prompt say while the bridge is on."""
+    """What execute_code's description and the code peer's prompt say while the bridge is on, about the
+    functions this caller has. Nothing, when they have none."""
     from agent_runtime.public_data_tools import BRIDGE_HOST_NOTES, bridge_hosts
 
+    names = offered()
+    if not names:
+        return ""
     hosts = bridge_hosts()
     # Every execute_code call is shown these notes, so its lineage cites them (stage 56): a rule
     # the code applies from one (the Sentinel-2 offset) is then supported by that note.
@@ -195,22 +225,31 @@ def model_note() -> str:
                                                  for h in hosts if BRIDGE_HOST_NOTES.get(h)})
     listed = "; ".join(f"{h} ({BRIDGE_HOST_NOTES.get(h, '')})".replace(" ()", "")
                        for h in hosts)
+    says = {
+        "fetch_public_data":
+            "fetch_public_data(url) = HTTPS GET from an approved host only: " + listed + ". ",
+        "overpass_search":
+            "overpass_search(feature, place=None, bbox=None) returns EVERY OSM feature, paged past "
+            "the 500-per-query cap (check `complete`), named boundaries as polygons, "
+            "feature='road network' for every drivable road (routing), and "
+            "`diagnostics` (how many features are named, warnings); debug=True adds the queries sent "
+            "and the raw Overpass response. ",
+        "overpass_query":
+            "overpass_query(ql) runs YOUR OWN read-only Overpass QL "
+            "when overpass_search does not ask what you need or its result looks wrong: compare the "
+            "two before trusting either. ",
+        "admin_boundary":
+            "admin_boundary(area, state, level, subdivide) = Census TIGERweb boundaries/tracts. ",
+        "dem_for_region":
+            "dem_for_region(bbox or lon/lat, size<=1536) = USGS 3DEP elevation. ",
+    }
     return (
         "TOOL BRIDGE (this deployment): the sandbox still has NO network, but code can call "
         "agent capabilities as Python functions, answered by the agent mid-run: "
-        "`from iguide_bridge import fetch_public_data, overpass_search, overpass_query, "
-        "admin_boundary, dem_for_region`. Each returns a dict whose `path` is a local file the code reads "
+        f"`from iguide_bridge import {', '.join(names)}`. Each returns a dict whose `path` is a local file the code reads "
         "(GeoJSON, GeoTIFF, JSON, CSV); a refusal raises iguide_bridge.BridgeError. "
-        "fetch_public_data(url) = HTTPS GET from an approved host only: " + listed + ". "
-        "overpass_search(feature, place=None, bbox=None) returns EVERY OSM feature, paged past "
-        "the 500-per-query cap (check `complete`), named boundaries as polygons, "
-        "feature='road network' for every drivable road (routing), and "
-        "`diagnostics` (how many features are named, warnings); debug=True adds the queries sent "
-        "and the raw Overpass response. overpass_query(ql) runs YOUR OWN read-only Overpass QL "
-        "when overpass_search does not ask what you need or its result looks wrong: compare the "
-        "two before trusting either. admin_boundary(area, state, level, "
-        "subdivide) = Census TIGERweb boundaries/tracts. dem_for_region(bbox or lon/lat, "
-        "size<=1536) = USGS 3DEP elevation. Each call is logged and named as the data's source, "
+        + "".join(says[name] for name in names) +
+        "Each call is logged and named as the data's source, "
         "so get data THROUGH the bridge rather than typing figures into code. Bridge calls "
         "count against the run's timeout: pass timeout_seconds (e.g. 600) to execute_code for "
         f"runs that fetch. Limits per run: {_int_env('AGENT_CODE_BRIDGE_MAX_CALLS', 30)} calls, "
@@ -632,9 +671,9 @@ class BridgeServer:
                 # The handler's own lineage hooks (the fetch's host, the file it writes) record
                 # against this bridge call, which sits within the run.
                 with lin.calling(call_id, fname, args, parent=self.run_call):
-                    result = self._dispatch(fname, args)
+                    result = self._dispatch(fname, args, call_id)
             else:
-                result = self._dispatch(fname, args)
+                result = self._dispatch(fname, args, call_id)
             answer = {"ok": True, "result": result}
             record = {"ok": True, **result}
         except Refused as exc:
@@ -649,11 +688,15 @@ class BridgeServer:
         self._record(fname, args, call_id, record)
         self._respond(rid, answer)
 
-    def _dispatch(self, fname: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    def _dispatch(self, fname: str, args: Dict[str, Any], call_id: Optional[str] = None) -> Dict[str, Any]:
         handler = self.handlers.get(fname)
         if handler is None:
             raise Refused(f"unknown function {fname!r}; the bridge offers "
                           f"{', '.join(sorted(self.handlers))}")
+        there = offered()
+        if fname in BELONGS_TO and fname not in there:
+            raise Refused(f"{fname} is switched off here, with the agent's tools for it. The code can call: "
+                          f"{', '.join(there) or 'nothing'}")
         if len(self.calls) >= self.max_calls:
             raise Refused(f"at most {self.max_calls} bridge calls per run")
         if fname == "fetch_public_data" and sum(
@@ -667,6 +710,13 @@ class BridgeServer:
         unknown = sorted(k for k in args if k not in params)
         if unknown:
             raise Refused(f"{fname} takes no argument(s) {unknown}")
+        from agent_runtime import turn_log
+        from agent_runtime.executor_factory import refusal
+
+        said = refusal(turn_log.active(), turn_log.active_peer() or "code",
+                       BELONGS_TO.get(fname, ("", fname))[1], args, call_id, from_code=True)
+        if said:
+            raise Refused(said)
         key = _memo_key(self.session, fname, args)
         with _MEMO_LOCK:
             hit = _MEMO.get(key) if key else None

@@ -1797,7 +1797,9 @@ class CodeExecutor:
                 label: Optional[str] = None,
                 session: Optional[str] = None,
                 entrypoint: Optional[str] = None,
-                watch: Optional["code_watch.RunWatch"] = None) -> ExecResult:
+                watch: Optional["code_watch.RunWatch"] = None, bridged: bool = False) -> ExecResult:
+        """``bridged``: the code is the agent's own, so it may call the agent's capabilities where the
+        tool bridge is on. Nobody else's code may: a package reaches what it declares (stage 254)."""
         if (language or "python").lower() != "python":
             return ExecResult(exit_code=None, error=f"unsupported language: {language}",
                               backend=self.backend, code=(code or ""))
@@ -1937,7 +1939,7 @@ class CodeExecutor:
             bridge = None
             extra_run: Dict[str, Any] = {}
             from agent_runtime import tool_bridge
-            if tool_bridge.enabled():
+            if bridged and tool_bridge.enabled():
                 broot = tool_bridge.bridge_root_for(work)
                 bridge = tool_bridge.BridgeServer(
                     broot, container_root=(tool_bridge.CONTAINER_ROOT if self.backend == "docker"

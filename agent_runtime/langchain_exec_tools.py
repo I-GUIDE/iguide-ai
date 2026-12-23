@@ -453,6 +453,9 @@ def make_code_execution_tools(
         watch = _run_watch(ex, staging, label, purpose)
         if watch is not None:
             extra["watch"] = watch  # heartbeat, Stop, and the concurrent review (code_watch)
+        from agent_runtime import tool_bridge
+        if tool_bridge.enabled():
+            extra["bridged"] = True  # the code may call the agent's capabilities (tool_bridge)
         result = ex.execute(
             code,
             language=language,

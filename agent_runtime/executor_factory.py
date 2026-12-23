@@ -1918,20 +1918,20 @@ NOT_RUN_ASKED = ("NOT RUN: this call needs the user's approval, and they have no
 NOT_RUN_WAITING = ("NOT RUN: this call needs the user's approval, and a question is already "
                    "waiting for them this turn. Stop here.")
 NOT_RUN_UNASKED = "NOT RUN: this call needs the user's approval, and they cannot be asked here. Go on without it."
+NOT_RUN_FROM_CODE = ("NOT RUN: this call needs the user's approval, and running code cannot ask for it. Make it as a "
+                     "tool call of your own first, if you have that tool, and let the code read the file it returns.")
 
 
-def _refused_before_tool(log: Any, peer: str, run_id: Optional[str], name: Any, args: Any,
-                         call_id: Optional[str]) -> Any:
-    """The answer a call gets INSTEAD of running, when a plugin's ``before_tool`` hook denies it
-    or demands the user's approval; ``None`` when it may run.
+def refusal(log: Any, peer: str, name: Any, args: Any, call_id: Optional[str], *,
+            from_code: bool = False) -> Optional[str]:
+    """What a call is told INSTEAD of running, when a plugin's ``before_tool`` hook denies it or
+    demands the user's approval; ``None`` when it may run. ``from_code``: sandboxed code makes the
+    call (``tool_bridge``), and nobody can be asked while it runs.
 
-    Here, in the one path both loops' tool calls take, so no model can route around it. An
-    approval is bound to the exact call (tool and arguments) and is used up by one run
+    An approval is bound to the exact call (tool and arguments) and is used up by one run
     (``ask_user.approved``). Checks that cannot be completed allow nothing. A registry that cannot
     be read denies nothing: there would be no tools either.
     """
-    from langchain_core.messages import ToolMessage
-
     from agent_runtime import ask_user, plugins, turn_log
     from agent_runtime.plugins.host import ALLOW, ASK, DENY, Decision
 
@@ -1952,7 +1952,9 @@ def _refused_before_tool(log: Any, peer: str, run_id: Optional[str], name: Any, 
     if decision.verdict == ALLOW:
         return None
     key = turn_log.call_key(name, args)
-    if decision.verdict == ASK and log is None:
+    if decision.verdict == ASK and from_code:
+        content = NOT_RUN_FROM_CODE
+    elif decision.verdict == ASK and log is None:
         content = NOT_RUN_UNASKED      # no turn that could end on the question
     elif decision.verdict == ASK:
         if ask_user.approved(thread_id, key):
@@ -1979,6 +1981,18 @@ def _refused_before_tool(log: Any, peer: str, run_id: Optional[str], name: Any, 
         except Exception:  # noqa: BLE001 - a note for the card, never the turn's failure
             pass
     logger.info("tool call %s not run: %s by plugin %s", name, decision.verdict, decision.plugin)
+    return content
+
+
+def _refused_before_tool(log: Any, peer: str, run_id: Optional[str], name: Any, args: Any,
+                         call_id: Optional[str]) -> Any:
+    """``refusal`` as the call's result, in the turn's record; ``None`` when the call may run. Here, in
+    the one path both loops' tool calls take, so no model can route around it."""
+    from langchain_core.messages import ToolMessage
+
+    content = refusal(log, peer, name, args, call_id)
+    if content is None:
+        return None
     try:
         log.record_call(peer=peer, run=run_id, name=str(name), args=args, call_id=call_id)
         log.record_result(peer=peer, run=run_id, name=str(name), args=args, call_id=call_id,

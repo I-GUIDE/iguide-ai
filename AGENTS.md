@@ -503,9 +503,10 @@ events it sends (`Plugin.events`, stage 138). New attach points are for the sing
   reading, or, at the bypass level the user confirms (stage 331), for any command
   `classify.bypass_hold` does not hold. Give an ask a kind only where a user may choose to have it answered for them; a rule's
   ask, a user's guard and a deny are never answered, and a plugin the user paused answers nothing.
-- **Every tool call is put to the guards, in a turn or outside one** (stage 369). Checks that cannot be
-  completed allow nothing, as when one guard fails. A guard may be asked where there is no turn log, so
-  it must not count on one.
+- **Every tool call is put to the guards, in a turn or outside one** (stage 369), and so is a function of
+  the agent's that running code calls (stage 377). Whatever makes such a call in a new way asks
+  `executor_factory.refusal` first. Checks that cannot be completed allow nothing, as when one guard
+  fails. A guard may be asked where there is no turn log, so it must not count on one.
 - **`after_tool` sees a result and cannot change it.** It runs in `run_tool_with_memo`, the one
   path both loops' calls take, only for a call that ran: not for a refusal, and not for a repeat
   answered from the turn's log. It runs outside a supervisor turn too.
@@ -979,6 +980,12 @@ container with network reaches whatever its host can, not just the internet, and
 runs is written by a model reading untrusted text. Stage 34 of
 `docs/agent-architecture-changes.md` has the measurements. With `AGENT_PUBLIC_FETCH_SERVICE_URL`
 set, the gateway's fetch proxy makes the download instead (below, stage 284).
+
+**With `AGENT_CODE_BRIDGE=1`, which no release sets, code calls five functions of the agent's while it
+runs** (`agent_runtime/tool_bridge.py`, stage 49). Each belongs to a plugin and to the tool that a guard
+knows it by (`BELONGS_TO`, stage 377), and goes when its plugin does. A new function needs its row
+there. Only the runs of `execute_code` have the bridge (`execute(bridged=True)`): a user's tool, its
+tests and its guard run through the same `execute` and must not.
 
 **Code that needs a network runs on its user's JupyterHub** (the maintainer's decision, 2026-12-22,
 stage 368). What was built to give the sandbox one (the egress proxy, a user's levels, hosts, keys and

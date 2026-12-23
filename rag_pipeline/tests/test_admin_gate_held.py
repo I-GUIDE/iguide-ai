@@ -32,9 +32,11 @@ HELD_PATHS = {
     "rag_pipeline/Dockerfile": "the dependency lock",
     "deploy/profiles/slim.json": "the deployment",
     "gateway/front/app.py": "the gateway",
+    "agent_runtime/public_data_tools.py": "the gateway",
     "sandbox/Dockerfile": "the sandbox",
     "agent_runtime/code_execution.py": "the sandbox",
     "agent_runtime/live_kernels.py": "the sandbox",
+    "agent_runtime/tool_bridge.py": "the sandbox",
     "rag_pipeline/qgis_job.py": "the sandbox",
     "agent_runtime/gdal_formats.py": "the sandbox",
 }
