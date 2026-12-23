@@ -45,6 +45,7 @@ from agent_runtime.client_profile import VALIDATION_OFF_FINDING, validation_enab
 from agent_runtime import facts as turn_facts
 from agent_runtime import reference_checks as turn_reference
 from agent_runtime import turn_log
+from agent_runtime.tool_phrases import phrase_for
 from agent_runtime.turn_control import TurnCancelled
 from agent_runtime import lineage
 from agent_runtime import source_catalog
@@ -1919,12 +1920,10 @@ def _is_fatal_peer_error(exc: BaseException) -> bool:
     existed: the analyze peer failed after an 18-minute stall and the supervisor routed straight
     back to analyze to stall again.
     """
-    try:
-        from agent_runtime.llm_timeout import LLMCallTimeout
-        if isinstance(exc, LLMCallTimeout):
-            return True
-    except Exception:
-        pass
+    from agent_runtime import request_errors
+
+    if request_errors.lasting(exc):
+        return True
     try:
         from rag_pipeline.llm_claude_cli import ClaudeCliUnavailable
     except Exception:
@@ -1950,11 +1949,13 @@ def _run_peer(name: str, call, state: SupervisorState):
     except BaseException as exc:                      # noqa: BLE001 - deliberately total
         if isinstance(exc, (KeyboardInterrupt, SystemExit, TurnCancelled)):
             raise
+        from agent_runtime import request_errors
         # `at` is where in the turn it failed: the length of `actions` when the peer ran, which
         # includes the peer's own entry. _unresolved_peer_failures reads it to tell a failure a
         # later peer made good from one that left the answer short.
         failure = {"peer": name, "error": f"{type(exc).__name__}: {exc}"[:300],
-                   "fatal": _is_fatal_peer_error(exc), "at": len(state.get("actions") or [])}
+                   "fatal": _is_fatal_peer_error(exc), "at": len(state.get("actions") or []),
+                   "said": request_errors.for_user(exc)}
         try:
             import logging
             # With the traceback: the message alone named a TypeError (GIS harness T16,
@@ -1966,7 +1967,7 @@ def _run_peer(name: str, call, state: SupervisorState):
         emit_trace_event(
             "node_completed",
             {"stage": name, "status": "error",
-             "message": _say(f"{name} peer failed: {failure['error'][:160]}")},
+             "message": failure["said"]},
             node=name,
         )
         return None, failure
@@ -5302,6 +5303,19 @@ def default_code_fn(*, llm: Optional[Any] = None, skill_roots: Optional[List[str
     return fn
 
 
+_EMPTY_REPLY = "The model sent back an empty reply. Ask again, or choose another model."
+
+
+def _done_steps(state: SupervisorState) -> List[str]:
+    """The turn's calls that worked, in words, each once."""
+    log = turn_log.get_log(state.get("turn_log_id"))
+    if log is None:
+        return []
+    done = {r.get("call_id") for r in log.results() if r.get("ok")}
+    return list(dict.fromkeys(phrase_for(c["tool"], c["args"]) for c in log.calls()
+                              if c.get("call_id") in done))
+
+
 def _compose_general_answer(llm: Optional[Any], query: str) -> str:
     """Answer a GENERAL question (no platform evidence needed) from the model's own knowledge.
 
@@ -5890,7 +5904,13 @@ def make_nodes(
         entitled to make. Evidence found and evidence unreachable are different answers.
         """
         evidence = state.get("evidence") or []
-        lines = [f"I could not compose an answer: {reason}"]
+        lines = [f"I could not answer this. {reason}"]
+        steps = _done_steps(state)
+        if steps:
+            lines += ["", "These steps were done, and what they made is kept, so you can ask me to go on:",
+                      *(f"- {step}" for step in steps[-8:])]
+            if len(steps) > 8:
+                lines.append(f"- and {len(steps) - 8} before these")
         if evidence:
             lines.append("")
             lines.append(f"The search did complete — {len(evidence)} relevant "
@@ -5905,13 +5925,27 @@ def make_nodes(
             if len(evidence) > 8:
                 lines.append(f"- …and {len(evidence) - 8} more")
             lines.append("")
-            lines.append("Re-running the question should compose these into an answer.")
-        else:
+            lines.append("Asking again should make an answer of them.")
+        elif not steps:
             lines.append("")
-            lines.append("No search results were retrieved either, so this is not evidence "
-                         "that the platform has nothing on the topic — the request did not "
-                         "get far enough to find out.")
+            lines.append("Nothing had been found or computed by then, so this is not evidence that "
+                         "the platform has nothing on the topic.")
         return "\n".join(lines)
+
+    def _unanswered(state: SupervisorState, said: str) -> Dict[str, Any]:
+        """The turn's end when there is no model to write its answer."""
+        final = _deterministic_answer(state, said)
+        # What the turn did is still recorded: a turn whose answer could not be composed
+        # did its work all the same, and the next turn should know it.
+        _record_turn(state, state.get("analysis_results"), state.get("code_result"))
+        return {"answer": final, "final_answer": final, "unanswered": True,
+                # A failed composition must not route the graph back for a re-grounding
+                # pass: the flag from an earlier pass would otherwise survive, and every
+                # pass back would fail the same way until the graph's recursion limit.
+                "reground": False, "grounding_gaps": [],
+                "audit": {"hallucination_detected": False, "severity": "none", "issues": [],
+                          "summary": "Composed without the model."},
+                "distilled": {**_distill({**state, "answer": final, "audit": {}}), "answer": final}}
 
     def synthesize_node(state: SupervisorState) -> Dict[str, Any]:
         """Containment wrapper. The body is `_synthesize_core`.
@@ -5922,8 +5956,11 @@ def make_nodes(
         reproducing exactly that.
         """
         failures = state.get("peer_failures") or []
+        # A model that is out of reach is not asked to write the answer either (stage 394): after a
+        # time-out that would be the same wait once more.
+        gone = next((f for f in failures if f.get("fatal")), None)
         try:
-            update = _synthesize_core(state)
+            update = _unanswered(state, gone["said"]) if gone and gone.get("said") else _synthesize_core(state)
             # Every exit but the one that asks for a re-grounding pass clears the flag. Each
             # early return (the general-knowledge answer, the insufficiency reply) used to leave
             # an earlier pass's `reground: True` in state, and the conditional edge sent the graph
@@ -5933,6 +5970,7 @@ def make_nodes(
         except BaseException as exc:                  # noqa: BLE001 - deliberately total
             if isinstance(exc, (KeyboardInterrupt, SystemExit, TurnCancelled)):
                 raise
+            from agent_runtime import request_errors
             reason = f"{type(exc).__name__}: {exc}"[:200]
             try:
                 import logging
@@ -5941,23 +5979,13 @@ def make_nodes(
                 pass
             emit_trace_event("node_completed",
                              {"stage": "synthesize", "status": "error",
-                              "message": f"Synthesis failed: {reason[:160]}"},
+                              "message": request_errors.for_user(exc)},
                              node="synthesize")
-            final = _deterministic_answer(state, reason)
-            merged = {**state, "answer": final, "audit": {}}
-            # What the turn did is still recorded: a turn whose answer could not be composed
-            # did its work all the same, and the next turn should know it.
-            _record_turn(state, state.get("analysis_results"), state.get("code_result"))
-            return {"answer": final, "final_answer": final,
-                    # A failed composition must not route the graph back for a re-grounding
-                    # pass: the flag from an earlier pass would otherwise survive, and every
-                    # pass back would fail the same way until the graph's recursion limit.
-                    "reground": False, "grounding_gaps": [],
-                    "audit": {"hallucination_detected": False, "severity": "none", "issues": [],
-                              "summary": "Composed without the model; synthesis failed."},
-                    "peer_failures": [*failures,
-                                      {"peer": "synthesize", "error": reason, "fatal": False}],
-                    "distilled": {**_distill(merged), "answer": final}}
+            update = {**_unanswered(state, request_errors.for_user(exc)),
+                      "peer_failures": [*failures,
+                                        {"peer": "synthesize", "error": reason, "fatal": False}]}
+        if update.pop("unanswered", False):
+            return update                   # it says what failed; no banner, and no sources to name
 
         # A turn that survived a peer failure must SAY so. The answer is real but incomplete,
         # and presenting it as a normal answer hides that a capability the user asked for did
@@ -6034,18 +6062,19 @@ def make_nodes(
             #
             # The second case reports the failure instead of inventing a fact about the corpus.
             if state.get("peer_failures"):
-                final = _deterministic_answer(
-                    state,
-                    "; ".join(str(f.get("error") or "a step failed")
-                              for f in (state.get("peer_failures") or [])[:2])[:200])
+                return _unanswered(state, state["peer_failures"][0].get("said") or "A step failed.")
             else:
                 # Compose an honest, query-specific "no supporting evidence" reply with the LLM
                 # — the prompt forbids answering the question or inventing facts, so this
                 # acknowledges the gap without fabricating. Fall back to a deterministic
                 # (env-overridable) constant if the model is unavailable or returns nothing, so
                 # we never ship an empty answer.
-                final = (_compose_insufficiency_reply(llm, q)
-                         or os.getenv("AGENT_NO_GROUNDING_MESSAGE")
+                final = _compose_insufficiency_reply(llm, q)
+                ran = {"analyze", "code"} & set(state.get("actions") or [])
+                if not final and ran and not (_done_steps(state) or state.get("search_attempts")):
+                    # Nothing was looked up, so nothing can be said about what there is.
+                    return _unanswered(state, _EMPTY_REPLY)
+                final = (final or os.getenv("AGENT_NO_GROUNDING_MESSAGE")
                          or NO_GROUNDING_FALLBACK)
             audit = {}
         else:
@@ -6284,8 +6313,7 @@ def make_nodes(
             )
             if not (final or "").strip():
                 # Never ship an empty answer with a success status.
-                final = ("I wasn't able to produce an answer for this request. Please try "
-                         "rephrasing it or adding more detail.")
+                return _unanswered(state, _EMPTY_REPLY)
         # Surface the verdict as its own event so clients can show grounded/flagged.
         if audit:
             emit_trace_event(

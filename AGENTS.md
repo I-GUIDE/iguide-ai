@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8230 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8250 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -274,6 +274,11 @@ turn went on until the call's time limit had passed twice, eight minutes by defa
 OpenAI-compatible client wraps both its calls in it, and the agent's own client
 (`AGENT_MODEL_CLIENT=own`) has the same in its transport. Claude's does not. Wrap a new model client
 the same way, or Stop waits for its time limit.
+
+**A failure reaches the user in words, never as the exception's text** (stage 394), which holds whatever
+the service sent. `request_errors.for_user` says what happened and whether asking again helps. A new kind
+of failure gets its words there. `request_errors.lasting` names those after which a turn asks the model
+no more.
 
 Which model actually answered is not visible in the transport log — it shows only the host,
 and a dropped `reasoning_effort` looks identical to an applied one. So each per-request build

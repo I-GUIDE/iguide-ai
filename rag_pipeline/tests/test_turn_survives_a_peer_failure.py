@@ -103,7 +103,7 @@ def test_a_partial_answer_says_it_is_partial():
     out = _run(analyze_fn=_boom, decide_fn=lambda *_a, **_k: "analyze")
     answer = out.get("final_answer") or ""
     if any(f["peer"] == "analyze" for f in (out.get("peer_failures") or [])):
-        assert "Partial answer" in answer or "could not compose" in answer
+        assert "Partial answer" in answer or "could not answer this" in answer
 
 
 def test_a_failed_lookup_is_not_reported_as_an_empty_corpus():

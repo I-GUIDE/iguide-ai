@@ -51,15 +51,16 @@ def test_a_failed_analyze_answered_by_code_carries_no_banner():
     assert [f["peer"] for f in out.get("peer_failures") or []] == ["analyze"]
 
 
-def test_the_banner_stays_when_the_later_peer_fails_too():
+def test_the_user_is_told_when_the_later_peer_fails_too():
+    """Nothing was answered, so the answer itself says so, without a banner that says it again."""
     out = _run(["analyze", "code", "done"], analyze_fn=_boom, code_fn=_boom)
-    assert "failed during this turn" in out["final_answer"]
+    assert out["final_answer"].startswith("I could not answer this.")
 
 
-def test_the_banner_stays_when_the_later_peer_returns_nothing():
+def test_the_user_is_told_when_the_later_peer_returns_nothing():
     out = _run(["analyze", "code", "done"], analyze_fn=_boom,
                code_fn=lambda q, ev, st: {"answer": "", "executed": False})
-    assert "failed during this turn" in out["final_answer"]
+    assert out["final_answer"].startswith("I could not answer this.")
 
 
 def test_the_banner_stays_when_the_failure_came_last():

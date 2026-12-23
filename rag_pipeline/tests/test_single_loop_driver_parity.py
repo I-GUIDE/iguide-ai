@@ -104,7 +104,7 @@ def test_the_scenarios_take_the_routes_they_name(monkeypatch):
     assert not any(e[0] == "node_started" and e[1] == "synthesize" for e in events), \
         "a question is not composed"
     state, _, _ = _turn(monkeypatch, g.run_single_loop, **SCENARIOS["the composition raises"])
-    assert state["final_answer"].startswith("I could not compose an answer")
+    assert state["final_answer"].startswith("I could not answer this.")
 
 
 def test_the_clarification_gate_asks_first_in_both(monkeypatch):

@@ -417,6 +417,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 391 | [What one person can store has a limit](#stage-391) | 2026-12-23 | Nothing limited the size of an upload, or what a user's files take together, and nobody could remove a file. An operator sets both limits now, and a conversation can be deleted together with its files |
 | 392 | [What a user starts beside a turn takes a place too](#stage-392) | 2026-12-23 | Turns take one of 8 places and 3 of one user's. Buttons that run a tool, and the test runs of a tool that is stored, took none, so any number of them could run at once |
 | 393 | [What a code run writes has a limit, and tools clean up](#stage-393) | 2026-12-23 | A run could fill the disk that everybody's files are on, and what it printed was read into the agent's memory whole. Tools never removed their temporary folders, so every result was stored twice |
+| 394 | [A failed model is told in words](#stage-394) | 2026-12-23 | The answer to a failed turn was the exception's text: a provider's JSON, a proxy's HTML page, a class name. It now says what happened, whether asking again helps, and which steps were done. A model that timed out or refuses the key is not asked a second time in the same turn. |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32748,3 +32749,28 @@ found afterwards, and its files go. The packages that a run installs have had a 
 
 **Tests.** `test_sandbox_run_size.py` (6) with real runs, and `test_scratch_folders.py` (4). All 13 deliberate mistakes made a test fail. The full suite passes (8,399 tests), and
 so does CI's own step with the page's browser tests.
+
+## Stage 394 — A failed model is told in words {#stage-394}
+
+**What was wrong.** A turn survives a model that fails, but its answer was the exception. A local agent with a stand-in model that failed in ten ways gave the user, word for
+word: `I could not compose an answer: OpenAIAPIError: Error code: 500 - {'error': {'message': 'Internal Server Error: CUDA out of memory on node 7'}}`, and for a proxy's error
+page its HTML. The sentence did not say whether asking again would help, and it held whatever the service sent. Three more things were wrong:
+
+- After a time-out the turn asked the same model once more to write an answer, so the user waited twice as long to read the same thing. - A turn that had written files or fetched
+data before the failure said nothing of them. - A model that sent back an empty reply was reported as "the knowledge base has no matching content", although nothing had been
+looked up.
+
+**What was built.**
+
+- **One function says it for the user** (`request_errors.for_user`): what happened, and whether to ask again, to choose another model or to tell the people who run the server. A
+refusal by the model proxy is passed on as it is, because it is written for the user. The exception's own text stays in the log and in the turn's record (`peer_failures`). - **A
+failure that the next request would meet again ends the turn** (`request_errors.lasting`): a time-out, a refusal by the proxy, and the statuses 401, 402, 403 and 404 of the
+model's service. No second request is made. With the time limit at 4 s, the answer to a silent model came after 8.7 s instead of 17.2 s; at the default limits that is minutes. -
+**The answer lists the steps that were done**, in the words the page uses for them, and says that their results are kept. - **An empty reply is called an empty reply.** - Such an
+answer gets no banner that says once more that something failed.
+
+**What it leaves.** A provider that fails with 500 is still asked again, for a short answer from general knowledge or one from the evidence, because such a failure often passes.
+The peers' path has the same words.
+
+**Tests.** `test_a_failed_model_in_words.py` (20). Four assertions of older tests that quoted the old sentence now quote the new one. All 16 deliberate mistakes made a test fail.
+The full suite passes (8,419 tests).

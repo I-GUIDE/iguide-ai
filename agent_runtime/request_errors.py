@@ -110,6 +110,49 @@ def fatal(exc: BaseException) -> bool:
     return isinstance(exc, LLMCallTimeout)
 
 
+# What an HTTP status of the model's service means to the person who asked. The first three do not
+# pass by themselves.
+_OPERATOR = ("The service that runs the model does not accept this agent's {what}. Only the people who run this "
+             "server can change that, so asking again does not help.")
+_BY_STATUS = {
+    401: _OPERATOR.format(what="key"), 403: _OPERATOR.format(what="key"), 402: _OPERATOR.format(what="account"),
+    404: "The model that was asked for is not offered any more. Choose another one.",
+    429: "The service that runs the model has too many requests right now. Ask again in a few minutes.",
+}
+
+
+def lasting(exc: BaseException) -> bool:
+    """Whether the next request of the turn would meet the same failure: a time-out that already had its
+    retries, a refusal by the model proxy, a key or a model that is not accepted."""
+    return fatal(exc) or describe(exc)["status"] in (401, 402, 403, 404) and _of_the_model(exc)
+
+
+def _of_the_model(exc: BaseException) -> bool:
+    import openai
+
+    return isinstance(exc, openai.OpenAIError)
+
+
+def for_user(exc: BaseException) -> str:
+    """What happened, and what to do, for the person who asked (stage 394). An exception's own text is for the
+    log: it holds whatever the service sent, a proxy's page or the name of a machine."""
+    from agent_runtime.model_proxy import ModelProxyRefusal
+
+    if isinstance(exc, ModelProxyRefusal):
+        return str(exc)                              # written for the user: a limit of theirs, and what to do
+    if fatal(exc):
+        return "The model did not answer in time. Ask again in a few minutes, or choose another model."
+    error = describe(exc)
+    if not _of_the_model(exc):
+        return (f"Something went wrong inside the agent ({error['type']}). Ask again. If it happens again, tell the "
+                "people who run this server when it happened.")
+    if is_context_overflow(error):
+        return ("This conversation has become too long for the model. Ask in a new conversation, or choose a model "
+                "that takes more text.")
+    return _BY_STATUS.get(error["status"], "The service that runs the model failed. Ask again in a few minutes, or "
+                                           "choose another model.")
+
+
 __all__ = ["ACTIONS", "COMPACT", "COMPACT_BLIND", "COMPACT_MARGIN", "FAIL", "MAX_RECOVERIES",
            "RETRY", "RETRY_PAUSE_S", "compacted_budget", "describe", "fatal",
-           "is_context_overflow", "reported_lengths"]
+           "for_user", "is_context_overflow", "lasting", "reported_lengths"]
