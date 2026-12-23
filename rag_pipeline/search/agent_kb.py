@@ -357,6 +357,78 @@ def _db_failed(exc: Exception) -> str:
             f"back to another): {type(exc).__name__}: {exc}")
 
 
+def store_state(client=None) -> Dict[str, Any]:
+    """Which store the agent KB reads, where it is, and how much it holds: ``{backend, where, elements or
+    documents, newest, error}``, with what applies. For operators; it never raises."""
+    out: Dict[str, Any] = {}
+    try:
+        from extractors import kb_store
+        from extractors.indices import all_agent_indices
+
+        kb_db = _kb_db(client)
+        if kb_db is not None:
+            out["backend"] = "postgres"
+            with kb_db.connect() as conn:
+                info = conn.info
+                out["where"] = f"{info.dbname} at {info.host}:{info.port}"
+                counts = kb_db.table_counts(conn)
+                out.update(elements=counts["element"], units=counts["unit"], blocks=counts["block"])
+                with conn.cursor() as cur:
+                    cur.execute("SELECT max(updated_at)::date::text FROM element")
+                    out["newest"] = cur.fetchone()[0]
+        elif client is not None or kb_store.kb_backend() == "opensearch":
+            out["backend"] = "opensearch"
+            out["where"] = str(_cluster()[0] or "").rpartition("@")[2]
+            if client is None and not _cluster()[0]:
+                raise RuntimeError("AGENT_KB_BACKEND=opensearch but OPENSEARCH_NODE not set")
+            found = (client or _os_client()).count(index=",".join(all_agent_indices()), ignore_unavailable=True)
+            out["documents"] = int(found["count"])
+        else:
+            out["backend"] = "local"
+            out["where"] = str(kb_store.store_dir())
+            out["documents"] = len(kb_store.local_all(all_agent_indices()))
+    except Exception as exc:
+        out["error"] = f"{type(exc).__name__}: {str(exc).strip()}"
+    return out
+
+
+def log_store_state() -> None:
+    """One line in the log, as the server starts, on what the agent KB will answer from."""
+    import logging
+    import threading
+
+    def look() -> None:
+        state = store_state()
+        empty = not state.get("elements", state.get("documents"))
+        logging.getLogger(__name__).log(
+            logging.WARNING if empty else logging.INFO, "agent KB: %s%s",
+            ", ".join(f"{name}={value}" for name, value in state.items()),
+            "" if "error" in state or not empty else " (empty: every search of it finds nothing)")
+
+    # On a thread of its own, because a database that does not answer must not hold up the start.
+    threading.Thread(target=look, name="agent-kb-state", daemon=True).start()
+
+
+# A store with nothing in it answers "0 results", which reads as "the corpus does not cover this".
+_EMPTY = ("nothing has been extracted into this store yet, so an empty result says nothing about what the platform "
+          "has. Search the platform instead")
+
+
+def _missing(doc_id: str, client=None) -> Dict[str, Any]:
+    """What to do about an id that the store does not hold: the ids it has for the same element, or how to
+    get at the element's own file."""
+    element, _, part = str(doc_id).partition("::")
+    summary = kb_for_elements([element], client=client).get(element) or {} if part else {}
+    ids = [row["doc_id"] for row in [*summary.get("units", ()), *summary.get("blocks", ())] if row.get("doc_id")]
+    if ids:
+        return {"available": ids, "note": f"element {element} has no such entry; `available` lists what it has"}
+    file = (f"To work with its file, call stage_element({element!r}) and open the staged_path in execute_code"
+            if extraction_enabled() else "Its file is on its page on the platform")
+    return {"note": ("nothing was extracted from this element, which does not mean that the platform does not have "
+                     f"it. {file}. An id from a web page or a file is not one of these; agent_kb_search returns ids "
+                     "that can be fetched")}
+
+
 def agent_kb_search(query: str, *, size: Optional[int] = None, client=None, embed: bool = True,
                     resolve_parents: bool = True) -> Dict[str, Any]:
     """Search the agent KB; return normalized, parent-linked evidence.
@@ -395,10 +467,13 @@ def agent_kb_search(query: str, *, size: Optional[int] = None, client=None, embe
                 return {**base, "note": _db_failed(exc)}
             for d in docs:
                 d["element"] = elements.get(d["parent_doc_id"])
-            return {"source": "agent_kb", "backend": "postgres", "count": len(docs),
-                    "documents": docs,
-                    "citation_ids": _link_to_platform(docs, elements),
-                    "block_ids": [d["doc_id"] for d in docs], "elements": elements}
+            out = {"source": "agent_kb", "backend": "postgres", "count": len(docs),
+                   "documents": docs,
+                   "citation_ids": _link_to_platform(docs, elements),
+                   "block_ids": [d["doc_id"] for d in docs], "elements": elements}
+            if not docs and store_state().get("elements") == 0:
+                out["note"] = _EMPTY
+            return out
 
         use_opensearch = client is not None or kb_store.kb_backend() == "opensearch"
         base["backend"] = "opensearch" if use_opensearch else "local"
@@ -406,6 +481,8 @@ def agent_kb_search(query: str, *, size: Optional[int] = None, client=None, embe
             hits = kb_store.local_search(query, all_agent_indices(), size)
             docs = normalize_hits(hits, [], size)
             elements = resolve_parent_elements_local(hits) if resolve_parents else {}
+            if not hits and not kb_store.local_all(all_agent_indices()):
+                base["note"] = _EMPTY
             if _cluster()[0]:
                 # The default is local so tests and offline runs never touch the cluster, and
                 # that default is right. But it means a server that simply does not set the
@@ -523,6 +600,8 @@ def _get_kb_block_db(kb_db, doc_id: str) -> Dict[str, Any]:
         out["note"] = ("this element is in the record but has no notebook blocks; fetch its "
                        "method spec as '<element>::methodspec' or its units by the ids "
                        "agent_kb_search returns")
+    else:
+        out.update(_missing(doc_id))
     return out
 
 
@@ -561,16 +640,18 @@ def get_kb_block(doc_id: str, *, client=None) -> Dict[str, Any]:
             blocks = kb_store.local_blocks_for_parent(doc_id, indices)
             if blocks:
                 return _element_block_bundle(doc_id, blocks)
-            return {"doc_id": doc_id, "found": False}
+            return {"doc_id": doc_id, "found": False, "backend": "local", **_missing(doc_id)}
         client = client or _os_client()
+        failed = None
         for idx in indices:
             try:
                 resp = client.get(index=idx, id=doc_id)
                 if resp.get("found"):
                     return {"doc_id": doc_id, "found": True, "index": idx,
                             "source": _reference_only(resp.get("_source"))}
-            except Exception:
-                continue
+            except Exception as exc:
+                if getattr(exc, "status_code", None) != 404:        # 404: it is not in this index
+                    failed = exc
         # bare element_id -> search blocks whose parent is this element, then bundle
         try:
             resp = client.search(index=",".join(indices), body={"size": 300, "query": {"bool": {"should": [
@@ -582,9 +663,12 @@ def get_kb_block(doc_id: str, *, client=None) -> Dict[str, Any]:
             blocks.sort(key=lambda b: int(b[0].rsplit("::", 1)[-1]) if b[0].rsplit("::", 1)[-1].isdigit() else 9999)
             if blocks:
                 return _element_block_bundle(doc_id, blocks)
-        except Exception:
-            pass
-        return {"doc_id": doc_id, "found": False}
+        except Exception as exc:
+            failed = exc
+        if failed is not None:
+            return {"doc_id": doc_id, "found": False, "backend": "opensearch",
+                    "note": f"the cluster did not answer, so this says nothing about the entry: {type(failed).__name__}"}
+        return {"doc_id": doc_id, "found": False, "backend": "opensearch", **_missing(doc_id, client)}
     except Exception as exc:
         return {"doc_id": doc_id, "found": False, "note": f"{type(exc).__name__}: {exc}"}
 
@@ -801,5 +885,11 @@ def attach_kb_to_documents(documents, *, client=None) -> Dict[str, Any]:
 __all__ = [
     "agent_kb_search", "get_kb_block", "build_keyword_query", "build_knn_query", "normalize_hit",
     "normalize_hits", "group_by_parent", "resolve_parent_elements", "resolve_parent_elements_local",
-    "kb_for_elements", "attach_kb_to_documents",
+    "kb_for_elements", "attach_kb_to_documents", "store_state", "log_store_state",
 ]
+
+
+if __name__ == "__main__":           # python -m rag_pipeline.search.agent_kb: which store, and what is in it
+    import json
+
+    print(json.dumps(store_state(), indent=2))

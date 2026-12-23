@@ -3105,7 +3105,9 @@ if __name__ == '__main__':
     port = int(os.getenv('PORT', 5002))
     debug = os.getenv('DEBUG', 'false').lower() == 'true'
     from agent_runtime import admin_run
+    from rag_pipeline.search import agent_kb
 
-    admin_run.take_up_cut_runs()      # deploy/gunicorn.conf.py does it for the image's server
+    admin_run.take_up_cut_runs()      # deploy/gunicorn.conf.py does both for the image's server
+    agent_kb.log_store_state()
     # On this machine only, unless AGENT_HOST says otherwise: in local mode the agent asks nobody for a key.
     app.run(host=os.getenv('AGENT_HOST') or '127.0.0.1', port=port, debug=debug)

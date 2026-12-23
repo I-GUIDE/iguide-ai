@@ -471,8 +471,11 @@ def test_the_image_s_server_takes_them_up(monkeypatch):
     """That its command names this file is in test_deployment_contract.py."""
     taken = []
     monkeypatch.setattr(ar, "take_up_cut_runs", lambda: taken.append(1))
+    from rag_pipeline.search import agent_kb
+
+    monkeypatch.setattr(agent_kb, "log_store_state", lambda: taken.append("kb"))
     runpy.run_path(str(REPO_ROOT / "deploy/gunicorn.conf.py"))["post_worker_init"](None)
-    assert taken == [1]
+    assert taken == [1, "kb"]
 
 
 def test_a_server_that_cannot_grade_takes_nothing_up(next_server, monkeypatch):

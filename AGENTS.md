@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8290 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8299 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -1353,15 +1353,18 @@ its contract. DEVLOG M8.1–M8.71 holds its history, and
 2. **OpenSearch** (`AGENT_KB_BACKEND=opensearch`). The `iguide_agent_*` indices exist only on the
    **prod** cluster, which is the website's infrastructure, not the agent's.
 3. **The local JSON store**, the default. On a machine that has never run an ingest it is empty,
-   and an empty store answers `count: 0`, which reads as "the corpus does not cover this". The
-   result names its `backend`, so check that before trusting a miss.
+   and an empty store answers `count: 0`, which reads as "the corpus does not cover this". So the
+   result's `note` says that the store is empty.
+
+The server's log says at the start which store it reads and how much is in it (`agent KB: …`), and
+`python -m rag_pipeline.search.agent_kb` says it at any time (stage 397).
 
 `kb_method_search` and `get_method_contract` read Postgres under the same flag and fall back to
 the library's registry. `get_kb_block` and `kb_for_elements` take the same order as the search
 (stage 51), so every id a search returns can be fetched: a block, a unit, a method spec or a bare
 element id (checked on a real Postgres, 2026-12-22). They hold only what was extracted. A platform
-element the record knows nothing about answers `found: false`; its file is loaded with
-`stage_element`.
+element the record knows nothing about answers `found: false` with a `note` on what to do: its file is
+loaded with `stage_element`. A new way to find nothing gets such a note too (`_missing`).
 
 **What is deployed (checked on the VM, 2026-10-10).** `agent-db` is running and serves search
 from a **static** copy: 543 elements, newest row 2026-08-29, `ingest_run` empty. The extraction

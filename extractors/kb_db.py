@@ -64,7 +64,7 @@ def connect(dsn_override: Optional[str] = None) -> Iterator[Any]:
     """
     import psycopg
 
-    conn = psycopg.connect(dsn_override or dsn())
+    conn = psycopg.connect(dsn_override or dsn(), connect_timeout=10)      # or a turn waits for minutes
     try:
         yield conn
     finally:

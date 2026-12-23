@@ -153,7 +153,9 @@ def test_a_unit_id_is_parsed_back_into_the_key_it_was_minted_from(db, monkeypatc
 
 def test_a_unit_id_with_the_wrong_sha_is_not_found(db):
     """The sha is part of the identity: another version is not this one."""
-    assert agent_kb.get_kb_block(f"{EL}::unit::calculate_buffers::ffffff")["found"] is False
+    out = agent_kb.get_kb_block(f"{EL}::unit::calculate_buffers::ffffff")
+    assert out["found"] is False and out["available"] == [
+        f"{EL}::unit::calculate_buffers::abc123", f"{EL}::block::0", f"{EL}::block::1"], "but these can be fetched"
 
 
 def test_a_methodspec_id_is_fetched_whole(db):
@@ -178,7 +180,7 @@ def test_an_element_with_no_blocks_says_it_is_in_the_record(db):
     """"not found" for a publication element must not read as "not in the corpus"."""
     out = agent_kb.get_kb_block(SPEC_EL)
     assert out["found"] is False and "in the record" in out["note"]
-    assert "note" not in agent_kb.get_kb_block("00000000")
+    assert "in the record" not in agent_kb.get_kb_block("00000000")["note"]
 
 
 def test_the_fetched_doc_is_the_searched_doc(db):

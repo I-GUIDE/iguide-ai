@@ -420,6 +420,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 394 | [A failed model is told in words](#stage-394) | 2026-12-23 | The answer to a failed turn was the exception's text: a provider's JSON, a proxy's HTML page, a class name. It now says what happened, whether asking again helps, and which steps were done. A model that timed out or refuses the key is not asked a second time in the same turn. |
 | 395 | [The agent's data can be backed up and brought back](#stage-395) | 2026-12-23 | Nothing copied what users had made: a lost volume was the end of it. And a process that ran for weeks kept up to 1.7 GB of old conversations in memory beside their logs |
 | 396 | [Each person has two notebook kernels, and none can use up the server](#stage-396) | 2026-12-23 | Whoever started a seventh kernel ended somebody else's, a running cell included, and what a cell printed or wrote had no limit |
+| 397 | [An entry that the knowledge base does not have names the next step](#stage-397) | 2026-12-23 | "Not found" and "0 results" read as "the platform does not have it", also where nothing was ever extracted or the store did not answer |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32854,3 +32855,31 @@ a few GB, so the disk needs that much room above the limit. A kernel that stoppe
 
 **Tests.** `test_sandbox_kernel_limits.py`, five more with a real kernel in `plugin_packages/notebook/test_live_kernel.py`, and one in `test_gateway_turn_jobs.py`. All 33
 deliberate mistakes are noticed. The suite: 8,290 and 169 passed, and 8,481 with the browser and the other folders in the way CI runs it, on Linux.
+
+## Stage 397 — An entry that the knowledge base does not have names the next step {#stage-397}
+
+**What was wrong.** The agent KB holds what was extracted from the platform's elements, which is a part of them. Asked for one it does not have, `get_kb_block` answered `found:
+false` and nothing else, and the model could take that for "the platform does not have it". The same answer came when the search cluster was down. A search of a store in which
+nothing was ever stored gave 0 results without a word. And an operator could only learn which of the three stores a server reads by asking it something and reading the result.
+
+**What the model is told now** (`rag_pipeline/search/agent_kb.py`).
+
+- **An element that was not extracted:** that this says nothing about the platform, and to load its file with `stage_element`. Where the extraction bundle is off, and with it
+that tool, that the file is on the element's page.
+
+- **A wrong part of an element**, such as a unit under an old version: the ids that the element has (`available`).
+
+- **A cluster that does not answer:** that it did not answer. Only a 404 counts as "not there".
+
+- **An empty store:** that nothing was extracted into it yet, and to search the platform.
+
+**What an operator sees.** The server logs one line as it starts, with the store, where it is, how much it holds and how new it is: `agent KB: backend=postgres,
+where=iguide_agent at agent-db:5432, elements=543, units=…, newest=2026-08-29`. An empty store and one that cannot be reached are warnings. `python -m
+rag_pipeline.search.agent_kb` prints the same at any time. A database that does not answer is given up after 10 s; there was no limit before.
+
+It was tried on a real Postgres: empty, with one element, and stopped.
+
+**What it leaves.** `kb_method_search` falls back to the library's registry when the database is down, and says which one answered, as before.
+
+**Tests.** `test_agent_kb_says_what_to_do.py` (9). All 16 deliberate mistakes are noticed. The suite: 8,299 and 169 passed, and 8,490 with the browser and the other folders in
+the way CI runs it, on Linux.

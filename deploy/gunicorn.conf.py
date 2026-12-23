@@ -6,5 +6,7 @@ does not name this file."""
 
 def post_worker_init(worker):
     from agent_runtime import admin_run
+    from rag_pipeline.search import agent_kb
 
     admin_run.take_up_cut_runs()
+    agent_kb.log_store_state()

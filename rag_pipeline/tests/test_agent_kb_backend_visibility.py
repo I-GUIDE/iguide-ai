@@ -34,8 +34,12 @@ def test_reading_the_local_store_while_a_cluster_is_configured_says_so(monkeypat
     assert "NOT the cluster" in out["note"] and "AGENT_KB_BACKEND=opensearch" in out["note"]
 
 
-def test_no_note_when_there_is_no_cluster_to_miss(monkeypatch):
+def test_no_note_when_there_is_no_cluster_to_miss(monkeypatch, tmp_path):
     """Offline is not a misconfiguration. Warning about it would be noise on every test run."""
+    from extractors import indices, kb_store
+
+    monkeypatch.setenv("AGENT_KB_STORE_DIR", str(tmp_path))
+    kb_store.local_upsert(indices.all_agent_indices()[0], "x::block::0", {"doc_id": "x::block::0", "title": "Dams"})
     monkeypatch.delenv("AGENT_KB_BACKEND", raising=False)
     monkeypatch.delenv("OPENSEARCH_NODE", raising=False)
     assert agent_kb.agent_kb_search("anything").get("note") is None
