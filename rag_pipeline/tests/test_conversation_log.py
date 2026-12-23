@@ -394,3 +394,18 @@ def test_a_turn_stopped_at_a_question_resumes_after_a_restart():
     _restart()
     assert ask_user.approved("c", "embed_zones\x00{\"max_tiles\": 5000}"), "the grant survives too"
     assert not ask_user.approved("c", "embed_zones\x00{\"max_tiles\": 9000}")
+
+
+def test_few_conversations_stay_in_memory_and_none_is_lost(monkeypatch):
+    """Stage 395. Everybody's long conversations took up to 1.7 GB in a process that nobody restarted."""
+    monkeypatch.setattr(clog, "KEPT_IN_MEMORY", 3)
+    for i in range(8):
+        code_loop.THREADS.put(f"c{i}::single", _history())
+    assert len(code_loop.THREADS._threads) == 3
+    assert [len(code_loop.THREADS.get(f"c{i}::single")) for i in range(8)] == [len(_history())] * 8
+    assert len(clog._VIEWS) == 3
+    monkeypatch.delenv(clog.ENV)                 # without the log, memory is all there is
+    store = code_loop.ThreadStore(max_threads=5)
+    for i in range(8):
+        store.put(f"m{i}::single", _history())
+    assert len(store._threads) == 5

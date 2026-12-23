@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8250 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8268 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -935,6 +935,8 @@ and ledger. A turn after a restart then sends the model the same request as with
 
 - **New state a conversation needs to continue is an event in that log,** with a view derived in
   `_apply`. Do not add another process-local dict keyed by thread id.
+- **Memory holds few conversations beside their logs** (`KEPT_IN_MEMORY`, stage 395). Read a
+  history again; do not keep one.
 - **The log never costs a turn.** A failed write or read is a warning and the turn goes on from
   memory. Keep it that way: no call into it may raise.
 - **Nothing in it is edited.** A stream's history only grows (`messages`), or is replaced as a
@@ -1987,6 +1989,9 @@ meanwhile is refused with `being_updated`, before anything is done for it, and t
 
 - **A new route on which a user waits for a turn or a tool** asks `pause.refusal()` first and is counted
   by `pause.answering()`, or an update cuts it.
+- **`deploy/backup.py <folder>` backs up the file store and the KB record,** and brings them back
+  (stage 395). A new store on another volume, or one whose record is written before its file, needs a
+  change there.
 - Name a service to replace it alone (`deploy/update.py --no-build agent-api`). On 2026-10-02 `mcp-server` and
   `embedding-server` were recreated as well, and agent-api waited on their health checks for a change that touched neither.
 - An agent from before that stage cannot be paused, and one from before stage 361 has no count. For those look

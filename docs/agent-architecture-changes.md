@@ -418,6 +418,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 392 | [What a user starts beside a turn takes a place too](#stage-392) | 2026-12-23 | Turns take one of 8 places and 3 of one user's. Buttons that run a tool, and the test runs of a tool that is stored, took none, so any number of them could run at once |
 | 393 | [What a code run writes has a limit, and tools clean up](#stage-393) | 2026-12-23 | A run could fill the disk that everybody's files are on, and what it printed was read into the agent's memory whole. Tools never removed their temporary folders, so every result was stored twice |
 | 394 | [A failed model is told in words](#stage-394) | 2026-12-23 | The answer to a failed turn was the exception's text: a provider's JSON, a proxy's HTML page, a class name. It now says what happened, whether asking again helps, and which steps were done. A model that timed out or refuses the key is not asked a second time in the same turn. |
+| 395 | [The agent's data can be backed up and brought back](#stage-395) | 2026-12-23 | Nothing copied what users had made: a lost volume was the end of it. And a process that ran for weeks kept up to 1.7 GB of old conversations in memory beside their logs |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32774,3 +32775,41 @@ The peers' path has the same words.
 
 **Tests.** `test_a_failed_model_in_words.py` (20). Four assertions of older tests that quoted the old sentence now quote the new one. All 16 deliberate mistakes made a test fail.
 The full suite passes (8,419 tests).
+
+## Stage 395 — The agent's data can be backed up and brought back {#stage-395}
+
+**What was wrong.** Users' files, their skills, tools and workflows, the conversations' logs, the admin runs and the list of people who were let in are on one volume, and nothing
+copied it. `docs/persistent-state.md` said what is there and who deletes it, and had a line on the knowledge base's database only.
+
+**What was built.** `deploy/backup.py <folder>` makes a backup while the agent works, `--list` says which there are, and `--restore <name>` brings one back.
+
+- **A backup is a plain folder.** A file that has not changed since the backup before is a hard link to the copy there, so a daily backup takes the room of one day's new files,
+and any single file can be taken out by hand.
+
+- **Each record in a backup has its file.** The store writes a file first and its record afterwards, so the backup copies the records first and the files last. A JSON file that
+is caught half written is read again.
+
+- **It works in a container of its own, from the agent's image,** and gets its program from the checkout, because only a container has the volume and the right to read it. So it
+works for an agent from before this stage too, and the machine needs nothing but Python and Docker Compose.
+
+- **A folder is a backup once it says so.** `backup.json` is written last. One that was cut off, or for which the disk was too small, is never listed, and the next one begins by
+removing it. The newest 14 are kept (`--keep`).
+
+- **Restoring destroys nothing.** It refuses while a service that has the store runs, and names those services. It checks that the backup is complete and that there is room. What
+the store held is moved into `replaced-<time>/` beside it, for a person to delete.
+
+- **The knowledge base's record** is saved with `pg_dump` where its database runs, and `--restore-database` brings it back in one transaction.
+
+It was tried with Docker on a small deployment made for it: two backups, a refused and a completed restore with the owners and rights of files and folders as before, and the
+database.
+
+**The conversations in memory.** With the conversation log on, a process kept 500 threads and 200 conversations in memory although the log on the disk is the record. A long
+conversation (30 turns, 240 tool calls) takes 1.9 MB on the disk, 5 MB in memory, and 10 ms to read again. So a hundred of them took 483 MB, and the limits came to about 1.7 GB.
+Now 20 of each are kept (`KEPT_IN_MEMORY`), which is more than the turns that work at once, and the same hundred take 105 MB. Without the log nothing changes.
+
+**What it leaves.** The conversations that the page lists are in the platform's OpenSearch and are not in the backup; whether they are backed up there is the platform team's to
+say. A conversation that its owner deletes stays in the backups until they are too old. Nobody has set up a daily run on the server yet: `docs/DEPLOYMENT.md` has the line for it.
+How long a log is kept does not change: 30 days since it was last written.
+
+**Tests.** `test_deploy_backup.py` (15), and one more in `test_conversation_log.py`. All 25 deliberate mistakes are noticed. The suite: 8,268 and 169 passed, and 8,459 with the
+browser and the other folders in the way CI runs it, on Linux.

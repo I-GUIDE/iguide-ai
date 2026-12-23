@@ -696,8 +696,7 @@ set on the VM:
   blocks matched only because the cluster holds the same 3,830.
 
 **Backup and rollback.** No dump exists on the VM (checked 2026-10-10). The copy it was restored
-from is on a development machine. To take one, run `docker exec iguide-agent-db pg_dump -U
-"$AGENT_DB_USER" -d "$AGENT_DB_NAME" -Fc` and write the output off the container. The rows can be
+from is on a development machine. `deploy/backup.py` takes one with everything else ([Backups](#backups)). The rows can be
 rebuilt without any LLM calls: run `scripts/backfill_kb_db.py` against the same method library
 and exports. To turn the record off, remove `AGENT_KB_DB` and recreate agent-api with
 `--no-deps`. Search then falls back to the `AGENT_KB_BACKEND` path, and the method tools fall back
@@ -743,6 +742,13 @@ at shared infrastructure, and on 2026-10-01 a local verification run wrote seven
 prod with nothing erroring.
 
 ---
+
+## Backups
+
+`deploy/backup.py` ([Stage 395](agent-architecture-changes.md#stage-395), [how to use it](DEPLOYMENT.md#5-single-worker-deliberately)) copies the files volume, so
+every row above that names it, and the agent's KB record. It leaves out `element_cache/`, which is fetched again, and `pause.json`. Not covered: the
+conversations and traces in OpenSearch, the code workspaces, the method library, the browser's cache and the host's records. A conversation that its
+owner deletes stays in the backups until they are too old.
 
 ## Nothing reclaims
 

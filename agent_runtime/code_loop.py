@@ -463,7 +463,7 @@ class ThreadStore:
     With ``AGENT_CONVERSATION_LOG=1`` the conversation's log is the record (stage 135): ``put``
     appends what the run added, and ``get`` returns the log's history, so a thread continues
     after a restart, after eviction, and on a worker that never served it. Memory is then only
-    what is used when the log cannot be read.
+    what is used when the log cannot be read, and holds few threads (``KEPT_IN_MEMORY``).
     """
 
     def __init__(self, max_threads: Optional[int] = None) -> None:
@@ -492,10 +492,11 @@ class ThreadStore:
         return logged
 
     def put(self, key: str, messages: Sequence[BaseMessage]) -> None:
+        most = conversation_log.KEPT_IN_MEMORY if conversation_log.enabled() else self.max_threads
         with self._lock:
             self._threads[key] = list(messages)
             self._threads.move_to_end(key)
-            while len(self._threads) > self.max_threads:
+            while len(self._threads) > min(most, self.max_threads):
                 self._threads.popitem(last=False)
         conversation_log.save_messages(key, messages)
 

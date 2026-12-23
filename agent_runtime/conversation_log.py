@@ -62,7 +62,9 @@ DEFAULT_TTL_DAYS = 30
 DIRECTORY = "conversation_log"
 VERSION = 1
 SEPARATOR = "::"          # executor_factory.child_thread_id: "<conversation>::<label>"
-_MAX_CACHED = 200
+#: How many conversations are kept in memory beside their logs. A long one takes 5 MB there and is read again in
+#: 10 ms, so this is for the turns under way, not for everybody who asked something since the last restart (stage 395).
+KEPT_IN_MEMORY = 20
 _SWEEP_EVERY_S = 3600
 
 
@@ -236,7 +238,7 @@ def view(conversation: Optional[str]) -> Optional[View]:
                     return None
                 cached = _VIEWS[conversation] = View()
             _VIEWS.move_to_end(conversation)
-            while len(_VIEWS) > _MAX_CACHED:
+            while len(_VIEWS) > KEPT_IN_MEMORY:
                 _VIEWS.popitem(last=False)
             _catch_up(path, cached)
             return cached
@@ -392,6 +394,6 @@ def save_spill(key: Optional[str], call_id: str, saved: Dict[str, str]) -> None:
                                    "filename": saved.get("filename")}, stream=stream)
 
 
-__all__ = ["ENV", "TTL_ENV", "StreamView", "View", "append", "delete", "enabled", "forget_cache",
+__all__ = ["ENV", "KEPT_IN_MEMORY", "TTL_ENV", "StreamView", "View", "append", "delete", "enabled", "forget_cache",
            "path_for", "save_compaction", "save_messages", "save_spill", "split",
            "stream_compaction", "stream_messages", "stream_spill", "sweep", "view"]

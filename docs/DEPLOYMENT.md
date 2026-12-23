@@ -206,6 +206,30 @@ deploy/update.py
 
 A restart by other means (`docker compose restart`, the watchdog, a reboot) ends the turns under way, and their pages say so.
 
+**To back up what the agent keeps, use `deploy/backup.py`** ([stage 395](agent-architecture-changes.md#stage-395)) with a folder on another
+disk, made for it, that only the people who run the server can read: it holds what users wrote and uploaded. The agent goes on working. After the first one, a backup
+takes the time and the room of what is new. The newest 14 are kept (`--keep`).
+
+```bash
+deploy/backup.py /media/backups/agent
+```
+
+For one every night, add this line to the crontab of somebody who may use Docker, with the paths of the server:
+
+```
+17 3 * * * cd /path/to/iguide-ai && deploy/backup.py /media/backups/agent >> /media/backups/agent.log 2>&1
+```
+
+To bring one back, look up its name with `--list` and run this. It says which services to stop first, and `docker compose start` with the same names starts
+them again. What the store held until then is kept in it as `replaced-<time>/`.
+
+```bash
+deploy/backup.py /media/backups/agent --restore 2026-12-23T031702
+```
+
+`--restore-database` does the same for the knowledge base's record. Not in a backup: `.env`, which has to be kept somewhere safe by hand, and the conversations that the
+page lists, which are in the platform's OpenSearch.
+
 ---
 
 ## 6. Verifying a deployment
