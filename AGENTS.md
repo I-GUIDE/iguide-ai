@@ -747,7 +747,8 @@ GDAL algorithm via `qgis_processing_run`.
 everybody. Open a raster through `_open_raster` in `terrain_tools.py`, which reads only the part
 around the polygons when it is given a layer of them. Compute per pixel through `_by_rows`, and draw
 through `drapable_geotiff`: a picture has at most 4,096 pixels on a side, and the result's `picture`
-says so where the raster has more.
+says so where the raster has more. Both give a raster with its northern row first, whichever comes
+first in the file (stage 376).
 
 A raster reaches the map as an actual layer, not only as a static picture: `add_raster_layer`
 reads its bounds from the file itself rather than from a caller-restated box, specifically

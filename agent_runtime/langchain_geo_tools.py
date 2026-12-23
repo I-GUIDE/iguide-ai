@@ -855,7 +855,7 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
             return {"ok": False, "error": f"could not render {name_on_disk}: {exc}"}
         return {"ok": True, "file_id": rec["file_id"], "georeferenced": drawn["georeferenced"],
                 "crs": drawn.get("crs"), "picture": drawn["picture"],
-                "bounds": [round(float(v), 6) for v in drawn["bounds"]]}
+                "bounds": drawn["bounds"] and [round(float(v), 6) for v in drawn["bounds"]]}
 
     def add_raster_layer(file_id: str, bounds: Optional[List[float]] = None,
                          name: Optional[str] = None, opacity: float = 0.85) -> str:
@@ -918,7 +918,9 @@ def make_langchain_geo_tools(default_input_file_ids: Optional[List[str]] = None)
             if len(box) != 4:
                 return json.dumps({"ok": False,
                                    "error": f"bounds needs 4 numbers [minlon, minlat, maxlon, "
-                                            f"maxlat], got {bounds!r}"})
+                                            f"maxlat], got {bounds!r}",
+                                   **({"hint": "this GeoTIFF does not say where it lies: it has no transform"}
+                                      if drawn and not bounds else {})})
             minlon, minlat, maxlon, maxlat = box
             if not (minlon < maxlon and minlat < maxlat):
                 return json.dumps({

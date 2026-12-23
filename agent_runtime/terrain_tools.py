@@ -342,11 +342,16 @@ def _grid_frame(shape: Any, transform: Any, bounds: Any, crs: Any) -> Any:
         30 m, the projection's own scale error), for Web Mercator (whose "metres" are
         1/cos(lat) too long) and for a state-plane grid in feet;
       * a raster with no CRS whose coordinates cannot be degrees is refused. Guessing would
-        reproduce the original failure.
+        reproduce the original failure. So is one without a transform, whatever its CRS: it
+        would lie at 0, 0 with pixels of one degree or one metre.
     """
     from rasterio.warp import transform as warp_transform
     from rasterio.warp import transform_bounds
 
+    if transform.is_identity:                                         # what rasterio gives where the file has none
+        return {"error": "the raster does not say where it lies or how big a pixel is: it has no transform",
+                "hint": "write it again with execute_code, with the transform and the CRS it was made in "
+                        "(rasterio.open(..., transform=, crs=)), and pass that file"}
     bounds = tuple(float(b) for b in bounds)
     geographic: Optional[bool] = None
     if crs is not None:
@@ -407,13 +412,36 @@ def _numbers(src: Any, band: int, dtype: str = "float64", **part: Any) -> Any:
     return values
 
 
+def _upright(values: Any, transform: Any) -> tuple:
+    """``(values, transform)`` with the top row and the left column first, as every step after this takes them. In a
+    GeoTIFF that was written from a NetCDF file, the bottom row often comes first."""
+    from rasterio import Affine
+
+    if transform.e > 0:
+        values, transform = values[::-1], transform @ Affine(1, 0, 0, 0, -1, values.shape[0])
+    if transform.a < 0:
+        values, transform = values[:, ::-1], transform @ Affine(-1, 0, values.shape[1], 0, 1, 0)
+    return values, transform
+
+
+def _box_of(src: Any) -> tuple:
+    """The bounds of a raster from west to east and from south to north, whichever of its rows and columns come first."""
+    left, bottom, right, top = (float(b) for b in src.bounds)
+    return min(left, right), min(bottom, top), max(left, right), max(bottom, top)
+
+
+def _turned(transform: Any) -> bool:
+    """Whether the rows and columns of a grid run askew to its coordinates, by more than a rounding error."""
+    return math.hypot(transform.b, transform.d) > 1e-6 * math.hypot(transform.a, transform.e)
+
+
 def _around(box: Any, src: Any) -> Any:
     """The part of a raster that the bounds *box* take. Where they lie beside the raster, or have no place in its CRS
     (NaN), it is a pixel at its edge."""
     import numpy as np
     from rasterio.windows import Window
 
-    corners = np.array([~src.transform @ (x, y) for x in box[::2] for y in box[1::2]])
+    corners = np.array([~src.transform @ tuple(box[:2]), ~src.transform @ tuple(box[2:])])
     size = np.array([src.width, src.height])
     first = np.clip(np.floor(np.nan_to_num(np.fmin.reduce(corners))), 0, size - 1)
     last = np.clip(np.ceil(np.nan_to_num(np.fmax.reduce(corners))), first + 1, size)
@@ -448,11 +476,17 @@ def _open_raster(raster_file_id: str, band: int = 1, zones: Optional[str] = None
             if int(band) < 1 or int(band) > src.count:
                 return {"error": f"band {band} does not exist",
                         "hint": f"this raster has {src.count} band(s)"}
+            if _turned(src.transform):
+                angle = abs(math.degrees(math.atan2(src.transform.d, src.transform.a)))
+                return {"error": f"the grid of this raster is turned by {angle:.3g} degrees, and this tool needs rows that "
+                                 f"run from west to east",
+                        "hint": "with execute_code, reproject it onto a grid that points north (rasterio.warp.reproject) "
+                                "and pass that file"}
             try:
                 crs = src.crs
             except Exception:  # noqa: BLE001 - PROJ still broken: the bounds decide instead
                 crs = None
-            frame = _grid_frame((src.height, src.width), src.transform, src.bounds, crs)
+            frame = _grid_frame(src.shape, src.transform, _box_of(src), crs)
             if isinstance(frame, dict):
                 return frame
             window = Window(0, 0, src.width, src.height)
@@ -466,7 +500,7 @@ def _open_raster(raster_file_id: str, band: int = 1, zones: Optional[str] = None
                                  f"{window.width * window.height:,} pixels, and this tool reads at most {MAX_PIXELS:,}",
                         "hint": "with execute_code, cut the raster to the region in question (rasterio reads a part of "
                                 "it with window=) or save a coarser copy, and pass that file. Say which pixel size was used"}
-            values, frame.transform = _numbers(src, int(band), window=window), src.window_transform(window)
+            values, frame.transform = _upright(_numbers(src, int(band), window=window), src.window_transform(window))
     except Exception as exc:  # noqa: BLE001
         return {"error": f"could not read the raster: {type(exc).__name__}: {exc}"[:250]}
     values[(values <= _NODATA + 1) | np.isinf(values)] = np.nan
@@ -530,7 +564,7 @@ def _to_lonlat_grid(grid: Any, frame: Any) -> tuple:
     makes a third that was never measured. The returned bounds are the warped grid's own,
     so they describe exactly these pixels.
     """
-    if not frame.projected:
+    if not frame.projected and not _turned(frame.transform):
         return grid, [float(b) for b in frame.lonlat_bounds]
     import numpy as np
     from rasterio.transform import from_bounds
@@ -540,17 +574,17 @@ def _to_lonlat_grid(grid: Any, frame: Any) -> tuple:
     rows, cols = grid.shape
     # As many pixels along the diagonal as the source has. rasterio's calculate_default_transform gives the
     # same grid, but it builds a virtual raster for it, and this process opens none (gdal_formats).
-    left, bottom, right, top = frame.bounds
     west, south, east, north = (float(b) for b in frame.lonlat_bounds)
     if east < west:                                                   # across the date line
         west, east = -180.0, 180.0
-    (x0, x1), (y0, y1) = transform(frame.crs, wgs, [left, right], [top, bottom])
+    crs = frame.crs or wgs
+    (x0, x1), (y0, y1) = transform(crs, wgs, *zip(frame.transform @ (0, 0), frame.transform @ (cols, rows)))
     across, down = (x1 - x0, y1 - y0) if x0 != x1 and y0 != y1 else (east - west, north - south)
     pixel = math.hypot(across, down) / math.hypot(cols, rows)
     w, h = (min(max(1, round(side / pixel)), _PICTURE) for side in (east - west, north - south))
     out = np.full((h, w), np.nan, dtype=grid.dtype)
     reproject(source=grid, destination=out,
-              src_transform=frame.transform, src_crs=frame.crs, src_nodata=np.nan,
+              src_transform=frame.transform, src_crs=crs, src_nodata=np.nan,
               dst_transform=from_bounds(west, south, east, north, w, h), dst_crs=wgs, dst_nodata=np.nan,
               resampling=Resampling.nearest)
     return out, [west, south, east, north]
@@ -569,13 +603,15 @@ def drapable_geotiff(path: Any) -> Dict[str, Any]:
 
     _ensure_proj()
     try:
-        # A smaller copy of itself that the file names is not used: that may be anybody's file.
-        with rasterio.open(str(path), OVERVIEW_LEVEL="NONE") as src:
-            cols, rows = min(src.width, _PICTURE), min(src.height, _PICTURE)
-            values = _numbers(src, 1, "float32", out_shape=(rows, cols))
-            transform = src.transform @ rasterio.Affine.scale(src.width / cols, src.height / rows)
-            bounds = tuple(float(b) for b in src.bounds)
-            picture = None if (cols, rows) == (src.width, src.height) else (
+        # A smaller copy of itself that the file names is not used: that may be anybody's file. Opened that way, a
+        # file without a transform has an undefined one, so where the raster lies is read without it.
+        with rasterio.open(str(path)) as src, rasterio.open(str(path), OVERVIEW_LEVEL="NONE") as itself:
+            rows, cols = shape = min(src.height, _PICTURE), min(src.width, _PICTURE)
+            values, transform, bounds = _numbers(itself, 1, "float32", out_shape=shape), src.transform, None
+            if not transform.is_identity:
+                bounds = _box_of(src)
+                values, transform = _upright(values, transform @ rasterio.Affine.scale(src.width / cols, src.height / rows))
+            picture = None if shape == src.shape else (
                 f"{cols} x {rows} of the raster's {src.width} x {src.height} pixels are on the map; the file has them all")
             try:
                 crs = src.crs
@@ -583,9 +619,9 @@ def drapable_geotiff(path: Any) -> Dict[str, Any]:
                 crs = None
     except Exception as exc:  # noqa: BLE001
         return {"error": f"could not read the GeoTIFF: {type(exc).__name__}: {exc}"[:300]}
-    if crs is None and not _degree_like(bounds):
-        # No CRS and no way to place it: the caller's box is all there is.
-        return {"values": values, "bounds": list(bounds), "georeferenced": False, "crs": None, "picture": picture}
+    if bounds is None or (crs is None and not _degree_like(bounds)):
+        # No transform, or no CRS and no way to place it: the caller's box is all there is.
+        return {"values": values, "bounds": bounds, "georeferenced": False, "crs": None, "picture": picture}
     frame = _grid_frame(values.shape, transform, bounds, crs)
     if isinstance(frame, dict):
         return frame
