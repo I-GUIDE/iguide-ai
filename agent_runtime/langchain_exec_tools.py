@@ -260,11 +260,6 @@ def _clean_purpose(purpose: Optional[str]) -> str:
     return text[:120]
 
 
-# The shape of every id the store mints (file_store: f"file_{uuid4().hex[:12]}"). Bounded on both
-# sides so a longer identifier that merely contains one is not read as one.
-_MINTED_FILE_ID = re.compile(r"(?<![A-Za-z0-9_])file_[0-9a-f]{12}(?![A-Za-z0-9_])")
-
-
 def _file_ids_named_in(source: str) -> List[str]:
     """The file_ids the program names literally, first-seen order, each once.
 
@@ -278,7 +273,9 @@ def _file_ids_named_in(source: str) -> List[str]:
     Only minted ids are taken. Anything else the code mentions is a path or a filename, which a
     scan of program text cannot tell apart from a string it builds for some other purpose.
     """
-    return list(dict.fromkeys(_MINTED_FILE_ID.findall(str(source or ""))))
+    from agent_runtime.file_store import MINTED_ID
+
+    return list(dict.fromkeys(MINTED_ID.findall(str(source or ""))))
 
 
 def _readable_ids(ids: List[str]) -> Tuple[List[str], List[Dict[str, str]]]:
@@ -381,34 +378,19 @@ def _conversation_files_named_in(source: str, taken: set, workspace: Optional[Pa
 
     The filename half of what ``_file_ids_named_in`` does for ids. A tool's answer names its
     file both ways, and code opens either: "Champaign_County.geojson" failed a first run just as
-    "file_2272c8426ec9" did, in the 2026-10-08 replays and PR #85's. A filename is not unique the
-    way an id is, so it is looked up only among this conversation's own files, through the
-    store's scoped lookup (``find_files``, Stages 21/30) and then the owner compared exactly:
-    never the legacy pool, never another conversation of the same user, never a raw path.
+    "file_2272c8426ec9" did, in the 2026-10-08 replays and PR #85's. A name is looked up only among
+    this conversation's own files (``file_store.conversation_files``), and never as a raw path.
 
     Skipped, so the scan only fills a gap and never changes which file a name means:
     * a name already taken by a listed or attached input, whose own allocation stands;
     * a name the conversation's workspace already holds. A file there is one an earlier run
       WROTE (staged inputs are never copied back unchanged), and the program means that one.
     """
-    from agent_runtime.file_store import current_owner, current_session, find_files, record_owner
+    from agent_runtime.file_store import conversation_files
 
-    session = current_session()
-    if not session or not source:
-        return []
-    owner = current_owner()
-    chosen: Dict[str, Dict[str, Any]] = {}
-    # Newest first, so the first record seen under a name is the one a lookup by that name finds.
-    for record in find_files(session=session, include_unowned=False, limit=500):
-        filename = str(record.get("filename") or "")
-        if (not filename or filename in chosen or filename in taken
-                or record.get("session") != session or record_owner(record) != owner):
-            continue
-        if workspace is not None and (workspace / filename).exists():
-            continue
-        if _names_file(source, filename):
-            chosen[filename] = record
-    return list(chosen.values())
+    return [record for filename, record in (conversation_files() if source else {}).items()
+            if filename not in taken and not (workspace is not None and (workspace / filename).exists())
+            and _names_file(source, filename)]
 
 
 # Appended to execute_code's description only while the extraction bundle is on

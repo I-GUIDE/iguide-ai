@@ -246,7 +246,7 @@ def environment(places: Mapping[str, str], container: bool) -> Dict[str, str]:
         "AGENT_FILE_STORAGE_ROOT": f"{run}/files", "UPLOAD_FOLDER": f"{run}/uploads",
         "AGENT_CODE_RUNS_DIR": f"{run}/code_runs", "AGENT_GENERATED_SKILLS_ROOT": f"{run}/skills",
         "AGENT_SKILL_PATHS": f"{run}/skills",
-        "OVERPASS_CACHE_DIR": f"{run}/overpass", "QGIS_JOB_ROOT": f"{run}/qgis",
+        "OVERPASS_CACHE_DIR": f"{run}/overpass", "AGENT_QGIS_IMAGE": "",
         "AGENT_CODE_EXEC_WORK_ROOT": places["exec"],
         "PYTHONPATH": places["tree"], "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1",
         # The door, by the addresses the boot gives it (admin_try_boot).

@@ -38,9 +38,10 @@ if argv[0] == "run":
         print("docker: Error response from daemon: No such image: absent:1", file=sys.stderr)
         sys.exit(125)
     mounts = {{m.split(":")[1]: m.split(":")[0] for flag, m in zip(argv, argv[1:]) if flag == "-v"}}
-    where = mounts.get("/work") or mounts.get("/look")
+    works_in = argv[argv.index("--workdir") + 1] if "--workdir" in argv else ""
+    where = mounts.get("/work") or mounts.get("/look") or (works_in if os.path.isdir(works_in) else None)
     label = next((v.split("=", 1)[1] for flag, v in zip(argv, argv[1:]) if flag == "--label"), "")
-    child = subprocess.Popen([sys.executable if program == "python" else program, *args], cwd=where)
+    child = subprocess.Popen([sys.executable if program in ("python", "/usr/bin/python3") else program, *args], cwd=where)
     entry = at_work / argv[argv.index("--name") + 1]
     entry.write_text(json.dumps([child.pid, label]))
     code = child.wait()
@@ -149,6 +150,7 @@ def started(tree: Path) -> Path:
 def test_none_has_a_network_a_capability_or_root(docker, tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_ADMIN_FRONTEND_IMAGE", "front:1")
     monkeypatch.setenv("AGENT_VIEW_CHECK_IMAGE", "browser:1")
+    monkeypatch.setenv("AGENT_QGIS_IMAGE", "qgis:1")
     monkeypatch.setenv("LUMEN_API_KEY", "sk-not-for-them")
     root, out, built = a_tree("try-1"), tmp_path / "out", tmp_path / "page"
     for folder in (out, built, root / "run", root / "tree"):
@@ -157,7 +159,8 @@ def test_none_has_a_network_a_capability_or_root(docker, tmp_path, monkeypatch):
         "grade": ac.argv("grade", "n", tree=root / "tree", args=["-m", "pytest", "x"]),
         "page": ac.argv("page", "n", tree=root / "tree", command="tsc --noEmit -p .", out=out),
         "browser": ac.argv("browser", "n", there=out, built=built, run=root / "run"),
-        "try": ac.argv("try", "n", root=root)}
+        "try": ac.argv("try", "n", root=root),
+        "qgis": ac.argv("qgis", "n", job=root / "tree", operation="process")}
     assert set(made) == set(ac.IMAGES) == set(ac.ASKED) == set(ac._KINDS)
     for kind, argv in made.items():
         said = " ".join(argv)
@@ -173,7 +176,8 @@ def test_none_has_a_network_a_capability_or_root(docker, tmp_path, monkeypatch):
         "grade": [f"{root}/tree:/work:rw"], "page": [f"{root}/tree:{ac.APP}:ro", f"{out}:/page:rw"],
         # The folder of the agent's socket and not the socket, which the changed agent could replace with a link.
         "browser": [f"{out}:/look:ro", f"{built}:/page:ro", f"{root}/run:/agent:ro"],
-        "try": [f"{root}/tree:/work:ro", f"{root}/door:/door:ro", f"{root}/run:/try:rw", f"{root}/exec:{root}/exec:rw"]}
+        "try": [f"{root}/tree:/work:ro", f"{root}/door:/door:ro", f"{root}/run:/try:rw", f"{root}/exec:{root}/exec:rw"],
+        "qgis": [f"{root}/tree:{root}/tree:rw"]}
     assert made["grade"][-4:] == ["agent:1", "-m", "pytest", "x"]
     assert made["page"][-2:] == ["-c", f"PATH={ac.MODULES}/.bin:$PATH; tsc --noEmit -p ."]
     assert "TRY_AGENT_SOCKET" in made["try"][-1] and f"{root}/env" in made["try"]
@@ -229,6 +233,22 @@ def test_a_stop_and_a_time_limit_end_the_container_itself(where):
         ac.run("grade", 100, tree=stopped, args=["-c", LONG])
     turn_control.end(turn)
     assert is_over(started(stopped)) and is_over(started(late)) and time.monotonic() - began < 30
+
+
+def test_a_call_of_a_qgis_tool_is_one_of_them(where, docker, tmp_path, monkeypatch):
+    """From the files it names to the file it makes, with a stand-in for the program that the worker runs (stage 370)."""
+    from agent_runtime import file_store
+    from rag_pipeline.qgis_headless_tools import qgis_processing_run_tool
+    from rag_pipeline.tests.qgis_stand_in import program
+
+    monkeypatch.setenv("AGENT_QGIS_IMAGE", "qgis:1")
+    monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path / "store"))
+    program(docker.home)
+    roads = file_store.create_output_file("roads.geojson", "the roads")["file_id"]
+    said = json.loads(qgis_processing_run_tool("native:buffer", json.dumps({"INPUT": roads, "OUTPUT": "x.gpkg"})))
+    assert said["ok"] is True, said
+    assert json.loads(file_store.resolve_file_id(said["output_path"]).read_text())["inputs"]["INPUT"].endswith("/in/0/roads.geojson")
+    assert len(docker.asked()) == 1 and not list(ac.work_folder("qgis_jobs").iterdir())
 
 
 def test_only_the_containers_under_a_folder_are_ended(where):
@@ -311,6 +331,12 @@ def test_the_service_says_what_it_cannot_start(service, monkeypatch):
     assert "its version is older than this agent's" in ac.why_not("grade")
     monkeypatch.setenv(ce.SERVICE_ENV, "http://127.0.0.1:9")
     assert ac.why_not("grade") == "", "it may be back when the grade needs it"
+
+
+def test_a_service_from_before_there_was_a_kind_cannot_start_it(service, monkeypatch):
+    """The two are deployed one after the other, and the tools that need the kind stay off until then."""
+    monkeypatch.setattr(ac, "_SAID", {service: (time.monotonic(), dict.fromkeys(("grade", "page", "browser", "try"), ""))})
+    assert "its version is older than this agent's" in ac.why_not("qgis") and ac.why_not("grade") == ""
 
 
 def test_without_docker_none_can_be_started_here(docker, monkeypatch):

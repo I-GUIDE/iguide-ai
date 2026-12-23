@@ -35,6 +35,7 @@ HELD_PATHS = {
     "sandbox/Dockerfile": "the sandbox",
     "agent_runtime/code_execution.py": "the sandbox",
     "agent_runtime/live_kernels.py": "the sandbox",
+    "rag_pipeline/qgis_job.py": "the sandbox",
 }
 
 REFUSED_PATHS = {

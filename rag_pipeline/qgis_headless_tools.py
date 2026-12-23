@@ -1,22 +1,23 @@
+"""The QGIS tools: whether they are here, what they refuse, and what they answer. Each call is a ``Job``
+(``qgis_job.py``): QGIS gets copies of the files that the call names, and no network."""
 from __future__ import annotations
 
 import importlib.util
 import json
+import logging
 import os
 import re
 import shutil
-import subprocess
 import sys
-import tempfile
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
-from uuid import uuid4
 
-from agent_runtime import fork_safe
+from agent_runtime import admin_containers, code_execution, fork_safe
+from rag_pipeline import qgis_basemap
+from rag_pipeline.qgis_job import MAX_FILES, Job, contained, image_named, late
 
-from .agent_file_store import (create_output_file_from_path, get_file_record, managed_path_record,
-                               resolve_file_id, storage_root)
-
+logger = logging.getLogger(__name__)
 
 DEFAULT_QGIS_PROCESS_BIN = "qgis_process"
 DEFAULT_QGIS_PYTHON_BIN = sys.executable
@@ -46,12 +47,32 @@ def qgis_process_bin() -> Optional[str]:
     return shutil.which(DEFAULT_QGIS_PROCESS_BIN)
 
 
+_SAID: set = set()
+
+
+def _can_work(here: bool) -> bool:
+    """Whether QGIS can work for this agent, where ``here`` says that this process has it.
+
+    It works in a container (stage 370) from this process's own image, or from the one that is named for it,
+    and this process or the code execution service has to be able to start one. In local mode it is a child of
+    this process, unless an image is named."""
+    if not contained():
+        return here
+    if not (here or image_named()):
+        return False
+    why = admin_containers.why_not("qgis")
+    if why and why not in _SAID:
+        _SAID.add(why)
+        logger.warning("QGIS is here, and its tools are off: %s", why)
+    return not why
+
+
 def qgis_process_available() -> bool:
     """Whether the ``qgis_process`` CLI (used by the processing/buffer tools) is usable."""
     forced = _qgis_force_override()
     if forced is not None:
         return forced
-    return qgis_process_bin() is not None
+    return _can_work(qgis_process_bin() is not None)
 
 
 _PYQGIS_PROBE_CACHE: Dict[str, bool] = {}
@@ -76,7 +97,7 @@ def qgis_python_candidates() -> List[str]:
     return candidates
 
 
-def pyqgis_available() -> bool:
+def _pyqgis_here() -> bool:
     """Whether PyQGIS (render_map / layer_summary) is importable by the WORKER interpreter.
 
     The PyQGIS bindings live in the interpreter that runs ``qgis_pyqgis_worker.py`` —
@@ -84,9 +105,6 @@ def pyqgis_available() -> bool:
     ``apt install python3-qgis`` targets, NOT the app's interpreter. So we probe THAT
     interpreter for the ``qgis`` module (cached per interpreter), rather than the current one.
     """
-    forced = _qgis_force_override()
-    if forced is not None:
-        return forced
     for python_bin in qgis_python_candidates():
         if python_bin in _PYQGIS_PROBE_CACHE:
             if _PYQGIS_PROBE_CACHE[python_bin]:
@@ -110,10 +128,18 @@ def pyqgis_available() -> bool:
     return False
 
 
+def pyqgis_available() -> bool:
+    """Whether the tools that need PyQGIS (the map and the layer summary) are usable."""
+    forced = _qgis_force_override()
+    if forced is not None:
+        return forced
+    return _can_work(_pyqgis_here())
+
+
 def qgis_python_bin() -> Optional[str]:
     """The first candidate interpreter that can import ``qgis``, or None.
 
-    Mirrors :func:`pyqgis_available` so DETECTION and EXECUTION always agree on the interpreter
+    Mirrors :func:`_pyqgis_here` so DETECTION and EXECUTION always agree on the interpreter
     (a configured path that does not exist here must not be used to launch the worker).
     """
     for candidate in qgis_python_candidates():
@@ -121,7 +147,7 @@ def qgis_python_bin() -> Optional[str]:
             if _PYQGIS_PROBE_CACHE[candidate]:
                 return candidate
             continue
-        if pyqgis_available():          # populates the cache for the candidates in order
+        if _pyqgis_here():              # populates the cache for the candidates in order
             for cached, ok in _PYQGIS_PROBE_CACHE.items():
                 if ok:
                     return cached
@@ -137,6 +163,8 @@ def qgis_available() -> bool:
     of QGIS tools that would only fail at call time. Forceable via ``AGENT_QGIS_ENABLED``.
     """
     return qgis_process_available() or pyqgis_available()
+
+
 DEFAULT_PROCESSING_TIMEOUT_SEC = 300
 DEFAULT_PYQGIS_TIMEOUT_SEC = 180
 OUTPUT_PARAMETER_HINTS = {
@@ -147,29 +175,6 @@ OUTPUT_PARAMETER_HINTS = {
     "OUTPUT_LAYER",
     "OUTPUT_TABLE",
 }
-
-
-def _repo_root() -> Path:
-    return Path(__file__).resolve().parent.parent
-
-
-def _safe_session_id(session_id: Optional[str]) -> str:
-    value = (session_id or "default").strip() or "default"
-    return re.sub(r"[^A-Za-z0-9_.-]+", "_", value)[:120] or "default"
-
-
-def _qgis_jobs_root() -> Path:
-    configured = os.getenv("QGIS_JOB_ROOT")
-    root = Path(configured).expanduser().resolve() if configured else storage_root() / "qgis_jobs"
-    root.mkdir(parents=True, exist_ok=True)
-    return root
-
-
-def _new_job_dir(session_id: Optional[str]) -> tuple[str, Path]:
-    job_id = f"qgis_{uuid4().hex[:12]}"
-    job_dir = _qgis_jobs_root() / _safe_session_id(session_id) / job_id
-    job_dir.mkdir(parents=True, exist_ok=True)
-    return job_id, job_dir
 
 
 def _json_payload(payload: Mapping[str, Any]) -> str:
@@ -196,76 +201,13 @@ def _parse_json_array(raw: str, *, field_name: str) -> list[Any]:
     return list(parsed)
 
 
-# Components of an (extracted) ESRI shapefile set — any one of these can reference the layer.
-_SHAPE_PARTS = {".shp", ".shx", ".dbf", ".prj", ".cpg", ".qix", ".sbn", ".sbx", ".qpj", ".aih", ".ain"}
-
-
-def _orig_name(path: Path, record: Optional[Mapping[str, Any]]) -> str:
-    """The original filename (uploads are stored on disk as ``<file_id>__<filename>``)."""
-    if record and record.get("filename"):
-        return str(record["filename"])
-    name = path.name
-    return name.split("__", 1)[1] if "__" in name else name
-
-
-def _a_part_of(sibling: Path, record: Optional[Mapping[str, Any]]) -> bool:
-    """Whether ``sibling`` may be read as another part of ``record``'s shapefile.
-
-    Parts are found by NAME, and the scan below covers the whole directory, so it read every
-    upload in the store: bob's parcels.shp was opened with alice's parcels.dbf. A part must be a
-    stored file this caller may read, checked through its path as its id would be. It must also
-    come from the named part's conversation or from none, which is what a name looked up in that
-    conversation finds (Stage 21): a part uploaded with no thread id is still the user's part.
-    """
-    try:
-        part = managed_path_record(sibling)
-    except ValueError:
-        return False
-    return part is not None and part.get("session") in (None, (record or {}).get("session"))
-
-
-def _stage_shapefile_siblings(part_path: Path, record: Optional[Mapping[str, Any]]) -> str:
-    """Co-locate an uploaded shapefile's parts so OGR/QGIS can open it.
-
-    Uploads are stored as ``uploads/<file_id>__<filename>`` — so a ``.shp`` and its
-    ``.shx``/``.dbf``/``.prj`` siblings are NOT next to each other under a shared basename and
-    GDAL can't find them. Given ANY one component, gather every upload sharing the same basename
-    stem, copy them into one temp dir under a common name, and return the staged ``.shp`` path.
-    Falls back to the original path when no ``.shp`` is present (OGR then fails clearly).
-    """
-    name = _orig_name(part_path, record)
-    stem = Path(name).stem
-    members: Dict[str, Path] = {}
-    try:
-        for sibling in part_path.parent.iterdir():
-            if not sibling.is_file():
-                continue
-            on = sibling.name.split("__", 1)[1] if "__" in sibling.name else sibling.name
-            ext = Path(on).suffix.lower()
-            if Path(on).stem == stem and ext in _SHAPE_PARTS and _a_part_of(sibling, record):
-                members.setdefault(ext, sibling)
-    except OSError:
-        pass
-    members.setdefault(Path(name).suffix.lower(), part_path)
-    if ".shp" not in members:
-        return str(part_path)
-    tmp = Path(tempfile.mkdtemp(prefix="qgis_shp_"))
-    for ext, src in members.items():
-        try:
-            shutil.copyfile(src, tmp / f"{stem}{ext}")
-        except OSError:
-            pass
-    return str(tmp / f"{stem}.shp")
-
-
 # --- QGIS reads files, never the network (architecture stage 194) ---------------------------------
-# qgis_process and the PyQGIS worker run in the agent's own container, which can reach the
-# services beside it (the model proxy, the search cluster, the cloud metadata address). GDAL
-# opens a URL as readily as a path: on 2026-12-04 a turn with terrain switched off read 3DEP
-# through `gdal:translate` on `/vsicurl/https://elevation.nationalmap.gov/...`. That is a fetch
-# with no allowlist, no address check and no size cap, beside fetch_public_data, which has all
-# three. So every QGIS input and output must be a file; network data comes in through a tool
-# that fetches it under those rules, and then by its file_id.
+# On 2026-12-04 a turn with terrain switched off read 3DEP through `gdal:translate` on
+# `/vsicurl/https://elevation.nationalmap.gov/...`: a fetch with no allowlist, no address check and
+# no size cap, beside fetch_public_data, which has all three. QGIS then ran in the agent's own
+# container. Now it has a container without a network (stage 370), where such an argument only fails.
+# These checks are there for what they say: which tool fetches the data, so that it comes in by its
+# file_id.
 _NETWORK_VSI = re.compile(r"(?i)/vsi(?:curl|curl_streaming|s3|s3_streaming|gs|gs_streaming|az|"
                           r"az_streaming|adls|oss|oss_streaming|swift|swift_streaming|webhdfs|hdfs)"
                           r"(?![a-z])")
@@ -298,8 +240,8 @@ def refuse_network_refs(value: Any, where: str) -> None:
         kind = _network_kind(value)
         if kind:
             raise NetworkReference(
-                f"{where} reaches the network ({kind}: {value[:120]!r}). QGIS reads files only: it "
-                "runs inside the agent's own container, which can reach services no turn should. "
+                f"{where} reaches the network ({kind}: {value[:120]!r}), and QGIS has none here: it "
+                "reads files only. "
                 "Fetch the data with a tool made for it, then pass the file_id it returns: "
                 "dem_for_region for USGS elevation, admin_boundary for boundaries, overpass_search "
                 "for OpenStreetMap features, fetch_public_data for an approved https URL.")
@@ -316,7 +258,7 @@ def refuse_network_refs(value: Any, where: str) -> None:
 
 
 def check_basemap_url(url: Optional[str]) -> None:
-    """A basemap is the one thing QGIS fetches: tiles, from https on a public address only."""
+    """The one thing that is fetched for QGIS is a basemap: tiles, from https on a public address only."""
     if not url:
         return
     from urllib.parse import urlsplit
@@ -324,48 +266,14 @@ def check_basemap_url(url: Optional[str]) -> None:
     from agent_runtime.public_data_tools import Refused, resolve_public
 
     parts = urlsplit(str(url).strip())
-    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password \
+            or not ("{z}" in url and "{x}" in url and ("{y}" in url or "{-y}" in url)):
         raise NetworkReference("basemap_url must be an https tile URL with a host name, such as "
-                               "https://tile.openstreetmap.org/{z}/{x}/{y}.png")
+                               f"{qgis_basemap.OSM_URL}")
     try:
         resolve_public(parts.hostname)
     except Refused as exc:
         raise NetworkReference(f"basemap_url is refused: {exc}") from None
-
-
-def _resolve_layer_ref(ref: Any) -> Any:
-    if not isinstance(ref, str):
-        return ref
-    value = ref.strip()
-    if not value:
-        return value
-    record = get_file_record(value)
-    if record:
-        path = Path(resolve_file_id(value))
-        ext = Path(_orig_name(path, record)).suffix.lower()
-        if ext == ".zip":  # GDAL reads the zipped shapefile in place
-            return f"/vsizip/{path.resolve()}"
-        if ext in _SHAPE_PARTS:  # extracted shapefile: re-assemble the sibling parts
-            return _stage_shapefile_siblings(path, record)
-        return str(path)
-    return value
-
-
-def _normalize_layer_specs(layers: list[Any]) -> list[Any]:
-    normalized: list[Any] = []
-    for item in layers:
-        if isinstance(item, str):
-            normalized.append({"path": _resolve_layer_ref(item), "provider": "ogr"})
-            continue
-        if isinstance(item, dict):
-            copy = dict(item)
-            for key in ("path", "layer_path", "INPUT", "input"):
-                if key in copy:
-                    copy[key] = _resolve_layer_ref(copy[key])
-            normalized.append(copy)
-            continue
-        normalized.append(item)
-    return normalized
 
 
 def _bounded_timeout(value: Any, *, default: int, maximum: int = 1800) -> int:
@@ -382,123 +290,129 @@ def _bounded_int(value: Any, *, default: int, minimum: int, maximum: int) -> int
 
 def _looks_like_output_parameter(name: str) -> bool:
     upper = name.upper()
-    return upper in OUTPUT_PARAMETER_HINTS or upper.startswith("OUTPUT_")
+    return upper in OUTPUT_PARAMETER_HINTS or upper.startswith("OUTPUT_") or upper.endswith("_OUTPUT")
 
 
-def _normalize_processing_parameters(parameters: Mapping[str, Any], job_dir: Path) -> Dict[str, Any]:
-    normalized: Dict[str, Any] = {}
-    for key, value in parameters.items():
-        if _looks_like_output_parameter(str(key)) and isinstance(value, str):
-            resolved_value = value
-        else:
-            resolved_value = _resolve_layer_ref(value)
-        if (
-            _looks_like_output_parameter(str(key))
-            and isinstance(resolved_value, str)
-            and resolved_value
-            and resolved_value.upper() not in {"TEMPORARY_OUTPUT", "TEMPORARY_OUTPUTS"}
-            and not Path(resolved_value).expanduser().is_absolute()
-        ):
-            normalized[str(key)] = str(job_dir / resolved_value)
-        else:
-            normalized[str(key)] = resolved_value
-    return normalized
-
-
-def _parameter_value_to_cli(value: Any) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, (dict, list)):
-        return json.dumps(value, ensure_ascii=True)
-    if value is None:
+def _worker_python() -> str:
+    """What runs the worker where it is a child of this process: in a container it is the image's own."""
+    if contained():
         return ""
-    return str(value)
+    # First candidate interpreter that can actually import qgis (config, this python, distro).
+    return qgis_python_bin() or os.getenv("QGIS_PYTHON_BIN") or DEFAULT_QGIS_PYTHON_BIN
 
 
-def _qgis_env() -> Dict[str, str]:
-    env = os.environ.copy()
-    env.setdefault("QT_QPA_PLATFORM", "offscreen")
-    repo_root = str(_repo_root())
-    current_pythonpath = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = f"{repo_root}{os.pathsep}{current_pythonpath}" if current_pythonpath else repo_root
-    return env
+def _process(job: Job, steps: List[Dict[str, Any]], timeout: float) -> Dict[str, Any]:
+    """The worker's answer to one or more ``qgis_process`` calls: what each printed, until one failed."""
+    # Resolved (config first, PATH fallback) so a dev .env path that does not exist here
+    # cannot break execution while detection reports QGIS available.
+    program = DEFAULT_QGIS_PROCESS_BIN if contained() else \
+        qgis_process_bin() or os.getenv("QGIS_PROCESS_BIN") or DEFAULT_QGIS_PROCESS_BIN
+    answer = job.run("process", {"program": program, "steps": steps}, timeout, sys.executable)
+    done = answer.get("steps") or []
+    if done and done[-1].get("timed_out"):
+        return {**late(timeout), "steps": done}
+    return answer
 
 
-def _run_subprocess(command: list[str], *, timeout_sec: int, cwd: Optional[Path] = None) -> subprocess.CompletedProcess[str]:
-    # fork_safe, not subprocess: on macOS a fork after the server's first reprojection dies
-    # before exec, and this returned -11 with empty output at native:reprojectlayer.
-    return fork_safe.run(
-        command,
-        cwd=str(cwd or _repo_root()),
-        env=_qgis_env(),
-        text=True,
-        capture_output=True,
-        timeout=timeout_sec,
-        check=False,
-    )
+def _step(name: str, algorithm: str, inputs: Mapping[str, Any], **settings: Any) -> Dict[str, Any]:
+    return {"name": name, "args": ["run", algorithm], "given": {**settings, "inputs": dict(inputs)}}
 
 
-def _parse_stdout_json(stdout: str) -> Any:
-    if not stdout.strip():
-        return None
+_LONGEST = 2000
+
+
+def _said(job: Job, answer: Mapping[str, Any]) -> Dict[str, Any]:
+    """What the last step printed, for the model: its results on success, and else what is wrong."""
+    done = (answer.get("steps") or [{}])[-1]
     try:
-        return json.loads(stdout)
-    except json.JSONDecodeError:
-        return None
+        printed = json.loads(done.get("stdout") or "{}")
+    except ValueError:
+        printed = {}
+    lines = [line for line in str(job.told(done.get("stderr") or "")).splitlines() if line.strip()]
+    complaint = "\n".join(dict.fromkeys(lines))[-_LONGEST:]
+    log = printed.get("log")
+    log = "\n".join(str(job.told(line)) for lines in log.values() for line in lines) if isinstance(log, dict) else ""
+    if answer.get("ok"):
+        said = {"results": {name: _shortened(job.told(value)) for name, value in (printed.get("results") or {}).items()},
+                "log": log[-_LONGEST:], "warnings": complaint}
+        return {key: value for key, value in said.items() if value}
+    said = {key: job.told(answer[key]) for key in ("error", "timed_out", "returncode") if answer.get(key)}
+    if "error" not in said:
+        killed = code_execution._diagnose_abnormal_exit(done.get("returncode"), complaint, None)
+        said = {"error": killed or complaint or "QGIS failed and did not say why.", "returncode": done.get("returncode"),
+                **({"log": log[-_LONGEST:]} if log else {})}
+    return said
+
+
+def _shortened(value: Any) -> Any:
+    if isinstance(value, list) and len(value) > MAX_FILES:
+        return [*value[:MAX_FILES], f"and {len(value) - MAX_FILES} more"]
+    return value
+
+
+def _kept(job: Job, content_key: Optional[str] = None) -> Dict[str, Any]:
+    """The files that QGIS made, by the names that the prompt tells the model to look for."""
+    records = job.keep(content_key)
+    kept: Dict[str, Any] = {}
+    if len(records) == 1:
+        kept = {"output_path": records[0]["file_id"], "managed_output": records[0]}
+    elif records:
+        kept = {"outputs": records}
+    if job.pointers:
+        kept["note"] = (f"{', '.join(job.pointers)} was not kept: it only points to the inputs of this call, so no later "
+                        "step could open it. Write the raster itself, for instance with gdal:merge.")
+    return kept
+
+
+#: Types whose description says how a value is written. Of the others, a model needs no telling.
+_PLAIN_TYPES = {"band", "boolean", "distance", "enum", "number", "string", "raster", "source", "vector", "layer", "multilayer",
+                "mesh", "file", "sink", "vectorDestination", "rasterDestination", "fileDestination", "folderDestination"}
+
+
+def _parameter_help(about: Mapping[str, Any]) -> Dict[str, Any]:
+    raw, kind = about.get("raw_definition") or {}, about.get("type") or {}
+    accepts = [line for line in kind.get("acceptable_values") or [] if not str(line).startswith(("field:", "expression:"))]
+    least, most = (bound if isinstance(bound, (int, float)) and abs(bound) < 1e300 else None for bound in (raw.get("min"), raw.get("max")))
+    told = {"description": about.get("description"), "type": kind.get("id"), "optional": about.get("optional") or None,
+            "output": about.get("is_destination") or None, "default": about.get("default_value"),
+            "options": about.get("available_options") or None, "several": raw.get("allow_multiple") or None,
+            "min": least, "max": most,
+            "of": raw.get("parent_layer") or raw.get("parent") or None,
+            "accepts": accepts if accepts and kind.get("id") not in _PLAIN_TYPES else None}
+    return {key: value for key, value in told.items() if value is not None}
 
 
 def qgis_processing_help_tool(algorithm: str, timeout_sec: int = 60) -> str:
-    """Return qgis_process JSON help for a Processing algorithm id."""
+    """What a Processing algorithm does, and what its parameters are."""
     algorithm = str(algorithm or "").strip()
     if not algorithm:
         raise ValueError("algorithm is required, for example 'native:buffer'.")
+    with Job() as job:
+        answer = _process(job, [{"name": "help", "args": ["help", algorithm]}], _bounded_timeout(timeout_sec, default=60, maximum=300))
+        try:
+            about = json.loads(answer["steps"][0]["stdout"]) if answer.get("ok") else None
+        except (KeyError, IndexError, ValueError):
+            about = None
+        if not isinstance(about, dict):
+            return _json_payload({"ok": False, "algorithm": algorithm, **_said(job, {**answer, "ok": False})})
+    details = about.get("algorithm_details") or {}
+    return _json_payload({
+        "ok": True, "algorithm": algorithm, "name": details.get("name"),
+        **{key: details[key] for key in ("short_description", "deprecated", "has_known_issues") if details.get(key)},
+        "parameters": {name: _parameter_help(one) for name, one in (about.get("parameters") or {}).items()},
+        "outputs": {name: one.get("description") for name, one in (about.get("outputs") or {}).items()}})
 
-    # Resolved (config first, PATH fallback) so a dev .env path that does not exist here
-    # cannot break execution while detection reports QGIS available.
-    qgis_process = qgis_process_bin() or os.getenv("QGIS_PROCESS_BIN", DEFAULT_QGIS_PROCESS_BIN)
-    timeout = _bounded_timeout(timeout_sec, default=60, maximum=300)
-    command = [qgis_process, "--json", "help", algorithm]
 
-    try:
-        completed = _run_subprocess(command, timeout_sec=timeout)
-    except FileNotFoundError as exc:
-        return _json_payload(
-            {
-                "ok": False,
-                "error": f"qgis_process not found: {qgis_process}. Set QGIS_PROCESS_BIN.",
-                "exception": str(exc),
-            }
-        )
-    except subprocess.TimeoutExpired as exc:
-        return _json_payload(
-            {
-                "ok": False,
-                "error": "qgis_process help timed out",
-                "timeout_sec": timeout,
-                "exception": str(exc),
-            }
-        )
-
-    return _json_payload(
-        {
-            "ok": completed.returncode == 0,
-            "algorithm": algorithm,
-            "command": command,
-            "returncode": completed.returncode,
-            "stdout_json": _parse_stdout_json(completed.stdout),
-            "stdout": completed.stdout,
-            "stderr": completed.stderr,
-        }
-    )
+#: Of a run and not of its algorithm: qgis_process takes them beside the parameters.
+_OF_THE_RUN = ("ellipsoid", "distance_units", "area_units", "project_path")
 
 
 def qgis_processing_run_tool(
     algorithm: str,
     parameters_json: str,
-    session_id: Optional[str] = None,
     timeout_sec: int = DEFAULT_PROCESSING_TIMEOUT_SEC,
 ) -> str:
-    """Run one QGIS Processing algorithm in a headless subprocess."""
+    """Run one QGIS Processing algorithm on copies of the files that its parameters name."""
     algorithm = str(algorithm or "").strip()
     if not algorithm:
         raise ValueError("algorithm is required, for example 'native:buffer'.")
@@ -509,86 +423,65 @@ def qgis_processing_run_tool(
                                "here; fetch_public_data downloads an approved https URL")
     refuse_network_refs(parameters, "parameters_json")
     timeout = _bounded_timeout(timeout_sec, default=DEFAULT_PROCESSING_TIMEOUT_SEC)
-    job_id, job_dir = _new_job_dir(session_id)
-    effective_parameters = _normalize_processing_parameters(parameters, job_dir)
-    (job_dir / "parameters.json").write_text(
-        json.dumps(
-            {
-                "algorithm": algorithm,
-                "input_parameters": parameters,
-                "effective_parameters": effective_parameters,
-            },
-            ensure_ascii=True,
-            indent=2,
-            default=str,
-        ),
-        encoding="utf-8",
-    )
+    with Job() as job:
+        placed = {str(name): job.place_output(value) if _looks_like_output_parameter(str(name)) else job.place(value)
+                  for name, value in parameters.items()}
+        settings = {name.lower(): placed.pop(name) for name in list(placed) if name.lower() in _OF_THE_RUN}
+        answer = _process(job, [_step("run", algorithm, placed, **settings)], timeout)
+        kept = _kept(job) if answer.get("ok") else {}
+        return _json_payload({"ok": bool(answer.get("ok")), "algorithm": algorithm, **_said(job, answer), **kept})
 
-    # Resolved (config first, PATH fallback) so a dev .env path that does not exist here
-    # cannot break execution while detection reports QGIS available.
-    qgis_process = qgis_process_bin() or os.getenv("QGIS_PROCESS_BIN", DEFAULT_QGIS_PROCESS_BIN)
-    cli_parameters = [f"{key}={_parameter_value_to_cli(value)}" for key, value in effective_parameters.items()]
-    command = [qgis_process, "--json", "run", algorithm, "--", *cli_parameters]
+
+def _known_crs(named: str, which: str) -> Any:
+    """QGIS takes a CRS that it does not know for none at all, and answers "ok" with a buffer in degrees."""
+    from pyproj import CRS
+    from pyproj.exceptions import CRSError
 
     try:
-        completed = _run_subprocess(command, timeout_sec=timeout, cwd=job_dir)
-    except FileNotFoundError as exc:
-        return _json_payload(
-            {
-                "ok": False,
-                "job_id": job_id,
-                "job_dir": str(job_dir),
-                "error": f"qgis_process not found: {qgis_process}. Set QGIS_PROCESS_BIN.",
-                "exception": str(exc),
-            }
-        )
-    except subprocess.TimeoutExpired as exc:
-        return _json_payload(
-            {
-                "ok": False,
-                "job_id": job_id,
-                "job_dir": str(job_dir),
-                "algorithm": algorithm,
-                "error": "qgis_process run timed out",
-                "timeout_sec": timeout,
-                "exception": str(exc),
-            }
-        )
+        return CRS.from_user_input(named)
+    except CRSError:
+        raise ValueError(f"{which} {named!r} is not a coordinate system that is known here. Name one such as EPSG:26916, "
+                         "or leave it out.") from None
 
-    (job_dir / "stdout.txt").write_text(completed.stdout or "", encoding="utf-8")
-    (job_dir / "stderr.txt").write_text(completed.stderr or "", encoding="utf-8")
-    return _json_payload(
-        {
-            "ok": completed.returncode == 0,
-            "job_id": job_id,
-            "job_dir": str(job_dir),
-            "algorithm": algorithm,
-            "effective_parameters": effective_parameters,
-            "command": command,
-            "returncode": completed.returncode,
-            "stdout_json": _parse_stdout_json(completed.stdout),
-            "stdout": completed.stdout,
-            "stderr": completed.stderr,
-        }
-    )
+
+def _metric_crs(named: str, layer: str) -> str:
+    """The projection that ``layer`` is buffered in: a named one in metres, or else the one that the other tools
+    measure it in, which is its own where that is in metres, and its UTM zone where it is not.
+
+    Until stage 370 it was the zone of Illinois wherever the data lay, and "ok" each time: 500 m were 445 m in
+    San Francisco and 238 m in Honolulu."""
+    from agent_runtime.analysis_overlay_tools import _DISTORTED_METRE_EPSG, _as_metric, _is_metre_based
+    from agent_runtime.langchain_geo_tools import read_vector
+
+    if named:
+        crs = _known_crs(named, "projected_crs")
+        if crs.is_geographic or not _is_metre_based(crs) or crs.to_epsg() in _DISTORTED_METRE_EPSG:
+            raise ValueError(f"projected_crs {named} does not measure true metres. Leave it out: the layer's own UTM zone "
+                             "is used then.")
+        return named
+    path, _, sublayer = layer.partition("|layername=")
+    data = read_vector(path, sublayer.partition("|")[0] or None)
+    if data.crs is None:
+        raise ValueError("The layer names no coordinate system, so its distances mean nothing yet. Give it one with "
+                         "qgis_processing_run: native:assignprojection, with INPUT, CRS (EPSG:4326 for longitude and "
+                         "latitude) and OUTPUT.")
+    return str(_as_metric(data)[1])
 
 
 def qgis_metric_buffer_tool(
     input_layer: str,
     distance_meters: float,
     output_filename: str = "buffer.geojson",
-    projected_crs: str = "EPSG:26916",
+    projected_crs: str = "",
     target_crs: str = "EPSG:4326",
     dissolve: bool = False,
     segments: int = 12,
-    session_id: Optional[str] = None,
     timeout_sec: int = DEFAULT_PROCESSING_TIMEOUT_SEC,
 ) -> str:
     """Create a metric buffer by reprojecting before running QGIS native:buffer."""
     refuse_network_refs([input_layer, projected_crs, target_crs, output_filename], "the buffer's arguments")
-    source = str(_resolve_layer_ref(str(input_layer or "").strip()))
-    if not source:
+    layer = str(input_layer or "").strip()
+    if not layer:
         raise ValueError("input_layer is required.")
 
     try:
@@ -600,238 +493,52 @@ def qgis_metric_buffer_tool(
 
     timeout = _bounded_timeout(timeout_sec, default=DEFAULT_PROCESSING_TIMEOUT_SEC)
     segment_count = _bounded_int(segments, default=12, minimum=1, maximum=96)
-    job_id, job_dir = _new_job_dir(session_id)
-    # Resolved (config first, PATH fallback) so a dev .env path that does not exist here
-    # cannot break execution while detection reports QGIS available.
-    qgis_process = qgis_process_bin() or os.getenv("QGIS_PROCESS_BIN", DEFAULT_QGIS_PROCESS_BIN)
-    safe_output_name = Path(output_filename or "buffer.geojson").name
-    projected_input = job_dir / "input_projected.gpkg"
-    buffered_projected = job_dir / "buffer_projected.gpkg"
-    final_output = job_dir / safe_output_name
+    target_crs = str(target_crs or "EPSG:4326").strip()
+    _known_crs(target_crs, "target_crs")
+    with Job() as job:
+        source = job.place(layer)
+        if contained() and str(job.folder) not in source:      # the agent reads it too, for its projection
+            raise ValueError(f"unknown file_id or path: {layer}")
+        projected_crs = _metric_crs(str(projected_crs or "").strip(), source)
+        projected, buffered = (str(job.folder / "tmp" / name) for name in ("projected.gpkg", "buffered.gpkg"))
+        answer = _process(job, [
+            _step("reproject_input", "native:reprojectlayer",
+                  {"INPUT": source, "TARGET_CRS": projected_crs, "OUTPUT": projected}),
+            _step("buffer_projected", "native:buffer",
+                  {"INPUT": projected, "DISTANCE": distance, "SEGMENTS": segment_count, "DISSOLVE": bool(dissolve),
+                   "OUTPUT": buffered}),
+            _step("reproject_output", "native:reprojectlayer",
+                  {"INPUT": buffered, "TARGET_CRS": target_crs, "OUTPUT": Path(output_filename or "buffer.geojson").name}),
+        ], timeout)
+        payload = {"ok": bool(answer.get("ok")), "input_layer": job.told(source), "distance_meters": distance,
+                   "projected_crs": projected_crs, "target_crs": target_crs}
+        if not answer.get("ok"):
+            failed = (answer.get("steps") or [{}])[-1].get("name")
+            return _json_payload({**payload, **({"failed_step": failed} if failed else {}), **_said(job, answer)})
 
-    steps = [
-        {
-            "name": "reproject_input",
-            "algorithm": "native:reprojectlayer",
-            "parameters": {
-                "INPUT": source,
-                "TARGET_CRS": projected_crs,
-                "OUTPUT": str(projected_input),
-            },
-        },
-        {
-            "name": "buffer_projected",
-            "algorithm": "native:buffer",
-            "parameters": {
-                "INPUT": str(projected_input),
-                "DISTANCE": distance,
-                "SEGMENTS": segment_count,
-                "DISSOLVE": bool(dissolve),
-                "OUTPUT": str(buffered_projected),
-            },
-        },
-        {
-            "name": "reproject_output",
-            "algorithm": "native:reprojectlayer",
-            "parameters": {
-                "INPUT": str(buffered_projected),
-                "TARGET_CRS": target_crs,
-                "OUTPUT": str(final_output),
-            },
-        },
-    ]
-    (job_dir / "metric_buffer_parameters.json").write_text(
-        json.dumps(
-            {
-                "input_layer": input_layer,
-                "resolved_input_layer": source,
-                "distance_meters": distance,
-                "projected_crs": projected_crs,
-                "target_crs": target_crs,
-                "dissolve": bool(dissolve),
-                "segments": segment_count,
-                "output_path": str(final_output),
-            },
-            ensure_ascii=True,
-            indent=2,
-            default=str,
-        ),
-        encoding="utf-8",
-    )
-
-    executed_steps = []
-    for step in steps:
-        command = [
-            qgis_process,
-            "--json",
-            "run",
-            str(step["algorithm"]),
-            "--",
-            *[
-                f"{key}={_parameter_value_to_cli(value)}"
-                for key, value in (step.get("parameters") or {}).items()
-            ],
-        ]
+        # What this buffer IS: the CONTENT of its input, the distance and the two projections.
+        # Recorded on the output so that the layer drawn from it (add_map_layer, which reads it
+        # back through file_content_key) is the same layer however often the step is repeated.
+        # The output name and the input's file_id stay out. On 2026-10-01 a re-grounding pass
+        # buffered a second, byte-identical copy of the same boundary under a new file_id.
+        # Never at the buffer's expense: without a key the output is still identified by its bytes.
+        key: Optional[str] = None
         try:
-            completed = _run_subprocess(command, timeout_sec=timeout, cwd=job_dir)
-        except FileNotFoundError as exc:
-            return _json_payload(
-                {
-                    "ok": False,
-                    "job_id": job_id,
-                    "job_dir": str(job_dir),
-                    "error": f"qgis_process not found: {qgis_process}. Set QGIS_PROCESS_BIN.",
-                    "exception": str(exc),
-                    "failed_step": step["name"],
-                }
-            )
-        except subprocess.TimeoutExpired as exc:
-            return _json_payload(
-                {
-                    "ok": False,
-                    "job_id": job_id,
-                    "job_dir": str(job_dir),
-                    "error": "metric buffer step timed out",
-                    "timeout_sec": timeout,
-                    "exception": str(exc),
-                    "failed_step": step["name"],
-                }
-            )
+            from agent_runtime.langchain_geo_tools import source_content_key
+            from agent_runtime.map_layers import content_key
 
-        step_payload = {
-            "name": step["name"],
-            "algorithm": step["algorithm"],
-            "parameters": step["parameters"],
-            "command": command,
-            "returncode": completed.returncode,
-            "stdout_json": _parse_stdout_json(completed.stdout),
-            "stdout": completed.stdout,
-            "stderr": completed.stderr,
-        }
-        executed_steps.append(step_payload)
-        (job_dir / f"{step['name']}_stdout.txt").write_text(completed.stdout or "", encoding="utf-8")
-        (job_dir / f"{step['name']}_stderr.txt").write_text(completed.stderr or "", encoding="utf-8")
-        if completed.returncode != 0:
-            return _json_payload(
-                {
-                    "ok": False,
-                    "job_id": job_id,
-                    "job_dir": str(job_dir),
-                    "failed_step": step["name"],
-                    "steps": executed_steps,
-                }
-            )
-
-    # What this buffer IS: the CONTENT of its input, the distance and the two projections.
-    # Recorded on the output so that the layer drawn from it (add_map_layer, which reads it
-    # back through file_content_key) is the same layer however often the step is repeated.
-    # The output name and the input's file_id stay out. On 2026-10-01 a re-grounding pass
-    # buffered a second, byte-identical copy of the same boundary under a new file_id.
-    # Never at the buffer's expense: without a key the output is still identified by its bytes.
-    key: Optional[str] = None
-    try:
-        from agent_runtime.langchain_geo_tools import source_content_key
-        from agent_runtime.map_layers import content_key
-
-        key = content_key("qgis_buffer", f"{distance:g}m",
-                          input=source_content_key(str(input_layer or "").strip(), source),
-                          distance_m=round(distance, 3),
-                          projected_crs=str(projected_crs or "").strip().upper(),
-                          target_crs=str(target_crs or "").strip().upper(),
-                          dissolve=bool(dissolve), segments=segment_count)
-    except Exception:  # noqa: BLE001
-        key = None
-    payload: Dict[str, Any] = {
-        "ok": final_output.exists(),
-        "job_id": job_id,
-        "job_dir": str(job_dir),
-        "input_layer": source,
-        "distance_meters": distance,
-        "projected_crs": projected_crs,
-        "target_crs": target_crs,
-        "output_path": str(final_output),
-        "steps": executed_steps,
-    }
-    if final_output.exists():
-        try:
-            # A new file every run, never overwrite=True. A re-run can differ (a corrected
-            # distance), and the earlier answer's link must keep serving the buffer it showed.
-            payload["managed_output"] = create_output_file_from_path(
-                final_output,
-                filename=final_output.name,
-                content_key=key,
-            )
-        except Exception as exc:
-            payload["managed_output_error"] = str(exc)
-    return _json_payload(payload)
-
-
-def _run_pyqgis_worker(
-    operation: str,
-    spec: Mapping[str, Any],
-    *,
-    session_id: Optional[str],
-    timeout_sec: int,
-) -> Dict[str, Any]:
-    job_id, job_dir = _new_job_dir(session_id)
-    spec_path = job_dir / "job_spec.json"
-    result_path = job_dir / "result.json"
-    payload = dict(spec)
-    payload["job_id"] = job_id
-    payload["job_dir"] = str(job_dir)
-    payload["result_path"] = str(result_path)
-    spec_path.write_text(json.dumps(payload, ensure_ascii=True, indent=2, default=str), encoding="utf-8")
-
-    # First candidate interpreter that can actually import qgis (config, this python, distro).
-    python_bin = qgis_python_bin() or os.getenv("QGIS_PYTHON_BIN", DEFAULT_QGIS_PYTHON_BIN)
-    worker_path = _repo_root() / "rag_pipeline" / "qgis_pyqgis_worker.py"
-    command = [python_bin, str(worker_path), operation, str(spec_path)]
-    try:
-        completed = _run_subprocess(command, timeout_sec=timeout_sec, cwd=_repo_root())
-    except FileNotFoundError as exc:
-        return {
-            "ok": False,
-            "job_id": job_id,
-            "job_dir": str(job_dir),
-            "error": f"QGIS Python executable not found: {python_bin}. Set QGIS_PYTHON_BIN.",
-            "exception": str(exc),
-        }
-    except subprocess.TimeoutExpired as exc:
-        return {
-            "ok": False,
-            "job_id": job_id,
-            "job_dir": str(job_dir),
-            "error": "PyQGIS worker timed out",
-            "timeout_sec": timeout_sec,
-            "exception": str(exc),
-        }
-
-    (job_dir / "stdout.txt").write_text(completed.stdout or "", encoding="utf-8")
-    (job_dir / "stderr.txt").write_text(completed.stderr or "", encoding="utf-8")
-    result: Dict[str, Any] = {}
-    if result_path.exists():
-        try:
-            parsed = json.loads(result_path.read_text(encoding="utf-8"))
-            if isinstance(parsed, dict):
-                result = parsed
-        except Exception as exc:
-            result = {"ok": False, "error": f"could not parse PyQGIS result: {exc}"}
-    if not result:
-        result = {"ok": completed.returncode == 0}
-
-    result.update(
-        {
-            "job_id": job_id,
-            "job_dir": str(job_dir),
-            "command": command,
-            "returncode": completed.returncode,
-            "stdout": completed.stdout,
-            "stderr": completed.stderr,
-        }
-    )
-    if completed.returncode != 0 and result.get("ok") is not False:
-        result["ok"] = False
-    return result
+            key = content_key("qgis_buffer", f"{distance:g}m",
+                              input=source_content_key(job.told(source), source),
+                              distance_m=round(distance, 3),
+                              projected_crs=projected_crs.upper(),
+                              target_crs=target_crs.upper(),
+                              dissolve=bool(dissolve), segments=segment_count)
+        except Exception:  # noqa: BLE001
+            key = None
+        kept = _kept(job, key)
+        if "managed_output" not in kept:
+            payload.update(ok=False, error="QGIS ran and wrote no buffer.")
+        return _json_payload({**payload, **kept})
 
 
 def pyqgis_layer_summary_tool(
@@ -839,7 +546,6 @@ def pyqgis_layer_summary_tool(
     provider: str = "ogr",
     layer_name: Optional[str] = None,
     sample_limit: int = 5,
-    session_id: Optional[str] = None,
     timeout_sec: int = DEFAULT_PYQGIS_TIMEOUT_SEC,
 ) -> str:
     """Inspect one vector or raster layer with a standalone headless PyQGIS process."""
@@ -848,15 +554,21 @@ def pyqgis_layer_summary_tool(
         raise ValueError("layer_path is required.")
     refuse_network_refs({"layer_path": path, "provider": str(provider or "ogr"),
                          "layer_name": layer_name}, "the layer")
-    path = str(_resolve_layer_ref(path))
-    timeout = _bounded_timeout(timeout_sec, default=DEFAULT_PYQGIS_TIMEOUT_SEC)
-    spec = {
-        "layer_path": path,
-        "provider": str(provider or "ogr"),
-        "layer_name": layer_name,
-        "sample_limit": _bounded_int(sample_limit, default=5, minimum=0, maximum=50),
-    }
-    return _json_payload(_run_pyqgis_worker("layer_summary", spec, session_id=session_id, timeout_sec=timeout))
+    with Job() as job:
+        return _json_payload(job.told(job.run("layer_summary", {
+            "layer_path": job.place(path),
+            "provider": str(provider or "ogr"),
+            "layer_name": layer_name,
+            "sample_limit": _bounded_int(sample_limit, default=5, minimum=0, maximum=50),
+        }, _bounded_timeout(timeout_sec, default=DEFAULT_PYQGIS_TIMEOUT_SEC), _worker_python())))
+
+
+def _placed_layer(job: Job, item: Any) -> Any:
+    if isinstance(item, str):
+        return {"path": job.place(item), "provider": "ogr"}
+    if isinstance(item, dict):
+        return {key: job.place(value) if key in ("path", "layer_path", "INPUT", "input") else value for key, value in item.items()}
+    return item
 
 
 def pyqgis_render_map_tool(
@@ -868,7 +580,6 @@ def pyqgis_render_map_tool(
     basemap: str = "none",
     basemap_url: Optional[str] = None,
     crs: Optional[str] = None,
-    session_id: Optional[str] = None,
     timeout_sec: int = DEFAULT_PYQGIS_TIMEOUT_SEC,
 ) -> str:
     """Render vector/raster layers to a PNG with a standalone headless PyQGIS process."""
@@ -876,33 +587,40 @@ def pyqgis_render_map_tool(
     refuse_network_refs(raw_layers, "layers_json")
     refuse_network_refs([output_filename, extent_json, crs], "the map's arguments")
     check_basemap_url(basemap_url)
-    layers = _normalize_layer_specs(raw_layers)
-    if not layers:
+    if not raw_layers:
         raise ValueError("layers_json must contain at least one layer object.")
-    timeout = _bounded_timeout(timeout_sec, default=DEFAULT_PYQGIS_TIMEOUT_SEC)
-    spec = {
-        "layers": layers,
-        "output_filename": output_filename or "map.png",
-        "width": _bounded_int(width, default=1200, minimum=1, maximum=8000),
-        "height": _bounded_int(height, default=800, minimum=1, maximum=8000),
-        "extent_json": extent_json,
-        "basemap": basemap,
-        "basemap_url": basemap_url,
-        "crs": crs,
-    }
-    result = _run_pyqgis_worker("render_map", spec, session_id=session_id, timeout_sec=timeout)
-    output_path = result.get("output_path")
-    if result.get("ok") and output_path:
-        try:
-            # A new file every run, as in qgis_metric_buffer: an earlier answer embeds this image.
-            record = create_output_file_from_path(
-                output_path,
-                filename=Path(str(output_path)).name,
-            )
-            result["managed_output"] = record
-        except Exception as exc:
-            result["managed_output_error"] = str(exc)
-    return _json_payload(result)
+    until = time.monotonic() + _bounded_timeout(timeout_sec, default=DEFAULT_PYQGIS_TIMEOUT_SEC)
+    with Job() as job:
+        spec: Dict[str, Any] = {
+            "layers": [_placed_layer(job, item) for item in raw_layers],
+            "output_filename": Path(output_filename or "map.png").name,
+            "width": _bounded_int(width, default=1200, minimum=1, maximum=8000),
+            "height": _bounded_int(height, default=800, minimum=1, maximum=8000),
+            "extent_json": extent_json,
+            "crs": crs,
+        }
+
+        def worker(operation: str) -> Dict[str, Any]:
+            return job.run(operation, spec, max(1.0, until - time.monotonic()), _worker_python())
+
+        without = ""
+        if str(basemap or "").strip().lower() not in ("", "none", "false", "off", "0"):
+            # Over web tiles a map is in their projection, unless the caller names another.
+            spec["crs"] = crs or "EPSG:3857"
+            frame = worker("map_frame")
+            if not frame.get("ok"):
+                return _json_payload(job.told(frame))
+            try:
+                spec["basemap"] = qgis_basemap.fetch(basemap_url or qgis_basemap.OSM_URL, frame["extent_3857"], spec["width"],
+                                                     job.mkdir(job.folder / "tiles"))
+            except ValueError as exc:
+                without = f"The map has no basemap: {exc}"
+        result = worker("render_map")
+        kept = _kept(job) if result.get("ok") else {}
+        missing = (spec.get("basemap") or {}).get("missing")
+        if missing:
+            without = f"{missing} of the basemap's tiles did not come, so it has holes."
+        return _json_payload({**job.told(result), **kept, **({"note": without} if without else {})})
 
 
 __all__ = [

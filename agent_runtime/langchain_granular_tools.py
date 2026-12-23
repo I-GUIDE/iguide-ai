@@ -935,11 +935,10 @@ def make_langchain_staging_tools(*, session_id: Optional[str] = None) -> List[An
     ]
 
 
-def make_langchain_qgis_tools(*, session_id: Optional[str] = None) -> List[Any]:
-    # QGIS is not installed in the default agent image (only GDAL, for the geopandas-backed
-    # geo tools). Expose each QGIS tool only when its backend is actually present, so the agent
-    # falls back to the working `render_map_image`/`inspect_vector` geo tools instead of attempting
-    # QGIS calls that fail at runtime. The processing/buffer tools need the `qgis_process` CLI;
+def make_langchain_qgis_tools() -> List[Any]:
+    # Expose each QGIS tool only when its backend is there and can be started (stage 370: in a container of
+    # its own), so the agent falls back to the working `render_map_image`/`inspect_vector` geo tools instead of
+    # attempting QGIS calls that fail at runtime. The processing/buffer tools need the `qgis_process` CLI;
     # render_map / layer_summary need the PyQGIS Python module — a deployment may have one and
     # not the other. Forceable via AGENT_QGIS_ENABLED. See qgis_headless_tools.qgis_available().
     have_cli = qgis_process_available()
@@ -957,7 +956,6 @@ def make_langchain_qgis_tools(*, session_id: Optional[str] = None) -> List[Any]:
         return qgis_processing_run_tool(
             algorithm=algorithm,
             parameters_json=parameters_json,
-            session_id=session_id,
             timeout_sec=timeout_sec,
         )
 
@@ -965,7 +963,7 @@ def make_langchain_qgis_tools(*, session_id: Optional[str] = None) -> List[Any]:
         input_layer: str,
         distance_meters: float,
         output_filename: str = "buffer.geojson",
-        projected_crs: str = "EPSG:26916",
+        projected_crs: str = "",
         target_crs: str = "EPSG:4326",
         dissolve: bool = False,
         segments: int = 12,
@@ -979,7 +977,6 @@ def make_langchain_qgis_tools(*, session_id: Optional[str] = None) -> List[Any]:
             target_crs=target_crs,
             dissolve=dissolve,
             segments=segments,
-            session_id=session_id,
             timeout_sec=timeout_sec,
         )
 
@@ -995,7 +992,6 @@ def make_langchain_qgis_tools(*, session_id: Optional[str] = None) -> List[Any]:
             provider=provider,
             layer_name=layer_name,
             sample_limit=sample_limit,
-            session_id=session_id,
             timeout_sec=timeout_sec,
         )
 
@@ -1019,7 +1015,6 @@ def make_langchain_qgis_tools(*, session_id: Optional[str] = None) -> List[Any]:
             basemap=basemap,
             basemap_url=basemap_url,
             crs=crs,
-            session_id=session_id,
             timeout_sec=timeout_sec,
         )
 
@@ -1029,7 +1024,7 @@ def make_langchain_qgis_tools(*, session_id: Optional[str] = None) -> List[Any]:
             StructuredTool.from_function(func=accept_null_defaults(qgis_processing_help_tool),
                 name="qgis_processing_help",
                 description=(
-                    "Inspect a QGIS Processing algorithm's JSON help by id, such as native:buffer. "
+                    "What a QGIS Processing algorithm's parameters are, by its id, such as native:buffer. "
                     "Use before qgis_processing_run when parameter names are uncertain."
                 ),
                 metadata={"category": "spatial_analysis"},
@@ -1037,11 +1032,14 @@ def make_langchain_qgis_tools(*, session_id: Optional[str] = None) -> List[Any]:
             StructuredTool.from_function(func=accept_null_defaults(qgis_processing_run),
                 name="qgis_processing_run",
                 description=(
-                    "Run one QGIS Processing algorithm headlessly in an isolated per-session job directory. "
-                    "parameters_json must be a JSON object using QGIS parameter names; relative output paths "
-                    "on OUTPUT-style parameters are written under the job directory. Returns JSON with job_dir, "
-                    "effective_parameters, stdout_json, stdout, and stderr. For meter-based buffers on GeoJSON "
-                    "or EPSG:4326 layers, prefer qgis_metric_buffer instead of native:buffer."
+                    "Run one QGIS Processing algorithm. parameters_json is a JSON object with QGIS parameter "
+                    "names. Name each input file by its file_id or its filename in this conversation, with "
+                    "|layername=… after it for one layer of several, and several layers as a JSON list. QGIS gets "
+                    "copies of those files and nothing else, no network either, and an algorithm that edits in "
+                    "place changes its copy. Give each output a filename with its extension. What QGIS writes "
+                    "comes back as managed_output (or outputs, when there are several) with file_id and "
+                    "download_url; output_path is that file_id, for the next tool. For meter-based buffers on "
+                    "GeoJSON or EPSG:4326 layers, prefer qgis_metric_buffer instead of native:buffer."
                 ),
                 metadata={"category": "spatial_analysis"},
             ),
@@ -1049,7 +1047,8 @@ def make_langchain_qgis_tools(*, session_id: Optional[str] = None) -> List[Any]:
                 name="qgis_metric_buffer",
                 description=(
                     "Create a meter-based buffer safely with QGIS. This resolves uploaded file ids, reprojects "
-                    "the input layer to a projected CRS, runs native:buffer using distance_meters, then reprojects "
+                    "the input layer to its own UTM zone (or to projected_crs, one in metres), runs native:buffer "
+                    "using distance_meters, then reprojects "
                     "the output to target_crs. Use this for requests like 'buffer by 500 meters', especially when "
                     "the input is GeoJSON/EPSG:4326. Returns output_path and managed_output with file_id/download_url."
                 ),
@@ -1086,7 +1085,6 @@ def make_langchain_granular_tools(
     enabled_search_methods: Optional[Sequence[str]] = None,
     *,
     include_file_tools: bool = True,
-    session_id: Optional[str] = None,
 ) -> List[Any]:
     try:
         from langchain_core.tools import StructuredTool
@@ -1286,7 +1284,7 @@ def make_langchain_granular_tools(
             or companion_of.get(getattr(tool, "name", ""), "\0") in enabled
         ]
 
-    tools = [*retrieval_tools, *make_langchain_qgis_tools(session_id=session_id)]
+    tools = [*retrieval_tools, *make_langchain_qgis_tools()]
     # Sits beside overpass_search on purpose. "Show me Champaign County on the map" routes to
     # the SEARCH peer, so registering the boundary tool only on the analyse/code peers left
     # OSM as the only thing here that could answer it — and OSM answers it with fragmentary

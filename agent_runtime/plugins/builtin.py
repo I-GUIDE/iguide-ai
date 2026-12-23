@@ -118,8 +118,7 @@ def _request_capability(ctx):
 def _qgis(ctx):
     from agent_runtime.langchain_granular_tools import make_langchain_qgis_tools
 
-    role = "analysis_qgis" if ctx.peer == "analyze" else "code_qgis"
-    return make_langchain_qgis_tools(session_id=ctx.child_thread(role))
+    return make_langchain_qgis_tools()
 
 
 def _kb(ctx):
@@ -471,8 +470,7 @@ def _unified_retrieval(ctx):
     # One agent, one tool list: the retrieval set the search peer owns, folded in.
     from agent_runtime.langchain_granular_tools import make_langchain_granular_tools
 
-    return make_langchain_granular_tools(include_file_tools=False, session_id=ctx.thread_id,
-                                         enabled_search_methods=ctx.enabled_search_methods)
+    return make_langchain_granular_tools(include_file_tools=False, enabled_search_methods=ctx.enabled_search_methods)
 
 
 # Needs a vector file to do anything. add_map_layer and render_map_image are deliberately absent:

@@ -25,7 +25,6 @@ from __future__ import annotations
 import ast
 import json
 import os
-import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -34,8 +33,8 @@ import pytest
 
 from agent_runtime import file_store, identity as idm
 from agent_runtime.langchain_file_tools import write_output_file_tool, write_text_file_tool
-from rag_pipeline import qgis_headless_tools
 from rag_pipeline.qgis_headless_tools import pyqgis_render_map_tool, qgis_metric_buffer_tool
+from rag_pipeline.tests.qgis_stand_in import PNG, Qgis
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -44,7 +43,6 @@ REPO = Path(__file__).resolve().parents[2]
 def store(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path / "store"))
     monkeypatch.delenv("AGENT_PUBLIC_BASE_URL", raising=False)
-    monkeypatch.delenv("QGIS_JOB_ROOT", raising=False)
     return tmp_path / "store"
 
 
@@ -72,35 +70,27 @@ def _stamp(record):
 
 
 def _buffer(monkeypatch, tag, **kwargs):
-    """qgis_metric_buffer with a stand-in qgis_process. Every step writes a GeoJSON carrying
+    """qgis_metric_buffer with a stand-in for QGIS. Every step writes a GeoJSON carrying
     `tag` to its OUTPUT, so the registered file says which call produced it."""
-    body = json.dumps({"type": "FeatureCollection", "features": [], "tag": tag})
+    def step(algorithm, inputs, out):
+        (out / inputs["OUTPUT"]).write_text(json.dumps({"type": "FeatureCollection", "features": [], "tag": tag}),
+                                            encoding="utf-8")
+        return {"OUTPUT": inputs["OUTPUT"]}
 
-    def run(command, **_):
-        for arg in command:
-            if arg.startswith("OUTPUT="):
-                Path(arg.removeprefix("OUTPUT=")).write_text(body, encoding="utf-8")
-        return subprocess.CompletedProcess(command, 0, stdout="{}", stderr="")
-
-    monkeypatch.setattr(qgis_headless_tools.fork_safe, "run", run)
-    out = json.loads(qgis_metric_buffer_tool(f"/data/{tag}.geojson", distance_meters=2000, **kwargs))
+    Qgis(monkeypatch, file_store.storage_root().parent, step)
+    layer = file_store.create_output_file(f"{tag}.geojson", "{}")["file_id"]
+    out = json.loads(qgis_metric_buffer_tool(layer, distance_meters=2000, projected_crs="EPSG:26916", **kwargs))
     assert out["ok"] is True, out
     return out["managed_output"]
 
 
 def _render(monkeypatch, tag):
     """pyqgis_render_map with a stand-in worker that draws `tag` into the default map.png."""
-    def run(command, **_):
-        if len(command) < 3 or not str(command[1]).endswith("qgis_pyqgis_worker.py"):
-            return subprocess.CompletedProcess(command, 1, stdout="", stderr="")  # a probe
-        spec = json.loads(Path(command[-1]).read_text(encoding="utf-8"))
-        png = Path(spec["job_dir"]) / spec["output_filename"]
-        png.write_bytes(b"\x89PNG\r\n\x1a\n" + tag.encode("utf-8"))
-        Path(spec["result_path"]).write_text(json.dumps({"ok": True, "output_path": str(png)}),
-                                             encoding="utf-8")
-        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+    def drawn(spec, out):
+        (out / spec["output_filename"]).write_bytes(PNG + tag.encode("utf-8"))
+        return {"ok": True, "output_path": str(out / spec["output_filename"])}
 
-    monkeypatch.setattr(qgis_headless_tools.fork_safe, "run", run)
+    Qgis(monkeypatch, file_store.storage_root().parent, render_map=drawn)
     out = json.loads(pyqgis_render_map_tool(
         json.dumps([{"path": "/data/points.geojson", "provider": "ogr"}])))
     assert out["ok"] is True, out

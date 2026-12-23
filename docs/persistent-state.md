@@ -440,7 +440,7 @@ image rebuild.
 ```
 outputs/     what tools produced: rasters, GeoJSON, PNGs — by far the largest
 uploads/     what people attached
-qgis_jobs/   QGIS job working directories
+qgis_jobs/   left over from before stage 370: QGIS now works outside the store, and what it writes goes to outputs/
 metadata/    one record per file, including owner_id
 element_cache/  platform element lookups
 agent_kb/

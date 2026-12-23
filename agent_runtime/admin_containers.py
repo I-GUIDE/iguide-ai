@@ -1,9 +1,10 @@
 """The containers that the host starts beside users' code runs (architecture stage 353).
 
-A grade's tests, the checks and the build of a changed page, the browser that opens a page, and the
-agent of a try each run in a container of their own. The agent started them itself, with its Docker
-socket. Behind the gateway it has none: the code execution service holds it (``gateway/code_exec``), so
-there admin mode could grade nothing and try nothing, and create mode could not open a draft's page.
+A grade's tests, the checks and the build of a changed page, the browser that opens a page, the agent
+of a try, and each call of a QGIS tool (stage 370) run in a container of their own. The agent started
+them itself, with its Docker socket. Behind the gateway it has none: the code execution service holds it
+(``gateway/code_exec``), so there admin mode could grade nothing and try nothing, and create mode could
+not open a draft's page.
 
 This is the ``docker run`` of every one of them, built from a kind, the folders it is given and what
 runs inside (``argv``). The agent starts it where it has Docker. With ``AGENT_CODE_EXEC_SERVICE_URL`` set
@@ -18,7 +19,9 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -34,13 +37,13 @@ logger = logging.getLogger(__name__)
 
 #: Each kind, and the setting that names its image where the containers are started.
 IMAGES = {"grade": "AGENT_ADMIN_TEST_IMAGE", "page": "AGENT_ADMIN_FRONTEND_IMAGE",
-          "browser": "AGENT_VIEW_CHECK_IMAGE", "try": "AGENT_ADMIN_TEST_IMAGE"}
+          "browser": "AGENT_VIEW_CHECK_IMAGE", "try": "AGENT_ADMIN_TEST_IMAGE", "qgis": "AGENT_QGIS_IMAGE"}
 #: What a request may name for each kind: its folders, the one it works in first, and what runs inside.
 ASKED: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "grade": (("tree",), ("args",)), "page": (("tree", "out"), ("command",)),
-    "browser": (("there", "built", "run"), ()), "try": (("root",), ())}
+    "browser": (("there", "built", "run"), ()), "try": (("root",), ()), "qgis": (("job",), ("operation",))}
 #: The folders of the work root that hold what these containers are given.
-WORK = ("admin_runs", "view_checks")
+WORK = ("admin_runs", "view_checks", "qgis_jobs")
 #: Which folder a container works in, on the container itself, so that one whose process has gone can be
 #: found (stage 346).
 LABEL = "iguide.admin.tree"
@@ -134,7 +137,23 @@ def _try(root: Path) -> _Made:
         "-v", f"{root / 'exec'}:{root / 'exec'}:rw", "--workdir", "/work"], ["python", "-c", boot])
 
 
-_KINDS = {"grade": _grade, "page": _page, "browser": _browser, "try": _try}
+#: What QGIS runs, from ``job``/spec.json. Sent as text, so that the image needs nothing but QGIS.
+QGIS_WORKER = Path(__file__).resolve().parent.parent / "rag_pipeline" / "qgis_pyqgis_worker.py"
+
+
+def _qgis(job: Path, operation: str) -> _Made:
+    """One call of a QGIS tool (``rag_pipeline/qgis_job.py``): its own folder and nothing else, by the path
+    the host knows it by, since QGIS is told that path and names it again in what it says. It may use as much
+    as a run of the user's code."""
+    return _Made(job, job, [
+        "--tmpfs", "/tmp:rw,size=1g", "--pids-limit", "512", "--memory", code_execution.DEFAULT_MEMORY,
+        "--cpus", code_execution.DEFAULT_CPUS, *_env(HOME="/tmp", TMPDIR=f"{job}/tmp", QT_QPA_PLATFORM="offscreen"),
+        "-v", f"{job}:{job}:rw", "--workdir", f"{job}/out"],
+        # Debian's Python: QGIS's modules are built for it, not for the one that the agent runs on.
+        ["/usr/bin/python3", "-c", QGIS_WORKER.read_text(encoding="utf-8"), str(operation), f"{job}/spec.json"])
+
+
+_KINDS = {"grade": _grade, "page": _page, "browser": _browser, "try": _try, "qgis": _qgis}
 
 
 def _user(folder: Optional[Path]) -> str:
@@ -153,7 +172,32 @@ def argv(kind: str, name: str, **given: Any) -> List[str]:
     return [
         "docker", "run", "--rm", "--init", "--name", name, *(["--label", f"{LABEL}={made.works_in}"] if made.works_in else []),
         "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
-        "--user", _user(made.owned), *made.options, "--entrypoint", program, (os.getenv(IMAGES[kind]) or "").strip(), *args]
+        "--user", _user(made.owned), *made.options, "--entrypoint", program, image(kind), *args]
+
+
+_OWN: Dict[str, Tuple[float, str]] = {}
+
+
+def _own_image() -> str:
+    """The image of the container that this process runs in, or ``""`` where it runs in none."""
+    name = socket.gethostname()
+    at, own = _OWN.get(name, (0.0, ""))
+    # Docker names a container's host after its id. Another name could be some other container's.
+    if own or (at and time.monotonic() - at < 30) or not re.fullmatch(r"[0-9a-f]{12}", name) or not shutil.which("docker"):
+        return own
+    with suppress(OSError, subprocess.SubprocessError):
+        seen = fork_safe.run(["docker", "inspect", "--type", "container", "--format", "{{.Image}}", name],
+                             capture_output=True, text=True, timeout=10)
+        own = seen.stdout.strip() if seen.returncode == 0 else ""
+    _OWN[name] = (time.monotonic(), own)
+    return own
+
+
+def image(kind: str) -> str:
+    """The image that a container of ``kind`` starts from here, or ``""``. QGIS is part of the agent's own
+    image, which the code execution service runs from too, so where no other is named for it, it is that one."""
+    named = (os.getenv(IMAGES[kind]) or "").strip()
+    return (named if named != "local" else "") or (_own_image() if kind == "qgis" else "")
 
 
 # --- starting and ending them --------------------------------------------------------------------
@@ -165,12 +209,13 @@ def _service() -> Optional[code_execution._ServiceClient]:
 
 def missing(kind: str) -> str:
     """Why this process cannot start a container of ``kind``, or ``""``."""
-    if (os.getenv(IMAGES[kind]) or "").strip() in ("", "local"):
+    if not image(kind):
         return f"{IMAGES[kind]} names no image"
     return "" if shutil.which("docker") else "Docker is not available"
 
 
 _SAID: Dict[str, Tuple[float, Dict[str, str]]] = {}
+OLDER = "its version is older than this agent's"
 
 
 def why_not(kind: str) -> str:
@@ -187,10 +232,11 @@ def why_not(kind: str) -> str:
         except requests.RequestException:
             said = {}
         except RuntimeError as exc:                # it answers, and refuses the question or does not know it
-            said = dict.fromkeys(IMAGES, "its version is older than this agent's" if str(exc).endswith("404") else str(exc))
+            said = dict.fromkeys(IMAGES, OLDER if str(exc).endswith("404") else str(exc))
         _SAID[service.url] = (time.monotonic(), said)
-    return f"The code execution service starts the containers here, and cannot start this one: {said[kind]}." \
-        if said.get(kind) else ""
+    # One that names the others and not this one was built before there was this one.
+    why = said.get(kind, OLDER if said else "")
+    return f"The code execution service starts the containers here, and cannot start this one: {why}." if why else ""
 
 
 class _Remote(code_execution._RemoteRun):
@@ -291,4 +337,4 @@ def end(folder: Path) -> None:
 
 
 __all__ = ["APP", "ASKED", "GATE_GITCONFIG", "IMAGES", "LABEL", "MODULES", "NoContainer", "ROUTE", "USER_ENV", "WORK", "argv",
-           "end", "end_here", "missing", "run", "start", "why_not", "work_folder"]
+           "end", "end_here", "image", "missing", "run", "start", "why_not", "work_folder"]

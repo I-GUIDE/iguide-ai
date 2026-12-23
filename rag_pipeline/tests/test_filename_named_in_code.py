@@ -147,12 +147,24 @@ def test_another_users_file_does_not_reach_the_sandbox_end_to_end():
     assert "FeatureCollection" not in out["stdout"]
 
 
-def test_the_unowned_legacy_pool_is_not_staged_by_name():
+@pytest.mark.parametrize("maker", [None, "alice"])
+def test_a_file_of_no_conversation_is_not_staged_by_name(maker):
     """find_files offers session-less records for reuse; a bare name in code is not a reuse."""
-    made(user=None, session=None)
+    made(user=maker, session=None)
     ex = _Capture()
 
     run({"code": "open('Champaign_County.geojson')"}, executor=ex)
+
+    assert ex.input_files == []
+
+
+@pytest.mark.parametrize("maker, caller", [(None, "alice"), ("alice", None)])
+def test_a_file_that_somebody_made_and_one_that_nobody_did_are_not_each_others(maker, caller):
+    """A file of nobody's is open to all by its id. By a name alone it is nobody's, and the other way round."""
+    made(user=maker, session="conv-alice")
+    ex = _Capture()
+
+    run({"code": "open('Champaign_County.geojson')"}, user=caller, executor=ex)
 
     assert ex.input_files == []
 

@@ -252,6 +252,9 @@ def maybe_sweep_expired_files() -> None:
 # fixtures use shorter ones such as "file_demo". So a single token of these characters is looked
 # up as an id, and nothing else is: a path or a filename is never read as one.
 _FILE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+#: An id as this store mints one, inside a longer text. Bounded on both sides, so that a longer name which
+#: merely contains one is not read as one.
+MINTED_ID = re.compile(r"(?<![A-Za-z0-9_])file_[0-9a-f]{12}(?![A-Za-z0-9_])")
 
 
 def get_file_record(file_id: str) -> Optional[Dict[str, Any]]:
@@ -583,6 +586,20 @@ def find_files(name: Optional[str] = None, *, suffix: Optional[str] = None,
     out.sort(key=lambda r: (r.get("_mtime") or 0, str(r.get("file_id"))), reverse=True)
     return [_with_public_url({k: v for k, v in r.items() if k != "_mtime"})
             for r in out[:max(1, int(limit))]]
+
+
+def conversation_files() -> Dict[str, Dict[str, Any]]:
+    """This conversation's own files by filename, the newest of each name: what a name alone may mean.
+
+    A filename is not unique the way an id is. So never the unowned legacy pool, which ``find_files``
+    offers for reuse, and never another conversation of the same user."""
+    session, owner = current_session(), current_owner()
+    named: Dict[str, Dict[str, Any]] = {}
+    # Newest first, so the first record seen under a name is the one a lookup by that name finds.
+    for record in find_files(session=session, include_unowned=False, limit=500) if session else ():
+        if record_owner(record) == owner and record.get("filename"):
+            named.setdefault(str(record["filename"]), record)
+    return named
 
 
 def resolve_file_ref(ref: str, *, suffix: Optional[str] = None

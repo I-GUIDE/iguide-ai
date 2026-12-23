@@ -81,7 +81,6 @@ def collect_tools(
     mcp_modules: Optional[List[str]],
     enabled_search_methods: Optional[List[str]] = None,
     include_file_tools: bool = True,
-    session_id: Optional[str] = None,
     skill_roots: Optional[List[str]] = None,
 ) -> List[Any]:
     """Build the concrete list of LangChain ``StructuredTool`` objects.
@@ -106,7 +105,6 @@ def collect_tools(
     tools = make_langchain_granular_tools(
         enabled_search_methods=enabled_search_methods,
         include_file_tools=include_file_tools,
-        session_id=session_id,
     )
     if include_mcp_tools:
         tools.extend(make_langchain_mcp_tools(include_modules=mcp_modules))

@@ -11,8 +11,8 @@ It does what one server turn did, in the same order:
 3. releases the objects, so CPython returns their emptied arenas and leaves free address space
    below the logging-preferences mapping that the reprojection's SQLite logging brought in;
 4. from another worker thread starts ``pwd`` in a working directory twice: through
-   ``fork_safe.run``, then through ``subprocess.run(cwd=...)``, which is what
-   ``qgis_headless_tools._run_subprocess`` did when ``qgis_process`` returned -11.
+   ``fork_safe.run``, then through ``subprocess.run(cwd=...)``, which is how the QGIS tools
+   started ``qgis_process`` when it returned -11.
 
 On an affected Mac the second child faults inside fork, before exec. Such a child would leave a
 crash report in ~/Library/Logs/DiagnosticReports, so SIGSEGV and SIGBUS are pointed at ``_exit``

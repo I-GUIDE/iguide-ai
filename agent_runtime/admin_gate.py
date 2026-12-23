@@ -75,7 +75,7 @@ PROTECTED: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("thread scoping", ("agent_runtime/thread_scope.py",)),
     ("the sandbox", ("agent_runtime/code_execution.py", "agent_runtime/sandboxed_*.py", "sandbox/*",
                      "gateway/code_exec/*", "gateway/egress/*", "agent_runtime/fork_safe.py",
-                     "agent_runtime/live_kernels.py",
+                     "agent_runtime/live_kernels.py", "rag_pipeline/qgis_job.py",
                      # What holds a page nobody reviewed, in the browser: a user's view, and a try's page.
                      "map-ui-prototype/src/plugins/views/bridge.ts", "map-ui-prototype/src/tryFrame.ts")),
     ("the answer checks", ("agent_runtime/answer_checks.py", "agent_runtime/supervisor/graph.py",

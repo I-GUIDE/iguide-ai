@@ -22,9 +22,7 @@ from __future__ import annotations
 
 import io
 import json
-import shutil
 import time
-from pathlib import Path
 
 import jwt
 import pytest
@@ -40,6 +38,7 @@ from agent_runtime.langchain_file_tools import (inspect_file_for_analysis_tool,
 @pytest.fixture(autouse=True)
 def store(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path))
+    monkeypatch.setenv("AGENT_CODE_EXEC_WORK_ROOT", str(tmp_path / "work"))
     monkeypatch.setenv("AGENT_PUBLIC_BASE_URL", "")
     monkeypatch.delenv("UPLOAD_FOLDER", raising=False)
     return tmp_path
@@ -407,26 +406,29 @@ def test_the_geo_tools_do_not_open_another_users_file():
 
 
 def test_qgis_does_not_resolve_another_users_id():
-    """An id QGIS cannot resolve is passed on as the string it was, as a typo would be."""
-    from rag_pipeline import qgis_headless_tools as qgis
-
+    """An id QGIS cannot resolve is passed on as the string it was, as a typo would be. So is a path
+    (stage 370): QGIS works on copies, and only of what the caller may read."""
     rec = write("alice", "conv-alice", "zones.geojson", "{}")
 
-    assert as_caller("bob", "conv-bob", lambda: qgis._resolve_layer_ref(rec["file_id"])) \
-        == rec["file_id"]
-    assert as_caller("alice", "conv-alice", lambda: qgis._resolve_layer_ref(rec["file_id"])) \
-        == by_absolute_path(rec)
+    for name_it in (by_id, by_relative_path, by_absolute_path):
+        assert _placed("bob", "conv-bob", name_it(rec)) == (name_it(rec), [])
+        placed, there = _placed("alice", "conv-alice", name_it(rec))
+        assert placed.endswith("/zones.geojson") and there == [("zones.geojson", b"{}")]
+
+
+def _placed(user, session, name):
+    """What QGIS is told in place of ``name``, and the files that lie in the call's folder for it."""
+    from rag_pipeline.qgis_job import Job
+
+    def place():
+        with Job() as job:
+            return job.place(name), sorted((p.name, p.read_bytes()) for p in (job.folder / "in").rglob("*") if p.is_file())
+
+    return as_caller(user, session, place)
 
 
 def _assembled_parts(user, session, shp):
-    from rag_pipeline import qgis_headless_tools as qgis
-
-    staged = Path(as_caller(user, session, lambda: qgis._resolve_layer_ref(shp["file_id"])))
-    assert staged.parent.name.startswith("qgis_shp_"), staged   # assembled, not the store itself
-    try:
-        return sorted((p.name, p.read_bytes()) for p in staged.parent.iterdir())
-    finally:
-        shutil.rmtree(staged.parent, ignore_errors=True)
+    return _placed(user, session, shp["file_id"])[1]
 
 
 def test_qgis_assembles_a_shapefile_only_from_parts_this_caller_may_read():

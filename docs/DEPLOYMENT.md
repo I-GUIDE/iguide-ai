@@ -221,6 +221,9 @@ code connects to, does not hold the model keys.
   `AGENT_ADMIN_FRONTEND_IMAGE` and `AGENT_VIEW_CHECK_IMAGE` to agent-api and to code-exec, so set them there, build the images on
   that host and recreate both. Where one is missing, admin mode's page says which. With an agent per user, `AGENT_POOL_ENV`
   has to list `AGENT_VIEW_CHECK_IMAGE`, or create mode does not open a draft's page.
+- **QGIS works in a container too, with and without the gateway** (stage 370). It starts from the agent's own image, which has it, so there is
+  nothing to build or name. `AGENT_QGIS_IMAGE` in `.env` names another. `.env` must not set `PROJ_LIB`, `PROJ_DATA` or `GDAL_DATA`: with the
+  system's copy, which QGIS needed as a child of the agent, rasterio in the agent finds no coordinate system.
 - **A change's checks run at the same time** (stage 356), and the agent's own tests in as many parts as the host has room
   for: three quarters of its processors, 2 GB of free memory for each, at most 8. `AGENT_ADMIN_TEST_PARTS` in `.env`
   sets another number. Users' turns come first where both want the processors.

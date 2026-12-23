@@ -75,11 +75,11 @@ def _proj_ok() -> bool:
 def _ensure_proj() -> bool:
     """Make rasterio's PROJ usable for the current call, repairing it if it is broken.
 
-    MEASURED on the deployed container, and it would have shipped: PROJ_LIB and PROJ_DATA are
+    MEASURED on the deployed container, and it would have shipped: PROJ_LIB and PROJ_DATA were
     set to /usr/share/proj, whose proj.db is DATABASE.LAYOUT minor version 5, and rasterio's
-    PROJ needs >= 6 — so CRS.from_epsg(4326) raises there while passing on a laptop. The system
-    database is not a mistake; the QGIS worker subprocess needs exactly that copy, and it
-    inherits our environment. So the repair must NOT touch os.environ.
+    PROJ needs >= 6 — so CRS.from_epsg(4326) raises there while passing on a laptop. Compose set
+    them for QGIS, which was a child of this process. It no longer does (stage 370), but a .env
+    may, for a developer's own QGIS in local mode. So the repair must NOT touch os.environ.
 
     set_proj_data_search_path points the PROJ already loaded in this process at rasterio's own
     bundled database, leaving the environment every child inherits alone. It is a private

@@ -16,8 +16,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -326,22 +324,20 @@ def test_different_buffers_never_share_a_layer(boundary):
 # --- qgis_metric_buffer -> add_map_layer: the chain the observed run took -------------------
 
 @pytest.fixture
-def fake_qgis(monkeypatch):
+def fake_qgis(tmp_path, monkeypatch):
     """qgis_process stood in for by a copy, with GDAL's habit of stamping the output filename
     into the GeoJSON it writes. Real QGIS did exactly that in the observed run."""
     from rag_pipeline import qgis_headless_tools as q
+    from rag_pipeline.tests.qgis_stand_in import Qgis, copied
 
-    def fake_run(command, **kwargs):
-        args = dict(a.split("=", 1) for a in command if "=" in a and a.split("=", 1)[0].isupper())
-        src, dst = Path(args["INPUT"]), Path(args["OUTPUT"])
+    def step(algorithm, inputs, out):
+        copied(algorithm, inputs, out)
+        dst = out / inputs["OUTPUT"]
         if dst.suffix == ".geojson":
-            data = json.loads(src.read_text(encoding="utf-8"))
-            dst.write_text(_gdal_style(dst.stem, data["features"]), encoding="utf-8")
-        else:
-            shutil.copyfile(src, dst)
-        return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
+            dst.write_text(_gdal_style(dst.stem, json.loads(dst.read_text(encoding="utf-8"))["features"]), encoding="utf-8")
+        return {"OUTPUT": inputs["OUTPUT"]}
 
-    monkeypatch.setattr(q.subprocess, "run", fake_run)
+    Qgis(monkeypatch, tmp_path, step)
     return q.qgis_metric_buffer_tool
 
 
@@ -350,12 +346,9 @@ def test_the_qgis_buffer_records_what_it_holds_not_where_it_was_written(boundary
 
     first = boundary(area="Champaign", level="city", state="IL")["file_id"]
     again = boundary(area="Champaign", level="city", state="IL")["file_id"]
-    a = json.loads(fake_qgis(first, 2000, output_filename="Champaign_city_2km_buffer.geojson",
-                             session_id="s"))
-    b = json.loads(fake_qgis(again, 2000, output_filename="champaign_2km.geojson",
-                             session_id="s"))
-    c = json.loads(fake_qgis(first, 3000, output_filename="Champaign_city_3km_buffer.geojson",
-                             session_id="s"))
+    a = json.loads(fake_qgis(first, 2000, output_filename="Champaign_city_2km_buffer.geojson"))
+    b = json.loads(fake_qgis(again, 2000, output_filename="champaign_2km.geojson"))
+    c = json.loads(fake_qgis(first, 3000, output_filename="Champaign_city_3km_buffer.geojson"))
     ka, kb, kc = (file_content_key(r["managed_output"]["file_id"]) for r in (a, b, c))
     assert a["managed_output"]["file_id"] != b["managed_output"]["file_id"]
     assert ka == kb and ka.startswith("qgis_buffer-2000m-")
@@ -375,8 +368,7 @@ def test_the_regrounded_turn_ends_with_two_layers_not_four(boundary, fake_qgis):
               ("champaign_city_buffer_2000m.geojson", "Champaign 2 km buffer", False))
     for out_name, layer_name, with_sibling in passes:
         city = boundary(area="Champaign", level="city", state="IL")
-        buf = json.loads(fake_qgis(city["file_id"], 2000, output_filename=out_name,
-                                   session_id="s"))
+        buf = json.loads(fake_qgis(city["file_id"], 2000, output_filename=out_name))
         drawn = add_map_layer(file_id=buf["managed_output"]["file_id"], name=layer_name,
                               sibling_file_ids=[city["file_id"]] if with_sibling else None)
         results.append([("admin_boundary", json.dumps(city)), ("qgis_metric_buffer", json.dumps(buf)),
@@ -425,7 +417,7 @@ def test_a_sibling_that_changes_nothing_read_changes_nothing(boundary, fake_qgis
     and the repeat passed none. Keyed on the list, the same buffer became two layers."""
     pytest.importorskip("geopandas")
     city = boundary(area="Champaign", level="city", state="IL")["file_id"]
-    buf = json.loads(fake_qgis(city, 2000, session_id="s"))["managed_output"]["file_id"]
+    buf = json.loads(fake_qgis(city, 2000))["managed_output"]["file_id"]
     add_map_layer = _geo_tool("add_map_layer").func
     plain = _client_id("add_map_layer", add_map_layer(file_id=buf, render="shapes"))
     listed = _client_id("add_map_layer", add_map_layer(file_id=buf, render="shapes",

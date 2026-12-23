@@ -114,17 +114,14 @@ services:
       # serves (e.g. https://agent.example.org), since 3500 is published on 127.0.0.1 only.
       # Unset = host-relative /agent/files/<id>/download; clients resolve against the API origin.
       - AGENT_PUBLIC_BASE_URL=${AGENT_PUBLIC_BASE_URL:-}
-      # QGIS / PROJ / GDAL data paths for THIS image. Pinned here (compose environment overrides
-      # env_file) so a developer .env carrying host-specific paths — e.g. a macOS
-      # /Applications/QGIS-LTR.app/... prefix — cannot break CRS handling inside the container:
-      # with a wrong PROJ_LIB, QGIS resolves no CRS at all and reprojection silently places
-      # geometry in the wrong location.
+      # QGIS works in a container of its own (stage 370), which takes nothing of this environment. Its
+      # image is this service's own unless one is named. The paths below are for QGIS as a child, in
+      # local mode. PROJ_LIB, PROJ_DATA and GDAL_DATA were pinned here for that child too, and left
+      # rasterio in this process without any coordinate system: name them nowhere.
+      - AGENT_QGIS_IMAGE=${AGENT_QGIS_IMAGE:-}
       - QGIS_PREFIX_PATH=/usr
       - QGIS_PYTHON_BIN=/usr/bin/python3
       - QGIS_PROCESS_BIN=/usr/bin/qgis_process
-      - PROJ_LIB=/usr/share/proj
-      - PROJ_DATA=/usr/share/proj
-      - GDAL_DATA=/usr/share/gdal
       # Uploaded + generated files otherwise accumulate forever. Opt-in TTL sweep: set
       # AGENT_FILE_RETENTION_DAYS > 0 to delete files older than N days (0/unset = keep forever).
       - AGENT_FILE_RETENTION_DAYS=${AGENT_FILE_RETENTION_DAYS:-}
@@ -471,11 +468,13 @@ services:
       # Plan step 5: runsc puts every code container with network under gVisor. It needs gVisor
       # installed on the host and registered with Docker; unset, those containers use runc.
       - AGENT_CODE_EXEC_EGRESS_RUNTIME=${AGENT_CODE_EXEC_EGRESS_RUNTIME:-}
-      # Admin mode's containers and the browser that opens a draft's page (stage 353): the images
-      # are this service's to choose, so each is named here as well as for agent-api.
+      # Admin mode's containers, the browser that opens a draft's page (stage 353) and QGIS (stage 370,
+      # unset: this service's own image, which has it): the images are this service's to choose, so each
+      # is named here as well as for agent-api.
       - AGENT_ADMIN_TEST_IMAGE=${AGENT_ADMIN_TEST_IMAGE:-}
       - AGENT_ADMIN_FRONTEND_IMAGE=${AGENT_ADMIN_FRONTEND_IMAGE:-}
       - AGENT_VIEW_CHECK_IMAGE=${AGENT_VIEW_CHECK_IMAGE:-}
+      - AGENT_QGIS_IMAGE=${AGENT_QGIS_IMAGE:-}
       - AGENT_ADMIN_TEST_USER=${AGENT_ADMIN_TEST_USER:-}
       - AGENT_ADMIN_TEST_MEMORY=${AGENT_ADMIN_TEST_MEMORY:-}
       - AGENT_ADMIN_TEST_CPUS=${AGENT_ADMIN_TEST_CPUS:-}

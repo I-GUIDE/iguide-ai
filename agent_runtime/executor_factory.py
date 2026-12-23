@@ -2221,7 +2221,6 @@ def prepare_peer_tools(preloaded_tools: Optional[List[Any]], *,
                        tool_strategy: str = "granular", include_mcp_tools: bool = False,
                        mcp_modules: Optional[List[str]] = None,
                        enabled_search_methods: Optional[List[str]] = None,
-                       session_id: Optional[str] = None,
                        skill_roots: Optional[List[str]] = None,
                        allowed_tool_names: Optional[List[str]] = None) -> List[Any]:
     """The tool list a peer binds, with every filter applied: the one place a peer's tools are
@@ -2237,7 +2236,6 @@ def prepare_peer_tools(preloaded_tools: Optional[List[Any]], *,
             include_mcp_tools=include_mcp_tools,
             mcp_modules=mcp_modules,
             enabled_search_methods=enabled_search_methods,
-            session_id=session_id,
             skill_roots=skill_roots,
         )
     if allowed_tool_names:
@@ -2297,14 +2295,13 @@ def build_agent_executor(
     system_prompt_override: Optional[str] = None,
     agent_name: str = "rag_agent",
     checkpointer: Optional[Any] = DEFAULT_CHECKPOINTER,
-    session_id: Optional[str] = None,
     skill_roots: Optional[List[str]] = None,
 ) -> Any:
     """Create a LangGraph agent (``create_agent``) wired with the given tools."""
     tools = prepare_peer_tools(
         preloaded_tools, tool_strategy=tool_strategy, include_mcp_tools=include_mcp_tools,
         mcp_modules=mcp_modules, enabled_search_methods=enabled_search_methods,
-        session_id=session_id, skill_roots=skill_roots, allowed_tool_names=allowed_tool_names)
+        skill_roots=skill_roots, allowed_tool_names=allowed_tool_names)
     active_llm = llm or build_default_llm()
     system_prompt = peer_system_prompt(system_prompt_override)
 
@@ -2357,7 +2354,6 @@ def build_search_agent_executor(
     allowed_tool_names: Optional[List[str]] = None,
     preloaded_tools: Optional[List[Any]] = None,
     checkpointer: Optional[Any] = DEFAULT_CHECKPOINTER,
-    session_id: Optional[str] = None,
     skill_roots: Optional[List[str]] = None,
 ) -> Any:
     return build_agent_executor(
@@ -2373,7 +2369,6 @@ def build_search_agent_executor(
         system_prompt_override=search_agent_prompt(),
         agent_name="search_agent",
         checkpointer=checkpointer,
-        session_id=session_id,
         skill_roots=skill_roots,
     )
 

@@ -148,6 +148,10 @@ _DIRECT_LAUNCH = re.compile(
     r"|\bcreate_subprocess_(exec|shell)\(", re.M)
 
 
+#: Run as a program where QGIS is, in a process of its own that has reprojected nothing (stage 370).
+_QGIS_WORKER = "qgis_pyqgis_worker"
+
+
 def test_the_agent_process_starts_children_only_through_fork_safe():
     """A new tool calling subprocess.run would bring the crash back on a Mac, and only there,
     where no CI runs. The modules here are imported into the long-lived agent process."""
@@ -156,6 +160,8 @@ def test_the_agent_process_starts_children_only_through_fork_safe():
         for path in sorted((ROOT / package).rglob("*.py")):
             if "tests" in path.relative_to(ROOT).parts or path.name == "fork_safe.py":
                 continue
-            for match in _DIRECT_LAUNCH.finditer(path.read_text(encoding="utf-8", errors="replace")):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for match in _DIRECT_LAUNCH.finditer(text) if path.stem != _QGIS_WORKER else ():
                 offenders.append(f"{path.relative_to(ROOT)}: {match.group(0).strip()}")
+            assert not re.search(rf"(?m)^\s*(from|import)\b.*\b{_QGIS_WORKER}\b", text), f"{path} imports what is a program"
     assert not offenders, "start children with agent_runtime.fork_safe.run:\n" + "\n".join(offenders)

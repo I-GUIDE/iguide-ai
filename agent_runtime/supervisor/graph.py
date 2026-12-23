@@ -4367,9 +4367,6 @@ def _run_qgis_map_workflow(query: str, *, input_file_ids: Optional[List[str]],
     if not pyqgis_available():
         return None          # rendering needs the PyQGIS bindings
 
-    from agent_runtime.executor_factory import child_thread_id
-
-    session = child_thread_id(thread_id, "analysis_qgis") or "qgis"
     steps: List[Dict[str, Any]] = []
     layers: List[Dict[str, Any]] = []
     buffer_km: Optional[float] = None
@@ -4378,7 +4375,7 @@ def _run_qgis_map_workflow(query: str, *, input_file_ids: Optional[List[str]],
         try:
             buf = json.loads(qgis_metric_buffer_tool(
                 input_layer=layer_path, distance_meters=float(distance_meters),
-                output_filename="buffer.geojson", session_id=session))
+                output_filename="buffer.geojson"))
         except Exception as exc:
             return {"summary": f"QGIS buffer failed: {exc}", "qgis_workflow": True}
         steps.append({"step": "qgis_metric_buffer", "result": buf})
@@ -4395,7 +4392,7 @@ def _run_qgis_map_workflow(query: str, *, input_file_ids: Optional[List[str]],
     try:
         render = json.loads(pyqgis_render_map_tool(
             layers_json=json.dumps(layers), output_filename="qgis_map.png",
-            width=1100, height=1200, basemap="osm", session_id=session))
+            width=1100, height=1200, basemap="osm"))
     except Exception as exc:
         return {"summary": f"QGIS render failed: {exc}", "steps": steps, "qgis_workflow": True}
     steps.append({"step": "qgis_map_image", "result": render})

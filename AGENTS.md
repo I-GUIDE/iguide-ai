@@ -1009,6 +1009,17 @@ has ended and before the host reads it. **Never mount a conversation's folder in
 About 25 places look at a path in it and then open the file, which is safe only while no sandboxed code has
 the folder itself: a run works in a copy, and a live kernel in one that it keeps.
 
+**QGIS works in a container of its own, on copies of its call's files** (stage 370, `rag_pipeline/qgis_job.py`).
+Some of its algorithms run Python or make web requests, so it must not run beside the agent's keys, disk or network.
+
+- A QGIS tool passes what the model wrote through `Job.place`, runs the worker with `Job.run`, and keeps what was made
+  with `Job.keep`. Start `qgis_process` no other way, and pass what the model reads through `Job.told`: a path of that
+  folder means nothing once the call has ended.
+- Only local mode has QGIS as a child of the agent, with the variables that QGIS reads and no others (`_QGIS_READS`).
+- `qgis_pyqgis_worker.py` is sent into the container as text. It imports nothing of ours and is imported by nothing.
+- The tests use the stand-in of `rag_pipeline/tests/qgis_stand_in.py`. What only QGIS itself can show, such as how it
+  names an output, has to be tried with the agent's image.
+
 **Children start through `agent_runtime.fork_safe.run`, never `subprocess` directly.** On macOS,
 once the agent process has reprojected anything, a `fork()` of it can die before `exec`: PROJ's
 fork handler closes its proj.db handle in the child, Apple's SQLite reports the failed close

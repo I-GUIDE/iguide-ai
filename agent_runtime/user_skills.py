@@ -324,7 +324,7 @@ def _known_tool_names() -> set:
         from agent_runtime.langchain_granular_tools import make_langchain_granular_tools
 
         names.update(str(getattr(t, "name", "")) for t in
-                     make_langchain_granular_tools(include_file_tools=False, session_id="skill-check"))
+                     make_langchain_granular_tools(include_file_tools=False))
     except Exception:  # noqa: BLE001
         pass
     return {n for n in names if n}

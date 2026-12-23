@@ -392,6 +392,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 367 | [What users share goes by one rule](#stage-367) | 2026-12-22 | An owner listed a skill or a tool for everyone alone, a workflow needed an admin, and each kind had its own code and words. Now everyone sees the version a moderator approved, for skills, tools, subagents and workflows. Moderators read what waits in one queue, with what it changes. Two faults went with the old code: a renamed skill left its installers, and an owner's edit changed what others' installed copies did. Packages can name their format |
 | 368 | [Code with a network runs on JupyterHub only](#stage-368) | 2026-12-23 | Notebook kernels, package installs and network access were each built twice, in the sandbox and for JupyterHub. In a release the sandbox has no network now, and a test holds that. The one step that has one, for installing packages, sees none of the user's files and runs nothing of a package. Code that looks for a network is told that there is none, and the agent may propose the run on the user's JupyterHub, where the user approves it. Whoever the hub does not let in works in the sandbox |
 | 369 | [Every tool call is put to the guards, and an edit stays with its message](#stage-369) | 2026-12-23 | Reading the changed files for their reviewers found faults on both sides. In the agent, the calls made to answer "what can you do?" were put to no guard, and that answer named 22 tools that a client without a map does not have. On the page, an edit that was open while the user went to another conversation cut that one at the same place |
+| 370 | [QGIS works in a container of its own](#stage-370) | 2026-12-23 | QGIS was a child of the agent's process, with the agent's disk, network and settings, and some of its algorithms run Python, make web requests or read settings. Each call works in a container without a network now, on copies of the files it names, and what it makes becomes stored files. On the way: a buffer in metres was made in the UTM zone of Illinois wherever the data lay, so 500 m were 445 m in San Francisco. It is made in the layer's own zone now |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31731,3 +31732,63 @@ wrong tools where the answer is written: the next list would have the same fault
 **Tests.** The agent's are in `test_ask_user.py`, `test_capabilities_are_the_users_own.py`, `test_plugin_catalog.py`, `test_plugin_attach_points.py` and `test_hub_auth.py`.
 The page's are new cases of `npm run browser:turns` and `browser:panels`. Thirty-three mistakes were made on purpose, eleven of them in the page, and each fails a test.
 Two had not at first, and have one now. Full suite: 7,659 passed, 51 skipped, none failed.
+
+## Stage 370 — QGIS works in a container of its own {#stage-370}
+
+**Why.** QGIS is more than map operations. Some of its algorithms run Python, some make web requests, and its expressions can read the settings of the process
+they run in. The QGIS tools started it as a child of the agent, with the agent's disk, network and whole environment. That environment holds the agent's keys
+where the gateway does not keep them. [Stage 194](#stage-194) refuses arguments that name a network address, and an argument is all it looks at. A list of
+algorithms to refuse would have gaps too, because an algorithm can also be a model file. So QGIS now works where there is nothing to reach.
+
+**Each call has a container.** It is one more kind of the host's containers ([stage 353](#stage-353)), started by the agent or by the code execution service:
+no network, no capabilities, a read-only root, the limits of a code run, and one folder. It starts from the image that the agent itself runs from. That image has
+QGIS, so a deployment has nothing to build or to name. `AGENT_QGIS_IMAGE` names another. Where no container can be started, the QGIS tools are not offered, and
+the log says why.
+
+**The folder holds copies of the files that the call names, and nothing else** (`rag_pipeline/qgis_job.py`). A file can be named by its id, by its name in the
+conversation or by its path in the store. It is copied only if the caller may read it. Any other text goes to QGIS as it was written, and there it names nothing.
+What QGIS leaves in the folder becomes stored files with ids, and the folder goes. No path of it reaches the model.
+
+**The agent fetches the tiles under a map** (`rag_pipeline/qgis_basemap.py`), because QGIS has no network. QGIS first says what the picture will show. The agent
+fetches those tiles by the rules of every public download, and QGIS then draws them. It fetches at most 100, two at a time, and keeps them for a week, which is what
+OpenStreetMap asks of its clients. The map also names OpenStreetMap in its corner now, as its licence asks.
+
+**In local mode it is the developer's own QGIS**, still a child of the agent. It gets the variables that QGIS and its libraries read, and no others.
+
+**What else the work found.** All of these are older than this branch.
+
+| | Before | Now |
+| --- | --- | --- |
+| A buffer of 500 m in San Francisco, Nairobi, Honolulu | 445 m, 276 m and 238 m, because it was made in the UTM zone of Illinois wherever the data lay | 500 m, in the layer's own zone |
+| A buffer in a projection that does not exist | "ok", and 500 degrees wide | Refused, with what to name instead |
+| Several layers in one argument, for merging or the raster calculator | Never worked: the list was refused | Works |
+| An output that QGIS calls temporary | "ok", and gone when the call ended | A stored file |
+| An algorithm that edits its input, such as one that assigns a projection | Changed the user's stored upload | Makes a new file, and the upload stays |
+| The help of `native:buffer` | 11,487 characters, sent twice | 968 characters |
+| A county in a layer's summary | Its whole outline as text | The first 200 characters |
+| A map of one point given in degrees | 1,000 degrees wide | 0.02 degrees |
+| The file in a result | Its whole record, with the owner and the path on disk | Its id, name, link and size |
+
+**Compose set `PROJ_LIB`, `PROJ_DATA` and `GDAL_DATA` for QGIS, and they broke the agent's own libraries.** They name the system's copy, which rasterio's version
+cannot read: with them it knows no coordinate system, not even EPSG:4326. The terrain tools repaired that on each call. QGIS needs none of the three in its
+container, so they are gone from compose, and `.env` must not name them on a deployment.
+
+**What it costs.** One container per call of a tool, also for a buffer with its three steps. An empty one starts and ends in 0.24 s. With the real QGIS a call took
+1.0 to 2.8 s, about 0.4 s more than as a child. A buffer in metres, with its three steps, took about 4 s. Three calls at once took 2.0 s. Through the code execution service a call takes whole seconds, 2 or 3, because the agent
+asks once a second whether it has ended.
+
+**What it leaves.**
+
+- Every file is copied in, so a large raster takes its time and its space in the work folder while the call runs.
+- The refusals of stage 194 stay for what they say: they name the tool that fetches the data. Nothing depends on them any more.
+- The other tools that take a file still take a path on the agent's disk. That is the next stage.
+- On a developer's machine QGIS can do whatever the developer can.
+
+**Ways not taken.** Links in the folder in place of copies: an algorithm that edits its input would again change the stored file. QGIS in the code sandbox's image:
+that image would grow by about 2 GB, and every code run starts from it. One QGIS that keeps running: a start is a small part of a call, and a running one would
+carry state from one user to the next.
+
+**Tests.** `test_sandbox_qgis.py` holds the container, what goes in, what comes out and how a call ends. `test_qgis_basemap.py` holds the tiles. Both are new.
+`test_qgis_headless_tools.py` is rewritten: its stand-in for QGIS fails as the real one does, and its help texts are QGIS's own, recorded. The tools were also run with
+the real QGIS 3.40 in the agent's image, started by the agent, by the code execution service and as a child in local mode. Eighty-five
+mistakes were made on purpose, and each fails a test. Six had not at first, and have one now. Full suite: 7,765 passed, 51 skipped, 0 failed.

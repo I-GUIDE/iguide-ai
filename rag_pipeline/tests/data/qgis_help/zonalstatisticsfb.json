@@ -1,0 +1,362 @@
+{
+ "algorithm_details": {
+  "can_cancel": true, 
+  "deprecated": false, 
+  "group": "Raster analysis", 
+  "has_known_issues": false, 
+  "help_url": null, 
+  "id": "native:zonalstatisticsfb", 
+  "name": "Zonal statistics", 
+  "requires_matching_crs": false, 
+  "short_description": null, 
+  "tags": [
+   "stats", 
+   "statistics", 
+   "zones", 
+   "layer", 
+   "sum", 
+   "maximum", 
+   "minimum", 
+   "mean", 
+   "count", 
+   "standard", 
+   "deviation", 
+   "median", 
+   "range", 
+   "majority", 
+   "minority", 
+   "variety", 
+   "variance", 
+   "summary", 
+   "raster"
+  ]
+ }, 
+ "gdal_version": "3.10.3", 
+ "geos_version": "3.13.1-CAPI-1.19.2", 
+ "outputs": {
+  "OUTPUT": {
+   "description": "Zonal Statistics", 
+   "type": "outputVector"
+  }
+ }, 
+ "parameters": {
+  "COLUMN_PREFIX": {
+   "default_value": "_", 
+   "description": "Output column prefix", 
+   "is_advanced": false, 
+   "is_destination": false, 
+   "name": "COLUMN_PREFIX", 
+   "optional": false, 
+   "raw_definition": {
+    "default": "_", 
+    "defaultGui": null, 
+    "description": "Output column prefix", 
+    "flags": 0, 
+    "help": null, 
+    "metadata": {}, 
+    "multiline": false, 
+    "name": "COLUMN_PREFIX", 
+    "parameter_type": "string"
+   }, 
+   "type": {
+    "acceptable_values": [
+     "String value", 
+     "field:FIELD_NAME to use a data defined value taken from the FIELD_NAME field", 
+     "expression:SOME EXPRESSION to use a data defined value calculated using a custom QGIS expression"
+    ], 
+    "description": "A freeform string parameter.", 
+    "id": "string", 
+    "metadata": {}, 
+    "name": "String"
+   }
+  }, 
+  "INPUT": {
+   "default_value": null, 
+   "description": "Input layer", 
+   "is_advanced": false, 
+   "is_destination": false, 
+   "name": "INPUT", 
+   "optional": false, 
+   "raw_definition": {
+    "data_types": [
+     2
+    ], 
+    "default": null, 
+    "defaultGui": null, 
+    "description": "Input layer", 
+    "flags": 0, 
+    "help": null, 
+    "metadata": {}, 
+    "name": "INPUT", 
+    "parameter_type": "source"
+   }, 
+   "type": {
+    "acceptable_values": [
+     "Path to a vector layer"
+    ], 
+    "description": "A vector feature parameter, e.g. for algorithms which operate on the features within a layer.", 
+    "id": "source", 
+    "metadata": {}, 
+    "name": "Vector Features"
+   }
+  }, 
+  "INPUT_RASTER": {
+   "default_value": null, 
+   "description": "Raster layer", 
+   "is_advanced": false, 
+   "is_destination": false, 
+   "name": "INPUT_RASTER", 
+   "optional": false, 
+   "raw_definition": {
+    "default": null, 
+    "defaultGui": null, 
+    "description": "Raster layer", 
+    "flags": 0, 
+    "help": null, 
+    "metadata": {}, 
+    "name": "INPUT_RASTER", 
+    "parameter_type": "raster"
+   }, 
+   "type": {
+    "acceptable_values": [
+     "Path to a raster layer"
+    ], 
+    "description": "A raster layer parameter.", 
+    "id": "raster", 
+    "metadata": {}, 
+    "name": "Raster Layer"
+   }
+  }, 
+  "OUTPUT": {
+   "default_value": null, 
+   "description": "Zonal Statistics", 
+   "is_advanced": false, 
+   "is_destination": true, 
+   "name": "OUTPUT", 
+   "optional": false, 
+   "raw_definition": {
+    "create_by_default": true, 
+    "data_type": -1, 
+    "default": null, 
+    "defaultGui": null, 
+    "description": "Zonal Statistics", 
+    "flags": 0, 
+    "help": null, 
+    "metadata": {}, 
+    "name": "OUTPUT", 
+    "parameter_type": "sink", 
+    "supports_append": true, 
+    "supports_non_file_outputs": true
+   }, 
+   "type": {
+    "acceptable_values": [
+     "Path for new vector layer"
+    ], 
+    "description": "A feature sink destination parameter.", 
+    "id": "sink", 
+    "metadata": {}, 
+    "name": "Feature Sink"
+   }
+  }, 
+  "RASTER_BAND": {
+   "default_value": 1, 
+   "description": "Raster band", 
+   "is_advanced": false, 
+   "is_destination": false, 
+   "name": "RASTER_BAND", 
+   "optional": false, 
+   "raw_definition": {
+    "allow_multiple": false, 
+    "default": 1, 
+    "defaultGui": null, 
+    "description": "Raster band", 
+    "flags": 0, 
+    "help": null, 
+    "metadata": {}, 
+    "name": "RASTER_BAND", 
+    "parameter_type": "band", 
+    "parent_layer": "INPUT_RASTER"
+   }, 
+   "type": {
+    "acceptable_values": [
+     "Integer value representing an existing raster band number"
+    ], 
+    "description": "A raster band parameter, for selecting an existing band from a raster source.", 
+    "id": "band", 
+    "metadata": {}, 
+    "name": "Raster Band"
+   }
+  }, 
+  "STATISTICS": {
+   "available_options": {
+    "0": "Count", 
+    "1": "Sum", 
+    "10": "Variety", 
+    "11": "Variance", 
+    "2": "Mean", 
+    "3": "Median", 
+    "4": "St dev", 
+    "5": "Minimum", 
+    "6": "Maximum", 
+    "7": "Range", 
+    "8": "Minority", 
+    "9": "Majority"
+   }, 
+   "default_value": [
+    0, 
+    1, 
+    2
+   ], 
+   "description": "Statistics to calculate", 
+   "is_advanced": false, 
+   "is_destination": false, 
+   "name": "STATISTICS", 
+   "optional": false, 
+   "raw_definition": {
+    "allow_multiple": true, 
+    "default": [
+     0, 
+     1, 
+     2
+    ], 
+    "defaultGui": null, 
+    "description": "Statistics to calculate", 
+    "flags": 0, 
+    "help": null, 
+    "metadata": {}, 
+    "name": "STATISTICS", 
+    "options": [
+     "Count", 
+     "Sum", 
+     "Mean", 
+     "Median", 
+     "St dev", 
+     "Minimum", 
+     "Maximum", 
+     "Range", 
+     "Minority", 
+     "Majority", 
+     "Variety", 
+     "Variance"
+    ], 
+    "parameter_type": "enum", 
+    "uses_static_strings": false
+   }, 
+   "type": {
+    "acceptable_values": [
+     "Number of selected option, e.g. '1'", 
+     "Comma separated list of options, e.g. '1,3'"
+    ], 
+    "description": "An enumerated type parameter.", 
+    "id": "enum", 
+    "metadata": {}, 
+    "name": "Enum"
+   }
+  }
+ }, 
+ "proj_version": "Rel. 9.6.0, March 15th, 2025", 
+ "provider_details": {
+  "can_be_activated": true, 
+  "default_raster_file_extension": "tif", 
+  "default_vector_file_extension": "gpkg", 
+  "is_active": true, 
+  "long_name": "QGIS (native c++)", 
+  "name": "QGIS (native c++)", 
+  "supported_output_raster_extensions": [
+   "tif", 
+   "gpkg", 
+   "bag", 
+   "bil", 
+   "bmp", 
+   "bt", 
+   "byn", 
+   "ers", 
+   "fits", 
+   "gdb", 
+   "gen", 
+   "grd", 
+   "gsb", 
+   "gtx", 
+   "hdr", 
+   "img", 
+   "kro", 
+   "lbl", 
+   "map", 
+   "mbtiles", 
+   "mpr", 
+   "mrf", 
+   "nc", 
+   "ntf", 
+   "pgm", 
+   "pix", 
+   "rgb", 
+   "rst", 
+   "rsw", 
+   "sdat", 
+   "ter", 
+   "vrt", 
+   "xml"
+  ], 
+  "supported_output_table_extensions": [
+   "gpkg", 
+   "shp", 
+   "000", 
+   "csv", 
+   "dgn", 
+   "dxf", 
+   "fgb", 
+   "gdb", 
+   "geojson", 
+   "geojsonl", 
+   "geojsons", 
+   "gml", 
+   "gpx", 
+   "gxt", 
+   "ili", 
+   "itf", 
+   "json", 
+   "kml", 
+   "ods", 
+   "sql", 
+   "sqlite", 
+   "tab", 
+   "txt", 
+   "xlsx", 
+   "xml", 
+   "xtf"
+  ], 
+  "supported_output_vector_extensions": [
+   "gpkg", 
+   "shp", 
+   "000", 
+   "csv", 
+   "dgn", 
+   "dxf", 
+   "fgb", 
+   "gdb", 
+   "geojson", 
+   "geojsonl", 
+   "geojsons", 
+   "gml", 
+   "gpx", 
+   "gxt", 
+   "ili", 
+   "itf", 
+   "json", 
+   "kml", 
+   "ods", 
+   "sql", 
+   "sqlite", 
+   "tab", 
+   "txt", 
+   "xlsx", 
+   "xml", 
+   "xtf"
+  ], 
+  "supports_non_file_based_output": true, 
+  "version": null
+ }, 
+ "python_version": "3.13.3", 
+ "qgis_version": "3.40.6-Bratislava", 
+ "qt_version": "5.15.15"
+}

@@ -209,25 +209,27 @@ See [.env.example](.env.example) for all configuration options. Key variables:
 | `NEO4J_URI` | No | Neo4j connection (enables graph search) |
 | `GOOGLE_MAPS_API_KEY` | No | Enables NLP-based spatial search |
 | `MCP_SERVER_URL` | No | MCP tool server URL (default: http://127.0.0.1:8000/mcp) |
-| `QGIS_PROCESS_BIN` | No | `qgis_process` executable for headless QGIS Processing tools |
-| `QGIS_PYTHON_BIN` | No | Python executable that can import `qgis.*` for standalone PyQGIS tools |
-| `QGIS_PREFIX_PATH` | No | Optional QGIS install prefix for standalone PyQGIS initialization |
-| `QGIS_JOB_ROOT` | No | Optional root for per-session QGIS job artifacts |
+| `AGENT_QGIS_IMAGE` | No | Image the QGIS tools' containers start from (default: the agent's own) |
+| `QGIS_PROCESS_BIN` | No | Local mode: `qgis_process` executable for the QGIS Processing tools |
+| `QGIS_PYTHON_BIN` | No | Local mode: Python executable that can import `qgis.*` |
+| `QGIS_PREFIX_PATH` | No | Local mode: QGIS install prefix |
 | `AGENT_SKILLS_ENABLED` | No | Enables native filesystem skill discovery (default: `1`) |
 | `AGENT_SKILL_PATHS` | No | Comma-separated extra skill roots; defaults also scan `skills/` and `.agents/skills/` |
 | `AGENT_SKILL_MAX_RESOURCE_BYTES` | No | Max bytes loaded from a skill resource (default: `65536`) |
 
 ### Headless QGIS Tools
 
-Granular LangChain agent mode includes optional headless QGIS tools:
+The agent has five headless QGIS tools:
 
-- `qgis_processing_help` inspects QGIS Processing algorithm parameters.
-- `qgis_processing_run` runs one Processing algorithm through `qgis_process`.
-- `qgis_metric_buffer` reprojects, buffers by meters, and reprojects output for safer metric buffers.
-- `pyqgis_layer_summary` inspects one layer in a standalone PyQGIS subprocess.
-- `qgis_map_image` renders layers to a PNG in a standalone PyQGIS subprocess.
+- `qgis_processing_help` describes the parameters of a QGIS Processing algorithm.
+- `qgis_processing_run` runs one Processing algorithm.
+- `qgis_metric_buffer` buffers by metres, in the UTM zone where the layer lies.
+- `pyqgis_layer_summary` inspects one layer.
+- `qgis_map_image` renders layers to a PNG.
 
-Each call writes artifacts under `AGENT_FILE_STORAGE_ROOT/qgis_jobs/<session>/<job_id>` by default. The session id is derived from the agent thread id when the tool is called through the orchestrated LangChain runtime, so different conversations do not share QGIS project state. These tools require QGIS to be installed on the host or in the container.
+Each call works in a container of its own, on copies of the files it names, with no network. What it writes becomes stored files with ids and
+download links, and its folder is removed. The container starts from the agent's image, so it needs Docker or the code execution service. In
+local mode QGIS runs as a child of the agent, on your own installation, unless `AGENT_QGIS_IMAGE` names an image.
 
 ## Agent Skills
 
