@@ -1654,9 +1654,12 @@ def run_panel_tool(plugin_id: str):
     user_token = identity.set_user(user)
     session_token = set_file_store_session(thread_id)
     try:
-        out = panel_run.run(plugin_id, str(data.get("tool") or ""), data.get("args") or {},
-                            thread_id=thread_scope.scoped(thread_id),
-                            approve=data.get("approve") is True)
+        with turn_control.in_own_place(user.id if user else None):
+            out = panel_run.run(plugin_id, str(data.get("tool") or ""), data.get("args") or {},
+                                thread_id=thread_scope.scoped(thread_id),
+                                approve=data.get("approve") is True)
+    except turn_control.TooManyTurns as exc:
+        return jsonify({"error": str(exc), "reason": "busy"}), 503
     except panel_run.PanelRunError as exc:
         return jsonify({"error": str(exc), **({"reason": exc.reason} if exc.reason else {})}), exc.status
     except Exception as exc:  # noqa: BLE001

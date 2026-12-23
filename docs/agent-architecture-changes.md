@@ -415,6 +415,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 389 | [The servers a developer starts listen on this machine only](#stage-389) | 2026-12-23 | An agent started by hand listened on every address of the machine, and in local mode it asks nobody for a key. So everybody in the same network could use it, with its model keys, its code runs and admin mode. It and five other servers now listen on 127.0.0.1. `AGENT_HOST` names another address, and the start script for developers uses local mode unless told otherwise |
 | 390 | [CI runs every test, and sees what a test tries to reach](#stage-390) | 2026-12-23 | A pull request was checked by one of the three test folders and by none of the page's checks, so a page that no longer built right went unnoticed for days. CI now runs all of them, the page in a browser too. It also fails when a test tries to reach another machine. Four tests did so and passed all the same, because the code goes on without a service that does not answer |
 | 391 | [What one person can store has a limit](#stage-391) | 2026-12-23 | Nothing limited the size of an upload, or what a user's files take together, and nobody could remove a file. An operator sets both limits now, and a conversation can be deleted together with its files |
+| 392 | [What a user starts beside a turn takes a place too](#stage-392) | 2026-12-23 | Turns take one of 8 places and 3 of one user's. Buttons that run a tool, and the test runs of a tool that is stored, took none, so any number of them could run at once |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32698,3 +32699,24 @@ demo mode nobody is signed in, so only the limit for a request holds there. A fi
 
 **Tests.** `test_what_a_person_may_keep.py` (13), and the page's checks of uploads and conversations. The dialog was used in a browser. All 16 deliberate mistakes made a test
 fail. The full suite passes (8,384 tests).
+
+## Stage 392 — What a user starts beside a turn takes a place too {#stage-392}
+
+**What was wrong.** [Stage 361](#stage-361) limits how many turns work at once, 8 for everybody and 3 for one user. Two things a user can start are no turn, and nothing counted
+them: a button of the page that runs a tool, as the notebook pane does for its cells, and the host's own test run of a tool that somebody stores, which takes the sandbox for up
+to three minutes. A tool that could not be kept, because its owner had too many or another one of that name, was tested all the same before it was refused.
+
+**What was built.**
+
+- Both take a place among their user's turns (`turn_control.in_own_place`). Work inside a turn uses the turn's, so create mode's submit takes no second one.
+
+- Somebody waits for these at a button, with nothing that could tell them what is going on. So they wait 20 seconds for a place, and then hear why there is none and that they can
+try again.
+
+- What the store will refuse anyway is refused before the tests run.
+
+- An update of the agent waits for a tool whose tests are running ([stage 380](#stage-380)).
+
+**What it leaves.** A quick button, one that lists files for example, waits like a slow one when its user already has three turns at work.
+
+**Tests.** Five new ones, in the files that test places, buttons and stored tools. All 8 deliberate mistakes made a test fail. The full suite passes (8,389 tests).

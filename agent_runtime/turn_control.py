@@ -36,10 +36,10 @@ import queue
 import threading
 import time
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
-from typing import Any, Dict, Generator, Iterator, Optional, Tuple
+from typing import Any, ContextManager, Dict, Generator, Iterator, Optional, Tuple
 
 
 class TurnCancelled(BaseException):
@@ -82,6 +82,8 @@ POLL_S = 0.2
 # How often a turn that waits for a place says so, and how many may wait.
 WAIT_S = 10.0
 MAX_WAITING = 32
+# How long a button waits for a place.
+PATIENCE_S = 20.0
 # How long work that nobody waits for any more is counted. A call that never returns would
 # otherwise take a place, or its tool (``tool_limits``), from everybody until the next restart.
 LEFT_S = 900.0
@@ -172,15 +174,24 @@ def leave_behind() -> Optional[TurnHandle]:
 
 
 @contextmanager
-def in_place(owner: Optional[str]) -> Iterator[None]:
-    """A turn that nobody streams: wait for a place, and give it back."""
+def in_place(owner: Optional[str], patience_s: float = float("inf")) -> Iterator[None]:
+    """Work for a user that is no streamed turn: wait for a place, and give it back. Whoever waits for it at a
+    button waits ``patience_s`` and is then told why (:class:`TooManyTurns`)."""
     handle = begin(owner)
+    late = time.monotonic() + patience_s
     try:
-        for _why in wait_for_place(handle):
-            pass
+        for why in wait_for_place(handle):
+            if time.monotonic() >= late:
+                raise TooManyTurns(f"The agent is busy ({why[0].lower()}{why[1:]}). Try again in a minute.")
         yield
     finally:
         end(handle)
+
+
+def in_own_place(owner: Optional[str]) -> ContextManager[None]:
+    """:func:`in_place` for what a request starts by itself, as a button does. Work inside a turn has the turn's."""
+    turn = _CURRENT.get()
+    return nullcontext() if turn is not None and turn.has_place else in_place(owner, PATIENCE_S)
 
 
 @contextmanager
@@ -298,5 +309,5 @@ def places() -> Dict[str, int]:
 
 
 __all__ = ["TooManyTurns", "TurnCancelled", "TurnHandle", "begin", "bound", "cancel_requested",
-           "current", "end", "gone_on", "in_place", "leave_behind", "places", "raise_if_cancelled",
+           "current", "end", "gone_on", "in_own_place", "in_place", "leave_behind", "places", "raise_if_cancelled",
            "request_cancel", "running", "until_stopped", "wait_for_place"]

@@ -154,6 +154,34 @@ def test_the_store_keeps_the_grade_and_refuses_a_failing_plugin(local):
             [{"args": {"text": "a"}, "expect": {"count": 9}}]).encode()}))
 
 
+def test_what_cannot_be_kept_is_refused_before_its_tests_run(local, monkeypatch):
+    """Stage 392: the tests take up to three minutes of the sandbox."""
+    kept = user_skills.create(user(ALICE), package())
+    ran = len(local.calls)
+    with pytest.raises(user_skills.Conflict):
+        user_skills.create(user(ALICE), package())
+    with pytest.raises(user_skills.NotFound):
+        user_skills.update(user(BOB), kept["id"], package())
+    monkeypatch.setenv("AGENT_SKILLS_MAX_PER_USER", "1")
+    with pytest.raises(user_skills.LimitReached):
+        user_skills.create(user(ALICE), package(manifest={"name": "word-count-two"}))
+    assert len(local.calls) == ran
+
+
+def test_the_tests_of_a_tool_run_in_a_place_of_its_owners_turns(local, monkeypatch):
+    from agent_runtime import turn_control
+
+    monkeypatch.setenv("AGENT_MAX_TURNS_PER_USER", "1")
+    monkeypatch.setattr(turn_control, "_TURNS", {})
+    monkeypatch.setattr(turn_control, "PATIENCE_S", 0)
+    with turn_control.in_place(ALICE):
+        with pytest.raises(user_skills.Busy, match="Try again"):
+            user_skills.create(user(ALICE), package())
+        assert not local.calls
+        user_skills.create(user(BOB), package())                 # nobody waits for somebody else's turn
+    user_skills.create(user(ALICE), package())
+
+
 def test_a_grade_three_plugin_is_kept_but_not_listed(local):
     rec = user_skills.create(user(ALICE), package(**{"tests.json": json.dumps([{"args": {"text": "x"}}]).encode()}))
     assert rec["verification"]["grade"] == 3

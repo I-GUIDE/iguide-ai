@@ -138,6 +138,7 @@ same feature and are not.
 | `AGENT_MAX_TURNS_PER_USER` | 3 | the same, of one signed-in user |
 
 The other turns wait in order, and their pages say so. When 32 wait, the next is told that the agent is busy.
+A button that runs a tool, and the test run of a tool that somebody stores, count as turns. They give up after 20 seconds without a place.
 Choose the numbers by what the machine and the model provider carry, not by the threads: the page's requests
 wait on at most 40 of the server's 64. A client that sends no `turnKey` is different. Its response holds a thread for as long as its
 turn works or waits. So with such clients and more than about 24 places, raise `--threads` too (the `CMD` of `rag_pipeline/Dockerfile`, and

@@ -76,7 +76,7 @@ python3 -m pytest MCP_server/ -q
 
 CI runs all three, and every check of the page (stage 390).
 
-Baseline is **8215 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8220 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every
@@ -1470,6 +1470,7 @@ whoever reads it, its events go to a numbered log, and the page reads that log f
   plugin that adds something for an event replaces what the same turn added before (`TurnCtx.key`,
   as `autoapprove` does), and one that loads something for it keeps the order (`inOrder`, the map).
 - **What runs a turn takes a place for it** (`turn_control.in_place`), or it escapes `AGENT_MAX_TURNS`.
+  So does what a request starts by itself and may take long, as a button does (`in_own_place`, stage 392).
   A turn that waits is told so by a `status` event with a `message`; the page shows no other status.
 - **A response that stays open holds one of its server's 64 threads.** Bound how many there can be, as
   `MAX_READERS` does, so that `/health` always has one; before that the watchdog restarted a server

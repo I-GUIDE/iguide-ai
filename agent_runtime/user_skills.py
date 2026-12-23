@@ -50,7 +50,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from agent_runtime import access, catalogue
-from agent_runtime.catalogue import (Conflict, Invalid, LimitReached, NotFound, NotOpen, OneWriter, SignInRequired,
+from agent_runtime.catalogue import (Busy, Conflict, Invalid, LimitReached, NotFound, NotOpen, OneWriter, SignInRequired,
                                      StoreError as SkillStoreError, digest as _digest, now as _now,
                                      read_json as _read_json, write_json as _write_json)
 from agent_runtime.file_store import storage_root
@@ -1071,7 +1071,7 @@ def _refuse_unless_ok(checked: Mapping[str, Any]) -> None:
         raise Invalid(f"the {kind} did not pass the checks: " + "; ".join(errors), checked["issues"])
 
 
-def _verify(checked: Mapping[str, Any], files: Mapping[str, bytes]) -> Optional[Dict[str, Any]]:
+def _verify(checked: Mapping[str, Any], files: Mapping[str, bytes], uid: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """A plugin's tests, run by the host in the sandbox before it is kept (stage 121). A failing
     case refuses it with the results. None for a skill, which runs no code."""
     if checked.get("kind") != "plugin":
@@ -1085,9 +1085,13 @@ def _verify(checked: Mapping[str, Any], files: Mapping[str, bytes]) -> Optional[
         # read in the checks.
         # Nothing runs, so it is graded as checked values are, and can be listed.
         return {"grade": 2, "ran_at": _now(), "cases": [], "data_only": True}
-    from agent_runtime import sandboxed_plugins
+    from agent_runtime import sandboxed_plugins, turn_control
 
-    report = sandboxed_plugins.run_tests(files)
+    try:
+        with turn_control.in_own_place(uid):         # up to three minutes of the sandbox (stage 392)
+            report = sandboxed_plugins.run_tests(files)
+    except turn_control.TooManyTurns as exc:
+        raise Busy(str(exc)) from None
     if not report.get("ok"):
         failed = [r for r in report.get("results") or [] if not r.get("ok")]
         issues = [{"level": "error", "message": f"test {r.get('name')}: "
@@ -1130,14 +1134,19 @@ def create(user: Any, files: Mapping[str, bytes], *, author: str = "",
     uid = _require_user(user, "create")
     checked = check(files)
     _refuse_unless_ok(checked)
-    verification = _verify(checked, files)
-    with _locked():
+
+    def room() -> None:
         mine = [r for r in _all_defs() if r.get("owner_id") == uid]
         if len(mine) >= max_skills_per_user():
             raise LimitReached(f"an account keeps at most {max_skills_per_user()} skills")
         if any(r.get("name") == checked["name"] for r in mine):
             raise Conflict(f"you already have a skill named {checked['name']!r}; edit it, or "
                            "give this one another name")
+
+    room()                                           # before its tests run, and again before it is kept
+    verification = _verify(checked, files, uid)
+    with _locked():
+        room()
         skill_id = f"sk_{secrets.token_hex(6)}"
         version = _store_version(skill_id, checked["name"], files)
         # The platform gives a caller an id and a role, not a name, and the id (a CILogon URL)
@@ -1171,7 +1180,8 @@ def update(user: Any, skill_id: str, files: Mapping[str, bytes],
     uid = _require_user(user, "create")
     checked = check(files)
     _refuse_unless_ok(checked)
-    verification = _verify(checked, files)
+    _owned(skill_id, user)
+    verification = _verify(checked, files, uid)
     with _locked():
         record = _owned(skill_id, user)
         if checked["name"] != record.get("name") and any(

@@ -88,6 +88,10 @@ class LimitReached(StoreError):
     status = 413
 
 
+class Busy(StoreError):
+    status = 503
+
+
 # --- files both stores keep --------------------------------------------------------------------
 
 def now() -> str:

@@ -166,3 +166,31 @@ def test_a_turn_that_is_left_as_it_begins_gives_its_place_back(strategy):
 def test_an_unstreamed_turn_has_a_place_too(strategy):
     graph_runtime.run_agent_query(ASKED)
     assert strategy == [(ASKED, {"working": 1, "waiting": 0})] and tc.running() == 0
+
+
+# --- what a user starts outside a turn (stage 392) ------------------------------------------------
+
+def test_a_button_waits_a_little_for_a_place_and_then_says_why(monkeypatch):
+    mine, waits = asks("ana")
+    assert has_place(waits)
+    monkeypatch.setattr(tc, "PATIENCE_S", 0.1)
+    never = threading.Timer(10, tc.end, [mine])     # so that waiting for ever fails here and does not hang
+    never.start()
+    with pytest.raises(tc.TooManyTurns, match=r"busy \(waiting for one of your other conversations to finish\)"):
+        with tc.in_own_place("ana"):
+            raise AssertionError("it ran without a place")
+    never.cancel()
+    with tc.in_own_place("ben"):
+        assert tc.places() == {"working": 2, "waiting": 0}
+    assert tc.places() == {"working": 1, "waiting": 0}
+    monkeypatch.setattr(tc, "PATIENCE_S", 30.0)
+    threading.Timer(0.05, tc.end, [mine]).start()
+    with tc.in_own_place("ana"):
+        assert tc.places() == {"working": 1, "waiting": 0}
+
+
+def test_what_a_turn_starts_uses_the_place_of_the_turn():
+    mine, waits = asks("ana")
+    assert has_place(waits)
+    with tc.bound(mine), tc.in_own_place("ana"):
+        assert tc.running() == 1

@@ -194,3 +194,25 @@ def test_the_route_runs_a_button_for_the_callers_conversation(monkeypatch):
     bad = c.post("/agent/plugins/echo/run", json={"tool": "other_tool", "args": {}, "threadId": "t-1"})
     assert bad.status_code == 404 and "declares no button" in bad.get_json()["error"]
     assert c.post("/agent/plugins/echo/run", json={"tool": "echo", "args": {"text": "x"}}).status_code == 400
+
+
+def test_a_button_runs_in_a_place_of_its_users_turns(monkeypatch):
+    """Stage 392: any number of buttons could run at once, beside the turns that are counted."""
+    from agent_runtime import turn_control
+    from api import server
+
+    monkeypatch.setenv("AGENT_MODE", "local")
+    monkeypatch.delenv("AGENT_CHAT_API_KEY", raising=False)
+    monkeypatch.setenv("AGENT_MAX_TURNS", "1")
+    monkeypatch.setattr(turn_control, "_TURNS", {})
+    monkeypatch.setattr(turn_control, "PATIENCE_S", 0)
+    places = []
+    _registry(monkeypatch, guard=lambda call: places.append(turn_control.places()["working"]))
+    press = {"tool": "echo", "args": {"text": "hi"}, "threadId": "t-1"}
+    c = server.app.test_client()
+    assert c.post("/agent/plugins/echo/run", json=press).get_json()["status"] == "ran"
+    assert places == [1] and turn_control.running() == 0
+    with turn_control.in_place(None):
+        r = c.post("/agent/plugins/echo/run", json=press)
+    assert (r.status_code, r.get_json()["reason"]) == (503, "busy") and "Try again" in r.get_json()["error"]
+    assert places == [1]

@@ -28,6 +28,7 @@ def make_blueprint(caller: Caller) -> Blueprint:
     """The skill routes. *caller* returns ``(user, None)`` or ``(None, response)``, as
     ``api.server._examples_caller`` does."""
     from agent_runtime import catalogue, skill_sources, user_skills
+    from gateway import pause
 
     bp = Blueprint("skills", __name__)
 
@@ -37,7 +38,8 @@ def make_blueprint(caller: Caller) -> Blueprint:
             if refused:
                 return refused
             try:
-                return handler(user, *args, **kwargs)
+                with pause.answering():              # an update waits for a tool whose tests run
+                    return handler(user, *args, **kwargs)
             except user_skills.SkillStoreError as exc:
                 return refusal(exc)
             except skill_sources.SourceError as exc:
