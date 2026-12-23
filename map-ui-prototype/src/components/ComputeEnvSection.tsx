@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { AgentConfig } from '../agentClient';
 import {
   type ComputeEnv, type EnvChange, type Level, addKey, buildPending, buildWords, fetchComputeEnv, keyTarget,
-  parsePackages, rebuildPackages, removeKey, saveComputeEnv,
+  nothingToChoose, parsePackages, rebuildPackages, removeKey, saveComputeEnv,
 } from '../computeEnv';
 
 // The user's compute environment in the Tools tab (stage 124): how much network their code runs
@@ -12,16 +12,31 @@ import {
 // Keys (stage 294): a key the user saves for a host is sealed for the network proxy by the agent
 // and never shown again; the proxy adds it to the run's HTTPS requests to that host.
 // Packages (stage 295): the user's own pip packages and setup script, built once into a cache
-// every one of their runs mounts. Shown whatever the network ceiling, since builds use the
-// package registries, which every level allows.
+// every one of their runs mounts, where the agent says it builds one.
+// Where code has no network there is nothing here to set, and the section is not shown (stage 368).
 
 export function ComputeEnvSection({ cfg, live }: { cfg: AgentConfig; live: boolean }) {
   const [env, setEnv] = useState<ComputeEnv | null | undefined>(undefined);
+  const refresh = useCallback(() => { if (live) fetchComputeEnv(cfg).then(setEnv); else setEnv(null); }, [cfg, live]);
+  useEffect(() => { refresh(); }, [refresh]);
+  // Not before the answer: a section that turns out to have nothing to set would show for a moment and go.
+  if (env === undefined || (env && nothingToChoose(env))) return null;
+  return (
+    <>
+      <h3 className="plugin-section">Compute environment</h3>
+      {!live ? <p className="pluginempty">Connect to a live agent to see your compute environment.</p>
+        : env === null ? <p className="pluginempty">The compute environment could not be read from the agent.</p>
+        : <Settings cfg={cfg} env={env} setEnv={setEnv} refresh={refresh} />}
+    </>
+  );
+}
+
+function Settings({ cfg, env, setEnv, refresh }: {
+  cfg: AgentConfig; env: ComputeEnv; setEnv: (env: ComputeEnv) => void; refresh: () => void;
+}) {
   const [host, setHost] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
-  const refresh = useCallback(() => { if (live) fetchComputeEnv(cfg).then(setEnv); else setEnv(null); }, [cfg, live]);
-  useEffect(() => { refresh(); }, [refresh]);
 
   const save = async (change: EnvChange, done: string) => {
     setError(''); setNote('');
@@ -49,9 +64,6 @@ export function ComputeEnvSection({ cfg, live }: { cfg: AgentConfig; live: boole
     try { setEnv(await removeKey(cfg, h)); setNote(`Removed the key for ${h}.`); }
     catch (e: any) { setError(String(e?.message || e)); }
   };
-  if (!live) return <p className="pluginempty">Connect to a live agent to see your compute environment.</p>;
-  if (env === undefined) return <p className="pluginempty">Loading your compute environment…</p>;
-  if (env === null) return <p className="pluginempty">The compute environment could not be read from the agent.</p>;
   const packages = env.canEdit && env.build?.state !== 'unsupported'
     ? <PackagesBlock env={env} save={save} rebuild={async () => {
         setError(''); setNote('');
@@ -62,7 +74,7 @@ export function ComputeEnvSection({ cfg, live }: { cfg: AgentConfig; live: boole
   if (env.ceiling === 'off') {
     return (
       <>
-        <p className="plugin-when">Code runs offline on this deployment (packages still install), so there is no network to choose.</p>
+        <p className="plugin-when">This deployment has no network levels to choose from.</p>
         {note && <p className="plugin-when skill-note" role="status">{note}</p>}
         {error && <p className="skill-error" role="alert">{error}</p>}
         {packages}

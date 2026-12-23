@@ -1,6 +1,6 @@
 // Keys (stage 294) and packages (stage 295) in the compute environment, as the client sends them and the panel names them.
 // Run: npm run check:computeenv
-import { addKey, buildPending, buildWords, keyTarget, parsePackages, rebuildPackages, removeKey, saveComputeEnv } from './computeEnv';
+import { addKey, buildPending, buildWords, keyTarget, nothingToChoose, parsePackages, rebuildPackages, removeKey, saveComputeEnv } from './computeEnv';
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -22,6 +22,13 @@ eq('an unsupported backend says why', buildWords({ state: 'unsupported', reason:
 eq('the panel asks again only while a build is pending',
   (['building', 'due', 'stale', 'ready', 'failed', 'none'] as const).map((state) => buildPending({ state })),
   [true, true, true, false, false, false]);
+
+const no = { state: 'unsupported' as const }, none = { state: 'none' as const };
+eq('nothing to set where code has no network, a level or packages of your own where it has one, or where packages are built',
+  [nothingToChoose({ ceiling: 'off', canEdit: true, build: no }), nothingToChoose({ ceiling: 'off', canEdit: false, build: none }),
+   nothingToChoose({ ceiling: 'off', canEdit: true, build: none }), nothingToChoose({ ceiling: 'packages', canEdit: true, build: no }),
+   nothingToChoose({ ceiling: 'geodata', canEdit: false, build: none })],
+  [true, true, false, false, false]);
 
 const sent: { url: string; method?: string; body?: unknown }[] = [];
 (globalThis as any).fetch = async (url: string, init: RequestInit = {}) => {

@@ -5,7 +5,8 @@ cache key moves with every input; the status walks none, due, ready, stale and f
 writes its marker only on success, refuses a cache over the size cap, and removes older builds;
 a run's argv without a cache is the one it was, and with one mounts it read-only after
 everything else on PYTHONPATH; a run drops the packages the cache already holds; the service
-and local backends have no cache; the routes start a build; the prompt names ready packages.
+and local backends have no cache, and nor has a deployment whose code has no network; the routes
+start a build; the prompt names ready packages.
 """
 from __future__ import annotations
 
@@ -25,8 +26,10 @@ ALICE = identity.User(id="http://cilogon.org/serverE/users/137206", role=4)
 def env(monkeypatch, tmp_path):
     monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path / "store"))
     monkeypatch.setenv(ce.WORK_ROOT_ENV, str(tmp_path / "work"))
-    monkeypatch.delenv("AGENT_CODE_EXEC_EGRESS", raising=False)
-    monkeypatch.delenv("AGENT_CODE_EXEC_SERVICE_URL", raising=False)
+    monkeypatch.setenv("AGENT_CODE_EXEC_EGRESS", "packages")
+    monkeypatch.setenv("AGENT_CODE_EXEC_EGRESS_SECRET", "s3cret-for-tests")
+    for name in ("AGENT_CODE_EXEC_SERVICE_URL", "AGENT_CODE_EXEC_NETWORK", "AGENT_CODE_EXEC_EGRESS_PROFILES"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(up, "_LOCKS", {})
 
 
@@ -241,14 +244,37 @@ def test_a_run_with_nothing_built_starts_a_build_and_does_not_wait(docker, monke
     assert started == [ALICE]
 
 
+def _has_no_cache(ex, why):
+    assert up.supported(ex) is False and why in up.unsupported(ex)
+    assert up.ready(ex, ALICE) is None
+    for got in (up.status(ex, ALICE), up.build(ex, ALICE)):
+        assert got["state"] == "unsupported" and why in got["reason"]
+
+
 def test_the_other_backends_have_no_cache(monkeypatch):
     compute_env.save(ALICE, packages=["rasterstats"])
     service = ce.ServiceCodeExecutor.__new__(ce.ServiceCodeExecutor)
     for ex in (ce.LocalSubprocessExecutor(), service, None):
-        assert up.supported(ex) is False
-        assert up.ready(ex, ALICE) is None
-        assert up.status(ex, ALICE)["state"] == "unsupported"
-        assert up.build(ex, ALICE)["state"] == "unsupported"
+        _has_no_cache(ex, "does not mount")
+
+
+def test_where_code_has_no_network_there_is_no_cache(docker, monkeypatch):
+    """The script and a package's own build run code with a network (stage 368). What was built while
+    code had one is not used either."""
+    fake = FakeBuild()
+    monkeypatch.setattr(ce.fork_safe, "run", fake)
+    monkeypatch.setattr(identity, "personal_user", lambda: ALICE)
+    compute_env.save(ALICE, packages=["rasterstats"], setup="echo hi")
+    up.build(docker, ALICE)
+    assert up.for_run(docker) is not None and len(fake.argvs) == 1
+    monkeypatch.setenv("AGENT_CODE_EXEC_EGRESS", "off")
+    _has_no_cache(docker, "gives code no network")
+    with monkeypatch.context() as mp:
+        mp.setattr(up.threading, "Thread", lambda *a, **kw: pytest.fail("a build was started"))
+        assert up.for_run(docker) is None and len(fake.argvs) == 1
+    monkeypatch.setenv("AGENT_MODE", "local")
+    monkeypatch.setenv("AGENT_CODE_EXEC_NETWORK", "1")
+    assert up.unsupported(docker) is None, "a developer's own machine, where runs have its network"
 
 
 # --- the panel and the prompt --------------------------------------------------

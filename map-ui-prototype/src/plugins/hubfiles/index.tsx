@@ -11,6 +11,7 @@ import { useShell } from '../../shell/ShellContext';
 import { createStore, useStore } from '../../shell/store';
 import type { FrontendPlugin } from '../../shell/plugin';
 import { HubBrowser } from '../notebook/HubBrowser';
+import { NO_HUB } from '../notebook/hub';
 import { Icon } from '../notebook/icons';
 import { notes } from '../notebook/model';
 import { loadPanel, nbStore } from '../notebook/store';
@@ -32,9 +33,7 @@ function HubFilesSidebar() {
       {notes(hubPanel).map((t) => <p key={t} className="hubfiles-note">{t}</p>)}
       {!shell.live ? <p className="hubfiles-note">The hub's files need the live agent.</p>
         : hubPanel ? <HubBrowser closable={false} compact />
-        : <p className="hubfiles-note">{loaded
-            ? 'The agent does not offer the hub\'s files here: they need the hub configured, in local or dev mode.'
-            : 'Asking the agent…'}</p>}
+        : <p className="hubfiles-note">{loaded ? NO_HUB : 'Asking the agent…'}</p>}
     </div>
   );
 }
@@ -42,10 +41,11 @@ function HubFilesSidebar() {
 // --- the conversation's code on the hub (stage 193.9) ------------------------------------------
 //
 // A toggle on the composer: while it is on for a conversation, each turn sends `codeOnHub`, and
-// the agent runs that conversation's code on the user's JupyterHub (hub_run_code, each run asked)
-// instead of the sandbox. Only the user's toggle chooses it; the agent cannot. It is saved with the
-// conversation (stage 362). Before that a reload switched it off without a word: the code went to the
-// sandbox again, and a run the user had just approved had no tool to make it.
+// the agent runs all of that conversation's code on the user's JupyterHub (hub_run_code, each run
+// asked) instead of the sandbox. While it is off the agent may still ask for a run there, for code
+// that needs what the sandbox does not have, a network above all (stage 368). It is saved with the
+// conversation (stage 362). Before that a reload switched it off without a word, and the code went
+// to the sandbox again.
 
 interface CodeOnHub { byThread: Record<string, boolean>; thread: string }
 export const codeOnHub = createStore<CodeOnHub>({ byThread: {}, thread: '' });

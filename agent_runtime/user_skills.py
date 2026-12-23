@@ -849,6 +849,15 @@ def installed_panel(user: Any, skill_id: str) -> Tuple[Dict[str, Any], Dict[str,
 #: What the card says about a plugin's declared hosts (stage 254).
 NETWORK_CARD = ("Its code fetches from these hosts. Installing it allows none of them: it reaches "
                 "one only if your network settings already allow it, or after you approve it.")
+#: The same where code has no network, so that there is nothing to allow or approve (stage 368).
+OFFLINE_CARD = ("Its code fetches from these hosts. Code has no network here, so in the sandbox it reaches "
+                "none of them.")
+
+
+def _network_card() -> str:
+    from agent_runtime import compute_env
+
+    return OFFLINE_CARD if compute_env.ceiling() == "off" else NETWORK_CARD
 
 
 def _hosts(record: Mapping[str, Any]) -> List[str]:
@@ -909,7 +918,7 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
             from agent_runtime import sandboxed_plugins
 
             out["runsOn"] = (install or {}).get("runs_on") or sandboxed_plugins.SANDBOX
-            out["runsOnChoices"] = (sandboxed_plugins.runners_available() if mine
+            out["runsOnChoices"] = (sandboxed_plugins.runners_available(user) if mine
                                     else [sandboxed_plugins.SANDBOX])
         out["verification"] = record.get("verification") or {}
         out["draft"] = bool(record.get("draft"))
@@ -928,7 +937,7 @@ def view(record: Mapping[str, Any], user: Any, *, full: bool = False) -> Dict[st
         if record.get("skills"):
             out["skills"] = record["skills"]
         if record.get("network") or have.get("network"):
-            out["network"] = {"hosts": _hosts(record), "allows": NETWORK_CARD}
+            out["network"] = {"hosts": _hosts(record), "allows": _network_card()}
             if install:
                 # For the plugin's settings page (stage 193.12): the hosts of the version they installed,
                 # which can be others, their grants for it and what each host reaches now.

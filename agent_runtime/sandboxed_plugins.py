@@ -901,9 +901,13 @@ def register_runner(name: str, run: Any, available: Any) -> None:
     RUNNERS[name] = (run, available)
 
 
-def runners_available() -> List[str]:
+def runners_available(user: Any = None) -> List[str]:
     """Where the caller's own plugins may run now: the sandbox, and each runner whose
-    ``available()`` answers yes."""
+    ``available()`` answers yes. *user* is the caller on a route, where no turn says who asks: the page never
+    offered a JupyterHub that is reached as each user (stage 368)."""
+    from agent_runtime import identity
+
+    asked_for = identity.set_user(user) if user is not None else None
     out = [SANDBOX]
     for name, (_run, available) in sorted(RUNNERS.items()):
         try:
@@ -911,6 +915,8 @@ def runners_available() -> List[str]:
                 out.append(name)
         except Exception:  # noqa: BLE001 - a runner that cannot say is not offered
             logger.debug("runner %s: availability unknown", name, exc_info=True)
+    if asked_for is not None:
+        identity.reset_user(asked_for)
     return out
 
 
@@ -979,15 +985,17 @@ def make_tool(record: Mapping[str, Any], files: Mapping[str, bytes], session: Op
             network = {"level": "the network of where it ran", "ran_on": where}
             result = RUNNERS[where][0](code, staging, requirements, session, tool["name"], RUN_SECONDS)
         rows = _parse(result.stdout)
+        # It looked for a network, and the sandbox has none (stage 368): said beside its own words.
+        offline = {"no_network": True} if getattr(result, "no_network", False) else {}
         if not rows:
             return json.dumps({"ok": False, "untrusted": mark,
                                "error": result.error or "the plugin printed no result",
                                "stderr": (result.stderr or "")[-2000:],
-                               **({"network": network} if network else {})})
+                               **({"network": network} if network else {}), **offline})
         row = rows[0]
         artifacts = [a for a in (result.artifacts or []) if isinstance(a, dict) and a.get("kind") != "source"]
         out: Dict[str, Any] = {"ok": bool(row.get("ok", "error" not in row)), "plugin": who,
-                               "verified": verification.get("grade"), "untrusted": mark}
+                               "verified": verification.get("grade"), "untrusted": mark, **offline}
         if where != SANDBOX:
             out["ran_on"] = where
         if network:

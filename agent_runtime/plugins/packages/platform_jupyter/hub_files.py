@@ -331,13 +331,12 @@ def tools(session: str, hub_factory: Any = None) -> List[Any]:
 
     from agent_runtime.tool_args import accept_null_defaults
 
-    from . import settings
+    from . import NO_SIGN_IN, settings
 
     def _hub() -> Hub:
         got = settings()            # may raise HubError: the hub refused this caller's sign-in
         if got is None:
-            raise HubFilesError("the hub is reached as you, and this request carries no platform "
-                                "sign-in; sign in to the platform and try again")
+            raise HubFilesError(f"{NO_SIGN_IN}; sign in to the platform and try again")
         url, user, token = got
         return hub_factory(url, user, token) if hub_factory else Hub(url, user, token)
 
@@ -376,9 +375,8 @@ def tools(session: str, hub_factory: Any = None) -> List[Any]:
 
     # Software beyond pip, in the user's home, as a kernel (stage 193.10).
     project.append(hub_conda.tool_def(lambda op, **args: run(op, session, **args)))
-    if hub_run.on():
-        # The user chose the hub for this conversation's code (stage 193.9).
-        project.append(hub_run.tool(lambda op, **args: run(op, session, **args)))
+    # Code that needs what the sandbox does not have, a network above all (stages 193.9 and 368).
+    project.append(hub_run.tool(lambda op, **args: run(op, session, **args)))
     return project + [
         StructuredTool.from_function(
             func=accept_null_defaults(hub_files), name=LIST_TOOL,

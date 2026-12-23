@@ -160,6 +160,7 @@ SETTINGS: Dict[str, Callable[[Any], str]] = {
     "AGENT_CODE_EXEC_EGRESS_MAX_REQUESTS": _number(1),
     "AGENT_CODE_EXEC_EGRESS_MAX_MB": _number(1),
     "AGENT_CODE_EXEC_EGRESS_PER_MINUTE": _number(1),
+    "AGENT_NOTEBOOK_KERNEL": _one_of("sandbox", "hub"),
     "AGENT_NOTEBOOK_KERNELS_MAX": _number(1),
     "AGENT_NOTEBOOK_KERNEL_IDLE_S": _number(60, whole=False),
     # What a person may keep, and for how long.

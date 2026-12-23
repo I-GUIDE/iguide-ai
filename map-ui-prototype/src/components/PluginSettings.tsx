@@ -5,9 +5,9 @@
 //   uses in a turn, the stream events it sends and the request fields it reads, and what turns it
 //   on in this deployment;
 // - a skill or user plugin: on or off for you, the version you installed and an update, where its
-//   calls run (the sandbox, or your JupyterHub for your own), the network hosts it declared with a
-//   switch per host to allow it for this plugin only, and what it can do (its tool, guards, check,
-//   view and panel).
+//   calls run (the sandbox, or your JupyterHub for your own), the network hosts it declared, with a
+//   switch per host to allow it for this plugin only where code has a network, and what it can do
+//   (its tool, guards, check, view and panel).
 //
 // It changes nothing the server does not already let the row change, plus the per-plugin network
 // grant (PUT /agent/skills/<id>/hosts), which never goes past the user's level or the deployment's.
@@ -16,7 +16,7 @@ import type { AgentConfig, PluginRow } from '../agentClient';
 import { fetchPlugins } from '../agentClient';
 import { createStore, useStore } from '../shell/store';
 import {
-  type SkillView, getSkill, installSkill, setSkillHosts, setSkillOn, setSkillRunsOn, uninstallSkill,
+  type SkillView, getSkill, installSkill, networkWords, setSkillHosts, setSkillOn, setSkillRunsOn, uninstallSkill,
 } from '../skills';
 import { rowControl } from '../toolControls';
 import { type ToolSwitches, fetchToolSwitches, setToolSwitch } from '../toolSwitches';
@@ -141,6 +141,8 @@ function SkillSettings({ cfg, id }: { cfg: AgentConfig; id: string }) {
     if ((status.reachable || []).includes(h)) return 'reachable through your network settings';
     return status.why ? `not reachable: ${status.why}` : 'not reachable';
   };
+  const network = networkWords(skill);
+  const some = network.choose && hosts.length > 0;
   const runners = (skill.runsOnChoices || []).filter((r) => r !== 'sandbox');
   return (
     <>
@@ -182,20 +184,19 @@ function SkillSettings({ cfg, id }: { cfg: AgentConfig; id: string }) {
           <p className="plugin-when">{skill.runsOn && skill.runsOn !== 'sandbox'
             ? `Its calls run on ${RUNNER_LABEL[skill.runsOn] || skill.runsOn}, as you, with that server's packages, files and network. Its tests, guards and checks still run in the sandbox.`
             : skill.mine
-              ? (runners.length ? 'In the sandbox: no network but the hosts below, a read-only system, one container per call.'
-                                : 'In the sandbox. Your JupyterHub is not reachable from this agent right now, so it is the only place offered.')
-              : 'In the sandbox, because it is someone else\'s plugin: there the network it declared is all it reaches.'}</p>
+              ? (runners.length ? `In the sandbox: no network${some ? ' but the hosts below' : ''}, a read-only system, one container per call.`
+                                : 'In the sandbox, the only place where this agent can run it for you now.')
+              : `In the sandbox, because it is someone else's plugin.${some ? ' There the hosts below are all it can reach.' : ''}`}</p>
         </Section>
       )}
       {hosts.length > 0 && (
         <Section title="Network">
-          <p className="plugin-when">It declared these hosts. Allowing one here lets this plugin reach it, and nothing else does;
-            it never goes past your own network level or the deployment's.</p>
+          <p className="plugin-when">{network.says}</p>
           <ul className="psettings-list">
             {hosts.map((h) => (
               <li key={h} className="psettings-host">
                 <code>{h}</code>
-                {skill.installed && (
+                {network.choose && (
                   <label className="tool-switch">
                     <input type="checkbox" role="switch" checked={allowed.has(h)} disabled={busy}
                            aria-label={`Allow ${h} for ${skill.name}`}
@@ -204,7 +205,7 @@ function SkillSettings({ cfg, id }: { cfg: AgentConfig; id: string }) {
                     <span>Allow for this plugin</span>
                   </label>
                 )}
-                {hostState(h) && <span className="plugin-when">{hostState(h)}</span>}
+                {network.choose && hostState(h) && <span className="plugin-when">{hostState(h)}</span>}
               </li>
             ))}
           </ul>

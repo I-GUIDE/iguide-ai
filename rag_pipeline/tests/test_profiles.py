@@ -357,6 +357,8 @@ def _readers():
         "AGENT_CODE_EXEC_EGRESS_MAX_REQUESTS": (7, egress.max_requests, 7),
         "AGENT_CODE_EXEC_EGRESS_MAX_MB": (7, egress.max_mb, 7),
         "AGENT_CODE_EXEC_EGRESS_PER_MINUTE": (7, egress.per_minute, 7),
+        # For someone their hub lets in: for anyone else a kernel starts in the sandbox (test_hub_kernel).
+        "AGENT_NOTEBOOK_KERNEL": ("hub", lambda: _where_a_kernel_starts(live_kernels), "hub"),
         "AGENT_NOTEBOOK_KERNELS_MAX": (2, live_kernels.max_kernels, 2),
         "AGENT_NOTEBOOK_KERNEL_IDLE_S": (60, live_kernels.idle_seconds, 60),
         "AGENT_SKILLS_MAX_PER_USER": (3, user_skills.max_skills_per_user, 3),
@@ -373,6 +375,12 @@ def _readers():
         "AGENT_ADMIN_MAX_RUNS": (4, lambda: admin_run._setting(admin_run.PLACES_ENV, 2, 1), 4),
         "AGENT_ADMIN_AUTO_ROUNDS": (0, admin_run.auto_rounds, 0),
     }
+
+
+def _where_a_kernel_starts(live_kernels):
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(live_kernels.AVAILABLE, "hub", lambda: True)
+        return live_kernels.chosen_backend()
 
 
 def _with(name, value, read):

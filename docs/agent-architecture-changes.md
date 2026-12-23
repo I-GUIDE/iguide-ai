@@ -390,6 +390,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 365 | [A release's rules are in its profile](#stage-365) | 2026-12-22 | What a release allows had no setting (sharing off, invited people, named creators and moderators), or one of about forty environment variables that each service read for itself. The deployment's profile now says who may use the agent, make tools, share them and review them, and holds the limits. A process whose environment says otherwise does not start. Who has no access asks for it on the page, and admins answer in a list of people |
 | 366 | [The core's boundary is a list and a test](#stage-366) | 2026-12-22 | Nothing said which modules are the agent's core, and nothing kept plugins' tools out of them. A test now lists the core's modules, the 40 places where the core still names a plugin's tool, and the 25 where it imports a module from outside. The last two lists can only get shorter |
 | 367 | [What users share goes by one rule](#stage-367) | 2026-12-22 | An owner listed a skill or a tool for everyone alone, a workflow needed an admin, and each kind had its own code and words. Now everyone sees the version a moderator approved, for skills, tools, subagents and workflows. Moderators read what waits in one queue, with what it changes. Two faults went with the old code: a renamed skill left its installers, and an owner's edit changed what others' installed copies did. Packages can name their format |
+| 368 | [Code with a network runs on JupyterHub only](#stage-368) | 2026-12-23 | Notebook kernels, package installs and network access were each built twice, in the sandbox and for JupyterHub. In a release the sandbox has no network now, and a test holds that. The one step that has one, for installing packages, sees none of the user's files and runs nothing of a package. Code that looks for a network is told that there is none, and the agent may propose the run on the user's JupyterHub, where the user approves it. Whoever the hub does not let in works in the sandbox |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -9239,7 +9240,7 @@ The question is which legs of the trifecta each version leaves in one place.
   query can carry data in its text even under the length cap. A capability that returns content
   (a fetched page) brings untrusted text back into the run, as any upload does; the bridge does not
   make that content trusted. And the install phase still has network with uploads already staged
-  (stage 34's open item), for all three versions.
+  (stage 34's open item), for all three versions. (Closed in [stage 368](#stage-368): it sees no upload now.)
 
 ### Stage S49.4 Tests
 
@@ -22144,7 +22145,8 @@ is for the single loop.
 **The user chooses it, per conversation.** A button on the composer (the Hub page plugin) sends
 `codeOnHub: true` with each turn of that conversation, and a banner says what it means. It is a
 declared request field of `platform_jupyter` (`hub_run.read_request`, only the boolean `true`), so
-the server and the gateway front name nothing. The agent cannot turn it on.
+the server and the gateway front name nothing. The agent cannot turn it on. (Since [stage 368](#stage-368)
+it may propose a single run there while the toggle is off, and the user approves or declines that run.)
 
 **While it is on**, the plugin's `restrict` leaves `execute_code` out of the turn, so a run cannot
 land in the sandbox by the model's choice, and `hub_run_code` is bound. A run:
@@ -31616,3 +31618,69 @@ keep both rules alive. A queue for each kind would show a moderator four places 
 tool went through all of it, at the width of a desktop and of a phone. Sixty mistakes were made on purpose, fifty in the rule and ten in what the page says of it, and
 each fails a test. Two had not at first. One showed a line that nothing needed, which is gone, and the other a missing test: an item that is changed while it waits
 keeps its place in the queue.
+
+## Stage 368 — Code with a network runs on JupyterHub only {#stage-368}
+
+**Why.** The design review's seventh change. Notebook kernels, package installs and network access were each built twice, in the sandbox and for JupyterHub. Code
+with a network in the sandbox would need a stronger wall around it (gVisor), and the server has none. The maintainer decided on 2026-12-22 that users' code has a
+network on JupyterHub only. What was built to give the sandbox one stays in the code, switched off. So this stage is about what a release starts, and about what the
+agent and people are told.
+
+**In a release no container with a user's code in it has a network.** `test_sandbox_offline.py` holds that for a run, a live kernel and a user's own tool, under each
+release's profile, with everything else that a network needs set up. The egress proxy has a compose profile of its own now (`egress`). It exits without its secret, so
+beside a gateway with no network for code it restarted for ever.
+
+**Installing a package is the one step with a network**, and it had two faults. The user's files lay beside it, which stages 34 and 49 had left open. And a package that
+has to be built runs its own code while it is installed.
+
+- It sees only the two folders it writes to, and pip takes ready-made packages only (wheels).
+- That costs little. Of 213 packages that code in this field may ask for, 199 have a ready-made file, and 198 of those also get all that they need that way. Three are
+  no package's name. Of the 11 that have to be built, most would not build in this image, or are clients of web services that the sandbox could not reach.
+- pip ends with the same words for a name that nobody has, a package that would have to be built, and a registry it could not reach. The result now says which it was.
+- A wrong name no longer throws away what the conversation had installed before, and a failed install is no longer listed under `installed`.
+
+**A run that looked for a network says first that there is none.** Python and GDAL say "Temporary failure in name resolution" or "Could not resolve host". That
+reads like an outage, so the next run tried another host. A plugin that has another way to the data then says so beside the result, through `result_note`:
+`fetch_public_data` for a file from a public source, and the user's JupyterHub for code that needs a network, or a package that has to be built.
+
+**The agent may propose a run on the user's JupyterHub.** Stage 193.9 gave it `hub_run_code` only after the user had moved the whole conversation's code there with a
+switch. Whoever did not know the switch was left with code that could not work. Now whoever the hub lets in has the tool, and each run asks them, with all of its code. No
+plugin can answer that question for them. The switch means what it did: all of the conversation's code.
+
+**Someone the hub does not let in is someone without a hub**, for ten minutes or until their next platform sign-in. None of its tools are offered, their notebooks run
+in the sandbox, and nobody is asked to approve a run that cannot happen. The hub is asked when something of it is first used, and a notebook then goes on in the
+sandbox within the same call. A hub that is down turns nobody away, and the agent says that it is down.
+
+**A user's own packages and setup script** ([stage 295](#stage-295)) are built only where code has a network, because the script fetches and pip may build there. On a
+release a user installs packages on their JupyterHub.
+
+**The page** has no "Compute environment" where there is nothing to set. A tool's settings say once that the sandbox reaches none of the hosts it declared, and offer
+no switch for them. The guide for people who write tools says the same.
+
+**Seen in a browser**, behind the gateway, with JupyterHub 4.0.2 (the platform's version), real containers, and two people, one of whom the hub turns away. The page was
+1,400 and 390 pixels wide. The model was a script. The same steps on the code before this stage failed in eight places:
+
+| | Before | Now |
+| --- | --- | --- |
+| The one turned away runs a notebook cell | an error | the cell runs, in the sandbox |
+| They open the Hub section | words about their sign-in | there is no hub for them here, and nothing to press |
+| The other one's code needs a network | nothing offered | a run on their hub, with its code, to approve |
+| They open their own tool's settings | the sandbox is the only place offered | their hub is offered too |
+
+**Found by that.** The last row is an older fault. Where the hub is reached as each user, the page never offered to run a user's own tool there (since
+[stage 193.11](#stage-193-11)). The question who asks was answered from the turn, and a page's request is no turn. The person turned away was also asked, on their first try, to
+approve a run that could not happen, and the Hub section showed them the names of settings.
+
+**What it leaves.**
+
+- Whether a real model takes the way to the hub when it should is not measured. There was no model key here, so the script stood in for it.
+- A path like `s3://…` fails in GDAL with words about credentials, not about a network, so that run does not say that there is none.
+- Users without a JupyterHub have no network for their code. `fetch_public_data` still downloads from its list of public sources.
+- Without Docker (`local`, for development only) pip still builds packages from their source, on the developer's own machine.
+
+**Ways not taken.** Taking the sandbox's network out of the code: it is built and measured, and a later release may want it. Building packages in a second step without
+a network: that needs compilers in the image, for eleven packages. Asking the hub before each turn whether it lets someone in: every turn would pay for what few use.
+
+**Tests.** `test_sandbox_offline.py`, and more in the tests of the hub, the notebook, the gateway, the profiles and the package cache. The install step was also run in real
+containers, with the agent starting them itself and through the gateway's code service. The opt-in tests passed on the real hub, and so did those with real kernels.
+Seventy-seven mistakes were made on purpose, nine of them in the page, and each fails a test. Five had not at first, and have one now. Full suite: 7,646 passed, 51 skipped, none failed.

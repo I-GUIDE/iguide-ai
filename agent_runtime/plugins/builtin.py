@@ -284,6 +284,16 @@ def _public_data(ctx):
     return make_public_data_tools()
 
 
+def _public_data_note(call, result, ctx):
+    """After code that looked for a network in the sandbox: how its data can get there (stage 368)."""
+    from agent_runtime import code_execution, public_data_tools
+
+    if not public_data_tools.is_enabled() or code_execution.went_without(result) != "network":
+        return None
+    return ("fetch_public_data downloads a file from the public sources that it lists into this conversation, "
+            "and code reads it from there (execute_code's input_files). It needs no approval.")
+
+
 def _map_control(ctx):
     from agent_runtime.map_control import make_map_control_tools
 
@@ -694,7 +704,7 @@ def builtin_plugins() -> List[Plugin]:
                                   when=_code_exec_on), summary="running code in a sandbox",
                summary_order=150),
         Plugin(id="public_data", describe=PHRASES["public_data"], peers=BOTH, order=210, tools=_public_data,
-               factory="make_public_data_tools",
+               factory="make_public_data_tools", result_note=_public_data_note,
                summary="downloading public data (Census boundaries and tables, USGS elevation, "
                        "OpenStreetMap) from approved sources as files for that code",
                summary_order=160, requires_flag="AGENT_PUBLIC_FETCH"),

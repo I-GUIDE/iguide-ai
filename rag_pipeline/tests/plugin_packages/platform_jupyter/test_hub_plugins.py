@@ -90,6 +90,19 @@ def test_the_hub_is_a_registered_runner_offered_only_where_the_caller_reaches_a_
     assert sp.runners_available() == ["sandbox"]
 
 
+def test_someone_who_reaches_the_hub_as_themselves_is_offered_it_in_the_page(monkeypatch):
+    """On a route no turn says who asks, so it was never offered where the hub is reached as each user (stage 368)."""
+    monkeypatch.setenv("AGENT_MODE", "token")
+    monkeypatch.setenv("AGENT_PLATFORM_JUPYTER_AUTH", "jwt")
+    mine = user_skills.create(user(ALICE), package())
+    choices = lambda who: user_skills.view(mine, who)["runsOnChoices"]  # noqa: E731
+    signed_in = identity.User(id=ALICE, role=4, credential="header.payload.sig")
+    assert choices(signed_in) == ["sandbox", "hub"] and choices(user(ALICE)) == ["sandbox"]
+    assert identity.current_user() is None, "and the request is nobody's again"
+    monkeypatch.setattr(hub_auth, "refused", lambda url, sign_in, *a, **k: "the hub did not accept the platform sign-in")
+    assert choices(signed_in) == ["sandbox"], "whom the hub turned away"
+
+
 def test_only_the_owner_moves_a_plugin_and_only_once_installed():
     mine = user_skills.create(user(ALICE), package())
     assert user_skills.view(mine, user(ALICE))["runsOn"] == "sandbox"

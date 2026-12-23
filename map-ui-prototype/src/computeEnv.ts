@@ -55,6 +55,12 @@ export function buildWords(b: BuildStatus | undefined): string {
   }
 }
 
+/** Whether the deployment leaves this user nothing to set: code has no network here, and then no packages
+ * of their own are built either (stage 368). The section is not shown. */
+export function nothingToChoose(env: Pick<ComputeEnv, 'ceiling' | 'canEdit' | 'build'>): boolean {
+  return env.ceiling === 'off' && (!env.canEdit || env.build?.state === 'unsupported');
+}
+
 /** Whether the panel should ask again shortly (a build is under way or about to start). */
 export function buildPending(b: BuildStatus | undefined): boolean {
   return b?.state === 'building' || b?.state === 'due' || b?.state === 'stale';

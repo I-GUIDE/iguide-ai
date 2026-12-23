@@ -18,6 +18,10 @@ to that host, and never appears in a result, an error or a log line.
 
 **Behind the gateway** (stage 362) the agent has no JWT to sign in with. The front signs in, with
 ``held``, and the agent asks it for the hub token (``gateway/hub_tokens.py``).
+
+**Someone the hub does not let in** (``Refused``, stage 368) is a person without a hub: for ten minutes
+that sign-in counts as none (``refused``), so they are not offered its tools, and their notebooks and
+code run in the sandbox.
 """
 from __future__ import annotations
 
@@ -38,8 +42,15 @@ TOKEN_SECONDS = 3600
 RENEW_BEFORE = 35 * 60
 #: All that this plugin does on the hub: the user's own server, and what runs in it.
 SCOPES = ["read:users!user", "servers!user", "access:servers!user"]
+REFUSED_SECONDS = 600
 _LOCK = threading.Lock()
 _CACHE: Dict[str, Tuple[str, str, float]] = {}   # key -> (hub user, hub token, expires at)
+#: The sign-in presented (its key: the platform's token or a ticket) -> (the hub's answer, until when).
+_REFUSED: Dict[str, Tuple[str, float]] = {}
+
+
+class Refused(HubError):
+    """The hub does not let this person in. One that cannot be reached is a plain ``HubError``."""
 
 
 def cookie_name() -> str:
@@ -53,9 +64,30 @@ def _key(url: str, user_id: str) -> str:
 
 
 def forget() -> None:
-    """Drop every kept hub token (tests)."""
+    """Drop every kept hub token and refusal (tests)."""
     with _LOCK:
         _CACHE.clear()
+        _REFUSED.clear()
+
+
+def presented(user) -> str:
+    """What this caller can sign in at the hub with: the gateway's ticket, or their platform token."""
+    return (user.ticket or user.credential) if user is not None else ""
+
+
+def refused(url: str, sign_in: str, clock=time.time) -> Optional[str]:
+    """What the hub answered, when it refused this very sign-in within the last ten minutes. A new
+    platform token is a new sign-in, so it is tried at once."""
+    with _LOCK:
+        why, until = _REFUSED.get(_key(url, sign_in), ("", 0.0))
+    return why if clock() < until else None
+
+
+def _remember(url: str, sign_in: str, why: str, now: float) -> None:
+    with _LOCK:
+        for old in [k for k, (_, until) in _REFUSED.items() if until <= now]:
+            del _REFUSED[old]
+        _REFUSED[_key(url, sign_in)] = (why, now + REFUSED_SECONDS)
 
 
 def for_caller(url: str, *, session_factory=None, clock=time.time) -> Optional[Tuple[str, str]]:
@@ -65,13 +97,13 @@ def for_caller(url: str, *, session_factory=None, clock=time.time) -> Optional[T
 
     user = identity.current_user()
     if user is not None and user.ticket:
-        return _from_the_gateway(user.ticket)
+        return _from_the_gateway(url, user.ticket, clock())
     if user is None or not user.credential:
         return None
     return held(url, user.id, user.credential, session_factory=session_factory, clock=clock)
 
 
-def _from_the_gateway(ticket: str) -> Tuple[str, str]:
+def _from_the_gateway(url: str, ticket: str, now: float) -> Tuple[str, str]:
     """Asked for each call and kept nowhere here: the front keeps it."""
     import requests
 
@@ -88,8 +120,12 @@ def _from_the_gateway(ticket: str) -> Tuple[str, str]:
         got = answer.json() if answer.headers.get("Content-Type", "").startswith("application/json") else {}
     except (requests.RequestException, ValueError) as exc:
         raise HubError(f"the gateway, which signs you in to the hub, did not answer ({type(exc).__name__})") from None
+    why = str(got.get("error") or f"the gateway made no hub sign-in (HTTP {answer.status_code})")
+    if answer.status_code == 403:
+        _remember(url, ticket, why, now)
+        raise Refused(why)
     if answer.status_code != 200:
-        raise HubError(str(got.get("error") or f"the gateway made no hub sign-in (HTTP {answer.status_code})"))
+        raise HubError(why)
     return str(got["user"]), str(got["token"])
 
 
@@ -104,9 +140,11 @@ def held(url: str, user_id: str, credential: str, *, session_factory=None, clock
         return hit[0], hit[1]
     try:
         name, token = _sign_in(url, credential, session_factory)
-    except HubError:
+    except HubError as exc:
         if hit and left > 60:       # the JWT may have ended since; what it gave is still good
             return hit[0], hit[1]
+        if isinstance(exc, Refused):
+            _remember(url, credential, str(exc), now)
         raise
     with _LOCK:
         _CACHE[key] = (name, token, now + TOKEN_SECONDS)
@@ -121,11 +159,13 @@ def _sign_in(url: str, credential: str, session_factory) -> Tuple[str, str]:
     try:
         r = session.get(f"{url}/hub/login", cookies={cookie_name(): credential},
                         allow_redirects=False, timeout=30)
+        if r.status_code >= 500:       # it is down, or not set up for the platform's token
+            raise HubError(f"the hub at {host} could not sign you in (HTTP {r.status_code})")
         if r.status_code not in (200, 302) or not any(c in session.cookies for c in
                                                        ("jupyterhub-session-id", "jupyterhub-hub-login")):
             where = r.headers.get("location") or f"HTTP {r.status_code}"
-            raise HubError(f"the hub at {host} did not accept the platform sign-in (it answered {where}); "
-                           "sign in to the platform again, or the hub is not set up for it")
+            raise Refused(f"the hub at {host} did not accept the platform sign-in (it answered {where}); "
+                          "sign in to the platform again, or the hub is not set up for it")
         # A hub API call made with the login cookie must look like the hub's own page: it needs the
         # session's _xsrf and a same-origin Referer. The platform's hub (4.x) sets no _xsrf at
         # login, only on a page it serves, so /hub/home is loaded first (measured: without it,

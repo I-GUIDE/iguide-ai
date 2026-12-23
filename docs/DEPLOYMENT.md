@@ -196,7 +196,9 @@ is no gate, so no `checks.json` and no verdict, and their absence is correct rat
 
 ## 8. The gateway's services and their secrets
 
-The gateway is optional. Its services are under compose's `gateway` profile. The headers of
+The gateway is optional. Its services are under compose's `gateway` profile, all but the egress proxy.
+That one has a profile of its own, `egress`, for a deployment that gives code in the sandbox a network
+(`AGENT_CODE_EXEC_EGRESS`). No release does (stage 368). The headers of
 `docker-compose.gateway.yml` and `docker-compose.gateway-secrets.yml` say how to start them and which
 secrets to move out of `.env`. Those go in `gateway.env`, beside `.env` and git-ignored. agent-api is
 never given that file.
@@ -224,7 +226,7 @@ code connects to, does not hold the model keys.
   sets another number. Users' turns come first where both want the processors.
 - **A deployment can hold admin mode to plugins** (stage 355): `"admin": {"scope": "plugin"}` in its profile
   ([section 11](#11-the-releases-rules)). Without it, an admin's change may touch all that can be checked. The page says which.
-- **Users' own keys need a key pair.** `python -m gateway.egress.keys` prints one. The private half
+- **Users' own keys need a key pair**, where code in the sandbox has a network. `python -m gateway.egress.keys` prints one. The private half
   goes in `gateway.env` and the public half in `.env`. Compose already names where the egress proxy
   writes the CA bundle runs trust (`AGENT_CODE_EXEC_EGRESS_CA`, a bind at `/var/lib/iguide-egress-ca`
   shared by `egress-proxy` and `code-exec`); without that shared path the proxy exits at startup once
@@ -267,19 +269,22 @@ rule holds whatever this code does.
 With these settings the agent works on the platform's JupyterHub in the account of whoever is asking: their files, commands, notebook
 kernels and environments (stages 193 and 362). A deployment without them has none of it. Nobody configures an account or a token. The
 user's platform sign-in signs in at the hub, and the hub makes a token for that user's own server, which ends after an hour.
+It is also the only place where users' code has a network (stage 368).
 
 | In `.env` | Value |
 |---|---|
 | `AGENT_PLATFORM_JUPYTER_URL` | the hub's address, such as `https://jupyter.example.org`. It has to be https |
 | `AGENT_PLATFORM_JUPYTER_AUTH` | `jwt` |
 | `AGENT_PLATFORM_JUPYTER_JWT_COOKIE` | the cookie that the hub reads the platform's token from, where it is not the platform's own (`JWT_ACCESS_TOKEN_NAME`) |
-| `AGENT_NOTEBOOK_KERNEL` | `hub`, for notebooks to run there too. Without it they run in the sandbox |
+| `AGENT_NOTEBOOK_KERNEL` | `hub`, for notebooks to run there too. Without it they run in the sandbox. A profile can hold this one ([section 11](#11-the-releases-rules)) |
 
 - **Behind the gateway** the front signs in at the hub, and the agent asks it for the token (`AGENT_GATEWAY_URL`, which compose sets). So
   the front needs the first three as well, and has them where both read `.env`. It also has to reach the hub over the network, as the agent does.
 - **With an agent per user**, `AGENT_POOL_ENV` has to list all of these that are set, and `AGENT_GATEWAY_URL`, which the front then needs too.
 - **The hub** has to accept the platform's token (its JWT authenticator), and let a user make a token that lasts an hour. JupyterHub does
   unless `token_expires_in_max_seconds` is set lower.
+- **Someone the hub does not let in** has no hub here for ten minutes: none of its tools, and their notebooks run in the sandbox. Then the agent
+  tries again. So letting them in at the hub needs no change here. A hub that is down turns nobody away, and the agent says that it is down.
 - `AGENT_PLATFORM_JUPYTER_USER` and `AGENT_PLATFORM_JUPYTER_TOKEN` are the other way: one account that everybody shares, for a test
   account. The tools that work on files and run code refuse it outside local and dev mode.
 
@@ -291,8 +296,9 @@ command, before each run (`hub_shell`, `hub_run_code`, and any file replaced or 
 
 - that question, and that what runs is what was shown (stage 363);
 - the switch "Code on JupyterHub", which moves a conversation's code there;
+- that the agent may propose a run there without the switch, for code that needs a network or a package the sandbox cannot have (stage 368);
 - `auto_approve`, a plugin that a user may install, which answers that question for commands it takes for harmless, or for almost all at
-  the level that the user confirms. `AGENT_PLUGINS_DISABLED=auto_approve` leaves it out.
+  the level that the user confirms. It never answers for code (`hub_run_code`). `AGENT_PLUGINS_DISABLED=auto_approve` leaves it out.
 
 ## 11. The release's rules
 

@@ -126,6 +126,25 @@ export interface SkillView {
   source?: SkillSource;
 }
 
+/** What a tool's settings say about the hosts it declared, and whether they can be allowed one by one. Not where
+ *  the sandbox has no network to give, and not for a tool that runs elsewhere (stage 368). */
+export function networkWords(skill: Pick<SkillView, 'network' | 'installed' | 'runsOn' | 'runsOnChoices'>): { says: string; choose: boolean } {
+  const why = skill.network?.status?.why;
+  if (!skill.installed) return { says: skill.network?.allows || '', choose: false };
+  if (skill.runsOn && skill.runsOn !== 'sandbox') {
+    return { says: 'It declared these hosts. Where it runs now it has that server\'s network, and they do not limit it.', choose: false };
+  }
+  if (why) {
+    const hub = (skill.runsOnChoices || []).includes('hub') ? ' It has a network when it runs on your JupyterHub.' : '';
+    return { says: `It declared these hosts. In the sandbox it reaches none of them: ${why}.${hub}`, choose: false };
+  }
+  return {
+    says: 'It declared these hosts. Allowing one here lets this plugin reach it, and nothing else does; '
+      + 'it never goes past your own network level or the deployment\'s.',
+    choose: true,
+  };
+}
+
 export interface SkillSource {
   kind: 'upload' | 'github';
   repo?: string;

@@ -130,7 +130,7 @@ def _services(name: str) -> dict:
 
 def test_every_gateway_service_in_compose_is_started_with_its_own_secrets():
     gateway = {n: s for n, s in _services("docker-compose.yml").items()
-               if "gateway" in (s.get("profiles") or [])}
+               if {"gateway", "egress"} & set(s.get("profiles") or [])}
     # Given no file and no variable, so it holds no secret to start without (stage 342).
     assert not {"env_file", "environment"} & set(gateway.pop("shared-files"))
     assert set(gateway) == set(own_secrets.READS)

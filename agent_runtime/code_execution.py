@@ -39,7 +39,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Collection, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Set, Tuple
 
 from agent_runtime.extraction_flag import extraction_enabled
 # Children are started through fork_safe, never subprocess directly: on macOS a fork of this
@@ -101,6 +101,11 @@ DEPS_DIRNAME = ".deps"
 # rather than the small in-container tmpfs, so installing big wheels (numpy/matplotlib)
 # doesn't run out of space.
 PIPTMP_DIRNAME = ".piptmp"
+# The install container has network, so pip takes ready-made packages only (stage 368). To build
+# one from source it would run the package's own code there.
+WHEELS_ONLY = "--only-binary=:all:"
+#: ``ExecResult.error`` of a run whose packages could not be installed.
+INSTALL_FAILED = "dependency install failed"
 
 # A conversation's durable workspace is never reaped otherwise: one directory per thread,
 # forever, including every one-off question. That was survivable while a workspace held a few
@@ -1059,6 +1064,8 @@ class ExecResult:
     parameter_checks: List[Dict[str, Any]] = field(default_factory=list)
     ran_seconds: Optional[float] = None
     time_limit_s: Optional[int] = None
+    # The code looked for a network that the sandbox does not have (``found_no_network``).
+    no_network: bool = False
 
     @property
     def ok(self) -> bool:
@@ -1087,6 +1094,7 @@ class ExecResult:
             **({"parameter_checks": self.parameter_checks} if self.parameter_checks else {}),
             **({"ran_seconds": self.ran_seconds} if self.ran_seconds is not None else {}),
             **({"time_limit_s": self.time_limit_s} if self.time_limit_s else {}),
+            **({"no_network": True} if self.no_network else {}),
         }
 
 
@@ -1205,6 +1213,50 @@ def _diagnose_library_import(stderr: str, backend: str) -> Optional[str]:
     return ("[the method library is built in this deployment but is not visible inside the "
             "sandbox: a mount problem on the server, logged for its operator. No library method "
             "can be imported until it is fixed; write the function inline.]")
+
+
+# What a resolver, GDAL and a bare address say where there is no network. They read like an outage,
+# so the next run asked another host, or the same one again.
+_NO_NETWORK = re.compile(r"Temporary failure in name resolution|Name or service not known|"
+                         r"Could not resolve host|\[Errno 101\] Network is unreachable|"
+                         r"Failed to open dataset[^\n]*/vsicurl/")
+_NO_WHEEL = re.compile(r"No matching distribution found for (\S+)")
+NO_NETWORK = ("this code looked for the network, and the sandbox has none. Another host or library, or "
+              "another try, meets the same.")
+
+
+def found_no_network(output: str) -> bool:
+    """Whether the ``output`` of sandboxed code shows that it looked for a network and there is none
+    (stage 368). Where runs go through the proxy, ``egress_note`` names each refused host."""
+    return bool(_NO_NETWORK.search(output or "")) and not exec_network() and not _runs_have_egress()
+
+
+def went_without(result: Mapping[str, Any]) -> Optional[str]:
+    """What a tool's result says its code needed and the sandbox could not give it, "network" or
+    "package", for the plugins that have another way to it (``Plugin.result_note``)."""
+    try:
+        got = json.loads(result.get("content") or "")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(got, dict):
+        return None
+    if got.get("no_network") is True:
+        return "network"
+    return "package" if INSTALL_FAILED in str(got.get("error") or "") else None
+
+
+def _diagnose_install(stderr: str) -> Optional[str]:
+    """Which of three things it was: pip ends with the same words for a name that does not exist, for a
+    package that would have to be built, and for a registry that it could not reach."""
+    missing = ", ".join(dict.fromkeys(_NO_WHEEL.findall(stderr or "")))
+    if not missing:
+        return None
+    if "after connection broken by" in stderr:
+        return (f"[{missing}: the package registry could not be reached from this server, so nothing was "
+                "installed. The names may well be right.]")
+    return (f"[{missing}: packages are installed here as ready-made wheels, and nothing is built from "
+            "source. There is none of this name and version for this Python. Check the name, leave the "
+            "version out, or do without it.]")
 
 
 def _describe_code(code: str) -> Optional[str]:
@@ -1516,14 +1568,15 @@ def reset_deps_cache_if_oversized(cache: Path) -> bool:
     return True
 
 
-def _evict_torn_cache(cache: Optional[Path]) -> None:
+def _evict_torn_cache(cache: Optional[Path], stderr: str = "") -> None:
     """Drop the cache after an install that did not finish.
 
     pip moves a package tree and its .dist-info into --target as separate steps, so a kill on
     the install timeout or an OOM leaves the cache half-written. Rebuilding a cache costs one
-    install; carrying a torn one costs every later run in the conversation, silently.
+    install; carrying a torn one costs every later run in the conversation, silently. A pip that
+    found no such package ended before it wrote anything, so what earlier runs installed stays.
     """
-    if cache is None or not cache.is_dir():
+    if cache is None or not cache.is_dir() or _NO_WHEEL.search(stderr or ""):
         return
     try:
         doomed = cache.with_name(f"{cache.name}.torn.{uuid.uuid4().hex[:8]}")
@@ -1976,7 +2029,9 @@ class CodeExecutor:
                 _copy_tree(work, workspace, skip={"script.py", CHECKS_FILENAME, *inputs_kept})
             if rejected:
                 stderr = (str(stderr or "") + f"\n[ignored unsafe dependencies: {rejected}]").strip()
-            if auto:
+            if error == INSTALL_FAILED:
+                deps = []                        # whatever was asked for, nothing was installed
+            elif auto:
                 stderr = (str(stderr or "")
                           + f"\n[installed imports you did not declare: {auto}]").strip()
             size_note = _size_report(artifacts)
@@ -1988,11 +2043,18 @@ class CodeExecutor:
                 stderr = (str(stderr or "") + f"\n[an attached upload was used for {shadowed} "
                           "rather than the file of that name in the working directory; write "
                           "your version under a different name to read it back]").strip()
-            # FIRST rather than appended like the notes above: `_clip` keeps the head, and this
-            # note is the explanation of the failure, not a footnote to it.
-            library_note = _diagnose_library_import(stderr, self.backend)
-            if library_note:
-                stderr = (library_note + "\n" + str(stderr or "")).strip()
+            # FIRST rather than appended like the notes above: `_clip` keeps the head, and these
+            # notes are the explanation of the failure, not a footnote to it.
+            offline, installing = False, None
+            if self.backend == "docker":
+                if error == INSTALL_FAILED:
+                    installing = _diagnose_install(stderr)
+                else:
+                    offline = found_no_network(f"{stdout}\n{stderr}")
+            causes = [n for n in (_diagnose_library_import(stderr, self.backend), installing,
+                                  f"[{NO_NETWORK}]" if offline else None) if n]
+            if causes:
+                stderr = ("\n".join(causes) + "\n" + str(stderr or "")).strip()
             # Signal-killed runs carry no stderr; surface a cause so the agent can react.
             error = error or _diagnose_abnormal_exit(exit_code, stderr, error)
             return ExecResult(exit_code, _clip(stdout), _clip(stderr), timed_out, error,
@@ -2004,7 +2066,7 @@ class CodeExecutor:
                               review=(watch.review_record if watch is not None else None),
                               rule_findings=perf_hints, parameter_checks=param_checks,
                               ran_seconds=info.ran_s,
-                              time_limit_s=timeout)
+                              time_limit_s=timeout, no_network=offline)
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
@@ -2213,7 +2275,10 @@ class DockerCodeExecutor(CodeExecutor):
         """Install phase: network ON, pip install into the shared work dir (/work/.deps).
 
         With the egress proxy on, "network" is the internal network and the proxy, whose every
-        level allows the package registries; with it off, the default bridge, as before."""
+        level allows the package registries; with it off, the default bridge, as before.
+
+        Nothing but pip runs in it (``WHEELS_ONLY``), and it sees no file of the conversation's:
+        only the two folders it writes are mounted (``_prepare_install`` makes them)."""
         argv = [
             "docker", "run", "--rm", "--init", "--name", name,
             *egress_args(name, turn, egress_profile, phase="install"),
@@ -2227,17 +2292,16 @@ class DockerCodeExecutor(CodeExecutor):
             "--env", "HOME=/tmp",
             # pip scratch on the host-backed work dir (real disk), not the tmpfs.
             "--env", f"TMPDIR=/work/{PIPTMP_DIRNAME}",
-            "-v", f"{work}:/work:rw",
+            "-v", f"{work / PIPTMP_DIRNAME}:/work/{PIPTMP_DIRNAME}:rw",
+            "-v", f"{deps_cache or work / DEPS_DIRNAME}:/work/{DEPS_DIRNAME}:rw",
         ]
-        if deps_cache is not None:
-            argv += ["-v", f"{deps_cache}:/work/{DEPS_DIRNAME}:rw"]
         user = _host_user()
         if user:
             argv += ["--user", user]
         # --upgrade matters once the target can be pre-populated: pip leaves an existing copy
         # in a --target directory alone and only warns, so without it a cached package would
         # silently pin whatever version got there first and a pinned spec would never apply.
-        argv += [self.image, "pip", "install", "--no-cache-dir", "--upgrade",
+        argv += [self.image, "pip", "install", "--no-cache-dir", "--upgrade", WHEELS_ONLY,
                  "--target", f"/work/{DEPS_DIRNAME}"]
         if constraints:
             # Lives under .piptmp because that directory is already excluded from artifacts
@@ -2245,6 +2309,22 @@ class DockerCodeExecutor(CodeExecutor):
             argv += ["--constraint", f"/work/{PIPTMP_DIRNAME}/{constraints}"]
         argv += [*deps]
         return argv
+
+    def _prepare_install(self, work: Path, deps_cache: Optional[Path]) -> Optional[str]:
+        """Make the folders the install container writes, so that they are this user's and not
+        root's, and put the image's own versions there as pip's constraints. The constraints
+        file's name, or None without one."""
+        piptmp = work / PIPTMP_DIRNAME
+        for folder in (piptmp, deps_cache or work / DEPS_DIRNAME):
+            folder.mkdir(parents=True, exist_ok=True)
+        text = _constraints_text(self.preinstalled_versions())
+        if not text:
+            return None
+        try:
+            (piptmp / "image-constraints.txt").write_text(text, encoding="utf-8")
+        except OSError:
+            return None
+        return "image-constraints.txt"
 
     def _run(self, work: Path, timeout: int, dependencies: Optional[List[str]] = None,
              deps_cache: Optional[Path] = None, entrypoint: Optional[str] = None,
@@ -2269,16 +2349,7 @@ class DockerCodeExecutor(CodeExecutor):
         # Nothing to install is the common case once the image is baked and the cache is warm,
         # and then this phase — a whole container start — is skipped entirely.
         if dependencies:
-            piptmp = work / PIPTMP_DIRNAME
-            piptmp.mkdir(parents=True, exist_ok=True)  # pip TMPDIR (real disk)
-            constraints_name = None
-            text = _constraints_text(self.preinstalled_versions())
-            if text:
-                constraints_name = "image-constraints.txt"
-                try:
-                    (piptmp / constraints_name).write_text(text, encoding="utf-8")
-                except OSError:
-                    constraints_name = None
+            constraints_name = self._prepare_install(work, deps_cache)
             iname = f"agentexec_pip_{uuid.uuid4().hex[:12]}"
             info.egress_runs.append(iname)
             try:
@@ -2293,8 +2364,8 @@ class DockerCodeExecutor(CodeExecutor):
             except FileNotFoundError:
                 return None, "", "", False, "docker executable not found"
             if inst.returncode != 0:
-                _evict_torn_cache(deps_cache)
-                return None, inst.stdout, _clip(inst.stderr), False, "dependency install failed"
+                _evict_torn_cache(deps_cache, inst.stderr)
+                return None, inst.stdout, _clip(inst.stderr), False, INSTALL_FAILED
         # Phase 2 (exec): NO network.
         name = f"agentexec_{uuid.uuid4().hex[:12]}"
         info.egress_runs.append(name)
@@ -2443,16 +2514,7 @@ class ServiceCodeExecutor(DockerCodeExecutor):
                   "turn": turn, "egress_profile": user_egress_profile(),
                   **({"plugin_run": True} if _PLUGIN_RUN.get() is not None else {})}
         if dependencies:
-            piptmp = work / PIPTMP_DIRNAME
-            piptmp.mkdir(parents=True, exist_ok=True)
-            constraints_name = None
-            text = _constraints_text(self.preinstalled_versions())
-            if text:
-                constraints_name = "image-constraints.txt"
-                try:
-                    (piptmp / constraints_name).write_text(text, encoding="utf-8")
-                except OSError:
-                    constraints_name = None
+            constraints_name = self._prepare_install(work, deps_cache)
             try:
                 inst = self._client.call("POST", "/v1/install",
                                          json_body={**common, "deps": list(dependencies),
@@ -2466,9 +2528,8 @@ class ServiceCodeExecutor(DockerCodeExecutor):
                 return (None, inst.get("stdout") or "", inst.get("stderr") or "", True,
                         "dependency install timed out")
             if inst.get("returncode") != 0:
-                _evict_torn_cache(deps_cache)
-                return (None, inst.get("stdout") or "", _clip(inst.get("stderr")), False,
-                        "dependency install failed")
+                _evict_torn_cache(deps_cache, inst.get("stderr") or "")
+                return None, inst.get("stdout") or "", _clip(inst.get("stderr")), False, INSTALL_FAILED
         spec = {**common, "entrypoint": entrypoint,
                 "bridge_dir": str(bridge_dir) if bridge_dir else None,
                 "runtime": info.runtime is not None}
@@ -2544,7 +2605,7 @@ class LocalSubprocessExecutor(CodeExecutor):
             except subprocess.TimeoutExpired as exc:
                 return None, *_timed_out_output(exc), True, "dependency install timed out"
             if inst.returncode != 0:
-                return None, inst.stdout, _clip(inst.stderr), False, "dependency install failed"
+                return None, inst.stdout, _clip(inst.stderr), False, INSTALL_FAILED
         env = {"PATH": os.environ.get("PATH", ""), "HOME": str(work)}
         # Also when this run installed nothing: an earlier run in the conversation may have.
         paths = []

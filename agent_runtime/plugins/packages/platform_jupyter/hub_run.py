@@ -1,21 +1,22 @@
-"""The conversation's code runs on the user's JupyterHub instead of the sandbox (stage 193.9).
+"""``hub_run_code``: the agent's code on the user's JupyterHub instead of in the sandbox (stage 193.9).
 
-The user chooses it for a conversation with a toggle on the composer, which sends ``codeOnHub``
-with each turn; the agent cannot choose it. While it is on:
+The sandbox has no network, so this is where code with one runs (stage 368). The agent asks for a run
+when the code needs what the sandbox does not have; the user sees the whole of it and approves that
+run. A user who wants all of a conversation's code there turns on a toggle on the composer, which sends
+``codeOnHub`` with each turn, and ``execute_code`` is then left out (``restrict``).
 
-- ``execute_code`` is left out of the turn (``restrict``), and ``hub_run_code`` is bound;
-- ``hub_run_code`` puts the files the code names (working-directory and conversation files, as
+- It puts the files the code names (working-directory and conversation files, as
   ``notebook_test_on_platform`` stages them) in the conversation's folder on the hub,
   ``iguide-agent/<conversation>/``, the folder a notebook's hub kernel starts in (193.3), writes
   the code there as ``agent_run.py``, and runs it with ``hub_shell``'s runner: as the user, with the
-  hub's packages, files and network, stopped at the time limit;
-- what the run made or changed in that folder is copied back into the working directory and
+  hub's packages, files and network, stopped at the time limit.
+- What the run made or changed in that folder is copied back into the working directory and
   offered as downloads, so the map tools and the Downloads panel see it as they see a sandbox
   run's outputs.
 
-Every run asks the user first (the plugin's ``before_tool``): the code was written by a model that
-may have read untrusted text, and on the hub it reaches the user's files and the network, which
-the sandbox does not.
+Every run asks the user first (the plugin's ``before_tool``), and nothing else may answer: the code was
+written by a model that may have read untrusted text, and on the hub it reaches the user's files and the
+network, which the sandbox does not.
 """
 from __future__ import annotations
 
@@ -52,7 +53,7 @@ def bind_request(fields: Mapping[str, Any]) -> Any:
 
 
 def on() -> bool:
-    """Whether the user chose the hub for this turn's code."""
+    """Whether the user chose the hub for all of this turn's code."""
     return _ON.get()
 
 
@@ -172,9 +173,12 @@ def tool(call_tool: Any) -> Any:
 
     return StructuredTool.from_function(
         func=accept_null_defaults(hub_run_code), name=TOOL,
-        description=("Run Python code on the user's JupyterHub, where the user chose this conversation's "
-                     "code to run: their hub's packages, files and network, as the user. Files in the "
-                     "working directory or the conversation that the code names are put beside it; "
+        description=("Run Python code on the user's JupyterHub, as the user: with their hub's packages, files "
+                     "and network. "
+                     + ("The user chose this for the conversation's code. " if on() else
+                        "For what execute_code's sandbox does not have: a network, a package that it could "
+                        "not install, the files on the hub. ")
+                     + "Files in the working directory or the conversation that the code names are put beside it; "
                      "files it writes come back into the working directory with a file_id and a "
                      "download, as execute_code's outputs do. Print what the user should see. "
                      f"`timeout_seconds` default {RUN_SECONDS}, at most {MAX_SECONDS}. The user approves "

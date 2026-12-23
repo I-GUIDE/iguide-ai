@@ -10,7 +10,8 @@ has. The front sends one along with each request of a signed-in caller (``along`
 for the users whose requests it was given, and cannot read what it holds.
 
 ``POST /internal/hub-token``, with the gateway's token and a ticket as the body, answers ``{user, token}``, or
-``{error}`` in the hub's words. nginx passes on ``/agent/`` only, so nobody outside can ask.
+``{error}`` in the hub's words: 403 when the hub does not let this user in, and their requests of the next ten
+minutes then bring no ticket. nginx passes on ``/agent/`` only, so nobody outside can ask.
 
 It is on when the front has the hub's address and ``AGENT_PLATFORM_JUPYTER_AUTH=jwt``. The agent needs the same
 two, and ``AGENT_GATEWAY_URL``, where it reaches the front.
@@ -37,9 +38,10 @@ def enabled() -> bool:
 
 
 def along(user: Any) -> Dict[str, str]:
-    """The header with this caller's ticket, or nothing: no caller, no platform token, no hub."""
+    """The header with this caller's ticket, or nothing: no caller, no platform token, no hub, or one that has
+    just turned them away."""
     credential = getattr(user, "credential", "")
-    if not (credential and enabled()):
+    if not (credential and enabled()) or hub_auth.refused(platform_jupyter.hub_url(), credential):
         return {}
     ticket = _SEAL.encrypt(json.dumps([str(user.id), credential]).encode())
     return {internal_routes.HUB_HEADER: ticket.decode()}
@@ -60,7 +62,7 @@ def make_blueprint() -> Blueprint:
         try:
             name, token = hub_auth.held(platform_jupyter.hub_url(), user_id, credential)
         except HubError as exc:
-            return jsonify({"error": str(exc)}), 502
+            return jsonify({"error": str(exc)}), 403 if isinstance(exc, hub_auth.Refused) else 502
         return jsonify({"user": name, "token": token})
 
     return bp

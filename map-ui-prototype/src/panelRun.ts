@@ -21,7 +21,8 @@ export async function runPanelTool(cfg: AgentConfig, pluginId: string,
     });
     if (isAuthStatus(r.status) && r.status === 401) throw await authErrorFrom(r);
     const out = await r.json().catch(() => null);
-    if (!r.ok) throw new Error(out?.error || `HTTP ${r.status}`);
+    // `reason` is the server's word for why (`gate_closed`: the tool is not there for this caller).
+    if (!r.ok) throw Object.assign(new Error(out?.error || `HTTP ${r.status}`), { reason: out?.reason });
     // A button's question is shown in the browser's own dialog and in status lines, as text.
     if (out?.status === 'ask') out.question = plainText(String(out.question || ''));
     return out as PanelRunResult;

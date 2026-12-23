@@ -84,7 +84,7 @@ def _install(executor: Any, session: str, code: str, explicit: List[str]) -> Tup
     network rules, the image's version pins, the same cache."""
     from agent_runtime import code_execution as ce
 
-    from . import _PIP_RE
+    from . import _PIP_RE, _clip
 
     asked = [d for d in explicit if str(d).strip()]
     for line in code.splitlines():
@@ -104,7 +104,7 @@ def _install(executor: Any, session: str, code: str, explicit: List[str]) -> Tup
     stub.write_text("pass\n", encoding="utf-8")
     got = executor.execute("", dependencies=deps, session=session, entrypoint=".notebook/install.py")
     if got.error:
-        return deps, f"installing {deps} failed: {got.error}. {str(got.stderr or '')[-1500:]}"
+        return deps, f"installing {deps} failed: {got.error}. {_clip(got.stderr, 1500)}"
     return deps, None
 
 
@@ -182,10 +182,16 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
         return {"ok": False, "path": rel, "error": install_error}
     new_kernel = kernel is None
     if kernel is None:
+        chosen = live_kernels.chosen_backend()
         try:
             kernel, evicted = live_kernels.start(ws, rel, executor=executor,
                                                  deps_cache=ce.workspace_deps_dir(session))
         except live_kernels.KernelUnavailable as exc:
+            if live_kernels.chosen_backend() != chosen:
+                # The hub has just said that it does not let this user in (stage 368): in the sandbox, then.
+                return execute_cells(session=session, ws=ws, target=target, rel=rel, cells=cells,
+                                     timeout_seconds=timeout_seconds, dependencies=dependencies,
+                                     restart_first=restart_first, executor=executor)
             return {"ok": False, "path": rel,
                     "error": f"{exc}. notebook_run still runs the notebook from the top without a kernel."}
         if evicted:
@@ -278,6 +284,9 @@ def execute_cells(*, session: str, ws: Path, target: Path, rel: str, cells: str,
         notes.append("the cell was interrupted (KeyboardInterrupt); the kernel kept its other state")
     if installed:
         out["installed"] = installed
+    if kernel.backend == "docker" and ce.found_no_network(json.dumps([got["outputs"] for _, got in ran])):
+        out["no_network"] = True
+        notes.insert(0, ce.NO_NETWORK)
     live = live_kernels.get(ws, rel)
     if live is not None and live_kernels.elsewhere(live):
         where = getattr(live.channel, "where", "")

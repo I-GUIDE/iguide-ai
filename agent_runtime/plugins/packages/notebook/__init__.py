@@ -437,7 +437,7 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
     def notebook_run(path: str, upto: Optional[int] = None, dependencies: Optional[List[str]] = None,
                      timeout_seconds: Optional[int] = None, purpose: Optional[str] = None) -> str:
         from agent_runtime import langchain_exec_tools as lex
-        from agent_runtime.code_execution import _infer_deps
+        from agent_runtime.code_execution import NO_NETWORK, _infer_deps, found_no_network
 
         try:
             target = _find(path)
@@ -512,6 +512,10 @@ def make_notebook_tools(session_id: Optional[str], input_file_ids: Optional[List
             out["files"] = others                    # what the cells wrote
         out["note"] = ("Each run starts a fresh interpreter and runs the code cells from the top, "
                        "like 'Restart and run all'; the first error stops it.")
+        if run.get("no_network") or (run.get("backend") == "docker"
+                                     and found_no_network(json.dumps([c.get("outputs") for c in report["ran"]]))):
+            out["no_network"] = True
+            out["note"] = f"{NO_NETWORK} {out['note']}"
         return json.dumps(out, ensure_ascii=False, default=str)
 
     def notebook_execute(path: str, cells: str = "", timeout_seconds: Optional[int] = None,

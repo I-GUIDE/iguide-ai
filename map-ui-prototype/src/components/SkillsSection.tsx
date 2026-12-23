@@ -159,7 +159,7 @@ function SkillRow({ skill, cfg, onChanged, open, onToggle, where, subagentsOff, 
         {skill.installed && where === 'installed' && skill.tool && (skill.runsOnChoices || [])
           .filter((r) => r !== 'sandbox').map((r) => (
           <label key={r} className="tool-switch"
-                 title={`On: its calls run on ${RUNNER_LABEL[r] || r}, as you, with that server's packages, files and network. Off: in the sandbox, with only the network it declared.`}>
+                 title={`On: its calls run on ${RUNNER_LABEL[r] || r}, as you, with that server's packages, files and network. Off: in the sandbox, which reaches at most the hosts it declared.`}>
             <input type="checkbox" role="switch" checked={skill.runsOn === r} disabled={busy}
                    aria-label={`Run ${skill.name} on ${RUNNER_LABEL[r] || r}`}
                    onChange={(e) => { const to = e.target.checked ? r : 'sandbox';

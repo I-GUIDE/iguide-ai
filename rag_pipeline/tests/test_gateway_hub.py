@@ -19,7 +19,7 @@ from flask import Flask, jsonify, make_response, request
 
 from agent_runtime import identity
 from agent_runtime.plugins.packages import platform_jupyter as pj
-from agent_runtime.plugins.packages.platform_jupyter import hub_auth
+from agent_runtime.plugins.packages.platform_jupyter import hub_auth, hub_kernel
 from agent_runtime.plugins.packages.platform_jupyter.hub import HubError
 from api import internal_routes
 from api import server as agent_api
@@ -91,7 +91,7 @@ def agent(env):  # noqa: F811
             got = pj.settings()
             return jsonify({"hub": got and got[1:]})
         except HubError as exc:
-            return jsonify({"error": str(exc)})
+            return jsonify({"error": str(exc), "kind": type(exc).__name__, "then": hub_kernel.allowed()})
         finally:
             identity.reset_user(reset)
 
@@ -178,6 +178,31 @@ def test_what_the_hub_says_reaches_the_user(front, agent, hub):
     got = front.get("/agent/thing").get_json()["error"]
     assert "did not accept the platform sign-in" in got and "https://platform.example/login" in got
     assert front.get_cookie(COOKIE).value not in got
+
+
+def test_whom_the_hub_turns_away_brings_no_ticket_until_they_sign_in_again(front, agent, hub):
+    """The agent then treats them as someone without a hub (stage 368), and the hub is asked once in ten minutes."""
+    brought = lambda: agent.got[-1][1].get(internal_routes.HUB_HEADER)  # noqa: E731
+    hub.open = False
+    first = front.get("/agent/thing").get_json()
+    assert brought() and ask(front_server.app.at, brought()).status_code == 403
+    assert "did not accept the platform sign-in" in first["error"] and first["kind"] == "Refused"
+    assert first["then"] == first["error"], "for the rest of this turn, whose ticket the agent still has"
+    hub.open = True
+    assert front.get("/agent/thing").get_json() == {"hub": None} and brought() is None
+    assert front.post("/agent/chat/stream", json={"userQuery": "q"}).get_json() == {"hub": None} and brought() is None
+    front.set_cookie(COOKIE, signed_in(OTHER))
+    assert front.get("/agent/thing").get_json() == {"hub": ["iguide-user-8", "hub-token-1"]}, "nobody else is meant"
+    front.set_cookie(COOKIE, signed_in(iat=1))
+    assert front.get("/agent/thing").get_json() == {"hub": ["iguide-user-7", "hub-token-2"]}
+
+
+def test_a_hub_with_trouble_of_its_own_turns_nobody_away(front, agent, hub, env):  # noqa: F811
+    env.setenv("AGENT_PLATFORM_JUPYTER_URL", "http://127.0.0.1:9")
+    for _ in range(2):
+        got = front.get("/agent/thing").get_json()
+        assert "could not be reached" in got["error"] and got["kind"] == "HubError" and got["then"] is None
+        assert ask(front_server.app.at, ticket(agent)).status_code == 502
 
 
 def test_the_platforms_sign_in_stops_at_the_front(front, agent, env):  # noqa: F811

@@ -398,8 +398,12 @@ services:
   # service, which reads gateway.env. Without it agent-api starts them and reads .env only, so put
   # the secret in .env as well; missing, agent-api warns "... is unset; the run stays --network
   # none" and every run stays offline (Stage G2.2).
+  # Its own profile, not the gateway's (stage 368): the releases give code no network, and then
+  # nothing uses this proxy, which exits without the secret and would restart for ever. Start it
+  # only where AGENT_CODE_EXEC_EGRESS gives code one:
+  #   docker compose ... --profile gateway --profile egress up -d
   egress-proxy:
-    profiles: ["gateway"]
+    profiles: ["egress"]
     build:
       context: .
       dockerfile: gateway/egress/image/Dockerfile

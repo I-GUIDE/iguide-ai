@@ -22,6 +22,10 @@ result is cached. Here:
   into ``.deps``. A run never waits for a build: until the cache is ready the run goes without it,
   and the result says so.
 
+Only where code has a network (stage 368). The script fetches, and pip may build a package from its
+source, so both run code of anybody's with a network. Where the sandbox is offline there is no cache, and
+a user installs packages on their JupyterHub.
+
 Docker only. Through the code execution service (``AGENT_CODE_EXEC_SERVICE_URL``) and the local
 subprocess backend there is no user cache yet, and the panel says so.
 """
@@ -123,12 +127,20 @@ def executor() -> Any:
         return None
 
 
-def supported(executor: Any) -> bool:
-    """The Docker executor itself; not the service client (it builds no mounts here yet)."""
+def unsupported(executor: Any) -> Optional[str]:
+    """Why this deployment keeps no cache for a user, or None where it does."""
     from agent_runtime import code_execution as ce
 
-    return (isinstance(executor, ce.DockerCodeExecutor)
-            and not isinstance(executor, ce.ServiceCodeExecutor))
+    if ce.egress_level() == "off" and not ce.exec_network():
+        return "this deployment gives code no network"
+    # The Docker executor itself; not the service client (it builds no mounts here yet).
+    if not isinstance(executor, ce.DockerCodeExecutor) or isinstance(executor, ce.ServiceCodeExecutor):
+        return "this deployment's code backend does not mount a per-user cache yet"
+    return None
+
+
+def supported(executor: Any) -> bool:
+    return unsupported(executor) is None
 
 
 def _inputs(executor: Any, user: Any):
@@ -168,9 +180,9 @@ def status(executor: Any, user: Any) -> Dict[str, Any]:
     uid = _uid(user)
     if not uid:
         return {"state": "none"}
-    if not supported(executor):
-        return {"state": "unsupported",
-                "reason": "this deployment's code backend does not mount a per-user cache yet"}
+    why = unsupported(executor)
+    if why:
+        return {"state": "unsupported", "reason": why}
     spec, key, _c = _inputs(executor, user)
     if key is None:
         return {"state": "none"}
@@ -381,4 +393,4 @@ def installed_names(path: Optional[Path]) -> frozenset:
 
 __all__ = ["MOUNT", "PackagesError", "build", "build_in_background", "cache_key", "check_packages",
            "check_script", "executor", "for_run", "forget_failure", "installed_names", "ready",
-           "status", "supported"]
+           "status", "supported", "unsupported"]

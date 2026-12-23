@@ -1,7 +1,7 @@
-"""The conversation's code on the user's JupyterHub, when the user chose it (stage 193.9).
+"""The agent's code on the user's JupyterHub: a run at a time, or all of a conversation's (stage 193.9).
 
-Offline: the request field, the swap of execute_code for hub_run_code, the question each run asks,
-and what comes back, against a fake hub. Against a hub with ``jupyterhub-jwtauthenticator-v2``,
+Offline: the request field, the swap of execute_code for hub_run_code, what sends the agent there without
+the user's choice (stage 368), the question each run asks, and what comes back, against a fake hub. Against a hub with ``jupyterhub-jwtauthenticator-v2``,
 opt in with ``AGENT_TEST_JUPYTERHUB_JWT_URL`` and ``_SECRET``, as test_hub_auth does."""
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import pytest
 from agent_runtime import file_store, identity
 from agent_runtime.code_execution import session_workspace_dir
 from agent_runtime.plugins.packages import platform_jupyter as pj
-from agent_runtime.plugins.packages.platform_jupyter import hub_auth, hub_files, hub_project, hub_run
+from agent_runtime.plugins.packages.platform_jupyter import hub_auth, hub_files, hub_kernel, hub_project, hub_run
 from agent_runtime.plugins.packages.platform_jupyter.hub import HubError
 
 SESSION = "conv-hubrun"
@@ -54,22 +54,43 @@ def test_only_the_users_toggle_chooses_the_hub():
     assert not hub_run.on(), "the choice is the turn's, gone when it ends"
 
 
-def test_while_chosen_execute_code_is_left_out_and_hub_run_code_is_bound():
+def test_a_run_there_can_be_asked_for_and_while_chosen_it_takes_execute_codes_place():
+    """The toggle was the only way to one, so code that needed a network could not be run (stage 368)."""
     names = ["execute_code", "write_workspace_file", hub_run.TOOL]
+    said = lambda: {t.name: t.description for t in hub_files.tools(SESSION)}[hub_run.TOOL]  # noqa: E731
     assert pj.restrict(None, names) is None
-    assert hub_run.TOOL not in {t.name for t in hub_files.tools(SESSION)}
+    assert "For what execute_code's sandbox does not have: a network" in said()
+    assert "Code that needs a network can run there too: hub_run_code" in pj.prompt_sections(None)[0]
     undo = chosen()
     try:
         assert pj.restrict(None, names) == ["execute_code"]
-        assert hub_run.TOOL in {t.name for t in hub_files.tools(SESSION)}
+        assert "The user chose this for the conversation's code" in said() and "sandbox" not in said()
         assert "hub_run_code runs Python there" in pj.prompt_sections(None)[0]
+        assert "Code that needs a network" not in pj.prompt_sections(None)[0]
     finally:
         undo()
+
+
+def test_code_that_went_without_something_is_told_that_the_hub_has_it(monkeypatch):
+    after = lambda **got: pj.result_note({}, {"content": json.dumps({"ok": False, **got})}, None)  # noqa: E731
+    bound = {t.name for t in hub_files.tools(SESSION)}
+    network, package = after(no_network=True), after(error="dependency install failed")
+    assert "has a network: hub_run_code runs" in network and "the user approves each run" in network
+    assert "hub_shell can install it with pip" in package and {"hub_run_code", "hub_shell"} <= bound
+    assert after(error="ValueError: no") is None and after() is None
+    undo = chosen()
+    try:
+        assert after(no_network=True) is None, "the conversation's code runs there already"
+    finally:
+        undo()
+    monkeypatch.setattr(hub_kernel, "allowed", lambda: "the hub did not accept the platform sign-in")
+    assert after(no_network=True) is None and after(error="dependency install failed") is None
 
 
 def test_every_run_asks_and_shows_all_of_the_code():
     d = pj._before_tool({"name": hub_run.TOOL, "args": {"code": "import os\nprint(os.listdir('.'))"}}, None)
     assert d.verdict == "ask" and "print(os.listdir('.'))" in d.reason and "as you" in d.reason
+    assert d.kind == "", "only the user answers it: auto_approve allows by an ask's kind (stage 329)"
     # It showed the first twelve lines, so what the thirteenth does was approved unread (stage 363).
     long = "\n".join(f"x{i} = {i}" for i in range(400))
     assert f"```python\n{long}\n```" in pj._before_tool({"name": hub_run.TOOL, "args": {"code": long}}, None).reason

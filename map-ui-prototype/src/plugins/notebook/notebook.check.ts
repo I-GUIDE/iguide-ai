@@ -1,9 +1,9 @@
 // The notebook panel's rules (model.ts) and drawing helpers (nb.ts, through nb.check.ts).
 // Run: npm run check:notebook
 import './nb.check';
-import { actionControl, badName, crumbs, hubAvailable, joinPath, parseFetched, parseListing, rowActions, savePlan, sizeText } from './hub';
+import { NO_HUB, actionControl, badName, crumbs, hubAvailable, hubProblem, joinPath, parseFetched, parseListing, rowActions, savePlan, sizeText } from './hub';
 import type { PanelDecl } from '../../panels';
-import { describeRun } from '../../panelRun';
+import { describeRun, runPanelTool } from '../../panelRun';
 import type { NbCell, NotebookEvent } from './nb';
 import { EMPTY_STATE, type TabMarks, applyEvent, argsFor, cellValues, cellsPhrase, chipText, keepSelection, notes,
          placeholderFor, runLine, selectCells, selectionRequest, tabMove, toolControl, paneNotes, whereLine } from './model';
@@ -143,6 +143,17 @@ eq('the browser shows only where the hub plugin declares its List button',
    [hubAvailable({ title: 'JupyterHub', slot: 'composer', widget: 'hub-files',
                    controls: [{ type: 'button', label: 'List', action: 'tool', tool: 'hub_files', args: { path: '{path}' } }] } as any),
     hubAvailable(null), hubAvailable(panel)], [true, false, false]);
+
+// It read "hub_files is not available in this conversation (AGENT_PLATFORM_JUPYTER_URL, with _AUTH=jwt or …)" (stage 368).
+const refusal = async (status: number, body: object) => {
+  (globalThis as any).fetch = async () => ({ ok: false, status, json: async () => body });
+  return runPanelTool({ endpoint: 'http://agent.example/agent/chat/stream', apiKey: '' } as any, 'platform_jupyter',
+                      { tool: 'hub_files', args: {}, threadId: 't' }).then(() => 'ran', hubProblem);
+};
+eq('someone without a hub reads that, and any other trouble is told as it is',
+   [await refusal(409, { error: 'hub_files is not available in this conversation (…)', reason: 'gate_closed' }),
+    await refusal(409, { error: 'the hub plugin is switched off', reason: 'switched_off' }), await refusal(502, {})],
+   [NO_HUB, 'the hub plugin is switched off', 'HTTP 502']);
 
 // Writing to the hub (stage 193.6).
 eq('names a person can type', [badName(''), badName('a/b'), badName('..'), badName('.secret'), badName(' ok ')],

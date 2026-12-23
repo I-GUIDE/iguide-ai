@@ -149,6 +149,42 @@ def test_the_cells_imports_and_pip_lines_reach_the_run_as_dependencies():
     assert "rich==13.7" in seen["deps"] and "seaborn" in seen["deps"]
 
 
+class InDocker(LocalSubprocessExecutor):
+    """Runs here, and says what the sandbox's executor says."""
+
+    backend = "docker"
+
+
+def test_a_run_whose_cell_looked_for_a_network_says_that_there_is_none():
+    """The cell's error is in the notebook's outputs and not in the run's own (stage 368)."""
+    from agent_runtime.code_execution import NO_NETWORK, went_without
+
+    t = tools(executor=InDocker())
+    build(t, [("code", "import socket"), ("code", "raise socket.gaierror(-3, 'Temporary failure in name resolution')")])
+    got = call(t["notebook_run"], path="analysis.ipynb")
+    assert got["ok"] is False and got["error"]["ename"] == "gaierror"
+    assert got["no_network"] is True and got["note"].startswith(NO_NETWORK)
+    assert went_without({"content": json.dumps(got)}) == "network"
+    call(t["notebook_edit"], path="analysis.ipynb", action="replace", index=1, source="1 / 0")
+    got = call(t["notebook_run"], path="analysis.ipynb")
+    assert got["error"]["ename"] == "ZeroDivisionError" and "no_network" not in got and NO_NETWORK not in got["note"]
+
+
+def test_a_kernels_packages_that_could_not_be_installed_say_why_first():
+    """Only the end of pip's words was kept, and the reason is put before them (stage 368)."""
+    from agent_runtime.code_execution import INSTALL_FAILED, went_without
+
+    class NoSuchPackage(LocalSubprocessExecutor):
+        def execute(self, code, **kw):
+            return ExecResult(exit_code=None, stderr="[richdem: there is none]\n" + "pip said this. " * 400, error=INSTALL_FAILED)
+
+    t = tools(executor=NoSuchPackage())
+    build(t, [("code", "1")])
+    got = call(t["notebook_execute"], path="analysis.ipynb", dependencies=["richdem"])
+    assert got["ok"] is False and f"{INSTALL_FAILED}. [richdem: there is none]" in got["error"]
+    assert len(got["error"]) < 2000 and went_without({"content": json.dumps(got)}) == "package"
+
+
 def test_the_plugin_binds_in_the_single_loop_only(monkeypatch):
     monkeypatch.setenv("AGENT_CODE_EXEC", "1")
     plugins.reset_registry()

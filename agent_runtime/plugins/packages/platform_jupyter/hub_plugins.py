@@ -48,11 +48,11 @@ def available() -> bool:
 
 
 def _hub() -> Hub:
-    from . import settings
+    from . import NO_SIGN_IN, settings
 
     got = settings()
     if got is None:
-        raise HubError("the hub is reached as you, and this request carries no platform sign-in")
+        raise HubError(NO_SIGN_IN)
     return Hub(*got)
 
 

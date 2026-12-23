@@ -42,11 +42,13 @@ The deployed sandbox image has numpy, pandas, scipy, geopandas, shapely, pyproj,
 fiona, so a plugin that uses those lists no requirements. If an import fails in the test run, add
 that package. Each requirement is installed before the tests run, which makes the first run slower.
 
-A tool runs with no network unless it declares the hosts it fetches from in `network`. Even then
-it reaches a host only where the user's own network settings already allow it, or after the user
-approves it (`request_network_host`). Installing the tool grants nothing. The host's tests always
-run offline, so a case must not need the network: test the parsing on a file in `tests/`. Prefer
-a `file` parameter where the data can be fetched first, since that works on every deployment.
+A tool runs in the sandbox, which has no network on most deployments. So take data as a `file`
+parameter: it is fetched or attached first, and the tool reads it, on every deployment. Where the
+user has a JupyterHub, a tool of their own can run there instead, with that server's network (Tools >
+Installed, in the tool's settings). Where a deployment does give code a network, a tool reaches only
+the hosts it declares in `network`, and only those that the user's own settings allow or the user
+approves (`request_network_host`). Installing the tool grants nothing. The host's tests always run
+offline, so a case must not need the network: test the parsing on a file in `tests/`.
 
 ## Layer rules
 

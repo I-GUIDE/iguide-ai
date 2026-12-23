@@ -173,7 +173,7 @@ def test_docker_install_argv():
         Path("/tmp/work"), ["numpy", "pandas==2.2"], "agentexec_pip_x"
     )
     s = " ".join(argv)
-    assert "pip install --no-cache-dir --upgrade --target /work/.deps" in s
+    assert "pip install --no-cache-dir --upgrade --only-binary=:all: --target /work/.deps" in s
     # --upgrade is load-bearing since the target can be a warm cache: pip leaves an existing
     # copy in a --target dir alone and only warns, so without it a cached package would pin
     # whatever version arrived first and `pandas==2.2` would never take effect.

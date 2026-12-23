@@ -621,7 +621,8 @@ at or below the deployment's `AGENT_CODE_EXEC_EGRESS`, and hosts they added (pub
 `AGENT_CODE_EXEC_EGRESS_BLOCK` wins). The agent's `request_network_host` always goes to the user's
 approval card. `effective()` is what the egress side reads, and the proxy applies it per run when
 `AGENT_CODE_EXEC_EGRESS_PROFILES` is set (Stage G2.1). Where it is not, runs get the deployment's
-level, and the panel and the tool say so (`enforced()`).
+level, and the panel and the tool say so (`enforced()`). Where code has no network, which is every release,
+there is nothing to set, and the page has no such section (stage 368).
 
 **The UI says "Tools"; the code says "plugin"** (stage 125). A plugin is the installable package and
 binds zero or more tools. Keep "plugin" in code, the API and docs, and "tool" in what users read.
@@ -939,8 +940,10 @@ while the budget can still be chosen.
 
 `execute_code` runs per-run Docker: `--network none`, read-only root filesystem, dropped
 capabilities (`agent_runtime/code_execution.py`). A **separate** install phase has network for
-pip. Consequences: code cannot fetch anything at runtime — an API call belongs in a tool in
-the agent process, not in generated code — and abnormal exits are translated
+pip, and nothing of the conversation's (stage 368): it mounts the two folders it writes, and pip takes
+ready-made packages only (`WHEELS_ONLY`), because building one runs the package's own code there.
+Consequences: code cannot fetch anything at runtime — an API call belongs in a tool in the agent
+process, not in generated code — and abnormal exits are translated
 (`_diagnose_abnormal_exit`: 137 is the OOM kill, 139 a segfault) because the raw signal
 surfaced as an empty stderr.
 
@@ -956,6 +959,16 @@ container with network reaches whatever its host can, not just the internet, and
 runs is written by a model reading untrusted text. Stage 34 of
 `docs/agent-architecture-changes.md` has the measurements. With `AGENT_PUBLIC_FETCH_SERVICE_URL`
 set, the gateway's fetch proxy makes the download instead (below, stage 284).
+
+**Code that needs a network runs on its user's JupyterHub** (the maintainer's decision, 2026-12-22,
+stage 368). What was built to give the sandbox one (the egress proxy, a user's levels, hosts, keys and
+packages) stays in the code, switched off: no release sets `AGENT_CODE_EXEC_EGRESS`.
+
+- `test_sandbox_offline.py` builds the `docker run` of a run, a live kernel and a user's tool under each
+  release's profile, and holds each to `--network none`. A new kind of container for such code joins it.
+- A run that looked for a network says first that there is none (`ExecResult.no_network`). Where a plugin
+  has another way to what the code wanted, its `result_note` says so, after `code_execution.went_without`.
+  The core names no such plugin.
 
 **An input is staged under its file_id and its filename, and a file_id the code names is an
 input.** `_build_staging` (`agent_runtime/langchain_exec_tools.py`) gives every staged file both
@@ -1051,7 +1064,8 @@ of known area. An import check would have passed. Architecture S12.11.
 
 **A cache entry is only trusted if its install finished.** `cached_dep_names` requires a
 `RECORD` inside the `.dist-info`, and a failed or timed-out install evicts the cache
-(`_evict_torn_cache`). pip moves the package tree and its metadata into `--target` as separate
+(`_evict_torn_cache`), except where pip found no such package, because that ends before pip writes
+(stage 368). pip moves the package tree and its metadata into `--target` as separate
 steps, across a bind-mount boundary so it is a copy rather than a rename; a kill on the install
 timeout leaves metadata with no package beside it, and trusting the directory name alone would
 suppress the reinstall for the life of the conversation. Both evictions rename the directory
@@ -1071,8 +1085,9 @@ writes in the chat (stage 210.4). The request names only the notebook and the ce
 (`notebookSelection`), and the plugin's `step_context` reads the cells from the saved file; never
 take a cell's text from the page. A number a person reads counts cells from 1, and a tool argument
 counts from 0 (stage 210.3); a range past the last cell is refused, never clamped (stage 322.1). A kernel can also run on a JupyterHub instead (`AGENT_NOTEBOOK_KERNEL=hub`,
-`platform_jupyter/hub_kernel.py`, stage 193.3; local and dev mode only): a plugin adds a backend
-with `live_kernels.register_launcher`, and the notebook tools do not change. Its files and packages
+`platform_jupyter/hub_kernel.py`, stage 193.3): a plugin adds a backend
+with `live_kernels.register_launcher`, and the notebook tools do not change. Whoever may have none there
+(`available`) has theirs in the sandbox (stage 368). Its files and packages
 are the hub's; the result and the pane say so. The hub home's files are read with `hub_files` and
 `hub_fetch` (stage 193.4), which copy into the working directory as `hub/<path>`; such a copy's hub kernel starts beside its original. `hub_save` and `hub_manage` write to it
 (stage 193.6): an overwrite, a delete and a revert ask first (`hub_write_question`), and no producer
@@ -1086,12 +1101,18 @@ a restore point before each change, `hub_shell` runs a command over a kernel in 
 the user every time (no panel button runs one), and the hub kernel starts the kernel the notebook
 names (`hub_kernels`, the pane's dropdown). A user may choose, per conversation, that its code runs on their
 hub (stage 193.9, `hub_run.py`): the composer's toggle sends `codeOnHub`, `restrict` leaves
-`execute_code` out, and `hub_run_code` asks before every run and copies what it wrote back with file_ids. The hub
+`execute_code` out, and `hub_run_code` asks before every run and copies what it wrote back with file_ids. Without
+the toggle the agent may still propose one run there, for what the sandbox does not have (stage 368). That question
+has no `kind`, so no plugin can answer it for the user. **Someone the hub does not let in is someone without a hub**
+(`hub_auth.Refused`, stage 368), for ten minutes or until their next platform token. Ask `hub_kernel.allowed()`, which
+asks the hub nothing, before you offer anything of it. The hub
 is Linux without root: `hub_conda_kernel` (stage 193.10) makes a conda env in `~/envs` and registers
 it as a kernel started through `<conda> run -p`, because a kernelspec does not activate an env. A user's
 own tool plugin may run on their hub instead of the sandbox (stage 193.11): runners are registered
 (`sandboxed_plugins.register_runner`), the user chooses per plugin (`user_skills.set_runs_on`), and
-someone else's plugin stays in the sandbox, where its declared network is all it reaches. Every plugin has a
+someone else's plugin stays in the sandbox, where it reaches at most the hosts it declared. On a route no turn says who
+asks, so what reads `identity.current_user()` answers there for nobody: pass the user on, as `runners_available(user)`
+does. Every plugin has a
 settings page in the Tools tab (stage 193.12), and a user may allow a host a plugin declared for that
 plugin only (`user_skills.set_plugin_hosts`, `allow_hosts`), within their level and the deployment's.
 
@@ -1471,6 +1492,8 @@ level's hosts, on public addresses only, within per-run caps, and logs each requ
 `r<run>.t<turn>`. `AGENT_CODE_EXEC_SERVICE_URL` moves container launching into a service, so the
 agent needs no Docker socket (`docker-compose.gateway.yml`).
 
+- **No release uses the proxy** (stage 368, "Code that needs a network" above). It has a compose profile of its
+  own, `egress`, because it exits without its secret and would restart for ever beside a gateway that needs none.
 - **`AGENT_CODE_EXEC_NETWORK` is a different flag and stays what it was:** raw network, local and
   dev mode only. When both are set, egress wins.
 - **The address rule is one function**, `public_data_tools.public_address`. Squid's helper imports
@@ -1510,7 +1533,7 @@ agent needs no Docker socket (`docker-compose.gateway.yml`).
   It is built once from the packages and setup script in their compute environment, keyed by the image,
   its versions, the packages and the script, and mounted read-only at `/iguide/userdeps`, last on
   `PYTHONPATH`. A run never waits for a build, and without a ready cache its argv is the one it was.
-  Docker executor only.
+  Docker executor only, and only where code has a network: its script fetches, and pip may build from source.
 - **A code container with network can run under gVisor** (step 5, stage 299): `AGENT_CODE_EXEC_EGRESS_RUNTIME`
   names the runtime, added by `egress_args`, so every container it gives network gets it. Unset, nothing
   changes. A new code container with network gets its network from `egress_args`, or it escapes this.

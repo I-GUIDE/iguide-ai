@@ -43,14 +43,17 @@ def test_the_declaration_is_host_names_only():
     assert sp.check(package())["network"] is None
 
 
-def test_the_card_shows_the_hosts_and_says_installing_allows_none(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path / "store"))
-    monkeypatch.setattr(sp, "run_tests", lambda files, **kw: {"ok": True, "grade": 2, "results": []})
+def test_the_card_shows_the_hosts_and_says_installing_allows_none(tmp_path, clean_env):
+    clean_env.setenv("AGENT_FILE_STORAGE_ROOT", str(tmp_path / "store"))
+    clean_env.setattr(sp, "run_tests", lambda files, **kw: {"ok": True, "grade": 2, "results": []})
     alice = identity.User(id=USER, role=4)
     rec = user_skills.create(alice, _with_network(["data.example.org"]))
-    card = user_skills.view(rec, alice)
-    assert card["network"]["hosts"] == ["data.example.org"]
-    assert "allows none of them" in card["network"]["allows"]
+    card = user_skills.view(rec, alice)["network"]
+    assert card["hosts"] == ["data.example.org"]
+    assert "Code has no network here" in card["allows"] and "allows" not in card["allows"], \
+        "where nothing can be allowed, it does not speak of allowing (stage 368)"
+    clean_env.setenv(policy.LEVEL_ENV, "packages")
+    assert "allows none of them" in user_skills.view(rec, alice)["network"]["allows"]
 
 
 def test_without_a_declaration_or_without_profiles_a_tool_runs_offline(clean_env):

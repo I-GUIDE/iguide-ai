@@ -8,7 +8,7 @@ import { runPanelTool } from '../../panelRun';
 import type { Shell } from '../../shell/plugin';
 import { createStore } from '../../shell/store';
 import { tabKey } from '../../shell/tabs';
-import { HUB_BACKEND, type Fetched, type HubListing, hubAvailable, parseFetched, parseListing } from './hub';
+import { HUB_BACKEND, type Fetched, type HubListing, hubAvailable, hubProblem, parseFetched, parseListing } from './hub';
 import { EMPTY_STATE, type NotebookState, type Selection, type StreamEvent, applyEvent, argsFor, keepSelection,
          selectCells, toolControl } from './model';
 
@@ -114,7 +114,7 @@ export async function listHub(shell: Shell, path: string): Promise<void> {
     else if ('error' in got) setHub({ error: got.error });
     else setHub({ listing: got });
   } catch (e: any) {
-    setHub({ error: String(e?.message || e) });
+    setHub({ error: hubProblem(e) });
   } finally {
     setHub({ working: null });
   }

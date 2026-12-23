@@ -423,15 +423,17 @@ def test_a_container_runs_as_the_owner_of_the_directory_it_works_in(service, pha
 
     service["env"].setattr(live_kernels, "PipeProcess", Kernel)
     cache = str(workspace / ce.DEPS_DIRNAME)
-    path, body, mounted = {
-        "run": ("/v1/runs", {"work": str(work), "deps_cache": cache}, work),
-        "install": ("/v1/install", {"work": str(work), "deps_cache": cache, "deps": ["cowsay"]}, work),
-        "kernel": ("/v1/kernels", {"workspace": str(workspace), "deps_cache": cache}, workspace)}[phase]
+    path, body, works_in, mounted = {
+        "run": ("/v1/runs", {"work": str(work), "deps_cache": cache}, work, f"{work}:/work:rw"),
+        "install": ("/v1/install", {"work": str(work), "deps_cache": cache, "deps": ["cowsay"]}, work,
+                    f"{work / ce.PIPTMP_DIRNAME}:/work/{ce.PIPTMP_DIRNAME}:rw"),
+        "kernel": ("/v1/kernels", {"workspace": str(workspace), "deps_cache": cache}, workspace,
+                   f"{workspace}:/work:rw")}[phase]
     r = _call(service, "POST", path, body)
     assert r.status_code == 200, r.text
     argv = (started or service["fake"].argvs)[-1]
-    assert f"{mounted}:/work:rw" in argv
-    owner = mounted.stat()
+    assert mounted in argv
+    owner = works_in.stat()
     assert argv[argv.index("--user") + 1] == f"{owner.st_uid}:{owner.st_gid}" != "0:0"
 
 
@@ -497,6 +499,33 @@ def test_a_tried_changes_run_is_in_the_folder_that_was_checked(service, exchange
     (service["root"] / "agentexec_b").mkdir()
     assert _call(service, "POST", "/v1/runs", {"work": str(service["root"] / "agentexec_b"), "entrypoint": "main.py"}).ok
     assert ran[-1][-3:] == ["svc-image", "python", "/work/main.py"], "anyone else's run starts as it did"
+
+
+def test_a_tried_changes_packages_are_installed_in_the_folders_that_were_checked(service):
+    """The install container has two folders of its own (stage 368), and one of them is inside the run's."""
+    import requests
+
+    from gateway.code_exec import server
+
+    held = service["root"] / "admin_runs" / "try-1" / "exec"
+    work, cache = held / "agentexec_a", held / "agentws_a" / ce.DEPS_DIRNAME
+    other = service["root"] / "somebody_elses"
+    for folder in (work, cache, other):
+        folder.mkdir(parents=True)
+
+    def install():
+        return requests.post(service["url"] + "/v1/install", timeout=10,
+                             json={"work": str(work), "deps_cache": str(cache), "deps": ["cowsay"]},
+                             headers={"X-Iguide-Exec-Token": "tok", server.ROOT_HEADER: "admin_runs/try-1/exec"})
+
+    (work / ce.PIPTMP_DIRNAME).symlink_to(other)
+    assert install().status_code == 500 and not service["fake"].argvs and not list(other.iterdir())
+    (work / ce.PIPTMP_DIRNAME).unlink()
+    (work / ce.PIPTMP_DIRNAME).mkdir()
+    assert install().ok
+    argv = service["fake"].argvs[-1]
+    assert f"/work/{ce.PIPTMP_DIRNAME},/work/{ce.DEPS_DIRNAME}" in argv, "it looks for the mark in both"
+    assert [p.name for p in (work / ce.PIPTMP_DIRNAME).iterdir()] == [p.name for p in cache.iterdir()] == [server._MARK]
 
 
 def test_what_no_agent_will_come_back_for_is_stopped(service):

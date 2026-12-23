@@ -15,6 +15,7 @@ import pytest
 
 from agent_runtime import file_store, identity, live_kernels
 from agent_runtime.code_execution import session_workspace_dir
+from agent_runtime.plugins import TurnContext
 from agent_runtime.plugins.packages import platform_jupyter as pj
 from agent_runtime.plugins.packages.platform_jupyter import hub_auth, hub_files, hub_kernel
 from agent_runtime.plugins.packages.platform_jupyter.hub import HubError
@@ -183,6 +184,92 @@ def test_a_refused_sign_in_says_so_and_names_no_token():
         identity.reset_user(token)
     assert "did not accept the platform sign-in" in str(err.value)
     assert "secret.jwt.value" not in str(err.value)
+
+
+def test_whom_the_hub_turns_away_has_none_for_ten_minutes(monkeypatch):
+    """They were offered its tools on every turn, and had no notebook kernel at all where kernels run on the
+    hub (stage 368)."""
+    turn = TurnContext(peer="analyze", thread_id=SESSION, code_exec=True, handles={"single_loop": True})
+    offered = lambda: "hub_run_code" in {t.name for t in pj.PLUGIN.tools(turn)}  # noqa: E731
+    monkeypatch.setenv(live_kernels.BACKEND_ENV, "hub")
+    fake, now = FakeHub(accept=False), [1000.0]
+    ask = lambda: hub_auth.for_caller(URL, session_factory=fake, clock=lambda: now[0])  # noqa: E731
+    monkeypatch.setattr(hub_auth.time, "time", lambda: now[0])
+    monkeypatch.setattr(hub_auth.refused, "__defaults__", (lambda: now[0],))
+    token = as_caller()
+    try:
+        assert hub_kernel.allowed() is None and live_kernels.chosen_backend() == "hub" and offered()
+        with pytest.raises(hub_auth.Refused, match="did not accept the platform sign-in") as said:
+            ask()
+        assert hub_kernel.allowed() == str(said.value) and not offered()
+        assert live_kernels.chosen_backend() == "sandbox"
+        now[0] += hub_auth.REFUSED_SECONDS - 1
+        assert hub_kernel.allowed() is not None
+        now[0] += 2
+        assert hub_kernel.allowed() is None and offered(), "and then it is asked again"
+        with pytest.raises(hub_auth.Refused):
+            ask()
+    finally:
+        identity.reset_user(token)
+    # Signed in to the platform again, or someone else.
+    for sign_in in (("another.payload.sig",), ("theirs.payload.sig", "http://cilogon.org/serverE/users/8")):
+        other = as_caller(*sign_in)
+        assert hub_kernel.allowed() is None and live_kernels.chosen_backend() == "hub"
+        identity.reset_user(other)
+    kept = repr(hub_auth._REFUSED)
+    assert "header.payload.sig" not in kept and "users/7" not in kept
+
+
+#: One of each kind of call that the user is asked about.
+ASKED = [{"name": "hub_run_code", "args": {"code": "1"}}, {"name": "hub_shell", "args": {"command": "ls"}},
+         {"name": pj.TOOL, "args": {"path": "a.ipynb"}}, {"name": "hub_manage", "args": {"action": "delete", "path": "a"}},
+         {"name": "hub_conda_kernel", "args": {"name": "geo", "packages": ["gdal"]}}]
+
+
+def test_nobody_is_asked_to_approve_what_the_hub_does_not_let_them_do(monkeypatch):
+    """They approved a run, and were then told that the hub does not know them (stage 368)."""
+    import requests
+
+    fake = FakeHub(accept=False)
+    monkeypatch.setattr(requests, "Session", fake)
+    token = as_caller()
+    try:
+        assert pj._before_tool({"name": "hub_files", "args": {}}, None) is None and fake.calls == [], \
+            "what asks nothing does not wait for the hub"
+        for call in ASKED:
+            d = pj._before_tool(call, None)
+            assert d.verdict == "deny" and "did not accept the platform sign-in" in d.reason
+        fake.accept = True
+        verdicts = [pj._before_tool(call, None) for call in ASKED]
+        assert {d.verdict for d in verdicts} == {"ask"} and fake.minted == 1, "one sign-in, which the run then uses"
+        assert [d.kind for d in verdicts] == ["", pj.SHELL_KIND, "", "", ""], "only a command may be answered for them"
+    finally:
+        identity.reset_user(token)
+
+
+@pytest.mark.parametrize("trouble, said", [
+    (503, "could not sign you in (HTTP 503)"),
+    # What jupyterhub-jwtauthenticator-v2 answers for a token without the claim that it takes the name from.
+    (500, "could not sign you in (HTTP 500)"),
+    (None, "could not be reached"), ("later", "would not say who as (HTTP 503)")])
+def test_a_hub_with_trouble_of_its_own_turned_nobody_away(monkeypatch, trouble, said):
+    import requests
+
+    class Troubled(FakeHub):
+        def get(self, url, **kw):
+            if trouble is None:
+                raise requests.ConnectionError("refused")
+            if trouble == "later" and url.endswith("/hub/login"):
+                return super().get(url, **kw)
+            return Resp(503 if trouble == "later" else trouble)
+
+    token = as_caller()
+    try:
+        with pytest.raises(HubError) as error:
+            hub_auth.for_caller(URL, session_factory=Troubled())
+        assert said in str(error.value) and not isinstance(error.value, hub_auth.Refused) and hub_kernel.allowed() is None
+    finally:
+        identity.reset_user(token)
 
 
 def test_no_signed_in_caller_means_no_hub_and_says_why():

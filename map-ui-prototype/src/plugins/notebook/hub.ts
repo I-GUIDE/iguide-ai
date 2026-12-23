@@ -55,6 +55,12 @@ export function hubAvailable(panel: PanelDecl | null | undefined): boolean {
   return !!panel?.controls?.some((c) => c.type === 'button' && c.action === 'tool' && c.tool === 'hub_files');
 }
 
+/** For someone who has no hub here (stage 368). The first time a hub turns them away, it says why in its own words. */
+export const NO_HUB = 'There is no JupyterHub here for you: this agent has none, or yours does not let you in now.';
+
+/** What stopped the browser, in words for its user. */
+export const hubProblem = (e: any): string => (e?.reason === 'gate_closed' ? NO_HUB : String(e?.message || e));
+
 // --- writes (stage 193.6) --------------------------------------------------------------------
 
 export const joinPath = (folder: string, name: string): string => (folder ? `${folder}/${name}` : name);

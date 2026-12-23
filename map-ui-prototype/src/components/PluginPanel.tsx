@@ -337,12 +337,7 @@ export function PluginPanel(p: Props) {
                 <RulesSection cfg={p.cfg} live={p.live} />
               </>
             )}
-            {!filtering && shows('compute_env', p.list, p.loading) && (
-              <>
-                <h3 className="plugin-section">Compute environment</h3>
-                <ComputeEnvSection cfg={p.cfg} live={p.live} />
-              </>
-            )}
+            {!filtering && shows('compute_env', p.list, p.loading) && <ComputeEnvSection cfg={p.cfg} live={p.live} />}
             <h3 className="plugin-section">Built-in tools</h3>
             <Installed list={p.list} loading={p.loading} openPanelIds={p.openPanelIds} places={p.places} cfg={p.cfg} live={p.live}
                        onTogglePanel={p.onTogglePanel} onPrompt={p.onPrompt} onRunTool={p.onRunTool} onRefresh={p.onRefresh}

@@ -62,6 +62,8 @@ BACKEND_ENV = "AGENT_NOTEBOOK_KERNEL"
 SANDBOX = "sandbox"
 #: name -> launch(workspace, path) -> KernelChannel, for kernels outside the sandbox.
 LAUNCHERS: Dict[str, Callable[..., Any]] = {}
+#: name -> whether this request's caller may have a kernel there.
+AVAILABLE: Dict[str, Callable[[], bool]] = {}
 MAX_ENV = "AGENT_NOTEBOOK_KERNELS_MAX"
 START_SECONDS = 120            # from launch to the bridge's "ready"
 STDERR_KEEP = 4000             # characters of the bridge's stderr kept for an error message
@@ -76,10 +78,14 @@ def bridge_source() -> str:
     return (Path(__file__).with_name("kernel_bridge.py")).read_text(encoding="utf-8")
 
 
-def register_launcher(name: str, launch: Callable[..., Any]) -> None:
+def register_launcher(name: str, launch: Callable[..., Any],
+                      available: Optional[Callable[[], bool]] = None) -> None:
     """A plugin's way to run kernels elsewhere than the sandbox: ``launch(workspace, path)``
-    returns a ``KernelChannel`` whose first message is ``{"bridge": "ready"}``."""
+    returns a ``KernelChannel`` whose first message is ``{"bridge": "ready"}``. ``available()`` says,
+    cheaply, whether the caller may have one there; whoever may not has theirs in the sandbox."""
     LAUNCHERS[name] = launch
+    if available is not None:
+        AVAILABLE[name] = available
 
 
 def elsewhere(kernel: Optional["LiveKernel"] = None) -> bool:
@@ -92,8 +98,9 @@ def elsewhere(kernel: Optional["LiveKernel"] = None) -> bool:
 
 
 def chosen_backend() -> str:
-    """The backend new kernels start on (``BACKEND_ENV``): "sandbox", or a launcher's name."""
-    return (os.environ.get(BACKEND_ENV) or SANDBOX).strip().lower() or SANDBOX
+    """The backend this caller's new kernels start on: "sandbox", or the launcher ``BACKEND_ENV`` names."""
+    name = (os.environ.get(BACKEND_ENV) or SANDBOX).strip().lower() or SANDBOX
+    return name if AVAILABLE.get(name, lambda: True)() else SANDBOX
 
 
 def idle_seconds() -> float:

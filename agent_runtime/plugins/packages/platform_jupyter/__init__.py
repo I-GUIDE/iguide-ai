@@ -63,6 +63,8 @@ CELL_SECONDS = 600             # one cell, unless the call's timeout is shorter
 TOTAL_SECONDS = 1800           # the whole run, server start included
 START_SECONDS = 300            # the account's server becoming ready
 _FILE_ID = re.compile(r"file_[0-9a-f]{12}")
+#: What a caller without a hub of their own is told (``hub_kernel.allowed``).
+NO_SIGN_IN = "the hub is reached as you, and this request came with no platform sign-in that the hub accepts"
 
 
 def hub_url() -> str:
@@ -377,8 +379,7 @@ def make_platform_jupyter_tools(session_id: Optional[str], input_file_ids: Optio
         except HubError as exc:
             return _fail(str(exc))
         if got is None:
-            return _fail("the platform's JupyterHub is reached as you, and this request carries no "
-                         "platform sign-in" if jwt_mode() else
+            return _fail(NO_SIGN_IN if jwt_mode() else
                          "the platform's JupyterHub is not configured for this deployment")
         try:
             ws = session_workspace_dir(session_id)
@@ -510,18 +511,22 @@ SHELL_KIND = "hub_shell"
 def _before_tool(call: Dict[str, Any], ctx: Any) -> Any:
     from agent_runtime.plugins.host import Decision
 
-    if call.get("name") == TOOL:
-        return Decision("ask", approval(call))
     from .hub_project import shell_question
     from .hub_conda import question as conda_question
     from .hub_run import question as run_question
 
     shell = shell_question(call)
-    if shell:
-        # A kind another plugin's allow may answer: the user's auto approval (stage 329).
-        return Decision("ask", shell, kind=SHELL_KIND)
-    question = hub_write_question(call) or run_question(call) or conda_question(call)
-    return Decision("ask", question) if question else None
+    question = shell or (approval(call) if call.get("name") == TOOL else
+                         hub_write_question(call) or run_question(call) or conda_question(call))
+    if not question:
+        return None
+    try:
+        settings()
+    except HubError as exc:
+        # Nobody is asked to approve what cannot happen: the hub does not let them in, or does not answer.
+        return Decision("deny", str(exc))
+    # The kind lets another plugin's allow answer a command: the user's auto approval (stage 329).
+    return Decision("ask", question, kind=SHELL_KIND if shell else "")
 
 
 def restrict(ctx: Any, names: Any) -> Optional[List[str]]:
@@ -558,7 +563,27 @@ def prompt_sections(ctx: Any) -> Optional[List[str]]:
                      "runs Python there, with their hub's packages and network, and its outputs come "
                      "back into the working directory with file_ids, as a sandbox run's do. The sandbox's "
                      "execute_code is not available while this is chosen.\n")
+        else:
+            text += ("Code that needs a network can run there too: hub_run_code runs Python on the hub, the "
+                     "user approves each run, and its outputs come back into the working directory with "
+                     "file_ids, as a sandbox run's do.\n")
     return [text]
+
+
+def result_note(call: Any, result: Any, ctx: Any) -> Optional[str]:
+    """After code that needed what the sandbox does not have: that the user's hub has it (stage 368)."""
+    from agent_runtime.code_execution import went_without
+
+    from . import hub_run
+    from .hub_kernel import allowed
+
+    needed = went_without(result)
+    if not needed or hub_run.on() or allowed() is not None:
+        return None
+    if needed == "network":
+        return f"The user's JupyterHub has a network: {hub_run.TOOL} runs Python there, and the user approves each run."
+    return ("On the user's JupyterHub, hub_shell can install it with pip, which builds from source there, and "
+            f"{hub_run.TOOL} runs Python with it. The user approves each.")
 
 
 #: The hub browser (stages 193.4 and 193.6). The page's ``hub-files`` widget draws the account's
@@ -622,7 +647,8 @@ from agent_runtime import sandboxed_plugins as _sandboxed_plugins  # noqa: E402
 # A user's own tool plugin may run on their hub server instead of the sandbox (stage 193.11).
 _sandboxed_plugins.register_runner(_hub_plugins.NAME, _hub_plugins.run, _hub_plugins.available)
 
-_live_kernels.register_launcher(_hub_kernel.NAME, _hub_kernel.launch)
+_live_kernels.register_launcher(_hub_kernel.NAME, _hub_kernel.launch,
+                                lambda: _hub_kernel.allowed() is None)
 
 
 def _describe(tool, args, name):
@@ -675,7 +701,7 @@ def _describe(tool, args, name):
 
 PLUGIN = Plugin(
     id="platform_jupyter", peers=ANALYZE, order=206, tools=_tools, when=_when, describe=_describe,
-    before_tool=_before_tool, prompt_sections=prompt_sections, restrict=restrict,
+    before_tool=_before_tool, prompt_sections=prompt_sections, restrict=restrict, result_note=result_note,
     request_fields=_hub_run.FIELDS, read_request=_hub_run.read_request, bind_request=_hub_run.bind_request,
     flags={TOOL: ToolFlags(idempotent=False, executes_code=True),
            # A copy writes the working directory, and the hub's file may have changed since.
@@ -687,7 +713,7 @@ PLUGIN = Plugin(
            "hub_edit": ToolFlags(idempotent=False),
            "hub_shell": ToolFlags(idempotent=False, executes_code=True),
            "hub_kernels": ToolFlags(idempotent=False),
-           # The conversation's code on the hub, when the user chose it (stage 193.9).
+           # Code that needs what the sandbox does not have (stages 193.9 and 368).
            "hub_run_code": ToolFlags(idempotent=False, executes_code=True),
            "hub_conda_kernel": ToolFlags(idempotent=False)},
     panel=PANEL,

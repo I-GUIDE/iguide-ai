@@ -46,6 +46,7 @@ export function HubBrowser({ closable = true, compact = false }: { closable?: bo
   const shell = useShell();
   const hub = useStore(nbStore, (s) => s.hub);
   const busy = !!hub.working || shell.busy;
+  const nowhere = busy || !hub.listing;                          // no folder is open to put something in
   const [menu, setMenu] = useState<string | null>(null);        // the row whose menu is open
   const [renaming, setRenaming] = useState<string | null>(null);
   const [making, setMaking] = useState(false);                   // a new folder's name is being typed
@@ -113,12 +114,12 @@ export function HubBrowser({ closable = true, compact = false }: { closable?: bo
         )}
       </div>
       <div className="nb-hub-tools" role="toolbar" aria-label="In this folder">
-        <button type="button" className="nb-ibtn" disabled={busy} title="New folder here" aria-label="New folder"
+        <button type="button" className="nb-ibtn" disabled={nowhere} title="New folder here" aria-label="New folder"
                 onClick={() => setMaking(true)}><Icon name="folderPlus" size={16} /></button>
-        <button type="button" className="nb-ibtn" disabled={busy} title="New notebook here" aria-label="New notebook"
+        <button type="button" className="nb-ibtn" disabled={nowhere} title="New notebook here" aria-label="New notebook"
                 onClick={() => void hubWrite(shell, 'New notebook', { path: here }, `New notebook in ${here || 'the hub home'}`)}>
           <Icon name="filePlus" size={16} /></button>
-        <button type="button" className={`nb-ibtn${picking ? ' on' : ''}`} disabled={busy} aria-pressed={picking}
+        <button type="button" className={`nb-ibtn${picking ? ' on' : ''}`} disabled={nowhere} aria-pressed={picking}
                 title="Send a file of this conversation here" aria-label="Send a file of this conversation here"
                 onClick={() => setPicking(!picking)}><Icon name="upload" size={16} /></button>
         {compact && hub.working && <span className="nb-hub-why">{hub.working}</span>}

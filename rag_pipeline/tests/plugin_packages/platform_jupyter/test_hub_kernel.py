@@ -238,9 +238,101 @@ def test_the_launcher_puts_each_conversation_in_its_own_folder(monkeypatch):
     assert hub_kernel.remote_path(ws, "hub/top.ipynb") == "top.ipynb"
 
 
+def test_a_launcher_that_says_who_may_use_it_is_asked_for_each_caller(monkeypatch):
+    who = {"alice"}
+    monkeypatch.setitem(live_kernels.LAUNCHERS, "lab", lambda ws, path: None)
+    monkeypatch.setitem(live_kernels.AVAILABLE, "lab", lambda: identity.current_user().id in who)
+    monkeypatch.setenv(live_kernels.BACKEND_ENV, "lab")
+    assert live_kernels.chosen_backend() == "lab" and live_kernels.elsewhere()
+    who.clear()
+    assert live_kernels.chosen_backend() == "sandbox" and not live_kernels.elsewhere()
+    monkeypatch.delitem(live_kernels.AVAILABLE, "lab")
+    assert live_kernels.chosen_backend() == "lab", "one that does not say is for everyone"
+
+
 # --- notebook_execute on a kernel that is not in the sandbox ---------------------------------
 
 kernel = pytest.mark.skipif(not importlib.util.find_spec("ipykernel"), reason="ipykernel is not installed")
+
+
+@pytest.fixture
+def here_and_there(monkeypatch):
+    """A hub that refuses whoever is not in ``let_in``, and a sandbox whose kernel is a stand-in, so that
+    both can be started without ipykernel. ``started`` has where, and ``installed`` what the host installed."""
+    from types import SimpleNamespace
+
+    from agent_runtime.plugins.packages.notebook import kernel_tools
+
+    got = SimpleNamespace(let_in=True, why="the hub did not accept the platform sign-in", known=True,
+                          started=[], installed=[], answer=kernel_like)
+
+    def channel(backend):
+        got.started.append(backend)
+        ch = hub_kernel.HubChannel(FakeHub(FakeWS(lambda msg: got.answer(msg))), "w/a.ipynb")
+        ch.backend = backend
+        return ch
+
+    def on_the_hub(workspace, path):
+        if not got.let_in:
+            got.known = False                 # as hub_auth remembers it
+            raise live_kernels.KernelUnavailable(got.why)
+        return channel("hub")
+
+    monkeypatch.setitem(live_kernels.LAUNCHERS, "hub", on_the_hub)
+    monkeypatch.setitem(live_kernels.AVAILABLE, "hub", lambda: got.known)
+    monkeypatch.setenv(live_kernels.BACKEND_ENV, "hub")
+    monkeypatch.setattr(live_kernels, "_launch", lambda *a, **kw: channel("docker"))
+    monkeypatch.setattr(kernel_tools, "_install", lambda ex, session, code, deps: (got.installed.extend(deps), (deps, None))[1])
+    return got
+
+
+def _runs_a_cell(**args):
+    t = {x.name: x for x in nbp.make_notebook_tools(SESSION, None, executor=LocalSubprocessExecutor())}
+    assert json.loads(t["notebook_edit"].invoke({"path": "a.ipynb", "action": "insert", "source": "6 * 7"}))["ok"]
+    return json.loads(t["notebook_execute"].invoke({"path": "a.ipynb", "cells": "0", **args}))
+
+
+def test_whom_the_hub_turns_away_gets_their_kernel_in_the_sandbox_in_the_same_call(here_and_there):
+    """They got none at all, only the hub's refusal (stage 368)."""
+    here_and_there.let_in = False
+    got = _runs_a_cell(dependencies=["shapely"])
+    assert got["ok"] and got["kernel"]["backend"] == "docker" and got["ran"][0]["outputs"][0]["text"] == "42", got
+    assert here_and_there.started == ["docker"]
+    assert here_and_there.installed == ["shapely"], "which the hub's own packages had made needless there"
+    assert "hub" not in json.dumps(got), "nothing is said of a hub that they do not have"
+
+
+def test_a_hub_that_only_fails_is_not_left_for_the_sandbox(here_and_there, monkeypatch):
+    """Its files are there: a kernel here would run the notebook without them, and say nothing of it."""
+    here_and_there.let_in, here_and_there.why = False, "the hub's server did not start in 300 s"
+    monkeypatch.setitem(live_kernels.AVAILABLE, "hub", lambda: True)
+    got = _runs_a_cell()
+    assert got["ok"] is False and "did not start in 300 s" in got["error"] and here_and_there.started == []
+
+
+def test_a_cell_that_looked_for_a_network_says_that_the_sandbox_has_none(here_and_there):
+    from agent_runtime import code_execution as ce
+
+    def no_name(msg):
+        if msg["header"]["msg_type"] != "execute_request":
+            return kernel_like(msg)
+        error = {"ename": "gaierror", "evalue": "[Errno -3] Temporary failure in name resolution", "traceback": []}
+        return [reply(msg, "iopub", "error", error), reply(msg, "shell", "execute_reply", {"status": "error"}),
+                reply(msg, "iopub", "status", {"execution_state": "idle"})]
+
+    here_and_there.answer = no_name
+    here_and_there.known = False
+    got = _runs_a_cell()
+    assert got["ok"] is False and got["kernel"]["backend"] == "docker"
+    assert got["no_network"] is True and got["notes"][0] == ce.NO_NETWORK
+    assert ce.went_without({"content": json.dumps(got)}) == "network"
+    live_kernels.shutdown_all()
+    first, second = _runs_a_cell(cells="1")["notes"]
+    assert first == ce.NO_NETWORK and "new kernel" in second, "before what else there is to say"
+    here_and_there.known = True
+    live_kernels.shutdown_all()
+    got = _runs_a_cell()
+    assert got["kernel"]["backend"] == "hub" and "no_network" not in got, "on the hub it is the host that failed"
 
 
 @kernel
@@ -253,6 +345,7 @@ def test_a_kernel_elsewhere_installs_nothing_in_the_sandbox_and_says_where_files
         return ch
 
     monkeypatch.setitem(live_kernels.LAUNCHERS, "hub", elsewhere)
+    monkeypatch.setitem(live_kernels.AVAILABLE, "hub", lambda: True)
     monkeypatch.setenv(live_kernels.BACKEND_ENV, "hub")
     from agent_runtime.plugins.packages.notebook import kernel_tools
 
