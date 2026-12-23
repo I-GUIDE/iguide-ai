@@ -5,6 +5,8 @@
 # agent API. This script is the one supported way to start it locally, so the env
 # contract lives in exactly one place.
 #
+#   AGENT_MODE                `local` unless you name another: a run on your machine then writes no
+#                             conversation into the stores that .env names, which others share.
 #   AGENT_CHAT_API_KEY        set it -> the prototype must send a matching X-API-KEY.
 #                             This script defaults it to dev-key. (Empty disables the key check
 #                             outside token mode — prototype's semantics since the 2026-10-01
@@ -50,6 +52,9 @@ load_env_without_override() {
   done < "$file"
 }
 
+export AGENT_MODE="${AGENT_MODE:-local}"      # before .env is read, whose mode is a deployment's
+echo "[run_agent_api_dev] mode: $AGENT_MODE"
+
 for candidate in "$REPO/.env" "/Users/yfkang/i-guide-platform-flask-servers/.env"; do
   if [ -f "$candidate" ]; then
     echo "[run_agent_api_dev] loading env from $candidate (existing vars win)"
@@ -93,6 +98,6 @@ else
   echo "[run_agent_api_dev] auth ON — send X-API-KEY: $AGENT_CHAT_API_KEY"
 fi
 echo "[run_agent_api_dev] CORS origins: $AGENT_CORS_ORIGINS"
-echo "[run_agent_api_dev] listening on http://127.0.0.1:$PORT"
+echo "[run_agent_api_dev] listening on http://${AGENT_HOST:-127.0.0.1}:$PORT"
 
 exec python3 -m api.server

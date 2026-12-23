@@ -12,8 +12,8 @@ Exposes every ``@mcp_tool`` function over two transports from one process:
 Both transports call the same underlying Python function, so any shared
 in-memory state (``_dataframe_cache``, etc.) works seamlessly.
 
-Run with: python server.py
-Or: uvicorn server:app --host 0.0.0.0 --port 8000
+Run with: python server.py (for this machine only)
+Or, for other machines too: uvicorn server:app --host 0.0.0.0 --port 8000
 """
 
 import importlib.util
@@ -54,7 +54,6 @@ _default_allowed_origins = ["http://127.0.0.1:*", "http://localhost:*", "http://
 mcp = FastMCP(
     name="I-GUIDE Tools",
     json_response=True,
-    host="0.0.0.0",
     streamable_http_path="/",
     transport_security=TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
@@ -420,4 +419,4 @@ if __name__ == "__main__":
     print("   Health:        http://localhost:8000/api/health")
     print()
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="127.0.0.1", port=8000)

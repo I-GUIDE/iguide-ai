@@ -3083,4 +3083,5 @@ if __name__ == '__main__':
     from agent_runtime import admin_run
 
     admin_run.take_up_cut_runs()      # deploy/gunicorn.conf.py does it for the image's server
-    app.run(host='0.0.0.0', port=port, debug=debug)
+    # On this machine only, unless AGENT_HOST says otherwise: in local mode the agent asks nobody for a key.
+    app.run(host=os.getenv('AGENT_HOST') or '127.0.0.1', port=port, debug=debug)

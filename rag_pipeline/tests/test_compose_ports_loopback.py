@@ -17,12 +17,19 @@ host itself: a reverse proxy in front of agent-api, a developer's curl, or an SS
 
 This reads the compose file as YAML, so it does not replace ``docker compose config``. What it adds
 is that a new service, or an edit back to ``"8000:8000"``, fails on a checkout.
+
+A server that somebody starts by hand is on 127.0.0.1 too (stage 389). The images name their address on
+the command line of gunicorn or uvicorn, so the address in the code is for a person's own machine.
 """
 
 from __future__ import annotations
 
+import ast
 import ipaddress
 import re
+import runpy
+import shutil
+import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -177,3 +184,42 @@ def test_the_reader_accepts_each_loopback_form(entry):
 def test_the_reader_rejects_each_form_that_leaves_loopback(entry):
     """A guard is only as good as the wrong answers it rejects."""
     assert not _is_loopback(_host_address(entry))
+
+
+def test_no_server_that_a_person_starts_is_open_to_the_network():
+    files = subprocess.run(["git", "-C", str(REPO), "ls-files", "*.py", ":!*/tests/*", ":!tests/*"], capture_output=True,
+                           text=True, check=True).stdout.split()
+    assert "api/server.py" in files
+    found = set()
+    for name in files:
+        text = (REPO / name).read_text(encoding="utf-8")
+        if "0.0.0.0" in text:
+            for call in (node for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Call)):
+                found |= {f"{name}:{part.lineno}" for part in ast.walk(call)
+                          if isinstance(part, ast.Constant) and part.value == "0.0.0.0"}
+    assert not found, "these listen on every address of the machine: " + ", ".join(sorted(found))
+
+
+@pytest.mark.parametrize("said, host", [(None, "127.0.0.1"), ("", "127.0.0.1"), ("0.0.0.0", "0.0.0.0")])
+def test_the_agent_listens_on_this_machine_unless_told_otherwise(monkeypatch, said, host):
+    flask = pytest.importorskip("flask")
+    from agent_runtime import admin_run
+
+    monkeypatch.setenv("AGENT_HOST", said) if said is not None else monkeypatch.delenv("AGENT_HOST", raising=False)
+    monkeypatch.setattr(admin_run, "take_up_cut_runs", lambda: None)
+    heard = []
+    monkeypatch.setattr(flask.Flask, "run", lambda self, **how: heard.append(how["host"]))
+    runpy.run_path(str(REPO / "api" / "server.py"), run_name="__main__")
+    assert heard == [host]
+
+
+@pytest.mark.parametrize("said, mode", [({}, "local"), ({"AGENT_MODE": "dev"}, "dev")])
+def test_the_start_script_writes_into_no_shared_store_unless_told_to(tmp_path, said, mode):
+    """Its ``.env`` is often a deployment's, with that deployment's mode and stores."""
+    (tmp_path / "scripts").mkdir()
+    script = shutil.copy(REPO / "scripts" / "run_agent_api_dev.sh", tmp_path / "scripts")
+    (tmp_path / ".env").write_text("AGENT_MODE=token\nPORT=3500\n")
+    (tmp_path / "python3").write_text('#!/bin/sh\necho "starts $* in $AGENT_MODE on $PORT"\n')
+    (tmp_path / "python3").chmod(0o755)
+    done = subprocess.run(["bash", script], env={"PATH": f"{tmp_path}:/usr/bin:/bin", **said}, capture_output=True, text=True)
+    assert done.stdout.splitlines()[-1] == f"starts -m api.server in {mode} on 3500", done.stderr

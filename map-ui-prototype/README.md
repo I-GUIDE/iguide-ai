@@ -107,16 +107,14 @@ VITE_UI_WITHOUT=map npm run build     # a chat page; or add ?ui-without=map to t
 
 ```sh
 # from the repo root (this worktree), with the agent's .env present:
-PYTHONPATH="$PWD" PORT=5055 AGENT_CHAT_AUTH_OPTIONAL=1 AGENT_PUBLIC_BASE_URL= python3 api/server.py
+PYTHONPATH="$PWD" PORT=5055 AGENT_MODE=local AGENT_CHAT_API_KEY= python3 api/server.py
 # then point the UI proxy at it:
 AGENT_TARGET=http://localhost:5055 npm run dev
 ```
 
-**`AGENT_PUBLIC_BASE_URL=` (empty) matters.** The platform `.env` sets it to the deployed
-host; if you inherit that while running locally, every `download_url` is an absolute URL to
-the deployed server, which does not have your locally-created files — downloads then fail with
-`{"error":"unknown file_id: ..."}`. Empty keeps URLs host-relative so they resolve through the
-Vite proxy.
+**`AGENT_MODE=local` matters.** Without it, the agent writes your conversations into the stores that
+`.env` names, which others may share, and its download links may point at the deployed server, where
+your files are not.
 
 ## Replaying a recorded turn
 

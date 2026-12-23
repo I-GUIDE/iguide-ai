@@ -412,6 +412,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 386 | [Each zone gets its own pixels, also where zones overlap or share an edge](#stage-386) | 2026-12-23 | The zones of a raster summary were drawn into one grid, so a pixel went to one zone only. Buffers lost what a later one covered, and at 500 m 253 of Cook County's 1,332 tracts had no value. Each zone is now drawn by itself, and overlapping zones are sent to the embedding service in parts that do not overlap. The result names the dates that were asked for |
 | 387 | [A calculation starts no more threads than it has processors](#stage-387) | 2026-12-23 | numpy, scikit-learn and torch start a thread for each processor of the machine, and beside other programs those threads mostly wait for one another. Four code runs at once took 37 s each instead of about 6, and the text model behind the search 0.5 s for a question instead of 5 ms. A run now gets one thread for each of its processors, and the agent's own calculations and the text model get one |
 | 388 | [The page is built from the versions that were tested](#stage-388) | 2026-12-23 | The page's packages were not pinned. A copy installed on 23 December got a newer map library, which our build broke: the map no longer showed the area that a user draws, and nothing said so. The lock is in the repository now, and the build works with today's newest packages too. Vite 6 replaces 5, whose development server has a hole that gets no repair, and that server now listens on the developer's machine only |
+| 389 | [The servers a developer starts listen on this machine only](#stage-389) | 2026-12-23 | An agent started by hand listened on every address of the machine, and in local mode it asks nobody for a key. So everybody in the same network could use it, with its model keys, its code runs and admin mode. It and five other servers now listen on 127.0.0.1. `AGENT_HOST` names another address, and the start script for developers uses local mode unless told otherwise |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -32587,3 +32588,28 @@ has to be part of it.
 opened by its configuration, and that an image with another lock, or none, finds out nothing about a change. `test_admin_engine.py` holds the order of the search. A small change
 to the page was graded in an image built from a fresh copy: 41 checks, the build and the look in a browser, 48 s. All 16 deliberate mistakes are noticed. The full suite passes
 (8,360 tests). In 13 of them a real notebook kernel runs. The machine of the earlier stages lacked `ipykernel` and skipped them.
+
+## Stage 389 — The servers a developer starts listen on this machine only {#stage-389}
+
+**Why.** `python3 api/server.py`, as `AGENTS.md` and `README.md` tell a developer to start the agent, listened on every address of the machine. In local mode it asks nobody for a
+key. So everybody in the same network, in an office or a café, could use it: ask questions on its model keys, run code, read its files, and in local mode also start admin runs.
+The server of the page had the same fault until [stage 388](#stage-388), which is how this one was found. Five more servers in the repository were open in the same way when
+started by hand, two of them with Flask's debugger on.
+
+**What.**
+
+- **The agent listens on 127.0.0.1**, unless `AGENT_HOST` names another address (`AGENT_HOST=0.0.0.0` for all of them). An empty value counts as not set. The gateway's services
+have worked like this from the start.
+
+- **So do the others:** the MCP server, the embedding server, the metadata extraction server, and the two old entry points in `opengeodata_prototype/` and `smart-search/`. None
+of the deployments change, because each image names its address on the command line of gunicorn or uvicorn.
+
+- **The start script for developers uses local mode** (`scripts/run_agent_api_dev.sh`), unless the caller names another. It took the mode from `.env`, which is often a copy of a
+deployment's, and a run then wrote its conversations into that deployment's stores ([stage 24](#stage-24)). The page's README told people to start the agent without local mode as
+well, and is corrected.
+
+**What it leaves.** A developer who opens the agent to the network in local mode still opens all of it. Nothing asks for a key there, and that is what local mode is.
+
+**Tests.** `test_compose_ports_loopback.py` reads every Python file outside the tests and allows no call with the address 0.0.0.0. It starts the agent's own file with three
+settings and looks at the address it would listen on, and it runs the start script beside a `.env` that names another mode. Tried by hand: with the default, the agent and the
+page answer on 127.0.0.1 and not on the machine's own address, and the page reaches the agent. All 10 deliberate mistakes are noticed. The full suite passes (8,366 tests).

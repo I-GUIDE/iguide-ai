@@ -38,6 +38,8 @@ The rest still matters, and each failure is silent or misleading:
   disables the gate
 - `PORT` defaults to 5002; `docker-compose.yml` maps host `127.0.0.1:3500` → container 5002
   (loopback only, like every port of the agent stack)
+- every server you start by hand listens on your machine only (stage 389). `AGENT_HOST=0.0.0.0`
+  opens the agent to the network, and in local mode it asks nobody for a key
 - outside local mode, an inherited `AGENT_PUBLIC_BASE_URL` makes every `download_url` absolute
   against the *remote* host, so local downloads 404 with `unknown file_id`
 
@@ -71,7 +73,7 @@ python3 -m pytest rag_pipeline/tests/ -q
 python3 -m pytest tests/ -q
 ```
 
-Baseline is **8191 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
+Baseline is **8197 passed** in the first and **169 passed** in the second, **0 failed** (23 Dec 2026, on Linux,
 with all of `requirements.txt`). If something fails, it is yours.
 
 **A passing run says nothing about whether the suite stayed offline.** Until 2026-10-02 every

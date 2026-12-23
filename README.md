@@ -60,7 +60,7 @@ searches, reranks and writes one answer with citations (`rag_pipeline/pipeline.p
 ## Quick start
 
 Python 3.11, a model behind an OpenAI-compatible interface, and OpenSearch for the knowledge base. Running code needs Docker, and the page
-needs Node 18 or later.
+needs Node 22.
 
 ```sh
 cp .env.example .env          # then fill in the model and OpenSearch
@@ -74,7 +74,7 @@ PYTHONPATH="$PWD" PORT=5055 AGENT_MODE=local AGENT_CHAT_API_KEY= python3 api/ser
 ```
 
 `AGENT_MODE=local` matters: without it, a run on your machine writes its conversations into the stores that `.env` names, which others may
-share.
+share. The agent listens on your machine only, since it asks nobody for a key here. `AGENT_HOST=0.0.0.0` opens it to the network.
 
 The page, at http://localhost:5173:
 
