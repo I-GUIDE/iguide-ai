@@ -18,7 +18,6 @@ interface Props {
   cfg?: AgentConfig;
 }
 
-
 // The "New example" / "Edit example" form: what the example is, its data, and its steps in order.
 // A step is a question sent to the agent exactly as written, so the label is only what the list
 // shows; the question is what runs.

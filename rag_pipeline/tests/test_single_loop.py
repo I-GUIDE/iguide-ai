@@ -36,8 +36,7 @@ def test_it_can_load_a_dataset_that_a_search_found(monkeypatch, flag, expected):
 
     def bound(**handles):
         turn = plugins.TurnContext(peer="analyze", thread_id="t", code_exec=True, handles=handles)
-        return [t.name for t in plugins.registry().resolve_tools(
-            turn, exclude=single_loop.EXCLUDED_PLUGINS)]
+        return [t.name for t in plugins.registry().resolve_tools(turn)]
 
     names = bound(single_loop=True)
     assert staging & set(names) == expected

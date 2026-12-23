@@ -391,6 +391,7 @@ never written down, it is gone, and reading the diff does not bring it back.
 | 366 | [The core's boundary is a list and a test](#stage-366) | 2026-12-22 | Nothing said which modules are the agent's core, and nothing kept plugins' tools out of them. A test now lists the core's modules, the 40 places where the core still names a plugin's tool, and the 25 where it imports a module from outside. The last two lists can only get shorter |
 | 367 | [What users share goes by one rule](#stage-367) | 2026-12-22 | An owner listed a skill or a tool for everyone alone, a workflow needed an admin, and each kind had its own code and words. Now everyone sees the version a moderator approved, for skills, tools, subagents and workflows. Moderators read what waits in one queue, with what it changes. Two faults went with the old code: a renamed skill left its installers, and an owner's edit changed what others' installed copies did. Packages can name their format |
 | 368 | [Code with a network runs on JupyterHub only](#stage-368) | 2026-12-23 | Notebook kernels, package installs and network access were each built twice, in the sandbox and for JupyterHub. In a release the sandbox has no network now, and a test holds that. The one step that has one, for installing packages, sees none of the user's files and runs nothing of a package. Code that looks for a network is told that there is none, and the agent may propose the run on the user's JupyterHub, where the user approves it. Whoever the hub does not let in works in the sandbox |
+| 369 | [Every tool call is put to the guards, and an edit stays with its message](#stage-369) | 2026-12-23 | Reading the changed files for their reviewers found faults on both sides. In the agent, the calls made to answer "what can you do?" were put to no guard, and that answer named 22 tools that a client without a map does not have. On the page, an edit that was open while the user went to another conversation cut that one at the same place |
 | G1 | [The model proxy: every model call metered, deadlined and recorded outside the agent](#stage-g1) | 2026-11-30 | Behind `AGENT_MODEL_PROXY_URL` (off by default). An OpenAI-compatible proxy holds the OpenAI, Lumen and AnvilGPT keys, charges each call to the existing daily credit limit as it passes and refuses the next once the day is spent, refuses calls past a turn deadline, and records which model answered. Ours rather than LiteLLM's |
 | G2 | [The egress proxy and the code execution service](#stage-g2) | 2026-11-30 | Behind `AGENT_CODE_EXEC_EGRESS` and `AGENT_CODE_EXEC_SERVICE_URL` (both off by default). A networked run joins an internal Docker network whose only exit is Squid, which allows the level's hosts on public addresses only, within per-run caps, and logs every request with its run and turn. A service starts the containers, so the agent can run without the Docker socket |
 | G3a | [Sign-in at the gateway's front, and the agent's internal turn route](#stage-g3a) | 2026-12-01 | Behind `AGENT_GATEWAY_TOKEN` (off by default). The front answers `/agent/chat/stream` with the agent's own sign-in, key and limit functions, decides `chatOnly`, `createMode` and `mapState` at the edge, forwards the turn to an internal route that trusts its principal, and relays the stream. It records each turn's user, so the model proxy no longer believes the agent's header for it |
@@ -31684,3 +31685,49 @@ a network: that needs compilers in the image, for eleven packages. Asking the hu
 **Tests.** `test_sandbox_offline.py`, and more in the tests of the hub, the notebook, the gateway, the profiles and the package cache. The install step was also run in real
 containers, with the agent starting them itself and through the gateway's code service. The opt-in tests passed on the real hub, and so did those with real kernels.
 Seventy-seven mistakes were made on purpose, nine of them in the page, and each fails a test. Five had not at first, and have one now. Full suite: 7,646 passed, 51 skipped, none failed.
+
+## Stage 369 — Every tool call is put to the guards, and an edit stays with its message {#stage-369}
+
+**Why.** The branch is reviewed by risk, and the changed files that already existed come first. Reading those files for their reviewers found the faults below.
+
+**Some tool calls were put to no guard.** A guard is a rule, a user's own guard or a plugin's. It was asked only while a turn's log was open. "What can you do?" is
+answered by a small agent with tools of its own, before there is a log. And when the asking itself failed, the call ran, although a single guard that fails refuses its
+call. Now every call is put to the guards, and checks that cannot be completed allow nothing. Outside a turn nobody can be asked, so a call that needs the user's
+approval is refused there, and the model is told to go on without it.
+
+**"What can you do?" named tools that the caller does not have.** A client without a map was told of the map's tools, the web search and create mode's, among others.
+The Tools tab had a smaller fault of the same kind. It showed the peers' `request_capability` as on in the single loop, and the map's tools as on in a deployment that
+leaves the map out. Both lists now come from one function, `catalog.turns`, which resolves the tools as a turn does.
+
+| Tools in the answer | Before | Now |
+| --- | --- | --- |
+| The single loop, a client with a map | 94 | 93 |
+| The single loop, a client without one | 94 | 72 |
+| The single loop, the map left out of the deployment | 94 | 90 |
+| The peers, a client without a map | 82 | 64 |
+
+What a turn itself binds, and its prompt, are byte for byte what they were: for both loops, with and without a file, with and without a map.
+
+**The agent kept that list for everyone who had asked, for good**, about 3 MB for each. It keeps the newest eight now, for a minute. A user's JupyterHub tokens also
+go once they have expired. And a user's own tool whose name begins with `list_` is no longer handed to the small agent. It runs in a turn, or not at all.
+
+**The page.**
+
+- An edit was held as a place in the transcript. Someone who pressed Edit, opened another conversation and pressed Send cut that other one at the same place. A
+  question's button, pressed while an edit was open, did the same to its own conversation. The edit is held by its message now, and ends when that message is no longer on
+  the page. The fault dates from [stage 183](#stage-183).
+- What the page sends for the user, such as a question's choice or a workflow's step, emptied the message box and took the files waiting there along. It is sent as it is
+  now, and the box stays as the user left it.
+- When a file added to an edit could not be uploaded, the messages after the edited one were gone from the page. They are put back.
+- The Enter that ends the composing of a Chinese, Japanese or Korean character sent the message. It does not now, in the chat or in admin mode.
+- The page fetched its twelve plugins one after another before it showed anything. It fetches them side by side now. On a connection with 100 ms latency the message box
+  is there after 1.4 s, where it took 2.4 s.
+
+**What it leaves.** The small agent still answers outside a turn, so its calls are in no turn's record.
+
+**Ways not taken.** Opening a turn's log for "what can you do?": the answer would then take part in checks and records that are about a turn's work. Leaving out the
+wrong tools where the answer is written: the next list would have the same fault.
+
+**Tests.** The agent's are in `test_ask_user.py`, `test_capabilities_are_the_users_own.py`, `test_plugin_catalog.py`, `test_plugin_attach_points.py` and `test_hub_auth.py`.
+The page's are new cases of `npm run browser:turns` and `browser:panels`. Thirty-three mistakes were made on purpose, eleven of them in the page, and each fails a test.
+Two had not at first, and have one now. Full suite: 7,659 passed, 51 skipped, none failed.

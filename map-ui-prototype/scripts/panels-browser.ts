@@ -81,4 +81,13 @@ await drivePage('panels', ({ req, url, json }) => {
   eq('terrain stages its template, filled in', await composer.inputValue(),
     'Show the slope of the terrain around Urbana, Illinois on the map.');
   eq('nothing was sent', asked.filter((a) => a.includes('/chat')), []);
+
+  await composer.press('Enter');                  // there is no agent here, so the message only stays
+  await page.getByText('Request failed').waitFor({ timeout: 10_000 });
+  await page.getByRole('button', { name: 'Edit this message' }).click();
+  await page.locator('.edit-banner').waitFor({ timeout: 10_000 });
+  await put.click();
+  eq('a question that a panel puts in the box is a new one, not the message being edited',
+    [await page.locator('.edit-banner').count(), await composer.inputValue()],
+    [0, 'Show the slope of the terrain around Urbana, Illinois on the map.']);
 }, 'the rs-embed and terrain panels behave as stage 118 recorded');

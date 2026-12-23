@@ -18,7 +18,7 @@ What a turn is, under the flag:
   to go, which is two model calls a turn the peers spent.
 * **The loop is the framework's own** (``code_loop``, stage 94), with its end-of-turn checks
   (stage 98), over the tool list the plugin registry resolves for the analyze peer with the
-  retrieval set folded in. ``request_capability`` is left out: there is no supervisor to ask.
+  retrieval set folded in.
 * **The loop's last message is the answer** when the turn computed or delivered something.
   A turn that only retrieved is written by the standard answer writer (``synthesize``), which
   holds the citation contract the platform's frontend renders.
@@ -46,9 +46,6 @@ CHOICES = (PEERS, SINGLE)
 #: analyze peer's: the two loops store history differently, and a conversation switched from one
 #: to the other must not read half of each.
 THREAD_ROLE = "single"
-
-#: Plugins the loop does not bind. ``request_capability`` asks a supervisor for another peer.
-EXCLUDED_PLUGINS = ("request_capability",)
 
 _REQUESTED: ContextVar[Optional[str]] = ContextVar("agent_loop", default=None)
 
@@ -158,7 +155,7 @@ def persona(turn: Any = None) -> str:
     from agent_runtime.supervisor.prompts import render_persona
 
     ctx = turn if turn is not None else plugins.TurnContext(peer="analyze", unified=True)
-    text = render_persona(plugins.persona_slots(ctx, exclude=EXCLUDED_PLUGINS), loop=True)
+    text = render_persona(plugins.persona_slots(ctx), loop=True)
     text = text + CANNOT_ANSWER_RULE + EARLIER_WORK_RULE
     # The peers' answer writer is told a chat-only client has no map (stage 63). The loop
     # writes the answer here, so it is told too. Found on the prototype server (stage 112):
@@ -174,7 +171,7 @@ def system_prompt(turn: Any) -> str:
     off (``plugins.with_sections``, stage 137). Those two were appended here by name."""
     from agent_runtime import plugins
 
-    return plugins.with_sections(persona(turn), turn, exclude=EXCLUDED_PLUGINS)
+    return plugins.with_sections(persona(turn), turn)
 
 
 # --- a refusal that still hands over a figure -------------------------------------------------
@@ -353,10 +350,10 @@ def make_loop_fn(*, llm: Optional[Any], input_file_ids: Optional[List[str]] = No
         # `peer` name and must not get, say, the map's prompt section twice.
         turn.handles["single_loop"] = True
         registry = plugins.registry()
-        tools = registry.resolve_tools(turn, exclude=EXCLUDED_PLUGINS)
+        tools = registry.resolve_tools(turn)
         # Once a turn, before the prompt is built, so a plugin's section can say what went and
         # why (stage 143). Remove-only; the frozen peers do not ask.
-        tools = registry.restrict(tools, turn, exclude=EXCLUDED_PLUGINS)
+        tools = registry.restrict(tools, turn)
         prior = _prior_actions(state)
         # The task as the analyze peer receives it: the request, what earlier turns did (the
         # ledger outlives the context trim), and on a re-grounding pass what was unsupported.

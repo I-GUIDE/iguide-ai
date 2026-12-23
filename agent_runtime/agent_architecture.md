@@ -1,5 +1,9 @@
 # I-GUIDE Agent — Architecture (as built)
 
+> **This describes the supervisor over its peers, as of 2026-09-02.** A turn runs as one loop by default since stage 167
+> (`agent_runtime/single_loop.py`), and the peers are frozen. `AGENTS.md` has the rules that hold now, and
+> `docs/agent-architecture-changes.md` has every change since, with its reason.
+
 A **hybrid LangGraph system**. One thin graph triages every request: self-referential
 "what can you do" goes to a **capability** agent, trivial chatter is **fast-pathed** with a
 single LLM call, and everything else goes to the **supervisor-over-peers** graph, where
@@ -159,11 +163,10 @@ spreadsheet (`graph.py:695-727`), the `enabled_search_methods` allowlist, and
 `AGENT_CODE_EXEC` / `include_mcp_tools`. `rs-embed`, `admin_boundary`, geocode and
 `add_map_layer` are deliberately **ungated**.
 
-**Capability introspection is fully dynamic** (`capabilities.py`): `_discover_registry_factories`
-globs `agent_runtime/*_tools.py` for `make_*tools` callables, and `list_my_capabilities(area,
-topic)` walks that live registry — 17 factories / 16 areas / 70 distinct tools here. There is no
-hardcoded capability prose in the answer path, so a new `*_tools.py` module is discoverable
-without touching this code.
+**Capability introspection is fully dynamic** (`capabilities.py`): `list_my_capabilities(area, topic)`
+lists what the caller's own turns bind, as the plugin registry resolves them (`plugins/catalog.turns`,
+stages 202 and 369). There is no hardcoded capability prose in the answer path, so a new plugin is
+discoverable without touching this code.
 
 ---
 

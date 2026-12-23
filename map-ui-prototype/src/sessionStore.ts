@@ -126,6 +126,17 @@ export function answerMarkdown(m: ChatMessage): string | undefined {
   return typeof a === 'string' && a ? a : undefined;
 }
 
+// Lines that older pages saved as if they were messages: "Continuing "…" — N messages, …", one per
+// reopen (before stage 183.1), and the refused-edit line, which stage 183 saved without the notice
+// flag. Found on the prototype server: a conversation of 2 turns counted 6 messages.
+const LEGACY_NOTICE = /^(Continuing ".*" — \d+ messages|⚠ The message was not edited: )/;
+
+/** A saved transcript without the lines the page wrote about it (stage 183.1). */
+export function withoutPageNotices(messages: ChatMessage[]): ChatMessage[] {
+  return messages.filter((m) => !m.notice
+    && !(m.role === 'agent' && !m.markdown && !m.html && LEGACY_NOTICE.test(m.text || '')));
+}
+
 /**
  * Re-render each saved answer from its markdown, so a renderer fix reaches conversations saved
  * before it. The saved `html` is what the renderer of the day produced: S9.12 fixed numbered
@@ -135,19 +146,6 @@ export function answerMarkdown(m: ChatMessage): string | undefined {
  * Only a finished answer that was rendered (`html` set). A streaming message, an error (no
  * html, a `⚠` text) and an answer with no stored markdown keep exactly what was saved.
  */
-/** A saved transcript without the lines the page wrote about it (stage 183.1): ``notice``
- *  messages, and the "Continuing "…" — N messages, …" line every reopen used to append, which
- *  conversations saved before then still carry, one per reopen. */
-// Lines older pages saved as if they were messages: the reopen line (before stage 183.1), and the
-// refused-edit line stage 183 saved without the notice flag (found on the prototype server: a
-// conversation of 2 turns counted 6 messages).
-const LEGACY_NOTICE = /^(Continuing ".*" — \d+ messages|⚠ The message was not edited: )/;
-
-export function withoutPageNotices(messages: ChatMessage[]): ChatMessage[] {
-  return messages.filter((m) => !m.notice
-    && !(m.role === 'agent' && !m.markdown && !m.html && LEGACY_NOTICE.test(m.text || '')));
-}
-
 export function rerenderMessages(messages: ChatMessage[],
                                  resolveUrl: (u: string) => string): ChatMessage[] {
   return messages.map((m) => {

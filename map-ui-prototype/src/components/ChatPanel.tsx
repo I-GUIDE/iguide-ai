@@ -9,6 +9,7 @@ import { hiddenNote } from '../modelChoice';
 import { host } from '../shell/host';
 import { SlotList, useShell } from '../shell/ShellContext';
 import { AttachButton, AttachChip, FileIcon, sizeText } from './Attach';
+import { enterSends } from './enterSends';
 import { useGrow } from './useGrow';
 import type { ComposerApi } from '../shell/plugin';
 
@@ -80,7 +81,6 @@ interface Props {
   /** Whether an earlier message can be edited here (the live agent); off hides the button. */
   canEdit?: boolean;
   onStop: () => void;
-  onUpload: (files: File[]) => void;
   /** Fetches one of the agent's files as a blob URL (a saved image's thumbnail). */
   loadFile?: (url: string) => Promise<string>;
   onSetMode: (m: Mode) => void;
@@ -489,8 +489,10 @@ export function ChatPanel(p: Props) {
   const [pending, setPending] = useState<Attaching[]>([]);
   const [sent, setSent] = useState(0);
   // The earlier message being edited, if one is (stage 183). Its files the user keeps are shown
-  // as chips beside the new ones, and are sent again without uploading.
-  const [editing, setEditing] = useState<EditRequest | null>(null);
+  // as chips beside the new ones, and are sent again without uploading. The message itself and not
+  // its place, which in another conversation is some other message's (stage 369).
+  const [editing, setEditing] = useState<{ message: ChatMessage; keep: Attachment[] } | null>(null);
+  const editAt = editing ? p.messages.indexOf(editing.message) : -1;
   const shell = useShell();
   // The chat's own starter questions, unless a plugin has others for what is open now (a
   // panel's), and not on a tab that brings its own (the Workflows steps).
@@ -500,7 +502,7 @@ export function ChatPanel(p: Props) {
   const showStarters = host.keyed('tabs', shell.tab)?.starters !== false;
   const composer: ComposerApi = {
     busy: p.busy, sent,
-    stage: (t) => setText(t),
+    stage: (t) => { setEditing(null); setText(t); },
     focus: () => taRef.current?.focus(),
   };
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -576,21 +578,26 @@ export function ChatPanel(p: Props) {
 
   useGrow(taRef, text, COMPOSER_MAX_ROWS);
 
-  const send = (t: string) => {
+  /** `typed` is what the user wrote in the composer: it is sent with its files, in place of the message
+   *  being edited. Anything else (a question's choice, a workflow's step) is sent as it is, and what is
+   *  in the composer stays there. */
+  const send = (t: string, typed = false) => {
     const v = t.trim();
     if (!v || p.busy) return;
-    const files = pending;
-    const edit = editing;
-    setText('');
-    setPending([]);
-    setEditing(null);
-    // A panel above the composer hears that the question was asked, so it can forget what it
-    // had staged.
-    setSent((n) => n + 1);
+    const files = typed ? pending : [];
+    const edit = typed && editAt >= 0 ? editing : null;
+    if (typed) {
+      setText('');
+      setPending([]);
+      setEditing(null);
+      // A panel above the composer hears that the question was asked, so it can forget what it
+      // had staged.
+      setSent((n) => n + 1);
+    }
     // Sending re-attaches. You asked the question; you want to watch the answer arrive, even
     // if you had scrolled up to re-read something before hitting enter.
     pinnedRef.current = true;
-    const out = p.onSend(v, files.length ? files : undefined, edit ?? undefined);
+    const out = p.onSend(v, files.length ? files : undefined, edit ? { index: editAt, keep: edit.keep } : undefined);
     if ((files.length || edit) && out && typeof (out as Promise<unknown>).then === 'function') {
       void (out as Promise<boolean | void>).then((ok) => {
         if (ok === false) {
@@ -607,12 +614,15 @@ export function ChatPanel(p: Props) {
   const startEdit = (i: number) => {
     const m = p.messages[i];
     if (!m || m.role !== 'user' || p.busy) return;
-    setEditing({ index: i, keep: (m.attachments || []).filter((a) => a.file_id) });
+    setEditing({ message: m, keep: (m.attachments || []).filter((a) => a.file_id) });
     setText(m.text || '');
     setPending([]);
     taRef.current?.focus();
   };
   const cancelEdit = () => { setEditing(null); setText(''); setPending([]); };
+  // Its conversation was left for another one.
+  const editGone = editing !== null && editAt < 0;
+  useEffect(() => { if (editGone) cancelEdit(); }, [editGone]);
 
   // Files wait in the composer until the message is sent, so one attached by mistake can be
   // taken out first. An image gets a thumbnail.
@@ -633,7 +643,7 @@ export function ChatPanel(p: Props) {
   useEffect(() => {
     if (!p.seed) return;
     if (p.seed.send) send(p.seed.text);
-    else { setText(p.seed.text); taRef.current?.focus(); }
+    else { composer.stage(p.seed.text); composer.focus(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.seed?.n]);
 
@@ -775,7 +785,7 @@ export function ChatPanel(p: Props) {
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" /></svg>
                 </button>
               )}
-              <div className={`bubble user${editing?.index === i ? ' is-editing' : ''}`}>{m.text}</div>
+              <div className={`bubble user${editAt === i ? ' is-editing' : ''}`}>{m.text}</div>
             </div>
           </div>
         ) : <AgentTurn key={i} m={m} resolveUrl={p.resolveUrl} onStop={p.onStop}
@@ -834,13 +844,13 @@ export function ChatPanel(p: Props) {
                 const fs = Array.from(e.clipboardData?.files || []);
                 if (fs.length) { e.preventDefault(); addFiles(fs); }
               }}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(text); } }} />
+              onKeyDown={(e) => { if (enterSends(e)) { e.preventDefault(); send(text, true); } }} />
             {p.busy ? (
               <button className="circle stop" onClick={p.onStop} title="Stop the agent" aria-label="Stop">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
               </button>
             ) : (
-              <button className="circle send" onClick={() => send(text)} disabled={!text.trim()} title="Send" aria-label="Send">
+              <button className="circle send" onClick={() => send(text, true)} disabled={!text.trim()} title="Send" aria-label="Send">
                 <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M7 11l5-5 5 5M12 6v12" /></svg>
               </button>
             )}

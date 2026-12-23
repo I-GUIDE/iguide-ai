@@ -156,38 +156,29 @@ def test_the_capability_inventory_covers_the_embedding_surface():
         assert want in names, f"{want} is bound by every peer but invisible to the user"
 
 
-def test_a_broken_registry_does_not_take_the_inventory_down(monkeypatch):
-    """Behaviour, not source shape: one unconstructible registry must not lose the others.
-
-    This used to count `except Exception:` blocks in collect_capability_inventory — one per
-    hand-written registry. Those are gone: registries are discovered by convention, so a hand
-    list can no longer be wrong (it was wrong twice, and an audit right after fixing it found
-    two more factories still missing). Isolation now lives in the discovery loop.
-    """
+def test_a_broken_toolset_does_not_take_the_inventory_down(monkeypatch):
+    """One toolset that cannot be built must not lose the others."""
     import agent_runtime.capabilities as cap
+    from agent_runtime import plugins
+    from agent_runtime.plugins import builtin
+    from agent_runtime.plugins.manifest import BOTH, Plugin
 
-    def _boom(**kwargs):
-        raise RuntimeError("this registry cannot be built")
+    asked = []
 
-    real = cap._discover_registry_factories
-    monkeypatch.setattr(cap, "_discover_registry_factories",
-                        lambda: [("make_broken_tools", _boom), *real()])
+    def _boom(ctx):
+        asked.append(ctx)
+        raise RuntimeError("this toolset cannot be built")
 
-    inv = cap.collect_capability_inventory(include_mcp_tools=False)
-    names = {t["name"] for t in inv["tools"]}
-    assert len(names) > 40, "a broken registry must not empty the inventory"
-    assert "embed_zones" in names
-
-
-def test_a_new_registry_needs_no_edit_to_this_module():
-    """The point of discovery: adding a make_*tools factory is enough."""
-    from agent_runtime.capabilities import _discover_registry_factories
-
-    found = {n for n, _ in _discover_registry_factories()}
-    # the ones a hand-written list had missed, in two separate rounds
-    for want in ("make_rs_embed_tools", "make_rs_embed_zonal_tools",
-                 "make_langchain_file_tools", "make_quality_tools"):
-        assert want in found, f"{want} must be discovered, not listed"
+    real = builtin.builtin_plugins
+    monkeypatch.setattr(builtin, "builtin_plugins", lambda: [
+        *real(), Plugin(id="broken", peers=BOTH, order=990, tools=_boom, about="a plugin added for this test")])
+    plugins.reset_registry()
+    try:
+        names = {t["name"] for t in cap.collect_capability_inventory(include_mcp_tools=False)["tools"]}
+    finally:
+        plugins.reset_registry()
+    assert asked, "the broken one was asked"
+    assert len(names) > 40 and "embed_zones" in names
 
 
 def test_only_read_only_listers_are_handed_to_the_capability_agent():

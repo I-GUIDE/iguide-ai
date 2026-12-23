@@ -2,6 +2,7 @@
 // what the engine reported and how the checks went, with the box that says more at its end. The
 // engine's steps are folded into one line each time; what it is doing now is under them.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { enterSends } from '../../components/enterSends';
 import { useGrow } from '../../components/useGrow';
 import { FINAL, STOPPABLE } from './api';
 import { useAttached } from './attached';
@@ -131,7 +132,7 @@ function Say({ state, over, draft, onSay, onStop }: { state: string; over?: stri
         <textarea ref={box} rows={1} value={text} disabled={sending || !heard} aria-label="Say something about this change"
                   placeholder={ask}
                   onChange={(e) => setText(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }} />
+                  onKeyDown={(e) => { if (enterSends(e)) { e.preventDefault(); void send(); } }} />
         {moving && (
           <button type="button" className="circle stop" onClick={onStop} disabled={!STOPPABLE.has(state)}
                   title="Stop. What was written is kept, and you can go on from it." aria-label="Stop">

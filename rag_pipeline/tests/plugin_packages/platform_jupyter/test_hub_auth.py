@@ -135,6 +135,15 @@ def test_a_hub_token_is_kept_per_user_and_renewed_before_it_expires():
         identity.reset_user(other)
 
 
+def test_a_token_past_its_time_is_not_kept():
+    """The front holds one for everyone who used the hub, and it runs for weeks."""
+    now = [0.0]
+    for person, at in (("ann", 0), ("ben", 60), ("cyd", hub_auth.TOKEN_SECONDS)):
+        now[0] = at
+        hub_auth.held(URL, person, f"jwt-{person}", session_factory=FakeHub(name=person), clock=lambda: now[0])
+    assert [name for name, _, _ in hub_auth._CACHE.values()] == ["ben", "cyd"]
+
+
 def test_a_token_that_is_still_good_is_used_when_the_platform_sign_in_has_ended():
     fake, now = FakeHub(), [1000.0]
     token = as_caller()

@@ -58,8 +58,17 @@ The page is a chat shell (`src/shell/`) with named slots, and everything else is
 | `tools` | the Tools section of the left panel, the panels backend plugins declare | |
 | `workflows` | the Workflows section of the left panel | |
 | `rs-embed` | the satellite-embedding operations panel | `map`, `tools` |
+| `map-buttons` | a panel's map buttons, its cards over the map, and an area field that reads the drawn region | `map`, `tools` |
 | `views` | a user's plugin's own page, in a sandboxed frame in the pane beside the chat | `tools` |
+| `notebook` | Jupyter notebooks in the pane beside the chat, one tab each | `tools` |
 | `create` | create mode: the Create toggle, its banner and the `createMode` request flag; the toggle shows only where the agent's `create_mode` plugin is on | `tools` |
+| `hubfiles` | the user's JupyterHub files, a section of the left panel | `notebook` |
+| `autoapprove` | the composer's toggle for the agent's `auto_approve` plugin, once the user installed that | `hubfiles` |
+| `notify` | the composer's bell: a browser notification when a turn ends while the user looks elsewhere | |
+| `admin` | admin mode's section and the pane of one change; downloaded only for a caller whom the agent lets start one | |
+
+One that fronts a plugin of the agent (`backend` in `src/plugins/index.ts`) is left out where the
+agent leaves that plugin out.
 
 The left panel holds Chats (the shell's own: the saved conversations, a search over their
 titles, New conversation), then a section per `tabs` entry, under one segmented control. The
@@ -69,6 +78,8 @@ and below, or below 1,018 px while the map is open) it is a drawer over the page
 asked for.
 
 ```sh
+# every check of the page (about 40, no browser), or one by its name
+npm run | grep -o 'check:[a-z]*' | sort -u | xargs -n1 -P4 npm run -s
 npm run check:slots    # the slot registry's rules
 npm run check:chats    # the Chats list: the title search and the Today / Yesterday / Earlier groups
 npm run check:shell    # the shell reaches no plugin code by a static import

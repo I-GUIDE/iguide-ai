@@ -804,6 +804,11 @@ export default function App() {
     if (KEEPS && !edit) rememberOpen(conv.id);
     // Not sent: the message goes back into the composer, if that still belongs to this conversation.
     const back = () => (turn.left ? undefined : false);
+    // An edit that did not go through: the conversation is as it was, so the transcript goes back too.
+    const undo = (why: string) => {
+      Object.assign(conv, { fileIds, pending });
+      if (!turn.left) setMessages([...before, { role: 'agent', notice: true, text: why }]);
+    };
     try {
       if (att && att.length) {
         turn.addTrace({ text: `Uploading ${att.length} file${att.length === 1 ? '' : 's'}…`, kind: 'node' });
@@ -814,8 +819,9 @@ export default function App() {
           const files = att.map((a) => a.file);
           recs = await uploadInto(conv, files, await showFiles(files));
         } catch (e: any) {
-          turn.patch({ text: `⚠ The upload failed: ${e?.message || e}. Nothing was sent; your message and files are back in the box.`,
-                       streaming: false, turnKey: undefined });
+          const why = `⚠ The upload failed: ${e?.message || e}. Nothing was sent; your message and files are back in the box.`;
+          if (edit) undo(why);
+          else turn.patch({ text: why, streaming: false, turnKey: undefined });
           return back();
         }
         // The user message learns its files' ids, so a reopened conversation can fetch the
@@ -845,11 +851,8 @@ export default function App() {
         }, asAgentConfig(), h);
       });
       if (res) conv.pending = []; // attached to the thread server-side now
-      if (edit && res?.errorReason === 'rewind_refused') {
-        // Refused before it ran (a rewind the server could not do): the conversation is as it
-        // was, so the transcript goes back too, and the edit back into the composer.
-        Object.assign(conv, { fileIds, pending });
-        if (!turn.left) setMessages([...before, { role: 'agent', notice: true, text: `⚠ The message was not edited: ${res.error}` }]);
+      if (edit && res?.errorReason === 'rewind_refused') {     // before it ran: a rewind the server could not do
+        undo(`⚠ The message was not edited: ${res.error}`);
         return back();
       }
     } finally {
@@ -1157,7 +1160,6 @@ export default function App() {
           onSend={runAgent}
           canEdit={mode === 'live'}
         onStop={stopTurn}
-          onUpload={onUpload}
           loadFile={loadFile}
           onSetMode={setMode} onSetCfg={setCfg}
           seed={demoSeed}

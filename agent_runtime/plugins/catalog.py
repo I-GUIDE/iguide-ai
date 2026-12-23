@@ -14,7 +14,7 @@ import logging
 import os
 import threading
 import time
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from agent_runtime.plugins.context import TurnContext
 from agent_runtime.plugins.manifest import HOOKS, PEERS, Plugin
@@ -124,56 +124,64 @@ def _when_phrase(without_files: bool, with_files: bool) -> str:
     return ""
 
 
-def _build() -> Dict[str, Any]:
-    from agent_runtime import plugins as _plugins
+def turns(registry: Any) -> List[Tuple[TurnContext, List[str], List[Any]]]:
+    """The turns this deployment runs for the caller when the request chooses nothing: each turn, the
+    plugins whose gate is open in it, and the tools its model gets (``prepare_peer_tools`` takes out what
+    a client without a map does not get). MCP's are not among them."""
+    from agent_runtime import create_mode, map_control
+    from agent_runtime.client_profile import chat_only
+    from agent_runtime.executor_factory import prepare_peer_tools
 
-    registry = _plugins.registry()
-    # The list describes turns from the map UI, which sends the map's layers with each request,
-    # so map_control (stage 117) is resolved as those turns resolve it, not as "off".
-    from agent_runtime import map_control
-
+    # The map UI sends the map's layers with each request, so map_control (stage 117) is resolved as
+    # those turns resolve it, not as "off".
     map_token = map_control.set_state([])
-    # Likewise create mode: the list says whether it is there to enter, so its gate is read as
-    # the turn the user switched it on would read it (stage 152). Read with the toggle off, it
-    # was "off" on every deployment, and the page could not tell that from one that left it out
-    # or had no code execution to test drafts with.
-    from agent_runtime import create_mode
-
-    create_token = create_mode.set_on(True)
-    # Built as nobody: the list is cached and shared by every caller, so it must describe the
-    # deployment, not whoever happened to miss the cache. A caller's own switches (stage 125) and
-    # installed tools would otherwise leak into everyone's list for the cache's lifetime.
-    from agent_runtime import identity
-
-    from agent_runtime.plugin_prefs import as_all_installed
-
+    # Likewise create mode: it is there to enter, so its gate is read as the turn the user switched it
+    # on would read it (stage 152). Read with the toggle off, it was "off" on every deployment, and
+    # the page could not tell that from one that left it out or had no code execution to test drafts
+    # with. A chat-only client has no toggle.
+    create_token = create_mode.set_on(not chat_only())
+    found = []
     try:
-        # A Market built-in (stage 182) is drawn as the deployment has it, as if installed; each
-        # caller's own installs come from GET /agent/tool-switches, like their switches.
-        with identity.as_nobody(), as_all_installed():
-            return _build_rows(registry)
+        for peer in sorted(PEERS):
+            for ctx in _contexts(peer):
+                try:
+                    found.append((ctx, registry.plan(ctx), prepare_peer_tools(
+                        registry.resolve_tools(ctx, exclude=tuple(_NOT_RESOLVED)))))
+                except Exception:  # noqa: BLE001 - the other turns are still told
+                    logger.exception("plugin catalog: could not resolve the %s tools", peer)
     finally:
         create_mode.reset(create_token)
         map_control.reset_state(map_token)
+    return found
+
+
+def _build() -> Dict[str, Any]:
+    from agent_runtime import identity
+    from agent_runtime import plugins as _plugins
+    from agent_runtime.plugin_prefs import as_all_installed
+
+    # Built as nobody: the list is cached and shared by every caller, so it must describe the
+    # deployment, not whoever happened to miss the cache. A caller's own switches (stage 125) and
+    # installed tools would otherwise leak into everyone's list for the cache's lifetime.
+    # A Market built-in (stage 182) is drawn as the deployment has it, as if installed; each
+    # caller's own installs come from GET /agent/tool-switches, like their switches.
+    with identity.as_nobody(), as_all_installed():
+        return _build_rows(_plugins.registry())
 
 
 def _build_rows(registry: Any) -> Dict[str, Any]:
     open_gate: Dict[str, Set[bool]] = {}          # plugin id -> {has_files...} where it binds
     tools: Dict[str, List[str]] = {}
-    for peer in sorted(PEERS):
-        for ctx in _contexts(peer):
-            try:
-                planned = registry.plan(ctx)
-                registry.resolve_tools(ctx, exclude=tuple(_NOT_RESOLVED))
-            except Exception:  # noqa: BLE001 - the list must still be drawn
-                logger.exception("plugin catalog: could not resolve the %s tools", peer)
-                continue
-            for plugin_id in planned:
-                open_gate.setdefault(plugin_id, set()).add(ctx.has_files)
-            for name, owner in (ctx.handles.get("tool_owner") or {}).items():
-                names = tools.setdefault(owner, [])
-                if name not in names:
-                    names.append(name)
+    built: Set[str] = set()
+    for ctx, planned, bound in turns(registry):
+        for plugin_id in planned:
+            open_gate.setdefault(plugin_id, set()).add(ctx.has_files)
+        owner = ctx.handles.get("tool_owner") or {}
+        built.update(owner.values())
+        for name in (getattr(tool, "name", None) for tool in bound):
+            names = tools.setdefault(owner.get(name, ""), [])
+            if name not in names:
+                names.append(name)
 
     rows: List[Dict[str, Any]] = []
     for plugin_id in sorted(registry.known):
@@ -218,12 +226,13 @@ def _build_rows(registry: Any) -> Dict[str, Any]:
             row.update(state=ON, when=_when_phrase(False in gates, True in gates),
                        note=_NOT_RESOLVED[plugin_id])
         elif not row["tools"]:
-            row.update(state=OFF, when="",
-                       note="loaded, but it binds no tool here (its backend is not installed)")
+            row.update(state=OFF, when="", note=(
+                "its tools draw on the map, which this deployment leaves out" if plugin_id in built else
+                "loaded, but it binds no tool here (its backend is not installed)"))
         else:
             row.update(state=ON, when=_when_phrase(False in gates, True in gates), note="")
         if plugin_id == "create_mode" and row["state"] == ON:
-            # Its gate was read with the toggle on (see _build): on means there to enter, on the
+            # Its gate was read with the toggle on (see turns): on means there to enter, on the
             # turns the user switches it on, not every turn.
             row["when"] = "on the turns the user switches it on (the composer's Create toggle)"
         rows.append(row)

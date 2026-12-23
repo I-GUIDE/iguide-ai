@@ -35,6 +35,7 @@ and the LangChain toolkit to CLI code peers that have none of it.
 from __future__ import annotations
 
 import ast
+import importlib
 import re
 import sys
 from pathlib import Path
@@ -193,24 +194,37 @@ class _ToolsAssembled(Exception):
     """Raised in place of create_agent: the tool list is final, and nothing after it runs."""
 
 
+def _factories() -> dict:
+    """Every ``make_*tools`` function of the modules that hold a toolset, by name."""
+    modules = [f"agent_runtime.{p.stem}" for p in sorted(GRAPH.parents[1].glob("*_tools.py"))]
+    found: dict = {}
+    for name in [*modules, "agent_runtime.skills", "extractors.geo_handles"]:
+        try:
+            module = importlib.import_module(name)
+        except Exception:      # an optional backend that is not installed has no tools
+            continue
+        for attr, fn in vars(module).items():
+            if re.match(r"^make_.*tools$", attr) and callable(fn):
+                found.setdefault(attr, fn)
+    return found
+
+
 def _probe() -> dict:
     """The probed reading: ``{peer: {factory: {file:function that called it}}}``.
 
-    Every factory the repo's own discovery finds (``capabilities._discover_registry_factories``)
-    is replaced, in each loaded agent_runtime or extractors module that holds it, by a recorder
-    returning one placeholder tool, and ``create_agent`` by a stop. Each peer then handles a request that reaches
-    ``build_agent_executor``, with every flag a binding hides behind switched on, once with an
-    upload and once without. That is the one condition that swaps bindings rather than adding
-    them. What counts is the call, not a tool that survives: the code peer keeps four retrieval
-    tools by name, and a placeholder survives no filter.
+    Every factory (``_factories``) is replaced, in each loaded agent_runtime or extractors module
+    that holds it, by a recorder returning one placeholder tool, and ``create_agent`` by a stop. Each
+    peer then handles a request that reaches ``build_agent_executor``, with every flag a binding hides
+    behind switched on, once with an upload and once without. That is the one condition that swaps
+    bindings rather than adding them. What counts is the call, not a tool that survives: the code peer
+    keeps four retrieval tools by name, and a placeholder survives no filter.
     """
     import langchain.agents
 
     import agent_runtime.supervisor.graph as graph
-    from agent_runtime.capabilities import _discover_registry_factories
 
     # The functions themselves are held, so no id here can be reused by a recorder.
-    factories = {id(fn): (name, fn) for name, fn in _discover_registry_factories()}
+    factories = {id(fn): (name, fn) for name, fn in sorted(_factories().items())}
     calls = []
 
     def recorder(name):

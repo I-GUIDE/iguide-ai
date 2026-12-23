@@ -201,10 +201,11 @@ def test_a_repeat_answered_from_the_log_and_a_refused_call_are_not_shown(seen):
 
 
 def test_a_call_that_ran_outside_a_turn_is_shown_too(seen):
-    # No turn log to record in or to answer a repeat from, and no guard is asked, but the call
-    # ran: the map draws a layer whichever path made the call (stage 138).
+    # No turn log to record in or to answer a repeat from, but the call ran: the map draws a layer
+    # whichever path made the call (stage 138). The guard is asked all the same (stage 369).
     _run("Urbana", "call_1")
     _run("Urbana", "call_2")
+    assert _run("secret", "call_3").status == "error"
     assert [(c["id"], peer, thread) for c, _, peer, thread in seen] == [("call_1", "peer", None),
                                                                       ("call_2", "peer", None)]
 

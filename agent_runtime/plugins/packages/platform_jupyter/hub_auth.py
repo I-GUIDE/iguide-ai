@@ -147,6 +147,8 @@ def held(url: str, user_id: str, credential: str, *, session_factory=None, clock
             _remember(url, credential, str(exc), now)
         raise
     with _LOCK:
+        for old in [k for k, (_, _, until) in _CACHE.items() if until <= now]:
+            del _CACHE[old]
         _CACHE[key] = (name, token, now + TOKEN_SECONDS)
     return name, token
 

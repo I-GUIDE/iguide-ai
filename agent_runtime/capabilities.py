@@ -28,6 +28,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
+import time
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -71,83 +73,37 @@ def _tool_entries(factory, **kwargs) -> List[Dict[str, str]]:
     return out
 
 
-# Modules that hold tool registries, by convention plus two known outliers. Scoped rather than
-# importing all of agent_runtime: most modules here are not registries and some are expensive.
-_REGISTRY_MODULE_GLOB = "*_tools.py"
-_REGISTRY_EXTRA_MODULES = ("agent_runtime.skills", "extractors.geo_handles")
-_REGISTRY_FACTORY_RE = re.compile(r"^make_.*tools$")
-
-
-def _discover_registry_factories() -> List[tuple]:
-    """(name, callable) for every tool-registry factory this deployment has."""
-    import importlib
-    from pathlib import Path
-
-    found: Dict[str, Any] = {}
-    module_names: List[str] = []
-    try:
-        import agent_runtime
-
-        pkg_dir = Path(list(agent_runtime.__path__)[0])
-        module_names += [f"agent_runtime.{p.stem}"
-                         for p in sorted(pkg_dir.glob(_REGISTRY_MODULE_GLOB))]
-    except Exception:
-        pass
-    module_names += list(_REGISTRY_EXTRA_MODULES)
-
-    for mod_name in module_names:
-        try:
-            module = importlib.import_module(mod_name)
-        except Exception:      # an optional backend that is not installed simply has no tools
-            continue
-        for attr in dir(module):
-            if not _REGISTRY_FACTORY_RE.match(attr):
-                continue
-            fn = getattr(module, attr, None)
-            if callable(fn):
-                found.setdefault(attr, fn)
-    return sorted(found.items())
-
-
 #: Seconds a caller's resolved surface is kept. Resolving builds every toolset (0.7 s warm, 3 s
 #: cold, measured locally at stage 202), and one capability answer reads it several times.
 SURFACE_TTL_S = 60.0
+#: One caller's surface is about 3 MB of tools (stage 369), so only the newest are kept.
+MAX_SURFACES = 8
 _SURFACE: Dict[Any, Any] = {}
+_SURFACE_LOCK = threading.Lock()
 
 
-def _surface_contexts() -> List[Any]:
-    """The turns this deployment runs when the request chooses nothing, with no file and with one:
-    the single loop's when it is the default, else every peer's (the plugin list's own)."""
-    from agent_runtime import plugins, single_loop
-    from agent_runtime.langchain_mcp_tools import mcp_tools_enabled
-    from agent_runtime.plugins import catalog
-    from agent_runtime.plugins.manifest import PEERS
-
-    if single_loop.selected():
-        out = []
-        for files in ([], ["file_000000000000"]):
-            ctx = plugins.TurnContext(peer="analyze", thread_id="capabilities",
-                                      input_file_ids=files, include_mcp_tools=mcp_tools_enabled(),
-                                      unified=True)
-            ctx.handles["single_loop"] = True
-            out.append(ctx)
-        return out
-    return [ctx for peer in sorted(PEERS) for ctx in catalog._contexts(peer)]
+def _keep_surface(key: Any, surface: Dict[str, Dict[str, Any]]) -> None:
+    now = time.monotonic()
+    with _SURFACE_LOCK:
+        _SURFACE.pop(key, None)
+        _SURFACE[key] = (now, surface)
+        for old in list(_SURFACE)[:-1]:          # the oldest first
+            if len(_SURFACE) > MAX_SURFACES or now - _SURFACE[old][0] >= SURFACE_TTL_S:
+                del _SURFACE[old]
 
 
 def _user_surface() -> Dict[str, Dict[str, Any]]:
-    """``{tool name: {"tool", "plugin", "description"}}``: what ``resolve_tools`` binds for THIS
-    caller on the turns this deployment runs (stage 202), with or without a file attached.
+    """``{tool name: {"tool", "plugin", "description"}}``: what THIS caller's turns bind (stage 202),
+    with or without a file attached.
 
     The caller's switches and Market installs apply, because ``resolve_tools`` applies them; a
-    plugin the deployment's profile leaves out, or whose gate is closed here, adds nothing. Until
+    plugin the deployment's profile leaves out, or whose gate is closed here, adds nothing, and what a
+    client without a map does not get is not there either (``catalog.turns``, stage 369). Until
     stage 202 the list came from every ``make_*tools`` factory in the code, so "what can you do?"
     named the whole catalogue with everything switched off, named two tools no turn binds, and
     missed fifteen that turns do bind. MCP's tools come from its server, as the plugin list does
     it, so they are added separately. Never raises; an unreadable registry is an empty surface."""
-    import time
-
-    from agent_runtime import create_mode, identity, map_control, plugins
+    from agent_runtime import client_profile, identity, plugins
     from agent_runtime.plugins import catalog
     from agent_runtime.single_loop import selected as single_loop_selected
 
@@ -155,25 +111,16 @@ def _user_surface() -> Dict[str, Dict[str, Any]]:
         from agent_runtime.plugin_prefs import off_for_turn
 
         user = identity.personal_user()
-        key = (id(plugins.registry()), getattr(user, "id", None), off_for_turn(),
-               single_loop_selected())
+        key = (plugins.registry(), getattr(user, "id", None), off_for_turn(),
+               single_loop_selected(), client_profile.chat_only())
     except Exception:  # noqa: BLE001
         key = None
     hit = _SURFACE.get(key) if key is not None else None
     if hit is not None and time.monotonic() - hit[0] < SURFACE_TTL_S:
         return hit[1]
     out: Dict[str, Dict[str, Any]] = {}
-    # As the plugin list resolves them: the map UI sends map state, and create mode is there to
-    # enter on the turns the user presses its toggle.
-    map_token, create_token = map_control.set_state([]), create_mode.set_on(True)
     try:
-        reg = plugins.registry()
-        for ctx in _surface_contexts():
-            try:
-                tools = reg.resolve_tools(ctx, exclude=tuple(catalog._NOT_RESOLVED))
-            except Exception:  # noqa: BLE001
-                logger.warning("capabilities: could not resolve a turn's tools", exc_info=True)
-                continue
+        for ctx, _, tools in catalog.turns(plugins.registry()):
             owners = ctx.handles.get("tool_owner") or {}
             for tool in tools:
                 name = str(getattr(tool, "name", "") or "").strip()
@@ -183,11 +130,8 @@ def _user_surface() -> Dict[str, Dict[str, Any]]:
                 out[name] = {"tool": tool, "plugin": owners.get(name, ""), "description": desc[:400]}
     except Exception:  # noqa: BLE001
         logger.warning("capabilities: the plugin registry could not be read", exc_info=True)
-    finally:
-        create_mode.reset(create_token)
-        map_control.reset_state(map_token)
     if key is not None:
-        _SURFACE[key] = (time.monotonic(), out)
+        _keep_surface(key, out)
     return out
 
 
@@ -463,9 +407,10 @@ def describe_capabilities(*, llm: Optional[Any] = None, query: Optional[str] = N
     # Every read-only LISTER this caller's turns have (stage 202: from their own surface, so a
     # switched-off plugin's lister is not offered either). A `list_*` tool enumerates options and
     # takes no destructive action, so it is safe and cheap to hand the agent, and it is what lets
-    # "which models can you use?" be answered with the REAL names instead of a guess.
+    # "which models can you use?" be answered with the REAL names instead of a guess. A user's own
+    # tool may have such a name too: its code belongs in a turn, in that conversation's folder.
     tools += [entry["tool"] for name, entry in _user_surface().items()
-              if name.startswith("list_") and name != "list_my_capabilities"]
+              if name.startswith("list_") and entry["plugin"] != "user_plugins"]
 
     try:
         from agent_runtime.executor_factory import (

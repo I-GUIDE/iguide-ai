@@ -102,6 +102,11 @@ def _skill_roots_for_turn(ctx):
     return [*installed, *default_skill_roots(ctx.skill_roots)]
 
 
+def _has_supervisor(ctx) -> bool:
+    # A peer asks its supervisor for another peer. The single loop has neither.
+    return not ctx.handles.get("single_loop")
+
+
 def _request_capability(ctx):
     # The tool collects into a list its peer reads after the run, so the list goes back
     # through the context.
@@ -541,7 +546,7 @@ def builtin_plugins() -> List[Plugin]:
                        "analyses",
                summary_order=170, requires_skills=True),
         Plugin(id="request_capability", describe=PHRASES["request_capability"], peers=BOTH, order={"analyze": 70, "code": 20},
-               tools=_request_capability,
+               tools=_request_capability, when=_has_supervisor,
                about="lets a peer ask the supervisor for another peer's help",
                enabled_by="the supervisor's peers only; the single loop has no supervisor to ask"),
         Plugin(id="qgis", describe=PHRASES["qgis"], peers=BOTH, order={"analyze": 10, "code": 75}, tools=_qgis,

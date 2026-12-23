@@ -1917,6 +1917,7 @@ NOT_RUN_ASKED = ("NOT RUN: this call needs the user's approval, and they have no
                  "This turn ends here; their reply arrives as the next message.")
 NOT_RUN_WAITING = ("NOT RUN: this call needs the user's approval, and a question is already "
                    "waiting for them this turn. Stop here.")
+NOT_RUN_UNASKED = "NOT RUN: this call needs the user's approval, and they cannot be asked here. Go on without it."
 
 
 def _refused_before_tool(log: Any, peer: str, run_id: Optional[str], name: Any, args: Any,
@@ -1926,29 +1927,34 @@ def _refused_before_tool(log: Any, peer: str, run_id: Optional[str], name: Any, 
 
     Here, in the one path both loops' tool calls take, so no model can route around it. An
     approval is bound to the exact call (tool and arguments) and is used up by one run
-    (``ask_user.approved``). A registry that cannot be read denies nothing: there would be no
-    tools either.
+    (``ask_user.approved``). Checks that cannot be completed allow nothing. A registry that cannot
+    be read denies nothing: there would be no tools either.
     """
     from langchain_core.messages import ToolMessage
 
     from agent_runtime import ask_user, plugins, turn_log
-    from agent_runtime.plugins.host import ALLOW, ASK
+    from agent_runtime.plugins.host import ALLOW, ASK, DENY, Decision
 
+    call = {"name": str(name), "args": args, "id": call_id}
+    thread_id = getattr(log, "thread_id", None)
     try:
         registry = plugins.registry()
+    except Exception:  # noqa: BLE001
+        logger.exception("the plugin registry could not be read; %s runs", name)
+        return None
+    try:
         if not registry.has_guards():
             return None
-        call = {"name": str(name), "args": args, "id": call_id}
-        decision = registry.before_tool(
-            call, plugins.TurnContext(peer=peer, thread_id=getattr(log, "thread_id", None)))
-    except Exception:  # noqa: BLE001 - never lose the turn to the gate's own failure
-        logger.exception("before_tool could not be evaluated for %s; the call runs", name)
-        return None
+        decision = registry.before_tool(call, plugins.TurnContext(peer=peer, thread_id=thread_id))
+    except Exception:  # noqa: BLE001 - as when one guard fails (host.before_tool)
+        logger.exception("before_tool could not be evaluated for %s; the call is denied", name)
+        decision = Decision(DENY, "the checks before this call could not be completed")
     if decision.verdict == ALLOW:
         return None
     key = turn_log.call_key(name, args)
-    thread_id = getattr(log, "thread_id", None)
-    if decision.verdict == ASK:
+    if decision.verdict == ASK and log is None:
+        content = NOT_RUN_UNASKED      # no turn that could end on the question
+    elif decision.verdict == ASK:
         if ask_user.approved(thread_id, key):
             ask_user.use_approval(thread_id, key)
             return None
@@ -1977,7 +1983,7 @@ def _refused_before_tool(log: Any, peer: str, run_id: Optional[str], name: Any, 
         log.record_call(peer=peer, run=run_id, name=str(name), args=args, call_id=call_id)
         log.record_result(peer=peer, run=run_id, name=str(name), args=args, call_id=call_id,
                           content=content, status="error")
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - or there is no log to record it in
         pass
     return ToolMessage(content=content, tool_call_id=call_id, name=str(name), status="error")
 
@@ -1986,26 +1992,27 @@ def run_tool_with_memo(name: Any, args: Any, call_id: Optional[str],
                        run: Callable[[], Any]) -> Any:
     """Run a tool call through the turn log: answered from the log when it repeats an earlier
     call of the turn, recorded either way. Shared by the LangChain middleware and the code
-    peer's own loop (stage 94). Outside a supervisor turn (no active log) the call just runs."""
+    peer's own loop (stage 94). Outside a supervisor turn (no active log) nothing is recorded and no
+    repeat is answered, but the guards are asked all the same (stage 369)."""
     from langchain_core.messages import ToolMessage
 
     from agent_runtime import turn_log
 
     run = _limited(name, call_id, run)
     log = turn_log.active()
+    peer, run_id = turn_log.active_peer() or "peer", turn_log.active_run()
+    refused = _refused_before_tool(log, peer, run_id, name, args, call_id)
+    if refused is not None:
+        return refused
     if log is None:
         # No log to answer a repeat from or to record in, but a call that ran is still shown to
         # the plugins that see results: the map draws a layer whichever path made the call.
         result = run()
         content = getattr(result, "content", result)
-        _show_result_to_plugins(None, "peer", name, args, call_id,
+        _show_result_to_plugins(None, peer, name, args, call_id,
                                 content if isinstance(content, str) else str(content),
                                 getattr(result, "status", None))
         return result
-    peer, run_id = turn_log.active_peer() or "peer", turn_log.active_run()
-    refused = _refused_before_tool(log, peer, run_id, name, args, call_id)
-    if refused is not None:
-        return refused
     try:
         key = turn_log.call_key(name, args)
         earlier = log.earlier_answer(key) if turn_log.is_idempotent(name) else None
@@ -2100,7 +2107,7 @@ def _make_repeat_call_middleware() -> Any:
     run is no longer this middleware's job: a memoised answer adds nothing, and two steps
     that add nothing end the run (`_make_progress_middleware`).
 
-    Outside a supervisor turn (no active log) every call runs, as before.
+    Outside a supervisor turn (no active log) every call the guards allow runs.
     """
     from langchain.agents.middleware import wrap_tool_call
     from langchain_core.messages import ToolMessage

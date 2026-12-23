@@ -121,6 +121,27 @@ def test_the_list_describes_turns_the_default_loop_has(loop, files_when, monkeyp
     assert listed["conversation_files"]["when"] == files_when
 
 
+def test_a_turn_that_cannot_be_resolved_costs_only_itself(monkeypatch):
+    registry = plugins.registry()
+    real = registry.resolve_tools
+    monkeypatch.setattr(registry, "resolve_tools",
+                        lambda ctx, **kw: 1 / 0 if ctx.has_files else real(ctx, **kw))
+    assert rows()["admin_boundary"]["when"] == "when no file is attached"
+
+
+def test_a_tool_no_turn_gets_is_not_listed_as_on(monkeypatch):
+    """What a turn's model gets is what is left after ``prepare_peer_tools`` (stage 369)."""
+    row = rows()["request_capability"]
+    assert row["state"] == "off" and row["tools"] == [] and "no supervisor" in row["note"]
+    monkeypatch.setenv("AGENT_LOOP", "peers")
+    assert rows()["request_capability"]["state"] == "on"
+    monkeypatch.setenv("AGENT_PLUGINS_DISABLED", "map")
+    plugins.reset_registry()
+    listed = rows()
+    assert listed["map_control"]["state"] == "off" and "draw on the map" in listed["map_control"]["note"]
+    assert "inspect_vector" in listed["geo_vector"]["tools"] and "add_map_layer" not in listed["geo_vector"]["tools"]
+
+
 def test_the_list_is_cached_and_reading_it_changes_nothing():
     loaded = [p.id for p in plugins.registry().plugins()]
     first = catalog.describe(fresh=True)
@@ -155,11 +176,12 @@ def test_create_mode_is_listed_as_there_to_enter_not_as_off(monkeypatch):
     152): on where it can be entered, off without code execution, disabled when left out. Read
     with the toggle off it was "off" on every deployment, and the page could not hide its button
     where it does not exist."""
-    from agent_runtime import create_mode
+    from agent_runtime import create_mode, map_control
 
     row = rows()["create_mode"]
     assert row["state"] == "on" and "Create toggle" in row["when"]
     assert create_mode.on() is False, "the list's reading must not leave create mode on"
+    assert map_control.state() is None, "nor say that the page sent its map"
     monkeypatch.setenv("AGENT_CODE_EXEC", "0")
     assert rows()["create_mode"]["state"] == "off"
     monkeypatch.setenv("AGENT_PLUGINS_DISABLED", "create_mode")

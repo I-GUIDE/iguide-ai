@@ -456,6 +456,9 @@ secret or an address. `AGENT_PROFILE` can hold the JSON itself.
 boot. `GET /agent/plugins`
 (and the map UI's Tools tab, under Installed > Built-in tools) lists every plugin with its state, the reason when it is off, and
 its tools; it is read-only (`agent_runtime/plugins/catalog.py`, stage 110).
+**What the caller's turns bind is one question with one answer, `catalog.turns`** (stage 369). The Tools tab and "what can
+you do?" both read it, so do not resolve the tools a second way to describe them. A plugin with no part in the single loop
+says so in its `when`, as `request_capability` does.
 
 **A plugin attaches to the loop at ten points** (`agent_runtime/plugins/hookspecs.py`): it binds
 `tools`, leaves some of a turn's tools out (`restrict`, stage 143), guards a call (`before_tool`),
@@ -493,6 +496,9 @@ events it sends (`Plugin.events`, stage 138). New attach points are for the sing
   reading, or, at the bypass level the user confirms (stage 331), for any command
   `classify.bypass_hold` does not hold. Give an ask a kind only where a user may choose to have it answered for them; a rule's
   ask, a user's guard and a deny are never answered, and a plugin the user paused answers nothing.
+- **Every tool call is put to the guards, in a turn or outside one** (stage 369). Checks that cannot be
+  completed allow nothing, as when one guard fails. A guard may be asked where there is no turn log, so
+  it must not count on one.
 - **`after_tool` sees a result and cannot change it.** It runs in `run_tool_with_memo`, the one
   path both loops' calls take, only for a call that ran: not for a refusal, and not for a repeat
   answered from the turn's log. It runs outside a supervisor turn too.
@@ -1384,6 +1390,9 @@ upload are all registered in `src/plugins/map/index.tsx`.
   `SHELL_SLOTS` together). An entry for an undeclared slot fails at load, on purpose.
 - **A turn is chat-only unless a plugin removes the flag.** The shell sends `chatOnly: true`. The
   map's `request` hook deletes it and adds `mapState`. Do not send map fields from the shell.
+- **What the page sends for the user goes as it is** (a question's choice, a workflow's step; stage 369). It leaves alone what
+  the user has in the message box: the text, the files that wait there and an open edit. An edit is held by its message, never
+  by a place in the transcript, because another conversation has that place too.
 - **A page plugin can name the agent plugin it fronts** (`backend` in `src/plugins/index.ts`,
   stage 158). Before the page assembles itself it asks `GET /agent/plugins?brief=1` (ids and
   loaded/disabled, nothing resolved on the server, 1.5 s limit) and leaves out a page plugin whose

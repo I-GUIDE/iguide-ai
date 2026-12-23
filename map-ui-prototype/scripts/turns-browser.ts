@@ -12,8 +12,13 @@
 //   4. once the user may read it again, if they came back signed out;
 //   5. and a turn that a restart of the server cut must say so.
 //
-// Last, on a phone, with a button from each of several plugins and a long path in the answer, there must be room to
-// write the next message, and Send must be on the screen (stage 364).
+// An edit is of one message of one conversation (stage 369): another one that is opened meanwhile keeps all its
+// messages, a question's choice is sent as it is, and files that could not be uploaded cost nothing.
+//
+// On a phone, with a button from each of several plugins and a long path in the answer, there must be room to write the
+// next message, and Send must be on the screen (stage 364).
+//
+// Last, a plugin whose file does not arrive is left out, with those that need it, and the page comes up without it.
 import type { ServerResponse } from 'node:http';
 import type { Page } from 'playwright-core';
 import { drivePage, eq } from './servedPage';
@@ -22,16 +27,17 @@ class Turn {
   events: string[] = [];
   state = 'running';
   readers = new Map<ServerResponse, () => void>();
-  constructor(readonly key: string, readonly asked: string) {}
+  constructor(readonly key: string, readonly asked: string, readonly rewindTo?: number) {}
 
   say(event: string, data: unknown) {
     this.events.push(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     for (const more of this.readers.values()) more();
   }
   begin() { this.say('turn', { turn_id: `id-${this.key}` }); this.say('node', { message: `Looking at ${this.asked}` }); }
-  answer() {
-    const answer = `Answer to: ${this.asked}`;
+  answer(question?: { question: string; options: { label: string }[] }) {
+    const answer = question?.question ?? `Answer to: ${this.asked}`;
     this.state = 'ended';
+    if (question) this.say('question', { kind: 'ask_user', ...question });
     this.say('answer', { type: 'completed', final_answer: answer });
     this.say('result', { answer, memoryId: `mem-${this.key}`, threadId: `thread-${this.key}` });
     this.close(': end\n\n');
@@ -57,15 +63,20 @@ class Turn {
 }
 
 const turns = new Map<string, Turn>();
-let signedOut = false;
-const asked = async (page: Page, text: string) => {
-  await page.locator('textarea').first().fill(text);
-  await page.keyboard.press('Enter');
-  for (;;) {
+let signedOut = false, uploads = false;
+/** The turn that was asked with `text`, once the page has sent it. */
+const sent = async (page: Page, text: string) => {
+  for (let i = 0; i < 500; i += 1) {
     const turn = [...turns.values()].find((t) => t.asked === text);
     if (turn) return turn;
     await page.waitForTimeout(20);
   }
+  throw new Error(`"${text}" was not sent`);
+};
+const asked = async (page: Page, text: string) => {
+  await page.locator('textarea').first().fill(text);
+  await page.keyboard.press('Enter');
+  return sent(page, text);
 };
 const times = async (page: Page, words: string) => (await page.locator('.transcript').innerText()).split(words).length - 1;
 const steps = (page: Page, text: string) => page.getByText(`Looking at ${text}`);
@@ -77,6 +88,11 @@ const waiting = (page: Page) => page.getByRole('button', { name: 'Stop', exact: 
 const row = (page: Page, title: string) => page.locator('.chats-row', { hasText: title });
 const opens = (page: Page, title: string) => row(page, title).locator('.chats-open').click();
 const reload = (page: Page) => page.reload({ waitUntil: 'domcontentloaded' });
+const said = (page: Page) => page.locator('.bubble.user').allInnerTexts();
+const edits = (page: Page, text: string) => page.locator('.row.right', { hasText: text }).getByRole('button', { name: 'Edit this message' }).click();
+/** The message being edited, and what waits in the box: the text, and how many files. */
+const inBox = async (page: Page) => [await page.locator('.bubble.is-editing').allInnerTexts(),
+  await page.locator('.box textarea').inputValue(), await page.locator('.attach-row').getByText('wells.csv').count()];
 const begins = async (page: Page, turn: Turn) => { turn.begin(); await steps(page, turn.asked).first().waitFor({ state: 'attached' }); };
 
 await drivePage('turns', ({ req, res, url, json }) => {
@@ -84,10 +100,14 @@ await drivePage('turns', ({ req, res, url, json }) => {
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
-      const { turnKey, user_input } = JSON.parse(body);
-      if (!turns.has(turnKey)) turns.set(turnKey, new Turn(turnKey, user_input));
+      const { turnKey, user_input, rewindTo } = JSON.parse(body);
+      if (!turns.has(turnKey)) turns.set(turnKey, new Turn(turnKey, user_input, rewindTo));
       turns.get(turnKey)!.read(res, 0);
     });
+    return true;
+  }
+  if (url.pathname === '/agent/files/upload' && uploads) {
+    json({ files: [{ file_id: 'file_000000000001', filename: 'wells.csv', download_url: '/agent/files/file_000000000001/download' }] });
     return true;
   }
   const events = /^\/agent\/chat\/turns\/([\w-]+)\/events$/.exec(url.pathname);
@@ -149,6 +169,42 @@ await drivePage('turns', ({ req, res, url, json }) => {
   await row(page, 'dropped').getByText('New answer').waitFor({ state: 'detached' });
   eq('a reply that could not be read is still there once it can be', [await times(page, 'Answer to: left'), await times(page, 'not signed in')], [1, 0]);
 
+  await edits(page, 'left');
+  eq('an edit puts the message back into the box', await inBox(page), [['left'], 'left', 0]);
+  await opens(page, 'reloaded');
+  await page.getByText('Answer to: reloaded').waitFor();
+  eq('another conversation that is opened ends the edit', await inBox(page), [[], '', 0]);
+  turn = await asked(page, 'more');
+  turn.answer();
+  await answered(page, 'more');
+  eq('and keeps every message of its own', [turn.rewindTo, await said(page)], [undefined, ['reloaded', 'cut', 'more']]);
+
+  turn = await asked(page, 'which');
+  turn.answer({ question: 'Which county?', options: [{ label: 'Polk' }, { label: 'Dallas' }] });
+  await page.getByRole('button', { name: 'Polk' }).waitFor();
+  await edits(page, 'cut');
+  await page.locator('.composer input[type=file]').setInputFiles({ name: 'wells.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2\n') });
+  await page.getByRole('button', { name: 'Polk' }).click();
+  turn = await sent(page, 'Polk');
+  turn.answer();
+  await answered(page, 'Polk');
+  eq('a choice is sent as it is, and what is in the box stays there',
+    [turn.rewindTo, (await said(page)).length, await inBox(page)], [undefined, 5, [['cut'], 'cut', 1]]);
+
+  await page.locator('.box textarea').press('Enter');
+  await page.getByText('The upload failed').waitFor();
+  eq('a file that could not be uploaded costs no message, and the edit goes on',
+    [(await said(page)).length, await inBox(page)], [5, [['cut'], 'cut', 1]]);
+  uploads = true;
+  await page.locator('.box textarea').fill('cut and mended');
+  await page.locator('.box textarea').dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  eq('the Enter that ends the composing of a character sends nothing', (await said(page)).length, 5);
+  await page.locator('.box textarea').press('Enter');
+  turn = await sent(page, 'cut and mended');
+  turn.answer();
+  await answered(page, 'cut and mended');
+  eq('sent, it takes the place of its message and of what came after', [turn.rewindTo, await said(page)], [1, ['reloaded', 'cut and mended']]);
+
   await page.locator('.box textarea').fill('How many dams are there in the counties along the river, and who owns them?');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(100);
@@ -170,4 +226,13 @@ await drivePage('turns', ({ req, res, url, json }) => {
     return { room: text.width >= 150, rows: text.height < 50 ? 1 : 2, sends: send.x + send.width <= 390 };
   };
   for (const n of [2, 3, 4, 6]) eq(`on a phone there is room to write beside ${n} buttons`, await box(n), { room: true, rows: 1, sends: true });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const sections = () => page.locator('.sidepanel-head [role=tab]').allInnerTexts();
+  const all = await sections();
+  await page.route(/\/assets\/tools-[^/]*\.js$/, (r) => r.abort());
+  await page.reload();
+  await page.locator('.box textarea').waitFor();
+  eq('a plugin whose file does not arrive is left out with those that need it, and the page comes up',
+    [all, await sections()], [['Chats', 'Tools', 'Workflows', 'Hub'], ['Chats', 'Workflows']]);
 }, 'a turn goes on without its page, and the page finds it again');

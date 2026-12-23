@@ -104,12 +104,16 @@ export async function loadPlugins(host: ShellHost): Promise<void> {
   const byAgent = { ...backendLeftOut(AVAILABLE, agent), ...denied };
   const { load, leftOut } = plan(AVAILABLE, new Set([...withoutIds(), ...Object.keys(byAgent)]));
   host.leftOut.push(...leftOut.map((l) => (byAgent[l.id] ? { id: l.id, why: byAgent[l.id] } : l)));
-  for (const id of load) {
-    const entry = AVAILABLE.find((p) => p.id === id)!;
-    const missing = (entry.needs || []).find((n) => !host.installed.includes(n));
+  const entries = load.map((id) => AVAILABLE.find((p) => p.id === id)!);
+  // Fetched side by side, for nothing is drawn before all of them are here; installed in order.
+  const files = await Promise.allSettled(entries.map((e) => e.load()));
+  for (const [i, { id, needs }] of entries.entries()) {
+    const missing = (needs || []).find((n) => !host.installed.includes(n));
     if (missing) { host.leftOut.push({ id, why: `needs ${missing}, which did not load` }); continue; }
     try {
-      host.install((await entry.load()).plugin);
+      const file = files[i];
+      if (file.status === 'rejected') throw file.reason;
+      host.install(file.value.plugin);
     } catch (e: any) {
       console.error(`plugin ${id} was not loaded:`, e);
       host.leftOut.push({ id, why: String(e?.message || e) });

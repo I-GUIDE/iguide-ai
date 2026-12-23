@@ -1,6 +1,7 @@
 """Asking the user (stage 108): a question the model chooses to ask, and an approval a plugin
 demands. Either one ends the turn; the reply is an ordinary next turn.
 """
+import contextlib
 import json
 
 import pytest
@@ -196,6 +197,43 @@ def test_a_denied_call_does_not_run_and_asks_nobody(monkeypatch):
         assert out.status == "error" and "NOT RUN" in out.content
         assert ask_user.pending() is None
     assert runs == []
+
+
+def test_a_call_outside_a_turn_is_put_to_the_guards_too(monkeypatch):
+    """"What can you do?" is answered before a turn's log exists, and its agent makes calls. The
+    guards were not asked about a call that no log would record (stage 369)."""
+    _guarded_registry(monkeypatch, DENY)
+    runs = []
+    out = _call(runs=runs)
+    assert out.status == "error" and "1,140 imagery requests" in out.content
+    assert runs == []
+    assert _call(name="cheap_read", runs=runs) == '{"ok": true}' and runs == [1]
+
+
+def test_outside_a_turn_nobody_can_be_asked_and_the_answer_says_so(monkeypatch):
+    _guarded_registry(monkeypatch, ASK)
+    runs = []
+    out = _call(runs=runs)
+    assert out.status == "error" and "cannot be asked here" in out.content
+    assert runs == [] and ask_user.pending() is None
+
+
+@pytest.mark.parametrize("a_turn", [True, False])
+def test_checks_that_cannot_be_completed_let_no_call_run(monkeypatch, a_turn):
+    """The rule a guard that raises has always had: the call ran when it was the host that failed."""
+    registry = _guarded_registry(monkeypatch, ASK)
+    monkeypatch.setattr(registry, "before_tool", lambda *a, **k: 1 / 0)
+    runs = []
+    with turn_log.bind(_turn(), "analyze") if a_turn else contextlib.nullcontext():
+        out = _call(runs=runs)
+    assert out.status == "error" and "could not be completed" in out.content and runs == []
+
+
+def test_a_registry_that_cannot_be_read_holds_nothing_back(monkeypatch):
+    """It holds the tools as well as the guards, so there is no call to guard."""
+    monkeypatch.setattr(plugins, "registry", lambda: 1 / 0)
+    runs = []
+    assert _call(runs=runs) == '{"ok": true}' and runs == [1]
 
 
 def _approval_round(monkeypatch, reply):
